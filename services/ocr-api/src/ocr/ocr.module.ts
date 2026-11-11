@@ -3,6 +3,7 @@ import { OcrController, OcrPublicationController } from './ocr.controller';
 import { OcrPublicationSwitch } from './ocr-publication-switch';
 import { OcrReadingSwitch } from './ocr-reading-switch';
 import { OcrService } from './ocr.service';
+import { OcrLearningService } from './learning/learning.service';
 import { OcrQualityController } from './quality/quality-summary.controller';
 import { OcrQualityService } from './quality/quality-summary.service';
 import { ServiceClientsModule } from '../integrations/service-clients.module';
@@ -13,6 +14,6 @@ import { OcrJobListService } from './job-list/ocr-job-list.service';
 @Module({
   imports: [ServiceClientsModule],
   controllers: [OcrController, OcrPublicationController, OcrQualityController, OcrJobListController],
-  providers: [OcrService, OcrQualityService, OcrPublicationSwitch, OcrReadingSwitch, OcrJobListService],
+  providers: [OcrService, OcrQualityService, OcrLearningService, OcrPublicationSwitch, OcrReadingSwitch, OcrJobListService],
 })
 export class OcrModule {}
