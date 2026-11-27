@@ -128,14 +128,24 @@ test('0157 restates the search\'s signature, columns, language, STABLE, SECURITY
   }
 })
 
-test('0157\'s body is 0152\'s but for the two fixes, the new key, Ola\'s two addenda and their comments', () => {
+test('0157\'s body is 0152\'s but for the two fixes, the new key, Ola\'s three addenda and their comments', () => {
   // Fix 1 (Rahman's form): the shortened word or the word as typed is one of the entry's own words, listed once per row.
   assert.match(searchAfter, /where not \(array\[word\.shortened_word, word\.shortened_word \|\| 's'\] && found\.entry_words\)/)
   assert.match(searchAfter, /string_to_array\(btrim\(candidate\.title_words \|\| ' '\s+\|\| regexp_replace\(lower\(candidate\.other_names\), '\[\^\[:alnum:\]\]\+', ' ', 'g'\)\), ' '\) as entry_words/)
   // Fix 2: every word of q, cut to 40 characters, not stopped at 6; 0 for a one-word q, and for a q of an ICD-11 code's
   // shape, the first key's with a digit third (Ola's two addenda: "type 1" and "lung ca" have the first key's shape but
   // are counted); the fourth key.
-  assert.match(searchAfter, /typed_words := array\(select left\(split\.word, 40\)\s+from regexp_split_to_table\(lower\(searched\), '\[\^\[:alnum:\]\]\+'\) as split\(word\)\s+where split\.word <> ''\);/)
+  // Ola's third addendum: for the count only, the text the words are split from reads "w/o", "w.o" and "w/out" (any
+  // case, spaces at the mark or not, no letter or digit just before or after) as without, then "w/" (no letter or
+  // digit just before, no digit just after) as with. Once each, in that order, with no backslash; the match, exact and
+  // starts still read searched (the line-by-line check below).
+  const withoutShorthand = "'(?<![[:alnum:]])w[[:space:]]*(/[[:space:]]*o(ut)?|[.][[:space:]]*o)(?![[:alnum:]])'"
+  const withShorthand = "'(?<![[:alnum:]])w[[:space:]]*/(?![[:digit:]])', 'with ', 'g'"
+  assert.equal(searchAfter.split(withoutShorthand).length - 1, 1)
+  assert.equal(searchAfter.split(withShorthand).length - 1, 1)
+  for (const pattern of [withoutShorthand, withShorthand]) assert.ok(!pattern.includes('\\'), pattern)
+  assert.match(searchAfter, /typed_words := array\(select left\(split\.word, 40\)\s+from regexp_split_to_table\(regexp_replace\(regexp_replace\(lower\(searched\),\s+'[^']+',\s+'without', 'g'\),\s+'[^']+', 'with ', 'g'\),\s+'\[\^\[:alnum:\]\]\+'\) as split\(word\)\s+where split\.word <> ''\);/)
+  assert.ok(searchAfter.indexOf(withoutShorthand) < searchAfter.indexOf(withShorthand))
   assert.match(searchAfter, /case when cardinality\(typed_words\) < 2\s+or \(typed_code is not null and substr\(typed_code, 3, 1\) ~ '\[0-9\]'\) then 0/)
   // Ola's two addenda: when q has the word with and not the word without, the count reads the entry's words with each
   // "without ..." clause (the word without, as q is split, to the next , or ; or the next word with, or the end: a , is
@@ -162,7 +172,11 @@ test('0157\'s body is 0152\'s but for the two fixes, the new key, Ola\'s two add
       put: [
         "    exact := btrim(regexp_replace(lower(searched), '[^[:alnum:]]+', ' ', 'g'));",
         '    typed_words := array(select left(split.word, 40)',
-        "                           from regexp_split_to_table(lower(searched), '[^[:alnum:]]+') as split(word)",
+        '                           from regexp_split_to_table(regexp_replace(regexp_replace(lower(searched),',
+        `                                  ${withoutShorthand},`,
+        "                                  'without', 'g'),",
+        `                                  ${withShorthand}),`,
+        "                                '[^[:alnum:]]+') as split(word)",
         "                          where split.word <> '');",
       ],
     },
@@ -228,7 +242,7 @@ test('0157\'s body is 0152\'s but for the two fixes, the new key, Ola\'s two add
   assert.deepEqual(code(searchAfter).split('\n'), expected)
 })
 
-test('0157\'s comment on the search names both fixes, both addenda and the order as built', () => {
+test('0157\'s comment on the search names both fixes, the three addenda and the order as built', () => {
   // The third review: no other check read the comment, so a stale description of the order (a clause that no longer
   // ends at the word with, say) passed every test. Its text is pinned whole here, its quotes undoubled.
   const comments = [...ranking.matchAll(/^comment on function ([^\n]+) is\n {2}'((?:[^']|'')*)';$/gm)]
@@ -239,9 +253,9 @@ test('0157\'s comment on the search names both fixes, both addenda and the order
   assert.ok(ranking.indexOf(statement) > ranking.indexOf(`create or replace function ${searchHead}`))
   assert.ok(ranking.indexOf(statement) < ranking.indexOf('\n-- 3. Post-checks.\n'))
   // The whole comment, in its parts: what matches (fix 1), the code first, then the order with the count (fix 2) and
-  // the addenda's two rules, the limit and the refusal.
+  // the addenda's rules (the shorthand, the clause rule), the limit and the refusal.
   const parts = [
-    "0152 (ORD-9), 0157 (ORD-9, Rahman's two ranking fixes, with Ola's two addenda): ",
+    "0152 (ORD-9), 0157 (ORD-9, Rahman's two ranking fixes, with Ola's three addenda): ",
     "the active ICD-11 release's entries whose code and title or one other name has a word starting with "
       + 'each word of q ',
     "(a word-final 's dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more "
@@ -249,8 +263,9 @@ test('0157\'s comment on the search names both fixes, both addenda and the order
     'the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters '
       + 'that are neither letters nor digits taken off both ends; its own dot stays) first, ',
     'then a title or other name that is q, then names starting with q, ',
-    "then, for q of 2 or more words not shaped like an ICD-11 code, entries naming more of q's words (every word of q, "
-      + 'not only the first 6, that starts a word of the title or of one other name, never a code part, ',
+    'then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped '
+      + "like an ICD-11 code, entries naming more of q's words (every word of q, not only the first 6, that starts a word "
+      + 'of the title or of one other name, never a code part, ',
     'nor, when q has the word with and not the word without, a word of a "without ..." clause, which ends at the next '
       + 'comma, semicolon or word with), ',
     'then shorter titles, then A to Z; at most limit (1-25) and whether more matched. ',

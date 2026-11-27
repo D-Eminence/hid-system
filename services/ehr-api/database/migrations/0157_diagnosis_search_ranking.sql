@@ -6,8 +6,10 @@
 -- before any ICD-11 release is activated; the design note on hid-system#258
 -- (Ola, 26 November 2026, 13:20 UTC) is the plan, Ola's addendum there
 -- (27 November 2026, 10:10 UTC, from the build's clinical review) changes
--- fix 2's count twice, and her second addendum (27 November 2026, 16:20
--- UTC, from the first addendum's review) narrows both changes (below).
+-- fix 2's count twice, her second addendum (27 November 2026, 16:20 UTC,
+-- from the first addendum's review) narrows both changes, and her third
+-- (27 November 2026, 19:20 UTC, from the second's review) reads shorthand
+-- in the count (below).
 -- Written on 0152 (#320).
 -- The number is a booking, given at integration in release order; neither
 -- function body names 0152 or 0157 (both name only 0149, the helper's file,
@@ -67,9 +69,10 @@
 --    other q counts every word (the second addendum: taken out for every q,
 --    a clause also took the site of "Laceration without foreign body of
 --    forearm" and the pelvic ring of the stable pelvic fractures), so
---    "laceration of forearm" keeps NC31.0 third, "pelvic fracture" and a q
---    typed with "w/o" keep 0152's order, and "meconium without ileus" still
---    puts KB87.1 Meconium plug without ileus first. A clause ends at the next
+--    "laceration of forearm" keeps NC31.0 third, "pelvic fracture" 0152's
+--    order, "spontaneous abortion complete w/o complication" JA00.09 first,
+--    and "meconium without ileus" still puts KB87.1 Meconium plug without
+--    ileus first. A clause ends at the next
 --    word with, so 6A02.2 "... without disorder of intellectual development
 --    and with impaired functional language" still names functional and
 --    language. That list is made once per row, beside the entry's own words,
@@ -87,6 +90,22 @@
 --    Four letters or digits, a space and one or two more have the first
 --    key's shape too, but no digit third, so "type 1", "lung ca" and "loss
 --    of" are counted (the second addendum).
+--    Shorthand (the third addendum): for the count only, the text q's words
+--    are split from reads "w/o", "w.o" and "w/out" (in any case, with or
+--    without spaces around the mark, and with no letter or digit just before
+--    or after) as the word without, and then "w/" (no letter or digit just
+--    before, no digit just after) as the word with, so the stray o or out is
+--    no word of the count. "w/" before a word is with and that word:
+--    "w/oedema" is with oedema, never without, and "w/o2" with o2; "hw/o"
+--    and "w/2" stay as typed. The clause rule reads the words so read: "...
+--    with chronic hepatitis w/o cirrhosis" has both words, so every word
+--    counts and DB95.11 (without cirrhosis) comes before DB95.10, where
+--    edd1adc5 took its clause out and put it 4th; "... w/ tuberculosis and
+--    malaria" has the word with, so 1C62.3's clause is out. Before, the o of
+--    "w/o" also started Other, of and or. The match, "is q" and "starts with
+--    q" still read q as searched (w and o), so which entries match, how many
+--    and more never change. Neither pattern has a backslash or a nested
+--    look-around.
 -- 3. The order:
 --    a. the entry whose code q is;
 --    b. entries whose title or one of our other names is q;
@@ -100,7 +119,9 @@
 --    or more words and no ICD-11 code's shape, and either has 7 or more
 --    words, or one of its words starts a code part of an entry, or (when q
 --    has the word with and not the word without) a word of one of its
---    "without ..." clauses, and no word the count reads. So "HIV disease
+--    "without ..." clauses, and no word the count reads, or has shorthand
+--    the count reads as with or without (a word the match did not read).
+--    So "HIV disease
 --    stage 1 associated with tuberculosis" puts 1C60.0 first and 1C61.0
 --    second, "grade 2 follicular lymphoma" 2A80.1 first, "hiv stage 2" the
 --    stage 2 entries before the stage 3 ones, "stage 3" 1C60.2 and 1C62.2
@@ -108,7 +129,10 @@
 --    after the type 1 entries, "lung ca" the lung carcinomas before Farmer
 --    lung (CA70.0), "hiv disease clinical stage 4 with tuberculosis and
 --    malaria" 1C61.3 and 1C60.3 before 1C62.3, and "calculus of bile duct
---    with cholangitis and cholecystitis" DC11.4 before DC11.6.
+--    with cholangitis and cholecystitis" DC11.4 before DC11.6; typed with
+--    "w/", the hiv q does too, "varicella w/ complication" puts 1E90.Y
+--    before 1E90.0 (without complication), and "drug-induced or toxic liver
+--    disease with chronic hepatitis w/o cirrhosis" DB95.11 first.
 -- 4. The body's comment on the release, as Rahman worded it: the active
 --    release's id is read first, and the code through the key (version_id,
 --    code), but the words' index finds every kept release's matches, and
@@ -131,13 +155,21 @@
 -- 0152, as each word is counted for each candidate: 50 that start words
 -- of most entries take about 2.3 times as long (about 420 ms against 180
 -- ms), and the worst found, 6 such words (which decide the matches) then
--- 44 that start no word (each reads every word of every row), about 3.7
--- times (about 680 ms against 185 ms; the third review's figure, listed in
--- the PR for Ola). Both are bounded by the 100-character limit and the 429
--- rate limit. Two problems 0152 already has, outside 0157 (Ola tracks them
--- separately): "1C62.3 hiv", a code and a word, is not a code, so 1C62.2
--- comes first; and "gestational hypertension with proteinuria" matches
--- only "... without hypertension" entries.
+-- 44 that start no word (each reads every word of every row), about 3.4 to
+-- 3.7 times (about 700 ms against 190 ms; accepted at that figure by the
+-- third addendum). Real queries are unchanged within noise. Both are
+-- bounded by the 100-character limit and the 429 rate limit. A q with the
+-- word with and "w/o" now has both words, so the clause rule does not apply
+-- and every word counts: "hiv disease clinical stage 4 with tb w/o malaria"
+-- puts the 1C62.3 family (without mention of tuberculosis or malaria)
+-- first and 1C60.3 7th (2nd on 0152, 5th on edd1adc5; open for Ola). Four
+-- problems 0152 already has in which entries match, outside 0157 (Ola
+-- tracks them separately; the fix is our other names in #342, or reading
+-- q's shorthand in a later file): "w/o" makes o a word that must match;
+-- ca matches calculus, so "bladder ca" puts a stone first; "1C62.3 hiv", a
+-- code and a word, is not a code, so 1C62.2 comes first; and "gestational
+-- hypertension with proteinuria" matches only "... without hypertension"
+-- entries.
 --
 -- Locks: none on tables. The search stays PL/pgSQL, as 0152 made it. The
 -- runner leaves check_function_bodies on, and for PL/pgSQL that check is
@@ -185,7 +217,7 @@ begin
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure)
-     = 'c9071a17d289c4df6f99d334b0430207' then
+     = '919a76bbc36b0e5328fb3546d87a6b39' then
     raise exception using errcode = '55000', message = '0157: already applied';
   end if;
   -- The search as 0152 made it: its body, language, SECURITY DEFINER, STABLE, search_path, owner and columns.
@@ -279,9 +311,17 @@ begin
     -- "Is q": q as searched, as words (lower case, split as q is).
     exact := btrim(regexp_replace(lower(searched), '[^[:alnum:]]+', ' ', 'g'));
     -- Every word of q as searched: lower case, split as q is, each cut to 40 characters as 0149's helper cuts them,
-    -- but not stopped at 6 (on the second attempt, the words as shortened, as the match uses them).
+    -- but not stopped at 6 (on the second attempt, the words as shortened, as the match uses them). For the count
+    -- only (the match, "is q" and "starts with q" read q as searched), shorthand is first read as the word it stands
+    -- for: "w/o", "w.o" and "w/out", in any case, with or without spaces around the mark, and with no letter or digit
+    -- just before or after, as without; then "w/" with no letter or digit just before it and no digit just after it
+    -- as with ("w/ fever" and "w/oedema" are with fever and with oedema, "w/o2" with o2).
     typed_words := array(select left(split.word, 40)
-                           from regexp_split_to_table(lower(searched), '[^[:alnum:]]+') as split(word)
+                           from regexp_split_to_table(regexp_replace(regexp_replace(lower(searched),
+                                  '(?<![[:alnum:]])w[[:space:]]*(/[[:space:]]*o(ut)?|[.][[:space:]]*o)(?![[:alnum:]])',
+                                  'without', 'g'),
+                                  '(?<![[:alnum:]])w[[:space:]]*/(?![[:digit:]])', 'with ', 'g'),
+                                '[^[:alnum:]]+') as split(word)
                           where split.word <> '');
     return query
       with candidates as materialized (
@@ -402,7 +442,7 @@ $$;
 
 -- 2. Its comment.
 comment on function ehr.search_catalog_diagnoses(text, integer) is
-  '0152 (ORD-9), 0157 (ORD-9, Rahman''s two ranking fixes, with Ola''s two addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with and not the word without, a word of a "without ..." clause, which ends at the next comma, semicolon or word with), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
+  '0152 (ORD-9), 0157 (ORD-9, Rahman''s two ranking fixes, with Ola''s three addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with and not the word without, a word of a "without ..." clause, which ends at the next comma, semicolon or word with), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
 
 -- 3. Post-checks.
 do $$
@@ -411,7 +451,7 @@ declare
 begin
   if not exists (select 1 from pg_proc proc
                   where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure
-                    and md5(proc.prosrc) = 'c9071a17d289c4df6f99d334b0430207'
+                    and md5(proc.prosrc) = '919a76bbc36b0e5328fb3546d87a6b39'
                     and proc.prosecdef and proc.provolatile = 's' and proc.proowner = owner_oid
                     and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
     raise exception using errcode = '55000', message = '0157: the diagnosis search is not as made';

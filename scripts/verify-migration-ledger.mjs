@@ -166,7 +166,7 @@ const acceptedMigrations = new Map([
   ['0151_sealed_qa_front_desk_and_nurse_logins.sql', 'abab517679255cec2d67aadae9d44f1b629e8e3e9ee30d77cfee33817b2c75f2'],
   ['0152_catalog_diagnoses.sql', 'abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9'],
   ['0153_clinician_recent_diagnoses.sql', '45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b'],
-  ['0157_diagnosis_search_ranking.sql', 'b187106db549e76707e2834265fc9d5211fcc597d4a2621d371d8b1cad62fadf'],
+  ['0157_diagnosis_search_ranking.sql', 'db9eb45c54c589949ada53531ff0daa7dea351d636dfb2ee63f041486df47b33'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
