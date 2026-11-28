@@ -111,6 +111,9 @@ const environmentSchema = z
     OFFLINE_ESCROW_KEYS: optionalString,
     // Prescription strength, form, duration, quantity and priority (0125): off by default, off is exactly as before.
     PRESCRIPTION_DISPENSING_DETAILS_ENABLED: booleanString,
+    // Refills on new prescriptions (ORD-12, needs 0154): off by default, separate from 0125's setting; off is exactly
+    // as before (refillsAllowed refused like any field the route does not take).
+    PRESCRIPTION_REFILLS_ENABLED: booleanString,
     // A lab request by its test name only (0156): off by default, off is exactly as before. Stays off until 0155's
     // sensitive-test list build is live. The first switch-on in production is recorded (hid-system#258); after it
     // lab-api stays at or above 0156's image.
