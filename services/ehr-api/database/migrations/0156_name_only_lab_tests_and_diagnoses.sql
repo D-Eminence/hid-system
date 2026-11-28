@@ -574,6 +574,9 @@
 -- about 7 ms. The six tables, their constraints, both functions, their
 -- grants and comments then matched 0001-0153's exactly; that is on
 -- 0001-0154 with no file after 0156 (the suite's A3 and A6).
+-- The suites: services/ehr-api/database/tests/name-only-codes and
+-- diagnosis-release-switch, which the migration rehearsal (CI) and
+-- check:db run on every build, as for every suite in that directory.
 --
 -- Measured on throwaway PostgreSQL 16 with 0001-0153 applied and about
 -- 20,000 rows of fictional data in each of the six tables, analysed; ten

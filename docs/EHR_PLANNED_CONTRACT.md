@@ -2735,9 +2735,12 @@ above is the lab request's part.
   rehearsal copy is the synthetic fixture and could not show it).
 - **Not in this slice:** the sensitive-test list (0155's PR and images),
   facility items (0155) and the website's screens.
-- **Checks:** the database suites `name-only-codes` (70 cases) and
-  `diagnosis-release-switch` (21), on a superuser and a NOSUPERUSER
-  NOBYPASSRLS owner; ehr-api's `diagnoses.name-only.spec.ts` (`codeStatus`,
+- **Checks:** the database suites `name-only-codes` (76 cases) and
+  `diagnosis-release-switch` (23), in `services/ehr-api/database/tests/`,
+  so that the migration rehearsal behind CI and `check:db` run them on
+  every build (on the synthetic build, the non-superuser owner's copy and
+  the restore), as #345 did for 0159; by hand on a superuser and a
+  NOSUPERUSER NOBYPASSRLS owner; ehr-api's `diagnoses.name-only.spec.ts` (`codeStatus`,
   the lookup's failures, the replay, a name-only diagnosis in the patient's
   record chat), `name-only-codes.spec.ts` and the consultation's case;
   `apps/ehr`'s `test/clinical-record-detail.test.mjs` (run with `node

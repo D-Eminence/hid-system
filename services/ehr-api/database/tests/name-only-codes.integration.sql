@@ -84,7 +84,7 @@ set plpgsql.variable_conflict = error;
 -- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0156
 -- (this suite goes on), and this line turns it on for 0156's own lines (0156 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0156 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'
+\set run0156 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0156_name_only_lab_tests_and_diagnoses.sql'
 
 begin;
 

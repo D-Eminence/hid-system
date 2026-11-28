@@ -160,7 +160,7 @@ test('0156\'s undo step 0a, in its header, is the one its suite runs, word for w
   const end = lines.indexOf('--   $undo0156$;');
   assert.ok(start > 0 && end > start, 'the header gives step 0a as a DO block');
   const header = lines.slice(start + 1, end).map((line) => line.replace(/^-- {3}/, '')).join('\n');
-  const suite = await readFile(path.join(scripts, '../test/database/name-only-codes.integration.sql'), 'utf8');
+  const suite = await readFile(path.join(scripts, '../database/tests/name-only-codes.integration.sql'), 'utf8');
   const body = /create function pg_temp\.undo_0156_step_0a\(\) returns void language plpgsql as \$undo0156\$\n([\s\S]*?)\n\$undo0156\$;/
     .exec(suite);
   assert.ok(body, 'the suite runs step 0a');
