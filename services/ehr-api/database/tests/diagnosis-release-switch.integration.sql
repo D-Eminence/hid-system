@@ -21,8 +21,14 @@
 --      or false for 'ICD-11' only (on the first code of a post-coordinated
 --      code, spaces trimmed), and null for any other code system ('ICD-10',
 --      'icd-11'), a null code or a null code system;
+--   3f. three more post-coordinated picks (Rahman's 7230409912 nit), for a
+--      second doctor: one whose first code the release lacks is left out
+--      (5A11&XS25), one with '/' as the separator keeps its display
+--      (BA00/1F40), one with spaces around the separator is matched on its
+--      trimmed first code (1A07 & XS25);
 --   4. a release switch: the new release's title, a code it dropped left
 --      out, a code it added back in; the listed check follows the switch;
+--      the three picks of 3f follow it on their first codes (4c);
 --   5. the release switched off (none active): every pick as stored again,
 --      the listed check null;
 --   6. as before 0156: a member without ehr.diagnosis.write, or a session at
@@ -81,7 +87,9 @@ insert into auth.accounts (id, subject, email, display_name, status, source_syst
   ('d1560000-0000-4000-8000-000000000001', 'staff:156-doctor', '156-doctor@example.invalid', 'Release Doctor', 'active',
    'hid'),
   ('d1560000-0000-4000-8000-000000000002', 'staff:156-pharmacist', '156-pharm@example.invalid', 'Release Pharmacist',
-   'active', 'hid');
+   'active', 'hid'),
+  ('d1560000-0000-4000-8000-000000000003', 'staff:156-doctor-two', '156-doctor-two@example.invalid',
+   'Release Doctor Two', 'active', 'hid');
 insert into identity.organizations (id, name, slug) values
   ('d1560000-0000-4000-8000-000000000011', 'Release Switch Test Org', '156-release-switch-test-org');
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
@@ -93,7 +101,9 @@ insert into identity.staff (id, account_id, full_name, email, verification_statu
   ('d1560000-0000-4000-8000-000000000031', 'd1560000-0000-4000-8000-000000000001', 'Release Doctor',
    '156-doctor@example.invalid', 'verified', 'doctor'),
   ('d1560000-0000-4000-8000-000000000032', 'd1560000-0000-4000-8000-000000000002', 'Release Pharmacist',
-   '156-pharm@example.invalid', 'verified', 'pharmacist');
+   '156-pharm@example.invalid', 'verified', 'pharmacist'),
+  ('d1560000-0000-4000-8000-000000000033', 'd1560000-0000-4000-8000-000000000003', 'Release Doctor Two',
+   '156-doctor-two@example.invalid', 'verified', 'doctor');
 insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
   membership_role, app_role, is_primary, active) values
   ('d1560000-0000-4000-8000-000000000041', 'd1560000-0000-4000-8000-000000000031', 'd1560000-0000-4000-8000-000000000001',
@@ -101,14 +111,18 @@ insert into identity.staff_facility_memberships (id, staff_id, account_id, organ
   ('d1560000-0000-4000-8000-000000000042', 'd1560000-0000-4000-8000-000000000031', 'd1560000-0000-4000-8000-000000000001',
    'd1560000-0000-4000-8000-000000000011', 'd1560000-0000-4000-8000-000000000022', 'doctor', 'doctor', false, true),
   ('d1560000-0000-4000-8000-000000000043', 'd1560000-0000-4000-8000-000000000032', 'd1560000-0000-4000-8000-000000000002',
-   'd1560000-0000-4000-8000-000000000011', 'd1560000-0000-4000-8000-000000000021', 'pharmacist', 'pharmacist', true, true);
+   'd1560000-0000-4000-8000-000000000011', 'd1560000-0000-4000-8000-000000000021', 'pharmacist', 'pharmacist', true, true),
+  ('d1560000-0000-4000-8000-000000000044', 'd1560000-0000-4000-8000-000000000033', 'd1560000-0000-4000-8000-000000000003',
+   'd1560000-0000-4000-8000-000000000011', 'd1560000-0000-4000-8000-000000000021', 'doctor', 'doctor', true, true);
 insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason) values
   ('d1560000-0000-4000-8000-000000000051', 'd1560000-0000-4000-8000-000000000001', 'doctor', 'facility',
    'd1560000-0000-4000-8000-000000000041', 'd1560000-0000-4000-8000-000000000021', 'Synthetic release switch test'),
   ('d1560000-0000-4000-8000-000000000052', 'd1560000-0000-4000-8000-000000000001', 'doctor', 'facility',
    'd1560000-0000-4000-8000-000000000042', 'd1560000-0000-4000-8000-000000000022', 'Synthetic release switch test'),
   ('d1560000-0000-4000-8000-000000000053', 'd1560000-0000-4000-8000-000000000002', 'pharmacist', 'facility',
-   'd1560000-0000-4000-8000-000000000043', 'd1560000-0000-4000-8000-000000000021', 'Synthetic release switch test');
+   'd1560000-0000-4000-8000-000000000043', 'd1560000-0000-4000-8000-000000000021', 'Synthetic release switch test'),
+  ('d1560000-0000-4000-8000-000000000054', 'd1560000-0000-4000-8000-000000000003', 'doctor', 'facility',
+   'd1560000-0000-4000-8000-000000000044', 'd1560000-0000-4000-8000-000000000021', 'Synthetic release switch test');
 
 -- 1. Both functions as 0156 leaves them.
 select pg_temp.expect('1a both functions: body, owner (the owner of ehr.catalog_versions), SECURITY DEFINER, STABLE, plpgsql, '
@@ -200,6 +214,25 @@ select pg_temp.expect('3e ... it is held, with its count, while the read leaves 
   (select display || ' x' || use_count from ehr.clinician_recent_diagnoses
     where membership_id = 'd1560000-0000-4000-8000-000000000041' and code_system = 'ICD-11' and code = '5A11'));
 
+-- 3f. Three more post-coordinated picks (Rahman's 7230409912 nit: wrong bodies passed every case above, and only the
+-- md5 of 1a caught them), for the second doctor, under the first release (1F40, 1A07, BA00): a pick whose first code
+-- the release lacks is left out (5A11&XS25); '/' is a separator too (BA00/1F40, kept with its display); spaces around
+-- the separator are trimmed from the first code (1A07 & XS25, kept with its display).
+select pg_temp.as_member('staff:156-doctor-two', 'd1560000-0000-4000-8000-000000000044',
+  'd1560000-0000-4000-8000-000000000021');
+set local role hid_ehr_runtime;
+select ehr.record_recent_diagnosis(pick.code_system, pick.code, pick.display), pg_sleep(0.01)
+  from (values (1, 'ICD-11', '5A11&XS25', 'Type 2 diabetes, post-coordinated'),
+               (2, 'ICD-11', 'BA00/1F40', 'Hypertension with malaria'),
+               (3, 'ICD-11', '1A07 & XS25', 'Typhoid fever, severe'))
+       pick(n, code_system, code, display)
+ order by pick.n;
+select pg_temp.expect('3f post-coordinated: a first code the release lacks is left out (5A11&XS25); ''/'' separates '
+  || '(BA00/1F40); spaces around the separator are trimmed (1A07 & XS25); each kept keeps its display',
+  'ICD-11:1A07 & XS25(Typhoid fever, severe)x1 ICD-11:BA00/1F40(Hypertension with malaria)x1', pg_temp.recent());
+reset role;
+select pg_temp.as_member('staff:156-doctor', 'd1560000-0000-4000-8000-000000000041', 'd1560000-0000-4000-8000-000000000021');
+
 -- 4. The switch to the next release.
 update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
 update ehr.catalog_versions set active = true where id = 'd1560000-0000-4000-8000-000000000102';
@@ -211,6 +244,15 @@ select pg_temp.expect('4a after the switch: the new title, the dropped code (1A0
 select pg_temp.expect('4b the listed check follows the switch', 'false true true null',
   pg_temp.listed(array[['ICD-11', '1A07'], ['ICD-11', '5A11'], ['ICD-11', '1F40&XS25'], ['ICD-10', 'A01.0']]));
 reset role;
+select pg_temp.as_member('staff:156-doctor-two', 'd1560000-0000-4000-8000-000000000044',
+  'd1560000-0000-4000-8000-000000000021');
+set local role hid_ehr_runtime;
+select pg_temp.expect('4c the three post-coordinated picks follow the switch on their first codes: 1A07 dropped, '
+  || '5A11 added, BA00 kept',
+  'ICD-11:BA00/1F40(Hypertension with malaria)x1 ICD-11:5A11&XS25(Type 2 diabetes, post-coordinated)x1',
+  pg_temp.recent());
+reset role;
+select pg_temp.as_member('staff:156-doctor', 'd1560000-0000-4000-8000-000000000041', 'd1560000-0000-4000-8000-000000000021');
 
 -- 5. No release active again.
 update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;

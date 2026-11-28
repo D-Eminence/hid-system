@@ -7,7 +7,10 @@
 -- The number is a booking, given in release order at integration; no
 -- migration number appears inside a function body or a CHECK, so
 -- renumbering leaves every md5. This file requires 0152's and 0153's
--- objects (0001-0153 applied); it does not need 0154 or 0155. It is
+-- objects (0001-0153 applied); it does not need 0154 or 0155. Staging
+-- now carries Release G's 0154 (75fbc62a), which alters none of the six
+-- tables and replaces none of the functions pinned here, so this branch
+-- is built and measured on 0001-0154. It is
 -- released alone, never with another file (Rahman's answer 1). The
 -- declaration is signed separately.
 --
@@ -72,10 +75,15 @@
 --    - every other pick (ICD-10 or any other system) comes back as stored;
 --    - the limit applies after picks are left out.
 --    The clinical owner confirmed this on 27 November 2026: while a release
---    is active, an ICD-11 pick the release does not hold is left out of the
---    list, so a clinician is never offered an invalid code again. The
---    diagnosis saved with that code stays recorded on the chart
---    (ehr.diagnoses is not touched), and so does the pick's row.
+--    is active, an ICD-11 pick whose first code the active release does not
+--    hold is left out of the list. What is checked is only that first code
+--    of a pick saved as 'ICD-11' exactly: the rest of a post-coordinated
+--    code (after & or /) is not checked (the list holds stem codes only),
+--    and a pick saved under another spelling of the code system ('icd-11',
+--    say) comes back as stored, as any other code system does (Rahman's
+--    7230409912, item 3). The diagnosis saved with a left-out code stays
+--    recorded on the chart (ehr.diagnoses is not touched), and so does the
+--    pick's row.
 --    It restates SECURITY DEFINER, search_path and STABLE (without STABLE,
 --    CREATE OR REPLACE makes it volatile), and the post-check reads
 --    provolatile, as 0152 does. It ships before any second ICD-11 release
@@ -110,7 +118,7 @@
 --    Billing's trigger on lab.work_items (0167) does not make this file
 --    refuse; it skips a null pair.
 -- 0159 (ORD-11, order notices; #345) ships before this file, but is not
--- on staging 0cfddcc9, so this branch cannot test with it. At #345's
+-- on staging 75fbc62a, so this branch cannot test with it. At #345's
 -- 5857690e (0159 unchanged since b99011fd) its triggers are on
 -- lab.result_releases, lab.result_invalidations, pharmacy.dispensings and
 -- pharmacy.dispensing_reversals, and its functions read ehr.lab_requests,
@@ -164,15 +172,44 @@
 -- "0156: ... so it does not wait; nothing applied; ..." at once. Both are
 -- the runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). No catalogue list is locked: N2 and N3 are
--- plpgsql with no %ROWTYPE or %TYPE, so creating them opens no table. The
--- preconditions read the catalog only and take no table lock.
+-- plpgsql with no %ROWTYPE or %TYPE, so creating them opens no table.
+-- The preconditions (section 0) read the catalog only and open no table:
+-- the constraints on the code columns by name, kind, the columns they read
+-- (conkey) and validated, the functions by md5 of their bodies. Nothing in
+-- section 0 prints a CHECK: pg_get_constraintdef opens the table it prints
+-- for, so behind DDL on one of the six it would wait for the runner's
+-- lock_timeout and fail with the server's message, which the dry run does
+-- not retry (Rahman's 7231134551, item 7; 0158's 935dc278). The printed
+-- definitions are compared in section 1b, under section 1's locks.
 -- What waits while the locks are held, from section 1 to commit: every read
 -- and write of the six tables, whatever the statement, and every read whose
 -- row-level security policy joins one of them. After Release E, 35 policies
 -- on 16 lab tables join lab.work_items, so nearly all lab-api work waits:
 -- result entry, verification and release included (Rahman's 7167493074,
--- item 3). Such a read by a superuser or BYPASSRLS role does not wait (no
--- policy runs); the services' runtime roles do. Writes to the ten tables
+-- item 3). Policies that look a row up in one of the six through a function
+-- wait too, when a row takes them to that lookup (Rahman's 7230409912, item
+-- 1): for a row at the session's facility whose consent check fails (routed
+-- work, or a lapsed consent), pharmacy.work_item_allows and
+-- pharmacy.context_allows look in ehr.order_routes (ehr.order_route_allows,
+-- ehr.order_route_access_allows) before ehr.order_route_access_open() is
+-- checked, so even with cross-facility route access off. That is 14
+-- policies on 7 pharmacy tables (pharmacy.work_items, work_item_events,
+-- work_item_acceptances, dispensings, dispensing_reversals, outbox_events
+-- and imported_medication_evidence), so pharmacy-api's reads and writes,
+-- and through lab.context_allows 4 on lab.imported_evidence and
+-- lab.imported_observations, Lab's imported evidence. Whether such a
+-- statement waits depends on the rows it meets. Measured on 0001-0154
+-- behind 0156's open transaction (cross-facility route access off,
+-- lock_timeout 1 s, each statement run): a count(*) as the Pharmacy runtime
+-- at the pharmacy waited on pharmacy.work_items (one routed item, no
+-- consent) and on pharmacy.outbox_events (one row, no consent), and as the
+-- Lab runtime on lab.imported_evidence (one row, no consent); the same
+-- count at another facility, or on a pharmacy table with no row, ran in
+-- 10-13 ms. Every policy's functions followed to the six through the
+-- catalogue (three levels): no other table's policy reaches them (ehr's
+-- own context_allows reads no route). Such a read by a superuser or
+-- BYPASSRLS role does not wait (no policy runs); the services' runtime
+-- roles do. Writes to the ten tables
 -- whose foreign keys point at the six wait too: the key check locks the
 -- row it points at FOR KEY SHARE, which takes ROW SHARE on that table
 -- (measured: a ROW SHARE request on ehr.order_routes waited):
@@ -194,7 +231,10 @@
 -- - analysed (pg_class.reltuples 0 or more) with reltuples above
 --   5,000,000; or
 -- - never analysed (reltuples -1) and above 2 GiB on disk
---   (pg_relation_size of the table: 2,147,483,648 bytes, 262,144 pages).
+--   (pg_relation_size of the table: 2,147,483,648 bytes, 262,144 pages);
+-- and when the six together hold more than 170,000 pages (each table's
+-- pages the larger of pg_class.relpages and its file's size now; about
+-- 1.3 GiB), the hold's 1 s rule (below).
 -- So it needs no ANALYZE. A fresh install goes on: its six tables are empty,
 -- or on Amazon RDS hold a few demo rows (below), never analysed and far
 -- under 2 GiB.
@@ -212,16 +252,35 @@
 -- with each applier), so a scan of 2 GiB of any of them is about as long as
 -- one of 5,000,000 such routes (357,250 pages), or shorter. A wider real
 -- row puts fewer rows in 2 GiB.
--- Both figures are read under the locks, so no ANALYZE, VACUUM or write can
--- change them before the scans, and pg_relation_size reads the file's size
--- and waits for nothing. Above the bound, or for a measured hold over 1 s,
--- the change is NOT VALID here and a follow-up file validates it.
--- The bound is per table. The row bound counts live rows; VALIDATE's time
--- follows the heap's pages, dead rows included, and the six scans and the
--- route check add up in one hold. So the file lets through six tables just
--- under 5,000,000 rows each, about 4-5 s at Rahman's figure. The file does
--- not check the 1 s rule: the pre-sign measurement on the rehearsal copy
--- does, and the declaration records the hold.
+-- Every figure is read under the locks, so no ANALYZE, VACUUM or write can
+-- change it between the reading and the scans, and pg_relation_size reads
+-- the file's size and waits for nothing. But reltuples and relpages are as
+-- of the table's last VACUUM, ANALYZE or index build: they can lag the
+-- table by what autovacuum lets pass before it analyses again (10% of the
+-- rows plus 50), and by more after a crash, which resets the change
+-- counter. A fresh restore runs no ANALYZE but builds each index, which
+-- sets them (it does not leave -1). So the row bound can be passed by up
+-- to that lag; the page bound below takes the larger of relpages and the
+-- file's size now, which does not lag. Above any bound the change is NOT
+-- VALID here and a follow-up file validates it.
+-- THE HOLD'S 1 S RULE (Rahman's 7230409912, item 2). The row and byte
+-- bounds are per table, and the six scans add up in one hold, VALIDATE's
+-- time following each heap's pages, dead rows included: six tables just
+-- under either bound would take seconds (one table of 2 GiB alone took
+-- 1.0-1.3 s in Rahman's runs). So section 2 also adds the six tables'
+-- pages and refuses above 170,000 pages, about 1.3 GiB: at the slowest
+-- 5.1 microseconds a page measured (below), 0.87 s of scans, plus about
+-- 15 ms for the rest of the hold. The file checks this itself, in every
+-- environment and at every run (the dry run included), so the rule does
+-- not rest on a measurement at pre-sign: the rehearsal copy is the
+-- synthetic fixture (one facility, one patient) and could not show it.
+-- Measured on 0001-0154 with 150,000 fictional rows in each table, made as
+-- the 20,000-row copies below (34,029 pages, 266 MB, analysed), as the
+-- NOSUPERUSER NOBYPASSRLS owner, five runs: the hold 133-184 ms, of which
+-- the six scans 119-170 ms (3.5-5.0 microseconds a page), section 2 with
+-- the lock 5-7 ms. The declaration still records each table's figures from
+-- the runbook's query (who and when: below), and the hold they give at 5.1
+-- microseconds a page.
 -- The note says -1 refuses; here a table never analysed is bounded by its
 -- size on disk instead (the contract lists this among its differences).
 -- ANALYZE FIRST: recommended, not required. Autovacuum may never have
@@ -245,14 +304,19 @@
 --   and pg_relation_size from pg_class;
 -- - when: finished before the deploy is dispatched;
 -- - recorded: the time and those figures in the schema declaration's
---   evidence. The builder cannot reach production, so production's sizes
---   come from there, and the hold from the rehearsal copy at pre-sign.
+--   evidence, with the six tables' pages added and the hold they give at
+--   5.1 microseconds a page. The builder cannot reach production, so
+--   production's sizes come from there; the file refuses above 170,000
+--   pages whether or not the step was run.
 -- An ANALYZE or autovacuum still running on any of the six holds SHARE
 -- UPDATE EXCLUSIVE, which section 1's NOWAIT cannot pass, and a NOWAIT
 -- request never cancels an autovacuum: the file stops after 5 seconds with
 -- the busy refusal, nothing applied (measured: behind an open ANALYZE of
--- lab.work_items, 5.0 s). The dry run tries again, up to 20 times in 5
--- minutes; the apply does not, so the release stops and is run again.
+-- lab.work_items, 5.0 s). So does DDL held or queued on one of the six
+-- (another lane's ALTER TABLE, say): section 0 opens no table, so it is
+-- section 1's NOWAIT that meets it (measured: 4.98 s). The dry run tries
+-- again, up to 20 times in 5 minutes; the apply does not, so the release
+-- stops and is run again.
 --
 -- NO ROWS READ AS THE MIGRATOR (Rahman's point 3). All six tables force row
 -- security; as a NOSUPERUSER NOBYPASSRLS owner, a count(*) runs the
@@ -264,7 +328,21 @@
 -- whole transaction, so section 0 keeps the counts it finds (an earlier
 -- file's writes, in a dry run of several files) in a setting for this
 -- transaction only (hid.m0156_writes), and section 9 compares with them.
--- The size bound needs no such baseline. In a fresh install a table that an
+-- The size bound needs no such baseline.
+-- ONE TRANSACTION. The file works only inside one transaction: the
+-- runner's (plan, dry run and apply each run a file in one), the
+-- rehearsal's, the suites' (psql inside BEGIN), or psql --single-transaction
+-- (-1) with ON_ERROR_STOP. 0096 has the same dependency. Under plain
+-- psql -f each statement commits on its own, and section 0's mark
+-- (hid.m0156_writes) is gone by section 1: section 1 then refuses before
+-- any lock or change (55000 "0156: runs only inside one transaction ...;
+-- nothing applied"), and with ON_ERROR_STOP psql stops there. Without
+-- ON_ERROR_STOP psql goes on: sections 3-8 would each commit, and section 9
+-- refuses with a "0156: " 55000 that says so. That leaves the schema
+-- changed with no ledger row, and the runner then answers "0156: already
+-- applied"; the owner decides from there (the undo below, or a ledger row
+-- by hand). Do not run it that way.
+-- In a fresh install a table that an
 -- earlier file wrote rows to is never analysed and has pages: on Amazon RDS
 -- (where the role rds_superuser exists) 0102 seeds the sealed demo story,
 -- with 3 diagnoses and 3 lab requests (0102:813-886) and, through the order
@@ -282,66 +360,246 @@
 -- the apply, a transaction a file, goes on. So there too 0156 goes in a
 -- release of its own, after 0102.
 --
--- Undo (by hand only, owner-signed, and only before any name-only row is
--- saved):
--- First both settings go off (LAB_REQUEST_NAME_ONLY_ENABLED and
--- DIAGNOSIS_NAME_ONLY_ENABLED false, ehr-api restarted). The catalogue
--- status reports them from the settings alone, so with one still on over a
--- schema without 0156 the website offers "Use as written" and the save
--- fails on NOT NULL (23502, which ehr-api answers as a 500).
--- Check first. Before step a, look in each of the six tables for a row
--- whose code pair is null: test_code is null in ehr.lab_requests,
--- lab.work_items and lab.order_route_result_reports; code is null in
--- ehr.diagnoses and lab.work_item_requested_tests; kind = 'lab_request'
--- and test_code is null in ehr.order_routes. Look as a role that row
--- security does not limit (a superuser, or a role with BYPASSRLS): as the
--- tables' NOSUPERUSER NOBYPASSRLS owner the policies hide the rows of four
--- of the six (measured below), so a look there can find none. If any such
--- row exists, the undo must not run as written: a name-only row makes step
--- a's VALIDATE fail (23514).
--- If a VALIDATE in step a still fails, stop, and drop every CHECK that step
--- a added (the ten NOT NULL CHECKs and order_routes_kind_0086_ck) before
--- trying again: each was committed NOT VALID, and until it is dropped it
--- refuses every new name-only save.
--- a. Before the main transaction, for each of the ten columns: add CHECK
---    (col IS NOT NULL) NOT VALID and commit (ACCESS EXCLUSIVE, briefly:
---    NOWAIT, as section 1); and on ehr.order_routes add 0086's kind check
---    (0086:6377-6390) as it was, under a temporary name
---    (order_routes_kind_0086_ck), NOT VALID, the same way. Then VALIDATE
---    each in its own transaction, with lock_timeout 5s (SHARE UPDATE
---    EXCLUSIVE: reads and writes go on; one queued behind an autovacuum
---    blocks no read or write while it waits). In the same transaction as
---    the ADD, the scan would run under the ADD's ACCESS EXCLUSIVE.
--- b. The main transaction: section 1's NOWAIT step on the six tables, with
---    both refusals; SET NOT NULL on the ten columns (each skips its scan, as
---    a validated CHECK proves it) and drop the ten CHECKs of step a; drop
---    the five pair CHECKs; drop this file's order_routes_kind_ck and RENAME
---    CONSTRAINT order_routes_kind_0086_ck TO order_routes_kind_ck (catalog
---    only, so no route is scanned under the six locks); put back 0153's
---    ehr.recent_diagnoses (md5 48c0dbad4f4d53fa6fbc6a1e5e0a35ac, STABLE,
---    SECURITY DEFINER and its search_path restated) and 0153's comment on
---    it; drop ehr.catalog_diagnosis_listed and remove its lines from
---    runtime-grants.sql in the same release.
--- The ledger row stays. Measured with the 20,000-row data below, as the
--- NOSUPERUSER NOBYPASSRLS owner: step a's eleven VALIDATEs each held SHARE
--- UPDATE EXCLUSIVE only (the kind check's 11.6 ms); in step b, after the
--- locks, every SET NOT NULL skipped its scan (0.5-0.9 ms each), the kind
--- check's drop and rename took 0.6 ms (putting it back with ADD CONSTRAINT
--- scanned the 20,000 routes for 42.7 ms in review), and all of step b's
--- statements about 7 ms. The six tables, their constraints, both functions,
--- their grants and comments then matched 0001-0153's exactly.
+-- UNDO (by hand only, owner-signed; only before any name-only row is
+-- saved, and only while 0156 is the newest applied file that needs it).
+-- Run as the role that owns the six tables (the migration role), with psql
+-- and ON_ERROR_STOP, each step's transactions as written. Amazon RDS has no
+-- superuser and no BYPASSRLS role, and none is needed. In order:
+-- 1. Both settings off (LAB_REQUEST_NAME_ONLY_ENABLED and
+--    DIAGNOSIS_NAME_ONLY_ENABLED false, ehr-api restarted). The catalogue
+--    status reports them from the settings alone, so with one still on over
+--    a schema without 0156 the website offers "Use as written" and the save
+--    fails on NOT NULL (23502, which ehr-api answers as a 500).
+-- 2. Step 0, check first. It changes nothing; it stops the undo when a
+--    later file needs 0156 or a name-only row is saved.
+-- 3. Step a, then step b.
+-- 4. 0156's two lines out of runtime-grants.sql (the GRANT and the REVOKE
+--    on ehr.catalog_diagnosis_listed) before the next role bootstrap, not
+--    merely in the same release: the GRANT has no guard, so with the
+--    function dropped the bootstrap fails with 42883 until they go.
+-- The ledger row stays.
+-- Later files first (the clinical owner's call on #258, 7241746749;
+-- Rahman's 7230409912, item 6). The undo runs only while 0156 is the
+-- newest applied file that needs it. 0158 (ORD-6 groups, #350; its final
+-- number is given at integration, and its file ends
+-- _lab_request_groups.sql), 0179 and 0180 build on 0156, and 0180 may call
+-- ehr.catalog_diagnosis_listed, which this undo drops; any later file that
+-- requires 0156 says so in its header. Undone after 0158, 0156's undo
+-- leaves a state no file can move forward from: 0158 refuses to run again
+-- ("0001-0153 and 0156 must be applied first"), and 0156 refuses its own
+-- pin on lab.validate_work_item(), whose body is then 0158's. So with such
+-- a file applied, undo it first by its own undo, or do not undo 0156.
+-- 0158's undo (its header) drops its guard, the trigger
+-- lab_requests_group_fixed and ehr.lab_request_group_fixed(), and puts
+-- back 0156's lab.validate_work_item() (md5
+-- efac15072e0a6e68dff199026ff6f73e). Its two request_group_id columns stay,
+-- with the groups written, and so does its ledger row. So step 0a takes
+-- 0158 as undone when its row is there but its guard is gone and the
+-- validator is 0156's, whether its columns stay or were dropped since
+-- (Rahman's 7231133313, undo nits). With 0158 applied: 0158's undo, then
+-- this one; afterwards 0156 applies again, and 0158 again once its columns
+-- are dropped (0158's own rule).
+-- Step 0a, the ledger: it refuses (55000) on 0158 (unless undone), 0179 or
+-- 0180, then lists every applied file after 0156; read each one's header,
+-- and stop if it requires 0156.
+--   do $undo0156$
+--   declare
+--     later text;
+--   begin
+--     select string_agg(ledger.version, ', ' order by ledger.version) into later
+--       from migration.schema_migrations ledger
+--      where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
+--        and (left(ledger.version, 4) in ('0158', '0179', '0180')
+--             or ledger.version like '%\_lab\_request\_groups.sql')
+--        and not (ledger.version like '%\_lab\_request\_groups.sql'
+--                 and to_regprocedure('ehr.lab_request_group_fixed()') is null
+--                 and not exists (select 1 from pg_trigger trigger_row
+--                                  where trigger_row.tgrelid = 'ehr.lab_requests'::regclass
+--                                    and trigger_row.tgname = 'lab_requests_group_fixed')
+--                 and (select md5(proc.prosrc) from pg_proc proc
+--                       where proc.oid = 'lab.validate_work_item()'::regprocedure)
+--                     = 'efac15072e0a6e68dff199026ff6f73e');
+--     if later is not null then
+--       raise exception using errcode = '55000',
+--         message = 'undo 0156: ' || later || ' needs 0156; undo it first, or do not undo 0156';
+--     end if;
+--   end
+--   $undo0156$;
+--   select ledger.version from migration.schema_migrations ledger
+--    where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
+--    order by ledger.version;
+-- Step 0b, a row whose code pair is null, in each of the six tables. The
+-- six force row security, and as their NOSUPERUSER NOBYPASSRLS owner the
+-- policies hide the rows of four of them (measured below): a plain look
+-- there answers false. So each table is looked at in a transaction of its
+-- own that lifts FORCE for itself and is rolled back, which lets the owner
+-- read every row, with row_security off, so that a look a policy would
+-- still filter fails (42501) instead of answering false (Rahman's
+-- 7230409912, item 4). The lock is NOWAIT (ACCESS EXCLUSIVE for one scan of
+-- that table); if it is busy, run that transaction again. For
+-- ehr.lab_requests:
+--   begin;
+--   set local row_security = off;
+--   lock table ehr.lab_requests in access exclusive mode nowait;
+--   alter table ehr.lab_requests no force row level security;
+--   select exists (select 1 from ehr.lab_requests where test_code is null);
+--   rollback;
+-- and the same transaction, with its table and condition, for
+-- ehr.diagnoses (code is null), ehr.order_routes (kind = 'lab_request' and
+-- test_code is null), lab.work_items (test_code is null),
+-- lab.work_item_requested_tests (code is null) and
+-- lab.order_route_result_reports (test_code is null). If any answers true,
+-- the undo must not run as written: a name-only row makes step a's
+-- VALIDATE fail (23514).
+-- Step a, before the main transaction. Each table's NOT NULL CHECKs, NOT
+-- VALID, in a transaction of their own (ACCESS EXCLUSIVE, briefly, NOWAIT:
+-- busy, run it again), and 0086's route kind check (0086:6377-6390) under a
+-- temporary name the same way; then each of the eleven validated in a
+-- transaction of its own (SHARE UPDATE EXCLUSIVE: reads and writes go on;
+-- lock_timeout 5 s, so one queued behind an autovacuum gives up instead of
+-- holding up reads and writes). In the transaction of the ADD, the scan
+-- would run under the ADD's ACCESS EXCLUSIVE.
+--   begin;
+--   lock table ehr.lab_requests in access exclusive mode nowait;
+--   alter table ehr.lab_requests
+--     add constraint lab_requests_test_code_system_undo_nn check (test_code_system is not null) not valid,
+--     add constraint lab_requests_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table ehr.diagnoses in access exclusive mode nowait;
+--   alter table ehr.diagnoses
+--     add constraint diagnoses_code_system_undo_nn check (code_system is not null) not valid,
+--     add constraint diagnoses_code_undo_nn check (code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.work_items in access exclusive mode nowait;
+--   alter table lab.work_items
+--     add constraint work_items_test_code_system_undo_nn check (test_code_system is not null) not valid,
+--     add constraint work_items_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.work_item_requested_tests in access exclusive mode nowait;
+--   alter table lab.work_item_requested_tests
+--     add constraint work_item_requested_tests_code_system_undo_nn check (code_system is not null) not valid,
+--     add constraint work_item_requested_tests_code_undo_nn check (code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table lab.order_route_result_reports
+--     add constraint order_route_result_reports_test_code_system_undo_nn
+--       check (test_code_system is not null) not valid,
+--     add constraint order_route_result_reports_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table ehr.order_routes in access exclusive mode nowait;
+--   alter table ehr.order_routes add constraint order_routes_kind_0086_ck check (
+--     (kind = 'lab_request' and source_lab_request_id is not null and source_prescription_id is null
+--       and test_code_system is not null and test_code is not null and test_display is not null
+--       and priority is not null and requested_at is not null
+--       and medication_code_system is null and medication_code is null and medication_display is null
+--       and dose_quantity is null and dose_unit is null and route_code is null and frequency is null
+--       and instructions is null and starts_on is null and ends_on is null and prescribed_at is null
+--       and pharmacy_work_item_id is null)
+--     or (kind = 'prescription' and source_prescription_id is not null and source_lab_request_id is null
+--       and medication_display is not null and frequency is not null and instructions is not null
+--       and prescribed_at is not null
+--       and test_code_system is null and test_code is null and test_display is null and priority is null
+--       and specimen_type_code is null and clinical_information is null and requested_at is null
+--       and lab_work_item_id is null)) not valid;
+--   commit;
+--   then eleven times, once for each CHECK just added, in the order added:
+--   begin;
+--   set local lock_timeout = '5s';
+--   alter table ehr.lab_requests validate constraint lab_requests_test_code_system_undo_nn;
+--   commit;
+-- If a VALIDATE in step a fails, stop, and drop step a's CHECKs at once.
+-- By step a both settings are off, so no new name-only save comes; but
+-- each CHECK was committed NOT VALID, and until it is dropped it refuses
+-- every insert and every update of a row whose code pair is null, in all
+-- six tables (Rahman's 7230409912, item 5): a name-only diagnosis's status
+-- change, the cancelling of a name-only lab request (ehr-api answers 400
+-- INVALID_CLINICAL_DATA), Lab's work on a name-only item, a name-only
+-- route's changes and its result reports, and sending an existing
+-- name-only request to Lab. Drop them by these eleven names, and only
+-- these: the length CHECKs of 0004 and 0018 have close automatic names
+-- (lab_requests_test_code_check and the like) and stay.
+--   begin;
+--   lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
+--     lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table ehr.lab_requests drop constraint if exists lab_requests_test_code_system_undo_nn,
+--     drop constraint if exists lab_requests_test_code_undo_nn;
+--   alter table ehr.diagnoses drop constraint if exists diagnoses_code_system_undo_nn,
+--     drop constraint if exists diagnoses_code_undo_nn;
+--   alter table lab.work_items drop constraint if exists work_items_test_code_system_undo_nn,
+--     drop constraint if exists work_items_test_code_undo_nn;
+--   alter table lab.work_item_requested_tests drop constraint if exists work_item_requested_tests_code_system_undo_nn,
+--     drop constraint if exists work_item_requested_tests_code_undo_nn;
+--   alter table lab.order_route_result_reports
+--     drop constraint if exists order_route_result_reports_test_code_system_undo_nn,
+--     drop constraint if exists order_route_result_reports_test_code_undo_nn;
+--   alter table ehr.order_routes drop constraint if exists order_routes_kind_0086_ck;
+--   commit;
+-- With a name-only row saved, the undo does not run (step 0b).
+-- Step b, the main transaction: the six tables in one NOWAIT statement, as
+-- section 1 (busy: run it again). SET NOT NULL comes first, in statements of
+-- their own: each skips its scan, since a validated CHECK proves the column
+-- holds no null. Step a's CHECKs and the pair CHECKs are dropped after it:
+-- in one ALTER TABLE, DROP CONSTRAINT runs first, and SET NOT NULL would
+-- then scan the table under the six locks. 0086's kind check is renamed
+-- back, so no route is scanned either.
+--   begin;
+--   set local lock_timeout = '5s';
+--   lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
+--     lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table ehr.lab_requests alter column test_code_system set not null, alter column test_code set not null;
+--   alter table ehr.diagnoses alter column code_system set not null, alter column code set not null;
+--   alter table lab.work_items alter column test_code_system set not null, alter column test_code set not null;
+--   alter table lab.work_item_requested_tests alter column code_system set not null, alter column code set not null;
+--   alter table lab.order_route_result_reports alter column test_code_system set not null,
+--     alter column test_code set not null;
+--   alter table ehr.lab_requests drop constraint lab_requests_test_code_system_undo_nn,
+--     drop constraint lab_requests_test_code_undo_nn, drop constraint lab_requests_test_code_pair_ck;
+--   alter table ehr.diagnoses drop constraint diagnoses_code_system_undo_nn, drop constraint diagnoses_code_undo_nn,
+--     drop constraint diagnoses_code_pair_ck;
+--   alter table lab.work_items drop constraint work_items_test_code_system_undo_nn,
+--     drop constraint work_items_test_code_undo_nn, drop constraint work_items_test_code_pair_ck;
+--   alter table lab.work_item_requested_tests drop constraint work_item_requested_tests_code_system_undo_nn,
+--     drop constraint work_item_requested_tests_code_undo_nn, drop constraint work_item_requested_tests_code_pair_ck;
+--   alter table lab.order_route_result_reports
+--     drop constraint order_route_result_reports_test_code_system_undo_nn,
+--     drop constraint order_route_result_reports_test_code_undo_nn,
+--     drop constraint order_route_result_reports_test_code_pair_ck;
+--   alter table ehr.order_routes drop constraint order_routes_kind_ck;
+--   alter table ehr.order_routes rename constraint order_routes_kind_0086_ck to order_routes_kind_ck;
+--   -- 0153's read: 0153's statement at 0153:157-190, with CREATE OR REPLACE for CREATE (body md5
+--   -- 48c0dbad4f4d53fa6fbc6a1e5e0a35ac; it keeps its owner and grants), then 0153's comment on it (0153:210-211).
+--   drop function ehr.catalog_diagnosis_listed(text, text);
+--   commit;
+-- Measured with the 20,000-row data below, as the NOSUPERUSER NOBYPASSRLS
+-- owner: step a's eleven VALIDATEs each held SHARE UPDATE EXCLUSIVE only
+-- (the kind check's 11.6 ms); in step b, after the locks, every SET NOT
+-- NULL skipped its scan (0.5-0.9 ms each), the kind check's drop and
+-- rename took 0.6 ms (putting it back with ADD CONSTRAINT scanned the
+-- 20,000 routes for 42.7 ms in review), and all of step b's statements
+-- about 7 ms. The six tables, their constraints, both functions, their
+-- grants and comments then matched 0001-0153's exactly; that is on
+-- 0001-0154 with no file after 0156 (the suite's A3 and A6).
+-- The suites: services/ehr-api/database/tests/name-only-codes and
+-- diagnosis-release-switch, which the migration rehearsal (CI) and
+-- check:db run on every build, as for every suite in that directory.
 --
--- Measured on throwaway PostgreSQL 16 with 0001-0153 applied and about
--- 20,000 rows of fictional data in each of the six tables, analysed; ten
--- runs with a superuser applier and ten with a NOSUPERUSER NOBYPASSRLS
--- applier that owns the tables:
--- - the hold, from section 1 to the end of COMMIT: 34-44 ms (median 39.1)
---   and 37-52 ms (median 40.1); the whole file 47-70 ms;
--- - in one run with each applier: section 0, before any lock, 14-22 ms;
---   the lock 1.2-1.4 ms; the size bound 0.9-1.0 ms; each pair's VALIDATE
---   2.0-8.4 ms and the route check's 8.7 ms (one scan of 20,000 rows
---   each); the two functions, their grants and comments 2.1-2.4 ms; the
---   post-checks 8.1-8.4 ms;
+-- Measured on throwaway PostgreSQL 16 with 0001-0154 applied (staging
+-- 75fbc62a's runner) and about 20,000 rows of fictional data in each of the
+-- six tables, analysed; ten runs with a superuser applier and ten with a
+-- NOSUPERUSER NOBYPASSRLS applier that owns the tables (re-taken with this
+-- file on 28 November 2026):
+-- - the hold, from section 1 to the end of COMMIT: 29.6-34.2 ms (median
+--   30.5) and 32.9-49.0 ms (median 34.9); the whole file 40.8-74.9 ms;
+-- - in one run with each applier: section 0, before any lock, 12.0-13.9
+--   ms; the lock 0.9-1.0 ms; section 1b's printed CHECKs 3.6 ms; the size
+--   bound 0.8 ms; the five pairs' VALIDATEs 12.3-12.4 ms and the route
+--   check's 6.6-6.8 ms (one scan of 20,000 rows each); the two functions,
+--   their grants and comments 1.4-1.8 ms; the post-checks 5.2-5.4 ms;
 -- - pg_locks before commit: ACCESS EXCLUSIVE (and VALIDATE's SHARE UPDATE
 --   EXCLUSIVE) on the six tables, and no other relation;
 -- - pg_stat_xact_user_tables before commit: no row inserted, updated or
@@ -353,15 +611,19 @@
 --   ehr.order_routes and lab.order_route_result_reports, whose policies let
 --   the owner read, it returned every row in 17 ms and 2.5 ms. So the file
 --   runs no policy per row;
--- - behind an open read of any one of the six tables, the file stops after
---   4.99-5.02 s with section 1's 55P03, nothing applied (both appliers);
---   with an earlier migration's lock held in the same transaction it stops
---   at once (25-32 ms) with the one-attempt text; the runner's dry run
---   retries it.
+-- - behind an open read of, or DDL held on, ehr.diagnoses or
+--   lab.order_route_result_reports, the file stops after 4.98-4.99 s with
+--   section 1's 55P03, nothing applied; with an earlier migration's lock
+--   held in the same transaction it stops at once (19-23 ms) with the
+--   one-attempt text; the runner's dry run behind DDL retries it and
+--   passes when the DDL is gone (the NOSUPERUSER NOBYPASSRLS owner, on
+--   0001-0154).
 --
--- 0. Preconditions (catalog reads only; 55000 and nothing applied), and
---    the six tables' write counts so far, for section 9.
--- 1. The locks.             2. The size bound (under the locks).
+-- 0. Preconditions (catalog reads only, no table opened; 55000 and
+--    nothing applied), and the six tables' write counts so far, for
+--    section 9.
+-- 1. The locks.             1b. The CHECKs as printed (under the locks).
+-- 2. The size bound (under the locks).
 -- 3. The five pairs (N1).   4. The route's kind check (N1).
 -- 5. N2.                    6. N3.
 -- 7. Grants (here and in runtime-grants.sql).
@@ -378,7 +640,9 @@ begin
      or to_regprocedure('ehr.recent_diagnoses(integer)') is null then
     raise exception using errcode = '55000', message = '0156: 0001-0153 (0152 and 0153) must be applied first';
   end if;
-  -- b. Already applied: every pair, the route's kind check and both functions as this file leaves them.
+  -- b. Already applied, read in the catalog only (printing a CHECK opens its table, section 1b): the ten columns
+  -- nullable, the five pair CHECKs by name, validated, on their pair (conkey), the route's kind check validated, and
+  -- both functions' bodies as this file leaves them.
   if (select count(*) from pg_attribute attribute_row
        where not attribute_row.attisdropped and not attribute_row.attnotnull
          and (attribute_row.attrelid, attribute_row.attname) in (
@@ -390,16 +654,20 @@ begin
                ('lab.order_route_result_reports'::regclass, 'test_code_system'),
                ('lab.order_route_result_reports'::regclass, 'test_code'))) = 10
      and (select count(*) from pg_constraint constraint_row
-           where constraint_row.convalidated
-             and (constraint_row.conrelid, constraint_row.conname, md5(pg_get_constraintdef(constraint_row.oid))) in (
-                   ('ehr.lab_requests'::regclass, 'lab_requests_test_code_pair_ck', md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('ehr.diagnoses'::regclass, 'diagnoses_code_pair_ck', md5('CHECK (((code_system IS NULL) = (code IS NULL)))')),
-                   ('lab.work_items'::regclass, 'work_items_test_code_pair_ck', md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_pair_ck',
-                    md5('CHECK (((code_system IS NULL) = (code IS NULL)))')),
+           where constraint_row.contype = 'c' and constraint_row.convalidated
+             and (constraint_row.conrelid, constraint_row.conname,
+                  (select string_agg(attribute_row.attname, ',' order by attribute_row.attname) from pg_attribute attribute_row
+                    where attribute_row.attrelid = constraint_row.conrelid
+                      and attribute_row.attnum = any(constraint_row.conkey))) in (
+                   ('ehr.lab_requests'::regclass, 'lab_requests_test_code_pair_ck', 'test_code,test_code_system'),
+                   ('ehr.diagnoses'::regclass, 'diagnoses_code_pair_ck', 'code,code_system'),
+                   ('lab.work_items'::regclass, 'work_items_test_code_pair_ck', 'test_code,test_code_system'),
+                   ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_pair_ck', 'code,code_system'),
                    ('lab.order_route_result_reports'::regclass, 'order_route_result_reports_test_code_pair_ck',
-                    md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'da75b1703689457cdb6b35053a48af52'))) = 6
+                    'test_code,test_code_system'))) = 5
+     and exists (select 1 from pg_constraint constraint_row
+                  where constraint_row.conrelid = 'ehr.order_routes'::regclass and constraint_row.contype = 'c'
+                    and constraint_row.conname = 'order_routes_kind_ck' and constraint_row.convalidated)
      and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.recent_diagnoses(integer)'))
          = '034774a650aacf33a366e186d15cd5d7'
      and (select md5(proc.prosrc) from pg_proc proc
@@ -429,11 +697,14 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0156: these columns are not as 0001-0153 left them: ' || mismatch;
   end if;
-  -- d. The constraints on the twelve code columns, exactly: the length CHECKs and 0086's route kind check, by
-  -- their printed definitions (the kind check by md5). None of this file's names exists.
+  -- d. The constraints on the twelve code columns, exactly, in the catalog only: the length CHECKs and 0086's route
+  -- kind check by name, kind, the columns they read (conkey) and validated. None of this file's names exists. Their
+  -- printed definitions are compared under the locks (section 1b): printing a CHECK opens its table.
   select string_agg(coalesce(found.conname, expected.conname), ', ') into mismatch
-    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype,
-                 md5(pg_get_constraintdef(constraint_row.oid)) as definition_md5
+    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype, constraint_row.convalidated,
+                 (select string_agg(attribute_row.attname, ',' order by attribute_row.attname) from pg_attribute attribute_row
+                   where attribute_row.attrelid = constraint_row.conrelid
+                     and attribute_row.attnum = any(constraint_row.conkey)) as key_columns
             from pg_constraint constraint_row
            where constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
                    'ehr.order_routes'::regclass, 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
@@ -443,20 +714,21 @@ begin
                             and attribute_row.attnum = any(constraint_row.conkey)
                             and attribute_row.attname in ('test_code_system', 'test_code', 'code_system', 'code'))) found
     full join (values
-      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', md5('CHECK (((length(test_code_system) >= 1) AND (length(test_code_system) <= 255)))')),
-      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', md5('CHECK (((length(test_code) >= 1) AND (length(test_code) <= 100)))')),
-      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', md5('CHECK (((length(code_system) >= 1) AND (length(code_system) <= 255)))')),
-      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', md5('CHECK (((length(code) >= 1) AND (length(code) <= 100)))')),
-      ('lab.work_items'::regclass, 'work_items_test_code_system_check', md5('CHECK (((length(btrim(test_code_system)) >= 1) AND (length(btrim(test_code_system)) <= 255)))')),
-      ('lab.work_items'::regclass, 'work_items_test_code_check', md5('CHECK (((length(btrim(test_code)) >= 1) AND (length(btrim(test_code)) <= 100)))')),
-      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', md5('CHECK (((length(btrim(code_system)) >= 1) AND (length(btrim(code_system)) <= 255)))')),
-      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', md5('CHECK (((length(btrim(code)) >= 1) AND (length(btrim(code)) <= 100)))')),
-      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', md5('CHECK (((test_code_system IS NULL) OR ((length(test_code_system) >= 1) AND (length(test_code_system) <= 255))))')),
-      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', md5('CHECK (((test_code IS NULL) OR ((length(test_code) >= 1) AND (length(test_code) <= 100))))')),
-      ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'e26083a62f5b32553520f82676fca2aa')
-    ) expected(conrelid, conname, definition_md5)
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', 'test_code_system'),
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', 'test_code'),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', 'code_system'),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', 'code'),
+      ('lab.work_items'::regclass, 'work_items_test_code_system_check', 'test_code_system'),
+      ('lab.work_items'::regclass, 'work_items_test_code_check', 'test_code'),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', 'code_system'),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', 'code'),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', 'test_code_system'),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', 'test_code'),
+      ('ehr.order_routes'::regclass, 'order_routes_kind_ck',
+       'clinical_information,dose_quantity,dose_unit,ends_on,frequency,instructions,kind,lab_work_item_id,medication_code,medication_code_system,medication_display,pharmacy_work_item_id,prescribed_at,priority,requested_at,route_code,source_lab_request_id,source_prescription_id,specimen_type_code,starts_on,test_code,test_code_system,test_display')
+    ) expected(conrelid, conname, key_columns)
       on expected.conrelid = found.conrelid and expected.conname = found.conname
-         and expected.definition_md5 = found.definition_md5 and found.contype = 'c'
+         and expected.key_columns = found.key_columns and found.contype = 'c' and found.convalidated
    where found.conname is null or expected.conname is null;
   if mismatch is not null then
     raise exception using errcode = '55000',
@@ -529,13 +801,16 @@ begin
   end if;
   -- g. The six tables' writes so far in this transaction (an earlier file's, in a dry run of several files), kept
   -- for this transaction only, so that section 9 counts only what is written while this file runs.
+  -- It is also the mark that sections 1 and 9 look for: set for this transaction only, it is gone in a later
+  -- statement that runs in a transaction of its own.
   perform set_config('hid.m0156_writes',
-    (select jsonb_object_agg(statistics.relid::text,
-                             statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del)::text
-       from pg_stat_xact_user_tables statistics
-      where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
-                                 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
-                                 'lab.order_route_result_reports'::regclass)), true);
+    coalesce((select jsonb_object_agg(statistics.relid::text,
+                                      statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del)::text
+                from pg_stat_xact_user_tables statistics
+               where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                                          'ehr.order_routes'::regclass, 'lab.work_items'::regclass,
+                                          'lab.work_item_requested_tests'::regclass,
+                                          'lab.order_route_result_reports'::regclass)), '{}'), true);
 end
 $$;
 
@@ -554,6 +829,13 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
 begin
+  -- One transaction only: section 0's mark is set for its transaction alone, so without it each statement of this
+  -- file would commit on its own (plain psql -f). Refused here, before any lock or change.
+  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+    raise exception using errcode = '55000',
+      message = '0156: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+        || 'nothing applied';
+  end if;
   loop
     attempt := attempt + 1;
     begin
@@ -581,12 +863,59 @@ begin
 end
 $locks$;
 
+-- 1b. Under the locks: the constraints on the code columns by their printed
+-- definitions (the kind check by md5), else 55000 and nothing applied.
+-- pg_get_constraintdef opens the table it prints for; all six are held by
+-- section 1, and the CASE prints only theirs whatever plan is chosen.
+do $$
+declare
+  mismatch text;
+begin
+  select string_agg(coalesce(found.conname, expected.conname), ', ') into mismatch
+    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype,
+                 case when constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                             'ehr.order_routes'::regclass, 'lab.work_items'::regclass,
+                             'lab.work_item_requested_tests'::regclass, 'lab.order_route_result_reports'::regclass)
+                      then md5(pg_get_constraintdef(constraint_row.oid)) end as definition_md5
+            from pg_constraint constraint_row
+           where constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                   'ehr.order_routes'::regclass, 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                   'lab.order_route_result_reports'::regclass)
+             and exists (select 1 from pg_attribute attribute_row
+                          where attribute_row.attrelid = constraint_row.conrelid
+                            and attribute_row.attnum = any(constraint_row.conkey)
+                            and attribute_row.attname in ('test_code_system', 'test_code', 'code_system', 'code'))) found
+    full join (values
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', md5('CHECK (((length(test_code_system) >= 1) AND (length(test_code_system) <= 255)))')),
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', md5('CHECK (((length(test_code) >= 1) AND (length(test_code) <= 100)))')),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', md5('CHECK (((length(code_system) >= 1) AND (length(code_system) <= 255)))')),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', md5('CHECK (((length(code) >= 1) AND (length(code) <= 100)))')),
+      ('lab.work_items'::regclass, 'work_items_test_code_system_check', md5('CHECK (((length(btrim(test_code_system)) >= 1) AND (length(btrim(test_code_system)) <= 255)))')),
+      ('lab.work_items'::regclass, 'work_items_test_code_check', md5('CHECK (((length(btrim(test_code)) >= 1) AND (length(btrim(test_code)) <= 100)))')),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', md5('CHECK (((length(btrim(code_system)) >= 1) AND (length(btrim(code_system)) <= 255)))')),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', md5('CHECK (((length(btrim(code)) >= 1) AND (length(btrim(code)) <= 100)))')),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', md5('CHECK (((test_code_system IS NULL) OR ((length(test_code_system) >= 1) AND (length(test_code_system) <= 255))))')),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', md5('CHECK (((test_code IS NULL) OR ((length(test_code) >= 1) AND (length(test_code) <= 100))))')),
+      ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'e26083a62f5b32553520f82676fca2aa')
+    ) expected(conrelid, conname, definition_md5)
+      on expected.conrelid = found.conrelid and expected.conname = found.conname
+         and expected.definition_md5 = found.definition_md5 and found.contype = 'c'
+   where found.conname is null or expected.conname is null;
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = '0156: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
+  end if;
+end
+$$;
+
 -- 2. The size bound, read under the locks, without reading a row: an
 -- analysed table above 5,000,000 rows (reltuples), or a table never analysed
--- (reltuples -1) above 2 GiB on disk (pg_relation_size), refuses.
+-- (reltuples -1) above 2 GiB on disk (pg_relation_size), refuses; and so do
+-- the six together above 170,000 pages (the hold's 1 s rule).
 do $$
 declare
   too_large text;
+  total_pages bigint;
 begin
   select string_agg(format('%s (reltuples %s, %s bytes)', relation.oid::regclass, relation.reltuples::bigint,
                            pg_relation_size(relation.oid)), ', ' order by relation.oid::regclass::text)
@@ -603,6 +932,21 @@ begin
       hint = 'The bound is 5,000,000 rows for an analysed table and 2 GiB (2147483648 bytes) on disk for one never '
         || 'analysed (reltuples -1); ANALYZE gives a never-analysed table its row count (docs/MIGRATION_RUNBOOK.md, '
         || '"Before 0156"). Above the bound the pair checks go in NOT VALID with a follow-up file.';
+  end if;
+  -- The hold's 1 s rule: the six scans run in one hold, and each takes time by its heap's pages. Each table's pages
+  -- are the larger of pg_class.relpages and its file's size now (relpages lags as reltuples does; the file's size
+  -- does not).
+  select sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) into total_pages
+    from pg_class relation
+   where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                          'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                          'lab.order_route_result_reports'::regclass);
+  if total_pages > 170000 then
+    raise exception using errcode = '55000',
+      message = format('0156: too long to validate here: the six tables hold %s pages together, above 170000 (the '
+        || 'hold''s 1 s rule); nothing applied', total_pages),
+      hint = 'VALIDATE scans every page of the six under the locks. Above 170,000 pages (about 1.3 GiB) the hold '
+        || 'could pass 1 s; the pair checks then go in NOT VALID with a follow-up file (0156''s header, THE SIZE BOUND).';
   end if;
 end
 $$;
@@ -880,14 +1224,20 @@ begin
     raise exception using errcode = '55000', message = '0156: these functions changed: ' || mismatch;
   end if;
   -- No row of the six tables inserted, updated or deleted while this file ran (it has no DML): the counts against
-  -- section 0's, so an earlier file's writes in the same transaction are not counted.
+  -- section 0's, so an earlier file's writes in the same transaction are not counted. Without section 0's counts
+  -- this file did not run inside one transaction (section 1 refuses that, but psql without ON_ERROR_STOP goes on).
+  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+    raise exception using errcode = '55000',
+      message = '0156: section 0''s counts are gone, so this file did not run inside one transaction; what ran before '
+        || 'this check is committed and no ledger row is written (see the header, "One transaction")';
+  end if;
   select string_agg(statistics.relid::regclass::text, ', ' order by statistics.relid::regclass::text) into mismatch
     from pg_stat_xact_user_tables statistics
    where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                               'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
                               'lab.order_route_result_reports'::regclass)
      and statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del
-         > coalesce((current_setting('hid.m0156_writes')::jsonb ->> statistics.relid::text)::bigint, 0);
+         > coalesce((current_setting('hid.m0156_writes', true)::jsonb ->> statistics.relid::text)::bigint, 0);
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0156: rows were written while this file ran: ' || mismatch;
   end if;

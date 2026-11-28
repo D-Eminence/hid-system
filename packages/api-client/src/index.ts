@@ -128,6 +128,9 @@ export type {
   PharmacyWorkItemMedication,
   PharmacyWorkItemOrderRoute,
   PharmacyWorkItemPatient,
+  PharmacyWorkItemRefills,
+  PharmacyWorkQueue,
+  PharmacyRefillsClosedReason,
   ReversePharmacyDispensingInput,
 } from './pharmacy';
 export { EHR_LAB_REQUEST_GROUP_MAX_TESTS, EHR_LAB_REQUEST_GROUP_TIMEOUT_MS, EhrApiClient, EhrApiProblem } from './ehr';

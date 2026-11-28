@@ -166,7 +166,8 @@ const acceptedMigrations = new Map([
   ['0151_sealed_qa_front_desk_and_nurse_logins.sql', 'abab517679255cec2d67aadae9d44f1b629e8e3e9ee30d77cfee33817b2c75f2'],
   ['0152_catalog_diagnoses.sql', 'abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9'],
   ['0153_clinician_recent_diagnoses.sql', '45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b'],
-  ['0156_name_only_lab_tests_and_diagnoses.sql', '35084f0d50cff4f16eaa4640ab63c460ad2293e817ef59f270aa91589a95e7bf'],
+  ['0154_prescription_refills.sql', 'bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02'],
+  ['0156_name_only_lab_tests_and_diagnoses.sql', 'd24574fe25a33fcb294eda60306e4fbae285c63589cd50abe9cd122629169b8e'],
   ['0158_lab_request_groups.sql', 'e825ec4077adccbc36acd20f1f4e03aee7313f4dede7a8554c7d4a36a07ad555'],
 ])
 
