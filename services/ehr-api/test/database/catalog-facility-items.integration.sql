@@ -459,17 +459,29 @@ select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', 'a31
     where oid in ('ehr.catalog_facility_item_guard()'::regprocedure, 'ehr.catalog_status()'::regprocedure,
                   'ehr.facility_item_write_allowed()'::regprocedure,
                   'ehr.search_catalog_facility_items(text,text,integer)'::regprocedure)));
-select pg_temp.expect('2j the code: active, held by admin alone; admin''s other 16 codes as 0001-0153 left them',
-  'true Add and withdraw this facility''s own medicines and lab tests | admin | 17: audit.read '
-  || 'ehr.catalog.facility-item.write identity.registration.approve identity.registration.write lab.accession.read '
-  || 'lab.execution.read lab.import.read lab.result.released.read ocr.job.read organization.manage outreach.campaign.read '
-  || 'outreach.campaign.write outreach.registration.read outreach.registration.write pharmacy.dispensing.read '
-  || 'pharmacy.import.read workforce.manage',
+-- admin's 16 codes from 0001-0153 and 0155's, as a subset: other lanes add
+-- codes to admin (Billing's 0162 ten, Inpatient's 0173 and 0177 more), and
+-- CI runs this suite on the integrated build (Rahman's review of #347, item
+-- 4), as precondition e accepts them.
+create function pg_temp.admin_known_codes() returns text[] language sql immutable as $$
+  select array['audit.read', 'ehr.catalog.facility-item.write', 'identity.registration.approve',
+    'identity.registration.write', 'lab.accession.read', 'lab.execution.read', 'lab.import.read',
+    'lab.result.released.read', 'ocr.job.read', 'organization.manage', 'outreach.campaign.read', 'outreach.campaign.write',
+    'outreach.registration.read', 'outreach.registration.write', 'pharmacy.dispensing.read', 'pharmacy.import.read',
+    'workforce.manage'];
+$$;
+create function pg_temp.admin_known_held() returns text language sql as $$
+  select count(*) filter (where exists (select 1 from auth.role_permissions grant_row
+                                         where grant_row.role_code = 'admin' and grant_row.permission_code = known.code))
+         || ' of ' || count(*) || ' held'
+    from unnest(pg_temp.admin_known_codes()) known(code);
+$$;
+select pg_temp.expect('2j the code: active, held by admin alone; admin holds its 16 codes from 0001-0153 and 0155''s (as a subset: other lanes'' codes may be there too)',
+  'true Add and withdraw this facility''s own medicines and lab tests | admin | 17 of 17 held',
   (select active || ' ' || description from auth.permissions where code = 'ehr.catalog.facility-item.write')
   || ' | ' || (select string_agg(role_code, ' ' order by role_code) from auth.role_permissions
                 where permission_code = 'ehr.catalog.facility-item.write')
-  || ' | ' || (select count(*) || ': ' || string_agg(permission_code, ' ' order by permission_code collate "C")
-                 from auth.role_permissions where role_code = 'admin'));
+  || ' | ' || pg_temp.admin_known_held());
 select pg_temp.expect('2k two audit rows as the system actor (no account, membership, facility or patient): the code, then admin''s row',
   'auth.permission.add success permission ehr.catalog.facility-item.write healthcare-operations migration hid-0155 '
   || '{"decision": "ORD-7 facility items, admin only (design note on hid-system#258, 26 November 2026)", "migration": '
@@ -571,12 +583,13 @@ set local role :"c155_owner";
 :ran0155
 reset role;
 select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | '
-       || (select count(*) || ' codes, ' || count(*) filter (where permission_code like 'c155.other-lane.%') || ' other lane''s'
-             from auth.role_permissions where role_code = 'admin') as c155_answer \gset
+       || pg_temp.admin_known_held() || ', '
+       || (select count(*) from auth.role_permissions
+            where role_code = 'admin' and permission_code like 'c155.other-lane.%') || ' other lane''s' as c155_answer \gset
 rollback to savepoint precondition;
 select pg_temp.expect('3b admin holds codes another lane added: 0155 applies (its codes are a subset), and leaves them',
   'applied | ehr.catalog_facility_items, 1 code, 1 role rows, 2 audit rows, status 99e0abe265d0006f77ff6f279986dea2 | '
-  || '19 codes, 2 other lane''s',
+  || '17 of 17 held, 2 other lane''s',
   :'c155_answer');
 
 -- Each refusal: 55000 (42501 for the applier), nothing applied.
