@@ -146,6 +146,16 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   const pageBound = '0156: too long to validate here: the six tables hold 170001 pages together, above 170000 (the '
     + 'hold\'s 1 s rule); nothing applied';
   assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', pageBound))), false);
+  // One transaction only (Rahman's 7230409912 nit): section 0's mark, set for its transaction alone, is looked for in
+  // section 1 before the lock and in section 9 before its counts are read; without it each refuses with a "0156: "
+  // 55000, so plain psql -f stops before any change, and without ON_ERROR_STOP section 9 says why.
+  const outside = [...code.matchAll(/if coalesce\(current_setting\('hid\.m0156_writes', true\), ''\) = '' then\s+raise exception using errcode = '55000',\s+message = '0156: /g)]
+    .map((found) => found.index);
+  assert.equal(outside.length, 2, 'sections 1 and 9 each refuse outside one transaction');
+  assert.ok(code.indexOf("perform set_config('hid.m0156_writes'") < outside[0] && outside[0] < attempt,
+    'section 1 refuses before the lock');
+  assert.ok(attempt < outside[1] && outside[1] < code.indexOf("current_setting('hid.m0156_writes', true)::jsonb"),
+    'section 9 refuses before it reads the counts');
   // No body opens a table when it is made, and the file writes no row.
   assert.doesNotMatch(code, /%rowtype|%type/i);
   assert.doesNotMatch(code, /\b(insert into|update [a-z_]+\.[a-z_]+ set|delete from|truncate)\b/i);
@@ -206,6 +216,37 @@ test('0156\'s undo step a and its way out, in its header, are the ones its suite
   assert.ok(suite.includes(drop), 'the suite runs the way out word for word');
   assert.deepEqual([...drop.matchAll(/drop constraint if exists (\S+?)[,;]/g)].map((found) => found[1]).sort(),
     [...added].sort(), 'the way out drops exactly step a\'s eleven, by name');
+});
+
+test('0156\'s undo, in its header: step 0b looks as the owner with FORCE lifted, step b sets NOT NULL first', async () => {
+  // Step 0b (Rahman's 7230409912, item 4): Amazon RDS has no superuser or BYPASSRLS role, so the owner looks, each
+  // table in a transaction of its own that is rolled back: row_security off (a look a policy would still filter fails,
+  // 42501, instead of answering false), the table locked NOWAIT, FORCE lifted for that look. name-only-codes B8c and
+  // B8d run this as the owner and show why each line is there.
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+    'utf8')).split('\n');
+  const stepB0 = lines.indexOf('--   select ledger.version from migration.schema_migrations ledger');
+  assert.ok(stepB0 > 0, 'step 0b follows step 0a');
+  assert.deepEqual(lines.slice(lines.indexOf('--   begin;', stepB0), lines.indexOf('--   rollback;', stepB0) + 1), [
+    '--   begin;',
+    '--   set local row_security = off;',
+    '--   lock table ehr.lab_requests in access exclusive mode nowait;',
+    '--   alter table ehr.lab_requests no force row level security;',
+    '--   select exists (select 1 from ehr.lab_requests where test_code is null);',
+    '--   rollback;',
+  ]);
+  // Step b (Rahman's nit): SET NOT NULL first, in statements of its own, each proven by step a's CHECK without a scan;
+  // the CHECKs dropped after it (in one ALTER TABLE the DROP would run first and SET NOT NULL would scan).
+  const stepB = lines.indexOf('-- Step b, the main transaction: the six tables in one NOWAIT statement, as');
+  const stepBEnd = lines.indexOf('--   commit;', stepB);
+  const statements = lines.slice(stepB, stepBEnd).filter((line) => line.startsWith('--   ')).map((line) => line.slice(5))
+    .join('\n').split(/;\n/);
+  const setNotNull = statements.flatMap((statement, index) => (/ set not null/.test(statement) ? [index] : []));
+  const drops = statements.flatMap((statement, index) => (/ drop constraint /.test(statement) ? [index] : []));
+  assert.equal(setNotNull.length, 5, 'five statements set the ten columns NOT NULL');
+  assert.ok(drops.length > 0 && Math.max(...setNotNull) < Math.min(...drops), 'every SET NOT NULL before any DROP');
+  assert.ok(statements.every((statement) => !(/ set not null/.test(statement) && / drop constraint /.test(statement))),
+    'no statement both sets NOT NULL and drops a CHECK');
 });
 
 test('anything else is not retried', () => {
