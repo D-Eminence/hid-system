@@ -67,11 +67,14 @@
 --       index is checked on re-activation too, as on any insert of an index
 --       entry. The count is read after the lock in its own statement, so
 --       under READ COMMITTED (ehr-api's default) it sees every item another
---       transaction committed before letting the lock go. Under REPEATABLE
---       READ it would read the transaction's snapshot and could let a 501st
---       in, so there an add or re-activation is refused (55000
---       FACILITY_ITEM_READ_COMMITTED); under SERIALIZABLE such a clash ends
---       in a serialization failure (40001). An add whose creator's
+--       transaction committed before letting the lock go. Every other level
+--       is refused before the lock (55000 FACILITY_ITEM_READ_COMMITTED;
+--       Rahman's review of #347, item 2): REPEATABLE READ and SERIALIZABLE
+--       count from the transaction's snapshot, and SERIALIZABLE's conflict
+--       check sees only other SERIALIZABLE writers, so a SERIALIZABLE add
+--       racing a READ COMMITTED one let a 501st in with no 40001; READ
+--       UNCOMMITTED is refused by its name too. So the cap is exact under
+--       READ COMMITTED, and refused otherwise. An add whose creator's
 --       Idempotency-Key is already on a row (the same request again, which
 --       waited for the first) is not counted: the key index refuses it
 --       (23505), or the service's ON CONFLICT inserts nothing, so a replay at
@@ -339,7 +342,7 @@ begin
        and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.catalog_status()'))
            = '99e0abe265d0006f77ff6f279986dea2'
        and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = '8abf1f978c1cc1e6c2a7daae11082b45'
+             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = '43b1dfb1457e3c75d7684dc7d3456543'
        and (select md5(proc.prosrc) from pg_proc proc
              where proc.oid = to_regprocedure('ehr.facility_item_write_allowed()')) = 'b6ed2869600110b6399835bd4c4f6d7e'
        and (select md5(proc.prosrc) from pg_proc proc
@@ -514,9 +517,10 @@ begin
     if new.facility_id is distinct from platform.current_facility_id() then
       raise exception using errcode = '42501', message = 'FACILITY_ITEM_OTHER_FACILITY';
     end if;
-    -- Under REPEATABLE READ the count would read this transaction's snapshot, not what another transaction
-    -- committed before letting the lock go, so the cap could be passed.
-    if current_setting('transaction_isolation') = 'repeatable read' then
+    -- Only READ COMMITTED reads, after the lock, what another transaction committed before letting it go. REPEATABLE
+    -- READ and SERIALIZABLE read this transaction's snapshot (SERIALIZABLE's conflict check sees only other
+    -- SERIALIZABLE writers), so under any other level the cap could be passed.
+    if current_setting('transaction_isolation') <> 'read committed' then
       raise exception using errcode = '55000', message = 'FACILITY_ITEM_READ_COMMITTED';
     end if;
     perform pg_advisory_xact_lock(7410, hashtext(new.facility_id::text));
@@ -842,7 +846,7 @@ begin
   -- The four bodies exactly, with their owner, SECURITY DEFINER, volatility and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('ehr.catalog_facility_item_guard()', '8abf1f978c1cc1e6c2a7daae11082b45', false, 'v'),
+      ('ehr.catalog_facility_item_guard()', '43b1dfb1457e3c75d7684dc7d3456543', false, 'v'),
       ('ehr.facility_item_write_allowed()', 'b6ed2869600110b6399835bd4c4f6d7e', true, 's'),
       ('ehr.search_catalog_facility_items(text,text,integer)', '56d5b39e176c83b02a12df1c8a3e3e77', true, 's'),
       ('ehr.catalog_status()', '99e0abe265d0006f77ff6f279986dea2', true, 's')

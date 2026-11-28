@@ -48,7 +48,9 @@
 --      national list; one active name per kind (re-activation too), the
 --      Idempotency-Key per creator, at most 500 active items of a kind
 --      (re-activation counted, an add whose key was used not counted, an add
---      under REPEATABLE READ refused, and an add or re-activation at another
+--      under any level but READ COMMITTED refused, a SERIALIZABLE add beside a
+--      READ COMMITTED one in flight refused at once, and an add or
+--      re-activation at another
 --      facility than the session's refused before the lock, even when one
 --      statement changes app.facility_id between its rows); the guard keeps
 --      every column but active,
@@ -315,7 +317,7 @@ select public.dblink_disconnect('c155_blocker') as disconnected \gset
 select pg_temp.expect('1e another session reading and row-locking the nine and writing permissions and audit rows: 0155 passes its lock step and answers "already applied"',
   '55000 0155: already applied', :'c155_answer');
 \else
-\echo '0155 suite: dblink is not available on this server, so the busy refusals (1b-1e) and the lock waits (4c) are skipped'
+\echo '0155 suite: dblink is not available on this server, so the busy refusals (1b-1e), the lock waits (4c) and the isolation cases (4as, 4aw) are skipped'
 \endif
 
 -- The lock step, measured: what a run on the migrated database adds to the
@@ -440,7 +442,7 @@ select pg_temp.expect('2g the four functions: the write check, the search and th
 select pg_temp.expect('2h the write check takes no argument, so it cannot be asked about another member or facility',
   '1 0', (select count(*) || ' ' || min(pronargs) from pg_proc
            where proname = 'facility_item_write_allowed' and pronamespace = 'ehr'::regnamespace));
-select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', '8abf1f978c1cc1e6c2a7daae11082b45 '
+select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', '43b1dfb1457e3c75d7684dc7d3456543 '
   || '99e0abe265d0006f77ff6f279986dea2 b6ed2869600110b6399835bd4c4f6d7e 56d5b39e176c83b02a12df1c8a3e3e77',
   (select string_agg(md5(prosrc), ' ' order by oid::regprocedure::text) from pg_proc
     where oid in ('ehr.catalog_facility_item_guard()'::regprocedure, 'ehr.catalog_status()'::regprocedure,
@@ -1402,11 +1404,15 @@ select pg_temp.expect('4ar at the cap, an add whose key x already used: ON CONFL
   || ' | ' || pg_temp.active_count('medicine'));
 reset role;
 \if :c155_dblink_available
--- Under REPEATABLE READ the count would read the transaction's snapshot, not
--- what another transaction committed before letting the lock go, so an add is
--- refused there; under READ COMMITTED the same add passes the guard (a
--- foreign key then refuses its made-up facility). Another session, since
--- this transaction's level is set, with the session's facility the item's.
+-- Only READ COMMITTED counts, after the lock, what another transaction
+-- committed before letting it go: REPEATABLE READ and SERIALIZABLE count from
+-- the transaction's snapshot, and SERIALIZABLE's conflict check sees only
+-- other SERIALIZABLE writers (Rahman's review of #347, item 2: a SERIALIZABLE
+-- add racing a READ COMMITTED one reached 501). So an add under any other
+-- level is refused before the lock; under READ COMMITTED the same add passes
+-- the guard (a foreign key then refuses its made-up facility). Another
+-- session, since this transaction's level is set, with the session's
+-- facility the item's and a 300 ms lock_timeout.
 select public.dblink_connect('c155_isolation',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -1419,6 +1425,7 @@ begin
   -- A session at the item's (made-up) facility, so the guard's facility check passes.
   perform public.dblink_exec('c155_isolation', format('set local app.facility_id = %L',
     'c1551000-0000-4000-8000-0000000000ee'));
+  perform public.dblink_exec('c155_isolation', 'set local lock_timeout = ''300ms''');
   if public.dblink_exec('c155_isolation', format('insert into ehr.catalog_facility_items (facility_id, kind, display, '
        || 'idempotency_key, request_sha256, created_by, created_by_membership_id) values (%L, %L, %L, %L, %L, %L, %L)',
        'c1551000-0000-4000-8000-0000000000ee', 'lab_test', 'Isolation test (facility)', 'c155-key-iso-0001-lab-test',
@@ -1429,10 +1436,41 @@ begin
   return case when answer ~ 'violates foreign key constraint' then 'past the guard' else answer end;
 end
 $$;
-select pg_temp.expect('4as an add under REPEATABLE READ is refused before the count; under READ COMMITTED it passes the guard',
-  'repeatable read: ERROR:  FACILITY_ITEM_READ_COMMITTED | read committed: past the guard',
+select pg_temp.expect('4as an add under REPEATABLE READ, SERIALIZABLE or READ UNCOMMITTED is refused before the lock; under READ COMMITTED it passes the guard',
+  'repeatable read: ERROR:  FACILITY_ITEM_READ_COMMITTED | serializable: ERROR:  FACILITY_ITEM_READ_COMMITTED | '
+  || 'read uncommitted: ERROR:  FACILITY_ITEM_READ_COMMITTED | read committed: past the guard',
   'repeatable read: ' || pg_temp.add_elsewhere('repeatable read')
+  || ' | serializable: ' || pg_temp.add_elsewhere('serializable')
+  || ' | read uncommitted: ' || pg_temp.add_elsewhere('read uncommitted')
   || ' | read committed: ' || pg_temp.add_elsewhere('read committed'));
+-- The mixed pair: a READ COMMITTED add in flight at the facility (a third
+-- session holds the facility's lock, as that add does until it ends), then a
+-- SERIALIZABLE add there. Before this rule the SERIALIZABLE add waited for the
+-- lock, then counted from its snapshot; now it is refused at once, before the
+-- lock, while another READ COMMITTED add waits for it (ended here by the
+-- 300 ms lock_timeout).
+select public.dblink_connect('c155_in_flight',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('c155_in_flight', 'begin isolation level read committed') as began \gset
+select public.dblink_exec('c155_in_flight', format('do $d$ begin perform pg_advisory_xact_lock(7410, hashtext(%L)); end $d$',
+                                                   'c1551000-0000-4000-8000-0000000000ee')) as locked \gset
+create function pg_temp.add_elsewhere_timed(isolation text) returns text language plpgsql as $$
+declare
+  started timestamptz := clock_timestamp();
+  answer text := pg_temp.add_elsewhere(isolation);
+begin
+  return answer || case when clock_timestamp() - started < interval '250 milliseconds' then ', at once'
+                        else ', after ' || round(extract(epoch from clock_timestamp() - started) * 1000) || ' ms' end;
+end
+$$;
+select pg_temp.expect('4aw a SERIALIZABLE add beside a READ COMMITTED add in flight at the same facility (holding its lock): refused at once, never counted; another READ COMMITTED add waits for the lock',
+  'serializable: ERROR:  FACILITY_ITEM_READ_COMMITTED, at once | read committed: ERROR:  canceling statement due to lock timeout',
+  'serializable: ' || pg_temp.add_elsewhere_timed('serializable')
+  || ' | read committed: ' || pg_temp.add_elsewhere('read committed'));
+select public.dblink_exec('c155_in_flight', 'rollback') as ended \gset
+select public.dblink_disconnect('c155_in_flight') as disconnected \gset
 select public.dblink_disconnect('c155_isolation') as disconnected \gset
 \endif
 
@@ -1664,7 +1702,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 87 else 81 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 88 else 81 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;
