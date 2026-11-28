@@ -43,7 +43,8 @@
 --      the EHR API runtime: the write check answers for the session only (an
 --      admin at the facility of the session's own membership; never a
 --      doctor, a revoked role, another facility or another member's
---      membership); the facility's lock (pg_advisory_xact_lock(7410,
+--      membership, nor an ended membership, a disabled account or one
+--      disabled until tomorrow, or a membership held for a migration); the facility's lock (pg_advisory_xact_lock(7410,
 --      facility)) makes an add or a re-activation wait and a withdrawal not;
 --      an admin adds items (no RETURNING needed), each a 36-character
 --      lower-case code; each facility reads, searches and counts only its own
@@ -1125,6 +1126,40 @@ select pg_temp.expect('4b the EHR runtime may not ask auth.membership_has_permis
   left(pg_temp.try($s$select auth.membership_has_permission('synthetic:items-0155:x', pg_temp.mem('x', 'a'),
                         pg_temp.f('a'), 'ehr.catalog.facility-item.write')$s$), 5));
 reset role;
+-- The write check's other false answers (Rahman's review of #347, nit 4):
+-- x's membership ended, x's account disabled or disabled until tomorrow, x's
+-- membership held for a migration. Each answers false through
+-- identity.has_active_membership, which auth.membership_has_permission
+-- calls; each state is made as the suite's role and taken back.
+\set c155_states ''
+savepoint member_state;
+update identity.staff_facility_memberships set active = false where id = pg_temp.mem('x', 'a');
+set local role hid_ehr_api_runtime;
+select 'membership ended: ' || pg_temp.allowed('synthetic:items-0155:x', pg_temp.mem('x', 'a'), pg_temp.f('a'))
+       as c155_states \gset
+rollback to savepoint member_state;
+update auth.accounts set status = 'disabled' where id = pg_temp.acct('x');
+set local role hid_ehr_api_runtime;
+select :'c155_states' || ' | account disabled: '
+       || pg_temp.allowed('synthetic:items-0155:x', pg_temp.mem('x', 'a'), pg_temp.f('a')) as c155_states \gset
+rollback to savepoint member_state;
+update auth.accounts set disabled_until = clock_timestamp() + interval '1 day' where id = pg_temp.acct('x');
+set local role hid_ehr_api_runtime;
+select :'c155_states' || ' | disabled until tomorrow: '
+       || pg_temp.allowed('synthetic:items-0155:x', pg_temp.mem('x', 'a'), pg_temp.f('a')) as c155_states \gset
+rollback to savepoint member_state;
+update identity.staff_facility_memberships set migration_hold_reason = 'Synthetic 0155 suite hold'
+ where id = pg_temp.mem('x', 'a');
+set local role hid_ehr_api_runtime;
+select :'c155_states' || ' | held for a migration: '
+       || pg_temp.allowed('synthetic:items-0155:x', pg_temp.mem('x', 'a'), pg_temp.f('a')) as c155_states \gset
+rollback to savepoint member_state;
+set local role hid_ehr_api_runtime;
+select pg_temp.expect('4az the write check is false for x at A when x''s membership has ended, x''s account is disabled or disabled until tomorrow, or x''s membership is held for a migration; true again as x is',
+  'membership ended: false | account disabled: false | disabled until tomorrow: false | held for a migration: false | '
+  || 'as x is: true',
+  :'c155_states' || ' | as x is: ' || pg_temp.allowed('synthetic:items-0155:x', pg_temp.mem('x', 'a'), pg_temp.f('a')));
+reset role;
 
 -- The facility's lock: another session holds C's (7410, hashtext(C)); an add
 -- and a re-activation at C wait for it, a withdrawal does not, and an add at
@@ -1881,7 +1916,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 91 else 84 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 92 else 85 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;
