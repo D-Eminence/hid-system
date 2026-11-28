@@ -21,7 +21,8 @@
 --      full (the session ties), the three triggers, the keys and the name
 --      index, the grants (the EHR runtime selects, inserts and updates, never
 --      deletes; the write check is the EHR runtime's alone; the search and
---      the status the EHR and schema test runtimes'), the four functions,
+--      the status the EHR and schema test runtimes'), the four functions, the
+--      columns, constraints and indexes by md5 of their definitions,
 --      the code held by admin alone and its two audit rows; the write check
 --      takes no argument;
 --   3. back to the state before 0155 for this transaction, then 0155 as
@@ -479,6 +480,21 @@ select pg_temp.expect('2k two audit rows as the system actor (no account, member
                       || string_agg(distinct reason, ' ')
                  from audit.events where correlation_id = '0155-catalog-facility-items'));
 select pg_temp.expect('2l the table is empty after 0155', '0', (select count(*)::text from ehr.catalog_facility_items));
+select pg_temp.expect('2m the columns (21), constraints (18: the CHECKs, both keys and the foreign keys) and indexes (4: the GIN index too) are the ones 0155''s post-check pins',
+  '21 3030f0a2f3e4c0e2b867ad9330810198 | 18 62061c8a63c45699830e81a778f6274d | 4 f16dc8d4a3ea9eceadaa05f3fc7e1c7a',
+  (select count(*) || ' ' || md5(string_agg(attribute.attname || ' ' || format_type(attribute.atttypid, attribute.atttypmod)
+                                            || ' ' || attribute.attnotnull || ' ' || attribute.attgenerated::text || ' '
+                                            || coalesce(pg_get_expr(column_default.adbin, column_default.adrelid), '-'),
+                                            ', ' order by attribute.attnum))
+     from pg_attribute attribute
+     left join pg_attrdef column_default on column_default.adrelid = attribute.attrelid
+      and column_default.adnum = attribute.attnum
+    where attribute.attrelid = 'ehr.catalog_facility_items'::regclass and attribute.attnum > 0 and not attribute.attisdropped)
+  || ' | ' || (select count(*) || ' ' || md5(string_agg(conname || ' ' || pg_get_constraintdef(oid), ', ' order by conname))
+                 from pg_constraint where conrelid = 'ehr.catalog_facility_items'::regclass)
+  || ' | ' || (select count(*) || ' ' || md5(string_agg(pg_get_indexdef(indexrelid), ', '
+                                                        order by indexrelid::regclass::text collate "C"))
+                 from pg_index where indrelid = 'ehr.catalog_facility_items'::regclass));
 
 -- 3. 0155 as written, from the state before it (for this transaction).
 savepoint rerun;
@@ -1731,7 +1747,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 89 else 82 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 90 else 83 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;

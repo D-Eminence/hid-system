@@ -268,7 +268,11 @@
 --    the DELETE and TRUNCATE refusals pinned the same way (tgtype 11 and
 --    34); F5, F6 and F7's md5, owner, SECURITY DEFINER, STABLE and
 --    search_path; the three foreign keys and the name index by definition;
---    admin's new row and the two audit rows; an empty table.
+--    the columns (name, type, not null, default or generation), every
+--    constraint (the CHECKs, the primary key, catalog_facility_items_key_uq
+--    and the foreign keys) and every index (the GIN index too) by md5 of
+--    their definitions (Rahman's review of #347); admin's new row and the
+--    two audit rows; an empty table.
 
 -- 0. The locks, NOWAIT, at most 5 s; one attempt when this transaction
 -- already holds an earlier migration's locks.
@@ -885,6 +889,29 @@ begin
         is distinct from 'CREATE UNIQUE INDEX catalog_facility_items_active_name_uq ON ehr.catalog_facility_items '
           || 'USING btree (facility_id, kind, lower(display)) WHERE active' then
     raise exception using errcode = '55000', message = '0155: the facility items'' keys or name index are not as made';
+  end if;
+  -- The columns, every constraint and every index, by md5 of their definitions (in the "C" order of their names).
+  if (select md5(string_agg(attribute.attname || ' ' || format_type(attribute.atttypid, attribute.atttypmod) || ' '
+                            || attribute.attnotnull || ' ' || attribute.attgenerated::text || ' '
+                            || coalesce(pg_get_expr(column_default.adbin, column_default.adrelid), '-'),
+                            ', ' order by attribute.attnum))
+        from pg_attribute attribute
+        left join pg_attrdef column_default on column_default.adrelid = attribute.attrelid
+         and column_default.adnum = attribute.attnum
+       where attribute.attrelid = 'ehr.catalog_facility_items'::regclass and attribute.attnum > 0
+         and not attribute.attisdropped) is distinct from '3030f0a2f3e4c0e2b867ad9330810198'
+     or (select md5(string_agg(constraint_row.conname || ' ' || pg_get_constraintdef(constraint_row.oid), ', '
+                               order by constraint_row.conname))
+           from pg_constraint constraint_row
+          where constraint_row.conrelid = 'ehr.catalog_facility_items'::regclass)
+        is distinct from '62061c8a63c45699830e81a778f6274d'
+     or (select md5(string_agg(pg_get_indexdef(index_row.indexrelid), ', '
+                               order by index_row.indexrelid::regclass::text collate "C"))
+           from pg_index index_row
+          where index_row.indrelid = 'ehr.catalog_facility_items'::regclass)
+        is distinct from 'f16dc8d4a3ea9eceadaa05f3fc7e1c7a' then
+    raise exception using errcode = '55000',
+      message = '0155: the facility items'' columns, constraints or indexes are not as made';
   end if;
   -- admin's new row (the code active, held by admin alone) and the two audit rows; an empty table.
   if not exists (select 1 from auth.permissions permission_row where permission_row.code = new_code and permission_row.active)
