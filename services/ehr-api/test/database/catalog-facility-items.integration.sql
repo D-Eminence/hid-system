@@ -442,7 +442,7 @@ select pg_temp.expect('2g the four functions: the write check, the search and th
 select pg_temp.expect('2h the write check takes no argument, so it cannot be asked about another member or facility',
   '1 0', (select count(*) || ' ' || min(pronargs) from pg_proc
            where proname = 'facility_item_write_allowed' and pronamespace = 'ehr'::regnamespace));
-select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', '43b1dfb1457e3c75d7684dc7d3456543 '
+select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', 'a313bf1718d3d9773af78f54a3d559a0 '
   || '99e0abe265d0006f77ff6f279986dea2 b6ed2869600110b6399835bd4c4f6d7e 56d5b39e176c83b02a12df1c8a3e3e77',
   (select string_agg(md5(prosrc), ' ' order by oid::regprocedure::text) from pg_proc
     where oid in ('ehr.catalog_facility_item_guard()'::regprocedure, 'ehr.catalog_status()'::regprocedure,
@@ -747,8 +747,17 @@ $$;
 create function pg_temp.mem(who text, at text) returns uuid language sql immutable as $$
   select ('c1555000-0000-4000-8000-0000000000' || $2 || position($1 in 'xyzvrw'))::uuid;
 $$;
-create function pg_temp.item(k integer) returns uuid language sql immutable as $$
-  select ('c155a000-0000-4000-8000-' || lpad($1::text, 12, '0'))::uuid;
+-- An item's id. The guard gives every add its own id, so items 1, 2 and 4,
+-- added by x below, are found by x's Idempotency-Key (a new snapshot each
+-- call, as the session may read them); the fixtures added with triggers off
+-- (91 and 92) and the made-up 99 keep the suite's form.
+create function pg_temp.item(k integer) returns uuid language sql as $$
+  select coalesce((select item.id from ehr.catalog_facility_items item
+                    where item.created_by = 'c1552000-0000-4000-8000-000000000001'::uuid
+                      and item.idempotency_key = case $1 when 1 then 'c155-key-x-0001-medicine'
+                                                         when 2 then 'c155-key-x-0002-lab-test'
+                                                         when 4 then 'c155-key-x-0009-medicine' end),
+                  ('c155a000-0000-4000-8000-' || lpad($1::text, 12, '0'))::uuid);
 $$;
 create temporary table c155_member (who text, at text, role_code text, revoked boolean) on commit drop;
 insert into c155_member values
@@ -929,6 +938,11 @@ create function pg_temp.item_line(item uuid) returns text language sql as $$
          || case when created_at > now() - interval '1 minute' then 'created now' else 'created ' || created_at end
     from ehr.catalog_facility_items where id = $1;
 $$;
+create function pg_temp.id_line(item uuid, chosen uuid) returns text language sql as $$
+  select case when id <> chosen and id::text ~ '^[0-9a-f-]{36}$' then 'a new id' else 'id ' || id end || ', '
+         || case when active then 'active' else 'inactive' end
+    from ehr.catalog_facility_items where id = $1;
+$$;
 -- Items for the lock waits at C, made with triggers off so this transaction
 -- does not take C's lock (the guard would): one active, one withdrawn.
 set local session_replication_role = replica;
@@ -1016,14 +1030,14 @@ select pg_temp.expect('4d with C''s lock free: w adds at C and re-activates, hol
 select pg_temp.as_member('x', 'a');
 select pg_temp.expect('4e x adds a medicine and a lab test at A',
   'ok 1 | ok 1',
-  pg_temp.try($s$insert into ehr.catalog_facility_items (id, facility_id, kind, display, generic_name, strength,
+  pg_temp.try($s$insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name, strength,
       dose_form, routes, idempotency_key, request_sha256, created_by, created_by_membership_id)
-    values (pg_temp.item(1), pg_temp.f('a'), 'medicine', 'Artemether + lumefantrine 20/120 mg dispersible tablet',
+    values (pg_temp.f('a'), 'medicine', 'Artemether + lumefantrine 20/120 mg dispersible tablet',
       'Artemether + lumefantrine', '20/120 mg', 'tablet', array['oral'], 'c155-key-x-0001-medicine', repeat('a', 64),
       pg_temp.acct('x'), pg_temp.mem('x', 'a'))$s$)
-  || ' | ' || pg_temp.try($s$insert into ehr.catalog_facility_items (id, facility_id, kind, display, specimen, category,
+  || ' | ' || pg_temp.try($s$insert into ehr.catalog_facility_items (facility_id, kind, display, specimen, category,
       idempotency_key, request_sha256, created_by, created_by_membership_id)
-    values (pg_temp.item(2), pg_temp.f('a'), 'lab_test', 'Malaria RDT (facility kit)', 'Blood (finger prick)',
+    values (pg_temp.f('a'), 'lab_test', 'Malaria RDT (facility kit)', 'Blood (finger prick)',
       'parasitology', 'c155-key-x-0002-lab-test', repeat('b', 64), pg_temp.acct('x'), pg_temp.mem('x', 'a'))$s$));
 with made as (
   insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name, strength, dose_form, routes,
@@ -1057,7 +1071,7 @@ select pg_temp.expect('4h search at A: its items, each with its own display; nam
   pg_temp.found('medicine', 'artem', 10) || ' | ' || pg_temp.found('medicine', 'lumef artem', 10) || ' | '
   || pg_temp.found('lab_test', 'malaria', 10) || ' | ' || pg_temp.found('medicine', 'injection', 10));
 select pg_temp.expect('4i the search answer carries the item''s own fields',
-  'c155a000-0000-4000-8000-000000000001 | Artemether + lumefantrine | 20/120 mg | tablet | {oral} | - | - | false',
+  pg_temp.item(1) || ' | Artemether + lumefantrine | 20/120 mg | tablet | {oral} | - | - | false',
   (select hit.item_id || ' | ' || hit.generic_name || ' | ' || hit.strength || ' | ' || hit.dose_form || ' | '
           || hit.routes::text || ' | ' || coalesce(hit.specimen, '-') || ' | ' || coalesce(hit.category, '-') || ' | '
           || hit.more
@@ -1245,17 +1259,19 @@ select pg_temp.expect('4ae the changed columns are all set or all empty', '23514
       changed_at = clock_timestamp() where id = %L$s$, pg_temp.item(1))));
 set local role hid_ehr_api_runtime;
 select pg_temp.as_member('x', 'a');
-select pg_temp.expect('4af an add starts at version 1, now, with no change recorded: a change given is refused',
-  '55000 FACILITY_ITEM_IMMUTABLE | ok 1 | version 1, created by x, changed by nobody, created now',
+select pg_temp.expect('4af an add starts with its own id, active, at version 1, now, with no change recorded: a change given is refused; an id (here B''s item''s), active false, a version and a time given are replaced',
+  '55000 FACILITY_ITEM_IMMUTABLE | ok 1 | version 1, created by x, changed by nobody, created now | a new id, active',
   pg_temp.try($s$insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name, idempotency_key,
       request_sha256, created_by, created_by_membership_id, changed_by, changed_by_membership_id, changed_at)
     values (pg_temp.f('a'), 'medicine', 'Amoxicillin 250 mg dispersible tablet', 'Amoxicillin', 'c155-key-x-0008-medicine',
       repeat('e', 64), pg_temp.acct('x'), pg_temp.mem('x', 'a'), pg_temp.acct('x'), pg_temp.mem('x', 'a'), now())$s$)
-  || ' | ' || pg_temp.try($s$insert into ehr.catalog_facility_items (id, facility_id, kind, display, generic_name,
-      row_version, created_at, idempotency_key, request_sha256, created_by, created_by_membership_id)
-    values (pg_temp.item(4), pg_temp.f('a'), 'medicine', 'Amoxicillin 250 mg dispersible tablet', 'Amoxicillin', 9,
-      '2020-01-01', 'c155-key-x-0009-medicine', repeat('e', 64), pg_temp.acct('x'), pg_temp.mem('x', 'a'))$s$)
-  || ' | ' || pg_temp.item_line(pg_temp.item(4)));
+  || ' | ' || pg_temp.try(format($s$insert into ehr.catalog_facility_items (id, facility_id, kind, display, generic_name,
+      active, row_version, created_at, idempotency_key, request_sha256, created_by, created_by_membership_id)
+    values (%L, pg_temp.f('a'), 'medicine', 'Amoxicillin 250 mg dispersible tablet', 'Amoxicillin', false, 9,
+      '2020-01-01', 'c155-key-x-0009-medicine', repeat('e', 64), pg_temp.acct('x'), pg_temp.mem('x', 'a'))$s$,
+    :'c155_b_item'))
+  || ' | ' || pg_temp.item_line(pg_temp.item(4))
+  || ' | ' || pg_temp.id_line(pg_temp.item(4), :'c155_b_item'));
 select pg_temp.expect('4ag each route 1-100 characters, at most 5, none empty; each kind keeps to its own fields; the names, dose forms and categories as listed',
   'empty route: 23514 FACILITY_ITEM_ROUTES_INVALID | blank route: 23514 FACILITY_ITEM_ROUTES_INVALID | long route: 23514 '
   || 'FACILITY_ITEM_ROUTES_INVALID | six routes: 23514 catalog_facility_items_routes_check | null route: 23514 '

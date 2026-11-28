@@ -42,9 +42,12 @@
 --    0180).
 -- F2 ehr.catalog_facility_item_guard(), BEFORE INSERT OR UPDATE for each
 --    row (runs as the writing role):
---    a. an INSERT is set to row_version 1 and created now, whatever it
---       gave; a change recorded on it is 55000 FACILITY_ITEM_IMMUTABLE; each
---       route 1-100 characters (23514 FACILITY_ITEM_ROUTES_INVALID);
+--    a. an INSERT gets a new id (gen_random_uuid()) and is active, at
+--       row_version 1, created now, whatever it gave (Rahman's review of
+--       #347: a chosen id answered 23505 on another facility's id, and an
+--       inactive add passed the cap and the lock); a change recorded on it
+--       is 55000 FACILITY_ITEM_IMMUTABLE; each route 1-100 characters (23514
+--       FACILITY_ITEM_ROUTES_INVALID);
 --    b. an UPDATE may change only active, row_version (to the old value
 --       + 1) and the three "changed" columns; anything else is 55000
 --       FACILITY_ITEM_IMMUTABLE, so the id, facility, kind, names, creator,
@@ -342,7 +345,7 @@ begin
        and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.catalog_status()'))
            = '99e0abe265d0006f77ff6f279986dea2'
        and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = '43b1dfb1457e3c75d7684dc7d3456543'
+             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = 'a313bf1718d3d9773af78f54a3d559a0'
        and (select md5(proc.prosrc) from pg_proc proc
              where proc.oid = to_regprocedure('ehr.facility_item_write_allowed()')) = 'b6ed2869600110b6399835bd4c4f6d7e'
        and (select md5(proc.prosrc) from pg_proc proc
@@ -491,6 +494,9 @@ begin
                 where length(btrim(route.word)) < 1 or length(route.word) > 100) then
       raise exception using errcode = '23514', message = 'FACILITY_ITEM_ROUTES_INVALID';
     end if;
+    -- A new item: its own id (never one the writer chose), active, at version 1, made now.
+    new.id := gen_random_uuid();
+    new.active := true;
     new.row_version := 1;
     new.created_at := clock_timestamp();
   else
@@ -846,7 +852,7 @@ begin
   -- The four bodies exactly, with their owner, SECURITY DEFINER, volatility and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('ehr.catalog_facility_item_guard()', '43b1dfb1457e3c75d7684dc7d3456543', false, 'v'),
+      ('ehr.catalog_facility_item_guard()', 'a313bf1718d3d9773af78f54a3d559a0', false, 'v'),
       ('ehr.facility_item_write_allowed()', 'b6ed2869600110b6399835bd4c4f6d7e', true, 's'),
       ('ehr.search_catalog_facility_items(text,text,integer)', '56d5b39e176c83b02a12df1c8a3e3e77', true, 's'),
       ('ehr.catalog_status()', '99e0abe265d0006f77ff6f279986dea2', true, 's')
