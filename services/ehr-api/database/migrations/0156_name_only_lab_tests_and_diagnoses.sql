@@ -389,11 +389,16 @@
 -- ("0001-0153 and 0156 must be applied first"), and 0156 refuses its own
 -- pin on lab.validate_work_item(), whose body is then 0158's. So with such
 -- a file applied, undo it first by its own undo, or do not undo 0156.
--- 0158's undo puts back 0156's state exactly (lab.validate_work_item() at
--- md5 efac15072e0a6e68dff199026ff6f73e again, both request_group_id
--- columns dropped) and keeps its ledger row: step 0a takes 0158 as undone
--- when its row is there but those columns are gone and the validator is
--- 0156's. With 0158 applied: 0158's undo, then this one.
+-- 0158's undo (its header) drops its guard, the trigger
+-- lab_requests_group_fixed and ehr.lab_request_group_fixed(), and puts
+-- back 0156's lab.validate_work_item() (md5
+-- efac15072e0a6e68dff199026ff6f73e). Its two request_group_id columns stay,
+-- with the groups written, and so does its ledger row. So step 0a takes
+-- 0158 as undone when its row is there but its guard is gone and the
+-- validator is 0156's, whether its columns stay or were dropped since
+-- (Rahman's 7231133313, undo nits). With 0158 applied: 0158's undo, then
+-- this one; afterwards 0156 applies again, and 0158 again once its columns
+-- are dropped (0158's own rule).
 -- Step 0a, the ledger: it refuses (55000) on 0158 (unless undone), 0179 or
 -- 0180, then lists every applied file after 0156; read each one's header,
 -- and stop if it requires 0156.
@@ -407,11 +412,10 @@
 --        and (left(ledger.version, 4) in ('0158', '0179', '0180')
 --             or ledger.version like '%\_lab\_request\_groups.sql')
 --        and not (ledger.version like '%\_lab\_request\_groups.sql'
---                 and not exists (select 1 from pg_attribute attribute_row
---                                  where attribute_row.attrelid in ('ehr.lab_requests'::regclass,
---                                                                   'lab.work_items'::regclass)
---                                    and attribute_row.attname = 'request_group_id'
---                                    and not attribute_row.attisdropped)
+--                 and to_regprocedure('ehr.lab_request_group_fixed()') is null
+--                 and not exists (select 1 from pg_trigger trigger_row
+--                                  where trigger_row.tgrelid = 'ehr.lab_requests'::regclass
+--                                    and trigger_row.tgname = 'lab_requests_group_fixed')
 --                 and (select md5(proc.prosrc) from pg_proc proc
 --                       where proc.oid = 'lab.validate_work_item()'::regprocedure)
 --                     = 'efac15072e0a6e68dff199026ff6f73e');

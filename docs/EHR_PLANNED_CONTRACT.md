@@ -2683,9 +2683,12 @@ above is the lab request's part.
     0158 (ORD-6 groups), 0179 and 0180 build on 0156, and so may a later
     file, which says so in its header. With one applied, it is undone first
     by its own undo, or 0156 is not undone: after 0158, 0156's undo would
-    leave a state no file can move forward from. 0158's undo puts back
-    0156's state exactly and keeps its ledger row; the check first takes it
-    as undone when its columns are gone and the validator is 0156's again.
+    leave a state no file can move forward from. 0158's undo drops its
+    guard and puts back 0156's validator; its two columns stay, with the
+    groups written, and so does its ledger row. The check first takes 0158
+    as undone when its guard is gone and the validator is 0156's again,
+    whether its columns stay or were dropped since; afterwards 0156 applies
+    again, and 0158 again once its columns are dropped.
   - **Check first** (it changes nothing): the ledger, which stops on 0158
     (unless undone), 0179 or 0180 and lists every other later file to be
     read; then each of the six tables for a row whose code pair is null (on

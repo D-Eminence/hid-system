@@ -72,8 +72,9 @@
 --      step a's VALIDATE fails on each of the five tables. Then step 0b as
 --      the tables' owner (FORCE lifted for the look, row_security off), and
 --      why (as the owner with FORCE on, a plain look answers false and
---      row_security off fails); step 0a, the ledger (0158 applied, 0158
---      undone, another lane's file, 0179 and 0180); and what step a's
+--      row_security off fails); step 0a, the ledger (0158 applied, half
+--      undone, undone with its columns kept or dropped, another lane's
+--      file, 0179 and 0180); and what step a's
 --      CHECKs block in all six tables when a VALIDATE fails, and the
 --      header's drop of them by name.
 -- Synthetic values only; uuid prefix e56, n156 names, .invalid addresses.
@@ -1611,8 +1612,11 @@ select pg_temp.expect('B8d as the owner with FORCE on: a plain look answers fals
 -- B8e. The check first's step 0a (0156's header): the undo runs only while 0156 is the newest applied file that needs
 -- it (the clinical owner's call, #258 7241746749; Rahman's 7230409912, item 6). Ledger rows written by hand here (as
 -- the suite runner), the step run as the tables' owner, who owns the ledger: 0158 applied (its request_group_id
--- column, as 0158 adds it) refuses; 0158 undone (its ledger row, its columns gone, 0156's validator) does not; 0179 and
--- 0180 refuse; another lane's later file does not (it is listed for the operator to read its header).
+-- columns, its guard by its names and a validator not 0156's, as 0158 leaves them) refuses, and so does 0158 half
+-- undone (its guard dropped, the validator still not 0156's); 0158 undone as its header gives it (its ledger row and
+-- columns kept, its guard gone, 0156's validator) does not (Rahman's 7231133313, undo nits), nor with its columns
+-- dropped too; 0179 and 0180 refuse; another lane's later file does not (it is listed for the operator to read its
+-- header).
 create function pg_temp.ledger_row(version text) returns void language sql as $f$
   insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
   values (version, repeat('0', 64), 'name-only-codes suite', 1);
@@ -1628,11 +1632,10 @@ begin
      and (left(ledger.version, 4) in ('0158', '0179', '0180')
           or ledger.version like '%\_lab\_request\_groups.sql')
      and not (ledger.version like '%\_lab\_request\_groups.sql'
-              and not exists (select 1 from pg_attribute attribute_row
-                               where attribute_row.attrelid in ('ehr.lab_requests'::regclass,
-                                                                'lab.work_items'::regclass)
-                                 and attribute_row.attname = 'request_group_id'
-                                 and not attribute_row.attisdropped)
+              and to_regprocedure('ehr.lab_request_group_fixed()') is null
+              and not exists (select 1 from pg_trigger trigger_row
+                               where trigger_row.tgrelid = 'ehr.lab_requests'::regclass
+                                 and trigger_row.tgname = 'lab_requests_group_fixed')
               and (select md5(proc.prosrc) from pg_proc proc
                     where proc.oid = 'lab.validate_work_item()'::regprocedure)
                   = 'efac15072e0a6e68dff199026ff6f73e');
@@ -1655,8 +1658,37 @@ reset role;
 select pg_temp.ledger_row('0158_lab_request_groups.sql');
 alter table ehr.lab_requests add column request_group_id uuid null;
 alter table lab.work_items add column request_group_id uuid null;
+-- 0158's guard (a stand-in by its names) and a validator that is not 0156's (0158 replaces it), in a savepoint that
+-- 0158's undo stands for: rolled back, the guard is gone and the validator is 0156's, the columns and ledger row stay.
+savepoint ledger_0158_applied;
+create function ehr.lab_request_group_fixed() returns trigger language plpgsql
+set search_path = pg_catalog, pg_temp as $f$
+begin
+  return new;
+end
+$f$;
+create trigger lab_requests_group_fixed before update of request_group_id on ehr.lab_requests
+  for each row execute function ehr.lab_request_group_fixed();
+do $$
+begin
+  execute replace(pg_get_functiondef('lab.validate_work_item()'::regprocedure), 'AS $function$',
+                  'AS $function$' || chr(10) || '-- 0158''s lines');
+end
+$$;
 set local role :"q156_owner";
 select pg_temp.step_0a_as_owner() as q156_ledger_0158 \gset
+reset role;
+drop trigger lab_requests_group_fixed on ehr.lab_requests;
+drop function ehr.lab_request_group_fixed();
+set local role :"q156_owner";
+select pg_temp.step_0a_as_owner() as q156_ledger_0158_half \gset
+reset role;
+rollback to savepoint ledger_0158_applied;
+set local role :"q156_owner";
+select pg_temp.step_0a_as_owner() || ' (columns ' || (select count(*) from pg_attribute attribute_row
+         where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
+           and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped) || ')'
+         as q156_ledger_0158_undone_kept \gset
 reset role;
 alter table ehr.lab_requests drop column request_group_id;
 alter table lab.work_items drop column request_group_id;
@@ -1678,11 +1710,14 @@ select pg_temp.step_0a_as_owner() as q156_ledger_0179_0180 \gset
 reset role;
 rollback to savepoint ledger_check;
 select pg_temp.expect('B8e step 0a (the ledger), as the tables'' owner: nothing after 0156 | 0158 applied refuses | '
-  || '0158 undone does not | another lane''s later files do not, and are listed | 0179 and 0180 refuse',
-  'ok | 55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | ok | ok '
-  || '(0157_another_lane.sql,0158_lab_request_groups.sql,0161_another_lane.sql) | 55000 undo 0156: '
+  || '0158 half undone refuses | 0158 undone with its columns kept does not | nor with them dropped | another '
+  || 'lane''s later files do not, and are listed | 0179 and 0180 refuse',
+  'ok | 55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | '
+  || '55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | ok (columns 2) | '
+  || 'ok | ok (0157_another_lane.sql,0158_lab_request_groups.sql,0161_another_lane.sql) | 55000 undo 0156: '
   || '0179_discussed_with_the_patient.sql, 0180_order_sets.sql needs 0156; undo it first, or do not undo 0156',
-  :'q156_ledger_none' || ' | ' || :'q156_ledger_0158' || ' | ' || :'q156_ledger_0158_undone' || ' | '
+  :'q156_ledger_none' || ' | ' || :'q156_ledger_0158' || ' | ' || :'q156_ledger_0158_half' || ' | '
+  || :'q156_ledger_0158_undone_kept' || ' | ' || :'q156_ledger_0158_undone' || ' | '
   || :'q156_ledger_others' || ' (' || :'q156_ledger_listed' || ') | ' || :'q156_ledger_0179_0180');
 -- B8f. A VALIDATE of step a failed (a name-only row is saved): what step a's committed NOT VALID CHECKs block until
 -- they are dropped (Rahman's 7230409912, item 5), and the header's way out. With the eleven CHECKs added (as the

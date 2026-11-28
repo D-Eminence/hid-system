@@ -166,6 +166,46 @@ test('0156\'s undo step 0a, in its header, is the one its suite runs, word for w
   assert.ok(body, 'the suite runs step 0a');
   assert.equal(body[1], header);
   assert.match(header, /left\(ledger\.version, 4\) in \('0158', '0179', '0180'\)/);
+  // 0158 undone as its header gives it keeps its columns (Rahman's 7231133313): the step looks at its guard and the
+  // validator, not at the columns.
+  assert.match(header, /to_regprocedure\('ehr\.lab_request_group_fixed\(\)'\) is null/);
+  assert.doesNotMatch(header, /request_group_id/);
+});
+
+test('0156\'s undo step a and its way out, in its header, are the ones its suite runs, word for word', async () => {
+  // Case B8f adds step a's eleven NOT VALID CHECKs with the header's statements and drops them with the header's way
+  // out, so the drop by name the header gives is the one proven to clear them (Rahman's 7230409912, item 5).
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+    'utf8')).split('\n');
+  const suite = await readFile(path.join(scripts, '../database/tests/name-only-codes.integration.sql'), 'utf8');
+  const sqlOf = (from, to) => lines.slice(from, to).filter((line) => line.startsWith('--   ')).map((line) => line.slice(5));
+  const stepA = lines.indexOf('-- Step a, before the main transaction. Each table\'s NOT NULL CHECKs, NOT');
+  const validates = lines.indexOf('--   then eleven times, once for each CHECK just added, in the order added:', stepA);
+  assert.ok(stepA > 0 && validates > stepA, 'the header gives step a');
+  const statements = [];
+  let current = [];
+  for (const line of sqlOf(stepA, validates)) {
+    if (line === 'begin;' || line === 'commit;' || line.startsWith('lock table ')) {
+      if (current.length > 0) statements.push(current.join('\n'));
+      current = [];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) statements.push(current.join('\n'));
+  assert.equal(statements.length, 6, 'six ALTER TABLE statements add step a\'s CHECKs');
+  const added = statements.join('\n').match(/add constraint \S+/g).map((found) => found.slice('add constraint '.length));
+  assert.equal(added.length, 11);
+  for (const statement of statements) assert.ok(suite.includes(statement), `the suite runs ${statement.split('\n')[0]}`);
+  const wayOut = lines.indexOf('--   lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, '
+    + 'lab.work_item_requested_tests,', validates);
+  const wayOutEnd = lines.indexOf('--   alter table ehr.order_routes drop constraint if exists order_routes_kind_0086_ck;',
+    wayOut);
+  assert.ok(wayOut > validates && wayOutEnd > wayOut, 'the header gives the way out after step a');
+  const drop = sqlOf(wayOut, wayOutEnd + 1).join('\n');
+  assert.ok(suite.includes(drop), 'the suite runs the way out word for word');
+  assert.deepEqual([...drop.matchAll(/drop constraint if exists (\S+?)[,;]/g)].map((found) => found[1]).sort(),
+    [...added].sort(), 'the way out drops exactly step a\'s eleven, by name');
 });
 
 test('anything else is not retried', () => {
