@@ -2008,6 +2008,11 @@ and diagnoses by name only are 0156, a later file released alone.
   - A facility medicine is filtered by `doseForm` and `route` too: with a
     filter, up to 25 of its matches are read and filtered, and `more` is
     `true` when it had more.
+  - The facility search runs under a savepoint in that transaction, so each
+    side works without the other: on a schema without 0155, or after a role
+    bootstrap whose `runtime-grants.sql` lacks 0155's block, the medicine
+    and lab-test searches answer the national list alone (the latter is
+    logged by its SQLSTATE).
   - The diagnosis search reads no facility item and stays as it was.
 - **Limits:**
   - at most 500 active items of each kind per facility

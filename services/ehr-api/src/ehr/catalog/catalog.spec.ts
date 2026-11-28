@@ -16,8 +16,8 @@ import {
 } from './catalog.dto';
 import { CatalogModule } from './catalog.module';
 import {
-  CATALOG_SEARCHES_PER_WINDOW, CATALOG_SEARCH_WINDOW_MS, CatalogService, DIAGNOSES_SQL, FACILITY_ITEMS_SEARCH_SQL,
-  LAB_TESTS_SQL, MEDICINES_SQL, STATUS_SQL, diagnosisSearchUnavailable, looksLikePersonIdentifier, medicineDisplay,
+  CATALOG_SEARCHES_PER_WINDOW, CATALOG_SEARCH_WINDOW_MS, CatalogService, DIAGNOSES_SQL, FACILITY_ITEMS_SEARCH_SAVEPOINT,
+  FACILITY_ITEMS_SEARCH_SQL, LAB_TESTS_SQL, MEDICINES_SQL, STATUS_SQL, diagnosisSearchUnavailable, looksLikePersonIdentifier, medicineDisplay,
   mergeInListOrder, typedIcd10, type CatalogCaller,
 } from './catalog.service';
 import { FacilityItemsService } from './facility-items.service';
@@ -33,8 +33,8 @@ const callerB: CatalogCaller = { ...callerA, membershipId: membershipB };
 
 /**
  * The pool (the diagnosis search) and a staff transaction (the status, the medicine and lab-test searches, 0155)
- * answer from the same rows; the facility search answers `facilityRows`. Each statement is recorded, and so is each
- * transaction's session and options.
+ * answer from the same rows; the facility search answers `facilityRows`, under its savepoint (which answers no rows).
+ * Each statement is recorded, and so is each transaction's session and options.
  */
 function fakeDatabase(answer: readonly Record<string, unknown>[] | Error,
   facilityRows: readonly Record<string, unknown>[] | Error = []) {
@@ -42,6 +42,7 @@ function fakeDatabase(answer: readonly Record<string, unknown>[] | Error,
   const transactions: { staff: unknown; options: unknown }[] = [];
   const run = async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
+    if (sql.endsWith(`savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`)) return { rows: [] };
     const rows = sql === FACILITY_ITEMS_SEARCH_SQL ? facilityRows : answer;
     if (rows instanceof Error) throw rows;
     return { rows };
@@ -60,7 +61,10 @@ function fakeDatabase(answer: readonly Record<string, unknown>[] | Error,
 
 /** The national list's statements only (each medicine or lab-test search also asks the facility's, 0155). */
 const nationalCalls = (calls: readonly { sql: string; values: unknown[] }[]) =>
-  calls.filter((call) => call.sql !== FACILITY_ITEMS_SEARCH_SQL);
+  calls.filter((call) => call.sql !== FACILITY_ITEMS_SEARCH_SQL && !call.sql.endsWith(FACILITY_ITEMS_SEARCH_SAVEPOINT));
+/** The facility search's statements as the service sends them: its savepoint, the search, the savepoint released. */
+const facilityCalls = (values: unknown[]) => [{ sql: `savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`, values: [] },
+  { sql: FACILITY_ITEMS_SEARCH_SQL, values }, { sql: `release savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`, values: [] }];
 
 function databaseError(code: string): Error {
   return Object.assign(new Error(`database error ${code}`), { code });
@@ -275,7 +279,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
         medicines({ q: 'amox', limit: 2, doseForm: 'capsule', route: 'Oral' }));
       // 0155: with a filter, up to 25 of the facility's own matches are read and filtered here.
       expect(calls).toEqual([{ sql: MEDICINES_SQL, values: ['amox', 2, 'capsule', 'oral'] },
-        { sql: FACILITY_ITEMS_SEARCH_SQL, values: ['medicine', 'amox', 25] }]);
+        ...facilityCalls(['medicine', 'amox', 25])]);
       expect(MEDICINES_SQL).not.toContain('atc_code');
       expect(answer).toEqual({
         listVersion: '2026.1',
@@ -324,8 +328,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
               category: 'serology', matchedName: null, scope: 'national' },
           ],
         });
-      expect(calls).toEqual([{ sql: LAB_TESTS_SQL, values: ['fbc', 5] },
-        { sql: FACILITY_ITEMS_SEARCH_SQL, values: ['lab_test', 'fbc', 5] }]);
+      expect(calls).toEqual([{ sql: LAB_TESTS_SQL, values: ['fbc', 5] }, ...facilityCalls(['lab_test', 'fbc', 5])]);
     });
   });
 
@@ -727,8 +730,7 @@ describe('ORD-7 catalogue with facility items (0155)', () => {
     const { database, transactions, calls } = fakeDatabase([], []);
     await new CatalogService(database).searchLabTests(callerA, labTests({ q: 'fbc', limit: 7 }));
     expect(transactions).toEqual([{ staff: callerA, options: { readOnly: true } }]);
-    expect(calls).toEqual([{ sql: LAB_TESTS_SQL, values: ['fbc', 7] },
-      { sql: FACILITY_ITEMS_SEARCH_SQL, values: ['lab_test', 'fbc', 7] }]);
+    expect(calls).toEqual([{ sql: LAB_TESTS_SQL, values: ['fbc', 7] }, ...facilityCalls(['lab_test', 'fbc', 7])]);
     expect(FACILITY_ITEMS_SEARCH_SQL).toContain('from ehr.search_catalog_facility_items($1, $2, $3)');
     expect(database.query).not.toHaveBeenCalled();
   });
@@ -795,22 +797,43 @@ describe('ORD-7 catalogue with facility items (0155)', () => {
       .toEqual([['medicine', 'amox', 25], ['medicine', 'amox', 25], ['medicine', 'amox', 5]]);
   });
 
-  it.each(['42883', '42P01'])('on a schema without 0155 (%s) the search is 503 CATALOG_UNAVAILABLE, not logged',
-    async (code) => {
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-      const { database } = fakeDatabase([medicineRow()], databaseError(code));
-      const problem = await problemOf(new CatalogService(database).searchMedicines(callerA, medicines({ q: 'paracetamol' })));
-      expect([problem.getStatus(), problem.code]).toEqual([503, 'CATALOG_UNAVAILABLE']);
-      expect(warn).not.toHaveBeenCalled();
-      warn.mockRestore();
-    });
+  // Rahman's review of #347: one transaction held both searches, so a schema without 0155 took the national pickers
+  // out too. The facility search now runs under a savepoint, and each side works without the other.
+  it.each(['42883', '42P01'])('on a schema without 0155 (%s) the national answer stands: the facility search, under its '
+    + 'savepoint, has no rows; not logged', async (code) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { database, calls } = fakeDatabase([medicineRow()], databaseError(code));
+    const answer = await new CatalogService(database).searchMedicines(callerA, medicines({ q: 'amox', limit: 5 }));
+    expect([answer.listVersion, answer.more, answer.items.map((item) => [item.code, item.scope])])
+      .toEqual(['2026.1', false, [['MED-00001', 'national']]]);
+    expect(calls.map((call) => call.sql)).toEqual([MEDICINES_SQL, `savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`,
+      FACILITY_ITEMS_SEARCH_SQL, `rollback to savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`]);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('with no EXECUTE on the facility search (42501: a grants file without 0155\'s block), the national answer stands, '
+    + 'logged with the SQLSTATE only, never q', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { database, calls } = fakeDatabase([
+      { list_id: 'LAB-0001', code_system: 'LOINC', code: '57021-8', display: 'Full blood count', other_names: ['FBC'],
+        specimen: null, category: 'haematology', matched_name: 'FBC', list_version: '2026.1', more: false },
+    ], databaseError('42501'));
+    const answer = await new CatalogService(database).searchLabTests(callerA, labTests({ q: 'malaria' }));
+    expect(answer.items.map((item) => [item.code, item.scope])).toEqual([['57021-8', 'national']]);
+    expect(calls.at(-1)?.sql).toBe(`rollback to savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);
+    expect(warn.mock.calls.map((call) => String(call[0])))
+      .toEqual(['Facility item search not allowed (42501); answering the national list only']);
+    warn.mockRestore();
+  });
 
   it('any other failure of the facility search is 503, logged with its SQLSTATE only, never q', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    const { database } = fakeDatabase([], databaseError('57014'));
+    const { database, calls } = fakeDatabase([], databaseError('57014'));
     const problem = await problemOf(new CatalogService(database).searchLabTests(callerA, labTests({ q: 'malaria' })));
     expect([problem.getStatus(), problem.code]).toEqual([503, 'CATALOG_UNAVAILABLE']);
     expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(['Catalogue search failed (57014)']);
+    expect(calls.map((call) => call.sql)).not.toContain(`rollback to savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);
     warn.mockRestore();
   });
 

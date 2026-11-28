@@ -229,8 +229,12 @@
 -- F7 answers as 0152's with no session facility (Release E's ehr-api calls it
 -- on the pool) or a valid one with no items. The new code is held by
 -- admin only, which no old service checks. New services on a schema without
--- this file: the facility-item routes and search answer 503
--- CATALOG_UNAVAILABLE (42P01 or 42883), and the status answers as 0152's.
+-- this file: the facility-item routes answer 503 CATALOG_UNAVAILABLE (42P01
+-- or 42883); the medicine and lab-test searches answer the national list
+-- alone, because ehr-api runs the facility search under a savepoint and
+-- reads 42883, 42P01 or 42501 (a runtime-grants.sql without 0155's block)
+-- there as no facility rows (Rahman's review of #347); the status answers as
+-- 0152's.
 --
 -- Undo (owner-signed, one transaction; Rahman's point 5). Every lock below
 -- is taken first, NOWAIT, in one attempt, as 0152 takes its two:

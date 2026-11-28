@@ -177,6 +177,13 @@ export const LAB_TESTS_SQL = `select list_id, code_system, code, display, other_
 export const FACILITY_ITEMS_SEARCH_SQL = `select item_id, display, generic_name, strength, dose_form, routes, specimen,
   category, more
   from ehr.search_catalog_facility_items($1, $2, $3)`;
+/** The savepoint the facility search runs under, inside the search's read-only transaction. */
+export const FACILITY_ITEMS_SEARCH_SAVEPOINT = 'catalog_facility_items_search';
+/**
+ * What the facility search may fail with and still leave the national answer: a schema without 0155 (42883, 42P01),
+ * and a role bootstrap with a runtime-grants.sql that lacks 0155's block (42501: no EXECUTE on the search).
+ */
+const FACILITY_SEARCH_ABSENT = new Set(['42883', '42P01', '42501']);
 
 interface FacilitySearchRow extends QueryResultRow {
   item_id: string;
@@ -548,8 +555,12 @@ export class CatalogService {
 
   /**
    * The national search and (0155) the facility's, in one read-only staff
-   * transaction with the session's facility. A schema without 0155 (no
-   * facility search: 42883) is 503 CATALOG_UNAVAILABLE, as any failure is.
+   * transaction with the session's facility. The facility search runs under
+   * a savepoint, so each side works without the other (Rahman's review of
+   * #347): on a schema without 0155 (42883, 42P01), or after a role
+   * bootstrap whose runtime-grants.sql lacks 0155's block (42501), the
+   * facility has no rows here and the national answer stands. Any other
+   * failure of either search is 503 CATALOG_UNAVAILABLE.
    */
   private async searchWithFacility<Row extends QueryResultRow>(caller: CatalogCaller, sql: string,
     values: readonly unknown[], kind: 'medicine' | 'lab_test', q: string, facilityLimit: number):
@@ -557,11 +568,28 @@ export class CatalogService {
     try {
       return await this.database.withStaffTransaction(caller, async (client: PoolClient) => {
         const national = (await client.query<Row>(sql, [...values])).rows;
-        const own = (await client.query<FacilitySearchRow>(FACILITY_ITEMS_SEARCH_SQL, [kind, q, facilityLimit])).rows;
+        const own = await this.facilitySearch(client, kind, q, facilityLimit);
         return { national, own };
       }, { readOnly: true });
     } catch (error) {
       throw this.searchFailed(error, catalogUnavailable);
+    }
+  }
+
+  /** 0155's facility search under its savepoint: no rows when the search or its grant is not there (logged if 42501). */
+  private async facilitySearch(client: PoolClient, kind: 'medicine' | 'lab_test', q: string, limit: number):
+  Promise<FacilitySearchRow[]> {
+    await client.query(`savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);
+    try {
+      const rows = (await client.query<FacilitySearchRow>(FACILITY_ITEMS_SEARCH_SQL, [kind, q, limit])).rows;
+      await client.query(`release savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);
+      return rows;
+    } catch (error) {
+      const code = databaseCode(error);
+      if (typeof code !== 'string' || !FACILITY_SEARCH_ABSENT.has(code)) throw error;
+      await client.query(`rollback to savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);
+      if (code === '42501') this.logger.warn('Facility item search not allowed (42501); answering the national list only');
+      return [];
     }
   }
 
