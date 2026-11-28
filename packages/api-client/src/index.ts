@@ -52,8 +52,9 @@ export function apiUrl(baseUrl: string, path: string): string {
  * #350, 7231133313, item 1). A response without a body (204, 304, HEAD)
  * releases both at once. The response returned carries the same status,
  * status text, headers, url, redirected and type. A body never read keeps
- * the timer until `timeoutMs`, which then cancels the download; the timer
- * does not keep a Node.js process alive.
+ * the timer until `timeoutMs`, which then cancels the download and stops
+ * listening to the caller's signal (a long-lived signal keeps no listener
+ * for it); the timer does not keep a Node.js process alive.
  */
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
@@ -70,6 +71,8 @@ export async function fetchWithTimeout(
     if (controller.signal.aborted) return;
     timedOut = true;
     controller.abort();
+    // The request is over, read or not: nothing is left to forward the caller's abort to.
+    release();
   }, timeoutMs);
   let released = false;
   const release = () => {
@@ -90,7 +93,7 @@ export async function fetchWithTimeout(
     if (timedOut) throw new HidRequestTimeoutError();
     throw error;
   }
-  const held = holdUntilBodyRead(response, () => timedOut, release);
+  const held = holdUntilBodyRead(response, controller.signal, () => timedOut, release);
   if (held === response) release();
   else (timeout as unknown as { unref?: () => void }).unref?.();
   return held;
@@ -99,12 +102,18 @@ export async function fetchWithTimeout(
 /**
  * The same response, its body passed through as it is read, calling
  * `release` once the body ends, is cancelled or fails. A failure after the
- * deadline is reported as HidRequestTimeoutError. A response without a
+ * deadline is reported as HidRequestTimeoutError. An end met once `signal`
+ * has aborted is a failure too, not the end of the body: undici cancels a
+ * body it has finished receiving when its request is aborted, dropping the
+ * bytes not yet read, so a read begun after the deadline or the caller's
+ * abort would otherwise find an empty or cut body and take it as whole
+ * (where fetch itself refuses the read). A response without a
  * readable body, one whose body was already read (a test's fetch that
  * answers one Response twice), or one the platform cannot rebuild, is
  * returned as it is, so reading it fails as it always did.
  */
-function holdUntilBodyRead(response: Response, timedOut: () => boolean, release: () => void): Response {
+function holdUntilBodyRead(response: Response, signal: AbortSignal, timedOut: () => boolean,
+  release: () => void): Response {
   const source = (response as { body?: ReadableStream<Uint8Array> | null }).body;
   if (!source || typeof source.getReader !== 'function' || typeof ReadableStream !== 'function'
       || typeof Response !== 'function' || response.bodyUsed || source.locked) {
@@ -125,7 +134,8 @@ function holdUntilBodyRead(response: Response, timedOut: () => boolean, release:
       }
       if (chunk.done) {
         release();
-        stream.close();
+        if (signal.aborted) stream.error(timedOut() ? new HidRequestTimeoutError() : signal.reason);
+        else stream.close();
       } else {
         stream.enqueue(chunk.value);
       }

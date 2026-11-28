@@ -36,6 +36,11 @@ describe('@hid/api-client: the deadline covers the body', () => {
       response.write('{"id":"work-item",');
       setTimeout(() => response.end('"status":"accepted"}'), 100);
     });
+    // Headers and the whole body at once.
+    handlers.set('/at-once', (response) => {
+      response.writeHead(201, { 'content-type': 'application/json' });
+      response.end('{"id":"work-item","status":"accepted"}');
+    });
     handlers.set('/no-content', (response) => response.writeHead(204).end());
   });
 
@@ -93,6 +98,36 @@ describe('@hid/api-client: the deadline covers the body', () => {
     const started = Date.now();
     await expect(response.text()).rejects.toBe(reason);
     expect(Date.now() - started).toBeLessThan(3_000);
+  });
+
+  it('a body never read: at the timeout the caller\'s listener goes too, and a late read fails with '
+    + 'HidRequestTimeoutError, never with an empty body', async () => {
+    // A caller's long-lived signal (a page's, shared by many requests) keeps no listener for an answer it dropped.
+    // undici cancels (rather than errors) a body it has finished receiving when the request is aborted, so a read
+    // begun after the timeout finds it ended with its bytes dropped; that must not read as an empty answer.
+    for (const path of ['/ends-in-time', '/at-once']) {
+      const caller = new AbortController();
+      const removed = jest.spyOn(caller.signal, 'removeEventListener');
+      const response = await fetchWithTimeout(`${baseUrl}${path}`, { signal: caller.signal }, 300);
+      expect(response.status).toBe(201);
+      expect(removed).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
+      await expect(response.text()).rejects.toBeInstanceOf(HidRequestTimeoutError);
+      // The caller's abort after that changes nothing.
+      caller.abort();
+    }
+  });
+
+  it('a body the caller aborted before reading it: a late read fails with the caller\'s reason, never with an '
+    + 'empty body', async () => {
+    const caller = new AbortController();
+    const response = await fetchWithTimeout(`${baseUrl}/ends-in-time`, { signal: caller.signal }, 5_000);
+    // The whole body arrives; then the caller gives up on it before reading it.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const reason = new Error('fictional page left');
+    caller.abort(reason);
+    await expect(response.text()).rejects.toBe(reason);
   });
 
   it('a response whose body was already read is answered as it is: the read fails as it always did, at once',
