@@ -564,9 +564,15 @@ select pg_temp.expect('A6 after the undo 0156 applies again, exactly as built, w
                    else 'no row written' end);
 
 -- A7. Other lanes' additions to the six tables pass (7174680244): Billing's trigger on lab.work_items
--- (zz_billing_lab_work_item, 0167, which skips a null pair; a stand-in here), a column with its own CHECK, an index on
--- the code pair, and a column on ehr.diagnoses. 0156 applies and leaves them as they were.
+-- (zz_billing_lab_work_item, 0167, which skips a null pair; a stand-in here, unless Billing's own 0167 is applied, as on
+-- an integration build, where its trigger is kept as it is: the stand-in's name would collide), a column with its own
+-- CHECK, an index on the code pair, and a column on ehr.diagnoses. 0156 applies and leaves them as they were.
+select exists (select 1 from pg_trigger trigger_row
+                where trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item'
+                  and not trigger_row.tgisinternal) as q156_billing_applied \gset
 set local role :"q156_owner";
+\if :q156_billing_applied
+\else
 create function lab.zz_billing_lab_work_item_stand_in() returns trigger language plpgsql
 set search_path = pg_catalog, pg_temp as $f$
 begin
@@ -579,18 +585,28 @@ end
 $f$;
 create trigger zz_billing_lab_work_item after insert on lab.work_items
   for each row execute function lab.zz_billing_lab_work_item_stand_in();
+\endif
 alter table lab.work_items add column zz_billing_price_reference text,
   add constraint work_items_zz_billing_price_reference_ck check (length(zz_billing_price_reference) <= 64);
 create index work_items_zz_billing_code_pair_idx on lab.work_items (test_code_system, test_code);
 alter table ehr.diagnoses add column zz_other_lane_note text;
+reset role;
+select string_agg(format('%s %s %s %s', trigger_row.tgname, trigger_row.tgfoid::regprocedure, trigger_row.tgtype,
+         trigger_row.tgenabled), ',') as q156_billing_before
+  from pg_trigger trigger_row
+ where trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item' \gset
+set local role :"q156_owner";
 \set ON_ERROR_STOP off
 :run0156
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
-select (select string_agg(format('%s %s %s', trigger_row.tgname, trigger_row.tgfoid::regprocedure, trigger_row.tgenabled), ',')
-          from pg_trigger trigger_row
-         where trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item')
+select case when (select string_agg(format('%s %s %s %s', trigger_row.tgname, trigger_row.tgfoid::regprocedure,
+                                            trigger_row.tgtype, trigger_row.tgenabled), ',')
+                    from pg_trigger trigger_row
+                   where trigger_row.tgrelid = 'lab.work_items'::regclass
+                     and trigger_row.tgname = 'zz_billing_lab_work_item') = :'q156_billing_before'
+            then 'zz_billing_lab_work_item kept' else 'zz_billing_lab_work_item changed' end
        || ' | ' || (select string_agg(format('%s %s', constraint_row.conname, constraint_row.convalidated::text), ','
                                          order by constraint_row.conname)
                       from pg_constraint constraint_row
@@ -602,8 +618,10 @@ select (select string_agg(format('%s %s %s', trigger_row.tgname, trigger_row.tgf
                             where attribute_row.attrelid = 'ehr.diagnoses'::regclass
                               and attribute_row.attname = 'zz_other_lane_note')::text as q156_others \gset
 rollback to savepoint refused;
-select pg_temp.expect('A7 with other lanes'' additions, 0156 applies and keeps them',
-  'applied | zz_billing_lab_work_item lab.zz_billing_lab_work_item_stand_in() O | '
+select pg_temp.expect('A7 with other lanes'' additions (Billing''s trigger: '
+  || case when :'q156_billing_applied'::boolean then 'its own 0167''s' else 'a stand-in' end
+  || '), 0156 applies and keeps them',
+  'applied | zz_billing_lab_work_item kept | '
   || 'work_items_test_code_pair_ck true,work_items_zz_billing_price_reference_ck true | true | true',
   :'LAST_ERROR_MESSAGE' || ' | ' || :'q156_others');
 
