@@ -2,9 +2,13 @@
 -- lab request or a prescription, written by the zz_order_notice triggers and
 -- read through the EHR runtime's definers (the clinical owner's design note
 -- on hid-system#258, 26 November 2026). Rollback-only, apart from this
--- session's temporary helpers. Releases, invalidations, dispensings and
--- reversals run as the exact Lab and Pharmacy runtimes, in the sessions the
--- services set; the notices are read through the EHR runtime. It passes on
+-- session's temporary helpers. Releases, invalidations, corrections,
+-- dispensings and reversals run as the exact Lab and Pharmacy runtimes, in
+-- the sessions the services set; the notices are read through the EHR
+-- runtime. Rahman's review of 28 November (#345, 7230720975) and the
+-- clinical owner's calls on it (#258, 7241746749) added 2g, 7g-7j, 12k,
+-- 12l, 14's count check as the release notes run it, 17h and case 18's
+-- 0158 step. It passes on
 -- a superuser owner and on a NOSUPERUSER NOBYPASSRLS one (production's);
 -- 17a shows the difference that matters. It passes too in the rehearsal's
 -- copy given to a new NOSUPERUSER owner, where 17 first points 0096's holds
@@ -99,7 +103,9 @@
 --      written (psql \ir): with Billing's two it applies; another lane's
 --      trigger, Billing's name with another type, and Billing's reversal
 --      trigger on the other table are each refused by section 0 (and by the
---      post-check when left in place);
+--      post-check when left in place). On a build with 0158 (which replaces
+--      lab.validate_work_item(), pinned by 0159, and comes after it), 0158
+--      is taken back first inside a savepoint and put back after;
 --  19. SERIALIZABLE (a second transaction with a small fixture of its own):
 --      after a new notice, a merge, a critical notice, a dispensing and a
 --      reversal, the transaction holds no SIRead lock on the notices, the
@@ -2545,6 +2551,49 @@ end $$;
 create schema order_notices_suite;
 create function order_notices_suite.other_lane() returns trigger language plpgsql as $b$ begin return null; end $b$;
 
+-- 0158 (ORD-6, #350) comes after 0159 and replaces lab.validate_work_item(),
+-- which 0159's section 0 f pins at 0086's body (efac1507), so on a build with
+-- 0158 the file would refuse there. Where the build has 0158 (its
+-- ehr.lab_request_group_fixed()), the cases below take it back first, as its
+-- header's undo does (the trigger and function dropped, 0086's validator
+-- body back, the two request_group_id columns dropped), as the tables'
+-- owner, inside savepoint before_0158; 18h rolls back to it, so the rest of
+-- the suite and later lanes' files run on this tree's state, 0158 included
+-- (#350's 260900d6 does the same for name-only-codes). On a build without
+-- 0158 nothing is taken back.
+savepoint before_0158;
+select md5(proc.prosrc) as o159_validator_before from pg_proc proc
+ where proc.oid = 'lab.validate_work_item()'::regprocedure \gset
+do $$
+declare
+  owner_name text := (select pg_get_userbyid(relation.relowner) from pg_class relation
+                       where relation.oid = 'ehr.lab_requests'::regclass);
+  body_0086 text;
+begin
+  if to_regprocedure('ehr.lab_request_group_fixed()') is null then
+    return;
+  end if;
+  -- 0086's body: 0158's body without its two additions.
+  body_0086 := (select replace(replace(proc.prosrc,
+                  E'\n       or new.request_group_id is not null then', ' then'),
+                  E'  if new.request_group_id is not null and new.request_group_id is distinct from source_row.request_group_id then\n'
+                  || E'    raise exception using errcode=''23514'',message=''LAB_REQUEST_GROUP_MISMATCH'';\n'
+                  || E'  end if;\n  new.request_group_id := source_row.request_group_id;\n', '')
+                  from pg_proc proc where proc.oid = 'lab.validate_work_item()'::regprocedure);
+  if md5(body_0086) is distinct from 'efac15072e0a6e68dff199026ff6f73e' then
+    raise exception 'ORD-11 order notices suite: lab.validate_work_item() is not 0158''s body, so 0086''s cannot be '
+      'rebuilt for case 18';
+  end if;
+  execute format('set local role %I', owner_name);
+  drop trigger lab_requests_group_fixed on ehr.lab_requests;
+  drop function ehr.lab_request_group_fixed();
+  execute format('create or replace function lab.validate_work_item() returns trigger language plpgsql security definer '
+    || 'set search_path = lab, ehr, identity, auth, platform, pg_temp as %L', body_0086);
+  alter table ehr.lab_requests drop column request_group_id;
+  alter table lab.work_items drop column request_group_id;
+  execute 'reset role';
+  raise notice 'ORD-11 order notices suite: 0158 taken back for case 18';
+end $$;
 savepoint other_lanes;
 select pg_temp.take_0159_away();
 select pg_temp.same('18a 0159 taken away for the cases below', pg_temp.made_0159(),
@@ -2624,7 +2673,11 @@ select pg_temp.same('18g with the other trigger left in place the post-check ref
   '55000 0159: the triggers on lab.result_releases are not as this file leaves them, or zz_order_notice does not fire '
   || 'after the route return');
 rollback to savepoint other_lanes;
-select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables, 14 functions, 5 triggers, switch true');
+rollback to savepoint before_0158;
+select pg_temp.same('18h 0159 is back as it was, and lab.validate_work_item() as built (0158''s where it is applied)',
+  pg_temp.made_0159() || ' | ' || ((select md5(proc.prosrc) from pg_proc proc
+    where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o159_validator_before')::text,
+  '3 tables, 14 functions, 5 triggers, switch true | true');
 
 do $$
 begin
