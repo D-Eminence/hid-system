@@ -383,10 +383,15 @@
 --   target.value || ',zz_order_notice:5:ehr.order_notice_from_reversal' on
 --   pharmacy.dispensing_reversals, as 0167 already accepts the Emergency
 --   board's two triggers. With that change the whole open wave applied
---   with this file first in Rahman's check. Which order is the
---   coordinator's call. (An earlier version of this header said Billing
---   applied after this file accepts other lanes' triggers; that described
---   Billing's file before f4330425.)
+--   with this file first in Rahman's check. #336's aad490b3 (28 November)
+--   makes that change, and the coordinator has sent it to Rahman for his
+--   re-check (#258, 7242444154). With it, this file and then aad490b3's
+--   0162-0167 applied here on both owner kinds, and the order-notices,
+--   own-facility, changes-after-dispensing and refills suites passed (as
+--   they did with Billing first). Which order is the coordinator's call.
+--   (An earlier version of this header said Billing applied after this
+--   file accepts other lanes' triggers; that described Billing's file
+--   before f4330425.)
 --   Either order needs the union runtime-grants.sql at integration:
 --   Billing's file alone revokes this file's summary and sweep, and this
 --   branch's file alone revokes eight of Billing's pharmacy functions.
@@ -400,6 +405,13 @@
 --   0158 or 0162-0167, at their heads of 28 November, adds a trigger to
 --   lab.order_route_result_reports; 0156 changes only its test-code
 --   columns' nullability and adds a CHECK, which this file does not read.
+-- - Appointments (#354 at 96d73c38, Release H) is now 0155 and 0156, on
+--   top of 0154 and released before this file. Applied first here on
+--   both owner kinds, it leaves this file applying, and the order-notices,
+--   own-facility, changes-after-dispensing, refills and Appointments' own
+--   three suites pass. The 0155-0158 named above are other open files'
+--   bookings, which move up as well; the union runtime-grants.sql takes
+--   Appointments' block too.
 --
 -- Old services on this schema. Nothing they call changes. A notice is
 -- written inside their own transactions: lab-api's release (SERIALIZABLE),
@@ -438,7 +450,7 @@
 -- tables in replica mode; a replica-mode insert writes no notice and no
 -- gap, as 0086's return triggers. The query (the order-notices suite's
 -- case 14 runs the same text with the suite's start in place of
--- applied_at), each line of its answer must read 0:
+-- applied_at) answers one row, read as the line after it says:
 --   with applied as (select applied_at from migration.schema_migrations where version like '%\_order\_notices.sql'),
 --        released as (
 --          select release.result_id, release.result_version, release.execution_id
