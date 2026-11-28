@@ -5349,8 +5349,8 @@ per role:
 | `outreach@healthidentitydirectory.com` | no membership: starts the QA Outreach group |
 | `frontdesk@healthidentitydirectory.com` | receptionist (front desk) at QA Hospital; added by 0151 (QA-2, below) |
 | `nurse@healthidentitydirectory.com` | nurse at QA Hospital; added by 0151 (QA-2, below) |
-| `cashier@healthidentitydirectory.com` | cashier at QA Hospital; added by 0162 (BILL-1, below; the owner confirms the mailbox before signing) |
-| `billing@healthidentitydirectory.com` | billing_officer at QA Hospital; added by 0162 (BILL-1, below; the owner confirms the mailbox before signing) |
+| `cashier@healthidentitydirectory.com` | cashier at QA Hospital; added by 0162 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
+| `billing@healthidentitydirectory.com` | billing_officer at QA Hospital; added by 0162 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
 
 Two patient logins: `patient1@healthidentitydirectory.com` (`HID-ZQAAAAA2`, QA
 Patient One) and `patient2@healthidentitydirectory.com` (`HID-ZQAAAAA3`, QA Patient
@@ -12431,8 +12431,42 @@ show the message and nobody else's details. After `identified`, offer
 The backend of `docs/EHR_PLANNED_CONTRACT.md` section "BILL-1" (its routes,
 shapes, errors, codes and roles are the contract; this section records what is
 built and how it is switched). Owner sprint approval of 25 November 2026; the
-decisions BILL-7 to BILL-17 are built at their recommended options and are not
-yet answered. Numbers 0162-0167 are provisional (0152-0161 are booked).
+decisions BILL-7 to BILL-16 are built at their recommended options and are not
+yet answered. Numbers 0162-0167 are provisional (0152-0161 are booked; they are
+closed up at integration). They apply after 0001-0153, after 0154 (ORD-12), after
+Appointments (0160-0161) and the Emergency board (0168-0169), and before or after
+ORD-11's 0159: 0167 accepts, both or neither, the Emergency board's two triggers
+on `ehr.visit_queue` and 0159's `zz_order_notice` on `pharmacy.dispensings` and
+`pharmacy.dispensing_reversals`.
+
+**Owner decisions of 26 November 2026 (on Rahman's check of #336).**
+- Item 6: there is no upper bound on a till day's opening or counted cash (0
+  kobo or more), in the table and in `day_open` and `day_close`.
+- Item 7: only staff who hold `pharmacy.walk-in.create` or the front desk's
+  `identity.registration.write` (with `billing.bill.create`) put a counter sale
+  on a Health ID (`POST .../bills/:billId/patient`); anyone else, a cashier
+  included, gets 403 `BILLING_NOT_ALLOWED`, checked by the service and again by
+  the database. The pharmacy's walk-in finds the patient as the walk-in does
+  (0166). The front desk finds, by a Health ID alone, only this facility's own
+  patients (registered at its desk, or a consented visit here; 0132's desk
+  rule), so another facility's patient answers 404 `PATIENT_NOT_FOUND` and is
+  never named. A cashier sees only what a bill shows.
+- Item 8: each HMO cover and each waiver is recorded against its bill line:
+  `POST .../payments` with method `hmo` or `waiver` needs `billLineId`, a live
+  line of the bill (400 `VALIDATION_FAILED` with `field: billLineId` when it is
+  missing or not a UUID; 404 `BILL_NOT_FOUND` for another bill's line or a
+  cancelled one; 409 `OVERPAYMENT` when it is more than the line's total less
+  its other cover and waivers); no other method takes one. A bill's lines answer
+  `hmoCoveredKobo` and `waivedKobo`, and its payments and `hmoCovers` answer
+  `billLineId`. When a dispensing reversal takes a line off, that line's cover
+  and waivers are `coverOverKobo` (to cancel; never a refund and never credit
+  for another line), and `refundDueKobo` is only the patient's money beyond
+  what the patient owes for the live lines, so at most what the patient paid
+  for that line. A line that holds a cover or a waiver cannot be cancelled by
+  hand (409 `LINE_CANCEL_BELOW_PAID`). The HMO receivables mark a cover whose
+  line was reversed as `overBill`.
+- BILL-17: the QA `cashier@` and `billing@` logins stay (the owner activates
+  them with Forgot password).
 
 **Switches (environment, default `false`).** `COMMERCIAL_BILLING_ENABLED`
 (ehr-api, pharmacy-api): every route below answers 404 `BILLING_NOT_AVAILABLE`
@@ -12491,9 +12525,10 @@ with `forPayment: true`), so its bill line stays for the cashier and the next
 Dispense after payment goes through. A dispensing reversal moves no stock; the
 line that bills the reversed dispensing (its work item's first) is always
 cancelled ("Dispensing reversed"), unpaid, part paid or paid, so its unpaid
-balance is never asked for; a reversal of another dispensing changes no bill. What was collected
-beyond the bill's new total is the bill's `refundDueKobo` (the patient's money
-first) and `coverOverKobo` (waiver or HMO cover to cancel and record again);
+balance is never asked for; a reversal of another dispensing changes no bill. The
+reversed line's own HMO cover and waivers are the bill's `coverOverKobo` (to
+cancel), and the patient's money beyond what the live lines still need is its
+`refundDueKobo` (at most what the patient paid for that line);
 while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
@@ -12538,9 +12573,10 @@ act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
 The role-matrix fixture gains the Cashier and Billing officer columns and the
 four rows (derived: not rows of Akos's table).
 
-Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (161
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
 cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
-file's precondition, busy and re-run refusals; two sessions paying at once;
+file's precondition, busy and re-run refusals; other lanes' codes and triggers
+first, the Emergency board's and ORD-11's; two sessions paying at once;
 numbers without gaps; a payment while the day closes), ehr-api
 `src/commercial/commercial.spec.ts`, pharmacy-api
 `src/pharmacy/stock/stock.spec.ts` and `src/pharmacy/pharmacist-acceptance.spec.ts`

@@ -24,9 +24,9 @@
 --    dayCloseBy says; who opened it and when, the opening cash, and once
 --    closed who closed it, the counted cash, the expected cash, the
 --    difference and the note. A closed day never changes (a trigger). The
---    opening and counted cash are 0 to 100,000,000,000 kobo (N1,000,000,000;
---    a busy day's cash goes far past N1,000,000, and its true count must
---    close the day).
+--    opening and counted cash are 0 kobo or more, with no upper bound (owner,
+--    26 November 2026, Rahman's item 6: "Remove the cap"; a day's true count
+--    must always close it).
 -- T2 commercial.payments.till_day_id and void_till_day_id get their foreign
 --    keys (added NOT VALID, then validated): a payment is recorded in the day
 --    it was taken in; its void is a negative entry in the voider's open day,
@@ -47,7 +47,10 @@
 --    commercial.day_open, commercial.day_close, commercial.day_list,
 --    commercial.payment_record (cash, POS with its RRN, transfer pending a
 --    second person's check, waiver with a reason by billing.payment.waive,
---    and HMO, which becomes an HMO cover), commercial.payment_confirm,
+--    and HMO, which becomes an HMO cover; a waiver and an HMO cover each
+--    name the live bill line they are for, billLineId, and are no more than
+--    what that line's other cover and waivers leave of it, owner, 26
+--    November 2026, Rahman's item 8), commercial.payment_confirm,
 --    commercial.payment_void, commercial.receipt, and
 --    commercial.payment_record_online (the Paystack webhook's verified
 --    payment, by reference sha256; duplicates answer the payment already
@@ -85,16 +88,16 @@ declare
        and namespace.nspname <> 'migration');
   made constant jsonb := '{
     "commercial.counter_staff_only(uuid)": "9352cab0a5c41b0c964aa989bc7cc117",
-    "commercial.day_close(uuid,bigint,text,bigint,text,text)": "13f9e4fee72c0a56d15fb4179713015f",
+    "commercial.day_close(uuid,bigint,text,bigint,text,text)": "4985175518d2e824696fb50a48a86a84",
     "commercial.day_current(uuid)": "28d175fd06c967cf3933e51fe7e02f28",
     "commercial.day_json(uuid)": "c4d01a0472dbba61f795ea4d6f10db9c",
     "commercial.day_list(date,boolean)": "49816c5c8a3bca9b495895eedbc0f8f3",
-    "commercial.day_open(uuid,bigint,text,text)": "06c424aea19e8753d8ab9c3a5cd29b09",
+    "commercial.day_open(uuid,bigint,text,text)": "b693c6c7ba7277a09b336d74a5796d30",
     "commercial.day_scope(uuid,uuid,uuid)": "8566e0d7bac1aad56398e605c5e4371c",
     "commercial.open_day(uuid,text,uuid,uuid)": "32cfdd2e39dbc54d2ac9b170bdcb3b7e",
     "commercial.open_day_locked(uuid,text,uuid,uuid)": "5016c4e0b55e28efa2c80c1d09fc91c5",
     "commercial.payment_confirm(uuid,uuid,bigint,text,text)": "f3e5670564647a04af1bdaf72a396868",
-    "commercial.payment_record(uuid,jsonb,bigint,text,text)": "6f90a43b811f4094dd5d65523d40937d",
+    "commercial.payment_record(uuid,jsonb,bigint,text,text)": "60a18efffc086786dd9910808049b6a0",
     "commercial.payment_record_online(uuid,bigint,text)": "f0741c3f2bbbd224478fe17472a0c8ed",
     "commercial.payment_void(uuid,uuid,text,bigint,uuid,text,text)": "6c6151f8517b360d3b1d7dcf49260c4b",
     "commercial.receipt(uuid,uuid)": "c8966d9f317b4a4771af010ae42dd76d",
@@ -150,10 +153,10 @@ create table commercial.till_days (
   till_id uuid,
   opened_by_membership_id uuid not null references identity.staff_facility_memberships(id) on delete restrict,
   opened_at timestamptz not null default clock_timestamp(),
-  opening_cash_kobo bigint not null check (opening_cash_kobo between 0 and 100000000000),
+  opening_cash_kobo bigint not null check (opening_cash_kobo >= 0),
   closed_by_membership_id uuid references identity.staff_facility_memberships(id) on delete restrict,
   closed_at timestamptz,
-  counted_cash_kobo bigint check (counted_cash_kobo between 0 and 100000000000),
+  counted_cash_kobo bigint check (counted_cash_kobo >= 0),
   expected_cash_kobo bigint,
   difference_kobo bigint,
   note text check (note is null or length(note) <= 500),
@@ -389,7 +392,7 @@ begin
   if replay.replayed then
     return commercial.day_json(replay.resource_id) || jsonb_build_object('replayed', true);
   end if;
-  if opening_cash is null or opening_cash not between 0 and 100000000000 then
+  if opening_cash is null or opening_cash < 0 then
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "openingCashKobo"}';
   end if;
   select * into scope_row from commercial.day_scope(actor.facility_id, actor.membership_id, requested_till);
@@ -446,7 +449,7 @@ begin
   if expected_version is null or expected_version <> day_row.row_version then
     raise exception using errcode = 'HB412', message = 'VERSION_CONFLICT';
   end if;
-  if counted_cash is null or counted_cash not between 0 and 100000000000 then
+  if counted_cash is null or counted_cash < 0 then
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "countedCashKobo"}';
   end if;
   if note_value is not null and char_length(note_value) > 500 then
@@ -507,7 +510,11 @@ $$;
 -- Take a payment (cash, POS, transfer, waiver) or record HMO cover. The bill
 -- is locked first; more than is due is OVERPAYMENT; a method the facility does
 -- not take is PAYMENT_METHOD_NOT_ACCEPTED; a payment needs the open day of the
--- member's scope (a waiver and an HMO cover do not).
+-- member's scope (a waiver and an HMO cover do not). A waiver and an HMO cover
+-- are each recorded against a live line of this bill (billLineId; another
+-- bill's line, or a cancelled one, is BILL_NOT_FOUND), and are no more than
+-- the line's total less its other cover and waivers (OVERPAYMENT); no other
+-- method names a line.
 create function commercial.payment_record(requested_bill uuid, requested jsonb, expected_version bigint,
   requested_key text, requested_sha256 text)
 returns jsonb
@@ -527,6 +534,8 @@ declare
   paper_value text := nullif(btrim(coalesce(requested->>'paperReceiptNumber', '')), '');
   till_value uuid;
   hmo_value uuid;
+  line_value uuid;
+  line_left bigint;
   scope_row record;
   day_id uuid;
   year_value integer := extract(year from (clock_timestamp() at time zone 'Africa/Lagos'))::integer;
@@ -583,6 +592,15 @@ begin
       end if;
       hmo_value := (requested->>'hmoId')::uuid;
   end case;
+  -- The line a waiver or an HMO cover is for (owner, 26 November 2026, Rahman's item 8); no other method names one.
+  if method_value in ('waiver', 'hmo') then
+    if coalesce(requested->>'billLineId', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "billLineId"}';
+    end if;
+    line_value := (requested->>'billLineId')::uuid;
+  elsif requested ? 'billLineId' and requested->'billLineId' <> 'null'::jsonb then
+    raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "billLineId"}';
+  end if;
   select payment_settings.* into settings from commercial.payment_settings payment_settings
    where payment_settings.facility_id = actor.facility_id;
   if not (method_value = any (coalesce(settings.methods, array['cash', 'pos', 'transfer']))) then
@@ -602,6 +620,23 @@ begin
   if amount > bill.due_kobo then
     raise exception using errcode = 'HB409', message = 'OVERPAYMENT';
   end if;
+  if line_value is not null then
+    select bill_line.total_kobo
+             - coalesce((select sum(cover.amount_kobo) from commercial.hmo_covers cover
+                          where cover.bill_line_id = bill_line.id and cover.status = 'pending_claim'), 0)
+             - coalesce((select sum(waiver.amount_kobo) from commercial.payments waiver
+                          where waiver.bill_line_id = bill_line.id and waiver.method = 'waiver'
+                            and waiver.voided_at is null), 0)
+      into line_left
+      from commercial.bill_lines bill_line
+     where bill_line.id = line_value and bill_line.bill_id = bill.id and not bill_line.cancelled;
+    if not found then
+      raise exception using errcode = 'HB404', message = 'BILL_NOT_FOUND';
+    end if;
+    if amount > line_left then
+      raise exception using errcode = 'HB409', message = 'OVERPAYMENT';
+    end if;
+  end if;
   -- The day it is taken in: the open day of the member's scope. A waiver is
   -- listed in that day when there is one, and needs none; HMO cover none.
   if method_value <> 'hmo' then
@@ -618,33 +653,34 @@ begin
   end if;
 
   if method_value = 'hmo' then
-    insert into commercial.hmo_covers (facility_id, bill_id, hmo_id, amount_kobo, approval_code,
+    insert into commercial.hmo_covers (facility_id, bill_id, bill_line_id, hmo_id, amount_kobo, approval_code,
       recorded_by_membership_id, idempotency_key, request_sha256)
-    values (actor.facility_id, bill.id, hmo_value, amount, reference_value, actor.membership_id, requested_key,
+    values (actor.facility_id, bill.id, line_value, hmo_value, amount, reference_value, actor.membership_id, requested_key,
       requested_sha256)
     returning id into cover_id;
     perform commercial.bill_recompute(bill.id);
     perform commercial.bill_event(bill.id, bill.facility_id, 'hmo-cover', actor.membership_id,
-      jsonb_build_object('coverId', cover_id, 'amountKobo', amount));
+      jsonb_build_object('coverId', cover_id, 'amountKobo', amount, 'billLineId', line_value));
     perform commercial.command_record(requested_key, requested_sha256, 'payment.record', bill.id);
     perform commercial.audit('commercial.hmo-cover.record', 'success', 'hmo-cover', cover_id::text, bill.patient_id,
-      jsonb_build_object('billId', bill.id, 'hmoId', hmo_value, 'amountKobo', amount), 'ehr-api');
+      jsonb_build_object('billId', bill.id, 'billLineId', line_value, 'hmoId', hmo_value, 'amountKobo', amount),
+      'ehr-api');
     return commercial.bill_json(bill.id);
   end if;
 
   -- Six digits at least, all of them past 999999 (never cut to six, which would repeat a number).
   receipt := 'R-' || year_value::text || '-' || (select lpad(numbered.n::text, greatest(6, length(numbered.n::text)), '0')
     from (select commercial.next_number(actor.facility_id, 'receipt', year_value) as n) numbered);
-  insert into commercial.payments (facility_id, bill_id, method, amount_kobo, reference, reason, status, receipt_number,
-    till_day_id, paper_receipt_number, received_by_membership_id, idempotency_key, request_sha256)
-  values (actor.facility_id, bill.id, method_value, amount, reference_value,
+  insert into commercial.payments (facility_id, bill_id, bill_line_id, method, amount_kobo, reference, reason, status,
+    receipt_number, till_day_id, paper_receipt_number, received_by_membership_id, idempotency_key, request_sha256)
+  values (actor.facility_id, bill.id, line_value, method_value, amount, reference_value,
     case when method_value = 'waiver' then reason_value end,
     case when method_value = 'transfer' then 'pending_check' else 'recorded' end, receipt, day_id, paper_value,
     actor.membership_id, requested_key, requested_sha256)
   returning id into payment_id;
   perform commercial.bill_recompute(bill.id);
   perform commercial.bill_event(bill.id, bill.facility_id, 'payment', actor.membership_id,
-    jsonb_build_object('paymentId', payment_id, 'method', method_value, 'amountKobo', amount));
+    jsonb_build_object('paymentId', payment_id, 'method', method_value, 'amountKobo', amount, 'billLineId', line_value));
   perform commercial.command_record(requested_key, requested_sha256, 'payment.record', bill.id);
   perform commercial.audit('commercial.payment.record', 'success', 'payment', payment_id::text, bill.patient_id,
     jsonb_build_object('billId', bill.id, 'method', method_value, 'amountKobo', amount,
@@ -896,16 +932,16 @@ do $post$
 declare
   made constant jsonb := '{
     "commercial.counter_staff_only(uuid)": "9352cab0a5c41b0c964aa989bc7cc117",
-    "commercial.day_close(uuid,bigint,text,bigint,text,text)": "13f9e4fee72c0a56d15fb4179713015f",
+    "commercial.day_close(uuid,bigint,text,bigint,text,text)": "4985175518d2e824696fb50a48a86a84",
     "commercial.day_current(uuid)": "28d175fd06c967cf3933e51fe7e02f28",
     "commercial.day_json(uuid)": "c4d01a0472dbba61f795ea4d6f10db9c",
     "commercial.day_list(date,boolean)": "49816c5c8a3bca9b495895eedbc0f8f3",
-    "commercial.day_open(uuid,bigint,text,text)": "06c424aea19e8753d8ab9c3a5cd29b09",
+    "commercial.day_open(uuid,bigint,text,text)": "b693c6c7ba7277a09b336d74a5796d30",
     "commercial.day_scope(uuid,uuid,uuid)": "8566e0d7bac1aad56398e605c5e4371c",
     "commercial.open_day(uuid,text,uuid,uuid)": "32cfdd2e39dbc54d2ac9b170bdcb3b7e",
     "commercial.open_day_locked(uuid,text,uuid,uuid)": "5016c4e0b55e28efa2c80c1d09fc91c5",
     "commercial.payment_confirm(uuid,uuid,bigint,text,text)": "f3e5670564647a04af1bdaf72a396868",
-    "commercial.payment_record(uuid,jsonb,bigint,text,text)": "6f90a43b811f4094dd5d65523d40937d",
+    "commercial.payment_record(uuid,jsonb,bigint,text,text)": "60a18efffc086786dd9910808049b6a0",
     "commercial.payment_record_online(uuid,bigint,text)": "f0741c3f2bbbd224478fe17472a0c8ed",
     "commercial.payment_void(uuid,uuid,text,bigint,uuid,text,text)": "6c6151f8517b360d3b1d7dcf49260c4b",
     "commercial.receipt(uuid,uuid)": "c8966d9f317b4a4771af010ae42dd76d",

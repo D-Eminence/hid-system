@@ -21,6 +21,8 @@ export interface BillingCall {
   action: string;
   /** The code the member must hold here (checked again by the function). */
   code: string;
+  /** Codes of which the member must also hold at least one here, when the route has them (checked again too). */
+  alsoOneOf?: readonly string[];
   resourceType: string;
   resourceId?: string | null;
   /** One statement answering one row with one jsonb column named answer. */
@@ -53,7 +55,10 @@ export class CommercialService {
 
   async run<Answer = Record<string, unknown>>(context: DataAccessContext, call: BillingCall): Promise<Answer> {
     try {
-      if (!context.actor.permissions.includes(call.code)) throw billingProblem('BILLING_NOT_ALLOWED');
+      const held = context.actor.permissions;
+      if (!held.includes(call.code) || (call.alsoOneOf !== undefined && !call.alsoOneOf.some((code) => held.includes(code)))) {
+        throw billingProblem('BILLING_NOT_ALLOWED');
+      }
       return await this.database.withTransaction(context, async (client: PoolClient) => {
         await this.requireSwitchedOn(client);
         const row = (await client.query<{ answer: Answer }>(call.sql, [...call.values])).rows[0];

@@ -11,10 +11,10 @@
 -- Owner decisions: the two-week sprint approval of 25 November 2026 ("yes to
 -- all, start tonight"), which approves BILL-5 (the new roles cashier and
 -- billing_officer) in principle; this file still needs the owner's verbatim
--- signature. BILL-17 (the two QA logins) is built at the recommended option
--- and is not yet answered: the owner confirms that cashier@ and billing@
--- healthidentitydirectory.com receive mail before signing, or the QA step is
--- left out of the signed file. The planned contract's section "BILL-1: Patient
+-- signature. BILL-17 (the two QA logins) is built at the recommended option,
+-- which the owner chose on 26 November 2026: cashier@ and billing@
+-- healthidentitydirectory.com receive mail, so the QA step stays (the owner
+-- activates both with Forgot password). The planned contract's section "BILL-1: Patient
 -- billing release 1, with pharmacy point-of-care stock" is what this builds.
 --
 -- WHAT IT DOES (nothing else)
@@ -90,7 +90,7 @@
 --    one auth.permission.add per code (17), one auth.role.add per role (2)
 --    and one auth.role-permission.add per row (58): 77 rows. Details hold
 --    the codes, the migration and the decision; never a name or address.
--- B8 Sealed QA step (BILL-17, recommended option, not yet answered), only
+-- B8 Sealed QA step (BILL-17; the owner kept it, 26 November 2026), only
 --    where 0123 installed the sealed QA tenant (QA Hospital is a QA
 --    facility), exactly as 0151 seeds its two: two fictional logins at QA
 --    Hospital, pending_reset, no password stored, email verified:

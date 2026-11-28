@@ -117,14 +117,22 @@
 --    ehr.visit_queue_ed_close_mirror()) and visit_queue_ed_guard (type 19,
 --    BEFORE UPDATE, ehr.visit_queue_ed_guard()), which fire before this
 --    file's zz_billing_* triggers of the same timing and event, as triggers
---    fire in name order. Any other trigger on them is refused (coordinator,
+--    fire in name order. pharmacy.dispensings and
+--    pharmacy.dispensing_reversals may also have, both or neither, exactly
+--    ORD-11's (0159) zz_order_notice: on pharmacy.dispensings type 5 (AFTER
+--    INSERT) with ehr.order_notice_from_dispensing(), on
+--    pharmacy.dispensing_reversals type 5 with
+--    ehr.order_notice_from_reversal() (Rahman, #258, 28 November 2026;
+--    coordinator: accepted), so this file applies after 0159 as before it.
+--    Any other trigger on them is refused (coordinator,
 --    #258, 25 November 2026, extending the wave 1 decision to the trigger
 --    pins exactly as Rahman worded it at 21:48 UTC). 1. Helpers. 2. Hook
 --    functions. 3. Triggers.
 -- 4. Post-checks: function owners, SECURITY DEFINER, search_path, ACLs, md5,
 --    the seven triggers' tables, timing, events, UPDATE OF column,
 --    functions, enabled state, no arguments and no WHEN condition, and the
---    six tables' other triggers as the precondition found them.
+--    six tables' other triggers as the precondition found them (with the
+--    Emergency board's two and ORD-11's zz_order_notice, as there).
 
 do $pre$
 declare
@@ -161,6 +169,11 @@ declare
     "lab.specimens": "lab_specimen_parent_validate:7:lab.validate_specimen_parent,lab_specimen_transition:19:lab.validate_specimen_transition,lab_specimens_no_delete:11:lab.reject_immutable_evidence"}';
   ed_triggers constant text :=
     'visit_queue_ed_close_mirror:17:ehr.visit_queue_ed_close_mirror,visit_queue_ed_guard:19:ehr.visit_queue_ed_guard';
+  -- ORD-11's (0159) one trigger on each of the two pharmacy tables, both or neither (Rahman, #258, 28 November 2026).
+  notice_triggers constant jsonb := '{
+    "pharmacy.dispensings": "zz_order_notice:5:ehr.order_notice_from_dispensing",
+    "pharmacy.dispensing_reversals": "zz_order_notice:5:ehr.order_notice_from_reversal"}';
+  notices boolean;
   present integer;
   differing text;
 begin
@@ -218,7 +231,12 @@ begin
   end if;
 
   -- The six tables' triggers exactly as Release C leaves them, with the Emergency board's two on ehr.visit_queue
-  -- accepted (both or neither, by name, type and function); nothing else.
+  -- accepted (both or neither, by name, type and function), and ORD-11's zz_order_notice on the two pharmacy tables
+  -- (on both or on neither: when either has a trigger of that name, both must have exactly 0159's); nothing else.
+  notices := exists (select 1 from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice'
+                      and not trigger_row.tgisinternal
+                      and trigger_row.tgrelid in (to_regclass('pharmacy.dispensings'),
+                                                  to_regclass('pharmacy.dispensing_reversals')));
   select string_agg(target.key, ', ' order by target.key) into differing
     from jsonb_each_text(live_triggers) target
    where coalesce((select string_agg(trigger_row.tgname || ':' || trigger_row.tgtype || ':' || namespace.nspname || '.'
@@ -227,11 +245,16 @@ begin
                      join pg_proc proc on proc.oid = trigger_row.tgfoid
                      join pg_namespace namespace on namespace.oid = proc.pronamespace
                     where trigger_row.tgrelid = to_regclass(target.key) and not trigger_row.tgisinternal), '')
-         not in (target.value, case when target.key = 'ehr.visit_queue' then ed_triggers else target.value end);
+         not in (case when notices and notice_triggers ? target.key
+                      then target.value || ',' || (notice_triggers->>target.key) else target.value end,
+                 case when target.key = 'ehr.visit_queue' then ed_triggers
+                      when notices and notice_triggers ? target.key
+                      then target.value || ',' || (notice_triggers->>target.key) else target.value end);
   if differing is not null then
     raise exception using errcode = '55000',
       message = '0167: these tables'' triggers are not exactly Release C''s (with, on ehr.visit_queue, the Emergency '
-        || 'board''s visit_queue_ed_close_mirror and visit_queue_ed_guard): ' || differing || '; nothing applied';
+        || 'board''s visit_queue_ed_close_mirror and visit_queue_ed_guard, and on pharmacy.dispensings and '
+        || 'pharmacy.dispensing_reversals ORD-11''s zz_order_notice): ' || differing || '; nothing applied';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('platform.current_facility_id()')) is null
      or to_regprocedure('identity.patient_record_kind(uuid)') is null
@@ -641,6 +664,13 @@ declare
     "lab.specimens": "lab_specimen_parent_validate:7:lab.validate_specimen_parent,lab_specimen_transition:19:lab.validate_specimen_transition,lab_specimens_no_delete:11:lab.reject_immutable_evidence"}';
   ed_triggers constant text :=
     'visit_queue_ed_close_mirror:17:ehr.visit_queue_ed_close_mirror,visit_queue_ed_guard:19:ehr.visit_queue_ed_guard';
+  notice_triggers constant jsonb := '{
+    "pharmacy.dispensings": "zz_order_notice:5:ehr.order_notice_from_dispensing",
+    "pharmacy.dispensing_reversals": "zz_order_notice:5:ehr.order_notice_from_reversal"}';
+  notices boolean := exists (select 1 from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice'
+                              and not trigger_row.tgisinternal
+                              and trigger_row.tgrelid in (to_regclass('pharmacy.dispensings'),
+                                                          to_regclass('pharmacy.dispensing_reversals')));
   -- table, trigger, tgtype, function, the column of UPDATE OF (none: every column)
   expected constant text[] := array[
     'ehr.visit_queue|zz_billing_check_in|5|commercial.hook_check_in|',
@@ -697,7 +727,11 @@ begin
                      join pg_namespace namespace on namespace.oid = proc.pronamespace
                     where trigger_row.tgrelid = to_regclass(target.key) and not trigger_row.tgisinternal
                       and trigger_row.tgname not like 'zz\_billing\_%'), '')
-         not in (target.value, case when target.key = 'ehr.visit_queue' then ed_triggers else target.value end);
+         not in (case when notices and notice_triggers ? target.key
+                      then target.value || ',' || (notice_triggers->>target.key) else target.value end,
+                 case when target.key = 'ehr.visit_queue' then ed_triggers
+                      when notices and notice_triggers ? target.key
+                      then target.value || ',' || (notice_triggers->>target.key) else target.value end);
   if differing is not null then
     raise exception using errcode = '55000', message = '0167: post-check failed: the other triggers of ' || differing;
   end if;

@@ -60,7 +60,7 @@ Open points with no decision yet, each to be decided before that section is buil
 - ORD-8: who keeps a facility's order sets and templates (and so who holds `ehr.order-set.manage`).
 - ORD-7 and ORD-10 phase 2: the WHOCC terms for using ATC codes in a commercial product (until then `atcCode` stays `null`).
 - CHW-1: whether to record a community health worker's registration number.
-- BILL-1 (Release D): BILL-7 to BILL-17 are built at the recommended option and are not yet answered by the owner (see the section's decision table). BILL-3 and pay-before need the clinical lead; retention, Paystack and line names need the DPO.
+- BILL-1 (Release D): BILL-7 to BILL-16 are built at the recommended option and are not yet answered by the owner (BILL-17 is answered: the QA logins stay; and on 26 November 2026 the owner ruled on items 6, 7 and 8 of Rahman's check: no till-day cash cap, desk or walk-in only for a Health ID on a sale, cover per line) (see the section's decision table). BILL-3 and pay-before need the clinical lead; retention, Paystack and line names need the DPO.
 
 # Release B
 
@@ -3764,7 +3764,7 @@ The billing decisions are renamed BILL-n, because the roadmap's B1-B6 also name 
 | BILL-14 | Online payment | Through the facility's own Paystack account, so Health ID never holds money. Built, switched off until legal, DPO and owner approval. (recommended option, not yet answered) |
 | BILL-15 | HMO prices on bills | Release 1 prices every line at the cash price. HMO prices are kept on the price list and shown to the cashier as a guide; Release 2 claims use them. (recommended option, not yet answered) |
 | BILL-16 | Receipts | One receipt number per payment, numbered without gaps per facility and year (`R-2026-000123`). A voided payment keeps its number and prints "Cancelled". (recommended option, not yet answered) |
-| BILL-17 | QA logins for the new roles | One fictional cashier and one fictional billing officer at QA Hospital, sealed QA only (0151 pattern), at `cashier@healthidentitydirectory.com` and `billing@healthidentitydirectory.com`. The owner must confirm both mailboxes receive mail before signing; if not, that step is left out of the signed file. (recommended option, not yet answered) |
+| BILL-17 | QA logins for the new roles | One fictional cashier and one fictional billing officer at QA Hospital, sealed QA only (0151 pattern), at `cashier@healthidentitydirectory.com` and `billing@healthidentitydirectory.com`. **Answered (owner, 26 November 2026): both mailboxes receive mail; the QA install step stays, and the owner activates the two logins with Forgot password.** |
 
 ### One item master (BILL-7)
 
@@ -3934,7 +3934,7 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 
 **Defer** (`POST .../defer`): the POC body `{ "reason": "emergency" | "inpatient" }`, plus optional `note` (up to 200). `inpatient` is refused until the Inpatient department ships (`DEFERRAL_REASON_NOT_AVAILABLE`). The server also defers on its own (BILL-3): a bill for an unknown patient (ID-7, `record_kind = 'unknown'`) is deferred with reason `unknown_patient` when it is made; a visit bill is deferred with reason `emergency` when its waiting-list entry has triage level 1 or 2 (0135's live scale; which levels count is a clinical-lead item). Clinical staff can defer (doctor, nurse and clinician hold `billing.bill.defer`).
 
-**Put it on a Health ID** (`POST .../patient`): the POC body `{ "healthId": "HID-..." }`, plus `purpose`. Only for an anonymous counter-sale bill. The Health ID is resolved exactly as the pharmacy's walk-in does (a patient lookup, audited), and only the bill moves: no clinical record is written. Answers the bill with `patient`.
+**Put it on a Health ID** (`POST .../patient`): the POC body `{ "healthId": "HID-..." }`, plus `purpose`. Only for an anonymous counter-sale bill. Only staff who hold `pharmacy.walk-in.create` or the front desk's `identity.registration.write` (owner, 26 November 2026, item 7 of Rahman's check of #336); anyone else, a cashier included, gets 403 `BILLING_NOT_ALLOWED`, so a cashier sees only what a bill shows. The pharmacy's walk-in resolves the Health ID exactly as the walk-in does (a patient lookup, audited); the front desk finds, by a Health ID alone, only this facility's own patients (0132's desk rule), so another facility's patient is `PATIENT_NOT_FOUND` and never named. Only the bill moves: no clinical record is written. Answers the bill with `patient`.
 
 #### 4. Payments and HMO cover
 
@@ -3950,18 +3950,19 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 | `cash` | `amountKobo` 1 to `dueKobo`. No reference. |
 | `pos` | `reference` is the RRN, 6-20 characters, letters and digits. |
 | `transfer` | `reference` 4-60 characters. Recorded as `pending_check` until a second person confirms it (route below). |
-| `waiver` | `reason` 8-500 characters. Needs `billing.payment.waive`. Status `recorded`. |
-| `hmo` | `hmoId` (an active HMO of this facility) and `reference` (the approval code, 3-60). **Recorded as an HMO cover, not a payment** (BILL-8): it appears in `hmoCovers`, never in `payments`, never in `paidKobo` or the day's totals, and it gets no receipt number. The built drawer sends this method unchanged. |
+| `waiver` | `reason` 8-500 characters and `billLineId`. Needs `billing.payment.waive`. Status `recorded`. |
+| `hmo` | `hmoId` (an active HMO of this facility), `reference` (the approval code, 3-60) and `billLineId`. **Recorded as an HMO cover, not a payment** (BILL-8): it appears in `hmoCovers`, never in `payments`, never in `paidKobo` or the day's totals, and it gets no receipt number. The built drawer sends this method unchanged. |
 
+- **Cover per line** (owner, 26 November 2026, item 8): a waiver and an HMO cover each name the live line of this bill they are for, `billLineId` (missing or not a UUID: 400 `VALIDATION_FAILED`, `field: billLineId`; another bill's line or a cancelled one: 404 `BILL_NOT_FOUND`), and are at most the line's total less its other cover and waivers (else 409 `OVERPAYMENT`). No other method takes `billLineId`. A line with a cover or a waiver on it cannot be cancelled by hand (`LINE_CANCEL_BELOW_PAID`). When a dispensing reversal takes a line off, its cover and waivers are the bill's `coverOverKobo` (to cancel; never a refund and never credit for another line), and `refundDueKobo` is only the patient's money beyond what the live lines still need, so at most what the patient paid for that line.
 - Every method must be in the settings' `methods`, else `PAYMENT_METHOD_NOT_ACCEPTED`.
 - More than `dueKobo` is refused 409 `OVERPAYMENT`. Change for cash is worked out on screen and never stored.
 - A payment needs an open till day for its scope (section 7), else `TILL_DAY_NOT_OPEN`. The payment records the day it was taken in (`tillDayId`). A waiver and an HMO cover need no open day.
 - A payment (or a void, or an online payment) taken while its day is being closed waits for the close and is then refused `TILL_DAY_NOT_OPEN`: the payment holds its day until it commits, so a closed day's expected cash always counts every payment recorded in it.
 - `paperReceiptNumber` (1-30 characters): the number from the paper receipt book when the payment was taken while the system was down (BILL-6). The payment still lands in today's open day and gets its own receipt number; the receipt prints both.
 - On a `void` bill, `BILL_VOID`.
-- The answer is the bill. A payment entry is the POC `Payment` plus `status` (`recorded`, `pending_check`, `confirmed`), `receiptNumber`, `tillDayId`, `voidedBy`, `voidedAt`, `voidReason` and `paperReceiptNumber`. `receivedBy` and `voidedBy` are staff display names (SX-9's names), never account ids.
+- The answer is the bill. A payment entry is the POC `Payment` plus `status` (`recorded`, `pending_check`, `confirmed`), `receiptNumber`, `tillDayId`, `voidedBy`, `voidedAt`, `voidReason`, `paperReceiptNumber` and `billLineId` (a waiver's line; null otherwise). Each bill line also answers `hmoCoveredKobo` and `waivedKobo` (its live cover and waivers). `receivedBy` and `voidedBy` are staff display names (SX-9's names), never account ids.
 
-An HMO cover entry: `{ "id", "hmoId", "hmoName", "amountKobo", "approvalCode", "status": "pending_claim" | "cancelled", "recordedBy", "recordedAt" }`. Release 2 adds `claimed`, `accepted` and `rejected`; a rejected cover will put its amount back on what the patient owes.
+An HMO cover entry: `{ "id", "billLineId", "hmoId", "hmoName", "amountKobo", "approvalCode", "status": "pending_claim" | "cancelled", "recordedBy", "recordedAt" }`. Release 2 adds `claimed`, `accepted` and `rejected`; a rejected cover will put its amount back on what the patient owes.
 
 **Confirm a transfer** (`POST .../payments/:paymentId/confirm`, body `{ "expectedVersion" }`): by someone other than the person who recorded it (`SECOND_PERSON_REQUIRED`). A payment that is not `pending_check` is `PAYMENT_NOT_PENDING`.
 
@@ -3980,10 +3981,10 @@ An HMO cover entry: `{ "id", "hmoId", "hmoName", "amountKobo", "approvalCode", "
 
 The built page's `Shift` shape and routes (POC section 7), with these rules:
 - One open day per scope: per facility, per cashier (membership) or per till, as `dayCloseBy` says. A second open is 409 `SHIFT_ALREADY_OPEN`.
-- `openingCashKobo` 0 to 100,000,000,000 (₦1,000,000,000). `tillId` is required in till mode and refused otherwise.
+- `openingCashKobo` 0 or more, with no upper bound (owner, 26 November 2026, item 6). `tillId` is required in till mode and refused otherwise.
 - `totals` are by method, counting payments taken in that day minus voids recorded in it. Waivers are listed with their count and amount but are never part of `expectedCashKobo`. HMO covers are not in `totals`; the day carries `hmoCovered: { count, amountKobo }` for information.
 - `expectedCashKobo = openingCashKobo + cash taken − cash voided`.
-- Close: `{ countedCashKobo (0 to 100,000,000,000: ₦1,000,000,000, so a busy day's true count always closes it), note (up to 500; required when the difference is not 0), expectedVersion }`. A closed day never changes. A day left open over midnight stays open and is marked `overdue: true` from 06:00 Lagos.
+- Close: `{ countedCashKobo (0 or more, with no upper bound, so a day's true count always closes it), note (up to 500; required when the difference is not 0), expectedVersion }`. A closed day never changes. A day left open over midnight stays open and is marked `overdue: true` from 06:00 Lagos.
 - `unpaidBills` and `deferredBills` are the facility's open bills at the time of reading.
 
 #### 7. Pharmacy stock (POC section 5)

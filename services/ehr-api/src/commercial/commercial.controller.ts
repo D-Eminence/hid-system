@@ -281,8 +281,11 @@ export class CommercialController {
   @HttpCode(200)
   attach(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
     @Headers('idempotency-key') key?: string) {
+    // Owner, 26 November 2026 (Rahman's item 7): only the pharmacy's walk-in or the front desk puts a sale on a
+    // Health ID; a cashier never looks a patient up.
     return this.call(billingContext(request, true, body), { action: 'commercial.bill.attach-patient',
-      code: 'billing.bill.create', resourceType: 'bill', resourceId: billId,
+      code: 'billing.bill.create', alsoOneOf: ['pharmacy.walk-in.create', 'identity.registration.write'],
+      resourceType: 'bill', resourceId: billId,
       sql: 'select commercial.bill_attach_patient($1, $2, $3, $4) as answer',
       values: [billId, text(body, 'healthId'), requireIdempotencyKey(key),
         requestDigest('commercial.bill.attach-patient', { billId, ...body })] });

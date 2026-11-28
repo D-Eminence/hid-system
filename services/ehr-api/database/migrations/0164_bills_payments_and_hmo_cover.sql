@@ -30,10 +30,13 @@
 --    free programme medicines is handed over like any other). An anonymous
 --    bill is a pharmacy counter sale or a walk-in lab bill (the lab keeps
 --    the name only; no hand-over, never put on a Health ID). What a
---    dispensing reversal left collected beyond the bill's total is kept as
---    refund due (the patient's money, given back first) and cover over the
---    bill (waiver or HMO cover still to be cancelled and recorded again);
---    such a bill has nothing due and is paid.
+--    dispensing reversal took off the bill is kept apart: each HMO cover and
+--    each waiver is recorded against its bill line (owner, 26 November 2026,
+--    Rahman's item 8: "Cover per line"), so the cover and waivers of a
+--    reversed line are cover over the bill (to cancel), never a refund, and
+--    refund due is only the patient's money beyond what the patient owes for
+--    the live lines (so at most what the patient paid for the reversed
+--    lines); such a bill has nothing due and is paid.
 -- T2 commercial.bill_lines: the item, its name and kind as they were, a
 --    whole quantity 1-10,000, the unit price in kobo at the time it was
 --    added (a later price change never changes it), the origin (check_in,
@@ -55,8 +58,10 @@
 --    taken in and the till day its void was recorded in (0165 adds their
 --    foreign keys); the paper receipt number of the downtime book (BILL-6);
 --    void columns. A void has a reason and a member other than the one who
---    took it; a waiver has a reason.
--- T4 commercial.hmo_covers: the HMO, the amount, the approval code, status
+--    took it; a waiver has a reason and the bill line it is for (and only a
+--    waiver has a line).
+-- T4 commercial.hmo_covers: the bill line it is for, the HMO, the amount,
+--    the approval code, status
 --    pending_claim or cancelled (Release 2 adds claimed, accepted, rejected);
 --    never a payment, never in paid or a day's totals, no receipt.
 -- T5 commercial.bill_events: every create, line, payment, confirm, void,
@@ -78,12 +83,20 @@
 --    this facility, else the bill of the patient's latest entry closed
 --    today, else a new pharmacy or lab bill), commercial.resolve_health_id
 --    (a patient lookup by Health ID, audited as identity.patient.lookup).
+--    commercial.bill_sums counts a line's cover and waivers against the line:
+--    those of a cancelled line are over the bill, not credit for the rest.
 -- F2 For the EHR runtime and the schema test runtime (SECURITY DEFINER,
 --    search_path pg_catalog, pg_temp): commercial.bill_list,
 --    commercial.bill_summary, commercial.bill_get, commercial.bill_create,
---    commercial.bill_line_add, commercial.bill_line_cancel,
+--    commercial.bill_line_add, commercial.bill_line_cancel (never a line that
+--    holds a cover or a waiver),
 --    commercial.bill_void, commercial.bill_defer,
---    commercial.bill_attach_patient, commercial.hmo_cover_cancel,
+--    commercial.bill_attach_patient (owner, 26 November 2026, Rahman's item
+--    7: only staff who hold pharmacy.walk-in.create, who find the patient as
+--    the walk-in does, or the front desk's identity.registration.write, who
+--    find by a Health ID alone only this facility's own patients, as 0132's
+--    desk search does, so another facility's patient is not found and not
+--    named; a cashier never looks a patient up), commercial.hmo_cover_cancel,
 --    commercial.outstanding, commercial.hmo_receivables; and for the
 --    Pharmacy and Lab runtimes too, commercial.work_item_bills (the bill
 --    badge of the caller's own work items). Each checks the caller's code at
@@ -126,27 +139,27 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
   made constant jsonb := '{
-    "commercial.bill_attach_patient(uuid,text,text,text)": "b0db64981618b4d688068e0efe2d32d4",
+    "commercial.bill_attach_patient(uuid,text,text,text)": "11be03009ad76ebc225c763dc480e5cf",
     "commercial.bill_create(jsonb,text,text)": "665dc20070909425d73c65a2825e46b2",
     "commercial.bill_defer(uuid,text,text,text,text)": "94ec437e9660a4702de68ff80bd0edd7",
     "commercial.bill_defer_put(uuid,text,text,text,uuid)": "78022498b23e3b609c5518b87b72b77f",
     "commercial.bill_event(uuid,uuid,text,uuid,jsonb)": "96ab26ee8e6ef1706820d0fb8d2af7ba",
     "commercial.bill_for_work(uuid,uuid,text)": "ef364a4d5104462ccbdca575302b55a4",
     "commercial.bill_get(uuid)": "1cb53c93da1ed4f63599298cccdade93",
-    "commercial.bill_json(uuid)": "9ae0582dc8a30c815c02aa6c0cd0aee8",
+    "commercial.bill_json(uuid)": "46b9c6cb4f4bb67c4cfdae60ac6b0786",
     "commercial.bill_line_add(uuid,jsonb,bigint,text,text)": "8187254afca47cbd8a6801d1a11a1791",
-    "commercial.bill_line_cancel(uuid,uuid,text,bigint,text,text)": "4f5688921056a3896a28d28242d7ee53",
+    "commercial.bill_line_cancel(uuid,uuid,text,bigint,text,text)": "d7ea30455ab95ef85c932507bbd7140d",
     "commercial.bill_line_put(uuid,uuid,integer,text,text,uuid,boolean,text,uuid,text,text)": "3bd0607d682ebe97f3921303ed5bd8fc",
     "commercial.bill_list(text,text,text,date,integer)": "b552b51876dad0b20a039e711aed66e7",
     "commercial.bill_lock(uuid,uuid,bigint)": "10056a5864f81b6310e3acd35dfad566",
     "commercial.bill_new(uuid,text,uuid,uuid,text,boolean,uuid,text,text)": "1339a9c111a6fa972c9c87397750660c",
-    "commercial.bill_recompute(uuid)": "628ee7944cccea79e71e6ea7f8fbf978",
+    "commercial.bill_recompute(uuid)": "0ae22e666a97a6e63c5cc749cfe83367",
     "commercial.bill_summary(date)": "f165ea48bbeaaa609f015a208406bb9e",
-    "commercial.bill_sums(uuid)": "c6fd7055dfa3c85b0dfe77c285484fcd",
-    "commercial.bill_totals_agree(uuid)": "ec44041889c9f4c4a7fdd6096cd01624",
+    "commercial.bill_sums(uuid)": "07d3e0f93bbfcbb6d07550dada82ef03",
+    "commercial.bill_totals_agree(uuid)": "5a8f484063278af5dbe038b04d03f6fd",
     "commercial.bill_void(uuid,text,bigint,text,text)": "ad03076e11f20979dacb90883c92af7d",
     "commercial.hmo_cover_cancel(uuid,uuid,text,bigint,text,text)": "d5dd9af97e8c38b3f3d54bee53792c98",
-    "commercial.hmo_receivables(uuid,integer)": "46540681f4a2e54f5557ae8492d2641e",
+    "commercial.hmo_receivables(uuid,integer)": "c9f81bf8b21dd0ac3e4ab3d5f0732ae3",
     "commercial.outstanding(integer,integer)": "ef8cc7adf8f88bcecef4f4119885896f",
     "commercial.patient_card(uuid)": "b51e6a898739b4219696ccedca1877ec",
     "commercial.resolve_health_id(text,text)": "99e6d5e1a4c27dea25f9b2cb7799eb7e",
@@ -186,7 +199,8 @@ begin
 
   if to_regclass('commercial.catalogue_items') is null or to_regclass('commercial.commands') is null
      or to_regprocedure('commercial.caller(text)') is null or to_regclass('ehr.visit_queue') is null
-     or to_regprocedure('identity.patient_record_kind(uuid)') is null then
+     or to_regprocedure('identity.patient_record_kind(uuid)') is null
+     or to_regprocedure('identity.own_facility_basis(uuid,uuid)') is null then
     raise exception using errcode = '55000', message = '0164: 0001-0151, 0162 and 0163 must be applied first';
   end if;
   select count(*) into present from jsonb_object_keys(made) signature where to_regprocedure(signature) is not null;
@@ -251,14 +265,14 @@ create table commercial.bills (
   updated_at timestamptz not null default clock_timestamp(),
   unique (facility_id, number),
   unique (id, facility_id),
+  -- cover_over_kobo: the waivers and HMO cover recorded against lines a dispensing reversal took off (each is
+  -- recorded against its line); they are no credit for the live lines, and never a refund.
   constraint bills_due_ck check (due_kobo = greatest(total_kobo - paid_kobo - pending_check_kobo - waived_kobo
-    - hmo_covered_kobo, 0)),
-  -- Collected beyond the total (only after a dispensing reversal): the patient's money first, then cover.
-  constraint bills_over_ck check (
-    refund_due_kobo = least(greatest(paid_kobo + pending_check_kobo + waived_kobo + hmo_covered_kobo - total_kobo, 0),
-      paid_kobo + pending_check_kobo)
-    and cover_over_kobo = greatest(paid_kobo + pending_check_kobo + waived_kobo + hmo_covered_kobo - total_kobo, 0)
-      - refund_due_kobo),
+    - hmo_covered_kobo + cover_over_kobo, 0)),
+  -- Refund due: only the patient's money beyond what the patient owes for the live lines.
+  constraint bills_over_ck check (cover_over_kobo <= waived_kobo + hmo_covered_kobo
+    and refund_due_kobo = greatest(paid_kobo + pending_check_kobo + waived_kobo + hmo_covered_kobo - cover_over_kobo
+      - total_kobo, 0)),
   constraint bills_source_ck check ((source = 'visit') = (visit_queue_entry_id is not null)),
   constraint bills_anonymous_ck check (patient_id is null or anonymous_name is null),
   constraint bills_counter_ck check (not counter or (source = 'pharmacy' and visit_queue_entry_id is null)),
@@ -301,6 +315,7 @@ create table commercial.bill_lines (
   idempotency_key text check (idempotency_key ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$'),
   request_sha256 char(64) check (request_sha256 ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null default clock_timestamp(),
+  unique (id, bill_id),
   foreign key (bill_id, facility_id) references commercial.bills (id, facility_id) on delete restrict,
   foreign key (catalogue_item_id, facility_id) references commercial.catalogue_items (id, facility_id) on delete restrict,
   constraint bill_lines_total_ck check (total_kobo = quantity * unit_kobo),
@@ -327,6 +342,8 @@ create table commercial.payments (
   reason text check (reason is null or length(btrim(reason)) between 8 and 500),
   status text not null check (status in ('recorded', 'pending_check', 'confirmed')),
   receipt_number text not null check (receipt_number ~ '^R-[0-9]{4}-[0-9]{6,9}$'),
+  -- The line a waiver is for (owner, 26 November 2026: each waiver against its bill line); a waiver only.
+  bill_line_id uuid,
   till_day_id uuid,
   void_till_day_id uuid,
   paper_receipt_number text check (paper_receipt_number is null or length(btrim(paper_receipt_number)) between 1 and 30),
@@ -345,6 +362,8 @@ create table commercial.payments (
   updated_at timestamptz not null default clock_timestamp(),
   unique (facility_id, receipt_number),
   foreign key (bill_id, facility_id) references commercial.bills (id, facility_id) on delete restrict,
+  foreign key (bill_line_id, bill_id) references commercial.bill_lines (id, bill_id) on delete restrict,
+  constraint payments_line_ck check ((method = 'waiver') = (bill_line_id is not null)),
   constraint payments_status_ck check ((status = 'recorded' and method in ('cash', 'pos', 'waiver', 'online'))
     or (status in ('pending_check', 'confirmed') and method = 'transfer')),
   constraint payments_confirm_ck check ((status = 'confirmed') = (confirmed_at is not null)
@@ -370,6 +389,8 @@ create table commercial.hmo_covers (
   id uuid primary key default gen_random_uuid(),
   facility_id uuid not null references identity.facilities(id) on delete restrict,
   bill_id uuid not null,
+  -- The line it is for (owner, 26 November 2026: each HMO cover against its bill line).
+  bill_line_id uuid not null,
   hmo_id uuid not null,
   amount_kobo bigint not null check (amount_kobo between 1 and 1000000000),
   approval_code text not null check (length(btrim(approval_code)) between 3 and 60),
@@ -384,11 +405,14 @@ create table commercial.hmo_covers (
   row_version bigint not null default 1 check (row_version > 0),
   foreign key (bill_id, facility_id) references commercial.bills (id, facility_id) on delete restrict,
   foreign key (hmo_id, facility_id) references commercial.facility_hmos (id, facility_id) on delete restrict,
+  foreign key (bill_line_id, bill_id) references commercial.bill_lines (id, bill_id) on delete restrict,
   constraint hmo_covers_cancel_ck check ((status = 'cancelled') = (cancelled_at is not null)
     and (cancelled_at is null) = (cancel_reason is null) and (cancelled_at is null) = (cancelled_by_membership_id is null)
     and (cancelled_by_membership_id is null or cancelled_by_membership_id <> recorded_by_membership_id))
 );
 create index hmo_covers_bill_idx on commercial.hmo_covers (bill_id, recorded_at);
+create index hmo_covers_line_idx on commercial.hmo_covers (bill_line_id);
+create index payments_line_idx on commercial.payments (bill_line_id) where bill_line_id is not null;
 create index hmo_covers_pending_idx on commercial.hmo_covers (facility_id, hmo_id, recorded_at) where status = 'pending_claim';
 
 create table commercial.bill_events (
@@ -477,7 +501,12 @@ as $$
                 'name', line.name, 'kind', line.kind, 'quantity', line.quantity, 'unitKobo', line.unit_kobo,
                 'totalKobo', line.total_kobo, 'workItemId', line.work_item_id, 'origin', line.origin,
                 'checkQuantity', line.check_quantity, 'note', line.note, 'cancelled', line.cancelled,
-                'dispensingReversed', line.dispensing_reversed_at is not null)
+                'dispensingReversed', line.dispensing_reversed_at is not null,
+                'hmoCoveredKobo', coalesce((select sum(cover.amount_kobo) from commercial.hmo_covers cover
+                                             where cover.bill_line_id = line.id and cover.status = 'pending_claim'), 0),
+                'waivedKobo', coalesce((select sum(waiver.amount_kobo) from commercial.payments waiver
+                                         where waiver.bill_line_id = line.id and waiver.method = 'waiver'
+                                           and waiver.voided_at is null), 0))
                 order by line.created_at, line.id)
               from commercial.bill_lines line where line.bill_id = bill.id), '[]'::jsonb),
     'totalKobo', bill.total_kobo, 'paidKobo', bill.paid_kobo, 'waivedKobo', bill.waived_kobo,
@@ -485,6 +514,7 @@ as $$
     'refundDueKobo', bill.refund_due_kobo, 'coverOverKobo', bill.cover_over_kobo,
     'payments', coalesce((select jsonb_agg(jsonb_build_object('id', payment.id, 'method', payment.method,
                 'amountKobo', payment.amount_kobo, 'reference', payment.reference, 'hmoId', null,
+                'billLineId', payment.bill_line_id,
                 'waivedBy', case when payment.method = 'waiver' then commercial.member_name(payment.received_by_membership_id) end,
                 'reason', payment.reason,
                 'receivedBy', case when payment.received_by_membership_id is null then 'Online payment'
@@ -497,7 +527,8 @@ as $$
                 'paperReceiptNumber', payment.paper_receipt_number)
                 order by payment.received_at, payment.id)
               from commercial.payments payment where payment.bill_id = bill.id), '[]'::jsonb),
-    'hmoCovers', coalesce((select jsonb_agg(jsonb_build_object('id', cover.id, 'hmoId', cover.hmo_id,
+    'hmoCovers', coalesce((select jsonb_agg(jsonb_build_object('id', cover.id, 'billLineId', cover.bill_line_id,
+                'hmoId', cover.hmo_id,
                 'hmoName', hmo.name, 'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,
                 'status', cover.status, 'recordedBy', commercial.member_name(cover.recorded_by_membership_id),
                 'recordedAt', cover.recorded_at) order by cover.recorded_at, cover.id)
@@ -512,10 +543,11 @@ as $$
     from commercial.bills bill where bill.id = requested_bill
 $$;
 
--- The sums a bill's row must hold, from its lines, payments and covers.
+-- The sums a bill's row must hold, from its lines, payments and covers. cover_over_kobo: the waivers and HMO cover
+-- recorded against cancelled lines (each is recorded against its line).
 create function commercial.bill_sums(requested_bill uuid)
 returns table (total_kobo bigint, paid_kobo bigint, pending_check_kobo bigint, waived_kobo bigint,
-  hmo_covered_kobo bigint, live_lines bigint, all_lines bigint)
+  hmo_covered_kobo bigint, live_lines bigint, all_lines bigint, cover_over_kobo bigint)
 language sql
 stable
 set search_path = pg_catalog, pg_temp
@@ -535,7 +567,14 @@ as $$
          coalesce((select sum(cover.amount_kobo) from commercial.hmo_covers cover
                     where cover.bill_id = requested_bill and cover.status = 'pending_claim'), 0)::bigint,
          (select count(*) from commercial.bill_lines line where line.bill_id = requested_bill and not line.cancelled),
-         (select count(*) from commercial.bill_lines line where line.bill_id = requested_bill)
+         (select count(*) from commercial.bill_lines line where line.bill_id = requested_bill),
+         (coalesce((select sum(cover.amount_kobo) from commercial.hmo_covers cover
+                     join commercial.bill_lines line on line.id = cover.bill_line_id
+                    where cover.bill_id = requested_bill and cover.status = 'pending_claim' and line.cancelled), 0)
+          + coalesce((select sum(payment.amount_kobo) from commercial.payments payment
+                       join commercial.bill_lines line on line.id = payment.bill_line_id
+                      where payment.bill_id = requested_bill and payment.voided_at is null
+                        and payment.method = 'waiver' and line.cancelled), 0))::bigint
 $$;
 
 -- Keeps a bill's totals and status (called under FOR UPDATE on the bill).
@@ -554,10 +593,15 @@ declare
 begin
   select * into sums from commercial.bill_sums(requested_bill);
   select bill_row.* into bill from commercial.bills bill_row where bill_row.id = requested_bill;
-  due := greatest(sums.total_kobo - sums.paid_kobo - sums.pending_check_kobo - sums.waived_kobo - sums.hmo_covered_kobo, 0);
-  -- Collected beyond the total (a dispensing reversal took a line off): the patient's money is given back first.
-  over := greatest(sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo + sums.hmo_covered_kobo - sums.total_kobo, 0);
-  refund := least(over, sums.paid_kobo + sums.pending_check_kobo);
+  -- A line's cover and waivers count only for that line: those of a line a dispensing reversal took off are over
+  -- the bill (sums.cover_over_kobo), no credit for the live lines and never a refund. The patient's money beyond
+  -- what the patient owes for the live lines is the refund due: at most what the patient paid for the reversed
+  -- lines, since no payment is ever more than was due.
+  due := greatest(sums.total_kobo - sums.paid_kobo - sums.pending_check_kobo - sums.waived_kobo - sums.hmo_covered_kobo
+    + sums.cover_over_kobo, 0);
+  refund := greatest(sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo + sums.hmo_covered_kobo
+    - sums.cover_over_kobo - sums.total_kobo, 0);
+  over := refund + sums.cover_over_kobo;
   status_value := case
     when bill.voided_at is not null then 'void'
     when sums.all_lines > 0 and sums.live_lines = 0 and sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo
@@ -572,7 +616,7 @@ begin
   update commercial.bills bill_row
      set total_kobo = sums.total_kobo, paid_kobo = sums.paid_kobo, pending_check_kobo = sums.pending_check_kobo,
          waived_kobo = sums.waived_kobo, hmo_covered_kobo = sums.hmo_covered_kobo, due_kobo = due,
-         refund_due_kobo = refund, cover_over_kobo = over - refund, status = status_value, row_version = bill_row.row_version + 1, updated_at = clock_timestamp()
+         refund_due_kobo = refund, cover_over_kobo = sums.cover_over_kobo, status = status_value, row_version = bill_row.row_version + 1, updated_at = clock_timestamp()
    where bill_row.id = requested_bill;
 end
 $$;
@@ -588,15 +632,23 @@ set search_path = pg_catalog, pg_temp
 as $$
   select (bill.total_kobo, bill.paid_kobo, bill.pending_check_kobo, bill.waived_kobo, bill.hmo_covered_kobo)
          = (sums.total_kobo, sums.paid_kobo, sums.pending_check_kobo, sums.waived_kobo, sums.hmo_covered_kobo)
+     and bill.cover_over_kobo = sums.cover_over_kobo
      and bill.due_kobo = greatest(sums.total_kobo - sums.paid_kobo - sums.pending_check_kobo - sums.waived_kobo
-                                  - sums.hmo_covered_kobo, 0)
-     and (bill.paid_kobo + bill.pending_check_kobo + bill.waived_kobo + bill.hmo_covered_kobo <= bill.total_kobo
+                                  - sums.hmo_covered_kobo + sums.cover_over_kobo, 0)
+     and bill.refund_due_kobo = greatest(sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo
+           + sums.hmo_covered_kobo - sums.cover_over_kobo - sums.total_kobo, 0)
+     -- Money or cover over the bill only after a dispensing reversal took a line off.
+     and (bill.refund_due_kobo + bill.cover_over_kobo = 0
           or exists (select 1 from commercial.bill_lines line where line.bill_id = bill.id and line.cancelled
                       and line.dispensing_reversed_at is not null))
-     and bill.refund_due_kobo = least(greatest(sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo
-           + sums.hmo_covered_kobo - sums.total_kobo, 0), sums.paid_kobo + sums.pending_check_kobo)
-     and bill.cover_over_kobo = greatest(sums.paid_kobo + sums.pending_check_kobo + sums.waived_kobo
-           + sums.hmo_covered_kobo - sums.total_kobo, 0) - bill.refund_due_kobo
+     -- No live line holds more cover and waivers than its own total.
+     and not exists (select 1 from commercial.bill_lines line where line.bill_id = bill.id and not line.cancelled
+                      and line.total_kobo
+                          < coalesce((select sum(cover.amount_kobo) from commercial.hmo_covers cover
+                                       where cover.bill_line_id = line.id and cover.status = 'pending_claim'), 0)
+                            + coalesce((select sum(waiver.amount_kobo) from commercial.payments waiver
+                                         where waiver.bill_line_id = line.id and waiver.method = 'waiver'
+                                           and waiver.voided_at is null), 0))
     from commercial.bills bill, commercial.bill_sums(bill.id) sums
    where bill.id = requested_bill
 $$;
@@ -1104,7 +1156,13 @@ begin
   if not found then
     raise exception using errcode = 'HB404', message = 'BILL_NOT_FOUND';
   end if;
-  if bill.total_kobo - line.total_kobo < bill.paid_kobo + bill.pending_check_kobo + bill.waived_kobo + bill.hmo_covered_kobo then
+  -- Never a line that holds a cover or a waiver (cancel those first), nor one whose cancelling would leave the
+  -- patient's money beyond what the other lines come to.
+  if exists (select 1 from commercial.hmo_covers cover where cover.bill_line_id = line.id and cover.status = 'pending_claim')
+     or exists (select 1 from commercial.payments waiver where waiver.bill_line_id = line.id and waiver.method = 'waiver'
+                 and waiver.voided_at is null)
+     or bill.total_kobo - line.total_kobo < bill.paid_kobo + bill.pending_check_kobo + bill.waived_kobo
+        + bill.hmo_covered_kobo - bill.cover_over_kobo then
     raise exception using errcode = 'HB409', message = 'LINE_CANCEL_BELOW_PAID';
   end if;
   update commercial.bill_lines bill_line
@@ -1197,7 +1255,13 @@ end
 $$;
 
 -- Puts an anonymous counter-sale bill on a Health ID: a patient lookup,
--- audited; only the bill moves, no clinical record is written.
+-- audited; only the bill moves, no clinical record is written. Owner, 26
+-- November 2026 (Rahman's item 7): only staff who hold
+-- pharmacy.walk-in.create (who find the patient as the walk-in does, 0166)
+-- or the front desk's identity.registration.write (who find by a Health ID
+-- alone only this facility's own patients, identity.own_facility_basis, as
+-- 0132's desk search does; another is PATIENT_NOT_FOUND, never named). A
+-- cashier never looks a patient up, and sees only what a bill shows.
 create function commercial.bill_attach_patient(requested_bill uuid, requested_health_id text, requested_key text,
   requested_sha256 text)
 returns jsonb
@@ -1212,6 +1276,9 @@ declare
   patient_value uuid;
 begin
   select * into actor from commercial.caller('billing.bill.create');
+  if not commercial.holds('pharmacy.walk-in.create') and not commercial.holds('identity.registration.write') then
+    raise exception using errcode = 'HB403', message = 'BILLING_NOT_ALLOWED';
+  end if;
   select * into replay from commercial.command_replay(requested_key, requested_sha256, 'bill.attach-patient');
   if replay.replayed then
     return commercial.bill_json(replay.resource_id) || jsonb_build_object('replayed', true);
@@ -1224,6 +1291,10 @@ begin
     raise exception using errcode = 'HB409', message = 'BILL_VOID';
   end if;
   patient_value := commercial.resolve_health_id(requested_health_id, 'ehr-api');
+  if not commercial.holds('pharmacy.walk-in.create')
+     and identity.own_facility_basis(patient_value, actor.facility_id) is null then
+    raise exception using errcode = 'HB404', message = 'PATIENT_NOT_FOUND';
+  end if;
   update commercial.bills bill_row
      set patient_id = patient_value, anonymous_name = null, row_version = bill_row.row_version + 1,
          updated_at = clock_timestamp()
@@ -1356,7 +1427,9 @@ begin
 end
 $$;
 
--- What each HMO owes (covers pending a claim); with an HMO, its covers.
+-- What each HMO owes (covers pending a claim); with an HMO, its covers. A cover
+-- whose line a dispensing reversal took off is marked over the bill (overBill;
+-- the count and sum per HMO): to cancel before it is claimed.
 create function commercial.hmo_receivables(requested_hmo uuid, requested_page integer)
 returns jsonb
 language plpgsql
@@ -1381,10 +1454,10 @@ begin
              order by lower(hmo.name), hmo.id), '[]'::jsonb))
       into answer
       from (select cover.hmo_id, count(*) as covers, sum(cover.amount_kobo) as amount, min(cover.recorded_at) as oldest,
-                   count(*) filter (where bill.cover_over_kobo > 0) as over_covers,
-                   coalesce(sum(cover.amount_kobo) filter (where bill.cover_over_kobo > 0), 0) as over_amount
+                   count(*) filter (where line.cancelled) as over_covers,
+                   coalesce(sum(cover.amount_kobo) filter (where line.cancelled), 0) as over_amount
               from commercial.hmo_covers cover
-              join commercial.bills bill on bill.id = cover.bill_id
+              join commercial.bill_lines line on line.id = cover.bill_line_id
              where cover.facility_id = actor.facility_id and cover.status = 'pending_claim'
              group by cover.hmo_id) grouped
       join commercial.facility_hmos hmo on hmo.id = grouped.hmo_id;
@@ -1404,10 +1477,11 @@ begin
                             then coalesce(bill.anonymous_name, case when bill.counter then 'Counter sale' else 'Walk-in' end)
                             else (select patient.full_name from identity.patients patient where patient.id = bill.patient_id) end,
         'approvalCode', cover.approval_code, 'amountKobo', cover.amount_kobo, 'recordedAt', cover.recorded_at,
-        'overBill', bill.cover_over_kobo > 0)
+        'billLineId', cover.bill_line_id, 'overBill', line.cancelled)
         order by listed.ord)
       from unnest(coalesce(ids[1:50], array[]::uuid[])) with ordinality listed(id, ord)
       join commercial.hmo_covers cover on cover.id = listed.id
+      join commercial.bill_lines line on line.id = cover.bill_line_id
       join commercial.bills bill on bill.id = cover.bill_id), '[]'::jsonb),
     'nextPage', case when coalesce(cardinality(ids), 0) > 50 then page_value + 1 end);
   perform commercial.audit('commercial.hmo-receivables.read', 'success', 'hmo', requested_hmo::text, null,
@@ -1521,27 +1595,27 @@ comment on table commercial.hmo_covers is
 do $post$
 declare
   made constant jsonb := '{
-    "commercial.bill_attach_patient(uuid,text,text,text)": "b0db64981618b4d688068e0efe2d32d4",
+    "commercial.bill_attach_patient(uuid,text,text,text)": "11be03009ad76ebc225c763dc480e5cf",
     "commercial.bill_create(jsonb,text,text)": "665dc20070909425d73c65a2825e46b2",
     "commercial.bill_defer(uuid,text,text,text,text)": "94ec437e9660a4702de68ff80bd0edd7",
     "commercial.bill_defer_put(uuid,text,text,text,uuid)": "78022498b23e3b609c5518b87b72b77f",
     "commercial.bill_event(uuid,uuid,text,uuid,jsonb)": "96ab26ee8e6ef1706820d0fb8d2af7ba",
     "commercial.bill_for_work(uuid,uuid,text)": "ef364a4d5104462ccbdca575302b55a4",
     "commercial.bill_get(uuid)": "1cb53c93da1ed4f63599298cccdade93",
-    "commercial.bill_json(uuid)": "9ae0582dc8a30c815c02aa6c0cd0aee8",
+    "commercial.bill_json(uuid)": "46b9c6cb4f4bb67c4cfdae60ac6b0786",
     "commercial.bill_line_add(uuid,jsonb,bigint,text,text)": "8187254afca47cbd8a6801d1a11a1791",
-    "commercial.bill_line_cancel(uuid,uuid,text,bigint,text,text)": "4f5688921056a3896a28d28242d7ee53",
+    "commercial.bill_line_cancel(uuid,uuid,text,bigint,text,text)": "d7ea30455ab95ef85c932507bbd7140d",
     "commercial.bill_line_put(uuid,uuid,integer,text,text,uuid,boolean,text,uuid,text,text)": "3bd0607d682ebe97f3921303ed5bd8fc",
     "commercial.bill_list(text,text,text,date,integer)": "b552b51876dad0b20a039e711aed66e7",
     "commercial.bill_lock(uuid,uuid,bigint)": "10056a5864f81b6310e3acd35dfad566",
     "commercial.bill_new(uuid,text,uuid,uuid,text,boolean,uuid,text,text)": "1339a9c111a6fa972c9c87397750660c",
-    "commercial.bill_recompute(uuid)": "628ee7944cccea79e71e6ea7f8fbf978",
+    "commercial.bill_recompute(uuid)": "0ae22e666a97a6e63c5cc749cfe83367",
     "commercial.bill_summary(date)": "f165ea48bbeaaa609f015a208406bb9e",
-    "commercial.bill_sums(uuid)": "c6fd7055dfa3c85b0dfe77c285484fcd",
-    "commercial.bill_totals_agree(uuid)": "ec44041889c9f4c4a7fdd6096cd01624",
+    "commercial.bill_sums(uuid)": "07d3e0f93bbfcbb6d07550dada82ef03",
+    "commercial.bill_totals_agree(uuid)": "5a8f484063278af5dbe038b04d03f6fd",
     "commercial.bill_void(uuid,text,bigint,text,text)": "ad03076e11f20979dacb90883c92af7d",
     "commercial.hmo_cover_cancel(uuid,uuid,text,bigint,text,text)": "d5dd9af97e8c38b3f3d54bee53792c98",
-    "commercial.hmo_receivables(uuid,integer)": "46540681f4a2e54f5557ae8492d2641e",
+    "commercial.hmo_receivables(uuid,integer)": "c9f81bf8b21dd0ac3e4ab3d5f0732ae3",
     "commercial.outstanding(integer,integer)": "ef8cc7adf8f88bcecef4f4119885896f",
     "commercial.patient_card(uuid)": "b51e6a898739b4219696ccedca1877ec",
     "commercial.resolve_health_id(text,text)": "99e6d5e1a4c27dea25f9b2cb7799eb7e",
