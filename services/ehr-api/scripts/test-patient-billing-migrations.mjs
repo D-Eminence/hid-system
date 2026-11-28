@@ -16,7 +16,11 @@
 //      and nothing is applied;
 //   1b. other release lanes first: with another lane's code on shared roles
 //      and the Emergency board's two triggers on ehr.visit_queue, all six
-//      apply and keep them, and 0162 run again after later files add rows
+//      apply and keep them; so they do with ORD-11's (0159) zz_order_notice
+//      on pharmacy.dispensings and pharmacy.dispensing_reversals too (both
+//      or neither, each AFTER INSERT with its own function; one alone, the
+//      other's function or BEFORE INSERT is refused), and 0167 run again
+//      answers "already applied"; 0162 run again after later files add rows
 //      (a Billing code on another role, another code on a Billing role) and
 //      change a role function still answers "already applied"; 0167 refuses
 //      any other trigger on the six tables (another lane's on ehr.visit_queue
@@ -191,6 +195,45 @@ await asOwner('hid_bill_lanes', `
 await drop('hid_bill_lanes');
 results.other_lanes_first = 'applied with another lane\'s code on four shared roles and the Emergency board\'s two '
   + 'triggers on ehr.visit_queue';
+// ORD-11 (0159) first (Rahman, #258, 28 November 2026; coordinator: accepted): exactly its zz_order_notice on
+// pharmacy.dispensings (AFTER INSERT, ehr.order_notice_from_dispensing()) and on pharmacy.dispensing_reversals (AFTER
+// INSERT, ehr.order_notice_from_reversal()), both or neither, are accepted beside the Emergency board's two; all six
+// files apply and keep them, and 0167 run again answers "already applied". One alone, either with the other's
+// function, or either BEFORE INSERT, is refused (fictional bodies).
+const orderNoticeFunctions = `
+  create function ehr.order_notice_from_dispensing() returns trigger language plpgsql set search_path = pg_catalog, pg_temp
+    as $f$ begin return null; end $f$;
+  create function ehr.order_notice_from_reversal() returns trigger language plpgsql set search_path = pg_catalog, pg_temp
+    as $f$ begin return null; end $f$;`;
+const orderNoticeTriggers = `${orderNoticeFunctions}
+  create trigger zz_order_notice after insert on pharmacy.dispensings for each row
+    execute function ehr.order_notice_from_dispensing();
+  create trigger zz_order_notice after insert on pharmacy.dispensing_reversals for each row
+    execute function ehr.order_notice_from_reversal();`;
+await copy('hid_bill_notices');
+await asOwner('hid_bill_notices', `${orderNoticeTriggers} ${emergencyTriggers}`);
+for (const file of files) {
+  const [status, , failure] = apply('hid_bill_notices', file);
+  assert.equal(status, 0, `${file.slice(0, 4)} refused ORD-11's zz_order_notice triggers: ${failure}`);
+}
+{
+  const notices = await client('hid_bill_notices');
+  const names = async (table) => (await notices.query(`select string_agg(tgname, ',' order by tgname collate "C") as names
+    from pg_trigger where tgrelid = $1::regclass and not tgisinternal and tgname like 'zz\\_%'`, [table])).rows[0].names;
+  assert.equal(await names('pharmacy.dispensings'), 'zz_billing_stock_and_gate,zz_order_notice');
+  assert.equal(await names('pharmacy.dispensing_reversals'), 'zz_billing_reversal,zz_order_notice');
+  await notices.end();
+  const [status, sqlstate, message] = apply('hid_bill_notices', files[5]);
+  assert.notEqual(status, 0);
+  assert.deepEqual([sqlstate, message], ['55000', '0167: already applied'], '0167 re-run after 0159');
+}
+await drop('hid_bill_notices');
+results.order_notices_first = 'applied with ORD-11\'s zz_order_notice on pharmacy.dispensings and '
+  + 'pharmacy.dispensing_reversals and the Emergency board\'s two triggers; 0167 re-run: already applied';
+// 0167's refusal when a table's other triggers are not as Release C, the Emergency board (0168) and ORD-11 (0159) leave them.
+const refusedMessage = (tables) => '0167: these tables\' triggers are not exactly Release C\'s (with, on ehr.visit_queue, '
+  + 'the Emergency board\'s visit_queue_ed_close_mirror and visit_queue_ed_guard, and on pharmacy.dispensings and '
+  + `pharmacy.dispensing_reversals ORD-11's zz_order_notice): ${tables}; nothing applied`;
 const refusedTrigger = async (label, sql) => {
   const database = `hid_bill_${label}`;
   await copy(database);
@@ -210,9 +253,7 @@ results.other_trigger = await refusedTrigger('other_trigger', `
     as $f$ begin return null; end $f$;
   create trigger other_lane_mirror after update on ehr.visit_queue for each row
     execute function ehr.other_lane_mirror();`);
-assert.equal(results.other_trigger, '0167: these tables\' triggers are not exactly Release C\'s (with, on '
-  + 'ehr.visit_queue, the Emergency board\'s visit_queue_ed_close_mirror and visit_queue_ed_guard): ehr.visit_queue; '
-  + 'nothing applied');
+assert.equal(results.other_trigger, refusedMessage('ehr.visit_queue'));
 results.one_emergency_trigger = await refusedTrigger('one_ed_trigger', `
   create function ehr.visit_queue_ed_guard() returns trigger language plpgsql set search_path = pg_catalog, pg_temp
     as $f$ begin return new; end $f$;
@@ -241,6 +282,22 @@ results.other_dispensing_trigger = await refusedTrigger('dispensing_trigger', `
     as $f$ begin return new; end $f$;
   create trigger other_lane_dispensing before insert on pharmacy.dispensings for each row
     execute function pharmacy.other_lane_dispensing();`);
+results.one_order_notice = await refusedTrigger('one_notice', `${orderNoticeFunctions}
+  create trigger zz_order_notice after insert on pharmacy.dispensings for each row
+    execute function ehr.order_notice_from_dispensing();`);
+assert.equal(results.one_order_notice, refusedMessage('pharmacy.dispensing_reversals'));
+results.order_notice_other_function = await refusedTrigger('notice_function', `${orderNoticeFunctions}
+  create trigger zz_order_notice after insert on pharmacy.dispensings for each row
+    execute function ehr.order_notice_from_reversal();
+  create trigger zz_order_notice after insert on pharmacy.dispensing_reversals for each row
+    execute function ehr.order_notice_from_reversal();`);
+assert.equal(results.order_notice_other_function, refusedMessage('pharmacy.dispensings'));
+results.order_notice_other_type = await refusedTrigger('notice_type', `${orderNoticeFunctions}
+  create trigger zz_order_notice after insert on pharmacy.dispensings for each row
+    execute function ehr.order_notice_from_dispensing();
+  create trigger zz_order_notice before insert on pharmacy.dispensing_reversals for each row
+    execute function ehr.order_notice_from_reversal();`);
+assert.equal(results.order_notice_other_type, refusedMessage('pharmacy.dispensing_reversals'));
 await copy('hid_bill_lost');
 await asOwner('hid_bill_lost', `delete from auth.role_permissions
   where role_code = 'receptionist' and permission_code = 'identity.registration.write'`);
@@ -262,8 +319,7 @@ await asOwner('hid_bill_lost', 'drop trigger lab_specimens_no_delete on lab.spec
   const [status, sqlstate, message] = apply('hid_bill_lost', files[5]);
   assert.notEqual(status, 0, '0167 applied with a Release C trigger gone');
   assert.deepEqual([sqlstate, message],
-    ['55000', '0167: these tables\' triggers are not exactly Release C\'s (with, on ehr.visit_queue, the Emergency '
-      + 'board\'s visit_queue_ed_close_mirror and visit_queue_ed_guard): lab.specimens; nothing applied']);
+    ['55000', refusedMessage('lab.specimens')]);
   results.trigger_gone = message;
 }
 await drop('hid_bill_lost');

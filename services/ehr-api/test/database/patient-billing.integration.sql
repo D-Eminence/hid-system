@@ -253,6 +253,10 @@ $f$;
 create function pg_temp.version(bill uuid) returns bigint language sql as $f$
   select row_version from commercial.bills where id = bill
 $f$;
+-- A bill's first line of an origin (the line an HMO cover or a waiver is recorded against).
+create function pg_temp.line_of(bill uuid, origin_value text) returns uuid language sql as $f$
+  select id from commercial.bill_lines where bill_id = bill and origin = origin_value order by created_at, id limit 1
+$f$;
 create function pg_temp.agree() returns text language sql as $f$
   select count(*) filter (where not commercial.bill_totals_agree(id))::text from commercial.bills
 $f$;
@@ -405,14 +409,14 @@ select pg_temp.check_case('4 another officer checks it', 'ok',
 select pg_temp.check_case('4 a checked transfer is paid', '180000/0',
   (select format('%s/%s', v->>'paidKobo', v->>'pendingCheckKobo') from pg_temp.v('conf') v));
 select pg_temp.check_case('4 HMO cover', 'ok',
-  pg_temp.ehr('hmo', 1, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":200000,"hmoId":"%s","reference":"APP-778"}', null, 'kbillingpay0000000008', repeat('8', 64))$s$,
-    pg_temp.bill_of(1), pg_temp.v('s1')->'hmos'->0->>'id')));
+  pg_temp.ehr('hmo', 1, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":200000,"hmoId":"%s","reference":"APP-778","billLineId":"%s"}', null, 'kbillingpay0000000008', repeat('8', 64))$s$,
+    pg_temp.bill_of(1), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(1), 'check_in'))));
 select pg_temp.check_case('4 HMO cover is owed, not paid, and has no receipt', '180000/200000/50000/3/1/pending_claim',
   (select format('%s/%s/%s/%s/%s/%s', v->>'paidKobo', v->>'hmoCoveredKobo', v->>'dueKobo',
      jsonb_array_length(v->'payments'), jsonb_array_length(v->'hmoCovers'), v->'hmoCovers'->0->>'status')
      from pg_temp.v('hmo') v));
 select pg_temp.check_case('4 a cashier cannot waive', 'HB403 BILLING_NOT_ALLOWED',
-  pg_temp.ehr('x', 1, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":1000,"reason":"Hardship case"}', null, 'kbillingpay0000000009', repeat('9', 64))$s$, pg_temp.bill_of(1))));
+  pg_temp.ehr('x', 1, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":1000,"reason":"Hardship case","billLineId":"%s"}', null, 'kbillingpay0000000009', repeat('9', 64))$s$, pg_temp.bill_of(1), pg_temp.line_of(pg_temp.bill_of(1), 'check_in'))));
 select pg_temp.check_case('4 a cashier cannot void', 'HB403 BILLING_NOT_ALLOWED',
   pg_temp.ehr('x', 1, format($s$select commercial.payment_void('%s', '%s', 'Refund: wrong amount', null, null, 'kbillingvoid000000001', repeat('1', 64))$s$,
     pg_temp.bill_of(1), (select id from commercial.payments where method = 'cash' and bill_id = pg_temp.bill_of(1)))));
@@ -435,7 +439,7 @@ select pg_temp.check_case('4 a voided payment cannot be voided again', 'HB409 PA
   pg_temp.ehr('x', 9, format($s$select commercial.payment_void('%s', '%s', 'Refund: wrong amount', null, null, 'kbillingvoid000000005', repeat('5', 64))$s$,
     pg_temp.bill_of(1), (select id from commercial.payments where method = 'cash' and bill_id = pg_temp.bill_of(1)))));
 select pg_temp.check_case('4 the officer waives with a reason', 'ok',
-  pg_temp.ehr('waive', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case"}', null, 'kbillingpay0000000010', repeat('a', 64))$s$, pg_temp.bill_of(1))));
+  pg_temp.ehr('waive', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case","billLineId":"%s"}', null, 'kbillingpay0000000010', repeat('a', 64))$s$, pg_temp.bill_of(1), pg_temp.line_of(pg_temp.bill_of(1), 'check_in'))));
 select pg_temp.check_case('4 a line cannot be cancelled below what is paid', 'HB409 LINE_CANCEL_BELOW_PAID',
   pg_temp.ehr('x', 2, format($s$select commercial.bill_line_cancel('%s', '%s', 'Charged by mistake', null, 'kbillingcancel0000001', repeat('1', 64))$s$,
     pg_temp.bill_of(1), (select id from commercial.bill_lines where bill_id = pg_temp.bill_of(1) and origin = 'check_in'))));
@@ -515,8 +519,16 @@ select pg_temp.check_case('6 expected cash is opening plus cash taken', '130000'
   (select pg_temp.v('cur1')->'shift'->>'expectedCashKobo'));
 select pg_temp.check_case('6 a difference needs a note', 'HB400 VALIDATION_FAILED',
   pg_temp.ehr('x', 1, format($s$select commercial.day_close('%s', 120000, null, %s, 'kbillingclose00000001', repeat('1', 64))$s$, pg_temp.ids('day1'), pg_temp.v('cur1')->'shift'->>'version')));
-select pg_temp.check_case('6 a count above N1,000,000,000 is refused', 'HB400 VALIDATION_FAILED',
-  pg_temp.ehr('x', 1, format($s$select commercial.day_close('%s', 100000000001, 'Too much', %s, 'kbillingclose00000009', repeat('9', 64))$s$, pg_temp.ids('day1'), pg_temp.v('cur1')->'shift'->>'version')));
+-- No upper bound on counted or opening cash (owner, 26 November 2026, Rahman's item 6: "Remove the cap"): a count
+-- above the old N1,000,000,000 bound closes the day (shown, then rolled back); a negative count is still refused.
+savepoint huge_count;
+select pg_temp.ehr('hugeclose', 1, format($s$select commercial.day_close('%s', 100000000001, 'Counted after a very large sale', %s, 'kbillingclose00000009', repeat('9', 64))$s$, pg_temp.ids('day1'), pg_temp.v('cur1')->'shift'->>'version')) as huge_close \gset
+select coalesce(pg_temp.v('hugeclose')->>'countedCashKobo', '(none)') as huge_counted \gset
+rollback to savepoint huge_count;
+select pg_temp.check_case('6 a count above the old N1,000,000,000 bound closes the day', 'ok/100000000001',
+  :'huge_close' || '/' || :'huge_counted');
+select pg_temp.check_case('6 a negative count is refused', 'HB400 VALIDATION_FAILED',
+  pg_temp.ehr('x', 1, format($s$select commercial.day_close('%s', -1, 'Negative', %s, 'kbillingclose00000010', repeat('a', 64))$s$, pg_temp.ids('day1'), pg_temp.v('cur1')->'shift'->>'version')));
 -- A true count far above N1,000,000 closes the day (shown, then rolled back so the day closes as below).
 savepoint big_count;
 select pg_temp.ehr('bigclose', 1, format($s$select commercial.day_close('%s', 150000000, 'Large cash sale counted', %s, 'kbillingclose00000008', repeat('8', 64))$s$, pg_temp.ids('day1'), pg_temp.v('cur1')->'shift'->>'version')) as big_close \gset
@@ -541,6 +553,16 @@ begin
   end;
   perform pg_temp.check_case('6 a closed day''s row never changes, even for the owner', 'HB409', answer);
 end $$;
+-- A day opened with more cash than the old bound (shown, then rolled back); a negative opening is still refused.
+savepoint huge_open;
+select pg_temp.ehr('hugeopen', 1, $s$select commercial.day_open(null, 250000000000, 'kbillingday0000000099', repeat('9', 64))$s$) as huge_open \gset
+select coalesce((select opening_cash_kobo::text from commercial.till_days
+  where id = (pg_temp.ids('hugeopen'))::uuid and :'huge_open' = 'ok'), '(none)') as huge_opening \gset
+rollback to savepoint huge_open;
+select pg_temp.check_case('6 a day opens with more cash than the old bound, and keeps it', 'ok/250000000000',
+  :'huge_open' || '/' || :'huge_opening');
+select pg_temp.check_case('6 a negative opening is refused', 'HB400 VALIDATION_FAILED',
+  pg_temp.ehr('x', 1, $s$select commercial.day_open(null, -1, 'kbillingday0000000098', repeat('8', 64))$s$));
 
 -- 7. Stock (pharmacist, pharmacy-api).
 select pg_temp.check_case('7 stock settings for amoxicillin', 'ok',
@@ -1063,8 +1085,8 @@ select pg_temp.accept(6, 8);
 select pg_temp.check_case('10 p8''s medicine is on a pharmacy bill', 'pharmacy/30000',
   (select format('%s/%s', source, total_kobo) from commercial.bills where id = pg_temp.bill_of(8)));
 select pg_temp.check_case('10 the HMO covers 20000', 'ok',
-  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1001"}', null, 'kbillingpay0000001005', repeat('f', 64))$s$,
-    pg_temp.bill_of(8), pg_temp.v('s1')->'hmos'->0->>'id')));
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1001","billLineId":"%s"}', null, 'kbillingpay0000001005', repeat('f', 64))$s$,
+    pg_temp.bill_of(8), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(8), 'pharmacy'))));
 select pg_temp.check_case('10 p8 pays 5000', 'ok',
   pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":5000}', null, 'kbillingpay0000001006', repeat('1', 64))$s$, pg_temp.bill_of(8))));
 select pg_temp.check_case('10 p8''s medicine is given', 'dispensed', pg_temp.dispense(6, 8, 2));
@@ -1116,7 +1138,7 @@ select pg_temp.check_case('10 and the badge goes', 'no badge', pg_temp.badge(6))
 -- p9 (its own pharmacy bill): 30000, 10000 waived and 20000 paid in full; given and reversed.
 select pg_temp.accept(7, 9);
 select pg_temp.check_case('10 the officer waives 10000 for p9', 'ok',
-  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case"}', null, 'kbillingpay0000001007', repeat('4', 64))$s$, pg_temp.bill_of(9))));
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case","billLineId":"%s"}', null, 'kbillingpay0000001007', repeat('4', 64))$s$, pg_temp.bill_of(9), pg_temp.line_of(pg_temp.bill_of(9), 'pharmacy'))));
 select pg_temp.check_case('10 p9 pays the 20000 left', 'ok',
   pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":20000}', null, 'kbillingpay0000001008', repeat('5', 64))$s$, pg_temp.bill_of(9))));
 select pg_temp.check_case('10 p9''s medicine is given', 'dispensed', pg_temp.dispense(7, 9, 2));
@@ -1137,7 +1159,7 @@ select pg_temp.check_case('10 is shown as a walk-in', 'Walk-in', (select pg_temp
 select pg_temp.check_case('10 it takes payment', 'ok',
   pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":300000}', null, 'kbillingpay0000001009', repeat('8', 64))$s$, pg_temp.v('labwalk')->'bill'->>'id')));
 select pg_temp.check_case('10 it is not put on a Health ID (counter sales only)', 'HB409 BILL_NOT_A_COUNTER_SALE',
-  pg_temp.ehr('x', 1, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAF22', 'kbillinglabwalk000003', repeat('9', 64))$s$,
+  pg_temp.ehr('x', 5, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAF22', 'kbillinglabwalk000003', repeat('9', 64))$s$,
     pg_temp.v('labwalk')->'bill'->>'id')));
 select pg_temp.check_case('10 there is no hand-over for it', 'HB409 BILL_NOT_A_COUNTER_SALE',
   pg_temp.pharm('x', 3, format($s$select pharmacy.sale_hand_over('%s', null, 'kbillinglabwalk000004', repeat('a', 64))$s$,
@@ -1661,6 +1683,236 @@ select pg_temp.check_case('13 this facility''s own unpriced item is counted', '0
 select pg_temp.check_case('13 the stock ledger agrees', 'true',
   (select pharmacy.stock_ledger_agrees('b1620000-0000-4000-8000-000000000002')::text));
 select pg_temp.check_case('13 every bill''s totals agree', '0', pg_temp.agree());
+
+-- 14. The owner's decisions on Rahman's items 7 and 8 (26 November 2026).
+--   Item 7: only staff who hold pharmacy.walk-in.create or the front desk's code (identity.registration.write) put a
+--   counter sale on a Health ID; a cashier never does, so a cashier sees only what a bill shows. The front desk finds
+--   by a Health ID alone only this facility's own patients (0132's desk rule), so another facility's patient is not
+--   named; the pharmacist finds the patient as the walk-in does (0166's counter sale).
+--   Item 8: each HMO cover and each waiver is recorded against its bill line, and a reversal gives back only what the
+--   patient paid for that line: Rahman's N4,000 + N300 example (consultation paid in cash; a medicine of 30000 the
+--   HMO covers 20000 and the patient pays 10000), the same with a waiver, and a part-paid bill.
+-- p10 is registered at Billing Clinic A's desk with no NIN (0130); p11-p13 are visits with one medicine each.
+set local session_replication_role = replica;
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, dob, status, source_system)
+select pg_temp.patient(n), hid, first, last, first || ' ' || last, 'female', date '1990-01-01' + n, 'active', source
+from (values (10, 'HID-BLAK22', 'Kemi', 'Billten', 'hid-desk-registration'), (11, 'HID-BLAL22', 'Lola', 'Billeleven', 'hid'),
+  (12, 'HID-BLAM22', 'Musa', 'Billtwelve', 'hid'), (13, 'HID-BLAN22', 'Ngozi', 'Billthirteen', 'hid')) listed(n, hid, first, last, source);
+insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
+  first_name, last_name, full_name, dob, gender, identity_evidence, no_nin_reason, resolved_patient_id,
+  reviewed_by_account_id, reviewed_by_membership_id, review_reason, review_idempotency_key, review_request_sha256,
+  idempotency_key, request_sha256)
+values ('b1621400-0000-4000-8000-000000000001', 'b1620000-0000-4000-8000-000000000002',
+  'b1620100-0000-4000-8000-000000000005', pg_temp.member(5), 'approved_new_identity', 'Kemi', 'Billten', 'Kemi Billten',
+  date '2000-01-11', 'female', 'none', 'no_nin', pg_temp.patient(10), 'b1620100-0000-4000-8000-000000000007',
+  pg_temp.member(7), 'Approved at the desk (fictional)', 'billing-registration-review-1', repeat('0', 64),
+  'billing-registration-key-0001', repeat('0', 64));
+insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+  started_at)
+select ('b1620600-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, pg_temp.patient(n),
+  'b1620000-0000-4000-8000-000000000002', 'b1620100-0000-4000-8000-000000000004', pg_temp.member(4), 'ambulatory',
+  'in_progress', clock_timestamp()
+from generate_series(11, 13) n;
+insert into ehr.prescriptions (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  medication_code_system, medication_code, medication_display, frequency, instructions, status, quantity_to_dispense,
+  quantity_unit)
+select ('b1620610-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, ('b1620600-0000-4000-8000-' || lpad(p::text, 12, '0'))::uuid,
+  pg_temp.patient(p), 'b1620000-0000-4000-8000-000000000002', 'b1620100-0000-4000-8000-000000000004', pg_temp.member(4),
+  'HID-MED', 'MED-00042', 'Amoxicillin 500 mg capsule', 'twice a day', 'After food', 'active', 2, 'Capsule'
+from (values (16, 11), (17, 12), (18, 13)) listed(n, p);
+set local session_replication_role = origin;
+select set_config('app.facility_id', 'b1620000-0000-4000-8000-000000000002', true),
+  set_config('app.correlation_id', 'billing-suite-fixture', true);
+insert into pharmacy.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_prescription_id,
+  source_ehr_prescription_version, source_encounter_id, source_status, status, medication_code_system, medication_code,
+  medication_display, frequency, instructions, prescribed_by, prescribed_at, accepted_by, accepted_by_membership_id,
+  accepted_at, acceptance_reason, idempotency_key, request_sha256, correlation_id)
+select ('b1620620-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, pg_temp.patient(p), 'b1620000-0000-4000-8000-000000000002',
+  'b1620000-0000-4000-8000-000000000002', ('b1620610-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 1,
+  ('b1620600-0000-4000-8000-' || lpad(p::text, 12, '0'))::uuid, 'active', 'accepted', 'HID-MED', 'MED-00042',
+  'Amoxicillin 500 mg capsule', 'twice a day', 'As directed', 'b1620100-0000-4000-8000-000000000004', clock_timestamp(),
+  'b1620100-0000-4000-8000-000000000004', pg_temp.member(4), clock_timestamp(),
+  'Sent automatically when the prescription was activated', 'own-pharmacy-send:billing-' || n, repeat('0', 64),
+  'billing-suite-correlation'
+from (values (16, 11), (17, 12), (18, 13)) listed(n, p);
+create function pg_temp.wi(n integer) returns uuid language sql immutable as $f$
+  select ('b1620620-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid
+$f$;
+create function pg_temp.accept14(n integer, patient integer) returns void language plpgsql as $f$
+begin
+  perform pg_temp.as_member(3, 'direct-care');
+  insert into pharmacy.work_item_acceptances (work_item_id, patient_id, facility_id, accepted_by, accepted_by_membership_id,
+    accepted_with, idempotency_key, request_sha256, correlation_id)
+  values (pg_temp.wi(n), pg_temp.patient(patient), 'b1620000-0000-4000-8000-000000000002',
+    'b1620100-0000-4000-8000-000000000003', pg_temp.member(3), 'accept', 'billing-accept-key-14' || n, repeat('0', 64),
+    'billing-suite-correlation');
+end
+$f$;
+create function pg_temp.dispense14(n integer, patient integer) returns text language plpgsql as $f$
+begin
+  perform pg_temp.as_member(3, 'direct-care');
+  insert into pharmacy.dispensings (id, work_item_id, work_item_version, patient_id, facility_id, medication_code_system,
+    medication_code, medication_display, quantity_dispensed, quantity_unit, status, dispensed_by, dispensed_by_membership_id,
+    reason, idempotency_key, request_sha256, correlation_id)
+  values (('b1620640-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, pg_temp.wi(n), 1, pg_temp.patient(patient),
+    'b1620000-0000-4000-8000-000000000002', 'HID-MED', 'MED-00042', 'Amoxicillin 500 mg capsule', 2, 'capsule',
+    'dispensed', 'b1620100-0000-4000-8000-000000000003', pg_temp.member(3), 'Dispensed as prescribed',
+    'billing-dispense-key-14' || n, repeat('0', 64), 'billing-suite-correlation');
+  return 'dispensed';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+create function pg_temp.reverse14(n integer, patient integer) returns void language plpgsql as $f$
+begin
+  perform pg_temp.as_member(3, 'direct-care');
+  insert into pharmacy.dispensing_reversals (dispensing_id, dispensing_version, work_item_id, patient_id, facility_id,
+    status, reversed_by, reversed_by_membership_id, reason, idempotency_key, request_sha256, correlation_id)
+  values (('b1620640-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, 1, pg_temp.wi(n), pg_temp.patient(patient),
+    'b1620000-0000-4000-8000-000000000002', 'reversed', 'b1620100-0000-4000-8000-000000000003', pg_temp.member(3),
+    'Wrong patient picked', 'billing-reverse-key-14' || n, repeat('0', 64), 'billing-suite-correlation');
+end
+$f$;
+create function pg_temp.med_line(n integer) returns uuid language sql as $f$
+  select id from commercial.bill_lines where work_item_id = pg_temp.wi(n) order by created_at desc, id desc limit 1
+$f$;
+create function pg_temp.badge14(n integer) returns text language sql as $f$
+  select coalesce(string_agg(format('%s/%s/%s', bill->>'dispensingReversed', bill->>'refundDueKobo', bill->>'dueKobo'), ','),
+    'no badge')
+    from (select pg_temp.as_member(3)) s, commercial.work_item_bills('pharmacy', array[pg_temp.wi(n)])
+$f$;
+update commercial.payment_settings set pay_before_pharmacy = false where facility_id = 'b1620000-0000-4000-8000-000000000002';
+select pg_temp.check_case('14 more amoxicillin is received', 'ok',
+  pg_temp.pharm('rcv14', 3, format($s$select pharmacy.stock_receive(jsonb_build_object('lines', jsonb_build_array(
+      jsonb_build_object('catalogueItemId', '%1$s', 'batchNumber', 'B14', 'expiresOn', (clock_timestamp() at time zone 'Africa/Lagos')::date + 300, 'quantity', 20))), 'kbillingstock00001401', repeat('a', 64))$s$, pg_temp.ids('amox'))));
+
+-- Item 7. Four anonymous counter sales, each of the consultation item (fictional).
+select pg_temp.pharm('x', 3, format($s$select 1$s$));
+select pg_temp.ehr('cs' || n, 3, format($s$select commercial.bill_create('{"source":"pharmacy","patient":{"anonymous":true},"lines":[{"catalogueItemId":"%s","quantity":1}]}', '%s', repeat('%s', 64))$s$,
+  pg_temp.ids('consult'), 'kbillingattach0000' || n, n)) from generate_series(1, 4) n;
+select pg_temp.check_case('14 a cashier cannot put a sale on a Health ID', 'HB403 BILLING_NOT_ALLOWED',
+  pg_temp.ehr('x', 1, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAK22', 'kbillingattach1001', repeat('1', 64))$s$,
+    pg_temp.v('cs1')->'bill'->>'id')));
+select pg_temp.check_case('14 the cashier''s refusal names no one: the sale is still anonymous', 'null/Counter sale',
+  (select format('%s/%s', coalesce(b->>'patient', 'null'), b->>'displayName')
+     from (select commercial.bill_json((pg_temp.v('cs1')->'bill'->>'id')::uuid) b) x));
+select pg_temp.check_case('14 the desk does not name another facility''s patient', 'HB404 PATIENT_NOT_FOUND',
+  pg_temp.ehr('x', 5, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAD22', 'kbillingattach1002', repeat('2', 64))$s$,
+    pg_temp.v('cs4')->'bill'->>'id')));
+select pg_temp.check_case('14 nor, by a Health ID alone, a patient who is not this facility''s own', 'HB404 PATIENT_NOT_FOUND',
+  pg_temp.ehr('x', 5, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAG22', 'kbillingattach1003', repeat('3', 64))$s$,
+    pg_temp.v('cs4')->'bill'->>'id')));
+select pg_temp.check_case('14 the desk puts a sale on a patient registered at its own desk', 'ok',
+  pg_temp.ehr('att2', 5, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAK22', 'kbillingattach1004', repeat('4', 64))$s$,
+    pg_temp.v('cs2')->'bill'->>'id')));
+select pg_temp.check_case('14 the sale then shows the patient', 'Kemi Billten/AK22',
+  (select format('%s/%s', pg_temp.v('att2')->>'displayName', pg_temp.v('att2')->'patient'->>'healthIdLast4')));
+select pg_temp.check_case('14 the pharmacist finds the patient as the walk-in does', 'ok',
+  pg_temp.ehr('att3', 3, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAG22', 'kbillingattach1005', repeat('5', 64))$s$,
+    pg_temp.v('cs3')->'bill'->>'id')));
+select pg_temp.check_case('14 a doctor (no billing code) cannot', 'HB403 BILLING_NOT_ALLOWED',
+  pg_temp.ehr('x', 4, format($s$select commercial.bill_attach_patient('%s', 'HID-BLAK22', 'kbillingattach1006', repeat('6', 64))$s$,
+    pg_temp.v('cs4')->'bill'->>'id')));
+
+-- Item 8, p11: Rahman's N4,000 + N300 (the consultation 400000 paid in cash; amoxicillin 30000, the HMO 20000 and p11 10000).
+select pg_temp.check_in(5, 11);
+select pg_temp.accept14(16, 11);
+select pg_temp.check_case('14 p11''s bill: the consultation and the medicine', '430000/0/0/0/430000/0/0/unpaid',
+  pg_temp.money(pg_temp.bill_of(11)));
+select pg_temp.check_case('14 an HMO cover needs the line it is for', 'HB400 VALIDATION_FAILED',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1401"}', null, 'kbillingpay0000001401', repeat('1', 64))$s$,
+    pg_temp.bill_of(11), pg_temp.v('s1')->'hmos'->0->>'id')));
+select pg_temp.check_case('14 a cover is no more than what is left of its line', 'HB409 OVERPAYMENT',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":35000,"hmoId":"%s","reference":"APP-1402","billLineId":"%s"}', null, 'kbillingpay0000001402', repeat('2', 64))$s$,
+    pg_temp.bill_of(11), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.med_line(16))));
+select pg_temp.check_case('14 a line of another bill is not found', 'HB404 BILL_NOT_FOUND',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1403","billLineId":"%s"}', null, 'kbillingpay0000001403', repeat('3', 64))$s$,
+    pg_temp.bill_of(11), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(1), 'check_in'))));
+select pg_temp.check_case('14 a line id that is not a UUID is refused', 'HB400 VALIDATION_FAILED',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1404","billLineId":"line-1"}', null, 'kbillingpay0000001404', repeat('4', 64))$s$,
+    pg_temp.bill_of(11), pg_temp.v('s1')->'hmos'->0->>'id')));
+select pg_temp.check_case('14 the HMO covers 20000 of the medicine', 'ok',
+  pg_temp.ehr('cov11', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1405","billLineId":"%s"}', null, 'kbillingpay0000001405', repeat('5', 64))$s$,
+    pg_temp.bill_of(11), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.med_line(16))));
+select pg_temp.check_case('14 the cover names its line, and the line shows its cover', 't/20000/0',
+  (select format('%s/%s/%s', pg_temp.v('cov11')->'hmoCovers'->0->>'billLineId' = pg_temp.med_line(16)::text,
+     line->>'hmoCoveredKobo', line->>'waivedKobo')
+     from jsonb_array_elements(pg_temp.v('cov11')->'lines') line where line->>'id' = pg_temp.med_line(16)::text));
+select pg_temp.check_case('14 p11 pays the consultation and the medicine''s 10000', 'ok',
+  pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":410000}', null, 'kbillingpay0000001406', repeat('6', 64))$s$, pg_temp.bill_of(11))));
+select pg_temp.check_case('14 p11''s bill is paid', '430000/410000/20000/0/0/0/0/paid', pg_temp.money(pg_temp.bill_of(11)));
+select pg_temp.check_case('14 p11''s medicine is given', 'dispensed', pg_temp.dispense14(16, 11));
+select pg_temp.reverse14(16, 11);
+select pg_temp.check_case('14 N4,000 + N300: only p11''s 10000 is refund due; the HMO''s 20000 is over the bill',
+  '400000/410000/20000/0/0/10000/20000/paid', pg_temp.money(pg_temp.bill_of(11)));
+select pg_temp.check_case('14 the bill read and the badge say 10000', '10000/20000/true/10000/0',
+  (select format('%s/%s/%s', b->>'refundDueKobo', b->>'coverOverKobo', pg_temp.badge14(16))
+     from (select commercial.bill_json(pg_temp.bill_of(11)) b) x));
+select pg_temp.check_case('14 the bill''s log and audit row record 10000 and 20000', '10000/20000/10000/20000',
+  (select format('%s/%s',
+     (select string_agg(event.details->>'refundDueKobo' || '/' || (event.details->>'coverOverKobo'), ',')
+        from commercial.bill_events event where event.bill_id = pg_temp.bill_of(11) and event.kind = 'dispensing-reversed'),
+     (select string_agg(audit_row.details->>'refundDueKobo' || '/' || (audit_row.details->>'coverOverKobo'), ',')
+        from audit.events audit_row where audit_row.resource_id = pg_temp.bill_of(11)::text
+         and audit_row.action = 'commercial.bill.dispensing-reversed'))));
+select pg_temp.check_case('14 the HMO''s covers answer', 'ok',
+  pg_temp.ehr('recv14', 2, format($s$select commercial.hmo_receivables('%s', 1)$s$, pg_temp.v('s1')->'hmos'->0->>'id')));
+select pg_temp.check_case('14 p11''s cover is marked over the bill (its line was reversed)', 'true',
+  (select string_agg(item->>'overBill', ',') from jsonb_array_elements(pg_temp.v('recv14')->'items') item
+    where item->>'billId' = pg_temp.bill_of(11)::text));
+select pg_temp.check_case('14 p11''s totals agree', 'true', (select commercial.bill_totals_agree(pg_temp.bill_of(11))::text));
+
+-- p12: the same with a waiver of 10000 on the medicine (p12 pays 420000).
+select pg_temp.check_in(5, 12);
+select pg_temp.accept14(17, 12);
+select pg_temp.check_case('14 a waiver needs the line it is for', 'HB400 VALIDATION_FAILED',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case"}', null, 'kbillingpay0000001407', repeat('7', 64))$s$, pg_temp.bill_of(12))));
+select pg_temp.check_case('14 the officer waives 10000 of the medicine', 'ok',
+  pg_temp.ehr('wv12', 2, format($s$select commercial.payment_record('%s', '{"method":"waiver","amountKobo":10000,"reason":"Hardship case","billLineId":"%s"}', null, 'kbillingpay0000001408', repeat('8', 64))$s$,
+    pg_temp.bill_of(12), pg_temp.med_line(17))));
+select pg_temp.check_case('14 the waiver names its line', 'true',
+  (select string_agg(coalesce((payment->>'billLineId' = pg_temp.med_line(17)::text)::text, 'none'), ',')
+     from jsonb_array_elements(pg_temp.v('wv12')->'payments') payment where payment->>'method' = 'waiver'));
+select pg_temp.check_case('14 a line with a waiver on it cannot be cancelled', 'HB409 LINE_CANCEL_BELOW_PAID',
+  pg_temp.ehr('x', 2, format($s$select commercial.bill_line_cancel('%s', '%s', 'Charged by mistake', null, 'kbillingcancel0001401', repeat('1', 64))$s$,
+    pg_temp.bill_of(12), pg_temp.med_line(17))));
+select pg_temp.check_case('14 p12 pays 420000', 'ok',
+  pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":420000}', null, 'kbillingpay0000001409', repeat('9', 64))$s$, pg_temp.bill_of(12))));
+select pg_temp.check_case('14 p12''s medicine is given', 'dispensed', pg_temp.dispense14(17, 12));
+select pg_temp.reverse14(17, 12);
+select pg_temp.check_case('14 a waived medicine on a visit bill: p12''s 20000 is refund due; the 10000 waiver is over',
+  '400000/420000/0/10000/0/20000/10000/paid', pg_temp.money(pg_temp.bill_of(12)));
+select pg_temp.check_case('14 cancelling the waiver takes it off what is over', 'ok',
+  pg_temp.ehr('x', 9, format($s$select commercial.payment_void('%s', '%s', 'Medicine not given', null, null, 'kbillingvoid000001401', repeat('1', 64))$s$,
+    pg_temp.bill_of(12), (select id from commercial.payments where bill_id = pg_temp.bill_of(12) and method = 'waiver' order by received_at desc, id desc limit 1))));
+select pg_temp.check_case('14 p12: the refund is unchanged', '400000/420000/0/0/0/20000/0/paid', pg_temp.money(pg_temp.bill_of(12)));
+
+-- p13: part paid. The HMO covers 20000 of the medicine and p13 has paid 100000 when the medicine is reversed.
+select pg_temp.check_in(5, 13);
+select pg_temp.accept14(18, 13);
+select pg_temp.check_case('14 the HMO covers 20000 of p13''s medicine', 'ok',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1410","billLineId":"%s"}', null, 'kbillingpay0000001410', repeat('a', 64))$s$,
+    pg_temp.bill_of(13), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.med_line(18))));
+select pg_temp.check_case('14 p13 pays 100000', 'ok',
+  pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":100000}', null, 'kbillingpay0000001411', repeat('b', 64))$s$, pg_temp.bill_of(13))));
+select pg_temp.check_case('14 p13''s medicine is given', 'dispensed', pg_temp.dispense14(18, 13));
+select pg_temp.reverse14(18, 13);
+select pg_temp.check_case('14 part paid: nothing is refunded while the consultation is unpaid; the cover is over the bill',
+  '400000/100000/20000/0/300000/0/20000/part_paid', pg_temp.money(pg_temp.bill_of(13)));
+select pg_temp.check_case('14 a cover over the bill never pays another line: 300000 is still due', 'HB409 OVERPAYMENT',
+  pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":300001}', null, 'kbillingpay0000001412', repeat('c', 64))$s$, pg_temp.bill_of(13))));
+select pg_temp.check_case('14 nor takes another cover on the reversed line', 'HB404 BILL_NOT_FOUND',
+  pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":1000,"hmoId":"%s","reference":"APP-1413","billLineId":"%s"}', null, 'kbillingpay0000001413', repeat('d', 64))$s$,
+    pg_temp.bill_of(13), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.med_line(18))));
+select pg_temp.check_case('14 p13 pays the 300000', 'ok',
+  pg_temp.ehr('x', 3, format($s$select commercial.payment_record('%s', '{"method":"cash","amountKobo":300000}', null, 'kbillingpay0000001414', repeat('e', 64))$s$, pg_temp.bill_of(13))));
+select pg_temp.check_case('14 p13 is paid, with the cover still over the bill', '400000/400000/20000/0/0/0/20000/paid',
+  pg_temp.money(pg_temp.bill_of(13)));
+select pg_temp.check_case('14 another officer cancels the cover', 'ok',
+  pg_temp.ehr('x', 9, format($s$select commercial.hmo_cover_cancel('%s', '%s', 'Medicine not given', null, 'kbillingcover00001401', repeat('1', 64))$s$,
+    pg_temp.bill_of(13), (select id from commercial.hmo_covers where bill_id = pg_temp.bill_of(13) order by recorded_at desc, id desc limit 1))));
+select pg_temp.check_case('14 p13: nothing over the bill now', '400000/400000/0/0/0/0/0/paid', pg_temp.money(pg_temp.bill_of(13)));
+select pg_temp.check_case('14 every bill''s totals agree', '0', pg_temp.agree());
 
 do $$
 declare

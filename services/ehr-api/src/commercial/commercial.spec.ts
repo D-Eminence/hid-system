@@ -141,6 +141,28 @@ describe('BILL-1 patient billing (0162-0167)', () => {
         values: ['commercial.payment.void', 'BILLING_NOT_ALLOWED', 'payment', paymentId, 'ehr-api'] }]);
     });
 
+    it('puts a sale on a Health ID only for the pharmacy walk-in or the front desk, never a cashier (owner, item 7)',
+      async () => {
+        const cashier = controller({ id: billId });
+        const problem = await problemOf(cashier.controller.attach(request(), billId,
+          { healthId: 'HID-TEST22', purpose: 'healthcare-operations' }, key));
+        expect([problem.getStatus(), problem.code]).toEqual([403, 'BILLING_NOT_ALLOWED']);
+        expect(cashier.calls).toEqual([{ sql: AUDIT_REFUSAL_SQL,
+          values: ['commercial.bill.attach-patient', 'BILLING_NOT_ALLOWED', 'bill', billId, 'ehr-api'] }]);
+        // The walk-in code alone, or the desk code alone, without billing.bill.create, is not enough either.
+        for (const permissions of [['pharmacy.walk-in.create'], ['identity.registration.write']]) {
+          const other = controller({ id: billId });
+          expect((await problemOf(other.controller.attach(request(permissions), billId,
+            { healthId: 'HID-TEST22', purpose: 'healthcare-operations' }, key))).code).toBe('BILLING_NOT_ALLOWED');
+        }
+        for (const extra of ['pharmacy.walk-in.create', 'identity.registration.write']) {
+          const allowed = controller({ id: billId });
+          await expect(allowed.controller.attach(request([...CASHIER, extra]), billId,
+            { healthId: 'HID-TEST22', purpose: 'healthcare-operations' }, key)).resolves.toEqual({ id: billId });
+          expect(allowed.calls.some((entry) => entry.sql.includes('bill_attach_patient'))).toBe(true);
+        }
+      });
+
     it('records a payment with the body less expectedVersion and purpose, the key and the request digest', async () => {
       const { controller: routes, calls, contexts } = controller({ id: billId, dueKobo: 0 });
       const answer = await routes.pay(request(), billId, { method: 'pos', amountKobo: 150000,

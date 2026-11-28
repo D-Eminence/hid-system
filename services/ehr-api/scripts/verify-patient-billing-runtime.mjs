@@ -192,10 +192,20 @@ try {
       [bill.id, ownCash.id, 'Refund: taken twice', null, null]);
     assert.equal(bill.paidKobo, 200000);
   });
-  await step('an HMO cover is recorded: owed, not paid', async () => {
-    const covered = await ehr(members.cashier, 'select commercial.payment_record($1, $2, $3, $4, $5) as answer',
+  await step('an HMO cover is recorded against its line: owed, not paid', async () => {
+    const noLine = await ehr(members.cashier, 'select commercial.payment_record($1, $2, $3, $4, $5) as answer',
       [bill.id, { method: 'hmo', amountKobo: 100000, hmoId: settings.hmos[0].id, reference: 'APP-001' }, null]);
+    assert.deepEqual(noLine, { refused: 'VALIDATION_FAILED' });
+    const covered = await ehr(members.cashier, 'select commercial.payment_record($1, $2, $3, $4, $5) as answer',
+      [bill.id, { method: 'hmo', amountKobo: 100000, hmoId: settings.hmos[0].id, reference: 'APP-001',
+        billLineId: bill.lines[0].id }, null]);
     assert.deepEqual([covered.paidKobo, covered.hmoCoveredKobo, covered.dueKobo], [200000, 100000, 200000]);
+    assert.equal(covered.hmoCovers[0].billLineId, bill.lines[0].id);
+  });
+  await step('a cashier cannot put a sale on a Health ID (only the walk-in or the front desk)', async () => {
+    const refused = await ehr(members.cashier, 'select commercial.bill_attach_patient($1, $2, $3, $4) as answer',
+      [bill.id, 'HID-RTAA22']);
+    assert.deepEqual(refused, { refused: 'BILLING_NOT_ALLOWED' });
   });
   await step('the pharmacist keeps stock and receives three batches', async () => {
     await pharmacy(members.pharmacist, 'select pharmacy.stock_settings_put($1, $2, $3, $4, $5, $6) as answer',
