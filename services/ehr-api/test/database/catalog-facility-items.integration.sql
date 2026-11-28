@@ -55,7 +55,8 @@
 --      statement changes app.facility_id between its rows); the guard keeps
 --      every column but active,
 --      row_version (old + 1) and the changed columns, and records a change at
---      the time it is made; no DELETE or TRUNCATE;
+--      the time it is made; routes keep one dimension from 1; no DELETE or
+--      TRUNCATE;
 --      the session ties on the creator and changer columns; a session at A
 --      cannot insert a B row (without RETURNING) or change B's rows with an
 --      UPDATE that reads no column; a withdrawn item keeps its id and comes
@@ -1303,6 +1304,18 @@ select pg_temp.expect('4ag each route 1-100 characters, at most 5, none empty; e
             'c155-key-x-01' || lpad(tried.n::text, 2, '0') || '-shape', repeat('e', 64), pg_temp.acct('x'),
             pg_temp.mem('x', 'a'))), ' | ' order by tried.n)
      from tried));
+select pg_temp.expect('4ay routes from 0, or in two dimensions, are refused by the routes CHECK (23514), on an add and on a change, where the guard''s jsonb comparison does not see a bound',
+  'add from 0: 23514 catalog_facility_items_routes_check | add in two dimensions: 23514 '
+  || 'catalog_facility_items_routes_check | change to [0:0]: 23514 catalog_facility_items_routes_check',
+  'add from 0: ' || pg_temp.try(format($s$insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name,
+      routes, idempotency_key, request_sha256, created_by, created_by_membership_id)
+    values (%L, 'medicine', 'Route bounds test', 'Route bounds test', '[0:1]={oral,rectal}'::text[],
+      'c155-key-x-0115-shape', repeat('e', 64), %L, %L)$s$, pg_temp.f('a'), pg_temp.acct('x'), pg_temp.mem('x', 'a')))
+  || ' | add in two dimensions: ' || pg_temp.try(format($s$insert into ehr.catalog_facility_items (facility_id, kind,
+      display, generic_name, routes, idempotency_key, request_sha256, created_by, created_by_membership_id)
+    values (%L, 'medicine', 'Route dimensions test', 'Route dimensions test', '{{oral},{rectal}}'::text[],
+      'c155-key-x-0116-shape', repeat('e', 64), %L, %L)$s$, pg_temp.f('a'), pg_temp.acct('x'), pg_temp.mem('x', 'a')))
+  || ' | change to [0:0]: ' || pg_temp.change('routes = ''[0:0]={oral}''::text[]'));
 select pg_temp.expect('4ah the EHR runtime may not delete or truncate', '42501 | 42501',
   left(pg_temp.try(format('delete from ehr.catalog_facility_items where id = %L', pg_temp.item(1))), 5) || ' | '
   || left(pg_temp.try('truncate ehr.catalog_facility_items'), 5));
@@ -1718,7 +1731,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 88 else 81 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 89 else 82 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;

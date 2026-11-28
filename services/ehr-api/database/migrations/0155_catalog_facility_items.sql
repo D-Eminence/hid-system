@@ -21,7 +21,8 @@
 --    facility; the kind (medicine or lab_test); display (1-500); the
 --    contract's fields (EHR_PLANNED_CONTRACT.md, "Facility items"): for a
 --    medicine the generic name (1-200, required), strength (up to 80), dose
---    form (section 46's values) and routes (at most 5, each 1-100); for a
+--    form (section 46's values) and routes (one dimension from 1, at most 5,
+--    each 1-100); for a
 --    test the specimen (up to 100) and category (0149's twelve), both
 --    optional; a CHECK keeps each kind to its own fields. Active,
 --    row_version, the Idempotency-Key and the request's sha256, who added
@@ -435,7 +436,10 @@ create table ehr.catalog_facility_items (
   strength text check (strength is null or length(strength) between 1 and 80),
   dose_form text check (dose_form is null or dose_form in ('tablet', 'capsule', 'liquid', 'injection', 'cream',
     'inhaler', 'drops', 'other')),
-  routes text[] not null default '{}' check (cardinality(routes) <= 5 and array_position(routes, null) is null),
+  -- One dimension from 1 (Rahman's review of #347: the guard's change rule compares jsonb, which drops a lower
+  -- bound, and array_position fails on two dimensions), at most 5, none null.
+  routes text[] not null default '{}' check (cardinality(routes) = 0 or (array_ndims(routes) = 1
+    and array_lower(routes, 1) = 1 and cardinality(routes) <= 5 and array_position(routes, null) is null)),
   specimen text check (specimen is null or length(specimen) between 1 and 100),
   category text check (category is null or category in ('haematology', 'chemistry', 'microbiology', 'serology',
     'parasitology', 'urine-and-stool', 'hormones', 'molecular', 'blood-bank', 'immunology', 'histopathology',
