@@ -294,7 +294,9 @@ declare
   -- The same 58 rows: md5 of "role code" pairs in byte order (collate "C"), joined by ','.
   rows_md5 constant text := 'd73e63d61ea5cc52bbf1bcd56fa69304';
   -- The eight role functions' SECURITY DEFINER, search_path and grants (to roles other than the owner), as Release C
-  -- leaves them and as they must be after CREATE OR REPLACE: "definer|search_path|grantee:privilege,...".
+  -- leaves them and as they must be after CREATE OR REPLACE: "definer|search_path|grantee:privilege,..."; a grantee
+  -- that is not a role of this cluster is left out (Release C grants only to runtime roles that exist, so a fresh
+  -- database migrated before the role bootstrap, as the release's install and the rehearsal's upgrade do, has none).
   function_settings constant jsonb := '{
     "identity.staff_invitable_roles(text,text)": "false|search_path=pg_catalog, pg_temp|",
     "identity.staff_invitation_fields_valid(text,text,text,text,text,text)":
@@ -471,7 +473,13 @@ begin
                                                 || ':' || acl.privilege_type as entry
                                          from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                                         where acl.grantee <> proc.proowner) granted), '')
-             from pg_proc proc where proc.oid = to_regprocedure(pinned.key)) is distinct from pinned.value;
+             from pg_proc proc where proc.oid = to_regprocedure(pinned.key))
+         is distinct from split_part(pinned.value, '|', 1) || '|' || split_part(pinned.value, '|', 2) || '|'
+           || coalesce((select string_agg(pinned_grant.item, ',' order by pinned_grant.item collate "C")
+                          from unnest(string_to_array(nullif(split_part(pinned.value, '|', 3), ''), ','))
+                               pinned_grant(item)
+                         where exists (select 1 from pg_roles role_row
+                                        where role_row.rolname = split_part(pinned_grant.item, ':', 1))), '');
   if missing is not null then
     raise exception using errcode = '55000',
       message = '0162: these role functions'' SECURITY DEFINER, search_path or grants differ from Release C: ' || missing;
@@ -754,7 +762,13 @@ $invitable$;
                                                 || ':' || acl.privilege_type as entry
                                          from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                                         where acl.grantee <> proc.proowner) granted), '')
-             from pg_proc proc where proc.oid = to_regprocedure(pinned.key)) is distinct from pinned.value
+             from pg_proc proc where proc.oid = to_regprocedure(pinned.key))
+         is distinct from split_part(pinned.value, '|', 1) || '|' || split_part(pinned.value, '|', 2) || '|'
+           || coalesce((select string_agg(pinned_grant.item, ',' order by pinned_grant.item collate "C")
+                          from unnest(string_to_array(nullif(split_part(pinned.value, '|', 3), ''), ','))
+                               pinned_grant(item)
+                         where exists (select 1 from pg_roles role_row
+                                        where role_row.rolname = split_part(pinned_grant.item, ':', 1))), '')
       or (select proc.proowner from pg_proc proc where proc.oid = to_regprocedure(pinned.key)) is distinct from owner_oid;
   if missing is not null then
     raise exception using errcode = '55000',

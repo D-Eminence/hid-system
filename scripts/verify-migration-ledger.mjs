@@ -166,7 +166,7 @@ const acceptedMigrations = new Map([
   ['0151_sealed_qa_front_desk_and_nurse_logins.sql', 'abab517679255cec2d67aadae9d44f1b629e8e3e9ee30d77cfee33817b2c75f2'],
   ['0152_catalog_diagnoses.sql', 'abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9'],
   ['0153_clinician_recent_diagnoses.sql', '45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b'],
-  ['0162_billing_roles_and_codes.sql', '68af36e718ae1d36a46a1a4603f988f1e7f1e59b1d51d9939844b8545cac77a2'],
+  ['0162_billing_roles_and_codes.sql', 'e0ed607d716b1f5d0369d24d3b1ccfbb9683bcd2a20e95082b73db6ee434faef'],
   ['0163_billing_settings_and_price_list.sql', '1f9634f112d5265867509495cfd23afd960e9dc4569a74ccbddd03e2bbe72bde'],
   ['0164_bills_payments_and_hmo_cover.sql', 'fd5afa5eac706bef924194fed6b031ee99d98852a12f13cc2845603273b0604b'],
   ['0165_till_days_and_end_of_day.sql', 'bf0ce6d8e68dcb1c61a266e1a1e4061ee01bb78e1af5016b6a72a69b8d71919e'],
