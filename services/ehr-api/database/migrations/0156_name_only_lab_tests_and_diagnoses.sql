@@ -354,54 +354,226 @@
 -- the apply, a transaction a file, goes on. So there too 0156 goes in a
 -- release of its own, after 0102.
 --
--- Undo (by hand only, owner-signed, and only before any name-only row is
--- saved):
--- First both settings go off (LAB_REQUEST_NAME_ONLY_ENABLED and
--- DIAGNOSIS_NAME_ONLY_ENABLED false, ehr-api restarted). The catalogue
--- status reports them from the settings alone, so with one still on over a
--- schema without 0156 the website offers "Use as written" and the save
--- fails on NOT NULL (23502, which ehr-api answers as a 500).
--- Check first. Before step a, look in each of the six tables for a row
--- whose code pair is null: test_code is null in ehr.lab_requests,
--- lab.work_items and lab.order_route_result_reports; code is null in
--- ehr.diagnoses and lab.work_item_requested_tests; kind = 'lab_request'
--- and test_code is null in ehr.order_routes. Look as a role that row
--- security does not limit (a superuser, or a role with BYPASSRLS): as the
--- tables' NOSUPERUSER NOBYPASSRLS owner the policies hide the rows of four
--- of the six (measured below), so a look there can find none. If any such
--- row exists, the undo must not run as written: a name-only row makes step
--- a's VALIDATE fail (23514).
--- If a VALIDATE in step a still fails, stop, and drop every CHECK that step
--- a added (the ten NOT NULL CHECKs and order_routes_kind_0086_ck) before
--- trying again: each was committed NOT VALID, and until it is dropped it
--- refuses every new name-only save.
--- a. Before the main transaction, for each of the ten columns: add CHECK
---    (col IS NOT NULL) NOT VALID and commit (ACCESS EXCLUSIVE, briefly:
---    NOWAIT, as section 1); and on ehr.order_routes add 0086's kind check
---    (0086:6377-6390) as it was, under a temporary name
---    (order_routes_kind_0086_ck), NOT VALID, the same way. Then VALIDATE
---    each in its own transaction, with lock_timeout 5s (SHARE UPDATE
---    EXCLUSIVE: reads and writes go on; one queued behind an autovacuum
---    blocks no read or write while it waits). In the same transaction as
---    the ADD, the scan would run under the ADD's ACCESS EXCLUSIVE.
--- b. The main transaction: section 1's NOWAIT step on the six tables, with
---    both refusals; SET NOT NULL on the ten columns (each skips its scan, as
---    a validated CHECK proves it) and drop the ten CHECKs of step a; drop
---    the five pair CHECKs; drop this file's order_routes_kind_ck and RENAME
---    CONSTRAINT order_routes_kind_0086_ck TO order_routes_kind_ck (catalog
---    only, so no route is scanned under the six locks); put back 0153's
---    ehr.recent_diagnoses (md5 48c0dbad4f4d53fa6fbc6a1e5e0a35ac, STABLE,
---    SECURITY DEFINER and its search_path restated) and 0153's comment on
---    it; drop ehr.catalog_diagnosis_listed and remove its lines from
---    runtime-grants.sql in the same release.
--- The ledger row stays. Measured with the 20,000-row data below, as the
--- NOSUPERUSER NOBYPASSRLS owner: step a's eleven VALIDATEs each held SHARE
--- UPDATE EXCLUSIVE only (the kind check's 11.6 ms); in step b, after the
--- locks, every SET NOT NULL skipped its scan (0.5-0.9 ms each), the kind
--- check's drop and rename took 0.6 ms (putting it back with ADD CONSTRAINT
--- scanned the 20,000 routes for 42.7 ms in review), and all of step b's
--- statements about 7 ms. The six tables, their constraints, both functions,
--- their grants and comments then matched 0001-0153's exactly.
+-- UNDO (by hand only, owner-signed; only before any name-only row is
+-- saved, and only while 0156 is the newest applied file that needs it).
+-- Run as the role that owns the six tables (the migration role), with psql
+-- and ON_ERROR_STOP, each step's transactions as written. Amazon RDS has no
+-- superuser and no BYPASSRLS role, and none is needed. In order:
+-- 1. Both settings off (LAB_REQUEST_NAME_ONLY_ENABLED and
+--    DIAGNOSIS_NAME_ONLY_ENABLED false, ehr-api restarted). The catalogue
+--    status reports them from the settings alone, so with one still on over
+--    a schema without 0156 the website offers "Use as written" and the save
+--    fails on NOT NULL (23502, which ehr-api answers as a 500).
+-- 2. Step 0, check first. It changes nothing; it stops the undo when a
+--    later file needs 0156 or a name-only row is saved.
+-- 3. Step a, then step b.
+-- 4. 0156's two lines out of runtime-grants.sql (the GRANT and the REVOKE
+--    on ehr.catalog_diagnosis_listed) before the next role bootstrap, not
+--    merely in the same release: the GRANT has no guard, so with the
+--    function dropped the bootstrap fails with 42883 until they go.
+-- The ledger row stays.
+-- Later files first (the clinical owner's call on #258, 7241746749;
+-- Rahman's 7230409912, item 6). The undo runs only while 0156 is the
+-- newest applied file that needs it. 0158 (ORD-6 groups, #350; its final
+-- number is given at integration, and its file ends
+-- _lab_request_groups.sql), 0179 and 0180 build on 0156, and 0180 may call
+-- ehr.catalog_diagnosis_listed, which this undo drops; any later file that
+-- requires 0156 says so in its header. Undone after 0158, 0156's undo
+-- leaves a state no file can move forward from: 0158 refuses to run again
+-- ("0001-0153 and 0156 must be applied first"), and 0156 refuses its own
+-- pin on lab.validate_work_item(), whose body is then 0158's. So with such
+-- a file applied, undo it first by its own undo, or do not undo 0156.
+-- 0158's undo puts back 0156's state exactly (lab.validate_work_item() at
+-- md5 efac15072e0a6e68dff199026ff6f73e again, both request_group_id
+-- columns dropped) and keeps its ledger row: step 0a takes 0158 as undone
+-- when its row is there but those columns are gone and the validator is
+-- 0156's. With 0158 applied: 0158's undo, then this one.
+-- Step 0a, the ledger: it refuses (55000) on 0158 (unless undone), 0179 or
+-- 0180, then lists every applied file after 0156; read each one's header,
+-- and stop if it requires 0156.
+--   do $undo0156$
+--   declare
+--     later text;
+--   begin
+--     select string_agg(ledger.version, ', ' order by ledger.version) into later
+--       from migration.schema_migrations ledger
+--      where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
+--        and (left(ledger.version, 4) in ('0158', '0179', '0180')
+--             or ledger.version like '%\_lab\_request\_groups.sql')
+--        and not (ledger.version like '%\_lab\_request\_groups.sql'
+--                 and not exists (select 1 from pg_attribute attribute_row
+--                                  where attribute_row.attrelid in ('ehr.lab_requests'::regclass,
+--                                                                   'lab.work_items'::regclass)
+--                                    and attribute_row.attname = 'request_group_id'
+--                                    and not attribute_row.attisdropped)
+--                 and (select md5(proc.prosrc) from pg_proc proc
+--                       where proc.oid = 'lab.validate_work_item()'::regprocedure)
+--                     = 'efac15072e0a6e68dff199026ff6f73e');
+--     if later is not null then
+--       raise exception using errcode = '55000',
+--         message = 'undo 0156: ' || later || ' needs 0156; undo it first, or do not undo 0156';
+--     end if;
+--   end
+--   $undo0156$;
+--   select ledger.version from migration.schema_migrations ledger
+--    where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
+--    order by ledger.version;
+-- Step 0b, a row whose code pair is null, in each of the six tables. The
+-- six force row security, and as their NOSUPERUSER NOBYPASSRLS owner the
+-- policies hide the rows of four of them (measured below): a plain look
+-- there answers false. So each table is looked at in a transaction of its
+-- own that lifts FORCE for itself and is rolled back, which lets the owner
+-- read every row, with row_security off, so that a look a policy would
+-- still filter fails (42501) instead of answering false (Rahman's
+-- 7230409912, item 4). The lock is NOWAIT (ACCESS EXCLUSIVE for one scan of
+-- that table); if it is busy, run that transaction again. For
+-- ehr.lab_requests:
+--   begin;
+--   set local row_security = off;
+--   lock table ehr.lab_requests in access exclusive mode nowait;
+--   alter table ehr.lab_requests no force row level security;
+--   select exists (select 1 from ehr.lab_requests where test_code is null);
+--   rollback;
+-- and the same transaction, with its table and condition, for
+-- ehr.diagnoses (code is null), ehr.order_routes (kind = 'lab_request' and
+-- test_code is null), lab.work_items (test_code is null),
+-- lab.work_item_requested_tests (code is null) and
+-- lab.order_route_result_reports (test_code is null). If any answers true,
+-- the undo must not run as written: a name-only row makes step a's
+-- VALIDATE fail (23514).
+-- Step a, before the main transaction. Each table's NOT NULL CHECKs, NOT
+-- VALID, in a transaction of their own (ACCESS EXCLUSIVE, briefly, NOWAIT:
+-- busy, run it again), and 0086's route kind check (0086:6377-6390) under a
+-- temporary name the same way; then each of the eleven validated in a
+-- transaction of its own (SHARE UPDATE EXCLUSIVE: reads and writes go on;
+-- lock_timeout 5 s, so one queued behind an autovacuum gives up instead of
+-- holding up reads and writes). In the transaction of the ADD, the scan
+-- would run under the ADD's ACCESS EXCLUSIVE.
+--   begin;
+--   lock table ehr.lab_requests in access exclusive mode nowait;
+--   alter table ehr.lab_requests
+--     add constraint lab_requests_test_code_system_undo_nn check (test_code_system is not null) not valid,
+--     add constraint lab_requests_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table ehr.diagnoses in access exclusive mode nowait;
+--   alter table ehr.diagnoses
+--     add constraint diagnoses_code_system_undo_nn check (code_system is not null) not valid,
+--     add constraint diagnoses_code_undo_nn check (code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.work_items in access exclusive mode nowait;
+--   alter table lab.work_items
+--     add constraint work_items_test_code_system_undo_nn check (test_code_system is not null) not valid,
+--     add constraint work_items_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.work_item_requested_tests in access exclusive mode nowait;
+--   alter table lab.work_item_requested_tests
+--     add constraint work_item_requested_tests_code_system_undo_nn check (code_system is not null) not valid,
+--     add constraint work_item_requested_tests_code_undo_nn check (code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table lab.order_route_result_reports
+--     add constraint order_route_result_reports_test_code_system_undo_nn
+--       check (test_code_system is not null) not valid,
+--     add constraint order_route_result_reports_test_code_undo_nn check (test_code is not null) not valid;
+--   commit;
+--   begin;
+--   lock table ehr.order_routes in access exclusive mode nowait;
+--   alter table ehr.order_routes add constraint order_routes_kind_0086_ck check (
+--     (kind = 'lab_request' and source_lab_request_id is not null and source_prescription_id is null
+--       and test_code_system is not null and test_code is not null and test_display is not null
+--       and priority is not null and requested_at is not null
+--       and medication_code_system is null and medication_code is null and medication_display is null
+--       and dose_quantity is null and dose_unit is null and route_code is null and frequency is null
+--       and instructions is null and starts_on is null and ends_on is null and prescribed_at is null
+--       and pharmacy_work_item_id is null)
+--     or (kind = 'prescription' and source_prescription_id is not null and source_lab_request_id is null
+--       and medication_display is not null and frequency is not null and instructions is not null
+--       and prescribed_at is not null
+--       and test_code_system is null and test_code is null and test_display is null and priority is null
+--       and specimen_type_code is null and clinical_information is null and requested_at is null
+--       and lab_work_item_id is null)) not valid;
+--   commit;
+--   then eleven times, once for each CHECK just added, in the order added:
+--   begin;
+--   set local lock_timeout = '5s';
+--   alter table ehr.lab_requests validate constraint lab_requests_test_code_system_undo_nn;
+--   commit;
+-- If a VALIDATE in step a fails, stop, and drop step a's CHECKs at once.
+-- By step a both settings are off, so no new name-only save comes; but
+-- each CHECK was committed NOT VALID, and until it is dropped it refuses
+-- every insert and every update of a row whose code pair is null, in all
+-- six tables (Rahman's 7230409912, item 5): a name-only diagnosis's status
+-- change, the cancelling of a name-only lab request (ehr-api answers 400
+-- INVALID_CLINICAL_DATA), Lab's work on a name-only item, a name-only
+-- route's changes and its result reports, and sending an existing
+-- name-only request to Lab. Drop them by these eleven names, and only
+-- these: the length CHECKs of 0004 and 0018 have close automatic names
+-- (lab_requests_test_code_check and the like) and stay.
+--   begin;
+--   lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
+--     lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table ehr.lab_requests drop constraint if exists lab_requests_test_code_system_undo_nn,
+--     drop constraint if exists lab_requests_test_code_undo_nn;
+--   alter table ehr.diagnoses drop constraint if exists diagnoses_code_system_undo_nn,
+--     drop constraint if exists diagnoses_code_undo_nn;
+--   alter table lab.work_items drop constraint if exists work_items_test_code_system_undo_nn,
+--     drop constraint if exists work_items_test_code_undo_nn;
+--   alter table lab.work_item_requested_tests drop constraint if exists work_item_requested_tests_code_system_undo_nn,
+--     drop constraint if exists work_item_requested_tests_code_undo_nn;
+--   alter table lab.order_route_result_reports
+--     drop constraint if exists order_route_result_reports_test_code_system_undo_nn,
+--     drop constraint if exists order_route_result_reports_test_code_undo_nn;
+--   alter table ehr.order_routes drop constraint if exists order_routes_kind_0086_ck;
+--   commit;
+-- With a name-only row saved, the undo does not run (step 0b).
+-- Step b, the main transaction: the six tables in one NOWAIT statement, as
+-- section 1 (busy: run it again). SET NOT NULL comes first, in statements of
+-- their own: each skips its scan, since a validated CHECK proves the column
+-- holds no null. Step a's CHECKs and the pair CHECKs are dropped after it:
+-- in one ALTER TABLE, DROP CONSTRAINT runs first, and SET NOT NULL would
+-- then scan the table under the six locks. 0086's kind check is renamed
+-- back, so no route is scanned either.
+--   begin;
+--   set local lock_timeout = '5s';
+--   lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
+--     lab.order_route_result_reports in access exclusive mode nowait;
+--   alter table ehr.lab_requests alter column test_code_system set not null, alter column test_code set not null;
+--   alter table ehr.diagnoses alter column code_system set not null, alter column code set not null;
+--   alter table lab.work_items alter column test_code_system set not null, alter column test_code set not null;
+--   alter table lab.work_item_requested_tests alter column code_system set not null, alter column code set not null;
+--   alter table lab.order_route_result_reports alter column test_code_system set not null,
+--     alter column test_code set not null;
+--   alter table ehr.lab_requests drop constraint lab_requests_test_code_system_undo_nn,
+--     drop constraint lab_requests_test_code_undo_nn, drop constraint lab_requests_test_code_pair_ck;
+--   alter table ehr.diagnoses drop constraint diagnoses_code_system_undo_nn, drop constraint diagnoses_code_undo_nn,
+--     drop constraint diagnoses_code_pair_ck;
+--   alter table lab.work_items drop constraint work_items_test_code_system_undo_nn,
+--     drop constraint work_items_test_code_undo_nn, drop constraint work_items_test_code_pair_ck;
+--   alter table lab.work_item_requested_tests drop constraint work_item_requested_tests_code_system_undo_nn,
+--     drop constraint work_item_requested_tests_code_undo_nn, drop constraint work_item_requested_tests_code_pair_ck;
+--   alter table lab.order_route_result_reports
+--     drop constraint order_route_result_reports_test_code_system_undo_nn,
+--     drop constraint order_route_result_reports_test_code_undo_nn,
+--     drop constraint order_route_result_reports_test_code_pair_ck;
+--   alter table ehr.order_routes drop constraint order_routes_kind_ck;
+--   alter table ehr.order_routes rename constraint order_routes_kind_0086_ck to order_routes_kind_ck;
+--   -- 0153's read: 0153's statement at 0153:157-190, with CREATE OR REPLACE for CREATE (body md5
+--   -- 48c0dbad4f4d53fa6fbc6a1e5e0a35ac; it keeps its owner and grants), then 0153's comment on it (0153:210-211).
+--   drop function ehr.catalog_diagnosis_listed(text, text);
+--   commit;
+-- Measured with the 20,000-row data below, as the NOSUPERUSER NOBYPASSRLS
+-- owner: step a's eleven VALIDATEs each held SHARE UPDATE EXCLUSIVE only
+-- (the kind check's 11.6 ms); in step b, after the locks, every SET NOT
+-- NULL skipped its scan (0.5-0.9 ms each), the kind check's drop and
+-- rename took 0.6 ms (putting it back with ADD CONSTRAINT scanned the
+-- 20,000 routes for 42.7 ms in review), and all of step b's statements
+-- about 7 ms. The six tables, their constraints, both functions, their
+-- grants and comments then matched 0001-0153's exactly; that is on
+-- 0001-0154 with no file after 0156 (the suite's A3 and A6).
 --
 -- Measured on throwaway PostgreSQL 16 with 0001-0153 applied and about
 -- 20,000 rows of fictional data in each of the six tables, analysed; ten

@@ -2669,29 +2669,53 @@ above is the lab request's part.
   4. The health website, and `apps/ehr` at a build that reads a null pair.
   5. The settings on, with the time recorded, each only once 0155's
      sensitive-test list build is live.
-- **Undo, only before any null is saved** (owner-signed; 0156's header):
-  first both settings off, since the catalogue status reports them from the
-  settings alone and a name-only save on a schema without 0156 fails with a
-  500.
-  - **Check first:** before the undo, look in each of the six tables for a
-    row whose code pair is null (on `ehr.order_routes`, a lab request
-    route), as a role that row security does not limit (a superuser or a
-    BYPASSRLS role; as the tables' NOSUPERUSER NOBYPASSRLS owner the
-    policies hide the rows of four of the six). If any exists, the undo must
+- **Undo, only before any null is saved, and only while 0156 is the newest
+  applied file that needs it** (owner-signed; 0156's header gives every
+  statement; run as the tables' owner, the migration role, since Amazon RDS
+  has no superuser or BYPASSRLS role): first both settings off, since the
+  catalogue status reports them from the settings alone and a name-only
+  save on a schema without 0156 fails with a 500.
+  - **Later files first** (the clinical owner's call on #258, 7241746749):
+    0158 (ORD-6 groups), 0179 and 0180 build on 0156, and so may a later
+    file, which says so in its header. With one applied, it is undone first
+    by its own undo, or 0156 is not undone: after 0158, 0156's undo would
+    leave a state no file can move forward from. 0158's undo puts back
+    0156's state exactly and keeps its ledger row; the check first takes it
+    as undone when its columns are gone and the validator is 0156's again.
+  - **Check first** (it changes nothing): the ledger, which stops on 0158
+    (unless undone), 0179 or 0180 and lists every other later file to be
+    read; then each of the six tables for a row whose code pair is null (on
+    `ehr.order_routes`, a lab request route). The six force row security,
+    and as their NOSUPERUSER NOBYPASSRLS owner the policies hide the rows of
+    four of them, so each look runs in a transaction of its own that lifts
+    FORCE for that table, with `row_security` off, and is rolled back
+    (NOWAIT: ACCESS EXCLUSIVE for one scan). If any exists, the undo must
     not run as written: a name-only row makes its VALIDATE fail (23514).
-  - If a VALIDATE in the undo still fails, stop, and drop the CHECKs its
-    first step added (the ten NOT NULL checks and 0086's kind check under
-    its temporary name) before trying again: each was committed NOT VALID,
-    and until it is dropped it refuses every new name-only save.
-  - Then for each of the ten columns, a `CHECK (col IS NOT NULL) NOT VALID`,
-    and 0086's route kind check under a temporary name, each added and
-    committed under a brief NOWAIT lock, then validated in its own
-    transaction with a short `lock_timeout`; then the main transaction (the
-    six tables' NOWAIT step and both refusals) sets NOT NULL without a scan,
-    drops those checks and the five pair checks, drops 0156's
-    `order_routes_kind_ck` and renames 0086's back to it (no scan under the
-    six locks), puts back 0153's read and its comment, and drops
-    `ehr.catalog_diagnosis_listed` with its grants.
+  - Then step a: for each of the ten columns a `CHECK (col IS NOT NULL) NOT
+    VALID`, and 0086's route kind check under a temporary name, added and
+    committed under a brief NOWAIT lock, then each validated in its own
+    transaction with a 5 s `lock_timeout`.
+  - **If a VALIDATE in step a fails,** stop, and drop step a's eleven CHECKs
+    at once, by their names (`<table>_<column>_undo_nn` and
+    `order_routes_kind_0086_ck`; the older length checks have close names
+    and stay). Each was committed NOT VALID, and until it is dropped it
+    refuses every insert and update of a row whose code pair is null, in all
+    six tables: a name-only diagnosis's status change, cancelling a
+    name-only lab request (400 `INVALID_CLINICAL_DATA`), Lab's work on a
+    name-only item, a name-only route's changes and result reports, and
+    sending an existing name-only request to Lab.
+  - Step b, the main transaction (the six tables in one NOWAIT statement):
+    SET NOT NULL first, in statements of its own, so that each skips its
+    scan; then step a's checks and the five pair checks dropped (in one
+    ALTER TABLE the DROP would run first and SET NOT NULL would scan); 0156's
+    `order_routes_kind_ck` dropped and 0086's renamed back (no scan); 0153's
+    read and its comment back; `ehr.catalog_diagnosis_listed` dropped.
+  - 0156's two lines go out of `runtime-grants.sql` before the next role
+    bootstrap, not merely in the same release: its GRANT has no guard, so
+    with the function dropped the bootstrap fails with 42883 until they go.
+  - Run as written on a copy of 0001-0154 and 0156 as the NOSUPERUSER
+    NOBYPASSRLS owner: the six tables and both functions then matched
+    `75fbc62a`'s build exactly, and 0156 applied again.
 - **Where this differs from the plan above:** `DIAGNOSIS_NAME_ONLY_ENABLED`
   also waits for 0155's sensitive-test list build (the note gates only the
   lab setting; confirmed by the clinical owner on 27 November 2026); the

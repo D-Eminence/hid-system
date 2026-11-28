@@ -151,6 +151,23 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   assert.doesNotMatch(code, /\b(insert into|update [a-z_]+\.[a-z_]+ set|delete from|truncate)\b/i);
 });
 
+test('0156\'s undo step 0a, in its header, is the one its suite runs, word for word', async () => {
+  // The undo is by hand, from the header's SQL; name-only-codes (case B8e) runs the ledger step as a function with the
+  // same body, so the two cannot drift apart.
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+    'utf8')).split('\n');
+  const start = lines.indexOf('--   do $undo0156$');
+  const end = lines.indexOf('--   $undo0156$;');
+  assert.ok(start > 0 && end > start, 'the header gives step 0a as a DO block');
+  const header = lines.slice(start + 1, end).map((line) => line.replace(/^-- {3}/, '')).join('\n');
+  const suite = await readFile(path.join(scripts, '../test/database/name-only-codes.integration.sql'), 'utf8');
+  const body = /create function pg_temp\.undo_0156_step_0a\(\) returns void language plpgsql as \$undo0156\$\n([\s\S]*?)\n\$undo0156\$;/
+    .exec(suite);
+  assert.ok(body, 'the suite runs step 0a');
+  assert.equal(body[1], header);
+  assert.match(header, /left\(ledger\.version, 4\) in \('0158', '0179', '0180'\)/);
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
