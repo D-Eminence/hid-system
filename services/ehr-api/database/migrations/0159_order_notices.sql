@@ -308,41 +308,56 @@
 -- runner's lock_timeout.
 -- In the dry run the locks last until the dry run ends. This file ships in
 -- a release of its own, so the dry-run hold is its alone.
--- Measured on throwaway PostgreSQL 16, Release E with 0154 and the runtime
--- roles, 20,000 fictional rows in each of the four trigger tables, the
--- file in one transaction, 11 runs with a superuser applier and 11 with a
--- NOSUPERUSER NOBYPASSRLS one: the hold, from section 2 to commit, had
--- medians of 28.9 and 25.2 ms and stayed within 22.8-36.7 ms in all 22
--- runs; the file took 39-75 ms to commit. In the verification, with other
--- work on the machine, the hold reached 40.8 ms (median 29.4 ms in 11
--- runs). Nothing in the file scans a table (the foreign key is on a new,
--- empty table), so the hold does not grow with data (the verification's
--- runs on empty tables had medians of 28.6 and 31.1 ms). Behind another
--- session's open writer of pharmacy.dispensings, or DDL on
--- platform.legal_holds, the file stops with section 2's 55P03 after
--- 4.99-5.00 seconds, nothing applied; with an earlier migration's lock held
--- in the same transaction it stops at once (26-28 ms) with the one-attempt
--- text; an open reader of pharmacy.dispensings does not stop it (48-61 ms).
--- Subtransactions: each firing opens one, a gap one more. The most firings
--- in one transaction come from an 0088 report or an 0090 correction of a
--- routed lab work item: one invalidation per released result. lab-api takes
--- at most 50 specimen requirements an accession (one specimen, run and
--- result each), so at most 50 firings, merged into one lab_result_withdrawn
--- notice; a pharmacy one writes one reversal. Measured on both owner kinds
--- with pg_stat_get_backend_subxact before the command's transaction ended:
--- K results give K + 1 subtransactions with an XID (one per firing and the
--- command's own; 1 with the switch off), so 51 at most (0088 and 0090
--- alike), no gap, and the cache was not overflowed. A backend's cache holds
--- 64: 64 or 70 results, beyond any real path, overflowed it (slower
--- visibility checks elsewhere until the transaction ends; no error).
--- Index plans, 100,000 notices: the summary and the unread list read
+-- Measured on throwaway PostgreSQL 16, staging 75fbc62a (Release G,
+-- 0001-0154) with the runtime roles, 20,000 fictional rows in each of the
+-- five trigger tables, the file in one transaction, 11 runs with a
+-- superuser applier and 11 with a NOSUPERUSER NOBYPASSRLS one: the hold,
+-- from section 2 to commit, had medians of 27.4 and 24.1 ms and stayed
+-- within 19.9-33.5 ms in all 22 runs; the file took 37-53 ms to commit (on
+-- Release E with 0154, before the fifth trigger: medians 28.9 and 25.2 ms).
+-- Nothing in the file scans a table (the foreign key is on a new, empty
+-- table), so the hold does not grow with data. After section 2 the
+-- transaction holds exactly ten relation locks: ACCESS SHARE on
+-- auth.permissions (section 0's read), ehr.order_routes,
+-- pharmacy.order_route_dispensing_reports and platform.legal_holds, and
+-- SHARE ROW EXCLUSIVE on the six.
+-- Behind another session's open writer of lab.order_route_result_reports
+-- the file stops with section 2's 55P03 after 5.0-5.1 seconds, nothing
+-- applied; with an earlier migration's lock held in the same transaction it
+-- stops at once (45-135 ms) with the one-attempt text. Behind another
+-- session's plain REINDEX INDEX auth.permissions_pkey, section 0's read
+-- waits holding only ACCESS SHARE on auth.permissions (writes of the
+-- dispensings, the releases and the patients go on meanwhile), and the
+-- runner's lock_timeout ends it after 5.1 seconds, nothing applied. (On the
+-- earlier file: behind an open writer of pharmacy.dispensings, or DDL on
+-- platform.legal_holds, 4.99-5.00 seconds; an open reader of
+-- pharmacy.dispensings does not stop it.)
+-- Subtransactions: a firing that may write a notice opens one, a gap one
+-- more; a 'released' report and an invalidation of a result with a route
+-- report open none. The most in one transaction come from an 0088 report
+-- or an 0090 correction of a routed lab work item. lab-api takes at most 50
+-- specimen requirements an accession (one specimen, run and result each),
+-- so at most 50 results, merged into one lab_result_withdrawn notice; a
+-- pharmacy one writes one reversal. Measured on both owner kinds with
+-- pg_stat_get_backend_subxact before the command's transaction ended: K
+-- results give K + 1 subtransactions with an XID (one per entered_in_error
+-- report and the command's own; 1 with the switch off), so 51 at most,
+-- whether each result's current version was released (0086's return
+-- writes the report) or a correction had been entered over it (0088 and
+-- 0090 write the reports), 0088 and 0090 alike: K withdrawn events, no
+-- gap, and the cache was not overflowed. A backend's cache holds 64: 64 or
+-- 70 results, beyond any real path, overflowed it (slower visibility
+-- checks elsewhere until the transaction ends; no error).
+-- Index plans, 100,000 notices (measured on the earlier file; the list and
+-- the summary have not changed since): the summary and the unread list read
 -- order_notices_unread_idx, state 'all' reads order_notices_recipient_idx;
 -- each under 1 ms for a recipient with 500 notices.
--- The database suites on both owner kinds write no gap row (no WARNING in
--- any suite's output). The count check below balances in the five route
--- suites, 0088's and 0090's corrections included (12, 12, 12, 15 and 28
--- source rows, as many events, no gap), and in the own-work suite but for
--- one routed dispensing it inserts in replica mode (9 rows, 8 events).
+-- The database suites on both owner kinds write no gap row but the
+-- order-notices suite's three deliberate ones (16a, 16d, 19g). The count
+-- check below is run word for word by the order-notices suite (case 14: 25
+-- source rows, 25 events, no gap; 2g: 8 and 8; 7j: 28 and 28); the route
+-- suites' release helpers write no lab.result.release audit row, so it is
+-- not run on their data.
 --
 -- Other lanes.
 -- - Billing (#336, 0162-0167). The trigger preconditions and post-checks
