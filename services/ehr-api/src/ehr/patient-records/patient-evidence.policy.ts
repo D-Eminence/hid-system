@@ -83,8 +83,14 @@ export const SENSITIVE_TEST_INITIALISMS = [
 ] as const;
 /** An initialism with any run of marks that are not letters or digits, or none, between its letters: 'rvs' gives 'r[^a-z0-9]*v[^a-z0-9]*s'. */
 export const dottedInitialism = (letters: string): string => [...letters].join('[^a-z0-9]*');
-/** dottedInitialism, then digits only: 'hiv' gives 'h[^a-z0-9]*i[^a-z0-9]*v[0-9]*'. */
-export const initialismForm = (letters: string): string => `${dottedInitialism(letters)}[0-9]*`;
+/**
+ * dottedInitialism, then digits only: 'hiv' gives 'h[^a-z0-9]*i[^a-z0-9]*v[0-9]*'. An initialism that ends in a digit
+ * takes no more ('cd4' gives 'c[^a-z0-9]*d[^a-z0-9]*4'), so the CD4 forms stop where a digit follows: CD40, CD44 and
+ * CD45, flow-cytometry markers that are not HIV tests, are shown, in every form (Ola's call on Rahman's review of
+ * #347, #258, 28 Nov 2026).
+ */
+export const initialismForm = (letters: string): string =>
+  `${dottedInitialism(letters)}${/[0-9]$/.test(letters) ? '' : '[0-9]*'}`;
 /*
  * The test list. It is also read in a diagnosis's name (SENSITIVE_CONDITION
  * below). Where a name has two or more parts, any run of marks that are not
@@ -96,7 +102,8 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // "Anti" or "rapid" may be glued to HIV or HCV ("AntiHIV", "RapidHCV"), and a kit's name to HIV ("UnigoldHIV"). Each
   // is listed by name, never as '[a-z]*hiv', which would hide "Archive".
   '(?:anti|rapid)?hiv[a-z0-9]*', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*', 'aids', 'rvs', 'retro[^a-z0-9]*vir[a-z]*',
-  'cd[^a-z0-9]*4[a-z0-9]*', 'viral[^a-z0-9]*loa?ds?',
+  // CD4 with letters after it ("CD4count", "CD4cells"), never a digit: "CD45" is another marker (the note above).
+  'cd[^a-z0-9]*4(?:[a-z][a-z0-9]*)?', 'viral[^a-z0-9]*loa?ds?',
   'hepatit[a-z]*', 'hbsag', 'hbe[^a-z0-9]*ag', 'anti[^a-z0-9]*hbc', 'hbc[^a-z0-9]*ab', 'hbv[a-z]*', '(?:anti|rapid)?hcv[a-z]*',
   // 'chlam' is not read in "Chlamydophila", a cause of pneumonia: '(?!ydophila)' looks ahead, the same in SQL as here.
   'syph[a-z]*', 'vdrls?', 'rprs?', 'tphas?', 'treponem[a-z]*', 'chlam(?!ydophila)[a-z]*', 'gonor[a-z]*', 'gonococc[a-z]*',
@@ -476,7 +483,7 @@ const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
 /**
  * A facility's own item (0155): code system HID-FACILITY and the item's id, a UUID that means nothing. Only its name
- * can hide it, as lab-api's copy checks names only; a UUID's letter groups ("cd41") are not read as a test's name.
+ * can hide it, as lab-api's copy checks names only; a UUID's letter groups ("cd4a") are not read as a test's name.
  */
 const FACILITY_ITEM_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isSensitiveTest(name: unknown, code?: unknown, codeSystem?: unknown): boolean {

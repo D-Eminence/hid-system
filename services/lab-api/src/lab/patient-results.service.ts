@@ -62,12 +62,17 @@ export const SENSITIVE_TEST_INITIALISMS=[
 ] as const;
 /** An initialism with any run of marks that are not letters or digits, or none, between its letters: 'rvs' gives 'r[^a-z0-9]*v[^a-z0-9]*s'. */
 export const dottedInitialism=(letters:string):string=>[...letters].join('[^a-z0-9]*');
-/** dottedInitialism, then digits only: 'hiv' gives 'h[^a-z0-9]*i[^a-z0-9]*v[0-9]*'. */
-export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}[0-9]*`;
+/**
+ * dottedInitialism, then digits only: 'hiv' gives 'h[^a-z0-9]*i[^a-z0-9]*v[0-9]*'. An initialism that ends in a digit
+ * takes no more ('cd4' gives 'c[^a-z0-9]*d[^a-z0-9]*4'), so CD40, CD44 and CD45 are shown (ehr-api's rule, Ola's call
+ * on Rahman's review of #347).
+ */
+export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}${/[0-9]$/.test(letters)?'':'[0-9]*'}`;
 export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
-  'cd[^a-z0-9]*4[a-z0-9]*','viral[^a-z0-9]*loa?ds?',
+  // CD4 with letters after it ("CD4count"), never a digit ("CD45" is another marker).
+  'cd[^a-z0-9]*4(?:[a-z][a-z0-9]*)?','viral[^a-z0-9]*loa?ds?',
   'hepatit[a-z]*','hbsag','hbe[^a-z0-9]*ag','anti[^a-z0-9]*hbc','hbc[^a-z0-9]*ab','hbv[a-z]*','(?:anti|rapid)?hcv[a-z]*',
   // 'chlam' is not read in "Chlamydophila", a cause of pneumonia ('(?!ydophila)' looks ahead, the same in SQL and JS).
   'syph[a-z]*','vdrls?','rprs?','tphas?','treponem[a-z]*','chlam(?!ydophila)[a-z]*','gonor[a-z]*','gonococc[a-z]*',

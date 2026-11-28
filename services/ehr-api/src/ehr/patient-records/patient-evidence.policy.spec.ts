@@ -693,8 +693,8 @@ describe('0155: HIV rapid-test kits and dotted initialisms (S4)', () => {
   });
 
   it('reads a facility item by its name only: a UUID code whose letters look like a test name does not hide it', () => {
-    // "cd41..." matched cd4 when the code was read as a name; lab-api, which checks names only, showed the same test.
-    const code = '7d1c3a52-cd41-4c1b-9a63-2b8e4f6a9c01';
+    // "cd4a..." matches cd4 when the code is read as a name; lab-api, which checks names only, shows the same test.
+    const code = '7d1c3a52-cd4a-4c1b-9a63-2b8e4f6a9c01';
     expect([isSensitiveTest('Full blood count', code, 'HID-FACILITY'), isSensitiveTest('Full blood count', code, ' hid-facility ')])
       .toEqual([false, false]);
     const shown = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code, specimen: 'Blood',
@@ -800,7 +800,7 @@ describe('0155: fewer false positives, and the missing names and spellings (S4)'
   it('builds the forms as decided: digits only after a set-apart initialism, any marks between the parts of a name', () => {
     expect(initialismForm('hbv')).toBe('h[^a-z0-9]*b[^a-z0-9]*v[0-9]*');
     expect(SENSITIVE_TEST_INITIALISMS).toContain('hpv');
-    for (const fragment of ['(?:anti|rapid)?hiv[a-z0-9]*', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*', 'cd[^a-z0-9]*4[a-z0-9]*',
+    for (const fragment of ['(?:anti|rapid)?hiv[a-z0-9]*', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*', 'cd[^a-z0-9]*4(?:[a-z][a-z0-9]*)?',
       'hbv[a-z]*', '(?:anti|rapid)?hcv[a-z]*', 'hsv[a-z0-9]*', 'hpv[a-z0-9]*', 'gad[^a-z0-9]*[27]', 'syph[a-z]*', 'hepatit[a-z]*',
       '(?:beta|b|urine|serum)?hcgs?', '[ft]?psas?', 'stis?', 'stds?', 'vls?', 'h[^a-z0-9]*p[^a-z0-9]*v[0-9]*'])
       // Each is a whole alternative of the list (the first follows its opening "(?:").
@@ -1657,5 +1657,44 @@ describe("0155: round 5's false positives out, the likely misses in (S4)", () =>
     it.each(MEDICINE_SHOWN)('shows %j as a prescription', (medication) => {
       expect(clean([rx(medication)])).toHaveLength(1);
     });
+  });
+});
+
+// Ola's call as clinical owner on Rahman's review of #347 (#258, 7241746749, 28 Nov 2026): the CD4 forms stop where a
+// digit follows, so CD40, CD44 and CD45 (flow-cytometry markers, not HIV tests) are shown in every form; "CD4 count",
+// "CD4%" and "CD4/CD8" stay hidden. lab-api builds the same pattern string (its spec compares the two).
+describe('0155: the CD4 forms stop where a digit follows (S4)', () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
+    specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const request = (test: string) => record('investigation', { ...completed, test, codeSystem: 'HID-FACILITY',
+    code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01', status: 'completed' }, { title: test });
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  // Each marker with a space, a dot, a hyphen, an en dash, a slash or nothing after "CD", and the set-apart forms.
+  const SEPARATORS = [' ', '.', '-', '–', '/', ''];
+  const SHOWN = [...['40', '44', '45'].flatMap(digits => SEPARATORS.map(separator => `CD${separator}${digits}`)), 'C.D.40', 'C.D.44',
+    'C.D.45', 'C-D-45', 'C D 44', 'CD45RA', 'CD45RO', 'CD40 ligand', 'CD40L', 'Soluble CD40L', 'CD44 expression',
+    'CD45 (leucocyte common antigen)', 'CD40 ligand deficiency', 'Flow cytometry: CD45, CD19, CD20', 'CD34 count', 'CD8 count'];
+  const HIDDEN = ['CD4 count', 'CD4%', 'CD4/CD8', 'CD4/CD8 ratio', 'CD4', 'C.D.4', 'C-D-4', 'C D 4', 'CD4count', 'CD4 cells',
+    'CD4+ T cells', 'Absolute CD4', 'CD4 percentage', 'CD4:CD8', 'CD4 (absolute)', 'Low CD4 count', 'CD4 count 45'];
+
+  it('builds the CD4 forms as decided: no digit after the 4, letters after the plain form only', () => {
+    expect(initialismForm('cd4')).toBe('c[^a-z0-9]*d[^a-z0-9]*4');
+    expect(initialismForm('hiv')).toBe('h[^a-z0-9]*i[^a-z0-9]*v[0-9]*');
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain('|cd[^a-z0-9]*4(?:[a-z][a-z0-9]*)?|');
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain('|c[^a-z0-9]*d[^a-z0-9]*4|');
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('4[a-z0-9]*');
+  });
+
+  it.each(SHOWN)('%j is shown: by the policy and the SQL pattern, as a result, a request and a diagnosis', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+    expect(clean([lab(name), request(name), diagnosis(name)])).toHaveLength(3);
+  });
+
+  it.each(HIDDEN)('%j stays hidden: by the policy and the SQL pattern, as a result, a request and a diagnosis', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+    expect(clean([lab(name), request(name), diagnosis(name)])).toEqual([]);
   });
 });

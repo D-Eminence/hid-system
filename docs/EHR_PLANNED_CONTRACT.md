@@ -2044,7 +2044,10 @@ and diagnoses by name only are 0156, a later file released alone.
     marks that are not letters or digits, or none, between its letters,
     then digits only ("R.V.S.", "V-D-R-L", "H C V", "C.D.4", "H.I.V1");
     letters after a set-apart form are not read, so "Hb value" is not
-    H-B-V. A name of two or more parts matches with any marks or none
+    H-B-V. CD4, which ends in a digit, takes no digit after it, in any
+    form: CD40, CD44 and CD45 (flow-cytometry markers) are shown, and "CD4
+    count", "CD4%" and "CD4/CD8" stay hidden (Ola's call on Rahman's
+    review of #347). A name of two or more parts matches with any marks or none
     between them ("Viral-load", "CA 19.9", "Hep/B"); a few take narrower
     marks where the wide form hid routine names (TP-PA, C section, and
     "Ca" and a site).
@@ -2055,7 +2058,8 @@ and diagnoses by name only are 0156, a later file released alone.
   - **One string in both services.** lab-api builds the test pattern again
     from the same initialisms and fragments, in the same order; its spec
     checks the two strings are equal, and both query specs pin its sha256
-    (`6135ec93975cb095d34aa3ace2f8426b41aff46a7545458e9d9ea5f4957f66f7`).
+    (`0e07e613e8795ce595dd3d87c514f260be7f09cc5d2042b261a8d8a00e9cc34d`,
+    7,273 characters).
     The syntax means the same in PostgreSQL and JavaScript (no backslash
     or quote, one look-ahead).
   - A facility test's UUID code is never read as a name.
