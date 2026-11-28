@@ -480,6 +480,16 @@ work item. Its header gives the details and the measurements.
   `ehr.order_routes` and ACCESS EXCLUSIVE on `ehr.lab_requests`, NOWAIT, with the 5-second loop, the one-attempt rule
   and both busy refusals under the undo file's own number; then drop the trigger `lab_requests_group_fixed` and the
   function `ehr.lab_request_group_fixed()`, restore 0086's `lab.validate_work_item()` (md5
-  `efac15072e0a6e68dff199026ff6f73e`, SECURITY DEFINER and its search_path restated, its ACL kept), post-check both,
-  and remove 0158's lines from `runtime-grants.sql` in the same release. The columns stay. After it, a test accepted
-  by Lab gets no group; earlier work items keep theirs.
+  `efac15072e0a6e68dff199026ff6f73e`, SECURITY DEFINER and its search_path restated, its ACL kept), set both
+  `request_group_id` comments to the words in 0158's header (0158's own would describe a guard and a copy that are
+  gone), and post-check them. The columns stay, and so does 0158's ledger row. After it, a test accepted by Lab gets
+  no group; earlier work items keep theirs.
+- **After the undo,** 0158's line in `runtime-grants.sql` (the REVOKE on `ehr.lab_request_group_fixed()`) goes before
+  the next role bootstrap, not merely in the same release: with the function dropped the REVOKE fails with 42883 and
+  the bootstrap stops until it goes, as for 0156's lines.
+- **With 0156's undo:** 0158's undo comes first. 0156's undo runs only while 0156 is the newest applied file that
+  needs it; its check-first (step 0a) refuses while 0158 is applied, and takes 0158 as undone once 0158's trigger
+  and guard are gone and `lab.validate_work_item()` is back at efac1507, whether 0158's two columns stay or not (the
+  ledger keeps both rows). Then 0156's undo. Afterwards 0156 applies again, and 0158 again only once its two columns
+  are dropped, which loses the groups written. Had 0156's undo run first (with its check-first skipped), 0158's undo
+  is still the way back: it puts back 0156's validator, after which 0156 applies again.

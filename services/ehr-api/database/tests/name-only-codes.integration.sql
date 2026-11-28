@@ -12,7 +12,9 @@
 --      search_path) and EXECUTE for the EHR and schema test runtimes only;
 --   2. a second run answers "0156: already applied" (55000);
 --   3. the undo of 0156's header, steps a and b (here in one transaction),
---      on 0001-0154 with no file after 0156: the ten columns NOT NULL
+--      on 0001-0154 with no file after 0156, or, on a build that carries
+--      0158, after 0158's own undo with its columns kept (before_0158,
+--      below; Rahman's review of #350): the ten columns NOT NULL
 --      again, the constraints on the code columns 0001-0153's (0086's kind
 --      check by md5), 0153's read back (md5 48c0dbad) and no
 --      ehr.catalog_diagnosis_listed;
@@ -158,12 +160,13 @@ $f$;
 
 -- 0158 (ORD-6, lab request groups) comes after 0156 in this tree: it replaced lab.validate_work_item(), which 0156
 -- pins (efac1507), and added request_group_id to ehr.lab_requests and lab.work_items with a guard trigger. Part A
--- checks 0156 itself, so it runs with 0158 taken back (0158's header undo, as the tables' owner, with the two columns
--- dropped too), inside savepoint before_0158; after A9 the suite rolls back to it (A10), so part B runs on this
--- tree's state, 0158 included. On a build without 0158 nothing is taken back.
-savepoint before_0158;
-select (to_regprocedure('ehr.lab_request_group_fixed()') is not null)::text as q156_has_0158 \gset
-do $$
+-- checks 0156 itself, so it runs with 0158 taken back by 0158's own undo, as its header gives it (as the tables'
+-- owner: the trigger and the guard dropped, 0086's validator back, both columns' comments set to the header's words),
+-- with the two columns and 0158's ledger row kept, inside savepoint before_0158. So part A runs 0156's whole undo, and
+-- 0156 again, after 0158's undo with the columns kept, as an operator would (Rahman's review of #350, undo nits).
+-- After A9 the suite rolls back to it (A10), so part B runs on this tree's state, 0158 included. On a build without
+-- 0158 nothing is taken back. pg_temp.undo_0158(drop_columns) is that undo, for B8e too.
+create function pg_temp.undo_0158(drop_columns boolean) returns void language plpgsql as $f$
 declare
   owner_name text := (select pg_get_userbyid(relation.relowner) from pg_class relation
                        where relation.oid = 'ehr.lab_requests'::regclass);
@@ -187,10 +190,20 @@ begin
   drop function ehr.lab_request_group_fixed();
   execute format('create or replace function lab.validate_work_item() returns trigger language plpgsql security definer '
     || 'set search_path = lab, ehr, identity, auth, platform, pg_temp as %L', body_0086);
-  alter table ehr.lab_requests drop column request_group_id;
-  alter table lab.work_items drop column request_group_id;
+  comment on column ehr.lab_requests.request_group_id is
+    '0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps it fixed now.';
+  comment on column lab.work_items.request_group_id is
+    '0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was applied; null on a work item accepted since.';
+  if drop_columns then
+    alter table ehr.lab_requests drop column request_group_id;
+    alter table lab.work_items drop column request_group_id;
+  end if;
   execute 'reset role';
-end $$;
+end
+$f$;
+savepoint before_0158;
+select (to_regprocedure('ehr.lab_request_group_fixed()') is not null)::text as q156_has_0158 \gset
+select pg_temp.undo_0158(false);
 
 -- The six tables' owner (the migrator): 0156 and its undo run as this role here, as the runner runs them.
 select relation.relowner::regrole::text as q156_owner from pg_class relation
@@ -741,6 +754,8 @@ select pg_temp.expect('A10 back to this tree''s state, 0158 included where built
            and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped) = 2
    and (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'lab.validate_work_item()'::regprocedure)
        = '04504d00ebd8940a8178ce35343f4f8c')::text);
+-- This tree's state, as part B starts (0156 as the runner left it, and 0158 where built): B8f compares with it.
+select md5(pg_temp.schema_print()) as q156_tree \gset
 
 -- Part B. The data path, on 0156 as the runner left it. Fixture: the shared P4c fixture of the order route suites
 -- (order-routes-returns.integration.sql), re-prefixed (uuid prefix e56, n156), without its pharmacy helpers and
@@ -1697,6 +1712,25 @@ create function pg_temp.step_0a_as_owner() returns text language sql as $f$
   select pg_temp.outcome('select pg_temp.undo_0156_step_0a()');
 $f$;
 grant execute on function pg_temp.step_0a_as_owner() to public;
+-- On a build that carries 0158 (this tree), step 0a against 0158 itself first: applied, it refuses; after 0158's undo
+-- as its header gives it (pg_temp.undo_0158: the guard gone, 0156's validator back, the columns and the ledger row
+-- kept) it does not (Rahman's review of #350, undo nits). Then 0158 is taken away whole (its ledger row deleted, its
+-- columns dropped), as on a build without it, for the cases below; ROLLBACK TO ledger_real puts it back.
+savepoint ledger_real;
+set local role :"q156_owner";
+select case when :'q156_has_0158'::boolean then pg_temp.step_0a_as_owner() else 'not built' end as q156_real_0158 \gset
+reset role;
+select pg_temp.undo_0158(false);
+set local role :"q156_owner";
+select case when :'q156_has_0158'::boolean then pg_temp.step_0a_as_owner() || ' (columns '
+         || (select count(*) from pg_attribute attribute_row
+              where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
+                and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped) || ')'
+       else 'not built' end as q156_real_0158_undone \gset
+reset role;
+alter table ehr.lab_requests drop column if exists request_group_id;
+alter table lab.work_items drop column if exists request_group_id;
+delete from migration.schema_migrations where version like '%\_lab\_request\_groups.sql';
 savepoint ledger_check;
 set local role :"q156_owner";
 select pg_temp.step_0a_as_owner() as q156_ledger_none \gset
@@ -1755,6 +1789,16 @@ set local role :"q156_owner";
 select pg_temp.step_0a_as_owner() as q156_ledger_0179_0180 \gset
 reset role;
 rollback to savepoint ledger_check;
+rollback to savepoint ledger_real;
+select pg_temp.expect('B8e step 0a against this build''s own 0158, where built: applied refuses | undone by its header '
+  || 'with its columns kept does not',
+  case when :'q156_has_0158'::boolean
+       then '55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | ok (columns 2)'
+       else 'not built | not built' end,
+  :'q156_real_0158' || ' | ' || :'q156_real_0158_undone');
+select pg_temp.expect('B8e back to this tree''s state, 0158 included where built', :'q156_has_0158',
+  (to_regprocedure('ehr.lab_request_group_fixed()') is not null
+   and exists (select 1 from migration.schema_migrations where version = '0158_lab_request_groups.sql'))::text);
 select pg_temp.expect('B8e step 0a (the ledger), as the tables'' owner: nothing after 0156 | 0158 applied refuses | '
   || '0158 half undone refuses | 0158 undone with its columns kept does not | nor with them dropped | another '
   || 'lane''s later files do not, and are listed | 0179 and 0180 refuse',
@@ -1852,7 +1896,7 @@ select pg_temp.expect('B8f step a''s NOT VALID CHECKs refuse every update of a n
   || 'violates check constraint "order_route_result_reports_test_code_system_undo_nn"'
   || ' || ok | ok | ok | ok | ok | ok | as built',
   :'q156_blocked' || ' || ' || :'q156_unblocked' || ' | '
-  || case when :'q156_after_drop' = :'q156_applied' then 'as built' else 'not as built' end);
+  || case when :'q156_after_drop' = :'q156_tree' then 'as built' else 'not as built' end);
 
 do $$
 begin

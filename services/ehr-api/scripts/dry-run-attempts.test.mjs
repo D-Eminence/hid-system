@@ -314,6 +314,32 @@ test('0158\'s section 0 refuses every permission its sections need before the lo
   assert.match(code, /may create in schemas ehr and lab'/);
 });
 
+test('0158\'s undo, in its header: the two column comments are the ones both suites set, word for word', async () => {
+  // Rahman's review of #350 (undo leftovers): after the undo this file's comments would describe a guard and a copy
+  // that are gone, so the undo sets both. lab-request-groups (A4) and name-only-codes (pg_temp.undo_0158, before part A
+  // and in B8e) run the header's statements.
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0158_lab_request_groups.sql'), 'utf8'))
+    .split('\n');
+  const comments = [];
+  for (const [index, line] of lines.entries()) {
+    if (/^-- {5}comment on column (ehr\.lab_requests|lab\.work_items)\.request_group_id is$/.test(line)) {
+      comments.push([line.slice('--     '.length), lines[index + 1].replace(/^-- {7}/, '')]);
+    }
+  }
+  assert.deepEqual(comments.map(([statement]) => statement.split(' ')[3]),
+    ['ehr.lab_requests.request_group_id', 'lab.work_items.request_group_id'], 'the header gives both');
+  for (const [statement, text] of comments) {
+    assert.match(text, /^'0158 \(ORD-6\), undone: .*';$/);
+    assert.doesNotMatch(text, /lab_requests_group_fixed|copied by lab\.validate_work_item\(\) for/);
+    for (const suite of ['../test/database/lab-request-groups.integration.sql',
+      '../database/tests/name-only-codes.integration.sql']) {
+      const body = await readFile(path.join(scripts, suite), 'utf8');
+      assert.ok(new RegExp(`${statement.replace(/[.()]/g, '\\$&')}\\n\\s+${text.replace(/[.()'?*+]/g, '\\$&')}`)
+        .test(body), `${suite} sets ${statement.split(' ')[3]} as the header does`);
+    }
+  }
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [

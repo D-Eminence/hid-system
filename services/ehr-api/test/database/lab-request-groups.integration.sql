@@ -23,7 +23,8 @@
 --      (refused by section 0 before the locks, where the owner is not a
 --      superuser; a superuser holds every privilege);
 --   4. the undo of 0158's header (the trigger and the guard dropped, 0086's
---      validator back, md5 efac1507): the columns stay, so the file refuses
+--      validator back, md5 efac1507, and both columns' comments set to the
+--      header's words): the columns stay, so the file refuses
 --      (not in the reviewed state); with the columns dropped as well, and
 --      0156's CHECK on lab.work_items kept by name, validated and on the
 --      pair but printed otherwise, section 2b refuses under the locks
@@ -330,14 +331,29 @@ select pg_temp.expect('A3j after every tamper, the state is as the runner left i
   :'q158_applied', md5(pg_temp.schema_print()));
 
 -- A4. The undo of 0158's header, as the tables' owner, in this transaction: the trigger and the guard dropped, 0086's
--- validator back (its ACL kept). The columns stay, so 0158 refuses; with them dropped too, 0158 applies again exactly
--- as the runner left it.
+-- validator back (its ACL kept), both columns' comments as the header gives them (word for word: dry-run-attempts
+-- compares them). The columns stay, so 0158 refuses; with them dropped too, 0158 applies again exactly as the runner
+-- left it.
 savepoint undone;
 set local role :"q158_owner";
 drop trigger lab_requests_group_fixed on ehr.lab_requests;
 drop function ehr.lab_request_group_fixed();
 select pg_temp.restore_validator_0086();
+comment on column ehr.lab_requests.request_group_id is
+  '0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps it fixed now.';
+comment on column lab.work_items.request_group_id is
+  '0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was applied; null on a work item accepted since.';
 reset role;
+select pg_temp.expect('A4e the undo''s comments: neither column describes the guard or the copy any more',
+  'ehr.lab_requests: 0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps '
+  || 'it fixed now. | lab.work_items: 0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was '
+  || 'applied; null on a work item accepted since.',
+  (select string_agg(attribute_row.attrelid::regclass::text || ': '
+            || col_description(attribute_row.attrelid, attribute_row.attnum), ' | '
+            order by attribute_row.attrelid::regclass::text)
+     from pg_attribute attribute_row
+    where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
+      and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped));
 select pg_temp.expect('A4a the undo: no trigger or guard; 0086''s validator (md5, attributes, ACL kept); the columns stay',
   'lab.validate_work_item() efac15072e0a6e68dff199026ff6f73e owner definer=true v plpgsql '
   || '{"search_path=lab, ehr, identity, auth, platform, pg_temp"} PUBLIC:EXECUTE,owner:EXECUTE|trigger=0|columns=2',
@@ -384,7 +400,7 @@ select pg_temp.expect('A4d with the columns dropped too, 0158 applies again, exa
   'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
   || case when md5(pg_temp.schema_print()) = :'q158_applied' then 'as built' else pg_temp.schema_print() end);
 release savepoint undone;
-select pg_temp.expect('A part done', '24', (select last_value::text from pg_temp.lab_request_groups_passed));
+select pg_temp.expect('A part done', '25', (select last_value::text from pg_temp.lab_request_groups_passed));
 
 -- B. The data path. Clinics F1 (e5800000-...02) and F2 (e5800000-...03) of one organization; member A of F1 orders
 -- and accepts (an active write consent for patient P in F1, direct care), member G of F2 accepts a route. Encounter N

@@ -182,8 +182,11 @@
 -- setting on (CDK on staging, Terraform in production); then the website.
 --
 -- THE OTHER BOOKED NUMBERS (not in this tree; what moves at integration):
--- - 0156 (built, e59d6e30) keeps the validator at efac1507 (0156:488) and
---   post-checks it (0156:848); this file replaces it after 0156.
+-- - 0156 (built, #346 at ab3c698e) keeps the validator at efac1507
+--   (0156:760) and post-checks it (0156:1192); this file replaces it after
+--   0156. 0156's undo runs only while 0156 is the newest applied file that
+--   needs it, and takes this file as undone once this file's undo has run
+--   (below, "With 0156's undo").
 -- - 0159 ORD-11 (built, #345 at 5857690e) pins lab.validate_work_item()
 --   at efac1507 (0159:428, its section 0f), locks neither ehr.lab_requests
 --   nor lab.work_items (0159:189-197, :206-209) and reads ehr.lab_requests
@@ -303,10 +306,40 @@
 -- - Then: drop the trigger lab_requests_group_fixed and the function
 --   ehr.lab_request_group_fixed(), restore 0086's validator body
 --   (0086:9352-9419, md5 efac15072e0a6e68dff199026ff6f73e) with SECURITY
---   DEFINER and its search_path restated (its ACL is kept), post-check
---   both, and remove this file's lines from runtime-grants.sql in the same
---   release. The columns stay (dropping one would rewrite nothing but
---   would lose the written groups); the ledger row stays.
+--   DEFINER and its search_path restated (its ACL is kept), and set both
+--   columns' comments to what is left, since this file's describe a guard
+--   and a copy that are then gone (Rahman's review of this file, undo
+--   leftovers), word for word:
+--     comment on column ehr.lab_requests.request_group_id is
+--       '0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps it fixed now.';
+--     comment on column lab.work_items.request_group_id is
+--       '0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was applied; null on a work item accepted since.';
+--   then post-check all of it. The columns stay (dropping one would
+--   rewrite nothing but would lose the written groups); the ledger row
+--   stays.
+-- - runtime-grants.sql: this file's line (the REVOKE on
+--   ehr.lab_request_group_fixed()) goes before the next role bootstrap,
+--   not merely in the same release: with the function dropped the REVOKE
+--   fails with 42883 and the bootstrap stops until it goes (Rahman's
+--   review of this file, as for 0156's lines).
+-- - With 0156's undo (Rahman's review of this file, undo nits; the
+--   clinical owner's call on #346's item 6, #258 7241746749). This undo
+--   comes first: 0156's undo runs only while 0156 is the newest applied
+--   file that needs it, and its step 0a refuses while this file is
+--   applied. It takes this file as undone when this file's ledger row is
+--   there, the trigger lab_requests_group_fixed and the function
+--   ehr.lab_request_group_fixed() are gone and lab.validate_work_item() is
+--   back at efac1507, whether the two columns stay or were dropped since;
+--   the ledger keeps both rows. So: this undo, then 0156's. Afterwards
+--   0156 applies again, and this file again only once its two columns are
+--   dropped (section 0e: a first run finds none of its objects), which
+--   loses the groups written. Had 0156's undo run first (before its step
+--   0a existed, or with it skipped), this undo is still the way back: it
+--   puts back 0156's validator, after which 0156 applies again. The
+--   suites: name-only-codes runs 0156's whole undo, and 0156 again, after
+--   this undo with the columns kept (before_0158, part A), and step 0a
+--   against this file applied and undone (B8e); lab-request-groups runs
+--   this undo, then this file again (A4).
 -- - What live images see after it: Release E's, nothing changes. ORD-6's
 --   ehr-api, with the setting off, writes no group and still answers the
 --   stored ones; no route lets a client change a group (validation-pipe.ts
