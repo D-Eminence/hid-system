@@ -12,7 +12,8 @@ export class LabApiService {
     ...(environment.LAB_SERVICE_IDENTITY_MODE==='jwt'?{serviceAuthorizationProvider:()=>workloadIdentity.authorization('lab')}:{})});}
   /**
    * A request by name only carries both codes null (0156). `signal` (ORD-6's group sends, the time left before their
-   * deadline) cuts the call off: a send cut off is 503 LAB_SERVICE_UNAVAILABLE, as an unreachable Lab is.
+   * deadline) cuts the call off, Lab's answer's body included (@hid/api-client holds it until the body is read): a
+   * send cut off is 503 LAB_SERVICE_UNAVAILABLE, as an unreachable Lab is.
    */
   acceptEhrOrder(context:DataAccessContext,input:LabAcceptEhrOrderInput,key:string,signal?:AbortSignal) {
     return this.translate(this.client.acceptEhrOrder(input,this.context(context),key,signal));

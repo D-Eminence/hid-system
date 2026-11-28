@@ -9110,7 +9110,11 @@ backend does with the key, the audit and Lab's answers, beside EHR-C5's.
 - **Sending to Lab.** After the commit, each active test is sent with the
   single create's order (no group: Lab's validator copies it from the EHR
   row), in order and one at a time, until 25 s after the request reached
-  ehr-api. A send cut off then is `labHandoff: { state: "failed", status:
+  ehr-api. The deadline covers Lab's whole answer: `@hid/api-client`'s
+  `fetchWithTimeout` keeps its timer and the caller's abort until the body
+  has been read, so a Lab (or anything in between) that sends its headers
+  and then stalls is cut off too (Rahman's review of #350, 7231133313,
+  item 1). A send cut off then is `labHandoff: { state: "failed", status:
   503, code: "LAB_SERVICE_UNAVAILABLE" }`; one not tried, `"LAB_HANDOFF_NOT_TRIED"`.
   A member without `lab.work-item.accept` gets `{ state: "not_sent", code:
   "LAB_PERMISSION_ABSENT" }`. On a same-key retry the tests' routes are read

@@ -1,5 +1,10 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
+import { resetEnvironmentForTests } from '../../config/environment';
+import { LabApiService } from '../../integrations/lab-api.service';
+import type { ServiceWorkloadIdentityService } from '../../integrations/service-workload-identity.service';
 import { ClinicalRepository, type AuditedPart, type SemanticEvent } from '../shared/clinical.repository';
 import { OrderStatus } from '../shared/clinical.dto';
 import {
@@ -560,6 +565,49 @@ describe('ORD-6: one deadline for the sends, 25 s after the request reached ehr-
       { state: 'failed', status: 503, code: 'LAB_SERVICE_UNAVAILABLE' }]);
     expect(jest.getTimerCount()).toBe(0);
   });
+
+  it('a Lab that sends its headers and then stalls its body is cut off at the deadline too (LabApiService and '
+    + '@hid/api-client, against a local server)', async () => {
+    // Rahman's review of #350 (7231133313, item 1): the shared helper stopped the deadline when the headers came, so
+    // a body that stalled after them held the send past nginx's 30 s. Here Lab (a server on 127.0.0.1) answers the
+    // first send's headers and the first bytes of its body, then nothing more.
+    const accepted: string[] = [];
+    const server = createServer((request, response) => {
+      accepted.push(`${request.method} ${request.url}`);
+      response.writeHead(201, { 'content-type': 'application/json' });
+      response.write('{"id":');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const original = { ...process.env };
+    try {
+      Object.assign(process.env, { DATABASE_URL: 'postgresql://ehr:test@127.0.0.1/hid', CORS_ORIGINS: 'http://localhost',
+        STORAGE_MODE: 'disabled', LAB_API_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+        LAB_SERVICE_IDENTITY_MODE: 'local-secret', LAB_INTERNAL_SERVICE_TOKEN: 'local-lab-service-token-0123456789abcdef' });
+      resetEnvironmentForTests();
+      const store = memory();
+      const labApi = new LabApiService({} as ServiceWorkloadIdentityService);
+      // 400 ms left of the 25 s when the group reaches its sends.
+      const receivedAt = Date.now() - (LAB_REQUEST_GROUP_SEND_DEADLINE_MS - 400);
+      const started = Date.now();
+      const answer = await service(store, labApi).createGroup(context(), patientId, encounterId, group(), key, receivedAt);
+      const took = Date.now() - started;
+      expect(answer.labRequests.map((request) => request.labHandoff)).toEqual([
+        { state: 'failed', status: 503, code: 'LAB_SERVICE_UNAVAILABLE' },
+        { state: 'failed', status: 503, code: 'LAB_HANDOFF_NOT_TRIED' },
+        { state: 'failed', status: 503, code: 'LAB_HANDOFF_NOT_TRIED' },
+      ]);
+      // Cut off at the deadline, not at the client's own 10 s; one send, not retried.
+      expect(took).toBeLessThan(3_000);
+      expect(accepted).toEqual(['POST /api/v1/lab/work-items/accept-ehr-order']);
+      expect(store.rows.size).toBe(3);
+    } finally {
+      for (const name of Object.keys(process.env)) if (!(name in original)) delete process.env[name];
+      Object.assign(process.env, original);
+      resetEnvironmentForTests();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 15_000);
 
   it('when the deadline has passed before the first send, no test is tried, and the group is still saved', async () => {
     const store = memory();

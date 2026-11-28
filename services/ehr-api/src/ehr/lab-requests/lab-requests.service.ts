@@ -427,7 +427,9 @@ export class LabRequestsService {
    * says what happened and the group never fails because of Lab. Lab copies
    * the group from the EHR row (0158's validator); nothing sends it. Each
    * send gets the time left before `deadline` (25 s after the request
-   * reached ehr-api): a send cut off is `failed` 503
+   * reached ehr-api), for Lab's whole answer, its body included
+   * (@hid/api-client's fetchWithTimeout holds the signal until the body is
+   * read; Rahman's review of #350, item 1): a send cut off is `failed` 503
    * LAB_SERVICE_UNAVAILABLE, and one not tried before it `failed` 503
    * LAB_HANDOFF_NOT_TRIED; "Send to lab" (POST .../lab-work-item) sends
    * either safely. A same-key retry sends every active test again, and Lab
