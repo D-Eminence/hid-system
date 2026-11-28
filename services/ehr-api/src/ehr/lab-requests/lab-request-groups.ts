@@ -87,10 +87,15 @@ export function labRequestGroupsUnavailable(): DomainProblem {
  * What the repeat rule compares of a test (the clinical owner's calls:
  * addendum 7223408785, and 27 Nov): its code, the code system and the code
  * without case (so LOINC and loinc are one, and MCS and mcs), none for a test
- * by name only (0156); its name, trimmed, case and inner spaces ignored (so
- * two tests by name only with one name are one test); and its specimen,
- * specimenTypeCode trimmed and without case (so Blood and BLOOD are one),
- * none when it is missing or blank (the body accepts '').
+ * by name only (0156); its name, trimmed, case and extra spaces ignored (so
+ * two tests by name only with one name are one test; Widal test and
+ * Widaltest stay two); and its specimen, specimenTypeCode trimmed and
+ * without case (so Blood and BLOOD are one), none when it is missing or
+ * blank (the body accepts '').
+ * Case is folded with the 'en' locale, codes and specimens to upper case and
+ * names to lower, so ß matches SS in a code but not in a name; nothing is
+ * Unicode-normalised, so a letter with a combining accent and the same
+ * accented letter typed as one stay different (Rahman's review of #350).
  */
 interface RepeatForm {
   code: string | null;

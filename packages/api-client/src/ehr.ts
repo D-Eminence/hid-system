@@ -181,9 +181,12 @@ export interface EhrCatalogStatus {
 export const EHR_LAB_REQUEST_GROUP_MAX_TESTS = 20;
 
 /**
- * ORD-6: how long the group create may take. ehr-api ends its sends to Lab
- * 25 s after the request reached it, inside nginx's 30 s, so the call is
- * given 30 s rather than the client's 10 s.
+ * ORD-6: how long one attempt of the group create may take. ehr-api ends its
+ * sends to Lab 25 s after the request reached it, inside nginx's 30 s, so an
+ * attempt is given 30 s rather than the client's 10 s. It is per attempt:
+ * createLabRequestGroup tries twice (once more after a 502, 503 or 504 or no
+ * answer, with the same Idempotency-Key, which is safe), so the call may
+ * take about 60 s in all (Rahman's review of #350).
  */
 export const EHR_LAB_REQUEST_GROUP_TIMEOUT_MS = 30_000;
 

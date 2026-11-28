@@ -382,6 +382,22 @@ describe('the lab request group route over HTTP (ORD-6)', () => {
     expect(repeatedTests([])).toEqual([]);
   });
 
+  it('repeatedTests: extra spaces, not every space, and case as the \'en\' locale folds it, with no Unicode '
+    + 'normalisation (Rahman\'s review of #350)', () => {
+    const byName = (testDisplay: string) => ({ testDisplay, specimenTypeCode: 'Serum' }) as never;
+    const coded = (testCode: string, testDisplay: string) => ({ testCodeSystem: 'HID-LAB', testCode, testDisplay,
+      specimenTypeCode: 'Serum' }) as never;
+    // Extra spaces and case are ignored in a name; a missing space is not.
+    expect(repeatedTests([byName('Widal test'), byName('WIDAL   test')])).toEqual([1]);
+    expect(repeatedTests([byName('Widal test'), byName('Widaltest')])).toEqual([]);
+    // Codes fold to upper case and names to lower: the sharp s is SS in a code, but not in a name.
+    expect(repeatedTests([coded('STRAßE', 'First'), coded('STRASSE', 'Second')])).toEqual([1]);
+    expect(repeatedTests([byName('Straße test'), byName('STRASSE test')])).toEqual([]);
+    // Nothing is Unicode-normalised: an e with a combining accent is not the accented letter typed as one.
+    expect(repeatedTests([byName('Caf\u00e9 test'), byName('Cafe\u0301 test')])).toEqual([]);
+    expect(repeatedTests([byName('Caf\u00e9 test'), byName('CAF\u00c9 TEST')])).toEqual([1]);
+  });
+
   it('the list takes ?requestGroupId= (a UUID) whatever the setting says, and refuses anything else', async () => {
     const { call, service } = await start(false);
     expect((await call('GET', `${encounter}/lab-requests?requestGroupId=${groupId}&limit=5`)).status).toBe(200);

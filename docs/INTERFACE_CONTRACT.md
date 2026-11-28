@@ -9150,7 +9150,11 @@ backend does with the key, the audit and Lab's answers, beside EHR-C5's.
   code system and code or by name, and their specimens are the same or
   either is missing. The code system, the code and `specimenTypeCode`
   (trimmed) are compared without case, and the name without case or extra
-  spaces. A missing or blank specimen matches any specimen of the same
+  spaces (`Widal test` and `Widaltest` stay two tests). Case is folded with
+  the `en` locale, codes and specimens to upper case and names to lower, so
+  `ß` matches `SS` in a code but not in a name, and nothing is
+  Unicode-normalised: an accent typed as a combining mark and the accented
+  letter typed as one stay different. A missing or blank specimen matches any specimen of the same
   test: a row with no specimen beside the same test with one is most
   likely the same sample entered twice. So the check is pair by pair (at
   most 190 pairs for 20 tests), and it names every test that repeats an
