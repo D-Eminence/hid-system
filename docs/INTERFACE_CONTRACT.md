@@ -9096,8 +9096,25 @@ backend does with the key, the audit and Lab's answers, beside EHR-C5's.
   digest must cover every test: a key whose part rows replay some tests
   while others would be new is `409 IDEMPOTENCY_KEY_REUSED` and the
   caller's transaction keeps nothing, so a group is never split across two
-  ids. The caller sends after its own commit with `sendGroup` (public, for
-  ORD-8).
+  ids. That refusal catches a key reused with more tests than the stored
+  group, not with fewer: the first tests of a stored group, under its key,
+  all replay and are answered as a smaller set. The group route's
+  whole-call digest refuses that first, and ORD-8's must too. The caller
+  sends after its own commit with `sendGroup` (public, for ORD-8).
+- **ORD-8's hand-off (0180; Rahman's review of #350).** `createInTransaction`
+  enforces none of the group route's body checks
+  (`CreateLabRequestGroupBodyPipe`): 1-20 tests, each test's code pair both
+  or neither, tests by name only only while
+  `LAB_REQUEST_NAME_ONLY_ENABLED` is on, and the repeat rule
+  (`repeatedTests`). ORD-8 applies them before it calls it, with
+  `repeatedTests`, not per-code or per-name unique indexes, which would
+  refuse one test on two specimens (a group allows it) and accept `MCS`
+  beside `mcs` (a group refuses it). Only ehr-api keeps a group to one
+  visit of one patient: one `randomUUID` per `createInTransaction` call,
+  which saves every test on the one encounter and patient it is given, and
+  the key's digest covers both. The database does not tie
+  `request_group_id` to a visit or a patient, so ORD-8 keeps one call to
+  one visit.
 - **Audit**, in the same transaction: each test writes the single
   create's `ehr.lab-request.create` row (with `idempotentReplay`), and the
   group writes one `ehr.lab-request-group.create` row (`lab-request-group`,

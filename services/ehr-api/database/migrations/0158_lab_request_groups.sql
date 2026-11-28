@@ -20,6 +20,12 @@
 --    its own lab request, linked by the group id, so every rule stays per
 --    test: progress, hold, cancel, routes, results, FR-1 and Q105. ehr-api
 --    makes the id (randomUUID) and never takes one from a client.
+--    Only ehr-api keeps a group to one visit of one patient (Rahman's review
+--    of this file, nit): one randomUUID per createInTransaction call, which
+--    saves every test of the call on the one encounter and patient it is
+--    given, and the Idempotency-Key's digest covers both. The database does
+--    not: nothing here ties request_group_id to encounter_id or patient_id.
+--    By design; ORD-8 (0180) keeps the same rule (one call, one visit).
 -- G2 The group cannot change: ehr.lab_request_group_fixed() and its
 --    trigger lab_requests_group_fixed, BEFORE UPDATE OF request_group_id ON
 --    ehr.lab_requests FOR EACH ROW, with no WHEN clause and no arguments.
@@ -224,7 +230,23 @@
 --   nothing this file changes; it never rides with this file either.
 -- - 0180 (ORD-8) needs a group create inside its own transaction with its
 --   own part names, and requires this file's column (its markers: 0149,
---   0155, 0156, this file and 0179).
+--   0155, 0156, this file and 0179). Its hand-off (Rahman's review of this
+--   file; createInTransaction's docstring says the same):
+--   - createInTransaction enforces none of the group route's body checks:
+--     1-20 tests, the pair rule (both codes or neither), tests by name only
+--     only while LAB_REQUEST_NAME_ONLY_ENABLED is on, and the repeat rule
+--     (repeatedTests). ORD-8 must apply them before it calls it. The 0180
+--     note's per-code and per-name unique indexes predate the clinical
+--     owner's calls of 27 Nov: they would refuse one test on two
+--     specimens, which a group allows, and accept MCS beside mcs, which a
+--     group refuses. So ORD-8 uses repeatedTests, not those indexes.
+--   - Its partial-replay refusal (409 IDEMPOTENCY_KEY_REUSED) catches a
+--     key whose tests are a superset of a stored group's, but not a prefix
+--     of them: fewer tests under the same key all replay. The group route's
+--     whole-call digest refuses that first; ORD-8's own whole-call digest
+--     must cover every test, so that a set that lost a test under a key is
+--     refused, not answered as a smaller group.
+--   - One call, one visit of one patient (G1).
 -- - Billing's 0167 (#336, d637baa4) adds zz_billing_lab_work_item, AFTER
 --   INSERT on lab.work_items (0167:597), and pins that table's triggers by
 --   name and function (0167:158). This file adds no trigger there and

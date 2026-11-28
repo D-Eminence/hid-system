@@ -3804,6 +3804,7 @@ Audit: today's `ehr.lab-request.create` row for each request, plus one `ehr.lab-
 - 0156 (name-only tests), applied before 0158.
 - Lab's `lab.validate_work_item` (0086's body, `0086:9352-9419`) copies `requestGroupId` from the EHR order into Lab's own work item (0158), refuses a different one (23514 `LAB_REQUEST_GROUP_MISMATCH`) and refuses any group on a routed one. lab-api sends none and takes none; it only reads the column.
 - ORD-8 uses groups when it applies an order set's tests, through ehr-api's `createInTransaction` with its own part names. Option (b), the clinical owner's call: while `LAB_REQUEST_GROUPS_ENABLED` is off, `createInTransaction` writes a null group, so an order set's tests are saved as separate requests and ORD-8 writes no group audit row.
+- ORD-8's duties (Rahman's review of #350; the interface contract's ORD-6 section): `createInTransaction` enforces none of the group route's body checks (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat rule), so ORD-8 applies them first, with `repeatedTests` rather than per-code or per-name unique indexes. Its whole-call digest covers every test: `createInTransaction`'s own refusal catches a key reused with more tests than the stored group, not with fewer. One call is one visit of one patient: only ehr-api keeps a group to one visit, and the database does not.
 
 ### Target
 

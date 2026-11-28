@@ -347,7 +347,21 @@ export class LabRequestsService {
    * The caller's whole-call digest must cover every test: a key whose part
    * rows replay some tests while others are new (an order set changed under
    * the same key) is 409 IDEMPOTENCY_KEY_REUSED, and the caller's transaction
-   * keeps nothing, so a group is never split across two ids.
+   * keeps nothing, so a group is never split across two ids. That refusal
+   * catches a superset of a stored group, not a prefix of it: a key reused
+   * with fewer tests (the first ones of the stored group) replays them all and
+   * answers the smaller set. The group route's whole-call digest refuses that
+   * first; ORD-8's must too (Rahman's review of #350).
+   * The caller's duties (ORD-8, 0180): this method enforces none of the group
+   * route's body checks (CreateLabRequestGroupBodyPipe), so the caller applies
+   * them first: 1 to LAB_REQUEST_GROUP_MAX_TESTS (20) tests; each test's code
+   * pair both or neither (LAB_TEST_CODE_INCOMPLETE), and a test by name only
+   * only while LAB_REQUEST_NAME_ONLY_ENABLED is on; and the repeat rule,
+   * repeatedTests (LAB_REQUEST_TEST_REPEATED). Not per-code or per-name
+   * unique indexes: they would refuse one test on two specimens, which a
+   * group allows, and accept MCS beside mcs, which a group refuses. One call
+   * is one visit of one patient (0158's G1): the database does not tie a
+   * group to its encounter or patient.
    * Nothing is sent to Lab here: the caller sends after its commit, with
    * sendGroup.
    */
