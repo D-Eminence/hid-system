@@ -164,8 +164,15 @@
 -- "0156: ... so it does not wait; nothing applied; ..." at once. Both are
 -- the runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). No catalogue list is locked: N2 and N3 are
--- plpgsql with no %ROWTYPE or %TYPE, so creating them opens no table. The
--- preconditions read the catalog only and take no table lock.
+-- plpgsql with no %ROWTYPE or %TYPE, so creating them opens no table.
+-- The preconditions (section 0) read the catalog only and open no table:
+-- the constraints on the code columns by name, kind, the columns they read
+-- (conkey) and validated, the functions by md5 of their bodies. Nothing in
+-- section 0 prints a CHECK: pg_get_constraintdef opens the table it prints
+-- for, so behind DDL on one of the six it would wait for the runner's
+-- lock_timeout and fail with the server's message, which the dry run does
+-- not retry (Rahman's 7231134551, item 7; 0158's 935dc278). The printed
+-- definitions are compared in section 1b, under section 1's locks.
 -- What waits while the locks are held, from section 1 to commit: every read
 -- and write of the six tables, whatever the statement, and every read whose
 -- row-level security policy joins one of them. After Release E, 35 policies
@@ -359,9 +366,11 @@
 --   at once (25-32 ms) with the one-attempt text; the runner's dry run
 --   retries it.
 --
--- 0. Preconditions (catalog reads only; 55000 and nothing applied), and
---    the six tables' write counts so far, for section 9.
--- 1. The locks.             2. The size bound (under the locks).
+-- 0. Preconditions (catalog reads only, no table opened; 55000 and
+--    nothing applied), and the six tables' write counts so far, for
+--    section 9.
+-- 1. The locks.             1b. The CHECKs as printed (under the locks).
+-- 2. The size bound (under the locks).
 -- 3. The five pairs (N1).   4. The route's kind check (N1).
 -- 5. N2.                    6. N3.
 -- 7. Grants (here and in runtime-grants.sql).
@@ -378,7 +387,9 @@ begin
      or to_regprocedure('ehr.recent_diagnoses(integer)') is null then
     raise exception using errcode = '55000', message = '0156: 0001-0153 (0152 and 0153) must be applied first';
   end if;
-  -- b. Already applied: every pair, the route's kind check and both functions as this file leaves them.
+  -- b. Already applied, read in the catalog only (printing a CHECK opens its table, section 1b): the ten columns
+  -- nullable, the five pair CHECKs by name, validated, on their pair (conkey), the route's kind check validated, and
+  -- both functions' bodies as this file leaves them.
   if (select count(*) from pg_attribute attribute_row
        where not attribute_row.attisdropped and not attribute_row.attnotnull
          and (attribute_row.attrelid, attribute_row.attname) in (
@@ -390,16 +401,20 @@ begin
                ('lab.order_route_result_reports'::regclass, 'test_code_system'),
                ('lab.order_route_result_reports'::regclass, 'test_code'))) = 10
      and (select count(*) from pg_constraint constraint_row
-           where constraint_row.convalidated
-             and (constraint_row.conrelid, constraint_row.conname, md5(pg_get_constraintdef(constraint_row.oid))) in (
-                   ('ehr.lab_requests'::regclass, 'lab_requests_test_code_pair_ck', md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('ehr.diagnoses'::regclass, 'diagnoses_code_pair_ck', md5('CHECK (((code_system IS NULL) = (code IS NULL)))')),
-                   ('lab.work_items'::regclass, 'work_items_test_code_pair_ck', md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_pair_ck',
-                    md5('CHECK (((code_system IS NULL) = (code IS NULL)))')),
+           where constraint_row.contype = 'c' and constraint_row.convalidated
+             and (constraint_row.conrelid, constraint_row.conname,
+                  (select string_agg(attribute_row.attname, ',' order by attribute_row.attname) from pg_attribute attribute_row
+                    where attribute_row.attrelid = constraint_row.conrelid
+                      and attribute_row.attnum = any(constraint_row.conkey))) in (
+                   ('ehr.lab_requests'::regclass, 'lab_requests_test_code_pair_ck', 'test_code,test_code_system'),
+                   ('ehr.diagnoses'::regclass, 'diagnoses_code_pair_ck', 'code,code_system'),
+                   ('lab.work_items'::regclass, 'work_items_test_code_pair_ck', 'test_code,test_code_system'),
+                   ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_pair_ck', 'code,code_system'),
                    ('lab.order_route_result_reports'::regclass, 'order_route_result_reports_test_code_pair_ck',
-                    md5('CHECK (((test_code_system IS NULL) = (test_code IS NULL)))')),
-                   ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'da75b1703689457cdb6b35053a48af52'))) = 6
+                    'test_code,test_code_system'))) = 5
+     and exists (select 1 from pg_constraint constraint_row
+                  where constraint_row.conrelid = 'ehr.order_routes'::regclass and constraint_row.contype = 'c'
+                    and constraint_row.conname = 'order_routes_kind_ck' and constraint_row.convalidated)
      and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.recent_diagnoses(integer)'))
          = '034774a650aacf33a366e186d15cd5d7'
      and (select md5(proc.prosrc) from pg_proc proc
@@ -429,11 +444,14 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0156: these columns are not as 0001-0153 left them: ' || mismatch;
   end if;
-  -- d. The constraints on the twelve code columns, exactly: the length CHECKs and 0086's route kind check, by
-  -- their printed definitions (the kind check by md5). None of this file's names exists.
+  -- d. The constraints on the twelve code columns, exactly, in the catalog only: the length CHECKs and 0086's route
+  -- kind check by name, kind, the columns they read (conkey) and validated. None of this file's names exists. Their
+  -- printed definitions are compared under the locks (section 1b): printing a CHECK opens its table.
   select string_agg(coalesce(found.conname, expected.conname), ', ') into mismatch
-    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype,
-                 md5(pg_get_constraintdef(constraint_row.oid)) as definition_md5
+    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype, constraint_row.convalidated,
+                 (select string_agg(attribute_row.attname, ',' order by attribute_row.attname) from pg_attribute attribute_row
+                   where attribute_row.attrelid = constraint_row.conrelid
+                     and attribute_row.attnum = any(constraint_row.conkey)) as key_columns
             from pg_constraint constraint_row
            where constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
                    'ehr.order_routes'::regclass, 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
@@ -443,20 +461,21 @@ begin
                             and attribute_row.attnum = any(constraint_row.conkey)
                             and attribute_row.attname in ('test_code_system', 'test_code', 'code_system', 'code'))) found
     full join (values
-      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', md5('CHECK (((length(test_code_system) >= 1) AND (length(test_code_system) <= 255)))')),
-      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', md5('CHECK (((length(test_code) >= 1) AND (length(test_code) <= 100)))')),
-      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', md5('CHECK (((length(code_system) >= 1) AND (length(code_system) <= 255)))')),
-      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', md5('CHECK (((length(code) >= 1) AND (length(code) <= 100)))')),
-      ('lab.work_items'::regclass, 'work_items_test_code_system_check', md5('CHECK (((length(btrim(test_code_system)) >= 1) AND (length(btrim(test_code_system)) <= 255)))')),
-      ('lab.work_items'::regclass, 'work_items_test_code_check', md5('CHECK (((length(btrim(test_code)) >= 1) AND (length(btrim(test_code)) <= 100)))')),
-      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', md5('CHECK (((length(btrim(code_system)) >= 1) AND (length(btrim(code_system)) <= 255)))')),
-      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', md5('CHECK (((length(btrim(code)) >= 1) AND (length(btrim(code)) <= 100)))')),
-      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', md5('CHECK (((test_code_system IS NULL) OR ((length(test_code_system) >= 1) AND (length(test_code_system) <= 255))))')),
-      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', md5('CHECK (((test_code IS NULL) OR ((length(test_code) >= 1) AND (length(test_code) <= 100))))')),
-      ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'e26083a62f5b32553520f82676fca2aa')
-    ) expected(conrelid, conname, definition_md5)
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', 'test_code_system'),
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', 'test_code'),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', 'code_system'),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', 'code'),
+      ('lab.work_items'::regclass, 'work_items_test_code_system_check', 'test_code_system'),
+      ('lab.work_items'::regclass, 'work_items_test_code_check', 'test_code'),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', 'code_system'),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', 'code'),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', 'test_code_system'),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', 'test_code'),
+      ('ehr.order_routes'::regclass, 'order_routes_kind_ck',
+       'clinical_information,dose_quantity,dose_unit,ends_on,frequency,instructions,kind,lab_work_item_id,medication_code,medication_code_system,medication_display,pharmacy_work_item_id,prescribed_at,priority,requested_at,route_code,source_lab_request_id,source_prescription_id,specimen_type_code,starts_on,test_code,test_code_system,test_display')
+    ) expected(conrelid, conname, key_columns)
       on expected.conrelid = found.conrelid and expected.conname = found.conname
-         and expected.definition_md5 = found.definition_md5 and found.contype = 'c'
+         and expected.key_columns = found.key_columns and found.contype = 'c' and found.convalidated
    where found.conname is null or expected.conname is null;
   if mismatch is not null then
     raise exception using errcode = '55000',
@@ -580,6 +599,51 @@ begin
   end loop;
 end
 $locks$;
+
+-- 1b. Under the locks: the constraints on the code columns by their printed
+-- definitions (the kind check by md5), else 55000 and nothing applied.
+-- pg_get_constraintdef opens the table it prints for; all six are held by
+-- section 1, and the CASE prints only theirs whatever plan is chosen.
+do $$
+declare
+  mismatch text;
+begin
+  select string_agg(coalesce(found.conname, expected.conname), ', ') into mismatch
+    from (select constraint_row.conrelid, constraint_row.conname, constraint_row.contype,
+                 case when constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                             'ehr.order_routes'::regclass, 'lab.work_items'::regclass,
+                             'lab.work_item_requested_tests'::regclass, 'lab.order_route_result_reports'::regclass)
+                      then md5(pg_get_constraintdef(constraint_row.oid)) end as definition_md5
+            from pg_constraint constraint_row
+           where constraint_row.conrelid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                   'ehr.order_routes'::regclass, 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                   'lab.order_route_result_reports'::regclass)
+             and exists (select 1 from pg_attribute attribute_row
+                          where attribute_row.attrelid = constraint_row.conrelid
+                            and attribute_row.attnum = any(constraint_row.conkey)
+                            and attribute_row.attname in ('test_code_system', 'test_code', 'code_system', 'code'))) found
+    full join (values
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_system_check', md5('CHECK (((length(test_code_system) >= 1) AND (length(test_code_system) <= 255)))')),
+      ('ehr.lab_requests'::regclass, 'lab_requests_test_code_check', md5('CHECK (((length(test_code) >= 1) AND (length(test_code) <= 100)))')),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_system_check', md5('CHECK (((length(code_system) >= 1) AND (length(code_system) <= 255)))')),
+      ('ehr.diagnoses'::regclass, 'diagnoses_code_check', md5('CHECK (((length(code) >= 1) AND (length(code) <= 100)))')),
+      ('lab.work_items'::regclass, 'work_items_test_code_system_check', md5('CHECK (((length(btrim(test_code_system)) >= 1) AND (length(btrim(test_code_system)) <= 255)))')),
+      ('lab.work_items'::regclass, 'work_items_test_code_check', md5('CHECK (((length(btrim(test_code)) >= 1) AND (length(btrim(test_code)) <= 100)))')),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_system_check', md5('CHECK (((length(btrim(code_system)) >= 1) AND (length(btrim(code_system)) <= 255)))')),
+      ('lab.work_item_requested_tests'::regclass, 'work_item_requested_tests_code_check', md5('CHECK (((length(btrim(code)) >= 1) AND (length(btrim(code)) <= 100)))')),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_system_check', md5('CHECK (((test_code_system IS NULL) OR ((length(test_code_system) >= 1) AND (length(test_code_system) <= 255))))')),
+      ('ehr.order_routes'::regclass, 'order_routes_test_code_check', md5('CHECK (((test_code IS NULL) OR ((length(test_code) >= 1) AND (length(test_code) <= 100))))')),
+      ('ehr.order_routes'::regclass, 'order_routes_kind_ck', 'e26083a62f5b32553520f82676fca2aa')
+    ) expected(conrelid, conname, definition_md5)
+      on expected.conrelid = found.conrelid and expected.conname = found.conname
+         and expected.definition_md5 = found.definition_md5 and found.contype = 'c'
+   where found.conname is null or expected.conname is null;
+  if mismatch is not null then
+    raise exception using errcode = '55000',
+      message = '0156: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
+  end if;
+end
+$$;
 
 -- 2. The size bound, read under the locks, without reading a row: an
 -- analysed table above 5,000,000 rows (reltuples), or a table never analysed

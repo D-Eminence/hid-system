@@ -117,6 +117,17 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   assert.ok(attempt > 0 && attempt < handler, 'the six tables are locked in one statement in the attempt');
   assert.ok(handler < code.indexOf('pg_relation_size'), 'the size bound is read under the locks');
   assert.ok(handler < code.indexOf('alter table '), 'before any table is altered');
+  // pg_get_constraintdef and pg_get_expr open the table they print for, and pg_get_triggerdef does for a trigger with
+  // a WHEN clause: printed before the locks, behind DDL on one of the six they would wait for the runner's
+  // lock_timeout and fail with the server's message, which the dry run does not retry (Rahman's 7231134551, item 7,
+  // as 0158's test). So section 0 prints nothing; the CHECKs are printed in section 1b, under the locks, before any
+  // table is altered.
+  for (const printer of ['pg_get_constraintdef(', 'pg_get_triggerdef(', 'pg_get_expr(']) {
+    const first = code.indexOf(printer);
+    assert.ok(first === -1 || handler < first, `${printer.slice(0, -1)} only after the locks`);
+  }
+  assert.ok(handler < code.indexOf('pg_get_constraintdef(')
+    && code.indexOf('pg_get_constraintdef(') < code.indexOf('alter table '), 'the CHECKs printed in section 1b');
   // The size bound: rows for an analysed table, bytes on disk (a whole number of 8 KiB pages) for one never analysed.
   const bound = code.match(
     /relation\.reltuples > (\d+)\s+or \(relation\.reltuples < 0 and pg_relation_size\(relation\.oid\) > (\d+)\)\)/);
