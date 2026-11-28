@@ -2525,9 +2525,15 @@ above is the lab request's part.
     -1) is above 2 GiB on disk (`pg_relation_size`, 2,147,483,648 bytes).
     2 GiB is 5,000,000 rows of the widest of the six (`ehr.order_routes`,
     585.3 bytes a row in a 20,000-row fictional copy: 2.73 GiB) less a
-    margin of about 27%; 0156's header gives the derivation. So it needs no
-    ANALYZE, and a fresh install goes on, Amazon RDS's demo rows included.
-    Above the bound the checks would go in NOT VALID with a follow-up file.
+    margin of about 27%; 0156's header gives the derivation. It also refuses
+    when the six together hold more than 170,000 pages (each table's pages
+    the larger of `relpages` and its file's size now; about 1.3 GiB): the
+    hold's 1 s rule, checked by the file at every run, since the six scans
+    add up in one hold (0.87 s at the slowest 5.1 microseconds a page
+    measured). With 150,000 fictional rows in each table (34,029 pages) the
+    hold was 133-184 ms. So it needs no ANALYZE, and a fresh install goes
+    on, Amazon RDS's demo rows included. Above a bound the checks would go
+    in NOT VALID with a follow-up file.
     It has no DML and reads no row as the migrator; its post-check reads
     `pg_stat_xact_user_tables` (no row inserted, updated or deleted while
     it ran, against the counts it keeps at its start, so an earlier file's
@@ -2683,9 +2689,10 @@ above is the lab request's part.
   bounded by its size on disk, 2 GiB (the clinical owner's decision of 27
   November 2026), so a fresh install goes on, Amazon RDS's demo rows
   included, and ANALYZE before the release is recommended, not required (the
-  note refuses every -1). The bound is per table; the hold's 1 s rule is
-  checked by the pre-sign measurement on the rehearsal copy, not by the
-  file.
+  note refuses every -1). The row and byte bounds are per table; the hold's
+  1 s rule is checked by the file itself, as a bound on the six tables'
+  pages together (170,000), not by a measurement at pre-sign (the
+  rehearsal copy is the synthetic fixture and could not show it).
 - **Not in this slice:** the sensitive-test list (0155's PR and images),
   facility items (0155) and the website's screens.
 - **Checks:** the database suites `name-only-codes` (70 cases) and

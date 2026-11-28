@@ -390,7 +390,10 @@ already created.
 each table's size. It reads no row. It refuses (55000, nothing applied) when a table that has been analysed is above
 5,000,000 rows (`pg_class.reltuples`), or when a table that has never been analysed (`reltuples` -1) is above 2 GiB
 on disk (`pg_relation_size`, 2,147,483,648 bytes). 2 GiB is about 3.7 million rows of the widest of the six
-(`ehr.order_routes`), below the 5,000,000 rows, with a margin; 0156's header gives the measurement.
+(`ehr.order_routes`), below the 5,000,000 rows, with a margin; 0156's header gives the measurement. It also refuses
+when the six together hold more than 170,000 pages (each table's pages the larger of `relpages` and its file's size
+now, about 1.3 GiB), so that its hold stays under 1 s: the six scans add up in one hold, at most 5.1 microseconds a
+page as measured. The file checks this itself at every run, whether or not the step below was run.
 
 So ANALYZE is not required: without it, 0156 bounds a never-analysed table by its size on disk, and a fresh install
 goes on, including one on Amazon RDS, where 0102 leaves a few demo rows in five of the six tables, most of them never
@@ -418,10 +421,21 @@ by hand:
    where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                           'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
                           'lab.order_route_result_reports'::regclass);
+  -- The six together, as 0156 adds them (it refuses above 170,000), and the hold they give at 5.1 microseconds a page.
+  select sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as pages,
+         round(sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) * 5.1 / 1000)
+           as scan_ms_at_most
+    from pg_class relation
+   where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                          'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                          'lab.order_route_result_reports'::regclass);
   ```
 
 - **When:** finished before the deploy is dispatched.
-- **Recorded:** the time and the figures above in the schema declaration's evidence.
+- **Recorded:** the time and the figures above in the schema declaration's evidence, with the six tables' pages
+  added (`greatest(relpages, pg_relation_size / 8192)` for each) and the hold they give at 5.1 microseconds a page.
+  Above 170,000 pages 0156 refuses (55000, nothing applied), and the pair checks go in NOT VALID with a follow-up
+  file.
 
 ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an ANALYZE or autovacuum still running on
 one of the six when 0156 starts makes 0156 stop after 5 seconds with its busy refusal, nothing applied. The dry run

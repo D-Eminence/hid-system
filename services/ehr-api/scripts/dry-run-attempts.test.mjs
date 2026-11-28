@@ -135,6 +135,17 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   assert.deepEqual([Number(bound[1]), Number(bound[2])], [5_000_000, 2 * 1024 ** 3]);
   assert.equal(Number(bound[2]) % 8192, 0);
   assert.ok(code.indexOf('pg_relation_size') < code.indexOf('alter table '), 'the bound is read before any change');
+  // The hold's 1 s rule (Rahman's 7230409912, item 2): the six tables' pages together, each the larger of relpages
+  // and the file's size now, above 170,000 refuse; a 55000, so the dry run does not retry it.
+  const pages = code.match(
+    /sum\(greatest\(relation\.relpages::bigint, pg_relation_size\(relation\.oid\) \/ 8192\)\)[\s\S]*?if total_pages > (\d+) then/);
+  assert.ok(pages, 'section 2 adds the six tables\' pages: relpages, or the file\'s size now when larger');
+  assert.equal(Number(pages[1]), 170_000);
+  assert.ok(handler < code.indexOf('total_pages > ') && code.indexOf('total_pages > ') < code.indexOf('alter table '),
+    'the page bound is read under the locks, before any change');
+  const pageBound = '0156: too long to validate here: the six tables hold 170001 pages together, above 170000 (the '
+    + 'hold\'s 1 s rule); nothing applied';
+  assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', pageBound))), false);
   // No body opens a table when it is made, and the file writes no row.
   assert.doesNotMatch(code, /%rowtype|%type/i);
   assert.doesNotMatch(code, /\b(insert into|update [a-z_]+\.[a-z_]+ set|delete from|truncate)\b/i);

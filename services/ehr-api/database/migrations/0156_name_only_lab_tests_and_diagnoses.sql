@@ -201,7 +201,10 @@
 -- - analysed (pg_class.reltuples 0 or more) with reltuples above
 --   5,000,000; or
 -- - never analysed (reltuples -1) and above 2 GiB on disk
---   (pg_relation_size of the table: 2,147,483,648 bytes, 262,144 pages).
+--   (pg_relation_size of the table: 2,147,483,648 bytes, 262,144 pages);
+-- and when the six together hold more than 170,000 pages (each table's
+-- pages the larger of pg_class.relpages and its file's size now; about
+-- 1.3 GiB), the hold's 1 s rule (below).
 -- So it needs no ANALYZE. A fresh install goes on: its six tables are empty,
 -- or on Amazon RDS hold a few demo rows (below), never analysed and far
 -- under 2 GiB.
@@ -219,16 +222,35 @@
 -- with each applier), so a scan of 2 GiB of any of them is about as long as
 -- one of 5,000,000 such routes (357,250 pages), or shorter. A wider real
 -- row puts fewer rows in 2 GiB.
--- Both figures are read under the locks, so no ANALYZE, VACUUM or write can
--- change them before the scans, and pg_relation_size reads the file's size
--- and waits for nothing. Above the bound, or for a measured hold over 1 s,
--- the change is NOT VALID here and a follow-up file validates it.
--- The bound is per table. The row bound counts live rows; VALIDATE's time
--- follows the heap's pages, dead rows included, and the six scans and the
--- route check add up in one hold. So the file lets through six tables just
--- under 5,000,000 rows each, about 4-5 s at Rahman's figure. The file does
--- not check the 1 s rule: the pre-sign measurement on the rehearsal copy
--- does, and the declaration records the hold.
+-- Every figure is read under the locks, so no ANALYZE, VACUUM or write can
+-- change it between the reading and the scans, and pg_relation_size reads
+-- the file's size and waits for nothing. But reltuples and relpages are as
+-- of the table's last VACUUM, ANALYZE or index build: they can lag the
+-- table by what autovacuum lets pass before it analyses again (10% of the
+-- rows plus 50), and by more after a crash, which resets the change
+-- counter. A fresh restore runs no ANALYZE but builds each index, which
+-- sets them (it does not leave -1). So the row bound can be passed by up
+-- to that lag; the page bound below takes the larger of relpages and the
+-- file's size now, which does not lag. Above any bound the change is NOT
+-- VALID here and a follow-up file validates it.
+-- THE HOLD'S 1 S RULE (Rahman's 7230409912, item 2). The row and byte
+-- bounds are per table, and the six scans add up in one hold, VALIDATE's
+-- time following each heap's pages, dead rows included: six tables just
+-- under either bound would take seconds (one table of 2 GiB alone took
+-- 1.0-1.3 s in Rahman's runs). So section 2 also adds the six tables'
+-- pages and refuses above 170,000 pages, about 1.3 GiB: at the slowest
+-- 5.1 microseconds a page measured (below), 0.87 s of scans, plus about
+-- 15 ms for the rest of the hold. The file checks this itself, in every
+-- environment and at every run (the dry run included), so the rule does
+-- not rest on a measurement at pre-sign: the rehearsal copy is the
+-- synthetic fixture (one facility, one patient) and could not show it.
+-- Measured on 0001-0154 with 150,000 fictional rows in each table, made as
+-- the 20,000-row copies below (34,029 pages, 266 MB, analysed), as the
+-- NOSUPERUSER NOBYPASSRLS owner, five runs: the hold 133-184 ms, of which
+-- the six scans 119-170 ms (3.5-5.0 microseconds a page), section 2 with
+-- the lock 5-7 ms. The declaration still records each table's figures from
+-- the runbook's query (who and when: below), and the hold they give at 5.1
+-- microseconds a page.
 -- The note says -1 refuses; here a table never analysed is bounded by its
 -- size on disk instead (the contract lists this among its differences).
 -- ANALYZE FIRST: recommended, not required. Autovacuum may never have
@@ -252,8 +274,10 @@
 --   and pg_relation_size from pg_class;
 -- - when: finished before the deploy is dispatched;
 -- - recorded: the time and those figures in the schema declaration's
---   evidence. The builder cannot reach production, so production's sizes
---   come from there, and the hold from the rehearsal copy at pre-sign.
+--   evidence, with the six tables' pages added and the hold they give at
+--   5.1 microseconds a page. The builder cannot reach production, so
+--   production's sizes come from there; the file refuses above 170,000
+--   pages whether or not the step was run.
 -- An ANALYZE or autovacuum still running on any of the six holds SHARE
 -- UPDATE EXCLUSIVE, which section 1's NOWAIT cannot pass, and a NOWAIT
 -- request never cancels an autovacuum: the file stops after 5 seconds with
@@ -671,10 +695,12 @@ $$;
 
 -- 2. The size bound, read under the locks, without reading a row: an
 -- analysed table above 5,000,000 rows (reltuples), or a table never analysed
--- (reltuples -1) above 2 GiB on disk (pg_relation_size), refuses.
+-- (reltuples -1) above 2 GiB on disk (pg_relation_size), refuses; and so do
+-- the six together above 170,000 pages (the hold's 1 s rule).
 do $$
 declare
   too_large text;
+  total_pages bigint;
 begin
   select string_agg(format('%s (reltuples %s, %s bytes)', relation.oid::regclass, relation.reltuples::bigint,
                            pg_relation_size(relation.oid)), ', ' order by relation.oid::regclass::text)
@@ -691,6 +717,21 @@ begin
       hint = 'The bound is 5,000,000 rows for an analysed table and 2 GiB (2147483648 bytes) on disk for one never '
         || 'analysed (reltuples -1); ANALYZE gives a never-analysed table its row count (docs/MIGRATION_RUNBOOK.md, '
         || '"Before 0156"). Above the bound the pair checks go in NOT VALID with a follow-up file.';
+  end if;
+  -- The hold's 1 s rule: the six scans run in one hold, and each takes time by its heap's pages. Each table's pages
+  -- are the larger of pg_class.relpages and its file's size now (relpages lags as reltuples does; the file's size
+  -- does not).
+  select sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) into total_pages
+    from pg_class relation
+   where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                          'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                          'lab.order_route_result_reports'::regclass);
+  if total_pages > 170000 then
+    raise exception using errcode = '55000',
+      message = format('0156: too long to validate here: the six tables hold %s pages together, above 170000 (the '
+        || 'hold''s 1 s rule); nothing applied', total_pages),
+      hint = 'VALIDATE scans every page of the six under the locks. Above 170,000 pages (about 1.3 GiB) the hold '
+        || 'could pass 1 s; the pair checks then go in NOT VALID with a follow-up file (0156''s header, THE SIZE BOUND).';
   end if;
 end
 $$;

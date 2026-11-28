@@ -25,7 +25,9 @@
 --      recommends it, 0156 does not need it. (The bound for a table never
 --      analysed, 2 GiB on disk, is pinned by dry-run-attempts.test.mjs; a
 --      table past 2 GiB takes too long to make here, so that refusal is
---      proven outside this suite);
+--      proven outside this suite.) The hold's 1 s rule: the six tables'
+--      pages together (each the larger of relpages and its file's size)
+--      above 170,000 refuse, exactly 170,000 applies;
 --   6. 0156 applies again after the undo, exactly as the runner left it,
 --      writing no row;
 --   7. other lanes' additions to the six tables pass (7174680244): a
@@ -504,6 +506,35 @@ set local role :"q156_owner";
 select md5(pg_temp.schema_print()) as q156_reapplied \gset
 rollback to savepoint refused;
 select pg_temp.expect('A5b analysed, exactly 5,000,000 applies', 'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
+  || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end);
+-- A5c. The hold's 1 s rule (Rahman's 7230409912, item 2), read under the locks: the six tables' pages together, each
+-- the larger of pg_class.relpages and its file's size now, above 170,000 refuse (55000, nothing applied); exactly
+-- 170,000 applies. (relpages of one table set by hand, as reltuples above, so that the six add up to the figure.)
+select 170000 - sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as q156_pages_left
+  from pg_class relation
+ where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                        'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass) \gset
+update pg_class set relpages = :q156_pages_left + 1 where oid = 'lab.order_route_result_reports'::regclass;
+set local role :"q156_owner";
+\set ON_ERROR_STOP off
+:run0156
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint refused;
+select pg_temp.expect('A5c the six tables above 170,000 pages together refuse (the hold''s 1 s rule)',
+  '55000 0156: too long to validate here: the six tables hold 170001 pages together, above 170000 (the hold''s 1 s '
+  || 'rule); nothing applied | same',
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
+  || case when md5(pg_temp.schema_print()) = :'q156_undone' then 'same' else 'changed' end);
+update pg_class set relpages = :q156_pages_left where oid = 'lab.order_route_result_reports'::regclass;
+set local role :"q156_owner";
+\set ON_ERROR_STOP off
+:run0156
+\set ON_ERROR_STOP on
+\set QUIET off
+select md5(pg_temp.schema_print()) as q156_reapplied \gset
+rollback to savepoint refused;
+select pg_temp.expect('A5d exactly 170,000 pages together applies', 'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
   || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end);
 
 -- A6. 0156 again on the undone state: it applies, and leaves exactly what the runner's run left (columns,
