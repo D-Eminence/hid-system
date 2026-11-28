@@ -3,13 +3,19 @@
 -- marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's
 -- design note on hid-system#258 (Ola, 26 November 2026, 12:34 UTC), which
 -- folds in Rahman's review. Written on staging 0cfddcc9 (Release E:
--- 0001-0153) with 0154 (#331) merged in.
+-- 0001-0153) with 0154 (#331) merged in; after Rahman's database review of
+-- 28 November 2026 (#345, 7230720975) and the clinical owner's calls on it
+-- (#258, 7241746749), fixed on Release G (staging 75fbc62a: 0001-0154, with
+-- 0154 as signed).
 --
 -- The number is a booking. The final number is given at integration, in
--- release order, after 0154. No migration number appears inside a function
--- body, a CHECK or a key, so renumbering changes this header, the messages
--- of the DO blocks (the busy refusals among them) and nothing else. The
--- owner signs the sha256 after renumbering.
+-- release order: after 0154, and below 0158's. 0158 (ORD-6, #350) replaces
+-- lab.validate_work_item(), which section 0 f pins at its 0086 body, so this
+-- file must be applied before 0158 (0158 applies after it). No migration
+-- number appears inside a function body, a CHECK or a key, so renumbering
+-- changes this header, the messages of the DO blocks (the busy refusals
+-- among them) and nothing else. The owner signs the sha256 after
+-- renumbering.
 --
 -- THE GAP. A released result, a dispensing, a reversal and a withdrawn
 -- result reach the ordering doctor nowhere today. LabResultReleased and
@@ -24,9 +30,13 @@
 --    account, membership), and the recipient: recipient_account_id and
 --    ordering_facility_id, stored when the notice is written. One CHECK, on
 --    kind. One foreign key, patient_id to identity.patients (on delete
---    restrict), so ID-8b finds the table; the owner put it on ID-8b's
---    "moved" list (Q127 A): on a merge the notice moves to the kept record
---    with its order, the merge manifest records it, legal holds follow it.
+--    restrict), so ID-8b finds the table. In ID-8b the table follows the
+--    owner's A/B choice (the clinical owner's 7192468568): under B (link,
+--    don't rewrite) nothing more is needed, because the list reads each
+--    order through the doctor's own session and so follows whatever the
+--    merge helper does for orders; under A the notices are on the "moved"
+--    list (Q127 A: notices follow the kept record), recorded in the merge
+--    manifest, with legal holds following them.
 --    Row-level security on, not forced, no policy, no grant: the owner's
 --    only. Indexes: the unread and unseen list (facility, recipient, last
 --    event, id) where read_at is null or (needs_seen and seen_at is null);
@@ -72,7 +82,12 @@
 --    prescription_dispensed (fill 1 only; refills write nothing),
 --    dispensing_reversed (every reversal, refills included, pending owner
 --    item 2), lab_result_withdrawn (a released version withdrawn as entered
---    in error).
+--    in error). A reversed first fill and its replacement: 0154 numbers
+--    fills without gaps, counting reversed ones, so the replacement supply
+--    is fill 2 and writes nothing, and the doctor's last word on the order
+--    is "dispensing reversed". That matches the contract and suite case 3b;
+--    whether to tell the doctor of the first fill not reversed is for the
+--    owner (Rahman's 7230720975 nit; owner item 6).
 --    lab_result_withdrawn is written from what the ordering side is told
 --    (Rahman's must-fix, 7230720975 item 1; the clinical owner's call):
 --    - routed work: every entered_in_error route report, by the trigger on
@@ -192,12 +207,18 @@
 --    older than 90 days; answers how many rows went. A read notice goes 90
 --    days after reading, a critical one 90 days after Seen, an unread
 --    ordinary one 90 days after its last event; a critical notice never
---    Seen stays (owner item 3, proposed). A notice under an unreleased legal
+--    Seen stays (owner item 3, proposed), also when its recipient has left
+--    the facility, when nobody can see it any more (owner item 3 names that
+--    case). A notice under an unreleased legal
 --    hold on its recipient, its Seen account or its patient is kept. It
 --    reads only the two tables and, through ehr.order_notice_held, the
 --    holds, so it works inside withSystemTransaction. Every time it uses is
 --    the database's (the cutoff is clock_timestamp() less 90 days; the
---    notice's times are the database's, N4).
+--    notice's times are the database's, N4). Its cost, a stated limit: the
+--    hold test runs on every notice past its time before the LIMIT cuts the
+--    batch, about 11 microseconds each (0141's live sweep measured the
+--    same), so a backlog of N notices past their time costs about N x 11
+--    microseconds a run whatever the batch.
 -- N7 ehr.order_notice_held(patient, recipient, seen by): plpgsql, owned by
 --    platform.legal_holds' owner (whose policy alone reads the holds), with
 --    EXECUTE for this file's owner only, as 0141's.
@@ -323,15 +344,47 @@
 -- source rows, as many events, no gap), and in the own-work suite but for
 -- one routed dispensing it inserts in replica mode (9 rows, 8 events).
 --
--- Other lanes. The trigger preconditions and post-checks accept exactly
--- these additions when present, and refuse anything else: Billing's
--- zz_billing_stock_and_gate (commercial.hook_dispensing(), BEFORE INSERT,
--- origin) on pharmacy.dispensings and zz_billing_reversal
--- (commercial.hook_dispensing_reversal(), BEFORE INSERT, origin) on
--- pharmacy.dispensing_reversals (#336). Billing's BEFORE triggers always
--- fire before these AFTER ones; when they refuse, nothing is inserted, so
--- no notice and no gap. Billing applied after 0159 accepts other lanes'
--- triggers and counts only its own.
+-- Other lanes.
+-- - Billing (#336, 0162-0167). The trigger preconditions and post-checks
+--   accept exactly these additions when present, and refuse anything else:
+--   Billing's zz_billing_stock_and_gate (commercial.hook_dispensing(),
+--   BEFORE INSERT, origin) on pharmacy.dispensings and zz_billing_reversal
+--   (commercial.hook_dispensing_reversal(), BEFORE INSERT, origin) on
+--   pharmacy.dispensing_reversals. Billing's BEFORE triggers always fire
+--   before these AFTER ones; when they refuse, nothing is inserted, so no
+--   notice and no gap.
+--   Billing first (0162-0167, then this file) works with no change: this
+--   file accepts Billing's real triggers exactly (Rahman, #258 7229816855
+--   and 7230722828, on production copies).
+--   This file first (the owner's order; the clinical owner prefers it,
+--   since notices to the ordering doctor are a safety feature and Billing
+--   is off at real facilities) needs a change in #336, not here: 0167
+--   compares the full trigger lists of pharmacy.dispensings and
+--   pharmacy.dispensing_reversals with Release C's, in its precondition and
+--   its post-check (exact pins since #336's f4330425), so it refuses after
+--   this file. Both of 0167's comparisons must also accept
+--   target.value || ',zz_order_notice:5:ehr.order_notice_from_dispensing'
+--   on pharmacy.dispensings and
+--   target.value || ',zz_order_notice:5:ehr.order_notice_from_reversal' on
+--   pharmacy.dispensing_reversals, as 0167 already accepts the Emergency
+--   board's two triggers. With that change the whole open wave applied
+--   with this file first in Rahman's check. Which order is the
+--   coordinator's call. (An earlier version of this header said Billing
+--   applied after this file accepts other lanes' triggers; that described
+--   Billing's file before f4330425.)
+--   Either order needs the union runtime-grants.sql at integration:
+--   Billing's file alone revokes this file's summary and sweep, and this
+--   branch's file alone revokes eight of Billing's pharmacy functions.
+-- - 0158 (ORD-6, #350) replaces lab.validate_work_item(), pinned by section
+--   0 f, so this file takes a number below 0158's (above). The
+--   order-notices suite's case 18 runs this file again; on a build with
+--   0158 it first takes 0158's validator back to 0086's body inside a
+--   savepoint, and puts it back after.
+-- - No other open lane adds a trigger to the four event tables (Rahman
+--   applied 0155-0158 and 0160-0177 with this file). None of 0155, 0156,
+--   0158 or 0162-0167, at their heads of 28 November, adds a trigger to
+--   lab.order_route_result_reports; 0156 changes only its test-code
+--   columns' nullability and adds a CHECK, which this file does not read.
 --
 -- Old services on this schema. Nothing they call changes. A notice is
 -- written inside their own transactions: lab-api's release (SERIALIZABLE),
@@ -340,10 +393,10 @@
 -- same order at once may meet 40001 on the merge key, which both services
 -- already retry. No lab-api or pharmacy-api change.
 --
--- Release notes. Order: 0154, then this file alone at its final number,
--- then ehr-api (the routes; 42883 from a definer means this file is not
--- applied: 503 ORDER_NOTICES_UNAVAILABLE), then the website. Either service
--- may roll back; notices wait in the table.
+-- Release notes. Order: this file alone, at its final number (after 0154
+-- and below 0158's), then ehr-api (the routes; 42883 from a definer means
+-- this file is not applied: 503 ORDER_NOTICES_UNAVAILABLE), then the
+-- website. Either service may roll back; notices wait in the table.
 -- The count check runs as the superuser (every source table forces
 -- row-level security) on the rehearsal copy, read-only, before switch-on
 -- and before the first sweep, with the switch never turned off since this

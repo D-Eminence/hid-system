@@ -404,8 +404,9 @@ export function translate(error: unknown): DomainProblem {
  * Removes notices past their time every 10 minutes, through 0159's sweeper
  * (90 days after reading or Seen, or after the last event while unread, all
  * by the database's clock; a critical notice never Seen stays; anything under
- * a legal hold stays), with one expire audit row each. It reads only the
- * notice tables, so it runs as
+ * a legal hold stays), with one expire audit row each. A stated limit: each
+ * run tests the holds of every notice past its time before the batch is cut
+ * (about 11 microseconds each). It reads only the notice tables, so it runs as
  * the system. Only while ORDER_NOTICES_ENABLED is on (the count check comes
  * before the first sweep); never in tests. A failure is logged once with no
  * identifier and tried again next time.

@@ -2936,7 +2936,7 @@ Answer `201`:
 What a merge does (ID-8b):
 
 - **Rows that move:** every row that names the source patient in the clinical, order, lab, pharmacy, waiting-list and document tables moves to the target, and each moved row is recorded in the manifest.
-  - ORD-11's order notices (`ehr.order_notices`, 0159) are on the "moved" list (owner decision Q127 A). The table's foreign key to `identity.patients` is how the check below finds it. A notice moves with its order and is recorded in the manifest, so an undo moves it back; legal holds follow it. The doctor sees it again once they have a basis on the target (the merge creates none).
+  - ORD-11's order notices (`ehr.order_notices`, 0159) follow the owner's A/B choice for how a merge moves records (the clinical owner, #258 7192468568). The table's foreign key to `identity.patients` is how the check below finds it. Under B (link, don't rewrite) nothing more is needed: the notice list reads each order through the doctor's own session, so it follows whatever the merge helper does for orders. Under A they are on the "moved" list (owner decision Q127 A: notices follow the kept record): a notice moves with its order and is recorded in the manifest, so an undo moves it back; legal holds follow it. Either way the doctor sees it again once they have a basis on the target (the merge creates none).
 - **The table list is checked:** the migration and a test both read pg_catalog. Every foreign key to `identity.patients(id)` must be on the "moved" list or the "kept" list, or the migration fails.
 - **Rows that never move:** consent grants, access requests, break-glass grants, Access PINs, shares, audit rows, identifiers and the source's Health ID.
   - The source's active grants and open access requests are ended with the words "Record merged".
@@ -3631,7 +3631,7 @@ Release C (lane C). Size **L**: three tables (sets, templates, favourites), ten 
 Akos items:
 - P1-6 (new lab result, critical value, prescription dispensed; a results list with read and unread)
 
-Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's design note on #258 (26 Nov 2026), after Rahman's review: migration 0159 (its number is a booking, given at integration after 0154), the four ehr-api routes below and their `@hid/api-client` calls. lab-api and pharmacy-api do not change.
+Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's design note on #258 (26 Nov 2026), after Rahman's review: migration 0159 (its number is a booking, given at integration after 0154 and below 0158's, since 0158 replaces `lab.validate_work_item()`, which 0159 pins), the four ehr-api routes below and their `@hid/api-client` calls. lab-api and pharmacy-api do not change.
 
 Today staff see only access requests as notifications (Akos P1-6). Lab writes a `LabResultReleased` outbox event when a result is released (`lab-executions.service.ts:167`), and Pharmacy writes `MedicationDispensed` for every fill (`pharmacy.service.ts:828`). Both reach only the patient, as generic text. A reversal, a corrected result and a withdrawn result reach nobody. Lab's README says there is no critical-result acknowledgement today (`services/lab-api/src/lab/README.md:38`).
 
@@ -3753,7 +3753,7 @@ Mark Seen:
 - Allowed on any notice. Required only for critical ones (owner decision Q128 A, 19 Nov 2026).
 - Seen is final. It records the time, the account and the membership. Seen again changes nothing.
 
-Keeping (proposed, owner item 3 with the DPO): a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. An unread ordinary notice goes 90 days after its last event. A critical notice that is not Seen is never removed. A notice under an unreleased legal hold on the patient, the recipient or the Seen account is kept. Gap rows are kept 90 days. All of these times are the database's. ehr-api sweeps every 10 minutes while `ORDER_NOTICES_ENABLED` is on.
+Keeping (proposed, owner item 3 with the DPO): a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. An unread ordinary notice goes 90 days after its last event. A critical notice that is not Seen is never removed, also when its recipient has left the facility and nobody can see it any more. A notice under an unreleased legal hold on the patient, the recipient or the Seen account is kept. Gap rows are kept 90 days. All of these times are the database's. ehr-api sweeps every 10 minutes while `ORDER_NOTICES_ENABLED` is on; each run tests the holds of every notice past its time before it cuts the batch (about 11 microseconds a notice).
 
 Audit:
 - Each list read: one `ehr.order-notice.list` row (count, patient ids shown) plus one `ehr.order-notice.list.shown` row per patient shown, as EHR-C7 does.
@@ -3795,7 +3795,7 @@ Audit:
 ### Depends on
 
 - ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (0154: no refill notices).
-- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. `ehr.order_notices` has one foreign key, to `identity.patients`, so ID-8b's check finds it, and it is on the "moved" list.
+- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. `ehr.order_notices` has one foreign key, to `identity.patients`, so ID-8b's check finds it. It follows the owner's A/B choice: under B nothing more is needed; under A it is on the "moved" list.
 - Q128 A (owner decision, 19 Nov 2026).
 
 ### Target
