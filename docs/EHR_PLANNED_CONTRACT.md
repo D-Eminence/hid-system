@@ -2002,8 +2002,9 @@ content. A code typed exactly comes first, then an entry whose title or
 one of our other names is `q` itself, then those whose title or other name
 starts with `q`, then, for a `q` of 2 or more words not shaped like an
 ICD-11 code, those that name more of `q`'s words (every word, not only the
-first 6, that starts a word of the title or of one of our other names,
-never a part of the code, nor, when `q` has the word with and not the word
+first 6, with "w/o", "w.o" and "w/out" read as without and "w/" as with,
+that starts a word of the title or of one of our other names, never a
+part of the code, nor, when `q` has the word with and not the word
 without, a word of a "without ..." clause; 0157), then shorter titles.
 
 Example for `q=falciparum`:
@@ -2280,7 +2281,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     and the first three keys come before it, so a code typed in any form,
     and a title typed as written, still come first.
   - When `q` has the word with, words in a "without ..." clause do not
-    count (0157, Ola's two addenda on hid-system#258, 27 Nov 2026): for a
+    count (0157, Ola's addenda on hid-system#258, 27 Nov 2026): for a
     `q` with the word with and not the word without, the count reads the
     entry's words with each "without ..." clause taken out first, from the
     title and from our other names. A clause is the word without, split as
@@ -2303,16 +2304,41 @@ file's seed in `docs/codes/catalog-approvals.json`.
     follows the negated words). So "laceration of forearm" keeps NC31.0
     Laceration without foreign body of forearm third, as on 0152, and
     "pelvic fracture" keeps the stable single-bone fractures ("... without
-    disruption of pelvic ring") first. `q` typed with "w/o", "w.o" or
-    "w/out" has neither word, so "spontaneous abortion complete w/o
-    complication" keeps JA00.09 (without complication) first. When `q` has
-    the word without, every word counts too, even with the word with:
+    disruption of pelvic ring") first, and "spontaneous abortion complete
+    w/o complication" keeps JA00.09 (without complication) first. When `q`
+    has the word without, every word counts too, even with the word with:
     "meconium without ileus" still puts KB87.1 Meconium plug without ileus
     first, "liver without hepatitis" DB94.3 Alcoholic cirrhosis of liver
     without hepatitis, and "toxic liver disease with chronic hepatitis
     without cirrhosis" DB95.11 before DB95.10 (with cirrhosis). Which
     entries match, how many and `more` do not change, and fix 1's
     whole-word rule still reads every word of the entry.
+  - Shorthand counts as the word it stands for (0157, Ola's third
+    addendum, 27 Nov 2026): for the count only, the text `q`'s words are
+    split from (in lower case) reads "w/o", "w.o" and "w/out", with or
+    without spaces around the mark and with no letter or digit just
+    before the w or just after the o or out, as the word without; then
+    "w/", with no letter or digit just before the w and no digit just
+    after the mark, as the word with. "w/" before any other word is with
+    and that word: "w/oedema" is with oedema, never without, "w/o2" with
+    o2 and "w/ fever" with fever; "hw/o", "w/2" and "w.out" stay as
+    typed. So the stray o or out of the shorthand is no word of the count
+    (before, the o of "w/o" also started Other, of and or), and the rules
+    above read the words so read. "drug-induced or toxic liver disease
+    with chronic hepatitis w/o cirrhosis" has both words, so every word
+    counts, and DB95.11 (without cirrhosis) comes first, then DB95.10
+    (before, its clause was taken out: DB95.10 first, DB95.11 4th; 19th
+    on 0152). "hiv disease clinical stage 4 w/ tuberculosis and malaria"
+    has the word with, so 1C61.3 and 1C60.3 come first and 1C62.3 after
+    them, as typed with the word (before, 1C62.3 came first); "calculus
+    of bile duct w/ cholangitis and cholecystitis" puts DC11.4 first
+    again, "varicella w/ complication" 1E90.Y (with ... complication)
+    before 1E90.0, and "gestational proteinuria w/oedema" JA22.2 (oedema
+    with proteinuria) first. The match, "is `q`" and "starts with `q`"
+    still read `q` as typed (the words w and o), so which entries match,
+    how many and `more` do not change, and a `q` that is only shorthand
+    ("w/o", "W/O", "w / o", "w.o.", "w/") is one word for the count and
+    keeps 0152's order.
   - A one-word `q`, or a `q` of an ICD-11 code's shape, counts nothing, so
     its order is as before (Ola, clinical owner): a clinician who types a
     code fragment such as "1a" or "da" usually means the code, so "1a"
@@ -2521,8 +2547,10 @@ there (27 Nov 2026, 10:10 UTC) from the build's clinical review, as her
 second addendum (16:20 UTC, from the first addendum's review) narrows it:
 when `q` has the word with and not the word without, the count reads no
 word of a "without ..." clause, which ends at the next `,`, `;` or word
-with; and a `q` of an ICD-11 code's shape counts nothing (both described
-above). Rahman's last look
+with; and a `q` of an ICD-11 code's shape counts nothing. Her third
+addendum (19:20 UTC, from the second addendum's review) reads shorthand
+in the count: "w/o", "w.o" and "w/out" as the word without, and "w/" as
+the word with (all three described above). Rahman's last look
 at #320 cleared 0152 to sign and left two ranking minors, to fix before any
 ICD-11 release is activated: the whole-word rule of the second attempt, and
 the count of `q`'s words named (both described in the first slice, above).
@@ -2532,21 +2560,29 @@ The number 0157 is a booking, given at integration in release order.
   `ehr.search_catalog_diagnoses(q, limit)`, with the same columns,
   PL/pgSQL, STABLE, SECURITY DEFINER and `search_path`, all restated, so
   its owner, grants and oid are kept. The body is 0152's but for the two
-  fixes and the new fourth key, with the addenda's two changes to its
-  count. The words the count reads are listed once per row, beside the
-  entry's own words, only for a `q` with the word with and not the word
-  without, and only for an entry with the letters without in its title or
-  other names (260 titles of the 2026-01 release, and no other name); every
-  other entry's count reads its own words. A `,` is put before each word
-  with, and each clause then runs to the next `,` or `;`, so no pattern
-  nests a look-around; on the 17,255 titles and the other names of both
-  seeds it leaves the same words as the nested form and as a word-by-word
-  scan. No table, index, trigger or grant changes, and no table is
-  locked (PL/pgSQL's body check is syntax only); a search in progress
-  finishes on the old body, and the next one uses the new.
+  fixes and the new fourth key, with the addenda's changes to its count.
+  `q`'s words for the count are split from `q` lower-cased with its
+  shorthand read first (two `regexp_replace` calls, no backslash and no
+  nested look-around); the match, "is `q`" and "starts with `q`" read `q`
+  as searched. The two calls change no word of the 17,255 titles or of
+  the other names of either seed; on those, on 1,299 titles typed with
+  "w/o", "w/out" or "w/" for without or with (each read back as the
+  title's own words), on 68 adversarial strings and on the probe's
+  349,890 queries, they give the words of a character-by-character
+  reader of the rule. The words the count reads are listed once per row,
+  beside the entry's own words, only for a `q` with the word with and not
+  the word without, and only for an entry with the letters without in its
+  title or other names (260 titles of the 2026-01 release, and no other
+  name); every other entry's count reads its own words. A `,` is put
+  before each word with, and each clause then runs to the next `,` or
+  `;`, so no pattern nests a look-around; on the 17,255 titles and the
+  other names of both seeds it leaves the same words as the nested form
+  and as a word-by-word scan. No table, index, trigger or grant changes,
+  and no table is locked (PL/pgSQL's body check is syntax only); a search
+  in progress finishes on the old body, and the next one uses the new.
   - Preconditions (55000 "0157: …", nothing applied): 0149's versions
     table and 0152's list and search; "0157: already applied" when the
-    search's body is 0157's (md5 `c9071a17…`); otherwise the search as
+    search's body is 0157's (md5 `919a76bb…`); otherwise the search as
     0152 made it (the md5 of its body, `43f331b7…`, PL/pgSQL, SECURITY
     DEFINER, STABLE, its `search_path`, its owner and its columns), and
     0149's query helper as 0152 pins it. 0153-0156 and 0159 are not
@@ -2577,28 +2613,42 @@ The number 0157 is a booking, given at integration in release order.
   - The cost of queries of many short words, as each word is counted for
     each of thousands of entries: a junk `q` of 50 one-letter words that
     start words of most entries takes about 420 ms, against about 180 ms
-    on 0152 (about 2.3 times; the figure Ola's addenda accepted). The worst
-    found is higher (the third review, listed in 0157's PR for Ola): 6 such
+    on 0152 (about 2.3 times). The worst found (the third review): 6 such
     words, which decide the matches, then 44 one-letter words that start
-    no word, each of which reads every word of every row, take about
-    680 ms against about 185 ms on 0152 (about 3.7 times; the same on the
-    first addendum's body). The 100-character limit and the 429 rate limit
-    bound both. The note's timed queries are unchanged within noise.
-  - Two problems 0152 already has, outside 0157 (Ola tracks them
-    separately): "1C62.3 hiv", a code and a word, is not a code, so 1C62.2
-    comes first (the same answer on 0152 and 0157); and "gestational
-    hypertension with proteinuria" matches only "... without hypertension"
-    entries (JA22.0, JA22, JA22.2, KA00.1). It has the word with, so 0157
-    puts JA22.2 Gestational oedema with proteinuria without hypertension
-    first, where 0152 put JA22.0; neither is pre-eclampsia. The third
-    review found two more in which entries match, the same on 0152 and
-    0157 (listed in 0157's PR for Ola): "w/o" is the words w and o, and o
-    must start a word, so "migraine w/o aura" offers only 8A80.1Y Other
-    specified migraine with aura, and "malaria w/o complication", "measles
-    w/o complication" and "varicella w/o complication" only entries with
-    complications; and ca starts calculus, so "bladder ca" and "ca kidney"
-    put GB71.0 Calculus in bladder and GB70.0 Calculus of kidney first, and
-    "ca of prostate" offers only GA91.3 Calculus of prostate.
+    no word, each of which reads every word of every row, take about 3.4
+    to 3.7 times 0152's, about 700 ms against about 190 ms; Ola's third
+    addendum accepts that figure. Real queries are unchanged within noise.
+    The 100-character limit and the 429 rate limit bound both.
+  - A co-morbidity `q` with the word with and "w/o" now has both words,
+    so the clause rule does not apply and every word counts, as for the
+    word without: "hiv disease clinical stage 4 with tb w/o malaria" puts
+    the 1C62.3 family (... without mention of tuberculosis or malaria),
+    which names without and malaria, first, and 1C60.3, the entry meant,
+    7th (tb starts no word; 2nd on 0152, 5th on the second addendum's
+    body); typed with tuberculosis, 5th (2nd on 0152, 4th on the second
+    addendum's body). 1C60.3 cannot keep 0152's place under these rules:
+    malaria, typed after "w/o", still counts for the malaria entries
+    (1C61.3, 1C61.3Z, 1C61.3Y), which then name more of `q`'s words than
+    1C60.3 does. Open for Ola.
+  - Four problems 0152 already has in which entries match, outside 0157,
+    which never changes which entries match (Ola tracks them separately;
+    the fix is our other names in #342, or reading `q`'s shorthand in a
+    later file):
+    - "w/o" makes o a word that must match: the match still reads "w/o"
+      as the words w and o, so "migraine w/o aura" offers only 8A80.1Y
+      Other specified migraine with aura, and "malaria w/o complication",
+      "measles w/o complication" and "varicella w/o complication" only
+      entries with complications;
+    - ca matches calculus: "bladder ca" and "ca kidney" put GB71.0
+      Calculus in bladder and GB70.0 Calculus of kidney first, and "ca of
+      prostate" offers only GA91.3 Calculus of prostate;
+    - "1C62.3 hiv", a code and a word, is not a code, so 1C62.2 comes
+      first (the same answer on 0152 and 0157);
+    - "gestational hypertension with proteinuria" matches only "...
+      without hypertension" entries (JA22.0, JA22, JA22.2, KA00.1). It has
+      the word with, so 0157 puts JA22.2 Gestational oedema with
+      proteinuria without hypertension first, where 0152 put JA22.0;
+      neither is pre-eclampsia.
 - **The first addendum's known effects, as the second addendum resolves
   them** (found by the build's second clinical and SQL reviews, on the
   2026-01 release). Which entries match, how many and `more` never change;
@@ -2612,23 +2662,33 @@ The number 0157 is a booking, given at integration in release order.
     or without foreign body. Now such a `q`, with no word with, counts
     every word, and each keeps 0152's order: all 63 laceration answers and
     the 84 puncture wound answers put the entry where 0152 does.
-  - "w/o", "w.o" and "w/out" are not the word without, so a `q` typed with
-    them had the clauses taken out: "spontaneous abortion complete w/o
-    complication" put JA00.08 (with complications) first. Now such a `q`
-    counts every word, unless it also has the word with (below), and puts
-    JA00.09 first again. Of the 93 "without" titles that the first
-    addendum's body moved when typed with "w/o" (91 down, 2 up), 84 now
-    give the design note's answer, and the other 9 have the word with;
-    against 0152 the title's own entry comes higher 61 times (by the count
-    of every word), as high 31 times and lower once. Typed with "w/out", 35
-    of 40 give the note's answer, and the other 5 have the word with.
+  - "w/o", "w.o" and "w/out" were not the word without, so a `q` typed
+    with them had the clauses taken out: "spontaneous abortion complete w/o
+    complication" put JA00.08 (with complications) first. On the second
+    addendum's body such a `q` counted every word, unless it also had the
+    word with, and put JA00.09 first again: of the 93 "without" titles
+    that the first addendum's body moved when typed with "w/o" (91 down, 2
+    up), 84 gave the design note's answer, and the other 9 had the word
+    with; typed with "w/out", 35 of 40, and the other 5 had the word with.
+    Since the third addendum such a `q` has the word without, so every
+    word counts even with the word with: the title's own entry comes first
+    for 90 of the 93 (19 on 0152, 39 on the second addendum's body),
+    higher than on 0152 for 71 and as high for 22, and typed with "w/out"
+    first for 39 of 40 (8 on 0152), higher for 31 and as high for 9; none
+    comes lower than on 0152. Against the second addendum's body one comes
+    lower: "gestational oedema with proteinuria w/o hypertension" puts
+    JA22.2 second, after the shorter JA22, as 0152 does (every word counts,
+    and both name all of `q`'s words). Typed with "w/" for each word with,
+    the 1,166 titles with that word put their own entry first 1,162 times
+    (780 on 0152), higher than on 0152 384 times and never lower.
   - The code shape took two-word queries such as "type 1", "lung ca",
     "type 3", "type 4", "nose ca" and "cord ca", which kept 0152's order.
     Now only an ICD-11 code's shape does, and those are counted (above).
-- **Known effects of the second addendum's rules** (open, listed in
-  0157's PR; the 2026-01 release, the same on #342's seed). A `q` with the
-  word with still has the clauses taken out, so an entry whose clause
-  names what was typed comes lower:
+- **Known effects of the second addendum's rules** (listed in 0157's PR;
+  the 2026-01 release, the same on #342's seed; the first two open, the
+  third resolved by the third addendum). A `q` with the word with still
+  has the clauses taken out, so an entry whose clause names what was
+  typed comes lower:
   - Of the 305,791 probe queries, 14 change order against 0152 this way:
     10 two-word queries such as "measles with", "rubella with", "varicella
     with" and "zoster with", which now put an entry with a complication
@@ -2651,26 +2711,25 @@ The number 0157 is a booking, given at integration in release order.
     foreign body and KA84.5 (... with or without concomitant diffuse
     intravascular coagulation). No answer tried moves: each stays first
     for its queries.
-  - A `q` with the word with and "w/o", "w.o" or "w/out" (not the word
-    without) has the clause typed after "w/o" taken out too, as in 9 of
-    the 93 "w/o" titles and 5 of the 40 "w/out" ones: "drug-induced or
-    toxic liver disease with chronic hepatitis w/o cirrhosis" puts DB95.10
-    (with cirrhosis) first and DB95.11, the entry typed, 4th (19th on 0152,
-    2nd on the design note's body); "syndromes with multiple structural
-    anomalies, w/o predominant body system involvement" puts LD2F 5th (4th
-    on 0152). The o of "w/o" also counts, towards "Other", "of" and "or":
-    "hiv disease clinical stage 4 with tb w/o malaria" puts 1C61.3Y Other
-    specified HIV disease clinical stage 4 associated with malaria first,
-    and 1C60.3 (with tuberculosis) 5th (2nd on 0152, 8th on the design
-    note's body). The same on the first addendum's body.
-  - "w/" is the word w, not the word with, so a `q` typed with it keeps
-    0152's order, with the opposite meaning first where 0152 has it:
-    "varicella w/ complication" puts 1E90.0 Varicella without complication
-    first, "malaria w/ complication" 1F41.Z and 1F42.Z (both without
-    complication), "needle stick w/ injury" QA8F Needle stick without
-    injury or harm, and "migraine w/ aura" 8A80.0 Migraine without aura
-    second; the first addendum's body put the entries with first. Typed
-    with the word with, each puts an entry with first.
+  - Resolved by the third addendum (shorthand read in the count): a `q`
+    with the word with and "w/o", "w.o" or "w/out" had the clause typed
+    after "w/o" taken out too, and the o of "w/o" counted towards "Other",
+    "of" and "or": "drug-induced or toxic liver disease with chronic
+    hepatitis w/o cirrhosis" put DB95.10 (with cirrhosis) first and
+    DB95.11, the entry typed, 4th (19th on 0152); "syndromes with multiple
+    structural anomalies, w/o predominant body system involvement" put
+    LD2F 5th (4th on 0152); and "hiv disease clinical stage 4 with tb w/o
+    malaria" put 1C61.3Y Other specified HIV disease clinical stage 4
+    associated with malaria first and 1C60.3 5th (2nd on 0152). Now
+    DB95.11 and LD2F come first, and the hiv `q` puts the 1C62.3 family
+    first and 1C60.3 7th (a known limit, above). And "w/" was the word w,
+    not the word with, so a `q` typed with it kept 0152's order, with the
+    opposite meaning first: "varicella w/ complication" put 1E90.0
+    Varicella without complication first, "malaria w/ complication"
+    1F41.Z and 1F42.Z (both without complication), "needle stick w/
+    injury" QA8F Needle stick without injury or harm, and "migraine w/
+    aura" 8A80.0 Migraine without aura second. Now each puts an entry with
+    first (1E90.Y, 1F41.Y, PK81.F, 8A80.1), and 8A80.0 comes 4th.
 - **Release:** before the first ICD-11 release is activated. It rides
   alone, or only with files of 0155-0159 (not 0156, which goes alone),
   never with the sprint's files or 0178-0180 (Rahman's rule for lane D's
