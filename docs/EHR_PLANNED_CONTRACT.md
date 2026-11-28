@@ -3646,6 +3646,7 @@ Who gets a notice:
 When a notice is written:
 - By four database triggers (0159), after each insert into `lab.result_releases`, `lab.result_invalidations`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals and invalidations in SQL.
 - Routed work is found through the route reports that 0086's return triggers write just before, so 0090's late corrections write notices too.
+- The notice's times are the database's: `createdAt` when the notice was written, `lastEventAt` when an event last changed it. An event's own time (a release's `occurredAt`, set by the workstation) is never used, so a workstation clock behind or ahead can neither bring a notice to the sweep early nor pin it to the top. The event's own time stays on the result or dispensing, which the result page shows.
 - A notice never stops the event. One that cannot be written leaves a row in an owner-only gaps table and a warning, with no patient id; the count check before switch-on must find none.
 - The owner can stop the triggers with a switch row in the database, without DDL.
 
@@ -3695,7 +3696,7 @@ Notice:
 ```
 
 - `version` changes whenever the notice does (a merged event, read, Seen). Mark read sends it back.
-- `createdAt` is the first event's time and `lastEventAt` the latest. A merged notice moves `lastEventAt`, and the list is sorted by it.
+- `createdAt` is when the notice was written and `lastEventAt` when an event last changed it, both by the database's clock, never an event's own time. A merged notice moves `lastEventAt`, and the list is sorted by it.
 - `order.type` is `lab_request` or `prescription`. `order.display` is the test or medicine name.
 - `order.routeId` is the order route for an order sent to another facility. "Open result" then opens the result returned through that route (sections 21-24). For the hospital's own work it is `null`, and the clinician opens the result with today's reads, for example `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results`.
 - `patient` is the waiting-list card shape (EHR-C7). The patient and the display come from the order, as the recipient may read it now. So after an ID-8b merge a notice shows the kept record, never the old one.
@@ -3747,7 +3748,7 @@ Mark Seen:
 - Allowed on any notice. Required only for critical ones (owner decision Q128 A, 19 Nov 2026).
 - Seen is final. It records the time, the account and the membership. Seen again changes nothing.
 
-Keeping (proposed, owner item 3 with the DPO): a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. An unread ordinary notice goes 90 days after its last event. A critical notice that is not Seen is never removed. A notice under an unreleased legal hold on the patient, the recipient or the Seen account is kept. Gap rows are kept 90 days. ehr-api sweeps every 10 minutes while `ORDER_NOTICES_ENABLED` is on.
+Keeping (proposed, owner item 3 with the DPO): a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. An unread ordinary notice goes 90 days after its last event. A critical notice that is not Seen is never removed. A notice under an unreleased legal hold on the patient, the recipient or the Seen account is kept. Gap rows are kept 90 days. All of these times are the database's. ehr-api sweeps every 10 minutes while `ORDER_NOTICES_ENABLED` is on.
 
 Audit:
 - Each list read: one `ehr.order-notice.list` row (count, patient ids shown) plus one `ehr.order-notice.list.shown` row per patient shown, as EHR-C7 does.

@@ -18,7 +18,8 @@
 --      lab_result_corrected; a version flagged critical_candidate is
 --      lab_result_critical (needs Seen), a correction too (critical, then
 --      corrected, then ready); a second result on the order merges into the
---      unread ready notice (count 2, version 2, last event and source moved);
+--      unread ready notice (count 2, version 2, last event and source moved;
+--      the last event is the database's time of the merge);
 --   3. own pharmacy work at GH (0133's send): the first fill is
 --      prescription_dispensed, a refill writes nothing, each reversal (the
 --      refill's too) is dispensing_reversed, merged while unread;
@@ -71,6 +72,10 @@
 --      kept: critical notices never Seen, a read one inside 90 days, and
 --      anything under an unreleased hold on the patient, the recipient or
 --      the Seen account; a released hold keeps nothing; the batch's bounds;
+--      17h, undone: the workstation's clock: a release 100 days back merges
+--      into an unread notice at the database's time, so the sweep keeps it;
+--      one a day ahead is at the database's time, so a later one lists
+--      above it;
 --  18. other lanes' triggers: 0159 taken away, then the file run as
 --      written (psql \ir): with Billing's two it applies; another lane's
 --      trigger, Billing's name with another type, and Billing's reversal
@@ -273,8 +278,10 @@ begin
   return check_id;
 end
 $f$;
--- lab-api's release statement, as the session's member.
-create function pg_temp.release_as(result uuid, version_number bigint, check_id uuid, key text)
+-- lab-api's release statement, as the session's member. released_at is
+-- lab-api's occurredAt, the workstation's clock: now unless a time is given.
+create function pg_temp.release_as(result uuid, version_number bigint, check_id uuid, key text,
+  released timestamptz default null)
 returns void language plpgsql as $f$
 declare head record;
 begin
@@ -283,8 +290,9 @@ begin
   insert into lab.result_releases (verification_id, result_id, execution_id, patient_id, facility_id, result_version,
     released_by, released_by_membership_id, released_at, reason, idempotency_key, request_sha256, correlation_id)
   values (check_id, result, head.execution_id, head.patient_id, head.facility_id, version_number,
-    current_setting('hid.test.actor_account')::uuid, current_setting('app.membership_id')::uuid, clock_timestamp(),
-    'Released to the requester', key, repeat('b', 64), current_setting('app.correlation_id'));
+    current_setting('hid.test.actor_account')::uuid, current_setting('app.membership_id')::uuid,
+    coalesce(released, clock_timestamp()), 'Released to the requester', key, repeat('b', 64),
+    current_setting('app.correlation_id'));
 end
 $f$;
 -- A prescription by DA for patient n (1 P, 2 Q, 3 N), active, with refills
@@ -1217,12 +1225,15 @@ reset role;
 select pg_temp.same('2b-2e precedence (critical, then corrected, then ready) and the merge of ready per order: A',
   pg_temp.notices(pg_temp.id('lr_a')),
   'lab_result_ready:2:2 lab_result_corrected:1:1 lab_result_critical:1:1:needs-seen');
-select pg_temp.same('2c the merged notice moved its last event and source to A2; its first event stays A1''s',
-  (select format('%s %s %s', (notice ->> 'result_id')::uuid = pg_temp.id('res_a2'),
+select pg_temp.same('2c the merged notice moved its source to A2 and its last event to the database''s time of the '
+    || 'merge; its first event and created_at stay as written',
+  (select format('%s %s %s %s', (notice ->> 'result_id')::uuid = pg_temp.id('res_a2'),
      (notice ->> 'first_event_at')::timestamptz < (notice ->> 'last_event_at')::timestamptz,
-     (notice ->> 'last_event_at')::timestamptz = (select release.released_at from lab.result_releases release
-                                                  where release.result_id = pg_temp.id('res_a2')))
-     from pg_temp.notice(pg_temp.id('lr_a'), 'lab_result_ready') notice), 't t t');
+     (notice ->> 'last_event_at')::timestamptz between (select release.released_at from lab.result_releases release
+                                                        where release.result_id = pg_temp.id('res_a2'))
+                                                   and clock_timestamp(),
+     notice ->> 'first_event_at' = notice ->> 'created_at')
+     from pg_temp.notice(pg_temp.id('lr_a'), 'lab_result_ready') notice), 't t t t');
 select pg_temp.same('2d a first release flagged critical: lab_result_critical, needs Seen',
   pg_temp.notices(pg_temp.id('lr_b')), 'lab_result_critical:1:1:needs-seen');
 select pg_temp.same('2e a critical correction keeps its result and version (the critical key)',
@@ -1764,8 +1775,8 @@ select pg_temp.same('12j page 1 ends at the chosen notice, cut there at tier 0, 
   || (current_setting('hid.test.newest_id') = any (string_to_array(current_setting('hid.test.page_one'), ',')))::text,
   'true 0 true');
 select ehr.order_notice_write(notice.order_kind, notice.order_id, notice.patient_id, notice.order_route_id, notice.kind,
-  clock_timestamp(), notice.source_table, notice.source_row_id, notice.result_id, notice.result_version,
-  notice.dispensing_id, notice.recipient_account_id, notice.ordering_facility_id)
+  notice.source_table, notice.source_row_id, notice.result_id, notice.result_version, notice.dispensing_id,
+  notice.recipient_account_id, notice.ordering_facility_id)
   from ehr.order_notices notice where notice.id = current_setting('hid.test.cut_id')::uuid;
 select pg_temp.same('12j it merged an event and moved to the newest ordinary place',
   (select (notice.event_count >= 2 and notice.last_event_at = (select max(other.last_event_at) from ehr.order_notices other
@@ -2066,6 +2077,55 @@ select pg_temp.same('17g a batch of one: one notice and one gap; a batch of 0 or
   || split_part(pg_temp.sweep('order-notices-sweep-17g3', 1001), ' |', 1),
   '2 | 22023 ORDER_NOTICE_SWEEP_BATCH_INVALID | 22023 ORDER_NOTICE_SWEEP_BATCH_INVALID');
 rollback to savepoint sweep_case;
+-- 17h. The workstation's clock (Rahman's 7230720975 item 2; the clinical
+-- owner's call): the notice's times are the database's. LA releases A7 with
+-- released_at 100 days back: it merges into A's unread ready notice (moved
+-- 91 days back above), whose last event becomes the database's time of the
+-- merge, so the sweep keeps it; with the release's own time it would have
+-- gone, unseen. LA releases Q2 with released_at a day ahead: its notice is
+-- at the database's time, not tomorrow, so B2, released after it, lists
+-- above it. Undone.
+select set_config('hid.test.res_a7', pg_temp.own_result(pg_temp.id('item_a'), 'a7', 'normal', 12.8)::text, true),
+  set_config('hid.test.res_q2', pg_temp.own_result(pg_temp.id('item_q'), 'q2', 'normal', 13.2)::text, true),
+  set_config('hid.test.res_b2', pg_temp.own_result(pg_temp.id('item_b'), 'b2', 'normal', 13.4)::text, true);
+select set_config('hid.test.clock_before', clock_timestamp()::text, true);
+set local role hid_lab_api_runtime;
+select pg_temp.as_member(14);
+select pg_temp.same('17h LA releases A7 (released_at 100 days back), Q2 (a day ahead), then B2 (now)',
+  pg_temp.try(format($s$select pg_temp.release_as(%L, 1, %L, 'order-notices-release-a7-1',
+    clock_timestamp() - interval '100 days')$s$, pg_temp.id('res_a7'), pg_temp.id('a7_check_1'))) || ' '
+  || pg_temp.try(format($s$select pg_temp.release_as(%L, 1, %L, 'order-notices-release-q2-1',
+    clock_timestamp() + interval '1 day')$s$, pg_temp.id('res_q2'), pg_temp.id('q2_check_1'))) || ' '
+  || pg_temp.try(format($s$select pg_temp.release_as(%L, 1, %L, 'order-notices-release-b2-1')$s$, pg_temp.id('res_b2'),
+    pg_temp.id('b2_check_1'))), 'ok ok ok');
+reset role;
+select pg_temp.same('17h each notice''s last event is the database''s time of its event, whatever released_at says; '
+    || 'A''s merged ready notice has 2 events and its first event kept',
+  (select string_agg(format('%s:%s:%s', case notice.order_id when pg_temp.id('lr_a') then 'A'
+       when pg_temp.id('lr_q') then 'Q' else 'B' end, notice.event_count,
+       notice.last_event_at between current_setting('hid.test.clock_before')::timestamptz and clock_timestamp()), ' '
+       order by notice.last_event_at)
+     from ehr.order_notices notice
+    where notice.kind = 'lab_result_ready' and notice.read_at is null
+      and notice.order_id in (pg_temp.id('lr_a'), pg_temp.id('lr_q'), pg_temp.id('lr_b')))
+  || ' | ' || (select (notice ->> 'first_event_at')::timestamptz < current_setting('hid.test.clock_before')::timestamptz
+                 from pg_temp.notice(pg_temp.id('lr_a'), 'lab_result_ready') notice)::text,
+  'A:2:t Q:1:t B:1:t | true');
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(11);
+select pg_temp.same('17h DA''s unread list after the critical notices: B2, then Q2, then A (newest first by the database''s '
+    || 'times)',
+  (select string_agg(case listing.order_id when pg_temp.id('lr_a') then 'A' when pg_temp.id('lr_q') then 'Q'
+       when pg_temp.id('lr_b') then 'B' else '?' end, ' ' order by listing.ordinality)
+     from ehr.list_order_notices('unread', null, null, null, 5) with ordinality listing where not listing.needs_seen),
+  'B Q A');
+reset role;
+select pg_temp.same('17h the sweep keeps A''s ready notice (its last event is now), and B2''s and Q2''s',
+  pg_temp.sweep('order-notices-sweep-17h') || ' | ' || (select count(*) from ehr.order_notices notice
+    where notice.kind = 'lab_result_ready' and notice.read_at is null
+      and notice.order_id in (pg_temp.id('lr_a'), pg_temp.id('lr_q'), pg_temp.id('lr_b'))),
+  '20 | R5 Q1 read89 +3 | gaps 1 | 3');
+rollback to savepoint sweep_case;
 
 -- 18. Other lanes' triggers on the four tables (the file's section 0 g and
 -- its post-check). 0159 is taken away for this transaction (its triggers,
@@ -2218,9 +2278,9 @@ select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 124 then
+  if currval('pg_temp.order_notices_passed') is distinct from 128 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 124;
+      currval('pg_temp.order_notices_passed'), 128;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;

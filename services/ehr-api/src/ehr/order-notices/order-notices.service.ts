@@ -99,9 +99,12 @@ export interface OrderNotice {
   kind: string;
   /** Sent back with mark read; it changes when the notice does (a merged event, read, Seen). */
   version: number;
-  /** The first event's time. */
+  /**
+   * When the notice was written: the database's clock (0159), never the event's own time, which a workstation
+   * sets (a release's occurredAt) and which stays on the result or dispensing it points to.
+   */
   createdAt: string;
-  /** The latest event's time (a merged notice moves it). */
+  /** When an event last changed the notice (a merged notice moves it): the database's clock too. */
   lastEventAt: string;
   count: number;
   readAt: string | null;
@@ -383,9 +386,10 @@ export function translate(error: unknown): DomainProblem {
 
 /**
  * Removes notices past their time every 10 minutes, through 0159's sweeper
- * (90 days after reading or Seen, or after the last event while unread; a
- * critical notice never Seen stays; anything under a legal hold stays), with
- * one expire audit row each. It reads only the notice tables, so it runs as
+ * (90 days after reading or Seen, or after the last event while unread, all
+ * by the database's clock; a critical notice never Seen stays; anything under
+ * a legal hold stays), with one expire audit row each. It reads only the
+ * notice tables, so it runs as
  * the system. Only while ORDER_NOTICES_ENABLED is on (the count check comes
  * before the first sweep); never in tests. A failure is logged once with no
  * identifier and tried again next time.

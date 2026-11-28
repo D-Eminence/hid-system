@@ -76,6 +76,18 @@
 --    CONFLICT on the merge key, whose arbiter repeats the index predicate,
 --    adds 1 to the count, moves the last event and its source ids, and adds
 --    1 to row_version.
+--    The notice's times are the database's (Rahman's 7230720975 item 2; the
+--    clinical owner's call): first_event_at and created_at are
+--    clock_timestamp() when the notice is written, and last_event_at is
+--    clock_timestamp() when an event last changed it, so last_event_at
+--    never falls behind first_event_at and a merge never moves it back. An
+--    event's own time (released_at, which lab-api takes from the
+--    workstation's occurredAt and nothing bounds; occurred_at; dispensed_at;
+--    reversed_at) is not used by this file. It stays on the source row and
+--    the route report, which the result and dispensing pages show; the
+--    notice points to it by its source ids. So a workstation clock behind
+--    or ahead can neither bring an unread notice to the sweep early nor pin
+--    one to the top of the list.
 --    A trigger never reads ehr.order_notices (it only inserts, with ON
 --    CONFLICT): a plain read there made two SERIALIZABLE releases on
 --    different orders fail, 3 times in 3 (Rahman). Their bodies name no EHR
@@ -144,7 +156,9 @@
 --    Seen stays (owner item 3, proposed). A notice under an unreleased legal
 --    hold on its recipient, its Seen account or its patient is kept. It
 --    reads only the two tables and, through ehr.order_notice_held, the
---    holds, so it works inside withSystemTransaction.
+--    holds, so it works inside withSystemTransaction. Every time it uses is
+--    the database's (the cutoff is clock_timestamp() less 90 days; the
+--    notice's times are the database's, N4).
 -- N7 ehr.order_notice_held(patient, recipient, seen by): plpgsql, owned by
 --    platform.legal_holds' owner (whose policy alone reads the holds), with
 --    EXECUTE for this file's owner only, as 0141's.
@@ -372,19 +386,15 @@ begin
   -- e. Every column the new bodies read, by name and type. The decision is
   -- an EXISTS over the absent columns (never null); the list only names them.
   with expected(schema_name, relation_name, column_names) as (values
-         ('lab', 'result_releases', array['id uuid', 'result_id uuid', 'execution_id uuid', 'result_version bigint',
-           'released_at timestamp with time zone']),
-         ('lab', 'result_invalidations', array['id uuid', 'result_id uuid', 'result_version bigint',
-           'occurred_at timestamp with time zone']),
+         ('lab', 'result_releases', array['id uuid', 'result_id uuid', 'execution_id uuid', 'result_version bigint']),
+         ('lab', 'result_invalidations', array['id uuid', 'result_id uuid', 'result_version bigint']),
          ('lab', 'result_revisions', array['result_id uuid', 'version bigint', 'abnormal_flag text']),
          ('lab', 'test_executions', array['id uuid', 'requested_test_id uuid']),
          ('lab', 'work_item_requested_tests', array['id uuid', 'work_item_id uuid']),
          ('lab', 'work_items', array['id uuid', 'patient_id uuid', 'ordering_facility_id uuid',
            'source_ehr_order_id uuid', 'requested_by uuid', 'order_route_id uuid']),
-         ('pharmacy', 'dispensings', array['id uuid', 'work_item_id uuid', 'dispensed_at timestamp with time zone',
-           'fill_number smallint']),
-         ('pharmacy', 'dispensing_reversals', array['id uuid', 'dispensing_id uuid', 'work_item_id uuid',
-           'reversed_at timestamp with time zone']),
+         ('pharmacy', 'dispensings', array['id uuid', 'work_item_id uuid', 'fill_number smallint']),
+         ('pharmacy', 'dispensing_reversals', array['id uuid', 'dispensing_id uuid', 'work_item_id uuid']),
          ('pharmacy', 'work_items', array['id uuid', 'patient_id uuid', 'ordering_facility_id uuid',
            'source_ehr_prescription_id uuid', 'prescribed_by uuid', 'order_route_id uuid']),
          ('ehr', 'order_routes', array['id uuid', 'kind text', 'patient_id uuid', 'ordering_facility_id uuid',
@@ -831,33 +841,38 @@ $$;
 
 -- N4: writing one notice. A critical one never merges (its key: the result
 -- and version, on conflict nothing); the rest merge per order while unread
--- (the arbiter repeats the merge key's predicate).
+-- (the arbiter repeats the merge key's predicate). Its times are the
+-- database's, taken once here: written (first_event_at, last_event_at and
+-- created_at), and last changed (last_event_at on a merge). No event's own
+-- time is passed in.
 create function ehr.order_notice_write(notice_order_kind text, notice_order_id uuid, notice_patient_id uuid,
-  notice_route_id uuid, notice_kind text, notice_event_at timestamptz, notice_source_table text,
-  notice_source_row_id uuid, notice_result_id uuid, notice_result_version bigint, notice_dispensing_id uuid,
-  notice_recipient_account_id uuid, notice_ordering_facility_id uuid)
+  notice_route_id uuid, notice_kind text, notice_source_table text, notice_source_row_id uuid,
+  notice_result_id uuid, notice_result_version bigint, notice_dispensing_id uuid, notice_recipient_account_id uuid,
+  notice_ordering_facility_id uuid)
 returns void
 language plpgsql
 volatile
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
+declare
+  changed_at timestamptz := clock_timestamp();
 begin
   if notice_kind = 'lab_result_critical' then
     insert into ehr.order_notices (order_kind, order_id, patient_id, order_route_id, kind, first_event_at,
       last_event_at, source_table, source_row_id, result_id, result_version, dispensing_id, recipient_account_id,
-      ordering_facility_id, needs_seen)
-    values (notice_order_kind, notice_order_id, notice_patient_id, notice_route_id, notice_kind, notice_event_at,
-      notice_event_at, notice_source_table, notice_source_row_id, notice_result_id, notice_result_version,
-      notice_dispensing_id, notice_recipient_account_id, notice_ordering_facility_id, true)
+      ordering_facility_id, needs_seen, created_at)
+    values (notice_order_kind, notice_order_id, notice_patient_id, notice_route_id, notice_kind, changed_at,
+      changed_at, notice_source_table, notice_source_row_id, notice_result_id, notice_result_version,
+      notice_dispensing_id, notice_recipient_account_id, notice_ordering_facility_id, true, changed_at)
     on conflict (result_id, result_version) where needs_seen do nothing;
   else
     insert into ehr.order_notices as notice (order_kind, order_id, patient_id, order_route_id, kind,
       first_event_at, last_event_at, source_table, source_row_id, result_id, result_version, dispensing_id,
-      recipient_account_id, ordering_facility_id, needs_seen)
-    values (notice_order_kind, notice_order_id, notice_patient_id, notice_route_id, notice_kind, notice_event_at,
-      notice_event_at, notice_source_table, notice_source_row_id, notice_result_id, notice_result_version,
-      notice_dispensing_id, notice_recipient_account_id, notice_ordering_facility_id, false)
+      recipient_account_id, ordering_facility_id, needs_seen, created_at)
+    values (notice_order_kind, notice_order_id, notice_patient_id, notice_route_id, notice_kind, changed_at,
+      changed_at, notice_source_table, notice_source_row_id, notice_result_id, notice_result_version,
+      notice_dispensing_id, notice_recipient_account_id, notice_ordering_facility_id, false, changed_at)
     on conflict (order_kind, order_id, kind) where read_at is null and not needs_seen
     do update set event_count = notice.event_count + 1, last_event_at = excluded.last_event_at,
       source_table = excluded.source_table, source_row_id = excluded.source_row_id,
@@ -918,8 +933,7 @@ begin
       chosen_kind := case when report_flag = 'critical_candidate' then 'lab_result_critical'
                           when released_before then 'lab_result_corrected' else 'lab_result_ready' end;
       perform ehr.order_notice_write('lab_request', route_order_id, route_patient_id, report_route_id, chosen_kind,
-        new.released_at, 'lab.result_releases', new.id, new.result_id, new.result_version, null, route_orderer_id,
-        route_facility_id);
+        'lab.result_releases', new.id, new.result_id, new.result_version, null, route_orderer_id, route_facility_id);
       return null;
     end if;
     select item.id, item.order_route_id, item.source_ehr_order_id, item.patient_id, item.ordering_facility_id,
@@ -947,8 +961,7 @@ begin
     chosen_kind := case when released_flag = 'critical_candidate' then 'lab_result_critical'
                         when released_before then 'lab_result_corrected' else 'lab_result_ready' end;
     perform ehr.order_notice_write('lab_request', item_order_id, item_patient_id, null, chosen_kind,
-      new.released_at, 'lab.result_releases', new.id, new.result_id, new.result_version, null, item_requester_id,
-      item_facility_id);
+      'lab.result_releases', new.id, new.result_id, new.result_version, null, item_requester_id, item_facility_id);
   exception when others then
     get stacked diagnostics failure_state = returned_sqlstate;
     if failure_state = '40001'
@@ -995,8 +1008,8 @@ begin
       from ehr.order_routes route
      where route.id = report_route_id;
     perform ehr.order_notice_write('lab_request', route_order_id, route_patient_id, report_route_id,
-      'lab_result_withdrawn', new.occurred_at, 'lab.result_invalidations', new.id, new.result_id,
-      new.result_version, null, route_orderer_id, route_facility_id);
+      'lab_result_withdrawn', 'lab.result_invalidations', new.id, new.result_id, new.result_version, null,
+      route_orderer_id, route_facility_id);
   exception when others then
     get stacked diagnostics failure_state = returned_sqlstate;
     if failure_state = '40001'
@@ -1050,8 +1063,8 @@ begin
         from ehr.order_routes route
        where route.id = report_route_id;
       perform ehr.order_notice_write('prescription', route_order_id, route_patient_id, report_route_id,
-        'prescription_dispensed', new.dispensed_at, 'pharmacy.dispensings', new.id, null, null, new.id,
-        route_orderer_id, route_facility_id);
+        'prescription_dispensed', 'pharmacy.dispensings', new.id, null, null, new.id, route_orderer_id,
+        route_facility_id);
       return null;
     end if;
     select item.id, item.order_route_id, item.source_ehr_prescription_id, item.patient_id, item.ordering_facility_id,
@@ -1066,7 +1079,7 @@ begin
       return null;
     end if;
     perform ehr.order_notice_write('prescription', item_order_id, item_patient_id, null, 'prescription_dispensed',
-      new.dispensed_at, 'pharmacy.dispensings', new.id, null, null, new.id, item_prescriber_id, item_facility_id);
+      'pharmacy.dispensings', new.id, null, null, new.id, item_prescriber_id, item_facility_id);
   exception when others then
     get stacked diagnostics failure_state = returned_sqlstate;
     if failure_state = '40001'
@@ -1117,8 +1130,8 @@ begin
         from ehr.order_routes route
        where route.id = report_route_id;
       perform ehr.order_notice_write('prescription', route_order_id, route_patient_id, report_route_id,
-        'dispensing_reversed', new.reversed_at, 'pharmacy.dispensing_reversals', new.id, null, null,
-        new.dispensing_id, route_orderer_id, route_facility_id);
+        'dispensing_reversed', 'pharmacy.dispensing_reversals', new.id, null, null, new.dispensing_id,
+        route_orderer_id, route_facility_id);
       return null;
     end if;
     select item.id, item.order_route_id, item.source_ehr_prescription_id, item.patient_id, item.ordering_facility_id,
@@ -1133,8 +1146,7 @@ begin
       return null;
     end if;
     perform ehr.order_notice_write('prescription', item_order_id, item_patient_id, null, 'dispensing_reversed',
-      new.reversed_at, 'pharmacy.dispensing_reversals', new.id, null, null, new.dispensing_id, item_prescriber_id,
-      item_facility_id);
+      'pharmacy.dispensing_reversals', new.id, null, null, new.dispensing_id, item_prescriber_id, item_facility_id);
   exception when others then
     get stacked diagnostics failure_state = returned_sqlstate;
     if failure_state = '40001'
@@ -1642,7 +1654,7 @@ $$;
 -- definers to the EHR runtime only; every other new function to no role
 -- (the hold test to this file's owner, below); the three tables to no role.
 revoke all on function ehr.order_notice_gap(text, uuid, text, text, text, text),
-  ehr.order_notice_write(text, uuid, uuid, uuid, text, timestamptz, text, uuid, uuid, bigint, uuid, uuid, uuid),
+  ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
   ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_dispensing(),
   ehr.order_notice_from_reversal(), ehr.order_notice_session(), ehr.order_notice_summary(),
   ehr.list_order_notices(text, integer, timestamptz, uuid, integer), ehr.mark_order_notices_read(uuid[], bigint[]),
@@ -1667,7 +1679,7 @@ end
 $$;
 
 comment on table ehr.order_notices is
-  '0159 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result, a first fill dispensed, a reversal. Ids and times only. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
+  '0159 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result, a first fill dispensed, a reversal. Ids and times only; the times are the database''s (written, last changed), never an event''s own. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
 comment on table ehr.order_notice_gaps is
   '0159 ORD-11: one row for each notice a trigger could not write (time, source table and row, SQLSTATE or reason, kind and order kind when known). No patient id. Must stay empty; kept 90 days. The owner''s only.';
 comment on table ehr.order_notice_switch is
@@ -1704,12 +1716,12 @@ begin
   with expected(proc_name, argument_types, digest, volatility, result_type, grantee) as (values
          ('order_notice_gap', 'text, uuid, text, text, text, text', '22733d2193027258da5503c0c563f05b', 'v', 'void',
            'none'),
-         ('order_notice_write', 'text, uuid, uuid, uuid, text, timestamp with time zone, text, uuid, uuid, bigint, '
-           || 'uuid, uuid, uuid', 'fc55e8900fa03a063d5428234337c9c6', 'v', 'void', 'none'),
-         ('order_notice_from_release', '', '34a356dce0a8dd0e6c9e9c613cbb83c0', 'v', 'trigger', 'none'),
-         ('order_notice_from_invalidation', '', 'f15b8075ace705fb025fe675d55bcb4a', 'v', 'trigger', 'none'),
-         ('order_notice_from_dispensing', '', 'a526d6a82bee5c9f7164890d923ef6cb', 'v', 'trigger', 'none'),
-         ('order_notice_from_reversal', '', 'f0975a6399d2c4b9105400cb421d4317', 'v', 'trigger', 'none'),
+         ('order_notice_write', 'text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid',
+           'f7039e6262460366334a7683335120ba', 'v', 'void', 'none'),
+         ('order_notice_from_release', '', '009826f998317873128e7c9c94c9bfa2', 'v', 'trigger', 'none'),
+         ('order_notice_from_invalidation', '', '54e6330ba0a7165338d2173ff3bcf27e', 'v', 'trigger', 'none'),
+         ('order_notice_from_dispensing', '', 'd673b14a75b6bd23dc34e4c275c844e5', 'v', 'trigger', 'none'),
+         ('order_notice_from_reversal', '', '6d8e625b7539a003915426ed928b912a', 'v', 'trigger', 'none'),
          ('order_notice_session', '', '0210fa4a467418f4b0ca3958b72a3629', 's',
            'TABLE(actor_subject text, actor_account uuid, actor_membership uuid, actor_facility uuid, '
            || 'actor_organization uuid, actor_correlation text, actor_purpose text, lab_allowed boolean, '

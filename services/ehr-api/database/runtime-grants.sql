@@ -2116,7 +2116,7 @@ grant execute on function ehr.order_notice_summary(),
 revoke all on function ehr.order_notice_summary(), ehr.list_order_notices(text, integer, timestamptz, uuid, integer),
   ehr.mark_order_notices_read(uuid[], bigint[]), ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer),
   ehr.order_notice_session(), ehr.order_notice_gap(text, uuid, text, text, text, text),
-  ehr.order_notice_write(text, uuid, uuid, uuid, text, timestamptz, text, uuid, uuid, bigint, uuid, uuid, uuid),
+  ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
   ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_dispensing(),
   ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid) from public;
 revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch from public;
