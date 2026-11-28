@@ -1955,9 +1955,11 @@ Built on 26 Nov 2026 (lane D) as Ola's design note on hid-system#258
 (7192389223) sets out. It takes Rahman's reviews 7167521757 and
 7167526411 and the coordinator's Billing decision 7177222281 (option 2).
 The number 0155 is a booking, given in release order at integration. It
-is written on staging `0cfddcc9` (Release E) and uses only 0149's and
-0152's objects. Lab tests and diagnoses by name only are 0156, a later
-file released alone.
+was written on staging `0cfddcc9` (Release E) and uses only 0149's and
+0152's objects; the branch has Release G (`75fbc62a`, 0154) merged since
+28 Nov 2026, so it holds 0001-0155 with no gap. Rahman's review of #347
+(7229814968) and Ola's calls on it (#258, 7241746749) are in. Lab tests
+and diagnoses by name only are 0156, a later file released alone.
 
 - **Built:** `ehr.catalog_facility_items`, its guard, the write check
   `ehr.facility_item_write_allowed()`, the search
@@ -2009,7 +2011,11 @@ file released alone.
   - The diagnosis search reads no facility item and stays as it was.
 - **Limits:**
   - at most 500 active items of each kind per facility
-    (`FACILITY_ITEM_LIMIT`), bringing an item back included;
+    (`FACILITY_ITEM_LIMIT`), bringing an item back included. The cap is
+    exact under READ COMMITTED (ehr-api's), and an add or a re-activation
+    under any other isolation level is refused
+    (`FACILITY_ITEM_READ_COMMITTED`); an item of another facility than the
+    session's is refused before the count (42501);
   - one active item per name and kind, in any letter case
     (`FACILITY_ITEM_EXISTS`), bringing an item back included; a withdrawn
     item's name is free;
@@ -2020,20 +2026,34 @@ file released alone.
     character in any text;
   - the list answers at most 1,000 items, with `more`.
 - **Privacy gate (Ola's call as clinical owner of the list).** A facility
-  test's code is a UUID, so only its name can keep it out of the
-  patient's own record chat. The same images carry a longer sensitive-test
-  list, in ehr-api (`patient-evidence.policy.ts`) and in lab-api's copy
-  (`patient-results.service.ts`):
-  - the HIV rapid-test kits named alone: Determine, Uni-Gold, Stat-Pak and
-    OraQuick (`determine`, `uni[ -]?gold`, `stat[ -]?pak`,
-    `ora[ -]?quick`);
-  - each initialism also written with dots or spaces ("R.V.S.",
-    "V.D.R.L.", "H.C.V.", "C.D.4"), made by one rule in both copies, so the
-    pattern stays one string (sha256 `1b7b625d...`, pinned in both specs);
-  - ehr-api's condition list gets the same forms ("R.V.D.", "R.V.I.",
-    "P.M.T.C.T.").
-  A false match hides a test the patient could have seen: the safe side.
-  Until these images are live, `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
+  item's code is a UUID, so only its name can keep it out of the
+  patient's own record chat. The same images carry a longer sensitive
+  list (tests, conditions and medicines in ehr-api's
+  `patient-evidence.policy.ts`; the test list in lab-api's copy,
+  `patient-results.service.ts`), made over six rounds of Ola's calls
+  (26 and 27 Nov 2026), each listed in its commit:
+  - **The any-separator rule.** Each initialism matches with any run of
+    marks that are not letters or digits, or none, between its letters,
+    then digits only ("R.V.S.", "V-D-R-L", "H C V", "C.D.4", "H.I.V1");
+    letters after a set-apart form are not read, so "Hb value" is not
+    H-B-V. A name of two or more parts matches with any marks or none
+    between them ("Viral-load", "CA 19.9", "Hep/B"); a few take narrower
+    marks where the wide form hid routine names (TP-PA, C section, and
+    "Ca" and a site).
+  - The HIV rapid-test kits named alone (Determine, Uni-Gold, Stat-Pak,
+    OraQuick), the programme tests, the cancer, pregnancy, genotype,
+    mental-health and violence tests, and in ehr-api the matching
+    conditions and the antiretroviral, hepatitis and PrEP medicines.
+  - **One string in both services.** lab-api builds the test pattern again
+    from the same initialisms and fragments, in the same order; its spec
+    checks the two strings are equal, and both query specs pin its sha256
+    (`6135ec93975cb095d34aa3ace2f8426b41aff46a7545458e9d9ea5f4957f66f7`).
+    The syntax means the same in PostgreSQL and JavaScript (no backslash
+    or quote, one look-ahead).
+  - A facility test's UUID code is never read as a name.
+  A false match hides a name the patient could have seen until a clinician
+  marks it discussed: the safe side. Until these images are live,
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
 - **Billing: option 2** (the coordinator's decision, 7177222281). Billing's
   0163 accepts `HID-FACILITY` codes for both kinds, and 0166's stock and
   0167's hooks match a facility item by its code pair, as they match a
@@ -2042,20 +2062,26 @@ file released alone.
     PostgreSQL writes it (36 characters, lower case); lab-api and
     pharmacy-api copy the order's pair into the work item unchanged;
   - the id is unique and never reused: it is the primary key, the guard
-    refuses any change to it, and rows are never deleted;
+    gives every add its own and refuses any change to it, and rows are
+    never deleted;
   - withdrawing keeps the row and its id, and bringing it back keeps the
     same id;
   - the code reaches an order from the search answer; the create routes do
     not change, so a hand-typed `HID-FACILITY` code is possible, and it
     matches a price only if one was set for that code.
-  If Billing's check ever reads the table, it relies on the name
-  `ehr.catalog_facility_items`, the columns `id`, `facility_id`, `kind`
-  (`medicine` for Billing's `drug`, and `lab_test`) and `active`, and the
-  owner read policy, which shows every facility: such a check must match
-  `facility_id` as well as `id`. Two questions are with the coordinator:
-  whether 0163's check reads the table (then Billing ships after 0155),
-  and whether 0167 should skip a routed prescription's `HID-FACILITY` code
-  from another facility.
+  Billing answered both open questions (#336, 26 Nov 2026: `6b92cc15`,
+  `bf8c995d`, `4ebcd57c`):
+  - 0163 reads `ehr.catalog_facility_items` dynamically, and only when it
+    exists, so neither file waits for the other;
+  - 0167 skips another facility's `HID-FACILITY` code (Rahman checked it
+    against 0155's table: facility B's item is refused).
+  Kept stable for those reads: the name `ehr.catalog_facility_items`, an
+  ordinary table owned by the schema owner (the owner of
+  `ehr.catalog_versions`); the columns `id`, `facility_id`, `kind`
+  (`medicine` for Billing's `drug`, and `lab_test`) and `active`; `kind`'s
+  values `medicine` and `lab_test` (otherwise 0163 refuses every facility
+  price, silently); and the owner read policy, which shows every facility,
+  so such a read must match `facility_id` as well as `id`.
 - **Release and rollback:** 0155, then ehr-api, lab-api (the sensitive
   list) and identity-api, then the website. Release G's (and E's) images
   never read the table and get the same status answer while a facility has

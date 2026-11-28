@@ -167,13 +167,19 @@
 -- What Billing relies on (coordinator, option 2, 7177222281). An order of a
 -- facility item carries the code system HID-FACILITY and the item's id as
 -- PostgreSQL writes it (36 characters, lower case). The id is the primary
--- key; F2 refuses any change to it and F3 any delete, so it is unique and
--- never reused. Withdrawing (active false) keeps the row and its id, and
--- re-activation brings back the same id. Kept stable for a later read by
--- Billing: the name ehr.catalog_facility_items; the columns id, facility_id,
--- kind (medicine, lab_test) and active; and the owner read policy (the
--- owner reads only through it under FORCE). That policy shows every
--- facility, so such a read must match facility_id as well as id.
+-- key; F2 gives every add its own and refuses any change to it, and F3
+-- any delete, so it is unique and never reused. Withdrawing (active false)
+-- keeps the row and its id, and re-activation brings back the same id.
+-- Billing's answers (#336, 26 November 2026: 6b92cc15, bf8c995d, 4ebcd57c):
+-- 0163 reads this table dynamically, only when it exists, so neither file
+-- waits for the other; 0167 skips another facility's HID-FACILITY code.
+-- Kept stable for those reads: the name ehr.catalog_facility_items, an
+-- ordinary table owned by the schema owner (the owner of
+-- ehr.catalog_versions); the columns id, facility_id, kind and active;
+-- kind's values medicine and lab_test (otherwise 0163 refuses every
+-- facility price, silently); and the owner read policy (the owner reads
+-- only through it under FORCE). That policy shows every facility, so such a
+-- read must match facility_id as well as id.
 --
 -- Locks, taken first (step 0), NOWAIT, in one attempt, as 0150 does: SHARE
 -- ROW EXCLUSIVE on auth.role_permissions (other writers wait; every reader,
