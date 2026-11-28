@@ -4,7 +4,8 @@
 -- 7167493074; the planned contract's ORD-6 section (Q124 A). The number is
 -- a booking, given in release order at integration (7168672285, decision
 -- 4); no migration number appears inside a function body, so renumbering
--- leaves every md5. Written on 0156 (#346, e59d6e30): this file requires
+-- leaves every md5. Written on 0156 (#346; at ab3c698e since its merge of
+-- Release G's 0154, which this branch carries): this file requires
 -- 0001-0153 and 0156 applied, and checks 0156 alone (its marker, below);
 -- it does not need 0154, 0155, 0157 or 0159. The declaration is signed
 -- separately, with this file's runtime-grants.sql block.
@@ -89,19 +90,23 @@
 -- section 3 do.
 -- - 0156's marker, and 0156 alone (7168672285, decision 3): its pair
 --   CHECKs lab_requests_test_code_pair_ck and work_items_test_code_pair_ck
---   (0156:614, :624), validated, on test_code_system and test_code
---   (section 0, by name, conkey and convalidated), and each printed CHECK
---   (((test_code_system IS NULL) = (test_code IS NULL))) (0156:797, :803;
+--   (0156:958, :968), validated, on test_code_system and test_code
+--   (section 0, by name, conkey and convalidated, as 0156's own section 0
+--   reads the constraints since its 48096389), and each printed CHECK
+--   (((test_code_system IS NULL) = (test_code IS NULL))) (0156:1141, :1147;
 --   section 2b, under the locks), else "0158: 0001-0153 and 0156 must be
---   applied first". 0156 validates both under its own locks (0156:615,
---   :625) and its post-check refuses otherwise (0156:813). Above 0156's
---   size bound 0156 refuses, nothing applied (0156:600-605); the pair
+--   applied first". 0156 validates both under its own locks (0156:959,
+--   :969) and its post-check refuses otherwise (0156:1157). Above 0156's
+--   size bounds (rows or bytes per table, 0156:929-934; the six tables'
+--   pages together, 0156:944-950) 0156 refuses, nothing applied; the pair
 --   checks would then go in NOT VALID with a follow-up file
---   (0156:217-218), and this marker would require that follow-up instead.
---   0154, 0155, 0157 and 0159 are not required.
+--   (0156:264-265), and this marker would require that follow-up instead.
+--   0154, 0155, 0157 and 0159 are not required. Re-measured on #346's
+--   ab3c698e: 0156's objects this file pins did not move (the CHECKs'
+--   printed form, the child validator's md5, the validator at efac1507).
 -- - The pins, md5 of prosrc (a function missing at its signature is a
 --   mismatch): lab.validate_work_item_child() at
---   9bc011f7583332dd3de12ce2a8e45753, as 0156:489 pins it. Why: its body
+--   9bc011f7583332dd3de12ce2a8e45753, as 0156:761 pins it. Why: its body
 --   allows ordinal 1 only, and a requested test equal to its parent
 --   (0073:58-62); ORD-6's one test per work item relies on that. And the
 --   readers the validator calls, as 0144:483-485 and 0148:386-388 pin
@@ -174,10 +179,13 @@
 --
 -- RELEASE. This file, signed with its runtime-grants.sql block and a
 -- release declaration that records the measured dry-run window (below), as
--- #330 was; after 0156's own release (0156 goes alone, 0156:10-11), never
+-- #330 was; after 0156's own release (0156 goes alone, 0156:14), never
 -- in 0155's release, and only with files of 0155-0159 (Rahman's advice;
 -- 0159 goes alone too: 7192223324), never with the sprint's 0160-0177 or
 -- with 0178-0180. The rule is by work, not by number: these are bookings.
+-- #350 is based on #346's branch, so merging it as GitHub offers would put
+-- 0156 and this file in one release: merge #350 only after 0156's release
+-- is applied (Rahman's review of this file, at integration).
 -- Then lab-api and ehr-api with the setting off, in either order; then the
 -- setting on (CDK on staging, Terraform in production); then the website.
 --
@@ -190,9 +198,12 @@
 -- - 0159 ORD-11 (built, #345 at 5857690e) pins lab.validate_work_item()
 --   at efac1507 (0159:428, its section 0f), locks neither ehr.lab_requests
 --   nor lab.work_items (0159:189-197, :206-209) and reads ehr.lab_requests
---   by id, never request_group_id (0159:136). It ships first, so this file
---   takes the later number, and a fresh install meets 0159's pin before
---   this file replaces the body: 0159's file does not move. Its suite
+--   by id, never request_group_id (0159:136). It ships first, so this
+--   file's final number must sort after 0159's (Rahman's review of this
+--   file, at integration): otherwise a fresh install applies this file
+--   first and 0159 refuses on its pin. Numbered after it, a fresh install
+--   meets 0159's pin before this file replaces the body: 0159's file does
+--   not move. Its suite
 --   does: database/tests/order-notices.integration.sql takes 0159 away and
 --   runs it again (pg_temp.take_0159_away(), then :run0159, from case
 --   18b), and on a build that carries this file too every such run stops
@@ -217,7 +228,13 @@
 -- - Billing's 0167 (#336, d637baa4) adds zz_billing_lab_work_item, AFTER
 --   INSERT on lab.work_items (0167:597), and pins that table's triggers by
 --   name and function (0167:158). This file adds no trigger there and
---   keeps the validator's name, so neither file refuses the other.
+--   keeps the validator's name, so neither file refuses the other. On a
+--   build with 0167, name-only-codes kept a stand-in trigger of that name
+--   and stopped at A6 ("already exists"), so its A10 and data-path cases
+--   did not run there (Rahman's review of this file, at integration):
+--   #346's 4749ad00 keeps Billing's own trigger instead, and with a
+--   zz_billing_lab_work_item trigger present both name-only-codes and
+--   lab-request-groups pass on this tree.
 --
 -- LOCKS. The precedent is 0143 (ACCESS EXCLUSIVE NOWAIT on ehr.lab_requests,
 -- 0143:85-92), with 0154's lesson on %rowtype. Section 2, one DO block,
@@ -272,8 +289,16 @@
 --   (0019:129), route result reports (0086:10121-10122), and route updates
 --   at commit (deferred, 0086:10116-10117).
 -- - ehr.order_routes, ACCESS SHARE: DDL only.
+-- Re-counted on #346's ab3c698e merged here (policies and the functions
+-- they call, by name, four levels): no policy reaches ehr.lab_requests,
+-- and the 35 policies on the 16 lab tables above join lab.work_items in
+-- their own text; none reaches either table through a function.
 -- Not waiting (Rahman): the outbox, imported evidence and observations,
--- and reads of route result reports. A chain-table read by a superuser or
+-- and reads of route result reports. Nor pharmacy-api's reads and writes
+-- or Lab's imported evidence, whose policies look up ehr.order_routes for
+-- a row whose consent check fails (0156's "What waits", Rahman's
+-- 7230409912, item 1): this file holds that table ACCESS SHARE only, which
+-- no read waits for (his review of this file confirms it). A chain-table read by a superuser or
 -- BYPASSRLS role runs no policy, so it does not wait; the runtime roles'
 -- reads do (as 0156 says). They wait; none fails unless its own
 -- lock_timeout or statement_timeout is shorter than the hold. 0154-0159 add

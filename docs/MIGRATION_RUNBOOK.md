@@ -463,9 +463,20 @@ work item. Its header gives the details and the measurements.
   applied; at once when the same transaction already holds an earlier file's locks. The dry run tries again; the
   apply does not, so run the release again at a quieter time. 0158's preconditions read the catalog only and print
   no CHECK or trigger before its locks, so none of these reaches the runner's lock timeout instead.
-- **Integration with 0159.** 0159's file does not change, but its suite (`database/tests/order-notices`) takes 0159
-  away and runs it again; on a build that also carries 0158, 0159's pin of `lab.validate_work_item()` (efac1507)
-  stops each run. That suite takes 0158 back inside a savepoint first, as `name-only-codes` does for 0156.
+- **Integration with 0159.** 0158's final number must sort after 0159's: 0158 replaces `lab.validate_work_item()`,
+  which 0159 pins (efac1507), so a fresh build that applied 0158 first would stop at 0159's pin. 0159's file does not
+  change, but its suite (`database/tests/order-notices`) takes 0159 away and runs it again; on a build that also
+  carries 0158, 0159's pin stops each run. That suite takes 0158 back inside a savepoint first, as `name-only-codes`
+  does for 0156.
+- **Merging.** #350 is based on #346's branch (0156), so merging it as GitHub offers would put 0156 and 0158 in one
+  release, which the release set above rules out. Merge #350 only after 0156's release is applied.
+- **At integration, also:** Billing's real 0167 adds `zz_billing_lab_work_item` on `lab.work_items`; `name-only-codes`
+  keeps that trigger instead of its stand-in (#346's 4749ad00), so its 0158 cases and data path run on such a build.
+  ORD-8 (0180) calls `LabRequestsService.createInTransaction`, which enforces none of the group route's body checks
+  (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat
+  rule), and whose partial-replay refusal catches a key reused with more tests than the stored group but not with
+  fewer: 0180 applies the checks itself, with `repeatedTests` rather than per-code or per-name unique indexes, and
+  its own whole-call digest covers every test (the method's docstring; 0158's header, "THE OTHER BOOKED NUMBERS").
 - **Order.** 0158 first, then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the
   setting on, then the website. ORD-6's images select the new column, so they need 0158 applied. If the apply stops
   at 0158 after an earlier file of the same release committed, hold the ORD-6 images until 0158 applies.
