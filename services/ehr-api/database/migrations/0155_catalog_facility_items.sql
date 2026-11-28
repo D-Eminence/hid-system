@@ -53,7 +53,15 @@
 --       write that leaves them as they were keeps them);
 --    c. an item that becomes active (an INSERT, or an UPDATE from inactive
 --       to active, a re-activation) is held to at most 500 active items of
---       its kind at its facility: it takes
+--       its kind at its facility. First, before the lock, an item of another
+--       facility than the session's (platform.current_facility_id(), none
+--       included) is 42501 FACILITY_ITEM_OTHER_FACILITY (Rahman's review of
+--       #347, item 1): the count reads what the writing role may read, the
+--       session facility's items (F4), and one statement can change
+--       app.facility_id between its rows after its policies have read it (once
+--       per policy expression), so without this the policy would pass the
+--       item for one facility while the count read another's. ehr-api's
+--       one-row statements never do this. Then it takes
 --       pg_advisory_xact_lock(7410, hashtext(facility_id::text)), then
 --       counts, and refuses the 501st (P0001 FACILITY_ITEM_LIMIT). The name
 --       index is checked on re-activation too, as on any insert of an index
@@ -331,7 +339,7 @@ begin
        and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.catalog_status()'))
            = '99e0abe265d0006f77ff6f279986dea2'
        and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = '4befb59b31982d87c758810d2d3116ec'
+             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = '8abf1f978c1cc1e6c2a7daae11082b45'
        and (select md5(proc.prosrc) from pg_proc proc
              where proc.oid = to_regprocedure('ehr.facility_item_write_allowed()')) = 'b6ed2869600110b6399835bd4c4f6d7e'
        and (select md5(proc.prosrc) from pg_proc proc
@@ -462,7 +470,8 @@ create index catalog_facility_items_search_idx on ehr.catalog_facility_items usi
 revoke all on ehr.catalog_facility_items from public;
 
 -- F2. It runs as the writing role, so its count reads what that role may read: the EHR runtime sees its session
--- facility's rows (F4), and an item of another facility is refused by the insert or update policy anyway.
+-- facility's rows (F4). So an item that becomes active at another facility than the session's is refused before the
+-- lock: one statement may change app.facility_id between its rows, after its policies have read the session once.
 create function ehr.catalog_facility_item_guard()
 returns trigger
 language plpgsql
@@ -501,6 +510,10 @@ begin
   end if;
   -- At most 500 active items of a kind at a facility, counted after the facility's lock.
   if new.active and (tg_op = 'INSERT' or not old.active) then
+    -- The count below reads the session facility's items only (F4), so only an item of that facility is counted.
+    if new.facility_id is distinct from platform.current_facility_id() then
+      raise exception using errcode = '42501', message = 'FACILITY_ITEM_OTHER_FACILITY';
+    end if;
     -- Under REPEATABLE READ the count would read this transaction's snapshot, not what another transaction
     -- committed before letting the lock go, so the cap could be passed.
     if current_setting('transaction_isolation') = 'repeatable read' then
@@ -829,7 +842,7 @@ begin
   -- The four bodies exactly, with their owner, SECURITY DEFINER, volatility and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('ehr.catalog_facility_item_guard()', '4befb59b31982d87c758810d2d3116ec', false, 'v'),
+      ('ehr.catalog_facility_item_guard()', '8abf1f978c1cc1e6c2a7daae11082b45', false, 'v'),
       ('ehr.facility_item_write_allowed()', 'b6ed2869600110b6399835bd4c4f6d7e', true, 's'),
       ('ehr.search_catalog_facility_items(text,text,integer)', '56d5b39e176c83b02a12df1c8a3e3e77', true, 's'),
       ('ehr.catalog_status()', '99e0abe265d0006f77ff6f279986dea2', true, 's')

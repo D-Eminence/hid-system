@@ -48,7 +48,10 @@
 --      national list; one active name per kind (re-activation too), the
 --      Idempotency-Key per creator, at most 500 active items of a kind
 --      (re-activation counted, an add whose key was used not counted, an add
---      under REPEATABLE READ refused); the guard keeps every column but active,
+--      under REPEATABLE READ refused, and an add or re-activation at another
+--      facility than the session's refused before the lock, even when one
+--      statement changes app.facility_id between its rows); the guard keeps
+--      every column but active,
 --      row_version (old + 1) and the changed columns, and records a change at
 --      the time it is made; no DELETE or TRUNCATE;
 --      the session ties on the creator and changer columns; a session at A
@@ -437,7 +440,7 @@ select pg_temp.expect('2g the four functions: the write check, the search and th
 select pg_temp.expect('2h the write check takes no argument, so it cannot be asked about another member or facility',
   '1 0', (select count(*) || ' ' || min(pronargs) from pg_proc
            where proname = 'facility_item_write_allowed' and pronamespace = 'ehr'::regnamespace));
-select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', '4befb59b31982d87c758810d2d3116ec '
+select pg_temp.expect('2i the bodies are the ones 0155''s post-check pins', '8abf1f978c1cc1e6c2a7daae11082b45 '
   || '99e0abe265d0006f77ff6f279986dea2 b6ed2869600110b6399835bd4c4f6d7e 56d5b39e176c83b02a12df1c8a3e3e77',
   (select string_agg(md5(prosrc), ' ' order by oid::regprocedure::text) from pg_proc
     where oid in ('ehr.catalog_facility_item_guard()'::regprocedure, 'ehr.catalog_status()'::regprocedure,
@@ -1116,8 +1119,8 @@ select pg_temp.expect('4o x at A cannot add a B row, even without RETURNING', '4
     values (pg_temp.f('b'), 'medicine', 'Smuggled to B', 'Smuggled', 'c155-key-x-0004-medicine', repeat('d', 64),
       pg_temp.acct('x'), pg_temp.mem('x', 'a'))$s$), 5));
 select pg_temp.as_member('v', 'a');
-select pg_temp.expect('4p v, an admin at A and at B, in a session at A, cannot add a B row with v''s B membership (the key would hold), without or with RETURNING',
-  '42501 new row violates row-level security policy for table "catalog_facility_items" | 42501',
+select pg_temp.expect('4p v, an admin at A and at B, in a session at A, cannot add a B row with v''s B membership (the key would hold), without or with RETURNING: the guard refuses it first, as an item of another facility than the session''s',
+  '42501 FACILITY_ITEM_OTHER_FACILITY | 42501',
   pg_temp.try($s$insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name, idempotency_key,
       request_sha256, created_by, created_by_membership_id)
     values (pg_temp.f('b'), 'medicine', 'Smuggled to B', 'Smuggled', 'c155-key-v-0001-medicine', repeat('d', 64),
@@ -1314,6 +1317,34 @@ select pg_temp.expect('4al an Idempotency-Key once per creator at a facility: x'
   'x again: 23505 catalog_facility_items_key_uq | v: ok 1',
   'x again: ' || pg_temp.add_as('x', 'a', 'medicine', 'Quinine 300 mg tablet', 'c155-key-x-0012-medicine')
   || ' | v: ' || pg_temp.add_as('v', 'a', 'medicine', 'Quinine 300 mg tablet', 'c155-key-x-0012-medicine'));
+-- One statement that changes app.facility_id between its rows (Rahman's
+-- review of #347, item 1): its policies read the session once per policy
+-- expression, before the switch, so they pass A's items; the guard reads the
+-- session again for each row, so it refuses each item of A after the switch
+-- to B before the lock (the count would read B's items). An add of A's items,
+-- and a re-activation of two of A's items; nothing changes.
+select pg_temp.as_member('x', 'a');
+savepoint switched;
+select pg_temp.set_active(pg_temp.item(2), false) as c155_ignored, pg_temp.set_active(:'c155_item3'::uuid, false) as c155_ignored2 \gset
+select pg_temp.active_count('medicine') as c155_a_medicines, pg_temp.items_print('a') as c155_a_withdrawn \gset
+select pg_temp.expect('4av one statement that switches app.facility_id from A to B after its first row: each item of A after the switch is refused before the lock (42501), an add and a re-activation alike; nothing changes',
+  'add: 42501 FACILITY_ITEM_OTHER_FACILITY | re-activation: 42501 FACILITY_ITEM_OTHER_FACILITY | session at A again | '
+  || :'c155_a_medicines' || ' active medicines at A | A''s items as they were',
+  'add: ' || pg_temp.try(format($s$insert into ehr.catalog_facility_items (facility_id, kind, display, generic_name,
+      idempotency_key, request_sha256, created_by, created_by_membership_id)
+    select %L, 'medicine', 'Switched medicine ' || n, 'Switched medicine ' || n, 'c155-key-x-switch-' || lpad(n::text, 4, '0'),
+      repeat('f', 64), %L, %L
+      from generate_series(1, 3) n
+     where n = 1 or set_config('app.facility_id', %L, true) is not null$s$,
+    pg_temp.f('a'), pg_temp.acct('x'), pg_temp.mem('x', 'a'), pg_temp.f('b')))
+  || ' | re-activation: ' || pg_temp.try(format($s$update ehr.catalog_facility_items set active = true,
+      row_version = row_version + 1, changed_by = %L, changed_by_membership_id = %L, changed_at = clock_timestamp()
+     where id in (%L, %L) and (id = %L or set_config('app.facility_id', %L, true) is not null)$s$,
+    pg_temp.acct('x'), pg_temp.mem('x', 'a'), pg_temp.item(2), :'c155_item3', pg_temp.item(2), pg_temp.f('b')))
+  || ' | ' || case when platform.current_facility_id() = pg_temp.f('a') then 'session at A again' else 'session moved' end
+  || ' | ' || pg_temp.active_count('medicine') || ' active medicines at A | '
+  || case when pg_temp.items_print('a') = :'c155_a_withdrawn' then 'A''s items as they were' else pg_temp.items_print('a') end);
+rollback to savepoint switched;
 select pg_temp.as_member('x', 'a');
 select count(*) filter (where kind = 'medicine' and active) as c155_active_medicines from ehr.catalog_facility_items \gset
 select pg_temp.expect('4am up to 500 active medicines at A, added in one statement (each counted after A''s lock)',
@@ -1375,7 +1406,7 @@ reset role;
 -- what another transaction committed before letting the lock go, so an add is
 -- refused there; under READ COMMITTED the same add passes the guard (a
 -- foreign key then refuses its made-up facility). Another session, since
--- this transaction's level is set.
+-- this transaction's level is set, with the session's facility the item's.
 select public.dblink_connect('c155_isolation',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
@@ -1385,6 +1416,9 @@ declare
   answer text := 'inserted';
 begin
   perform public.dblink_exec('c155_isolation', 'begin isolation level ' || isolation);
+  -- A session at the item's (made-up) facility, so the guard's facility check passes.
+  perform public.dblink_exec('c155_isolation', format('set local app.facility_id = %L',
+    'c1551000-0000-4000-8000-0000000000ee'));
   if public.dblink_exec('c155_isolation', format('insert into ehr.catalog_facility_items (facility_id, kind, display, '
        || 'idempotency_key, request_sha256, created_by, created_by_membership_id) values (%L, %L, %L, %L, %L, %L, %L)',
        'c1551000-0000-4000-8000-0000000000ee', 'lab_test', 'Isolation test (facility)', 'c155-key-iso-0001-lab-test',
@@ -1630,7 +1664,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 86 else 80 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 87 else 81 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;
