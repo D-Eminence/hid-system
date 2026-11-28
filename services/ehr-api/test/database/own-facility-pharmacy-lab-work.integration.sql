@@ -519,11 +519,22 @@ begin
   -- reads as the owner too (today ehr.order_belongs_to, called by
   -- ehr.list_order_routes_for_order and ehr.order_route_summaries after
   -- ehr.order_route_reader's read consent test; 0133 D5), so whoever adds
-  -- one adds it to D5's analysis by hand.
+  -- one adds it to D5's analysis by hand. Where Billing's 0167 is applied
+  -- too (its hook on pharmacy.dispensings, zz_billing_stock_and_gate, is
+  -- there), its acceptance hook, commercial.hook_pharmacy_acceptance(),
+  -- which reads only the accepted prescription's quantity and unit to price
+  -- its bill line, is on the list as well (its suite, patient-billing, case
+  -- 8), as 0154's 1d accepts it; each lane pinned its own list
+  -- unconditionally before, so the list failed with both applied (Rahman,
+  -- 7230720975).
   if (select string_agg(proc.oid::regprocedure::text, ' ' order by proc.oid::regprocedure::text) from pg_proc proc
        where proc.prosecdef and proc.prosrc ~* 'ehr\.prescriptions'
          and proc.proowner = (select proowner from pg_proc where oid = 'pharmacy.validate_dispensing()'::regprocedure))
-     is distinct from 'ehr.list_my_orders(text[],boolean,date,timestamp with time zone,text,uuid,integer) '
+     is distinct from (case when exists (select 1 from pg_trigger trigger_row
+                                          where trigger_row.tgrelid = 'pharmacy.dispensings'::regclass
+                                            and trigger_row.tgname = 'zz_billing_stock_and_gate')
+                            then 'commercial.hook_pharmacy_acceptance() ' else '' end)
+       || 'ehr.list_my_orders(text[],boolean,date,timestamp with time zone,text,uuid,integer) '
        || 'ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer) '
        || 'ehr.mark_order_notice_seen(uuid) '
        || 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
