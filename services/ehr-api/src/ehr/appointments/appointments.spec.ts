@@ -90,7 +90,7 @@ function staffRequest(permissions: string[], purpose = 'direct-care'): HidReques
   } as unknown as HidRequest;
 }
 
-describe('APPT-1 appointments (0160, 0161)', () => {
+describe('APPT-1 appointments (0155, 0156)', () => {
   const original = { ...process.env };
   const base = { NODE_ENV: 'test', DATABASE_URL: 'postgresql://ehr:test@localhost:5432/hid',
     CORS_ORIGINS: 'http://localhost:3000', STORAGE_MODE: 'disabled' };
@@ -333,7 +333,7 @@ describe('APPT-1 appointments (0160, 0161)', () => {
   });
 
   describe('the database answers', () => {
-    it('translates the functions\' refusals and a schema without 0160', () => {
+    it('translates the functions\' refusals and a schema without 0155', () => {
       const asProblem = (error: unknown) => translate(error, 'write') as DomainProblem;
       expect(asProblem({ code: '42501', message: 'APPOINTMENT_NOT_ALLOWED' }).code).toBe('APPOINTMENT_NOT_ALLOWED');
       expect(asProblem({ code: '42501', message: 'PATIENT_SESSION_REQUIRED' }).code).toBe('PATIENT_SESSION_REQUIRED');
@@ -347,7 +347,7 @@ describe('APPT-1 appointments (0160, 0161)', () => {
   });
 
   describe('the reminder sweep', () => {
-    it('runs 0161\'s sweep as the system actor, at most 100 a run, and only while the flag is on', async () => {
+    it('runs 0156\'s sweep as the system actor, at most 100 a run, and only while the flag is on', async () => {
       const { database, calls } = fakeDatabase([{ sent: 3 }]);
       const sweeper = new AppointmentReminderSweeper(database);
       expect(await sweeper.sweep()).toBe(3);

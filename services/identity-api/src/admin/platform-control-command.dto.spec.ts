@@ -17,7 +17,7 @@ describe('PlatformControlCommandDto', () => {
     'staff_invitations_enabled',
     // Orders between facilities (P4c): sending and accepting, and work on accepted orders.
     'cross_facility_orders_enabled', 'cross_facility_route_access_enabled',
-    // Appointment reminder SMS (APPT-1, 0161): seeded off; switched on here only after its approvals.
+    // Appointment reminder SMS (APPT-1, 0156): seeded off; switched on here only after its approvals.
     'appointment_sms_reminders_enabled'])('accepts %s', async (key) => {
     expect(await keyErrors(key)).toEqual([]);
   });

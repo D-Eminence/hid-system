@@ -2,7 +2,7 @@ import { hidEmailHtml, hidEmailText } from './email-layout';
 import { alertTime, type MessageContent } from './provider.types';
 
 /**
- * APPT-1 (0161, Q-APPT-3 A): the appointment notices sent outside the
+ * APPT-1 (0156, Q-APPT-3 A): the appointment notices sent outside the
  * signed-in inbox. Fixed fields only.
  *
  * The email is generic for every notice (booked, moved, cancelled, the

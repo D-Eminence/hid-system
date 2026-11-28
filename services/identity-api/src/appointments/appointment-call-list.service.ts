@@ -7,7 +7,7 @@ import { DatabaseService } from '../database/database.service';
 import { CollectedFieldProtector, registrationCaseContactLabel } from '../identity/collected-field-protector';
 import { PATIENT_PHONE_E164 } from '../identity/contact-lookup';
 
-/** Route 11 (APPT-1, 0161; Q-APPT-7 A): one booked appointment on the printable call list. */
+/** Route 11 (APPT-1, 0156; Q-APPT-7 A): one booked appointment on the printable call list. */
 export interface AppointmentCallListItem {
   appointmentId: string;
   startsAt: string;

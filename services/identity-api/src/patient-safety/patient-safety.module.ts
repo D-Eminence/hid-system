@@ -14,7 +14,7 @@ import { RecordAccessAlertDispatcher } from './record-access-alert.dispatcher';
 
 @Module({
   // The sweeper's web push steps (0097, B6) and its erasure of stored QoreID NIN answers (0137).
-  // and (APPT-1, 0161) the appointment email and SMS senders.
+  // and (APPT-1, 0156) the appointment email and SMS senders.
   imports: [WebPushModule, NinCheckOnceModule, AppointmentsModule],
   controllers: [EmergencyContactController, PatientAccountDeletionController],
   providers: [

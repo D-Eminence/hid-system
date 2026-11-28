@@ -26,7 +26,7 @@ export interface VisitQueueCard {
   assignedMembershipId: string | null;
   /**
    * How the patient was checked in: from a search, already this facility's
-   * patient, or (APPT-1, 0160) from this facility's appointment on its day.
+   * patient, or (APPT-1, 0155) from this facility's appointment on its day.
    */
   checkInBasis: 'search' | 'own-facility' | 'appointment';
   checkedInAt: string;

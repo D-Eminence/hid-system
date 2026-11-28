@@ -49,7 +49,7 @@ export const NIN_CHECK_PRUNE_BATCH = 500;
  *      (no row is tested on every tick);
  *   9. the appointment emails and, while the Platform control
  *      appointment_sms_reminders_enabled is on (seeded off), the reminder SMS
- *      (APPT-1, 0161), while APPOINTMENTS_ENABLED is on.
+ *      (APPT-1, 0156), while APPOINTMENTS_ENABLED is on.
  * The timer no longer depends on the emergency-contact switch. Multiple
  * replicas are safe: claims use row locks with SKIP LOCKED and leases.
  */

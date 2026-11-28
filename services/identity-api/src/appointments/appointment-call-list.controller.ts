@@ -27,7 +27,7 @@ export class AppointmentCallListQueryDto {
 }
 
 /**
- * APPT-1 route 11 (0161, Q-APPT-7 A): the printable call list of this
+ * APPT-1 route 11 (0156, Q-APPT-7 A): the printable call list of this
  * facility's booked appointments for one day, with the phone this facility
  * recorded. Members with ehr.appointment.write here (front desk, clinicians,
  * doctors), for direct care. Behind APPOINTMENTS_ENABLED.

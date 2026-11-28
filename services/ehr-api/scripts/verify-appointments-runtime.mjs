@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// APPT-1 (0160, 0161; Release D, built at the recommended options Q-APPT-1 A to Q-APPT-7 A): appointments with
+// APPT-1 (0155, 0156; Release D, built at the recommended options Q-APPT-1 A to Q-APPT-7 A): appointments with
 // check-in to the waiting list, the portal's "My appointments" and the printable call list. ehr-api's own
 // AppointmentsService (every staff statement run as hid_ehr_api_runtime in the context ehr-api's transactions set,
 // the patient's as the same role in the patient-self context) and identity-api's AppointmentCallListService and staff

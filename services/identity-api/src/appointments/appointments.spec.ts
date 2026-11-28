@@ -16,7 +16,7 @@ const caseId = '123e4567-e89b-42d3-a456-426614174091';
 const appointmentId = '123e4567-e89b-42d3-a456-426614174071';
 const key = Buffer.alloc(32, 7).toString('base64');
 
-describe('APPT-1 identity-api: the call list and the appointment senders (0161)', () => {
+describe('APPT-1 identity-api: the call list and the appointment senders (0156)', () => {
   const original = { ...process.env };
   beforeEach(() => {
     Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/hid',
@@ -125,7 +125,7 @@ describe('APPT-1 identity-api: the call list and the appointment senders (0161)'
         '+2348030000001'), key_version: 'v1' };
     const unreadable = { ...good, registration_case_id: '123e4567-e89b-42d3-a456-426614174099' };
     const calls: { sql: string; values: unknown[] }[] = [];
-    // The claim answers the two rows; each record answers what 0161 would for this worker's lease.
+    // The claim answers the two rows; each record answers what 0156 would for this worker's lease.
     const query = async (sql: string, values: unknown[] = []) => {
       calls.push({ sql, values });
       return { rows: sql.includes('appointment_sms_claim') ? [good, unreadable] : [{ next: values[2] === 'sent' ? 'sent' : 'failed' }] };
@@ -162,7 +162,7 @@ describe('APPT-1 identity-api: the call list and the appointment senders (0161)'
       .toEqual({ claimed: 1, delivered: 0, retried: 0, failed: 0 });
   });
 
-  it('maps delivery answers and safe codes to what 0161 records', () => {
+  it('maps delivery answers and safe codes to what 0156 records', () => {
     expect([emailOutcome('accepted'), emailOutcome('unknown'), emailOutcome('definitive_failure')])
       .toEqual(['delivered', 'retry', 'failed']);
     expect([safeCode('http_404', false), safeCode('http_404', true), safeCode('500', false), safeCode(undefined, true)])

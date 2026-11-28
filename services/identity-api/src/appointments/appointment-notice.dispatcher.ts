@@ -48,7 +48,7 @@ export function emailOutcome(outcome: OtpDeliveryOutcome): 'delivered' | 'retry'
   return outcome === 'accepted' ? 'delivered' : outcome === 'definitive_failure' ? 'failed' : 'retry';
 }
 
-/** A safe code as 0161's email record takes it (lower case) or its SMS record (upper case). */
+/** A safe code as 0156's email record takes it (lower case) or its SMS record (upper case). */
 export function safeCode(code: string | undefined, upper: boolean): string | null {
   if (!code) return null;
   const cleaned = code.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 79);
@@ -57,9 +57,9 @@ export function safeCode(code: string | undefined, upper: boolean): string | nul
 }
 
 /**
- * APPT-1 (0161, Q-APPT-3 A): sends the appointment emails and, only while the
+ * APPT-1 (0156, Q-APPT-3 A): sends the appointment emails and, only while the
  * Platform control appointment_sms_reminders_enabled is on (seeded off), the
- * reminder SMS that 0161 queued, as the system actor, under leases (SKIP
+ * reminder SMS that 0156 queued, as the system actor, under leases (SKIP
  * LOCKED) held by this worker. The email is generic and goes only to a
  * verified email (0063's rule, checked again at the claim); the SMS goes only
  * to the phone the facility recorded, decrypted here, between 07:00 and 21:00

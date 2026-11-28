@@ -43,7 +43,7 @@ select set_config('hid.test.control_owner_bypasses_rls',
      join pg_roles role_row on role_row.oid = proc.proowner
     where proc.oid = 'platform.control_enabled(text)'::regprocedure), true);
 
--- 1. The table: eleven keys (0115 added outreach_organiser_signup_enabled; 0161, APPT-1, adds
+-- 1. The table: eleven keys (0115 added outreach_organiser_signup_enabled; 0156, APPT-1, adds
 -- appointment_sms_reminders_enabled, seeded off), the seeds, forced row-level security.
 do $$
 declare violated text; seed record;
@@ -59,7 +59,7 @@ begin
        'staff_invitations_enabled', 'uploads_enabled']
        || case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders')
                then array['appointment_sms_reminders_enabled'] else array[]::text[] end) wanted(k)) then
-    raise exception 'control_settings_control_key_check does not list exactly the eleven keys (0115 added outreach_organiser_signup_enabled), and 0161''s twelfth where it is applied';
+    raise exception 'control_settings_control_key_check does not list exactly the eleven keys (0115 added outreach_organiser_signup_enabled), and 0156''s twelfth where it is applied';
   end if;
   if (select count(*) from pg_constraint constraint_row
        where constraint_row.conrelid = 'platform.control_settings'::regclass and constraint_row.contype = 'c'
@@ -92,7 +92,7 @@ begin
   end if;
   if (select count(*) from platform.control_settings)
      <> 11 + (case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders') then 1 else 0 end) then
-    raise exception 'platform.control_settings does not hold exactly eleven controls (twelve with 0161)';
+    raise exception 'platform.control_settings does not hold exactly eleven controls (twelve with 0156)';
   end if;
   begin
     insert into platform.control_settings (control_key, enabled, reason)
@@ -140,7 +140,7 @@ begin
       'staff_invitations_enabled', 'uploads_enabled']
       || case when exists (select 1 from pg_proc where proname = 'appointment_send_reminders')
               then array['appointment_sms_reminders_enabled'] else array[]::text[] end) wanted(k)) then
-    raise exception 'admin_list_controls did not list the eleven controls (twelve with 0161): %', listed;
+    raise exception 'admin_list_controls did not list the eleven controls (twelve with 0156): %', listed;
   end if;
   if (select control.enabled from platform.admin_list_controls() control
        where control.control_key = 'provider_self_service_enabled')

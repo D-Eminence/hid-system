@@ -1,8 +1,9 @@
--- 0161 APPT-1 Appointments: the patient's view, notices, reminders and the
+-- 0156 APPT-1 Appointments: the patient's view, notices, reminders and the
 -- call list (Release D, the department sprint the owner approved on 25
--- November 2026). Written on staging-novu-ci-20261005 at 95fa1e52 with 0160 of
+-- November 2026). Written on staging-novu-ci-20261005 at 95fa1e52 with 0155 of
 -- this branch and merged with Release E (0cfddcc9, 0001-0153, live). The
--- number is provisional, given at integration in release order (#258). It
+-- number is given at integration in release order (#258): renumbered from
+-- 0161 to 0156, after 0154 and 0155 (Backend release H). It
 -- reads nothing 0152-0154 create or change, and nothing Billing (0162-0167)
 -- or Emergency (0168-0169) create or change, so it applies before or after
 -- them. The declaration in config/production-schema-compatibility.json stays
@@ -124,15 +125,15 @@
 -- a request that books, changes or checks in an appointment (only the new
 -- ehr-api makes one). The attempt is made 50 times, 100 ms
 -- apart; one attempt when this transaction holds an earlier file's locks; then
--- 55P03 beginning "0161: " and ending "run the release again at a quieter
+-- 55P03 beginning "0156: " and ending "run the release again at a quieter
 -- time" (the runner's dry-run retry), nothing applied.
 --
 -- Both outboxes have row-level security enabled but not forced, no policy and
--- no privilege for any role but their owner: an explicit exception, as 0160's
+-- no privilege for any role but their owner: an explicit exception, as 0155's
 -- tables and 0135's ehr.visit_queue (only the functions below, as the owner,
 -- read or write them). The post-checks hold it.
 --
--- Role bootstrap: as 0160 (docs/MIGRATION_RUNBOOK.md, Appointments). A role
+-- Role bootstrap: as 0155 (docs/MIGRATION_RUNBOOK.md, Appointments). A role
 -- bootstrap after this file uses the integration's runtime-grants.sql, never
 -- Release E's alone, before the new images ship.
 --
@@ -145,11 +146,11 @@
 -- Undo (not in the ledger; a migration only if the owner signs it): drop B1-B6
 -- and the control row, and put the pinned control CHECK and body back.
 --
--- The whole file is one statement (do $appt0161$):
+-- The whole file is one statement (do $appt0156$):
 -- 0. The locks.
--- 1. Preconditions (55000, nothing applied): 0160 applied; "0161: already
+-- 1. Preconditions (55000, nothing applied): 0155 applied; "0156: already
 --    applied" when every object of this file is there (the two tables, the
---    nine functions, the control key CHECK and the notice trigger), or "0161:
+--    nine functions, the control key CHECK and the notice trigger), or "0156:
 --    the schema is not in the reviewed state" for any part of it; the control
 --    CHECK and the bodies it replaces or calls md5-pinned; exactly the 11
 --    controls.
@@ -158,11 +159,11 @@
 --    one change is the pinned body, its owner, grants and settings unchanged;
 --    the control is off and FORCE is as it was; the control key CHECK it
 --    rewrote is exactly the 11 keys and this one, validated; the two outboxes
---    are the owner's (as 0160's), row-level security enabled and not forced,
+--    are the owner's (as 0155's), row-level security enabled and not forced,
 --    no policy, no privilege for another role, and they own no sequence; the
 --    nine functions are the owner's; the notice trigger by tgtype, its WHEN
 --    condition (tgqual, compared as the whole definition), tgattr, tgnargs,
---    tgfoid and tgenabled, with 0160's two triggers the only others on the
+--    tgfoid and tgenabled, with 0155's two triggers the only others on the
 --    history; the trigger's function and the notice helper by body, neither
 --    SECURITY DEFINER, with the fixed search_path; the seven entry points
 --    SECURITY DEFINER with the fixed search_path, and EXECUTE exactly as
@@ -171,7 +172,7 @@
 --    exactly one audit row (platform.control.add, as the system actor, naming
 --    the control key only).
 
-do $appt0161$
+do $appt0156$
 declare
   v_attempt integer := 0;
   v_holding boolean := exists (
@@ -193,11 +194,11 @@ declare
   v_was_forced boolean;
   v_owner name;
   v_grants_wrong boolean;
-  v_correlation constant text := '0161-appointment-notices-appt1';
+  v_correlation constant text := '0156-appointment-notices-appt1';
 begin
-  -- 0160's tables are what this file locks first; without them there is nothing to lock (a catalog read only).
+  -- 0155's tables are what this file locks first; without them there is nothing to lock (a catalog read only).
   if to_regclass('ehr.appointment_events') is null or to_regclass('ehr.appointments') is null then
-    raise exception using errcode = '55000', message = '0161: 0160 must be applied first';
+    raise exception using errcode = '55000', message = '0156: 0155 must be applied first';
   end if;
   -- 0. The locks, NOWAIT.
   loop
@@ -213,13 +214,13 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0161: platform.control_settings or a table 0161 reads or writes (the appointments and their '
+        message = '0156: platform.control_settings or a table 0156 reads or writes (the appointments and their '
           || 'history, patients, facilities, facility contacts, staff, accounts, permissions and audit.events) is busy, and this transaction already holds an '
           || 'earlier migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0161: platform.control_settings or a table 0161 reads or writes (the appointments and their '
+        message = '0156: platform.control_settings or a table 0156 reads or writes (the appointments and their '
           || 'history, patients, facilities, facility contacts, staff, accounts, permissions and audit.events) stayed busy for 5 seconds; nothing applied; run '
           || 'the release again at a quieter time';
     end if;
@@ -231,7 +232,7 @@ begin
   if to_regclass('ehr.appointment_events') is null or to_regclass('ehr.appointments') is null
      or to_regprocedure('ehr.appointment_check_in(uuid, bigint, boolean, text, text, text)') is null
      or not exists (select 1 from auth.permissions where code = 'ehr.appointment.write') then
-    raise exception using errcode = '55000', message = '0161: 0160 must be applied first';
+    raise exception using errcode = '55000', message = '0156: 0155 must be applied first';
   end if;
   -- Every object of this file, by name and signature: the two tables, the nine functions and the control key CHECK
   -- (and, below, the notice trigger). All of them is "already applied"; any part of them is a half state.
@@ -255,14 +256,14 @@ begin
   if v_present = 12
      and exists (select 1 from pg_trigger where tgrelid = 'ehr.appointment_events'::regclass
                   and tgname = 'appointment_events_notify') then
-    raise exception using errcode = '55000', message = '0161: already applied';
+    raise exception using errcode = '55000', message = '0156: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_trigger where tgrelid = 'ehr.appointment_events'::regclass
                  and tgname = 'appointment_events_notify')
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname = 'identity' and proc.proname like 'appointment%') then
-    raise exception using errcode = '55000', message = '0161: the schema is not in the reviewed state (part of 0161 is there); nothing applied';
+    raise exception using errcode = '55000', message = '0156: the schema is not in the reviewed state (part of 0156 is there); nothing applied';
   end if;
 
   select string_agg(expected.signature, ', ') into v_mismatch
@@ -278,15 +279,15 @@ begin
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0161: these bodies are not as 0001-0160 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0156: these bodies are not as 0001-0155 left them: ' || v_mismatch;
   end if;
   if (select md5(pg_get_constraintdef(oid)) from pg_constraint where conrelid = 'platform.control_settings'::regclass
            and conname = 'control_settings_control_key_check')
        is distinct from md5('CHECK ((control_key = ANY (ARRAY[''patient_portal_enabled''::text, ''provider_portal_enabled''::text, ''outreach_portal_enabled''::text, ''maintenance_mode''::text, ''uploads_enabled''::text, ''break_glass_enabled''::text, ''provider_self_service_enabled''::text, ''staff_invitations_enabled''::text, ''cross_facility_orders_enabled''::text, ''cross_facility_route_access_enabled''::text, ''outreach_organiser_signup_enabled''::text])))') then
-    raise exception using errcode = '55000', message = '0161: the control key CHECK is not as 0115 left it';
+    raise exception using errcode = '55000', message = '0156: the control key CHECK is not as 0115 left it';
   end if;
   if (select position(v_control_old in prosrc) from pg_proc where oid = v_control_signature::regprocedure) = 0 then
-    raise exception using errcode = '55000', message = '0161: a line this file changes is not where 0001-0160 left it';
+    raise exception using errcode = '55000', message = '0156: a line this file changes is not where 0001-0155 left it';
   end if;
   select string_agg(row(proc.oid, proc.proowner, proc.proacl, obj_description(proc.oid, 'pg_proc'), proc.prosecdef,
                         proc.proconfig, proc.provolatile, proc.proargtypes, proc.prorettype)::text, ';' order by proc.oid)
@@ -324,7 +325,7 @@ begin
   alter table ehr.appointment_email_outbox enable row level security;
   revoke all on ehr.appointment_email_outbox from public;
   comment on table ehr.appointment_email_outbox is
-    '0161 (APPT-1): one generic appointment email per inbox notice, drained by identity-api (identity.appointment_email_claim and identity.appointment_email_record) to the patient''s verified email. Ids and the notice code only.';
+    '0156 (APPT-1): one generic appointment email per inbox notice, drained by identity-api (identity.appointment_email_claim and identity.appointment_email_record) to the patient''s verified email. Ids and the notice code only.';
 
   -- B4. The control, seeded OFF (0115's way: FORCE lifted only while this file reads and writes the rows, only if
   -- it is on, since the policies admit only platform administrators).
@@ -335,7 +336,7 @@ begin
   end if;
   if (select count(*) from platform.control_settings) <> 11
      or exists (select 1 from platform.control_settings where control_key = 'appointment_sms_reminders_enabled') then
-    raise exception using errcode = '55000', message = '0161: platform.control_settings does not hold exactly the 11 controls 0001-0160 seed';
+    raise exception using errcode = '55000', message = '0156: platform.control_settings does not hold exactly the 11 controls 0001-0155 seed';
   end if;
   alter table platform.control_settings drop constraint control_settings_control_key_check;
   alter table platform.control_settings add constraint control_settings_control_key_check check (control_key in (
@@ -352,7 +353,7 @@ begin
   if not exists (select 1 from platform.control_settings where control_key = 'appointment_sms_reminders_enabled' and not enabled)
      or (select count(*) from platform.control_settings) <> 12
      or platform.control_enabled('appointment_sms_reminders_enabled') then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the SMS control is not seeded off)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the SMS control is not seeded off)';
   end if;
   if v_was_forced then
     execute 'alter table platform.control_settings force row level security';
@@ -364,8 +365,8 @@ begin
     v_correlation, 'system', 'platform.control.add', 'success', 'platform-control',
     'appointment_sms_reminders_enabled', 'healthcare-operations',
     'APPT-1 Appointments (Release D, recommended Q-APPT-3 A): SMS reminders built and switched off', 'migration',
-    'hid-0161', jsonb_build_object('controlKey', 'appointment_sms_reminders_enabled', 'enabled', false,
-      'migration', '0161', 'decision', 'Q-APPT-3 A (recommended option)'));
+    'hid-0156', jsonb_build_object('controlKey', 'appointment_sms_reminders_enabled', 'enabled', false,
+      'migration', '0156', 'decision', 'Q-APPT-3 A (recommended option)'));
 
   create table ehr.appointment_sms_outbox (
     id uuid primary key default gen_random_uuid(),
@@ -385,7 +386,7 @@ begin
     constraint appointment_sms_outbox_sent_ck check ((state = 'sent') = (sent_at is not null))
   );
   -- At most one unsent reminder SMS per appointment. A sent or failed one stays as it was: a reschedule clears
-  -- reminder_sent_at (0160), and the moved appointment's reminder is a new row. claimed_by is the lease's sender
+  -- reminder_sent_at (0155), and the moved appointment's reminder is a new row. claimed_by is the lease's sender
   -- (only it records the outcome).
   create unique index appointment_sms_outbox_open_ux on ehr.appointment_sms_outbox (appointment_id)
     where state in ('pending', 'claimed');
@@ -395,7 +396,7 @@ begin
   alter table ehr.appointment_sms_outbox enable row level security;
   revoke all on ehr.appointment_sms_outbox from public;
   comment on table ehr.appointment_sms_outbox is
-    '0161 (APPT-1): reminder SMS to send, queued by the reminder sweep only while appointment_sms_reminders_enabled is on (seeded off), only for an active patient with notices on (0063) and a phone this facility recorded; at most one unsent per appointment. identity-api drains it through identity.appointment_sms_claim (07:00-21:00 Lagos, an appointment still booked, reminded and starting within 24 hours, to the newest unerased phone this facility records when it is claimed; a row that can never be sent is closed unsent) and identity.appointment_sms_record (only by the sender that holds the lease). Ids, the state and a code only.';
+    '0156 (APPT-1): reminder SMS to send, queued by the reminder sweep only while appointment_sms_reminders_enabled is on (seeded off), only for an active patient with notices on (0063) and a phone this facility recorded; at most one unsent per appointment. identity-api drains it through identity.appointment_sms_claim (07:00-21:00 Lagos, an appointment still booked, reminded and starting within 24 hours, to the newest unerased phone this facility records when it is claimed; a row that can never be sent is closed unsent) and identity.appointment_sms_record (only by the sender that holds the lease). Ids, the state and a code only.';
 
   -- B1. The notices, in the same transaction as the event.
   create function ehr.appointment_notice(requested_appointment_id uuid, requested_code text, requested_starts_at timestamptz)
@@ -423,7 +424,7 @@ begin
   $fn$;
   revoke all on function ehr.appointment_notice(uuid, text, timestamptz) from public;
   comment on function ehr.appointment_notice(uuid, text, timestamptz) is
-    '0161 (APPT-1): one patient notice: the inbox item (0037; push follows by 0097) and, when one was written, the email outbox row. Metadata facilityName and startsAt only. No role may execute it.';
+    '0156 (APPT-1): one patient notice: the inbox item (0037; push follows by 0097) and, when one was written, the email outbox row. Metadata facilityName and startsAt only. No role may execute it.';
 
   create function ehr.appointment_events_notify()
   returns trigger
@@ -540,7 +541,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_send_reminders(integer) is
-    '0161 (APPT-1, Q-APPT-3 A): the reminder sweep, as system:auth only, between 07:00 and 21:00 Lagos: booked appointments that start within 24 hours, without a reminder, booked at least 12 hours before their start, at most the batch (1-500). Each gets APPOINTMENT_REMINDER (inbox, push, email), an SMS outbox row only while appointment_sms_reminders_enabled is on and only for an active patient with notices on and a phone this facility recorded (at most one unsent per appointment: a rescheduled appointment keeps its unsent one), reminder_sent_at, and one system audit row naming the channels (sms only when the row was written). An appointment whose unsent SMS is under a live lease, or has spent its 5 attempts and is not yet closed, waits for the next sweep. Answers how many were reminded.';
+    '0156 (APPT-1, Q-APPT-3 A): the reminder sweep, as system:auth only, between 07:00 and 21:00 Lagos: booked appointments that start within 24 hours, without a reminder, booked at least 12 hours before their start, at most the batch (1-500). Each gets APPOINTMENT_REMINDER (inbox, push, email), an SMS outbox row only while appointment_sms_reminders_enabled is on and only for an active patient with notices on and a phone this facility recorded (at most one unsent per appointment: a rescheduled appointment keeps its unsent one), reminder_sent_at, and one system audit row naming the channels (sms only when the row was written). An appointment whose unsent SMS is under a live lease, or has spent its 5 attempts and is not yet closed, waits for the next sweep. Answers how many were reminded.';
   revoke all on function ehr.appointment_send_reminders(integer) from public;
 
   -- B4. The SMS sender's two calls (identity-api, system:auth, only while the control is on).
@@ -650,7 +651,7 @@ begin
   end
   $fn$;
   comment on function identity.appointment_sms_claim(text, integer) is
-    '0161 (APPT-1): leases up to the batch (1-100) of reminder SMS to the sender (3-128 characters), as system:auth, only while appointment_sms_reminders_enabled is on (otherwise none), and only between 07:00 and 21:00 Lagos. Each with the facility name, the start time and the phone ciphertext as this facility records it when claimed (the newest unerased one, as the sweep and the call list take it) and its registration case (the associated data); a lease is always answered. Leases only a row whose appointment is booked, reminded since its last move and starts within 24 hours, whose patient is active with notices on and has an unerased phone this facility recorded; lapsed leases come back; at most 5 attempts. A row that can never be sent is closed unsent (failed): APPOINTMENT_NOT_BOOKED, APPOINTMENT_STARTED, PATIENT_NOT_REACHABLE, CONTACT_ERASED or ATTEMPTS_EXHAUSTED.';
+    '0156 (APPT-1): leases up to the batch (1-100) of reminder SMS to the sender (3-128 characters), as system:auth, only while appointment_sms_reminders_enabled is on (otherwise none), and only between 07:00 and 21:00 Lagos. Each with the facility name, the start time and the phone ciphertext as this facility records it when claimed (the newest unerased one, as the sweep and the call list take it) and its registration case (the associated data); a lease is always answered. Leases only a row whose appointment is booked, reminded since its last move and starts within 24 hours, whose patient is active with notices on and has an unerased phone this facility recorded; lapsed leases come back; at most 5 attempts. A row that can never be sent is closed unsent (failed): APPOINTMENT_NOT_BOOKED, APPOINTMENT_STARTED, PATIENT_NOT_REACHABLE, CONTACT_ERASED or ATTEMPTS_EXHAUSTED.';
   revoke all on function identity.appointment_sms_claim(text, integer) from public;
 
   create function identity.appointment_sms_record(requested_sms_id uuid, requested_worker text, requested_outcome text,
@@ -697,7 +698,7 @@ begin
   end
   $fn$;
   comment on function identity.appointment_sms_record(uuid, text, text, text) is
-    '0161 (APPT-1): records one leased reminder SMS as sent, failed or to retry (at most 5 attempts), as system:auth, only for the sender that holds the lease, with one audit row (notification.appointment-sms.send; never the phone or the message). Answers sent, pending, failed or stale (no lease of this sender: nothing recorded).';
+    '0156 (APPT-1): records one leased reminder SMS as sent, failed or to retry (at most 5 attempts), as system:auth, only for the sender that holds the lease, with one audit row (notification.appointment-sms.send; never the phone or the message). Answers sent, pending, failed or stale (no lease of this sender: nothing recorded).';
   revoke all on function identity.appointment_sms_record(uuid, text, text, text) from public;
 
   -- B2. The email sender's two calls (identity-api, system:auth).
@@ -771,7 +772,7 @@ begin
   end
   $fn$;
   comment on function identity.appointment_email_claim(text, integer, integer) is
-    '0161 (APPT-1): leases up to the limit (1-50) of appointment emails for identity-api''s sender, as system:auth, with the patient''s verified email by 0063''s rule; rows without one are closed as skipped and are never leased. Lapsed leases come back; at most 5 attempts: a row whose 5 attempts are spent and whose last lease has lapsed is closed as failed (attempts_exhausted).';
+    '0156 (APPT-1): leases up to the limit (1-50) of appointment emails for identity-api''s sender, as system:auth, with the patient''s verified email by 0063''s rule; rows without one are closed as skipped and are never leased. Lapsed leases come back; at most 5 attempts: a row whose 5 attempts are spent and whose last lease has lapsed is closed as failed (attempts_exhausted).';
   revoke all on function identity.appointment_email_claim(text, integer, integer) from public;
 
   create function identity.appointment_email_record(requested_email_id uuid, requested_worker text,
@@ -816,7 +817,7 @@ begin
   end
   $fn$;
   comment on function identity.appointment_email_record(uuid, text, text, text) is
-    '0161 (APPT-1): records one leased appointment email as delivered, to retry or failed (at most 5 attempts), as system:auth, with one audit row (notification.appointment-email.send; never the address). Answers delivered, pending, failed or stale.';
+    '0156 (APPT-1): records one leased appointment email as delivered, to retry or failed (at most 5 attempts), as system:auth, with one audit row (notification.appointment-email.send; never the address). Answers delivered, pending, failed or stale.';
   revoke all on function identity.appointment_email_record(uuid, text, text, text) from public;
 
   -- B5. The patient's own appointments (route 12).
@@ -887,7 +888,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_my_list(uuid, text, integer, timestamptz, uuid) is
-    '0161 (APPT-1, Q-APPT-4 A: read only): the signed-in patient''s own appointments at every facility, only in their own live session (ehr.patient_self_context): upcoming (today, Lagos, onward, soonest first) or past (newest first), at most 50 a page. Facility, clinic and clinician names, times, visit type, the booking reason and the status; no staff ids, no booking basis. Audited (ehr.appointment.patient-read, patient actor).';
+    '0156 (APPT-1, Q-APPT-4 A: read only): the signed-in patient''s own appointments at every facility, only in their own live session (ehr.patient_self_context): upcoming (today, Lagos, onward, soonest first) or past (newest first), at most 50 a page. Facility, clinic and clinician names, times, visit type, the booking reason and the status; no staff ids, no booking basis. Audited (ehr.appointment.patient-read, patient actor).';
   revoke all on function ehr.appointment_my_list(uuid, text, integer, timestamptz, uuid) from public;
 
   -- B6. The printable call list (route 11; Q-APPT-7 A).
@@ -979,7 +980,7 @@ begin
   end
   $fn$;
   comment on function identity.appointment_call_list(date, uuid, uuid) is
-    '0161 (APPT-1, Q-APPT-7 A): the session facility''s booked appointments of active patients on one Lagos day (optionally one clinic or clinician), at most 500, for the printable call list: name, last 4 of the Health ID, time, clinic, clinician id, and the newest unerased phone this facility recorded (ciphertext and its registration case; Identity decrypts). No reason, visit type or date of birth. Needs ehr.appointment.write here, for direct care. Audited (identity.appointment-call-list.read and one .shown row per patient).';
+    '0156 (APPT-1, Q-APPT-7 A): the session facility''s booked appointments of active patients on one Lagos day (optionally one clinic or clinician), at most 500, for the printable call list: name, last 4 of the Health ID, time, clinic, clinician id, and the newest unerased phone this facility recorded (ciphertext and its registration case; Identity decrypts). No reason, visit type or date of birth. Needs ehr.appointment.write here, for direct care. Audited (identity.appointment-call-list.read and one .shown row per patient).';
   revoke all on function identity.appointment_call_list(date, uuid, uuid) from public;
 
   -- Owners and EXECUTE.
@@ -1013,11 +1014,11 @@ begin
      or (select string_agg(row(proc.oid, proc.proowner, proc.proacl, obj_description(proc.oid, 'pg_proc'), proc.prosecdef,
                                proc.proconfig, proc.provolatile, proc.proargtypes, proc.prorettype)::text, ';' order by proc.oid)
            from pg_proc proc where proc.oid = v_control_signature::regprocedure) is distinct from v_function_rows_before then
-    raise exception using errcode = '55000', message = '0161: post-check failed (platform.control_enabled is not its pinned body plus 0161''s one key)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (platform.control_enabled is not its pinned body plus 0156''s one key)';
   end if;
   if (select relforcerowsecurity from pg_class where oid = 'platform.control_settings'::regclass)
      is distinct from v_was_forced then
-    raise exception using errcode = '55000', message = '0161: post-check failed (platform.control_settings FORCE changed)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (platform.control_settings FORCE changed)';
   end if;
   -- The control key CHECK this file rewrote: exactly 0115's eleven keys and this one, validated.
   if (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
@@ -1028,9 +1029,9 @@ begin
      or (select count(*) from pg_constraint constraint_row
           where constraint_row.conrelid = 'platform.control_settings'::regclass
             and constraint_row.conname = 'control_settings_control_key_check') <> 1 then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the control key CHECK)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the control key CHECK)';
   end if;
-  -- The two outboxes: plain tables of the owner (v_owner, as 0160's), row-level security enabled and not forced (the
+  -- The two outboxes: plain tables of the owner (v_owner, as 0155's), row-level security enabled and not forced (the
   -- exception the header states), no policy, no privilege for any role but the owner; and they own no sequence.
   if exists (select 1 from pg_class class_row, lateral aclexplode(coalesce(class_row.relacl, acldefault('r', class_row.relowner))) acl
               where class_row.oid in ('ehr.appointment_email_outbox'::regclass, 'ehr.appointment_sms_outbox'::regclass)
@@ -1046,7 +1047,7 @@ begin
                    and dependency.refobjid in ('ehr.appointment_email_outbox'::regclass, 'ehr.appointment_sms_outbox'::regclass)
                    and dependency.deptype in ('a', 'i') and sequence_row.relkind = 'S') then
     raise exception using errcode = '55000',
-      message = '0161: post-check failed (a new table is granted to a role, is not the owner''s, owns a sequence, or its row-level security is not enabled and unforced without a policy)';
+      message = '0156: post-check failed (a new table is granted to a role, is not the owner''s, owns a sequence, or its row-level security is not enabled and unforced without a policy)';
   end if;
   -- The nine functions are the owner's.
   if (select count(*) from pg_proc proc
@@ -1060,11 +1061,11 @@ begin
                           to_regprocedure('identity.appointment_email_claim(text, integer, integer)'),
                           to_regprocedure('identity.appointment_email_record(uuid, text, text, text)'))
          and proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)) <> 9 then
-    raise exception using errcode = '55000', message = '0161: post-check failed (a function is not the owner''s)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (a function is not the owner''s)';
   end if;
   -- The notice trigger, 0152's form (pg_trigger.tgtype 5: after insert for each row), with its WHEN condition
   -- (tgqual: a type-only check would miss a changed or dropped WHEN, so the whole definition is compared), no column
-  -- list (tgattr), no arguments, enabled in origin mode, running this file's function; and 0160's two triggers on the
+  -- list (tgattr), no arguments, enabled in origin mode, running this file's function; and 0155's two triggers on the
   -- history are still the only others there.
   if (select count(*) from pg_trigger trigger_row
        where not trigger_row.tgisinternal and trigger_row.tgrelid = 'ehr.appointment_events'::regclass
@@ -1081,9 +1082,9 @@ begin
      or exists (select 1 from pg_trigger trigger_row
                  where not trigger_row.tgisinternal
                    and trigger_row.tgrelid in ('ehr.appointment_email_outbox'::regclass, 'ehr.appointment_sms_outbox'::regclass)) then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the notice trigger)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the notice trigger)';
   end if;
-  -- The trigger's function and the notice helper it calls (0152's and 0160's form): the bodies made here, neither
+  -- The trigger's function and the notice helper it calls (0152's and 0155's form): the bodies made here, neither
   -- SECURITY DEFINER (they run as the appointment function that wrote the history row, as the owner), the fixed
   -- search_path.
   if (select count(*) from pg_proc proc
@@ -1092,7 +1093,7 @@ begin
               or (proc.oid = 'ehr.appointment_notice(uuid, text, timestamptz)'::regprocedure
                   and md5(proc.prosrc) = '498550a171d26998a276844f3a23e292'))
          and not proc.prosecdef and proc.proconfig = array['search_path=pg_catalog, pg_temp']) <> 2 then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the notice trigger''s function or the notice helper)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the notice trigger''s function or the notice helper)';
   end if;
   -- The seven entry points: SECURITY DEFINER with the fixed search_path. EXECUTE exactly as runtime-grants.sql grants
   -- it (0148's form): the sweep and the portal list to hid_ehr_runtime, the call list and the four sender calls to
@@ -1135,11 +1136,11 @@ begin
              and proc.prosecdef and proc.proconfig = array['search_path=pg_catalog, pg_temp']) <> 7
     into v_grants_wrong;
   if v_grants_wrong then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the functions'' security or grants)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the functions'' security or grants)';
   end if;
   if (select count(*) from audit.events where correlation_id = v_correlation) <> 1 then
-    raise exception using errcode = '55000', message = '0161: post-check failed (the audit row)';
+    raise exception using errcode = '55000', message = '0156: post-check failed (the audit row)';
   end if;
-  raise notice '0161: appointment notices (inbox, push, email), reminders, the portal list and the call list installed; SMS reminders built and switched off.';
+  raise notice '0156: appointment notices (inbox, push, email), reminders, the portal list and the call list installed; SMS reminders built and switched off.';
 end
-$appt0161$;
+$appt0156$;

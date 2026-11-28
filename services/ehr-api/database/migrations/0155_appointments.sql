@@ -1,16 +1,16 @@
--- 0160 APPT-1 Appointments: bookings, clinics and check-in to the waiting list
+-- 0155 APPT-1 Appointments: bookings, clinics and check-in to the waiting list
 -- (Release D, the department sprint the owner approved on 25 November 2026).
 -- Written on staging-novu-ci-20261005 at 95fa1e52 (0001-0151) and merged
--- with Release E (0cfddcc9, 0001-0153, live). The number is provisional:
--- numbers are given at integration, in release order (#258). This file reads
+-- with Release E (0cfddcc9, 0001-0153, live). Numbers are given at
+-- integration, in release order (#258): Release D ships one department per
+-- release, in the fixed order 0154 (prescription refills), Appointments,
+-- Billing, Emergency (#258, Rahman's order of 25 November), closed up, so
+-- this file and the next were renumbered from 0160 and 0161 to 0155 and 0156,
+-- after 0154 (Backend release H; nothing else changed). This file reads
 -- nothing 0152-0154 create or change, so it applies on 0001-0151 and on
--- 0001-0154 alike. Release D ships one department per release, in the fixed
--- order 0154 (prescription refills), Appointments, Billing, Emergency (#258,
--- Rahman's order of 25 November), and the numbers are closed up at
--- integration (this file and 0161 become 0155 and 0156 after 0154). This
--- file accepts what Billing (0162-0167) and Emergency (0168-0169) add to the
--- shared role table and to the waiting-list basis CHECK, so it applies before
--- or after either of them (step 1 below).
+-- 0001-0154 alike. This file accepts what Billing (0162-0167) and Emergency
+-- (0168-0169) add to the shared role table and to the waiting-list basis
+-- CHECK, so it applies before or after either of them (step 1 below).
 -- The declaration in config/production-schema-compatibility.json stays
 -- unsigned until the owner signs this file.
 --
@@ -68,7 +68,7 @@
 --                              cancelled, no_show), the booking basis, the
 --                              waiting-list row (exactly when checked in), who
 --                              booked and when, who changed the status and
---                              when, when the reminder went (0161), row version.
+--                              when, when the reminder went (0156), row version.
 -- A4 ehr.appointment_events    one row per booking, change or check-in, with
 --                              the Idempotency-Key and the request's SHA-256
 --                              (unique per membership and key). Triggers
@@ -136,7 +136,7 @@
 -- When this transaction already holds an earlier migration's locks that stop
 -- other sessions' reads or writes (the runner's dry run applies every pending
 -- file in one transaction), one attempt and no sleep: 55P03 at once, nothing
--- applied. Both refusals begin "0160: " and end "run the release again at a
+-- applied. Both refusals begin "0155: " and end "run the release again at a
 -- quieter time", so the runner's dry run rolls back and tries again (#306).
 --
 -- Old images on this schema: nothing calls the new functions. Today's ehr-api
@@ -156,15 +156,15 @@
 -- out, and take 'appointment' out of the CHECK (keeping every other value)
 -- once no waiting-list row has basis 'appointment'.
 --
--- The whole file is one statement (do $appt0160$), so whatever raises in it,
+-- The whole file is one statement (do $appt0155$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The locks (one attempt, made up to 50 times while a table is busy).
 -- 1. Preconditions (55000, nothing applied): markers of 0145 and 0150 (the
 --    earlier files whose objects this file uses);
---    "0160: already applied" when every object of this file is there (the
+--    "0155: already applied" when every object of this file is there (the
 --    four tables and the 18 functions by signature, the two codes and no
 --    other appointment code, the CHECK with 'appointment') with exactly the
---    seven role rows it adds (the roles and the codes), "0160: the schema is
+--    seven role rows it adds (the roles and the codes), "0155: the schema is
 --    not in the reviewed state" for any half state (any of them, or any other
 --    appointment code or role row); the bodies this file calls or reads
 --    md5-pinned; every code 0001-0151 give receptionist, doctor, clinician and
@@ -189,7 +189,7 @@
 --    and no other role holds any, nor anybody on the five helpers; exactly
 --    seven audit rows of this file.
 
-do $appt0160$
+do $appt0155$
 declare
   v_attempt integer := 0;
   v_holding boolean := exists (
@@ -203,7 +203,7 @@ declare
        and namespace.nspname <> 'migration');
   v_mismatch text;
   v_reason constant text := 'APPT-1 Appointments (Release D, recommended Q-APPT-5 A)';
-  v_correlation constant text := '0160-appointments-appt1';
+  v_correlation constant text := '0155-appointments-appt1';
   -- The waiting-list basis CHECK as found, its values in order, and the definition this file leaves.
   v_check_found text;
   v_basis_found text[];
@@ -230,8 +230,8 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0160: identity.patients, identity.facilities, identity.staff_facility_memberships, '
-          || 'auth.role_permissions, ehr.visit_queue or a table 0160 reads or writes (the permissions, roles, '
+        message = '0155: identity.patients, identity.facilities, identity.staff_facility_memberships, '
+          || 'auth.role_permissions, ehr.visit_queue or a table 0155 reads or writes (the permissions, roles, '
           || 'accounts, organizations, consent directives, facility profiles, role assignments, sealed demo and QA '
           || 'members and audit.events) is busy, and this '
           || 'transaction already holds an earlier migration''s locks, so it does not wait; nothing applied; run '
@@ -239,8 +239,8 @@ begin
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0160: identity.patients, identity.facilities, identity.staff_facility_memberships, '
-          || 'auth.role_permissions, ehr.visit_queue or a table 0160 reads or writes (the permissions, roles, '
+        message = '0155: identity.patients, identity.facilities, identity.staff_facility_memberships, '
+          || 'auth.role_permissions, ehr.visit_queue or a table 0155 reads or writes (the permissions, roles, '
           || 'accounts, organizations, consent directives, facility profiles, role assignments, sealed demo and QA '
           || 'members and audit.events) stayed busy for 5 '
           || 'seconds; nothing applied; run the release again at a quieter time';
@@ -253,7 +253,7 @@ begin
   if to_regprocedure('ehr.visit_queue_record_kinds(uuid[])') is null
      or not exists (select 1 from auth.role_permissions where role_code = 'doctor' and permission_code = 'ocr.job.start')
      or to_regclass('migration.schema_migrations') is null then
-    raise exception using errcode = '55000', message = '0160: 0001-0151 must be applied first';
+    raise exception using errcode = '55000', message = '0155: 0001-0151 must be applied first';
   end if;
 
   -- Every object of this file, by name and signature: the four tables, the 18 functions and the two codes. "Already
@@ -296,14 +296,14 @@ begin
          is not distinct from 'clinician ehr.appointment.read,clinician ehr.appointment.write,doctor ehr.appointment.read,'
            || 'doctor ehr.appointment.write,nurse ehr.appointment.read,receptionist ehr.appointment.read,'
            || 'receptionist ehr.appointment.write' then
-    raise exception using errcode = '55000', message = '0160: already applied';
+    raise exception using errcode = '55000', message = '0155: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname = 'ehr' and proc.proname like 'appointment%')
      or exists (select 1 from auth.permissions where code like 'ehr.appointment.%')
      or exists (select 1 from auth.role_permissions where permission_code like 'ehr.appointment.%') then
-    raise exception using errcode = '55000', message = '0160: the schema is not in the reviewed state (part of 0160 is there); nothing applied';
+    raise exception using errcode = '55000', message = '0155: the schema is not in the reviewed state (part of 0155 is there); nothing applied';
   end if;
 
   select string_agg(expected.signature, ', ') into v_mismatch
@@ -322,7 +322,7 @@ begin
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0160: these bodies are not as 0001-0151 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0155: these bodies are not as 0001-0151 left them: ' || v_mismatch;
   end if;
   if to_regprocedure('platform.current_actor_subject()') is null
      or to_regprocedure('platform.current_membership_id()') is null
@@ -331,20 +331,20 @@ begin
      or to_regprocedure('platform.current_purpose_of_use()') is null
      or to_regprocedure('auth.account_id_for_subject(text)') is null
      or to_regprocedure('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)') is null then
-    raise exception using errcode = '55000', message = '0160: a function this file calls is missing';
+    raise exception using errcode = '55000', message = '0155: a function this file calls is missing';
   end if;
   select string_agg(code, ', ' order by code) into v_mismatch
     from (values ('receptionist'), ('doctor'), ('clinician'), ('nurse')) wanted(code)
    where not exists (select 1 from auth.roles role_row where role_row.code = wanted.code and role_row.active);
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0160: role missing or inactive: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0155: role missing or inactive: ' || v_mismatch;
   end if;
   select string_agg(code, ', ' order by code) into v_mismatch
     from (values ('ehr.encounter.read'), ('ehr.encounter.write'), ('ehr.note.write'), ('organization.manage')) wanted(code)
    where not exists (select 1 from auth.permissions permission_row
                       where permission_row.code = wanted.code and permission_row.active);
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0160: permission missing or inactive: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0155: permission missing or inactive: ' || v_mismatch;
   end if;
   -- The codes 0001-0151 give each of the four roles, in byte order. Each list's md5 joined by ',' (0150's form) is
   -- the md5 this file pinned before the coordinator's decision of 25 November (#258): every code must still be
@@ -397,7 +397,7 @@ begin
                                          where grant_row.role_code = wanted.role_code), array[]::text[]));
   if v_mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0160: the role table is not in the reviewed state (' || v_mismatch || ' lacks a code 0001-0151 give '
+      message = '0155: the role table is not in the reviewed state (' || v_mismatch || ' lacks a code 0001-0151 give '
         || 'it); nothing applied';
   end if;
   -- The waiting-list basis CHECK: 0135's two values first, then at most 'emergency', the one value another Release D
@@ -418,7 +418,7 @@ begin
      or 'appointment' = any (v_basis_found)
      or cardinality(v_basis_found) <> (select count(distinct basis.value) from unnest(v_basis_found) basis(value)) then
     raise exception using errcode = '55000',
-      message = '0160: the waiting-list basis CHECK is not as 0135 left it (search and own_facility, then only '
+      message = '0155: the waiting-list basis CHECK is not as 0135 left it (search and own_facility, then only '
         || 'emergency, the value Emergency''s 0168 adds); nothing applied';
   end if;
 
@@ -440,7 +440,7 @@ begin
   alter table ehr.appointment_settings enable row level security;
   revoke all on ehr.appointment_settings from public;
   comment on table ehr.appointment_settings is
-    '0160 (APPT-1): one row per facility, the default appointment length (30 minutes when there is no row). Only the appointment functions read and write it, as its owner.';
+    '0155 (APPT-1): one row per facility, the default appointment length (30 minutes when there is no row). Only the appointment functions read and write it, as its owner.';
 
   -- A2. Clinics.
   create table ehr.appointment_clinics (
@@ -465,7 +465,7 @@ begin
   alter table ehr.appointment_clinics enable row level security;
   revoke all on ehr.appointment_clinics from public;
   comment on table ehr.appointment_clinics is
-    '0160 (APPT-1): this facility''s appointment clinics (name, department, optional default length, active). Never deleted. Only the appointment functions read and write it, as its owner.';
+    '0155 (APPT-1): this facility''s appointment clinics (name, department, optional default length, active). Never deleted. Only the appointment functions read and write it, as its owner.';
 
   -- A3. Appointments.
   create table ehr.appointments (
@@ -516,7 +516,7 @@ begin
   alter table ehr.appointments enable row level security;
   revoke all on ehr.appointments from public;
   comment on table ehr.appointments is
-    '0160 (APPT-1): one row per booking. No clinical content beyond an optional short booking reason (not a diagnosis). Cancelled ones are kept. Only the appointment functions read and write it, as its owner. A booking is never an own-facility basis (0131): it is a basis for one check-in on its own day only (Q-APPT-6 A).';
+    '0155 (APPT-1): one row per booking. No clinical content beyond an optional short booking reason (not a diagnosis). Cancelled ones are kept. Only the appointment functions read and write it, as its owner. A booking is never an own-facility basis (0131): it is a basis for one check-in on its own day only (Q-APPT-6 A).';
 
   -- A4. History.
   create table ehr.appointment_events (
@@ -554,7 +554,7 @@ begin
   alter table ehr.appointment_events enable row level security;
   revoke all on ehr.appointment_events from public;
   comment on table ehr.appointment_events is
-    '0160 (APPT-1): one row per booking, change or check-in of an appointment, with the Idempotency-Key and the request''s SHA-256. Append only (a trigger refuses update and delete). Only the appointment functions read and write it, as its owner.';
+    '0155 (APPT-1): one row per booking, change or check-in of an appointment, with the Idempotency-Key and the request''s SHA-256. Append only (a trigger refuses update and delete). Only the appointment functions read and write it, as its owner.';
 
   create function ehr.appointment_events_immutable()
   returns trigger
@@ -737,7 +737,7 @@ begin
      order by ordering.ord_position
   $fn$;
   comment on function ehr.appointment_cards(uuid[], uuid, uuid, uuid) is
-    '0160 (APPT-1): the appointment card of each given appointment at the viewer''s facility, in the given order: patient id, full name, sex, date of birth, last 4 characters of the Health ID, chart_blocked, the booking. Called by the appointment functions as their owner; no role may execute it.';
+    '0155 (APPT-1): the appointment card of each given appointment at the viewer''s facility, in the given order: patient id, full name, sex, date of birth, last 4 characters of the Health ID, chart_blocked, the booking. Called by the appointment functions as their owner; no role may execute it.';
   revoke all on function ehr.appointment_cards(uuid[], uuid, uuid, uuid) from public;
 
   -- Book (route 1).
@@ -932,7 +932,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_book(text, uuid, text, uuid, uuid, timestamptz, integer, text, text, text, text) is
-    '0160 (APPT-1): book a patient at this facility. Exactly one of a matchRef from this member''s own direct-care search in the last 10 minutes (0132) or a patient who is already this facility''s own (0131); anything else answers needs_search, the same for every reason. Needs ehr.appointment.write here, for direct care. Clash checks under advisory locks per clinician then per patient. Outcomes booked (replayed for the same Idempotency-Key and body), needs_search, time_invalid, department_invalid, clinic_invalid, clinician_invalid, clinician_clash, patient_clash, key_reused. Audited (ehr.appointment.book).';
+    '0155 (APPT-1): book a patient at this facility. Exactly one of a matchRef from this member''s own direct-care search in the last 10 minutes (0132) or a patient who is already this facility''s own (0131); anything else answers needs_search, the same for every reason. Needs ehr.appointment.write here, for direct care. Clash checks under advisory locks per clinician then per patient. Outcomes booked (replayed for the same Idempotency-Key and body), needs_search, time_invalid, department_invalid, clinic_invalid, clinician_invalid, clinician_clash, patient_clash, key_reused. Audited (ehr.appointment.book).';
   revoke all on function ehr.appointment_book(text, uuid, text, uuid, uuid, timestamptz, integer, text, text, text, text) from public;
 
   -- The day list (route 2).
@@ -1004,7 +1004,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_list(date, uuid, uuid, text[], integer, timestamptz, timestamptz, uuid) is
-    '0160 (APPT-1): this facility''s appointments on one Lagos day, optionally for one clinic, one clinician and some statuses, by start time, at most 200 a page (keyset after start, booking time and id). Needs ehr.appointment.read here, for direct care. Audited: one ehr.appointment.list row and one ehr.appointment.list.shown row per appointment shown.';
+    '0155 (APPT-1): this facility''s appointments on one Lagos day, optionally for one clinic, one clinician and some statuses, by start time, at most 200 a page (keyset after start, booking time and id). Needs ehr.appointment.read here, for direct care. Audited: one ehr.appointment.list row and one ehr.appointment.list.shown row per appointment shown.';
   revoke all on function ehr.appointment_list(date, uuid, uuid, text[], integer, timestamptz, timestamptz, uuid) from public;
 
   -- One appointment with its history (route 3).
@@ -1056,7 +1056,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_read(uuid) is
-    '0160 (APPT-1): one appointment of this facility with its history (booked, rescheduled, cancelled, no_show, no_show_undone, checked_in). Needs ehr.appointment.read here, for direct care. Another facility''s appointment answers not_found. Audited (ehr.appointment.read).';
+    '0155 (APPT-1): one appointment of this facility with its history (booked, rescheduled, cancelled, no_show, no_show_undone, checked_in). Needs ehr.appointment.read here, for direct care. Another facility''s appointment answers not_found. Audited (ehr.appointment.read).';
   revoke all on function ehr.appointment_read(uuid) from public;
 
   -- One patient's appointments at this facility (route 4).
@@ -1107,7 +1107,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_patient_list(uuid) is
-    '0160 (APPT-1): this facility''s appointments of one patient (upcoming, and the last 90 days), at most 200, by start time; an empty list for a patient with none here. It shows nothing beyond the day list. Needs ehr.appointment.read here, for direct care. Audited (ehr.appointment.patient-list and one .shown row per appointment).';
+    '0155 (APPT-1): this facility''s appointments of one patient (upcoming, and the last 90 days), at most 200, by start time; an empty list for a patient with none here. It shows nothing beyond the day list. Needs ehr.appointment.read here, for direct care. Audited (ehr.appointment.patient-list and one .shown row per appointment).';
   revoke all on function ehr.appointment_patient_list(uuid) from public;
 
   -- Reschedule (route 5).
@@ -1262,7 +1262,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_reschedule(uuid, bigint, timestamptz, integer, uuid, boolean, text, text, text) is
-    '0160 (APPT-1): move a booked appointment of this facility (a new time, optionally a new length or clinician, or none), with a reason (8-500; kept in the history, never audited). Clashes are checked again, excluding this appointment; the reminder is reset. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, time_invalid, clinician_invalid, clinician_clash, patient_clash, key_reused. Audited (ehr.appointment.reschedule).';
+    '0155 (APPT-1): move a booked appointment of this facility (a new time, optionally a new length or clinician, or none), with a reason (8-500; kept in the history, never audited). Clashes are checked again, excluding this appointment; the reminder is reset. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, time_invalid, clinician_invalid, clinician_clash, patient_clash, key_reused. Audited (ehr.appointment.reschedule).';
   revoke all on function ehr.appointment_reschedule(uuid, bigint, timestamptz, integer, uuid, boolean, text, text, text) from public;
 
   -- Cancel (route 6) and no-show (route 7): one function each, the same shape.
@@ -1352,7 +1352,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_cancel(uuid, bigint, text, text, text) is
-    '0160 (APPT-1): cancel a booked appointment of this facility, with a reason (8-500; kept in the history, never audited). Cancelled is final and the row is kept. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, key_reused. Audited (ehr.appointment.cancel).';
+    '0155 (APPT-1): cancel a booked appointment of this facility, with a reason (8-500; kept in the history, never audited). Cancelled is final and the row is kept. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, key_reused. Audited (ehr.appointment.cancel).';
   revoke all on function ehr.appointment_cancel(uuid, bigint, text, text, text) from public;
 
   create function ehr.appointment_mark_no_show(requested_appointment_id uuid, requested_row_version bigint,
@@ -1441,7 +1441,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_mark_no_show(uuid, bigint, text, text) is
-    '0160 (APPT-1): mark a booked appointment of this facility as no-show, only once its start time has passed. Check-in the same Lagos day undoes it. No notice to the patient. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, too_early, key_reused. Audited (ehr.appointment.no-show).';
+    '0155 (APPT-1): mark a booked appointment of this facility as no-show, only once its start time has passed. Check-in the same Lagos day undoes it. No notice to the patient. Needs ehr.appointment.write here. Outcomes updated, not_found, not_booked, changed, too_early, key_reused. Audited (ehr.appointment.no-show).';
   revoke all on function ehr.appointment_mark_no_show(uuid, bigint, text, text) from public;
 
   -- Check-in (route 8; Q-APPT-1 A, Q-APPT-6 A).
@@ -1610,7 +1610,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_check_in(uuid, bigint, boolean, text, text, text) is
-    '0160 (APPT-1, Q-APPT-1 A and Q-APPT-6 A): check a booked patient in on this facility''s waiting list in the same transaction. Only on the appointment''s own Lagos day, from booked (or no_show marked that day, undone and recorded), with identityConfirmed true. With a matchRef it must name the appointment''s patient and goes through 0135''s ehr.visit_queue_check_in (basis search); without one the appointment is the basis for this one check-in (basis appointment), under 0135''s lock and open-row index. Never an own-facility basis, never a chart opening. Needs ehr.appointment.write, ehr.encounter.read and ehr.encounter.write here. Outcomes checked_in, already_on_list, not_found, not_booked, changed, wrong_day, needs_search, key_reused. Audited (ehr.appointment.check-in and ehr.visit-queue.check-in).';
+    '0155 (APPT-1, Q-APPT-1 A and Q-APPT-6 A): check a booked patient in on this facility''s waiting list in the same transaction. Only on the appointment''s own Lagos day, from booked (or no_show marked that day, undone and recorded), with identityConfirmed true. With a matchRef it must name the appointment''s patient and goes through 0135''s ehr.visit_queue_check_in (basis search); without one the appointment is the basis for this one check-in (basis appointment), under 0135''s lock and open-row index. Never an own-facility basis, never a chart opening. Needs ehr.appointment.write, ehr.encounter.read and ehr.encounter.write here. Outcomes checked_in, already_on_list, not_found, not_booked, changed, wrong_day, needs_search, key_reused. Audited (ehr.appointment.check-in and ehr.visit-queue.check-in).';
   revoke all on function ehr.appointment_check_in(uuid, bigint, boolean, text, text, text) from public;
 
   -- Who can be booked against (route 10): 0135's assignee rule.
@@ -1637,7 +1637,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_bookable_staff() is
-    '0160 (APPT-1): the membership ids of this facility a booking can name (active, holding ehr.encounter.write and ehr.note.write: nurse, clinician or doctor, 0135''s assignee rule). Ids only; names come from SX-9. Needs ehr.appointment.read here.';
+    '0155 (APPT-1): the membership ids of this facility a booking can name (active, holding ehr.encounter.write and ehr.note.write: nurse, clinician or doctor, 0135''s assignee rule). Ids only; names come from SX-9. Needs ehr.appointment.read here.';
   revoke all on function ehr.appointment_bookable_staff() from public;
 
   -- Clinics and the default length (route 9).
@@ -1662,7 +1662,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_clinic_list(boolean) is
-    '0160 (APPT-1): this facility''s appointment clinics (active ones, or all). Needs ehr.appointment.read or organization.manage here.';
+    '0155 (APPT-1): this facility''s appointment clinics (active ones, or all). Needs ehr.appointment.read or organization.manage here.';
   revoke all on function ehr.appointment_clinic_list(boolean) from public;
 
   create function ehr.appointment_clinic_save(requested_clinic_id uuid, requested_row_version bigint,
@@ -1782,7 +1782,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_clinic_save(uuid, bigint, text, text, integer, boolean, boolean, text, text) is
-    '0160 (APPT-1): create a clinic of this facility (name, department, optional default length) or change one (name, default length, active; never its department, never deleted). Needs organization.manage here. Outcomes saved (replayed for the same Idempotency-Key and body), not_found, changed, name_taken, department_invalid, key_reused. Audited (ehr.appointment.clinic.save; never the clinic name).';
+    '0155 (APPT-1): create a clinic of this facility (name, department, optional default length) or change one (name, default length, active; never its department, never deleted). Needs organization.manage here. Outcomes saved (replayed for the same Idempotency-Key and body), not_found, changed, name_taken, department_invalid, key_reused. Audited (ehr.appointment.clinic.save; never the clinic name).';
   revoke all on function ehr.appointment_clinic_save(uuid, bigint, text, text, integer, boolean, boolean, text, text) from public;
 
   create function ehr.appointment_settings_read()
@@ -1803,7 +1803,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_settings_read() is
-    '0160 (APPT-1): this facility''s default appointment length (30 and row version 0 when never set). Needs ehr.appointment.read or organization.manage here.';
+    '0155 (APPT-1): this facility''s default appointment length (30 and row version 0 when never set). Needs ehr.appointment.read or organization.manage here.';
   revoke all on function ehr.appointment_settings_read() from public;
 
   create function ehr.appointment_settings_save(requested_row_version bigint, requested_default_length integer,
@@ -1873,7 +1873,7 @@ begin
   end
   $fn$;
   comment on function ehr.appointment_settings_save(bigint, integer, text, text) is
-    '0160 (APPT-1): set this facility''s default appointment length (5-240 in steps of 5), with the row version read (0 when never set). Needs organization.manage here. Outcomes saved (replayed for the same Idempotency-Key and body), changed, key_reused. Audited (ehr.appointment.settings.save).';
+    '0155 (APPT-1): set this facility''s default appointment length (5-240 in steps of 5), with the row version read (0 when never set). Needs organization.manage here. Outcomes saved (replayed for the same Idempotency-Key and body), changed, key_reused. Audited (ehr.appointment.settings.save).';
   revoke all on function ehr.appointment_settings_save(bigint, integer, text, text) from public;
 
   -- Owners and EXECUTE (as 0135: the owner of identity.has_active_consent_grant).
@@ -1908,8 +1908,8 @@ begin
 
   -- A5. The two codes and the seven role rows (Q-APPT-5 A), one audit row each.
   insert into auth.permissions (code, description) values
-    ('ehr.appointment.read', 'See this facility''s appointments (APPT-1, 0160)'),
-    ('ehr.appointment.write', 'Book, move, cancel, mark no-show and check in this facility''s appointments (APPT-1, 0160)');
+    ('ehr.appointment.read', 'See this facility''s appointments (APPT-1, 0155)'),
+    ('ehr.appointment.write', 'Book, move, cancel, mark no-show and check in this facility''s appointments (APPT-1, 0155)');
   insert into auth.role_permissions (role_code, permission_code) values
     ('receptionist', 'ehr.appointment.read'), ('receptionist', 'ehr.appointment.write'),
     ('doctor', 'ehr.appointment.read'), ('doctor', 'ehr.appointment.write'),
@@ -1921,9 +1921,9 @@ begin
   )
   select v_correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', v_reason, 'migration',
-         'hid-0160',
+         'hid-0155',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0160', 'decision', 'Q-APPT-5 A (recommended option)')
+           'migration', '0155', 'decision', 'Q-APPT-5 A (recommended option)')
     from auth.role_permissions grant_row
    where grant_row.permission_code in ('ehr.appointment.read', 'ehr.appointment.write')
    order by grant_row.role_code collate "C", grant_row.permission_code collate "C";
@@ -1941,7 +1941,7 @@ begin
            from auth.role_permissions grant_row where grant_row.permission_code not like 'ehr.appointment.%')
         is distinct from v_rows_before
      or v_audited <> 7 then
-    raise exception using errcode = '55000', message = '0160: post-check failed (the role table)';
+    raise exception using errcode = '55000', message = '0155: post-check failed (the role table)';
   end if;
   -- On 0001-0153 exactly CHECK ((check_in_basis = ANY (ARRAY['search'::text, 'own_facility'::text,
   -- 'appointment'::text]))); after 0168, 'emergency'::text follows 'appointment'::text.
@@ -1953,7 +1953,7 @@ begin
        (select string_agg(quote_literal(basis.value) || '::text', ', ' order by basis.position)
           from unnest(array['search', 'own_facility', 'appointment'] || v_basis_found[3:])
                with ordinality as basis(value, position))) then
-    raise exception using errcode = '55000', message = '0160: post-check failed (the waiting-list basis CHECK)';
+    raise exception using errcode = '55000', message = '0155: post-check failed (the waiting-list basis CHECK)';
   end if;
   -- The four tables: plain tables of the owner (v_owner, the owner of 0135's functions; the migrator on production),
   -- row-level security enabled and not forced (the exception the header states), no policy, no privilege for any
@@ -1971,7 +1971,7 @@ begin
                  where policy_row.polrelid in ('ehr.appointment_settings'::regclass, 'ehr.appointment_clinics'::regclass,
                                                'ehr.appointments'::regclass, 'ehr.appointment_events'::regclass)) then
     raise exception using errcode = '55000',
-      message = '0160: post-check failed (a table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
+      message = '0155: post-check failed (a table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
   end if;
   -- The sequences the four tables own: exactly the history's identity sequence (sequence_no), the owner's and
   -- granted to no other role. (runtime-grants.sql revokes it again from hid_ehr_runtime and
@@ -1994,7 +1994,7 @@ begin
                    and dependency.deptype in ('a', 'i') and sequence_row.relkind = 'S'
                    and acl.grantee <> sequence_row.relowner) then
     raise exception using errcode = '55000',
-      message = '0160: post-check failed (a sequence of the new tables is granted to a role or is not the owner''s)';
+      message = '0155: post-check failed (a sequence of the new tables is granted to a role or is not the owner''s)';
   end if;
   -- The history's triggers, 0152's form (pg_trigger.tgtype: 1 for each row, 2 before, 4 insert, 8 delete, 16 update,
   -- 32 truncate): 27 before update or delete for each row, 34 before truncate; no WHEN condition (tgqual), no column
@@ -2015,7 +2015,7 @@ begin
                      where proc.oid = 'ehr.appointment_events_immutable()'::regprocedure and not proc.prosecdef
                        and md5(proc.prosrc) = '17b882dfddbd64643dbb6cbcede398a5'
                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
-    raise exception using errcode = '55000', message = '0160: post-check failed (the history''s triggers)';
+    raise exception using errcode = '55000', message = '0155: post-check failed (the history''s triggers)';
   end if;
   -- EXECUTE in 0148's form: only hid_ehr_runtime, on the 13 entry points only, never with grant option (so no default
   -- privilege of the schema adds one), and held by it on each of them when the role exists.
@@ -2043,7 +2043,7 @@ begin
      or (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
           where namespace.nspname = 'ehr' and proc.proname like 'appointment%'
             and proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)) <> 18 then
-    raise exception using errcode = '55000', message = '0160: post-check failed (the functions'' security, owner or grants)';
+    raise exception using errcode = '55000', message = '0155: post-check failed (the functions'' security, owner or grants)';
   end if;
 
   -- What the role rows give, at real (not sealed) facilities: the members who gain each code.
@@ -2057,7 +2057,7 @@ begin
      and grant_row.permission_code in ('ehr.appointment.read', 'ehr.appointment.write')
      and not identity.sealed_demo_facility(membership.facility_id)
      and not identity.sealed_qa_facility(membership.facility_id);
-  raise notice '0160: appointments installed; ehr.appointment.read now held by % active staff memberships and ehr.appointment.write by % at real facilities; seven role rows, seven audit rows.',
+  raise notice '0155: appointments installed; ehr.appointment.read now held by % active staff memberships and ehr.appointment.write by % at real facilities; seven role rows, seven audit rows.',
     v_read_gain, v_write_gain;
 end
-$appt0160$;
+$appt0155$;

@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0161 (APPT-1, Release D; decisions at the recommended options Q-APPT-3 A and
+-- 0156 (APPT-1, Release D; decisions at the recommended options Q-APPT-3 A and
 -- Q-APPT-7 A): the patient's notices, the reminder sweep, the email and SMS
 -- outboxes, the portal's "My appointments" and the printable call list.
 -- Rollback-only. Bookings run as ehr-api's login role (hid_ehr_api_runtime),
@@ -14,12 +14,12 @@
 --      no account gets nothing;
 --   2. the control: appointment_sms_reminders_enabled exists, is off, and
 --      platform.control_enabled answers it; 12 controls;
---   3. the reminder sweep: system:auth only; 0161's own sweep, run at the
+--   3. the reminder sweep: system:auth only; 0156's own sweep, run at the
 --      hour the suite runs and undone, sends the due reminders between 07:00
 --      and 21:00 Lagos and none outside; then, in this transaction only, a
 --      copy of it whose one change is that the suite can set its Lagos hour
 --      (create or replace: owner, grants, SECURITY DEFINER and search_path
---      kept): 0161's guard at its edges (none at 06 and 21, the due ones at
+--      kept): 0156's guard at its edges (none at 06 and 21, the due ones at
 --      07 and 20), and the rest of 3 at noon Lagos, so every case of 3 runs
 --      at any hour: exactly the booked appointments within 24 hours, without
 --      a reminder, booked at least 12 hours before their start; inbox, email
@@ -30,11 +30,11 @@
 --      facility, and after a sent one the moved appointment gets a new row;
 --      with it on, no SMS row for a deceased patient or one who turned
 --      notices off (the email's rule);
---   4. the SMS sender: nothing claimed while the control is off; 0161's own
+--   4. the SMS sender: nothing claimed while the control is off; 0156's own
 --      claim, run at the hour the suite runs and undone, leases between 07:00
 --      and 21:00 Lagos and none outside; then, in this transaction only, a
 --      copy of it whose one change is the sweep's settable clock line (owner,
---      grants, SECURITY DEFINER and search_path kept): 0161's guard at its
+--      grants, SECURITY DEFINER and search_path kept): 0156's guard at its
 --      edges (none at 06 and 21, the SMS at 07 and 20), and the rest of 4 at
 --      noon Lagos; a queued SMS whose patient has since died or turned
 --      notices off is closed unsent (PATIENT_NOT_REACHABLE) and never
@@ -414,7 +414,7 @@ select pg_temp.check_case('1 the notice helper and its trigger are no runtime''s
 -- control as production does.
 select (select rolsuper or rolbypassrls from pg_roles
          where oid = (select proowner from pg_proc where oid = 'platform.control_enabled(text)'::regprocedure))
-       as n161_owner_bypasses \gset
+       as n156_owner_bypasses \gset
 create function pg_temp.control_answer() returns text language plpgsql as $f$
 begin
   return platform.control_enabled('appointment_sms_reminders_enabled')::text;
@@ -428,7 +428,7 @@ select pg_temp.check_case('2 the SMS control is seeded off, one of 12', 'false/1
   || '/' || (select count(*) from pg_proc where oid = 'platform.control_enabled(text)'::regprocedure
               and prosrc like '%''appointment_sms_reminders_enabled''%'));
 select pg_temp.check_case('2 platform.control_enabled answers it (off; unreadable to a NOBYPASSRLS owner: off too)',
-  case when :'n161_owner_bypasses'::boolean then 'false' else '55000 PLATFORM_CONTROL_UNAVAILABLE' end,
+  case when :'n156_owner_bypasses'::boolean then 'false' else '55000 PLATFORM_CONTROL_UNAVAILABLE' end,
   pg_temp.control_answer());
 select pg_temp.check_case('2 an unknown control is still refused', '22023',
   pg_temp.try('select platform.control_enabled(''appointment_sms_reminders'')'));
@@ -457,10 +457,10 @@ select pg_temp.check_case('3 a staff session cannot run the sweep', '42501',
   pg_temp.try('select ehr.appointment_send_reminders(10)'));
 select pg_temp.check_case('3 a batch outside 1-500 is refused', '22023 APPOINTMENT_INVALID', pg_temp.sweep(0));
 reset role;
--- The sweep's hour. 0161's own sweep runs first, at the hour the suite runs, and is undone: between 07:00 and 21:00
+-- The sweep's hour. 0156's own sweep runs first, at the hour the suite runs, and is undone: between 07:00 and 21:00
 -- Lagos it sends the two due reminders, outside none. Then, for this transaction only, the function is replaced by a
 -- copy of itself (create or replace, so its owner, grants, SECURITY DEFINER and search_path stay) whose one change is
--- its clock line: its Lagos hour is n161.lagos_hour when that is set, the clock's otherwise. 0161's guard is checked
+-- its clock line: its Lagos hour is n156.lagos_hour when that is set, the clock's otherwise. 0156's guard is checked
 -- in the copy at its edges, and the rest of 3 runs at noon Lagos, so every case of 3 runs whatever the hour.
 -- A sweep of up to 50, at the Lagos hour given (or the clock's, when null), undone after: how many it sent.
 create function pg_temp.sweep_undone(hour_in_lagos integer) returns text language plpgsql as $f$
@@ -469,7 +469,7 @@ declare
 begin
   begin
     if hour_in_lagos is not null then
-      perform set_config('n161.lagos_hour', hour_in_lagos::text, true);
+      perform set_config('n156.lagos_hour', hour_in_lagos::text, true);
     end if;
     answer := pg_temp.sweep(50);
     raise exception using errcode = 'P0001', message = 'appointment notices suite: undo the sweep';
@@ -483,13 +483,13 @@ create function pg_temp.sweep_attributes() returns text language sql as $f$
          || coalesce(array_to_string(proconfig, ','), '-')
     from pg_proc where oid = 'ehr.appointment_send_reminders(integer)'::regprocedure
 $f$;
--- Replaces the sweep by its copy when 0161's clock line is in it exactly once; answers how many times it is.
+-- Replaces the sweep by its copy when 0156's clock line is in it exactly once; answers how many times it is.
 create function pg_temp.sweep_copy() returns text language plpgsql as $f$
 declare
   clock_line constant text :=
     'lagos_hour integer := extract(hour from (clock_timestamp() at time zone ''Africa/Lagos''))::integer;';
   copy_line constant text :=
-    'lagos_hour integer := coalesce(nullif(current_setting(''n161.lagos_hour'', true), '''')::integer, '
+    'lagos_hour integer := coalesce(nullif(current_setting(''n156.lagos_hour'', true), '''')::integer, '
     || 'extract(hour from (clock_timestamp() at time zone ''Africa/Lagos''))::integer);';
   definition text := pg_get_functiondef('ehr.appointment_send_reminders(integer)'::regprocedure);
   found integer;
@@ -502,21 +502,21 @@ begin
 end
 $f$;
 set local role hid_ehr_api_runtime;
-select extract(hour from (clock_timestamp() at time zone 'Africa/Lagos'))::integer between 7 and 20 as n161_in_window,
-       pg_temp.sweep_undone(null) as n161_sweep_now \gset
-select pg_temp.check_case('3 0161''s sweep, run now and undone: the two due between 07:00 and 21:00 Lagos, none outside',
-  case when :'n161_in_window'::boolean then '2' else '0' end, :'n161_sweep_now');
+select extract(hour from (clock_timestamp() at time zone 'Africa/Lagos'))::integer between 7 and 20 as n156_in_window,
+       pg_temp.sweep_undone(null) as n156_sweep_now \gset
+select pg_temp.check_case('3 0156''s sweep, run now and undone: the two due between 07:00 and 21:00 Lagos, none outside',
+  case when :'n156_in_window'::boolean then '2' else '0' end, :'n156_sweep_now');
 reset role;
-select pg_temp.sweep_attributes() as n161_sweep_attributes \gset
-select pg_temp.check_case('3 the copy: 0161''s clock line found once, and replaced', '1', pg_temp.sweep_copy());
+select pg_temp.sweep_attributes() as n156_sweep_attributes \gset
+select pg_temp.check_case('3 the copy: 0156''s clock line found once, and replaced', '1', pg_temp.sweep_copy());
 select pg_temp.check_case('3 the copy keeps the owner, the grants, SECURITY DEFINER and the search_path',
-  :'n161_sweep_attributes', pg_temp.sweep_attributes());
+  :'n156_sweep_attributes', pg_temp.sweep_attributes());
 set local role hid_ehr_api_runtime;
-select pg_temp.check_case('3 0161''s guard, in the copy: none at 06 and 21 Lagos, the two due at 07 and 20', '0/2/2/0',
+select pg_temp.check_case('3 0156''s guard, in the copy: none at 06 and 21 Lagos, the two due at 07 and 20', '0/2/2/0',
   pg_temp.sweep_undone(6) || '/' || pg_temp.sweep_undone(7) || '/' || pg_temp.sweep_undone(20) || '/'
   || pg_temp.sweep_undone(21));
 -- From here on, noon in Lagos for the copy (the rest of 3).
-select set_config('n161.lagos_hour', '12', true) as n161_lagos_hour \gset
+select set_config('n156.lagos_hour', '12', true) as n156_lagos_hour \gset
 select pg_temp.check_case('3 the sweep sends the two due reminders', '2', pg_temp.sweep(50));
 reset role;
 select pg_temp.check_case('3 which: r1 and r2, each with its time set', 'r1,r2',
@@ -576,70 +576,70 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-savepoint n161_sms_reschedule;
+savepoint n156_sms_reschedule;
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r6', pg_temp.slot(22 * 60), 'sms-on-1') as n161_move_1,
-       pg_temp.book(1, 'r8', 3, pg_temp.slot(60 * 24 * 11)) as n161_r8_booked \gset
+select pg_temp.move(1, 'r6', pg_temp.slot(22 * 60), 'sms-on-1') as n156_move_1,
+       pg_temp.book(1, 'r8', 3, pg_temp.slot(60 * 24 * 11)) as n156_r8_booked \gset
 reset role;
 select pg_temp.place('r8', pg_temp.slot(23 * 60), clock_timestamp() - interval '30 hours');
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_sweep_moved \gset
+select pg_temp.sweep(50) as n156_sweep_moved \gset
 reset role;
-select pg_temp.sms(1) as n161_sms_moved,
-       (select (reminder_sent_at is not null)::text from ehr.appointments where id = pg_temp.id('r8')) as n161_r8_reminded \gset
+select pg_temp.sms(1) as n156_sms_moved,
+       (select (reminder_sent_at is not null)::text from ehr.appointments where id = pg_temp.id('r8')) as n156_r8_reminded \gset
 update ehr.appointment_sms_outbox set state = 'sent', sent_at = clock_timestamp()
  where appointment_id = pg_temp.id('r6') and state = 'pending';
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r6', pg_temp.slot(23 * 60 + 30), 'sms-on-2') as n161_move_2 \gset
-select pg_temp.sweep(50) as n161_sweep_moved_again \gset
+select pg_temp.move(1, 'r6', pg_temp.slot(23 * 60 + 30), 'sms-on-2') as n156_move_2 \gset
+select pg_temp.sweep(50) as n156_sweep_moved_again \gset
 reset role;
-select pg_temp.sms(1) as n161_sms_moved_again \gset
-rollback to savepoint n161_sms_reschedule;
-select pg_temp.check_case('3 SMS on: r6 moved and r8 booked', 'updated/booked', :'n161_move_1' || '/' || :'n161_r8_booked');
-select pg_temp.check_case('3 SMS on: the sweep after the move sends r6 again and r8', '2', :'n161_sweep_moved');
+select pg_temp.sms(1) as n156_sms_moved_again \gset
+rollback to savepoint n156_sms_reschedule;
+select pg_temp.check_case('3 SMS on: r6 moved and r8 booked', 'updated/booked', :'n156_move_1' || '/' || :'n156_r8_booked');
+select pg_temp.check_case('3 SMS on: the sweep after the move sends r6 again and r8', '2', :'n156_sweep_moved');
 select pg_temp.check_case('3 SMS on: r6 keeps its one unsent SMS; r8''s reminder is sent', 'pending:02/true',
-  :'n161_sms_moved' || '/' || :'n161_r8_reminded');
-select pg_temp.check_case('3 SMS on: moved again after that SMS was sent', 'updated', :'n161_move_2');
+  :'n156_sms_moved' || '/' || :'n156_r8_reminded');
+select pg_temp.check_case('3 SMS on: moved again after that SMS was sent', 'updated', :'n156_move_2');
 select pg_temp.check_case('3 SMS on: the next sweep queues a new SMS beside the sent one', '1/sent:02,pending:02',
-  :'n161_sweep_moved_again' || '/' || :'n161_sms_moved_again');
+  :'n156_sweep_moved_again' || '/' || :'n156_sms_moved_again');
 -- The patient rule with SMS on (each rolled back after, so 4 sees the state above): r9, p1's (a phone A recorded),
 -- is due. Once p1 has died the sweep still sets its reminder, but writes no inbox item (0037), no email and no SMS;
 -- with p1 active but notices turned off, the inbox item and the email row (skipped when claimed, 0063) and no SMS.
-savepoint n161_sms_patient_rule;
+savepoint n156_sms_patient_rule;
 set local role hid_ehr_api_runtime;
-select pg_temp.book(1, 'r9', 1, pg_temp.slot(60 * 24 * 13)) as n161_r9_booked \gset
+select pg_temp.book(1, 'r9', 1, pg_temp.slot(60 * 24 * 13)) as n156_r9_booked \gset
 reset role;
 select pg_temp.place('r9', pg_temp.slot(19 * 60), clock_timestamp() - interval '30 hours');
 update identity.patients set status = 'deceased' where id = pg_temp.patient(1);
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_sweep_deceased \gset
+select pg_temp.sweep(50) as n156_sweep_deceased \gset
 reset role;
 select (select count(*) from ehr.appointment_sms_outbox where appointment_id = pg_temp.id('r9')) || '/'
        || (select details ->> 'channels' from audit.events where action = 'ehr.appointment.reminder'
-            and resource_id = pg_temp.id('r9')::text) as n161_r9_deceased \gset
-rollback to savepoint n161_sms_patient_rule;
+            and resource_id = pg_temp.id('r9')::text) as n156_r9_deceased \gset
+rollback to savepoint n156_sms_patient_rule;
 set local role hid_ehr_api_runtime;
-select pg_temp.book(1, 'r9', 1, pg_temp.slot(60 * 24 * 13)) as n161_r9_booked_again \gset
+select pg_temp.book(1, 'r9', 1, pg_temp.slot(60 * 24 * 13)) as n156_r9_booked_again \gset
 reset role;
 select pg_temp.place('r9', pg_temp.slot(19 * 60), clock_timestamp() - interval '30 hours');
 update identity.patients set notifications_enabled = false where id = pg_temp.patient(1);
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_sweep_notices_off \gset
+select pg_temp.sweep(50) as n156_sweep_notices_off \gset
 reset role;
 select (select count(*) from ehr.appointment_sms_outbox where appointment_id = pg_temp.id('r9')) || '/'
        || (select details ->> 'channels' from audit.events where action = 'ehr.appointment.reminder'
-            and resource_id = pg_temp.id('r9')::text) as n161_r9_notices_off \gset
-rollback to savepoint n161_sms_patient_rule;
+            and resource_id = pg_temp.id('r9')::text) as n156_r9_notices_off \gset
+rollback to savepoint n156_sms_patient_rule;
 select pg_temp.check_case('3 SMS on: r9 booked (twice, each rolled back)', 'booked/booked',
-  :'n161_r9_booked' || '/' || :'n161_r9_booked_again');
+  :'n156_r9_booked' || '/' || :'n156_r9_booked_again');
 select pg_temp.check_case('3 SMS on, p1 deceased: the reminder is set, with no channel and no SMS row', '1/0/[]',
-  :'n161_sweep_deceased' || '/' || :'n161_r9_deceased');
+  :'n156_sweep_deceased' || '/' || :'n156_r9_deceased');
 select pg_temp.check_case('3 SMS on, p1''s notices off: inbox and email, no SMS row', '1/0/["inbox", "email"]',
-  :'n161_sweep_notices_off' || '/' || :'n161_r9_notices_off');
+  :'n156_sweep_notices_off' || '/' || :'n156_r9_notices_off');
 
--- 4. The SMS sender. Its claim has the sweep's clock line: 0161's own claim runs first, at the hour the suite runs,
+-- 4. The SMS sender. Its claim has the sweep's clock line: 0156's own claim runs first, at the hour the suite runs,
 -- and is undone (r6's SMS between 07:00 and 21:00 Lagos, none outside); then, for this transaction only, it is
--- replaced by a copy of itself whose one change is that line (n161.lagos_hour when set, noon from here on), as the
+-- replaced by a copy of itself whose one change is that line (n156.lagos_hour when set, noon from here on), as the
 -- sweep was in 3, so every case of 4 runs whatever the hour.
 update platform.control_settings set enabled = false where control_key = 'appointment_sms_reminders_enabled';
 create function pg_temp.sms_claim(batch integer, worker text default 'reminder-suite-sms') returns text
@@ -735,7 +735,7 @@ declare
 begin
   begin
     if hour_in_lagos is not null then
-      perform set_config('n161.lagos_hour', hour_in_lagos::text, true);
+      perform set_config('n156.lagos_hour', hour_in_lagos::text, true);
     end if;
     answer := pg_temp.sms_claim(10);
     raise exception using errcode = 'P0001', message = 'appointment notices suite: undo the claim';
@@ -749,13 +749,13 @@ create function pg_temp.claim_attributes() returns text language sql as $f$
          || coalesce(array_to_string(proconfig, ','), '-')
     from pg_proc where oid = 'identity.appointment_sms_claim(text, integer)'::regprocedure
 $f$;
--- Replaces the claim by its copy when 0161's clock line is in it exactly once; answers how many times it is.
+-- Replaces the claim by its copy when 0156's clock line is in it exactly once; answers how many times it is.
 create function pg_temp.claim_copy() returns text language plpgsql as $f$
 declare
   clock_line constant text :=
     'lagos_hour integer := extract(hour from (clock_timestamp() at time zone ''Africa/Lagos''))::integer;';
   copy_line constant text :=
-    'lagos_hour integer := coalesce(nullif(current_setting(''n161.lagos_hour'', true), '''')::integer, '
+    'lagos_hour integer := coalesce(nullif(current_setting(''n156.lagos_hour'', true), '''')::integer, '
     || 'extract(hour from (clock_timestamp() at time zone ''Africa/Lagos''))::integer);';
   definition text := pg_get_functiondef('identity.appointment_sms_claim(text, integer)'::regprocedure);
   found integer;
@@ -767,48 +767,48 @@ begin
   return found::text;
 end
 $f$;
--- 0161's own claim, now, and undone.
+-- 0156's own claim, now, and undone.
 set local role hid_identity_api_runtime;
-select extract(hour from (clock_timestamp() at time zone 'Africa/Lagos'))::integer between 7 and 20 as n161_claim_in_window,
-       pg_temp.claim_undone(null) as n161_claim_now \gset
+select extract(hour from (clock_timestamp() at time zone 'Africa/Lagos'))::integer between 7 and 20 as n156_claim_in_window,
+       pg_temp.claim_undone(null) as n156_claim_now \gset
 reset role;
-select pg_temp.check_case('4 0161''s claim, run now and undone: r6''s SMS between 07:00 and 21:00 Lagos, none outside',
-  case when :'n161_claim_in_window'::boolean then 'Reminder Clinic A:0202:v1:01' else '(none)' end, :'n161_claim_now');
-select pg_temp.claim_attributes() as n161_claim_attributes \gset
-select pg_temp.check_case('4 the copy: 0161''s clock line found once, and replaced', '1', pg_temp.claim_copy());
+select pg_temp.check_case('4 0156''s claim, run now and undone: r6''s SMS between 07:00 and 21:00 Lagos, none outside',
+  case when :'n156_claim_in_window'::boolean then 'Reminder Clinic A:0202:v1:01' else '(none)' end, :'n156_claim_now');
+select pg_temp.claim_attributes() as n156_claim_attributes \gset
+select pg_temp.check_case('4 the copy: 0156''s clock line found once, and replaced', '1', pg_temp.claim_copy());
 select pg_temp.check_case('4 the copy keeps the owner, the grants, SECURITY DEFINER and the search_path',
-  :'n161_claim_attributes', pg_temp.claim_attributes());
+  :'n156_claim_attributes', pg_temp.claim_attributes());
 set local role hid_identity_api_runtime;
-select pg_temp.check_case('4 0161''s guard, in the copy: no SMS at 06 and 21 Lagos, r6''s at 07 and 20',
+select pg_temp.check_case('4 0156''s guard, in the copy: no SMS at 06 and 21 Lagos, r6''s at 07 and 20',
   '(none)/Reminder Clinic A:0202:v1:01/Reminder Clinic A:0202:v1:01/(none)',
   pg_temp.claim_undone(6) || '/' || pg_temp.claim_undone(7) || '/' || pg_temp.claim_undone(20) || '/'
   || pg_temp.claim_undone(21));
 reset role;
 -- From here on, noon in Lagos for the copies of the sweep and the claim (as set in 3).
-select pg_temp.check_case('4 the copies run at noon Lagos from here on', '12', current_setting('n161.lagos_hour', true));
+select pg_temp.check_case('4 the copies run at noon Lagos from here on', '12', current_setting('n156.lagos_hour', true));
 -- p1's queued SMS, once p1 has died or turned notices off since (each rolled back after): closed unsent at the
 -- next claim, never claimed.
 create function pg_temp.sms_states(patient integer) returns text language sql security definer as $f$
   select coalesce(string_agg(sms.state || ':' || coalesce(sms.last_error_code, '-'), ',' order by sms.created_at), '(none)')
     from ehr.appointment_sms_outbox sms where sms.patient_id = pg_temp.patient(patient)
 $f$;
-savepoint n161_sms_claim_patient_rule;
+savepoint n156_sms_claim_patient_rule;
 update identity.patients set status = 'deceased' where id = pg_temp.patient(1);
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_deceased \gset
+select pg_temp.sms_claim(10) as n156_claim_deceased \gset
 reset role;
-select pg_temp.sms_states(1) as n161_sms_deceased \gset
-rollback to savepoint n161_sms_claim_patient_rule;
+select pg_temp.sms_states(1) as n156_sms_deceased \gset
+rollback to savepoint n156_sms_claim_patient_rule;
 update identity.patients set notifications_enabled = false where id = pg_temp.patient(1);
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_notices_off \gset
+select pg_temp.sms_claim(10) as n156_claim_notices_off \gset
 reset role;
-select pg_temp.sms_states(1) as n161_sms_notices_off \gset
-rollback to savepoint n161_sms_claim_patient_rule;
+select pg_temp.sms_states(1) as n156_sms_notices_off \gset
+rollback to savepoint n156_sms_claim_patient_rule;
 select pg_temp.check_case('4 p1 deceased: nothing claimed; p1''s SMS closed unsent', '(none)/failed:PATIENT_NOT_REACHABLE',
-  :'n161_claim_deceased' || '/' || :'n161_sms_deceased');
+  :'n156_claim_deceased' || '/' || :'n156_sms_deceased');
 select pg_temp.check_case('4 p1''s notices off: nothing claimed; p1''s SMS closed unsent', '(none)/failed:PATIENT_NOT_REACHABLE',
-  :'n161_claim_notices_off' || '/' || :'n161_sms_notices_off');
+  :'n156_claim_notices_off' || '/' || :'n156_sms_notices_off');
 set local role hid_identity_api_runtime;
 select pg_temp.check_case('4 a sender name outside 3-128 characters is refused', '22023 APPOINTMENT_INVALID',
   pg_temp.sms_claim(10, 'x'));
@@ -836,18 +836,18 @@ select pg_temp.check_case('4 one audit row, without the phone',
 -- erasure): the next claim closes the SMS unsent (CONTACT_ERASED) and answers nothing. The desk records a new phone
 -- (03) and moves the appointment: the next sweep queues a new SMS with it (sms among the channels), and the next
 -- claim answers it.
-savepoint n161_sms_erased;
+savepoint n156_sms_erased;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r10', 18) as n161_r10_due \gset
+select pg_temp.book_due('r10', 18) as n156_r10_due \gset
 reset role;
 update identity.patient_facility_contacts
    set phone_ciphertext = null, address_ciphertext = null, key_version = null, erased_at = clock_timestamp(),
        erasure_reason = 'erasure_request'
  where id = 'e1610700-0000-4000-8000-000000000002';
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_erased \gset
+select pg_temp.sms_claim(10) as n156_claim_erased \gset
 reset role;
-select pg_temp.sms_rows('r10') as n161_r10_erased \gset
+select pg_temp.sms_rows('r10') as n156_r10_erased \gset
 set local session_replication_role = replica;
 insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
   first_name, last_name, full_name, dob, identity_evidence, no_nin_reason, idempotency_key, request_sha256,
@@ -872,145 +872,145 @@ values ('e1610700-0000-4000-8000-000000000003', 'e1610400-0000-4000-8000-0000000
   clock_timestamp());
 set local session_replication_role = origin;
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r10', pg_temp.slot(19 * 60), 'erased') as n161_r10_moved, pg_temp.sweep(50) as n161_r10_swept \gset
+select pg_temp.move(1, 'r10', pg_temp.slot(19 * 60), 'erased') as n156_r10_moved, pg_temp.sweep(50) as n156_r10_swept \gset
 reset role;
-select pg_temp.reminded('r10') as n161_r10_reminded \gset
+select pg_temp.reminded('r10') as n156_r10_reminded \gset
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_new_phone \gset
+select pg_temp.sms_claim(10) as n156_claim_new_phone \gset
 reset role;
-select pg_temp.sms_rows('r10') as n161_r10_rows \gset
-rollback to savepoint n161_sms_erased;
-select pg_temp.check_case('4 r10 booked and swept: one reminder', 'booked/1', :'n161_r10_due');
+select pg_temp.sms_rows('r10') as n156_r10_rows \gset
+rollback to savepoint n156_sms_erased;
+select pg_temp.check_case('4 r10 booked and swept: one reminder', 'booked/1', :'n156_r10_due');
 select pg_temp.check_case('4 A erased p1''s phone: nothing claimed; r10''s SMS closed unsent (CONTACT_ERASED)',
-  '(none)/failed:CONTACT_ERASED:0', :'n161_claim_erased' || '/' || :'n161_r10_erased');
+  '(none)/failed:CONTACT_ERASED:0', :'n156_claim_erased' || '/' || :'n156_r10_erased');
 select pg_temp.check_case('4 a new phone recorded and r10 moved: the sweep queues a new SMS with it',
-  'updated/1/2/["inbox", "email", "sms"]', :'n161_r10_moved' || '/' || :'n161_r10_swept' || '/' || :'n161_r10_reminded');
+  'updated/1/2/["inbox", "email", "sms"]', :'n156_r10_moved' || '/' || :'n156_r10_swept' || '/' || :'n156_r10_reminded');
 select pg_temp.check_case('4 and the next claim answers it with the new phone',
-  'Reminder Clinic A:0303:v1:12/failed:CONTACT_ERASED:0,claimed:-:1', :'n161_claim_new_phone' || '/' || :'n161_r10_rows');
+  'Reminder Clinic A:0303:v1:12/failed:CONTACT_ERASED:0,claimed:-:1', :'n156_claim_new_phone' || '/' || :'n156_r10_rows');
 -- r11: five claims, each lease lapsing unanswered, then a sixth: nothing more is claimed, and the SMS is closed
 -- unsent (ATTEMPTS_EXHAUSTED) instead of staying claimed for good.
-savepoint n161_sms_exhausted;
+savepoint n156_sms_exhausted;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r11', 17) as n161_r11_due \gset
+select pg_temp.book_due('r11', 17) as n156_r11_due \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.claims_lapsing('r11', 6) as n161_r11_claims \gset
+select pg_temp.claims_lapsing('r11', 6) as n156_r11_claims \gset
 reset role;
-select pg_temp.sms_rows('r11') as n161_r11_rows \gset
-rollback to savepoint n161_sms_exhausted;
+select pg_temp.sms_rows('r11') as n156_r11_rows \gset
+rollback to savepoint n156_sms_exhausted;
 select pg_temp.check_case('4 five lapsed leases, then a sixth claim: nothing more; r11''s SMS closed unsent',
   'booked/1 | ' || repeat('Reminder Clinic A:0202:v1:01|', 5) || '(none) | failed:ATTEMPTS_EXHAUSTED:5',
-  :'n161_r11_due' || ' | ' || :'n161_r11_claims' || ' | ' || :'n161_r11_rows');
+  :'n156_r11_due' || ' | ' || :'n156_r11_claims' || ' | ' || :'n156_r11_rows');
 -- r12: its start passes before the SMS is claimed: closed unsent (APPOINTMENT_STARTED), never sent late.
-savepoint n161_sms_started;
+savepoint n156_sms_started;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r12', 16) as n161_r12_due \gset
+select pg_temp.book_due('r12', 16) as n156_r12_due \gset
 reset role;
 select pg_temp.place('r12', pg_temp.slot(-10), clock_timestamp() - interval '30 hours');
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_started \gset
+select pg_temp.sms_claim(10) as n156_claim_started \gset
 reset role;
-select pg_temp.sms_rows('r12') as n161_r12_rows \gset
-rollback to savepoint n161_sms_started;
+select pg_temp.sms_rows('r12') as n156_r12_rows \gset
+rollback to savepoint n156_sms_started;
 select pg_temp.check_case('4 r12 started before its SMS went: nothing claimed, closed unsent (APPOINTMENT_STARTED)',
   'booked/1 | (none) | failed:APPOINTMENT_STARTED:0',
-  :'n161_r12_due' || ' | ' || :'n161_claim_started' || ' | ' || :'n161_r12_rows');
+  :'n156_r12_due' || ' | ' || :'n156_claim_started' || ' | ' || :'n156_r12_rows');
 -- r13: moved three days ahead with its SMS unsent: the SMS is kept and waits (not sent at once, days early); once the
 -- appointment is due again it waits for the sweep, and then the claim answers it with the time it has then.
-savepoint n161_sms_far;
+savepoint n156_sms_far;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r13', 15) as n161_r13_due \gset
-select pg_temp.move(1, 'r13', pg_temp.slot(60 * 24 * 3 + 15 * 60), 'far') as n161_r13_moved \gset
+select pg_temp.book_due('r13', 15) as n156_r13_due \gset
+select pg_temp.move(1, 'r13', pg_temp.slot(60 * 24 * 3 + 15 * 60), 'far') as n156_r13_moved \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_far \gset
+select pg_temp.sms_claim(10) as n156_claim_far \gset
 reset role;
-select pg_temp.sms_rows('r13') as n161_r13_waiting \gset
+select pg_temp.sms_rows('r13') as n156_r13_waiting \gset
 select pg_temp.place('r13', pg_temp.slot(14 * 60), clock_timestamp() - interval '30 hours');
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_claim_not_swept \gset
+select pg_temp.sms_claim(10) as n156_claim_not_swept \gset
 reset role;
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_r13_swept \gset
+select pg_temp.sweep(50) as n156_r13_swept \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim_starts() as n161_claim_far_back \gset
+select pg_temp.sms_claim_starts() as n156_claim_far_back \gset
 reset role;
 select (select to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from ehr.appointments
-         where id = pg_temp.id('r13')) as n161_r13_start,
-       pg_temp.sms_rows('r13') as n161_r13_rows \gset
-rollback to savepoint n161_sms_far;
+         where id = pg_temp.id('r13')) as n156_r13_start,
+       pg_temp.sms_rows('r13') as n156_r13_rows \gset
+rollback to savepoint n156_sms_far;
 select pg_temp.check_case('4 r13 moved three days ahead: its unsent SMS waits, not sent at once',
-  'booked/1 | updated | (none) | pending:-:0', :'n161_r13_due' || ' | ' || :'n161_r13_moved' || ' | ' || :'n161_claim_far'
-  || ' | ' || :'n161_r13_waiting');
+  'booked/1 | updated | (none) | pending:-:0', :'n156_r13_due' || ' | ' || :'n156_r13_moved' || ' | ' || :'n156_claim_far'
+  || ' | ' || :'n156_r13_waiting');
 select pg_temp.check_case('4 r13 due again: nothing until the sweep has reminded it, then the SMS with its time',
-  '(none) | 1 | ' || :'n161_r13_start' || ' | claimed:-:1',
-  :'n161_claim_not_swept' || ' | ' || :'n161_r13_swept' || ' | ' || :'n161_claim_far_back' || ' | ' || :'n161_r13_rows');
+  '(none) | 1 | ' || :'n156_r13_start' || ' | claimed:-:1',
+  :'n156_claim_not_swept' || ' | ' || :'n156_r13_swept' || ' | ' || :'n156_claim_far_back' || ' | ' || :'n156_r13_rows');
 -- r14: moved while its SMS is under a live lease (the sender has read the old time). The sweep leaves r14 for later:
 -- no notice, no reminder_sent_at, no audit row. Once the sender records the send, the next sweep reminds r14 and
 -- queues a new SMS, which the claim answers with the new time.
-savepoint n161_sms_live_lease;
+savepoint n156_sms_live_lease;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r14', 13) as n161_r14_due \gset
+select pg_temp.book_due('r14', 13) as n156_r14_due \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_r14_leased \gset
+select pg_temp.sms_claim(10) as n156_r14_leased \gset
 reset role;
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r14', pg_temp.slot(12 * 60), 'leased') as n161_r14_moved \gset
-select pg_temp.sweep(50) as n161_r14_swept_leased \gset
+select pg_temp.move(1, 'r14', pg_temp.slot(12 * 60), 'leased') as n156_r14_moved \gset
+select pg_temp.sweep(50) as n156_r14_swept_leased \gset
 reset role;
 select pg_temp.reminded('r14') || ' | ' || (select coalesce(reminder_sent_at::text, 'not reminded') from ehr.appointments
-         where id = pg_temp.id('r14')) || ' | ' || pg_temp.sms_rows('r14') as n161_r14_left \gset
-select pg_temp.sms_record('r14', 'sent') as n161_r14_recorded \gset
+         where id = pg_temp.id('r14')) || ' | ' || pg_temp.sms_rows('r14') as n156_r14_left \gset
+select pg_temp.sms_record('r14', 'sent') as n156_r14_recorded \gset
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_r14_swept_after \gset
+select pg_temp.sweep(50) as n156_r14_swept_after \gset
 reset role;
-select pg_temp.reminded('r14') as n161_r14_reminded \gset
+select pg_temp.reminded('r14') as n156_r14_reminded \gset
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim_starts() as n161_r14_new_time \gset
+select pg_temp.sms_claim_starts() as n156_r14_new_time \gset
 reset role;
 select (select to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from ehr.appointments
-         where id = pg_temp.id('r14')) as n161_r14_start,
-       pg_temp.sms_rows('r14') as n161_r14_rows \gset
-rollback to savepoint n161_sms_live_lease;
+         where id = pg_temp.id('r14')) as n156_r14_start,
+       pg_temp.sms_rows('r14') as n156_r14_rows \gset
+rollback to savepoint n156_sms_live_lease;
 select pg_temp.check_case('4 r14 leased, then moved: the sweep leaves it for later (no notice, no SMS, no audit row)',
   'booked/1 | Reminder Clinic A:0202:v1:01 | updated | 0 | 1/["inbox", "email", "sms"] | not reminded | claimed:-:1',
-  :'n161_r14_due' || ' | ' || :'n161_r14_leased' || ' | ' || :'n161_r14_moved' || ' | ' || :'n161_r14_swept_leased'
-  || ' | ' || :'n161_r14_left');
+  :'n156_r14_due' || ' | ' || :'n156_r14_leased' || ' | ' || :'n156_r14_moved' || ' | ' || :'n156_r14_swept_leased'
+  || ' | ' || :'n156_r14_left');
 select pg_temp.check_case('4 the lease answered: the next sweep reminds r14 with a new SMS, sent with the new time',
-  'sent | 1 | 2/["inbox", "email", "sms"] | ' || :'n161_r14_start' || ' | sent:-:1,claimed:-:1',
-  :'n161_r14_recorded' || ' | ' || :'n161_r14_swept_after' || ' | ' || :'n161_r14_reminded' || ' | '
-  || :'n161_r14_new_time' || ' | ' || :'n161_r14_rows');
+  'sent | 1 | 2/["inbox", "email", "sms"] | ' || :'n156_r14_start' || ' | sent:-:1,claimed:-:1',
+  :'n156_r14_recorded' || ' | ' || :'n156_r14_swept_after' || ' | ' || :'n156_r14_reminded' || ' | '
+  || :'n156_r14_new_time' || ' | ' || :'n156_r14_rows');
 -- r15: moved after its lease lapsed unanswered: the sweep takes the SMS back into the queue (sms among the
 -- channels), the late sender's record is stale, and another sender's claim answers it with the new time.
-savepoint n161_sms_lapsed;
+savepoint n156_sms_lapsed;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r15', 11) as n161_r15_due \gset
+select pg_temp.book_due('r15', 11) as n156_r15_due \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_r15_leased \gset
+select pg_temp.sms_claim(10) as n156_r15_leased \gset
 reset role;
 select pg_temp.lapse('r15');
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r15', pg_temp.slot(10 * 60), 'lapsed') as n161_r15_moved \gset
-select pg_temp.sweep(50) as n161_r15_swept \gset
+select pg_temp.move(1, 'r15', pg_temp.slot(10 * 60), 'lapsed') as n156_r15_moved \gset
+select pg_temp.sweep(50) as n156_r15_swept \gset
 reset role;
-select pg_temp.reminded('r15') || ' | ' || pg_temp.sms_rows('r15') as n161_r15_queued \gset
-select pg_temp.sms_record('r15', 'sent') as n161_r15_late \gset
+select pg_temp.reminded('r15') || ' | ' || pg_temp.sms_rows('r15') as n156_r15_queued \gset
+select pg_temp.sms_record('r15', 'sent') as n156_r15_late \gset
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim_starts('reminder-suite-sms-2') as n161_r15_new_time \gset
+select pg_temp.sms_claim_starts('reminder-suite-sms-2') as n156_r15_new_time \gset
 reset role;
 select (select to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from ehr.appointments
-         where id = pg_temp.id('r15')) as n161_r15_start,
-       pg_temp.sms_rows('r15') as n161_r15_rows \gset
-rollback to savepoint n161_sms_lapsed;
+         where id = pg_temp.id('r15')) as n156_r15_start,
+       pg_temp.sms_rows('r15') as n156_r15_rows \gset
+rollback to savepoint n156_sms_lapsed;
 select pg_temp.check_case('4 r15''s lease lapsed, then moved: the sweep queues its SMS again; the late record is stale',
   'booked/1 | Reminder Clinic A:0202:v1:01 | updated | 1 | 2/["inbox", "email", "sms"] | pending:-:1 | stale',
-  :'n161_r15_due' || ' | ' || :'n161_r15_leased' || ' | ' || :'n161_r15_moved' || ' | ' || :'n161_r15_swept' || ' | '
-  || :'n161_r15_queued' || ' | ' || :'n161_r15_late');
+  :'n156_r15_due' || ' | ' || :'n156_r15_leased' || ' | ' || :'n156_r15_moved' || ' | ' || :'n156_r15_swept' || ' | '
+  || :'n156_r15_queued' || ' | ' || :'n156_r15_late');
 select pg_temp.check_case('4 and another sender''s claim answers it with the new time',
-  :'n161_r15_start' || ' | claimed:-:2', :'n161_r15_new_time' || ' | ' || :'n161_r15_rows');
+  :'n156_r15_start' || ' | claimed:-:2', :'n156_r15_new_time' || ' | ' || :'n156_r15_rows');
 -- r16: queued with A's current phone (02); then a later registration case of p1 at A records a newer phone (05, case
 -- 13), as 0130's review approval link_existing does. A's call list shows the newer phone, and the claim answers the
 -- same one, never the phone recorded when the SMS was queued; the lease records that contact.
@@ -1029,11 +1029,11 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-savepoint n161_sms_newer_phone;
+savepoint n156_sms_newer_phone;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r16', 9) as n161_r16_due \gset
+select pg_temp.book_due('r16', 9) as n156_r16_due \gset
 reset role;
-select pg_temp.sms_contact('r16') as n161_r16_queued \gset
+select pg_temp.sms_contact('r16') as n156_r16_queued \gset
 set local session_replication_role = replica;
 insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
   first_name, last_name, full_name, dob, identity_evidence, no_nin_reason, idempotency_key, request_sha256,
@@ -1058,59 +1058,59 @@ values ('e1610700-0000-4000-8000-000000000005', 'e1610400-0000-4000-8000-0000000
   clock_timestamp());
 set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
-select pg_temp.call_list_p1((pg_temp.slot(9 * 60) at time zone 'Africa/Lagos')::date) as n161_r16_call_list,
-       pg_temp.sms_claim(10) as n161_r16_claim \gset
+select pg_temp.call_list_p1((pg_temp.slot(9 * 60) at time zone 'Africa/Lagos')::date) as n156_r16_call_list,
+       pg_temp.sms_claim(10) as n156_r16_claim \gset
 reset role;
-select pg_temp.sms_contact('r16') as n161_r16_leased \gset
-rollback to savepoint n161_sms_newer_phone;
+select pg_temp.sms_contact('r16') as n156_r16_leased \gset
+rollback to savepoint n156_sms_newer_phone;
 select pg_temp.check_case('4 r16 booked and swept: its SMS queued with A''s phone then (02)', 'booked/1 | pending:02',
-  :'n161_r16_due' || ' | ' || :'n161_r16_queued');
+  :'n156_r16_due' || ' | ' || :'n156_r16_queued');
 select pg_temp.check_case('4 A records a newer phone for p1: the call list and the claim both answer it, not the queued one',
   '0505:13 | Reminder Clinic A:0505:v1:13 | claimed:05',
-  :'n161_r16_call_list' || ' | ' || :'n161_r16_claim' || ' | ' || :'n161_r16_leased');
+  :'n156_r16_call_list' || ' | ' || :'n156_r16_claim' || ' | ' || :'n156_r16_leased');
 -- r17: five leases, each lapsing unanswered, then the desk moves the booking before the next claim. The sweep does
 -- not revive the spent SMS (no 'sms' audited for a row that can never be sent): it leaves r17 for later. The next
 -- claim closes that SMS (ATTEMPTS_EXHAUSTED); the next sweep reminds r17 with a new SMS, which the claim answers
 -- with the new time.
-savepoint n161_sms_exhausted_moved;
+savepoint n156_sms_exhausted_moved;
 set local role hid_ehr_api_runtime;
-select pg_temp.book_due('r17', 8) as n161_r17_due \gset
+select pg_temp.book_due('r17', 8) as n156_r17_due \gset
 reset role;
 set local role hid_identity_api_runtime;
-select pg_temp.claims_lapsing('r17', 5) as n161_r17_claims \gset
+select pg_temp.claims_lapsing('r17', 5) as n156_r17_claims \gset
 reset role;
-select pg_temp.sms_rows('r17') as n161_r17_spent \gset
+select pg_temp.sms_rows('r17') as n156_r17_spent \gset
 set local role hid_ehr_api_runtime;
-select pg_temp.move(1, 'r17', pg_temp.slot(7 * 60), 'spent') as n161_r17_moved \gset
-select pg_temp.sweep(50) as n161_r17_swept_spent \gset
+select pg_temp.move(1, 'r17', pg_temp.slot(7 * 60), 'spent') as n156_r17_moved \gset
+select pg_temp.sweep(50) as n156_r17_swept_spent \gset
 reset role;
 select pg_temp.reminded('r17') || ' | ' || (select coalesce(reminder_sent_at::text, 'not reminded') from ehr.appointments
-         where id = pg_temp.id('r17')) || ' | ' || pg_temp.sms_rows('r17') as n161_r17_left \gset
+         where id = pg_temp.id('r17')) || ' | ' || pg_temp.sms_rows('r17') as n156_r17_left \gset
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim(10) as n161_r17_claim_closes \gset
+select pg_temp.sms_claim(10) as n156_r17_claim_closes \gset
 reset role;
-select pg_temp.sms_rows('r17') as n161_r17_closed \gset
+select pg_temp.sms_rows('r17') as n156_r17_closed \gset
 set local role hid_ehr_api_runtime;
-select pg_temp.sweep(50) as n161_r17_swept_after \gset
+select pg_temp.sweep(50) as n156_r17_swept_after \gset
 reset role;
-select pg_temp.reminded('r17') as n161_r17_reminded \gset
+select pg_temp.reminded('r17') as n156_r17_reminded \gset
 set local role hid_identity_api_runtime;
-select pg_temp.sms_claim_starts() as n161_r17_new_time \gset
+select pg_temp.sms_claim_starts() as n156_r17_new_time \gset
 reset role;
 select (select to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from ehr.appointments
-         where id = pg_temp.id('r17')) as n161_r17_start,
-       pg_temp.sms_rows('r17') as n161_r17_rows \gset
-rollback to savepoint n161_sms_exhausted_moved;
+         where id = pg_temp.id('r17')) as n156_r17_start,
+       pg_temp.sms_rows('r17') as n156_r17_rows \gset
+rollback to savepoint n156_sms_exhausted_moved;
 select pg_temp.check_case('4 r17: five lapsed leases, then moved: the sweep leaves it (no notice, no SMS, no audit row)',
   'booked/1 | ' || repeat('Reminder Clinic A:0202:v1:01|', 4) || 'Reminder Clinic A:0202:v1:01 | claimed:-:5 | updated | 0'
   || ' | 1/["inbox", "email", "sms"] | not reminded | claimed:-:5',
-  :'n161_r17_due' || ' | ' || :'n161_r17_claims' || ' | ' || :'n161_r17_spent' || ' | ' || :'n161_r17_moved' || ' | '
-  || :'n161_r17_swept_spent' || ' | ' || :'n161_r17_left');
+  :'n156_r17_due' || ' | ' || :'n156_r17_claims' || ' | ' || :'n156_r17_spent' || ' | ' || :'n156_r17_moved' || ' | '
+  || :'n156_r17_swept_spent' || ' | ' || :'n156_r17_left');
 select pg_temp.check_case('4 r17: the claim closes the spent SMS; the next sweep queues a new one, sent with the new time',
-  '(none) | failed:ATTEMPTS_EXHAUSTED:5 | 1 | 2/["inbox", "email", "sms"] | ' || :'n161_r17_start'
+  '(none) | failed:ATTEMPTS_EXHAUSTED:5 | 1 | 2/["inbox", "email", "sms"] | ' || :'n156_r17_start'
   || ' | failed:ATTEMPTS_EXHAUSTED:5,claimed:-:1',
-  :'n161_r17_claim_closes' || ' | ' || :'n161_r17_closed' || ' | ' || :'n161_r17_swept_after' || ' | '
-  || :'n161_r17_reminded' || ' | ' || :'n161_r17_new_time' || ' | ' || :'n161_r17_rows');
+  :'n156_r17_claim_closes' || ' | ' || :'n156_r17_closed' || ' | ' || :'n156_r17_swept_after' || ' | '
+  || :'n156_r17_reminded' || ' | ' || :'n156_r17_new_time' || ' | ' || :'n156_r17_rows');
 update platform.control_settings set enabled = false where control_key = 'appointment_sms_reminders_enabled';
 
 -- 5. The email sender.
@@ -1154,28 +1154,28 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $f$;
-savepoint n161_email_limit;
+savepoint n156_email_limit;
 update ehr.appointment_email_outbox set created_at = clock_timestamp() + interval '1 hour'
  where patient_id <> pg_temp.patient(3) and state = 'pending';
-select (count(*) > 2)::text as n161_p3_waiting from ehr.appointment_email_outbox
+select (count(*) > 2)::text as n156_p3_waiting from ehr.appointment_email_outbox
  where patient_id = pg_temp.patient(3) and state = 'pending' \gset
 set local role hid_identity_api_runtime;
-select pg_temp.email_claim_limited(2) as n161_claim_past_skips \gset
+select pg_temp.email_claim_limited(2) as n156_claim_past_skips \gset
 reset role;
-select count(*)::text as n161_p3_leased from ehr.appointment_email_outbox
+select count(*)::text as n156_p3_leased from ehr.appointment_email_outbox
  where patient_id = pg_temp.patient(3) and state = 'claimed' \gset
-rollback to savepoint n161_email_limit;
-savepoint n161_email_notices_off;
+rollback to savepoint n156_email_limit;
+savepoint n156_email_notices_off;
 update identity.patients set notifications_enabled = false where id = pg_temp.patient(1);
 set local role hid_identity_api_runtime;
-select pg_temp.email_claim_limited(1) as n161_claim_notices_off \gset
+select pg_temp.email_claim_limited(1) as n156_claim_notices_off \gset
 reset role;
-rollback to savepoint n161_email_notices_off;
-select pg_temp.check_case('5 more than the limit of p3''s unverified rows wait first', 'true', :'n161_p3_waiting');
+rollback to savepoint n156_email_notices_off;
+select pg_temp.check_case('5 more than the limit of p3''s unverified rows wait first', 'true', :'n156_p3_waiting');
 select pg_temp.check_case('5 a claim past them leases only verified recipients',
   'reminder-patient-1@example.invalid,reminder-patient-1@example.invalid/0',
-  :'n161_claim_past_skips' || '/' || :'n161_p3_leased');
-select pg_temp.check_case('5 notices turned off: nothing is leased, whatever the limit', '(none)', :'n161_claim_notices_off');
+  :'n156_claim_past_skips' || '/' || :'n156_p3_leased');
+select pg_temp.check_case('5 notices turned off: nothing is leased, whatever the limit', '(none)', :'n156_claim_notices_off');
 -- One of p1's rows leased 5 times, the last lease lapsed unanswered (rolled back after): the next claim closes it as
 -- failed (attempts_exhausted, finished), as the SMS claim closes one, instead of leaving it claimed for good; a row
 -- with 5 attempts under a live lease is left as it is.
@@ -1184,35 +1184,35 @@ create function pg_temp.email_row(row_id uuid) returns text language sql securit
          || case when email.finished_at is null then 'unfinished' else 'finished' end
     from ehr.appointment_email_outbox email where email.id = row_id
 $f$;
-savepoint n161_email_exhausted;
-select id as n161_email_spent, (select id from ehr.appointment_email_outbox
+savepoint n156_email_exhausted;
+select id as n156_email_spent, (select id from ehr.appointment_email_outbox
          where patient_id = pg_temp.patient(1) and notice_code = 'APPOINTMENT_BOOKED' and state = 'pending'
-         order by created_at desc, id desc limit 1) as n161_email_live
+         order by created_at desc, id desc limit 1) as n156_email_live
   from ehr.appointment_email_outbox
  where patient_id = pg_temp.patient(1) and notice_code = 'APPOINTMENT_BOOKED' and state = 'pending'
  order by created_at, id limit 1 \gset
 update ehr.appointment_email_outbox
    set state = 'claimed', claimed_by = 'reminder-suite-worker', attempt_count = 5,
-       claimed_until = case when id = :'n161_email_spent' then clock_timestamp() - interval '1 second'
+       claimed_until = case when id = :'n156_email_spent' then clock_timestamp() - interval '1 second'
                             else clock_timestamp() + interval '5 minutes' end
- where id in (:'n161_email_spent', :'n161_email_live');
+ where id in (:'n156_email_spent', :'n156_email_live');
 set local role hid_identity_api_runtime;
-select pg_temp.email_claim() as n161_email_spent_claim \gset
+select pg_temp.email_claim() as n156_email_spent_claim \gset
 reset role;
-select pg_temp.email_row(:'n161_email_spent') || ' | ' || pg_temp.email_row(:'n161_email_live') as n161_email_spent_rows \gset
-rollback to savepoint n161_email_exhausted;
+select pg_temp.email_row(:'n156_email_spent') || ' | ' || pg_temp.email_row(:'n156_email_live') as n156_email_spent_rows \gset
+rollback to savepoint n156_email_exhausted;
 select pg_temp.check_case('5 two of p1''s booking emails to set at 5 attempts', 'true',
-  (:'n161_email_spent' <> :'n161_email_live')::text);
+  (:'n156_email_spent' <> :'n156_email_live')::text);
 select pg_temp.check_case('5 5 attempts, the lease lapsed: closed as failed (attempts_exhausted); under a live lease: kept',
-  'failed:5:attempts_exhausted:finished | claimed:5:-:unfinished', :'n161_email_spent_rows');
-select string_agg('reminder-patient-1@example.invalid:' || notice_code, ',' order by notice_code) as n161_p1_emails
+  'failed:5:attempts_exhausted:finished | claimed:5:-:unfinished', :'n156_email_spent_rows');
+select string_agg('reminder-patient-1@example.invalid:' || notice_code, ',' order by notice_code) as n156_p1_emails
   from ehr.appointment_email_outbox where patient_id = pg_temp.patient(1) \gset
 set local role hid_identity_api_runtime;
 select pg_temp.as_member(1);
 select pg_temp.check_case('5 a staff session cannot claim emails', '42501',
   pg_temp.try('select * from identity.appointment_email_claim(''reminder-suite-worker'', 5, 60)'));
 select pg_temp.check_case('5 claimed: p1''s rows to the verified email; p3''s (not verified) are skipped',
-  :'n161_p1_emails', pg_temp.email_claim());
+  :'n156_p1_emails', pg_temp.email_claim());
 reset role;
 select pg_temp.check_case('5 p3''s rows closed as skipped (no verified email)', 'skipped',
   (select string_agg(distinct state || coalesce(':' || nullif(last_error_code, 'no_verified_recipient'), ''), ',')
@@ -1230,7 +1230,7 @@ select pg_temp.check_case('6 p1 booked at B? no: not B''s patient', 'needs_searc
 select pg_temp.check_case('6 p4 booked at B', 'booked', pg_temp.book(3, 'p4-b', 4, pg_temp.slot(60 * 24 * 10)));
 reset role;
 select string_agg('Reminder Clinic A:' || appointment.status, ',' order by appointment.starts_at) || '/false'
-       as n161_p1_upcoming
+       as n156_p1_upcoming
   from ehr.appointments appointment
  where appointment.patient_id = pg_temp.patient(1)
    and appointment.appointment_day >= (clock_timestamp() at time zone 'Africa/Lagos')::date \gset
@@ -1247,7 +1247,7 @@ exception when others then
 end
 $f$;
 select pg_temp.check_case('6 p1 upcoming: every booking from today on, cancelled included',
-  :'n161_p1_upcoming', pg_temp.my_list(1, 1, 'upcoming'));
+  :'n156_p1_upcoming', pg_temp.my_list(1, 1, 'upcoming'));
 select pg_temp.check_case('6 p1 upcoming, one a page: has more', 'true',
   split_part(pg_temp.my_list(1, 1, 'upcoming', 1), '/', 2));
 select pg_temp.check_case('6 p1 past: none yet', '(none)/false', pg_temp.my_list(1, 1, 'past'));
@@ -1288,40 +1288,40 @@ select pg_temp.check_case('7 p2 booked on day 12, later', 'booked', pg_temp.book
 select pg_temp.check_case('7 p3 booked on day 12, then cancelled', 'booked', pg_temp.book(1, 'c3', 3, pg_temp.slot(60 * 24 * 12 + 120)));
 select pg_temp.check_case('7 c3 cancelled', 'updated', pg_temp.cancel(1, 'c3'));
 reset role;
-select (pg_temp.slot(60 * 24 * 12) at time zone 'Africa/Lagos')::date as n161_day \gset
+select (pg_temp.slot(60 * 24 * 12) at time zone 'Africa/Lagos')::date as n156_day \gset
 set local role hid_identity_api_runtime;
 select pg_temp.check_case('7 the desk''s call list: booked only, A''s current phone or none',
-  case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n161_day'::date
+  case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n156_day'::date
        then 'Ngozi Remindone:AA33:0202,Obi Remindtwo:AB33:-' else 'Ngozi Remindone:AA33:0202' end,
-  pg_temp.call_list(1, :'n161_day'));
+  pg_temp.call_list(1, :'n156_day'));
 select pg_temp.check_case('7 the nurse (read only) has no call list', '42501 APPOINTMENT_NOT_ALLOWED',
-  pg_temp.call_list(2, :'n161_day'));
-select pg_temp.check_case('7 B''s desk sees nothing of A''s', '(none)', pg_temp.call_list(3, :'n161_day'));
+  pg_temp.call_list(2, :'n156_day'));
+select pg_temp.check_case('7 B''s desk sees nothing of A''s', '(none)', pg_temp.call_list(3, :'n156_day'));
 select pg_temp.check_case('7 direct care only', '22023 APPOINTMENT_DIRECT_CARE_ONLY',
-  pg_temp.call_list(1, :'n161_day', 'healthcare-operations'));
+  pg_temp.call_list(1, :'n156_day', 'healthcare-operations'));
 reset role;
 -- A patient who has died or whose record was merged is not on the call list (each rolled back after): the check-in
 -- refuses them and no other reminder reaches them, so the desk never phones them.
-savepoint n161_call_list_patient_rule;
+savepoint n156_call_list_patient_rule;
 update identity.patients set status = 'deceased' where id = pg_temp.patient(1);
 set local role hid_identity_api_runtime;
-select pg_temp.call_list(1, :'n161_day') as n161_call_list_deceased \gset
+select pg_temp.call_list(1, :'n156_day') as n156_call_list_deceased \gset
 reset role;
-rollback to savepoint n161_call_list_patient_rule;
+rollback to savepoint n156_call_list_patient_rule;
 update identity.patients set status = 'merged' where id = pg_temp.patient(1);
 set local role hid_identity_api_runtime;
-select pg_temp.call_list(1, :'n161_day') as n161_call_list_merged \gset
+select pg_temp.call_list(1, :'n156_day') as n156_call_list_merged \gset
 reset role;
-rollback to savepoint n161_call_list_patient_rule;
+rollback to savepoint n156_call_list_patient_rule;
 select pg_temp.check_case('7 p1 deceased, then merged: not on the call list',
-  case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n161_day'::date
+  case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n156_day'::date
        then 'Obi Remindtwo:AB33:-' else '(none)' end || '/'
-  || case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n161_day'::date
+  || case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n156_day'::date
        then 'Obi Remindtwo:AB33:-' else '(none)' end,
-  :'n161_call_list_deceased' || '/' || :'n161_call_list_merged');
+  :'n156_call_list_deceased' || '/' || :'n156_call_list_merged');
 select pg_temp.check_case('7 audited: one read row for the desk''s list and one shown row per patient',
   'identity.appointment-call-list.read:1,identity.appointment-call-list.shown:'
-  || case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n161_day'::date then 2 else 1 end,
+  || case when (pg_temp.slot(60 * 24 * 12 + 60) at time zone 'Africa/Lagos')::date = :'n156_day'::date then 2 else 1 end,
   (select string_agg(action || ':' || count, ',' order by action)
      from (select action, count(*) from audit.events where action like 'identity.appointment-call-list.%'
             and facility_id = 'e1610000-0000-4000-8000-000000000002' group by action) counted));
@@ -1352,16 +1352,16 @@ select pg_temp.check_case('8 nothing for public', '0',
       and acl.grantee = 0));
 
 -- 9. Audit.
-select pg_temp.check_case('9 no name, Health ID, phone, reason text, address or clinic name in any 0161 audit row', '0',
+select pg_temp.check_case('9 no name, Health ID, phone, reason text, address or clinic name in any 0156 audit row', '0',
   (select count(*)::text from audit.events
     where (action in ('ehr.appointment.reminder', 'ehr.appointment.patient-read', 'notification.appointment-sms.send',
                       'notification.appointment-email.send')
            or action like 'identity.appointment-call-list.%')
       and (details::text ~* 'remind(one|two|three|four)|ngozi|obi |peju|remi |HID-RM|0202|blood pressure|moved|called|example\.invalid|Reminder Clinic'
            or coalesce(reason, '') <> '')));
-select pg_temp.check_case('9 the apply row of 0161', 'platform.control.add:system:appointment_sms_reminders_enabled',
+select pg_temp.check_case('9 the apply row of 0156', 'platform.control.add:system:appointment_sms_reminders_enabled',
   (select action || ':' || actor_type || ':' || resource_id from audit.events
-    where correlation_id = '0161-appointment-notices-appt1'));
+    where correlation_id = '0156-appointment-notices-appt1'));
 
 do $$
 declare
@@ -1370,9 +1370,9 @@ begin
   select string_agg(format('%s: expected %s, got %s', name, expected, actual), E'\n' order by seq) into mismatch
     from pg_temp.n_outcomes where actual is distinct from expected;
   if mismatch is not null then
-    raise exception E'0161 appointment notices:\n%', mismatch;
+    raise exception E'0156 appointment notices:\n%', mismatch;
   end if;
-  raise notice '0161 appointment notices: % cases passed', (select count(*) from pg_temp.n_outcomes);
+  raise notice '0156 appointment notices: % cases passed', (select count(*) from pg_temp.n_outcomes);
 end $$;
 
 rollback;

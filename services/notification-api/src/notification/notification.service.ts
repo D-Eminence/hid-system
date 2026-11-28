@@ -241,7 +241,7 @@ export class NotificationService {
   }
 
   /**
-   * APPT-1 (0161): an appointment notice. The email is generic for every kind
+   * APPT-1 (0156): an appointment notice. The email is generic for every kind
    * (no time, facility, clinic or reason); the SMS is the reminder only, with
    * the facility's name and the start time in Lagos (Identity sends none while
    * the Platform control appointment_sms_reminders_enabled is off).

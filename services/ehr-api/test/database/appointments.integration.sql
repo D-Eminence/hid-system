@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0160 (APPT-1, Release D; decisions at the recommended options Q-APPT-1 A,
+-- 0155 (APPT-1, Release D; decisions at the recommended options Q-APPT-1 A,
 -- Q-APPT-2 A, Q-APPT-5 A and Q-APPT-6 A): appointments, clinics and check-in
 -- to the waiting list. Rollback-only, apart from the dblink extension (created
 -- before the transaction when the server has it, dropped at the end).
@@ -47,10 +47,10 @@
 --
 -- Each case records its outcome; the suite fails at the end listing every
 -- case whose outcome differs.
-select exists (select 1 from pg_available_extensions where name = 'dblink') as a160_dblink_available,
-       not exists (select 1 from pg_extension where extname = 'dblink') as a160_dblink_create \gset
-\if :a160_dblink_available
-\if :a160_dblink_create
+select exists (select 1 from pg_available_extensions where name = 'dblink') as a155_dblink_available,
+       not exists (select 1 from pg_extension where extname = 'dblink') as a155_dblink_create \gset
+\if :a155_dblink_available
+\if :a155_dblink_create
 create extension dblink with schema public;
 \endif
 \endif
@@ -543,16 +543,16 @@ select pg_temp.check_case('3 p1 at the same time at another facility is no clash
 select pg_temp.check_case('3 a clinic booking with no clinician: no clinician clash', 'booked/false/search/booked/Gozie Bookseven/AG22/20/Medical outpatients',
   pg_temp.book(1, 'p7-tomorrow', pg_temp.ref('p7'), null, 'general_outpatient', pg_temp.id('clinic:Medical outpatients'),
     null, pg_temp.tomorrow(0), null, 'new_visit', null, 'clash-5'));
-\if :a160_dblink_available
+\if :a155_dblink_available
 reset role;
 -- Two bookings in parallel: a second session holds doctor 11's advisory lock (as another booking does until it
 -- commits); a booking for doctor 11 waits for it, so it decides only after the other booking.
-select public.dblink_connect('a160_other',
+select public.dblink_connect('a155_other',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
          coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
          current_setting('port'))) as connected \gset
-select public.dblink_exec('a160_other', 'begin') as began \gset
-select public.dblink_exec('a160_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
+select public.dblink_exec('a155_other', 'begin') as began \gset
+select public.dblink_exec('a155_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
   'appointment-clinician:e1600000-0000-4000-8000-000000000002:' || pg_temp.member(11))) as locked \gset
 set local role hid_ehr_api_runtime;
 set local lock_timeout = '300ms';
@@ -560,16 +560,16 @@ select pg_temp.check_case('3 a parallel booking for the same clinician waits for
   pg_temp.book(1, null, pg_temp.ref('p8'), null, 'general_outpatient', null, 11, pg_temp.slot(2 * 24 * 60), 30,
     'new_visit', null, 'clash-6'));
 reset role;
-select public.dblink_exec('a160_other', 'rollback') as ended \gset
-select public.dblink_exec('a160_other', 'begin') as began \gset
-select public.dblink_exec('a160_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
+select public.dblink_exec('a155_other', 'rollback') as ended \gset
+select public.dblink_exec('a155_other', 'begin') as began \gset
+select public.dblink_exec('a155_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
   'appointment-patient:e1600000-0000-4000-8000-000000000002:' || pg_temp.patient(8))) as locked \gset
 set local role hid_ehr_api_runtime;
 select pg_temp.check_case('3 a parallel booking for the same patient waits for the first', '55P03 canceling statement due to lock timeout',
   pg_temp.book(1, null, pg_temp.ref('p8'), null, 'general_outpatient', null, null, pg_temp.slot(2 * 24 * 60), 30,
     'new_visit', null, 'clash-7'));
 reset role;
-select public.dblink_exec('a160_other', 'rollback') as ended \gset
+select public.dblink_exec('a155_other', 'rollback') as ended \gset
 set local lock_timeout = '0';
 set local role hid_ehr_api_runtime;
 \else
@@ -638,18 +638,18 @@ select pg_temp.check_case('5 another day', 'wrong_day/false/booked/-/-',
   pg_temp.check_in(1, 'p1-tomorrow', pg_temp.version('p1-tomorrow'), true, null, 'in-1'));
 select pg_temp.check_case('5 a stale version', 'changed/false/booked/-/-',
   pg_temp.check_in(1, 'p2-today', 7, true, null, 'in-2'));
-\if :a160_dblink_available
+\if :a155_dblink_available
 reset role;
-select public.dblink_exec('a160_other', 'begin') as began \gset
-select public.dblink_exec('a160_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
+select public.dblink_exec('a155_other', 'begin') as began \gset
+select public.dblink_exec('a155_other', format('do $d$ begin perform pg_advisory_xact_lock(hashtextextended(%L, 0)); end $d$',
   'visit-queue:e1600000-0000-4000-8000-000000000002:' || pg_temp.patient(2))) as locked \gset
 set local role hid_ehr_api_runtime;
 set local lock_timeout = '300ms';
 select pg_temp.check_case('5 the check-in waits for 0135''s per-patient lock', '55P03 canceling statement due to lock timeout',
   pg_temp.check_in(1, 'p2-today', 1, true, null, 'in-locked'));
 reset role;
-select public.dblink_exec('a160_other', 'rollback') as ended \gset
-select public.dblink_disconnect('a160_other') as disconnected \gset
+select public.dblink_exec('a155_other', 'rollback') as ended \gset
+select public.dblink_disconnect('a155_other') as disconnected \gset
 set local lock_timeout = '0';
 set local role hid_ehr_api_runtime;
 \endif
@@ -784,15 +784,15 @@ begin
   select string_agg(format('%s: expected %s, got %s', name, expected, actual), E'\n' order by seq) into mismatch
     from pg_temp.a_outcomes where actual is distinct from expected;
   if mismatch is not null then
-    raise exception E'0160 appointments:\n%', mismatch;
+    raise exception E'0155 appointments:\n%', mismatch;
   end if;
-  raise notice '0160 appointments: % cases passed', (select count(*) from pg_temp.a_outcomes);
+  raise notice '0155 appointments: % cases passed', (select count(*) from pg_temp.a_outcomes);
 end $$;
 
 rollback;
 
-\if :a160_dblink_available
-\if :a160_dblink_create
+\if :a155_dblink_available
+\if :a155_dblink_create
 drop extension dblink;
 \endif
 \endif

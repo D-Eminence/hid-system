@@ -225,7 +225,7 @@ export class NotificationController {
   }
 
   /**
-   * APPT-1 (0161): an appointment notice from Identity's senders. Email: the
+   * APPT-1 (0156): an appointment notice from Identity's senders. Email: the
    * generic "There is an update to your appointments" for every kind. SMS: the
    * reminder only, "Reminder: you have an appointment at {facility} on {day}
    * at {time}." (Lagos), never the clinic or reason. An older

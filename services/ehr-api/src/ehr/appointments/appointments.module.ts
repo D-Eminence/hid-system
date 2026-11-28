@@ -6,7 +6,7 @@ import {
 } from './appointments.controller';
 import { AppointmentReminderSweeper, AppointmentsService } from './appointments.service';
 
-/** APPT-1 (0160, 0161): appointments, check-in to the waiting list, "My appointments" and the reminder sweep. */
+/** APPT-1 (0155, 0156): appointments, check-in to the waiting list, "My appointments" and the reminder sweep. */
 @Module({
   imports: [ServiceClientsModule],
   controllers: [AppointmentsController, PatientAppointmentsController, AppointmentClinicsController,

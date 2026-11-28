@@ -44,7 +44,7 @@ Rules that hold in every section:
 | [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-release-c-needs-a-migration-yes) | N-7 | C | yes | M |
 | [ORD-8: Order sets, favourites, and note and visit templates](#ord-8-order-sets-favourites-and-note-and-visit-templates-planned-release-c-needs-a-migration-yes) | P0-5, P1-13, P1-12 | C | yes | L |
 | [ORD-11: Result and dispensed notices to the ordering doctor](#ord-11-result-and-dispensed-notices-to-the-ordering-doctor-planned-release-c-needs-a-migration-yes) | P1-6 | C | yes | L |
-| [APPT-1: Appointments, with check-in to the waiting list](#appt-1-appointments-with-check-in-to-the-waiting-list-planned-release-d-needs-a-migration-yes) | department Appointments (gap F1), Patient visits | D | yes (0160-0161, provisional) | L |
+| [APPT-1: Appointments, with check-in to the waiting list](#appt-1-appointments-with-check-in-to-the-waiting-list-planned-release-d-needs-a-migration-yes) | department Appointments (gap F1), Patient visits | D | yes (0155-0156, renumbered from 0160-0161) | L |
 | [ORD-13: No drug-interaction checks](#ord-13-no-drug-interaction-checks-not-planned-no-release-needs-a-migration-no) | P0-5, N-9 (interactions) | not planned | no | — |
 | [P2-1: National ID type per country and a neutral company number](#p2-1-national-id-type-per-country-and-a-neutral-company-number-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-1 | after C | yes, when designed | M |
 | [P2-2: Interface translations and language](#p2-2-interface-translations-and-language-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-2, P1-8 (language) | after C | yes, when designed | L |
@@ -3756,7 +3756,7 @@ Decisions in Release D sections are marked **(recommended option, not yet answer
 
 Department: Appointments, with Patient visits (the journey) folded in. Gap map item F1 (health `docs/HEALTH_ID_COMPLETE_FRONTEND_GAP_MAP.md:67`).
 
-Status: backend built on `claude/sprint-appointments-backend` (0160 and 0161, unsigned), not live. The served contract is `docs/INTERFACE_CONTRACT.md` APPT-1. Three differences from this plan, each explained there: the settings write is `PATCH /ehr/appointment-settings` (ehr-api's CORS allows GET, POST and PATCH only); the generic email goes through 0161's own outbox drained by identity-api, not a producer `ehr` on the event pipeline (the worker's claim functions belong to the private command owner, which the migrator cannot replace); the database suites are in `services/ehr-api/test/database/` (appointments, appointment-notices, appointments-migrations), where ported suites live.
+Status: backend built on `claude/sprint-appointments-backend` (as 0160 and 0161) and integrated after 0154 as 0155 and 0156 on `claude/release-h-appointments` (Backend release H, unsigned), not live. The served contract is `docs/INTERFACE_CONTRACT.md` APPT-1. Three differences from this plan, each explained there: the settings write is `PATCH /ehr/appointment-settings` (ehr-api's CORS allows GET, POST and PATCH only); the generic email goes through 0156's own outbox drained by identity-api, not a producer `ehr` on the event pipeline (the worker's claim functions belong to the private command owner, which the migrator cannot replace); the database suites are in `services/ehr-api/test/database/` (appointments, appointment-notices, appointments-migrations), where ported suites live.
 
 ### What staff get
 
@@ -3803,7 +3803,7 @@ A patient booked days ahead from a search, who is not yet this facility's own, c
 
 A fresh search is always accepted as well. When the body carries a `matchRef`, the server resolves it (0132, direct care) and it must name the appointment's patient. That check-in then goes through 0135's own `ehr.visit_queue_check_in` with basis `search`. The screen offers "Search for the patient" when the server answers `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`, for example after the patient's record was merged.
 
-Rahman (identity) and the DPO review this basis before 0160 is signed. If they prefer option B, the one change is that check-in without a `matchRef` is refused unless the patient is this facility's own.
+Rahman (identity) and the DPO review this basis before 0155 is signed. If they prefer option B, the one change is that check-in without a `matchRef` is refused unless the patient is this facility's own.
 
 ### Routes
 
@@ -3929,7 +3929,7 @@ Clash rules, checked under advisory locks per (facility, clinician) and per (fac
 | 409 | `APPOINTMENT_CHECK_IN_WRONG_DAY` | "This appointment is for another day. Check the patient in on that day, or reschedule it." |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | as ID-6 |
 | 412 | `APPOINTMENT_VERSION_CONFLICT` | "Someone else changed this appointment. Reload it and try again." |
-| 503 | `APPOINTMENTS_NOT_AVAILABLE` | "Appointments are not available yet." (flag off, or a database without 0160) |
+| 503 | `APPOINTMENTS_NOT_AVAILABLE` | "Appointments are not available yet." (flag off, or a database without 0155) |
 
 Staff screens show the message and never the word "permission".
 
@@ -3948,18 +3948,18 @@ Two new codes. Clinic and setting changes reuse `organization.manage`. Check-in 
 
 ### Database design
 
-Two migrations, **0160 and 0161, provisional** (numbers are given at merge, after the files booked before them: 0152-0153 ORD-9, 0154 ORD-12 and any department file cut earlier). The survey's 0150-0151 are withdrawn. Each needs the owner's verbatim signature, Rahman's final database check and an independent agent review.
+Two migrations, **0155 and 0156** (numbers are given at integration, in release order, after the files released before them: 0152-0153 ORD-9 and 0154 ORD-12; built as 0160 and 0161 and renumbered for Backend release H). The survey's 0150-0151 are withdrawn. Each needs the owner's verbatim signature, Rahman's final database check and an independent agent review.
 
 Both files follow 0147, 0150 and 0151:
 - the whole file is one `do` block, so nothing applies if any part raises;
-- locks are taken first, NOWAIT, tried 50 times 100 ms apart. If this transaction already holds an earlier file's blocking locks, there is one try and no sleep. A busy refusal raises 55P03 beginning "0160: " (or "0161: ") and ending "run the release again at a quieter time";
+- locks are taken first, NOWAIT, tried 50 times 100 ms apart. If this transaction already holds an earlier file's blocking locks, there is one try and no sleep. A busy refusal raises 55P03 beginning "0155: " (or "0156: ") and ending "run the release again at a quieter time";
 - preconditions are catalog reads that raise 55000 and apply nothing: markers of every earlier file, and the md5 of each function body the file calls or replaces;
-- running the file again on a database where it is applied raises "0160: already applied" and changes nothing; any half state raises "0160: the schema is not in the reviewed state";
+- running the file again on a database where it is applied raises "0155: already applied" and changes nothing; any half state raises "0155: the schema is not in the reviewed state";
 - post-checks compare the role table and the pinned bodies afterwards;
 - audit rows are written as the system actor;
 - the file updates `runtime-grants.sql` and the declaration in `config/production-schema-compatibility.json` (which stays unsigned until the owner signs).
 
-**0160 Appointments: bookings, clinics and check-in.**
+**0155 Appointments: bookings, clinics and check-in.**
 - `ehr.appointment_settings` (one row per facility: `default_length_minutes` 5-240, default 30, row version).
 - `ehr.appointment_clinics` (facility, name unique per facility ignoring case, `department_code` checked by `identity.facility_departments_valid`, optional default length, `active`, row version, who and when). Never deleted.
 - `ehr.appointments`:
@@ -3989,7 +3989,7 @@ Both files follow 0147, 0150 and 0151:
   - ACCESS SHARE on the consent directive tables (the card's `chartBlocked`).
 - Old images on this schema: nothing calls the new functions. Today's ehr-api maps any basis other than `own_facility` to `search` (`visit-queue.service.ts:196`), so an appointment check-in shows as "search" until the new image ships. That is harmless; no access depends on it.
 
-**0161 Appointments: patient view, notices, reminders and the call list.**
+**0156 Appointments: patient view, notices, reminders and the call list.**
 - An AFTER INSERT trigger on `ehr.appointment_events` (`booked`, `rescheduled`, `cancelled`) calls `notification.enqueue_patient_inbox_item` (0037) in the same transaction. The codes are `APPOINTMENT_BOOKED`, `APPOINTMENT_RESCHEDULED` and `APPOINTMENT_CANCELLED`, with `resourceType` `appointment`, the appointment id, and metadata `{ "facilityName", "startsAt" }` only. Web push follows by 0097's poll, with no new trigger.
 - `ehr.appointment_send_reminders(batch)`, for the ehr runtime's system transaction:
   - It picks booked appointments that start within the next 24 hours, have had no reminder yet, and were booked at least 12 hours before their start.
@@ -4063,7 +4063,7 @@ Rules for the screens:
 ### Tests
 
 - **Database** (throwaway local PostgreSQL, fictional patients only):
-  - `services/ehr-api/database/tests/appointments.integration.sql` and `appointments.pg.spec.ts`;
+  - `services/ehr-api/test/database/appointments.integration.sql`, `appointment-notices.integration.sql` and `appointments-migrations.integration.sql`;
   - clash under two parallel bookings (exactly one wins);
   - check-in racing 0135's check-in for the same patient (one open row);
   - every refusal and its audit row; no name, Health ID, phone or reason in any audit row;
@@ -4072,7 +4072,7 @@ Rules for the screens:
   - `matchRef` naming another patient;
   - a merged or inactive patient answering `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`.
 - **Migration:**
-  - each file with a lock held by another session gives the "0160: … busy" refusal and nothing applied;
+  - each file with a lock held by another session gives the "0155: … busy" refusal and nothing applied;
   - a second run gives "already applied" and nothing changes;
   - a half state is refused;
   - post-checks pass; a changed pinned body is refused.
@@ -4095,7 +4095,7 @@ Rules for the screens:
 
 ### DPO items
 
-- **Q-APPT-6:** the appointment as a check-in-only basis (no chart access). Reviewed with Rahman before 0160 is signed.
+- **Q-APPT-6:** the appointment as a check-in-only basis (no chart access). Reviewed with Rahman before 0155 is signed.
 - **Q-APPT-7 and the call list:** a printed list with patient phones (the footer, keeping it at the desk, shredding). Option B (sign-in phone) only with the DPO's agreement.
 - **Clinic names can reveal a condition.** They appear only on staff screens and the patient's own portal page, never in inbox metadata, push, email, SMS or audit.
 - **Retention:** appointments and their history are part of the record. Cancelled ones are kept, never deleted.
@@ -4104,7 +4104,7 @@ Rules for the screens:
 ### Target
 
 Release D, Phase 1 sprint (from 25 Nov 2026). Size **L**.
-- Backend: 0160 and 0161, ehr-api routes and sweep, identity-api call list and SMS sender (off), dispatcher and worker producer `ehr`.
+- Backend: 0155 and 0156, ehr-api routes and sweep, identity-api call list and SMS sender (off), dispatcher and worker producer `ehr`.
 - Website: Lekan.
 - Review: Rahman (database, identity and security, release cut), an independent agent review per change, and the owner's verbatim signature on each migration.
 - Go-live: production flag `APPOINTMENTS_ENABLED` on only after the clinical lead's checklist and the owner's go-live.

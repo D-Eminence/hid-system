@@ -15,9 +15,9 @@ import type {
 } from './appointments.dto';
 
 /**
- * APPT-1 (0160, 0161): appointments, with check-in to the waiting list.
+ * APPT-1 (0155, 0156): appointments, with check-in to the waiting list.
  *
- * Every staff route works through 0160's SECURITY DEFINER functions, which
+ * Every staff route works through 0155's SECURITY DEFINER functions, which
  * check the caller (active membership, the code, direct care, the facility's
  * seal), decide, and audit in the request's transaction, refusals included.
  * No Health ID or NIN is in any path, query, body or answer: the staff card
@@ -518,7 +518,7 @@ export class AppointmentsService {
 }
 
 /**
- * The reminder sweep (0161, Q-APPT-3 A): every 10 minutes while
+ * The reminder sweep (0156, Q-APPT-3 A): every 10 minutes while
  * APPOINTMENTS_ENABLED is on, as the system actor. The database sends only
  * between 07:00 and 21:00 Lagos, only for booked appointments that start
  * within 24 hours and were booked at least 12 hours before, once each (inbox,
@@ -762,7 +762,7 @@ export function translate(error: unknown, kind: 'read' | 'write'): unknown {
     return new DomainProblem(400, 'VALIDATION_FAILED', APPOINTMENT_MESSAGES.validation);
   }
   if (code === '42883' || code === '42P01') {
-    // A new image on a schema without 0160 or 0161: the routes stay closed until the migrations are applied.
+    // A new image on a schema without 0155 or 0156: the routes stay closed until the migrations are applied.
     return notAvailable();
   }
   return error;

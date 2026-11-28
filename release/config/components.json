@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0161",
+    "last": "0156",
     "count": 157,
     "files": [
       {
@@ -719,12 +719,12 @@
         "sha256": "bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02"
       },
       {
-        "name": "0160_appointments.sql",
-        "sha256": "cece2bf38a4c4159ad3032c7ad7c67eb6ac2ed40897577f39acd6d8dca17ff68"
+        "name": "0155_appointments.sql",
+        "sha256": "6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d"
       },
       {
-        "name": "0161_appointment_notices_and_call_list.sql",
-        "sha256": "04d84233fa71e4f45feeafb1ec634a67e1d5a0a1af62968da5300edf6aee789a"
+        "name": "0156_appointment_notices_and_call_list.sql",
+        "sha256": "dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb"
       }
     ]
   },

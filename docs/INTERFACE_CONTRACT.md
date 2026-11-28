@@ -9168,7 +9168,7 @@ The card (every answer):
 ```
 
 - `stage`: `waiting`, `triage`, `ready`, `with_clinician` (open); `finished`, `left`, `cancelled` (closed).
-- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`; with APPT-1 (0160) also
+- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`; with APPT-1 (0155) also
   `appointment` (checked in from this facility's appointment on its own day, see APPT-1 below).
 - `checkInDay`: the Lagos calendar day of the check-in. `chartBlocked`: an active deny directive covers this facility.
 - No clinical content. `patientId` opens the chart only through the usual consent check (PIN, approval or 0131's
@@ -13583,20 +13583,20 @@ refills shown; `fillNumber` and `refillsAllowed` unknown fields). pharmacy-api
 booted from source against a database without 0154 answers `live` 200 and
 `ready` 503 `PHARMACY_SCHEMA_NOT_READY`, and `ready` 200 once 0154 is applied.
 
-## APPT-1. Appointments, with check-in to the waiting list (Release D, migrations 0160 and 0161, provisional; not live until signed)
+## APPT-1. Appointments, with check-in to the waiting list (Release D, migrations 0155 and 0156, renumbered from 0160 and 0161; not live until signed)
 
 Built exactly as `docs/EHR_PLANNED_CONTRACT.md` APPT-1 says, at the recommended option of every open question (not
 yet answered by the owner; the owner can still change them): Q-APPT-1 A (check-in opens the waiting-list row in the
 same transaction), Q-APPT-2 A (timed bookings, server clash check, clinician optional), Q-APPT-3 A (inbox, web push,
 email and the printable call list; SMS built but off), Q-APPT-4 A (staff book; the portal is read only), Q-APPT-5 A
 (who books, table below), Q-APPT-6 A (the appointment is a check-in-only basis on its own day), Q-APPT-7 A (the call
-list shows only the phone this facility recorded). Numbers 0160 and 0161 are provisional (given at merge, after
-0152-0154); neither file reads anything 0152-0154 create or change.
+list shows only the phone this facility recorded). Numbers 0155 and 0156 were given at integration, after 0154
+(Backend release H; built as 0160 and 0161); neither file reads anything 0152-0154 create or change.
 
 Two service flags, `APPOINTMENTS_ENABLED` in ehr-api and in identity-api, both off by default. While off, every route
 below answers 503 `APPOINTMENTS_NOT_AVAILABLE` ("Appointments are not available yet."), the reminder sweep does not
 run and Identity sends no appointment email or SMS. On in staging and at the sealed demo and QA facilities; in
-production only after the clinical lead's checklist and the owner's go-live. A database without 0160 or 0161 also
+production only after the clinical lead's checklist and the owner's go-live. A database without 0155 or 0156 also
 answers 503 `APPOINTMENTS_NOT_AVAILABLE`.
 
 Staff routes need `X-Facility-Id` and `X-Purpose-Of-Use: direct-care`; every write needs an `Idempotency-Key` (a
@@ -13665,7 +13665,7 @@ appointment's patient and the check-in goes through 0135's own function (basis `
 Option B (if Rahman or the DPO choose it): check-in without a `matchRef` refused unless the patient is this facility's
 own.
 
-**Notices (0161).** A booking, a reschedule and a cancel write one inbox item each in the same transaction
+**Notices (0156).** A booking, a reschedule and a cancel write one inbox item each in the same transaction
 (`APPOINTMENT_BOOKED`, `APPOINTMENT_RESCHEDULED`, `APPOINTMENT_CANCELLED`; resource `appointment`; metadata
 `facilityName` and `startsAt` only), and the reminder sweep writes `APPOINTMENT_REMINDER` about a day before (booked,
 starting within 24 hours, booked at least 12 hours before, 07:00-21:00 Lagos, once). Web push follows by 0097's poll.
@@ -13694,7 +13694,7 @@ when the sweep queued the SMS.
 Deviation from the planned contract, for the reviewers: the planned email path was a producer `ehr` on
 `integration.outbox_envelopes` for the event-dispatcher and notification-worker. The worker's claim functions are
 owned by the private command owner `hid_event_delivery_commands`, so a migration run by the NOSUPERUSER migrator cannot
-replace them. 0161 instead keeps its own email outbox, drained by identity-api the way the "records were opened"
+replace them. 0156 instead keeps its own email outbox, drained by identity-api the way the "records were opened"
 emails are (0095); no integration object, dispatcher or worker changes. The email text is the same generic one.
 
 Audit (in the request's transaction, refusals included; never a name, date of birth, Health ID, phone, reason text or
@@ -13702,18 +13702,18 @@ clinic name): `ehr.appointment.book`, `.read`, `.list` (+ `.list.shown` per pati
 `.reschedule`, `.cancel`, `.no-show`, `.check-in` (plus 0135's `ehr.visit-queue.check-in` with `by: "appointment"`),
 `.clinic.save`, `.settings.save`; `ehr.appointment.patient-read` (patient actor); `identity.appointment-call-list.read`
 (+ `.shown` per patient); system rows `ehr.appointment.reminder` (with the channels), `notification.appointment-email.send`,
-`notification.appointment-sms.send`. 0160 writes seven `auth.role-permission.add` rows and 0161 one
+`notification.appointment-sms.send`. 0155 writes seven `auth.role-permission.add` rows and 0156 one
 `platform.control.add` row, as the system actor.
 
 Old images on this schema: nothing calls the new functions; today's ehr-api shows an appointment check-in's basis as
 `search` until the new image ships (no access depends on it); an old identity-api sends no appointment email (they
 wait); its Platform controls read the 11 keys as before.
 
-Database release: 0160 and 0161 apply after Release E (0001-0153). Release D ships one department per release, in the
-fixed order 0154 (prescription refills), Appointments, Billing, Emergency (hid-system#258), and the numbers are closed
-up at integration (0160 and 0161 become 0155 and 0156 after 0154). They accept what Billing (0162-0167) and Emergency
+Database release: 0155 and 0156 apply after Release E (0001-0153) and 0154. Release D ships one department per release,
+in the fixed order 0154 (prescription refills), Appointments, Billing, Emergency (hid-system#258), and the numbers are
+closed up at integration (Appointments' 0160 and 0161 became 0155 and 0156 after 0154). They accept what Billing (0162-0167) and Emergency
 (0168-0169) add to the shared role table and to the waiting-list basis CHECK, so they apply before or after either lane
 (after Emergency's 0168 the CHECK is `search`, `own_facility`, `appointment`, `emergency`, whichever file runs
-first). A role bootstrap after them uses the integration's `runtime-grants.sql`, never Release E's alone, and the
+first). A role bootstrap after them uses this release's `runtime-grants.sql`, never Release E's or 0154's alone, and the
 new images ship only after that (`docs/MIGRATION_RUNBOOK.md`, Appointments). The appointment history cannot be
 updated, deleted or truncated, even by its owner, and no runtime role may read or advance its sequence.

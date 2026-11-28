@@ -5,10 +5,10 @@ import {
 import { IsOptionalButNotNull } from '../../common/validation';
 import { MATCH_REF_PATTERN } from '../worklist/visit-queue.dto';
 
-/** APPT-1 (0160): the visit types a booking can carry. */
+/** APPT-1 (0155): the visit types a booking can carry. */
 export const APPOINTMENT_VISIT_TYPES = ['new_visit', 'follow_up', 'results_review', 'antenatal', 'procedure', 'other'] as const;
 export type AppointmentVisitType = (typeof APPOINTMENT_VISIT_TYPES)[number];
-/** APPT-1 (0160): an appointment's status. Cancelled is final. */
+/** APPT-1 (0155): an appointment's status. Cancelled is final. */
 export const APPOINTMENT_STATUSES = ['booked', 'checked_in', 'cancelled', 'no_show'] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 

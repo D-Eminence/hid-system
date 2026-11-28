@@ -27,7 +27,7 @@ function staffContext(request: HidRequest, access: AppointmentAccess): DataAcces
 const uuid = () => new ParseUUIDPipe();
 
 /**
- * APPT-1 (0160): this facility's appointments. Front desk, clinicians and
+ * APPT-1 (0155): this facility's appointments. Front desk, clinicians and
  * doctors book and change them; nurses see them. Direct care only. No Health
  * ID or NIN in any path, query or answer.
  */

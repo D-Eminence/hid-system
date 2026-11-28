@@ -167,9 +167,9 @@ const acceptedMigrations = new Map([
   ['0152_catalog_diagnoses.sql', 'abfecc3571808e4ad29fdf8c1e202f65b3cdf890e9f3106b74bd6ef1bd19f9c9'],
   ['0153_clinician_recent_diagnoses.sql', '45faa6a739056cc07426fdb5363b58c7dda1dbcbc096fb6d1769ae746798500b'],
   ['0154_prescription_refills.sql', 'bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02'],
-  // APPT-1 (Release D), numbers provisional (given at integration, in release order: #258), unsigned.
-  ['0160_appointments.sql', 'cece2bf38a4c4159ad3032c7ad7c67eb6ac2ed40897577f39acd6d8dca17ff68'],
-  ['0161_appointment_notices_and_call_list.sql', '04d84233fa71e4f45feeafb1ec634a67e1d5a0a1af62968da5300edf6aee789a'],
+  // APPT-1 (Release D; Backend release H after 0154), renumbered from 0160 and 0161 at integration (#258), unsigned.
+  ['0155_appointments.sql', '6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d'],
+  ['0156_appointment_notices_and_call_list.sql', 'dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

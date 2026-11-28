@@ -16,7 +16,7 @@ const sms = { channel: 'sms' as const, recipient: '+2348030000000', kind: 'remin
   facilityName: 'Booking Clinic A', startsAt: '2026-12-03T09:00:00.000Z' };
 const key = 'appointment-notice:0000000001';
 
-describe('Appointment notices (APPT-1, 0161)', () => {
+describe('Appointment notices (APPT-1, 0156)', () => {
   const original = { ...process.env };
   beforeEach(() => {
     Object.assign(process.env, { NODE_ENV: 'test', NOTIFICATION_PROVIDER_MODE: 'test', HID_DEPLOYMENT_ENV: 'production',

@@ -185,7 +185,7 @@ create function pg_temp.added_locks() returns table (table_name text, mode text)
    group by namespace.nspname, class.relname;
 $$;
 
--- A later file's role rows (0160, APPT-1: the seven appointment rows) are
+-- A later file's role rows (0155, APPT-1: the seven appointment rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code in ('ehr.appointment.read', 'ehr.appointment.write');
 

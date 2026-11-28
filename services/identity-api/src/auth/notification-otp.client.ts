@@ -378,7 +378,7 @@ export class NotificationOtpClient {
   }
 
   /**
-   * APPT-1 (0161): the generic appointment email ("There is an update to
+   * APPT-1 (0156): the generic appointment email ("There is an update to
    * your appointments"), for every notice kind, to the patient's verified
    * email. No time, facility, clinic or reason. Keyed
    * appointment-email:<outbox row id>; the dispatcher retries an
@@ -396,7 +396,7 @@ export class NotificationOtpClient {
   }
 
   /**
-   * APPT-1 (0161): the reminder SMS ("Reminder: you have an appointment at
+   * APPT-1 (0156): the reminder SMS ("Reminder: you have an appointment at
    * {facility} on {day} at {time}."), sent only while the Platform control
    * appointment_sms_reminders_enabled is on (seeded off). Keyed
    * appointment-sms:<outbox row id>.

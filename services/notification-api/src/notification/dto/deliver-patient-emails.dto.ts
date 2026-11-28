@@ -85,7 +85,7 @@ export class DeliverContactChangedDto {
 }
 
 /**
- * APPT-1 (0161): one appointment notice. An email (generic, every kind) or,
+ * APPT-1 (0156): one appointment notice. An email (generic, every kind) or,
  * only for the reminder, an SMS with the facility's name and the start time.
  */
 export class DeliverAppointmentNoticeDto {
