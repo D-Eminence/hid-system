@@ -64,7 +64,14 @@
 --      leaves it unread (only mark read, with the version, reads it); a page
 --      cut at a critical notice then Seen, or at a notice that then merges
 --      an event: the next page starts where the page before was cut, so
---      nothing is skipped or shown again;
+--      nothing is skipped or shown again; the cursor's two stated limits
+--      (no keyset cursor can hold a position whose sort key changes; the
+--      contract asks the website to de-duplicate by notice id and to load
+--      the list again when the summary changes): 12k, in state 'all' a
+--      critical notice Seen after its page was shown is listed again on a
+--      later page; 12l, a notice below the cut that merges an event moves
+--      above it and the rest of that traversal never lists it, while the
+--      summary counts it;
 --  13. access ended (DA's consents for Q end): Q's notices are listed with
 --      no patient, card, visit or display, the critical one in its place;
 --      mark read works; Seen is refused (42501 ORDER_NOTICE_CONSENT_REQUIRED);
@@ -464,6 +471,13 @@ language sql security definer as $f$
     from ehr.order_notices notice
    where notice.ordering_facility_id = 'e4c21000-0000-4000-8000-000000000001' and notice.recipient_account_id = recipient
      and (wanted_state = 'all' or notice.read_at is null or (notice.needs_seen and notice.seen_at is null))
+$f$;
+-- How many of a recipient's notices at GH are unread, as the owner counts
+-- them.
+create function pg_temp.unread_of(recipient uuid) returns bigint language sql security definer as $f$
+  select count(*) from ehr.order_notices notice
+   where notice.ordering_facility_id = 'e4c21000-0000-4000-8000-000000000001' and notice.recipient_account_id = recipient
+     and notice.read_at is null
 $f$;
 -- A statement's outcome: 'ok', or 'SQLSTATE message'.
 create function pg_temp.try(statement text) returns text language plpgsql as $f$
@@ -2062,6 +2076,82 @@ select pg_temp.same('12j the pages after it: no notice of page 1 again, every no
   '0 again, ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ','))
   || ' of ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ',')));
 rollback to savepoint paging_merge;
+-- 12k. A stated limit (Rahman's 7230720975 item 3, a): in state 'all', a
+-- critical notice Seen after its page was shown drops to tier 0 at its own
+-- last event, below the cut, so the pages after it list it again. The
+-- website de-duplicates by notice id. Undone.
+savepoint paging_seen_all;
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(11);
+select set_config('hid.test.page_one', page.notice_id::text, true),
+  set_config('hid.test.cut_tier', page.resume_tier::text, true),
+  set_config('hid.test.cut_at', page.resume_event_at::text, true),
+  set_config('hid.test.cut_id', page.resume_notice_id::text, true)
+  from ehr.list_order_notices('all', null, null, null, 1) page;
+select pg_temp.as_member(11);
+select pg_temp.same('12k page 1 of all (one a page) is R5 or Q1, cut at tier 1; DA marks it Seen',
+  current_setting('hid.test.cut_tier') || ' '
+  || (current_setting('hid.test.page_one') in (pg_temp.id('n_r5')::text, pg_temp.id('n_q1')::text))::text || ' '
+  || (select (seen.seen_at is not null)::text
+        from ehr.mark_order_notice_seen(current_setting('hid.test.page_one')::uuid) seen), '1 true true');
+select pg_temp.as_member(11);
+select set_config('hid.test.page_rest', split_part(pg_temp.pages('all', 7, current_setting('hid.test.cut_tier')::integer,
+  current_setting('hid.test.cut_at')::timestamptz, current_setting('hid.test.cut_id')::uuid), ' ', 1), true);
+reset role;
+select pg_temp.same('12k the pages after it list the Seen notice again, now at tier 0, and every other notice once',
+  (select count(*) from unnest(string_to_array(current_setting('hid.test.page_rest'), ',')) rest(id)
+    where rest.id = current_setting('hid.test.page_one'))
+  || ' again, ' || (select count(distinct listed.id) from unnest(string_to_array(current_setting('hid.test.page_one')
+       || ',' || current_setting('hid.test.page_rest'), ',')) listed(id))
+  || ' of ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ','))
+  || ', ' || cardinality(string_to_array(current_setting('hid.test.page_rest'), ',')) + 1 || ' rows listed',
+  '1 again, ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ','))
+  || ' of ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ','))
+  || ', ' || cardinality(string_to_array(pg_temp.expected_order('all', 'e4c10000-0000-4000-8000-000000000011'), ',')) + 1 || ' rows listed');
+rollback to savepoint paging_seen_all;
+-- 12l. A stated limit (item 3, b): a notice below the cut that merges a new
+-- event moves above the cut, so the rest of that traversal never lists it,
+-- while the summary counts it; a list from the start shows it first among
+-- the ordinary notices. The website loads the list again when the summary
+-- changes. DA's oldest unread ordinary notice merges an event (the
+-- trigger's own write, as owner SQL) after page 1 (three a page). Undone.
+savepoint paging_merge_below;
+select set_config('hid.test.below_id', (select notice.id::text from ehr.order_notices notice
+  where notice.recipient_account_id = 'e4c10000-0000-4000-8000-000000000011'
+    and notice.ordering_facility_id = 'e4c21000-0000-4000-8000-000000000001'
+    and notice.read_at is null and not notice.needs_seen
+  order by notice.last_event_at, notice.id limit 1), true);
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(11);
+select set_config('hid.test.page_one', string_agg(page.notice_id::text, ',' order by page.ordinality), true),
+  set_config('hid.test.cut_tier', min(page.resume_tier)::text, true),
+  set_config('hid.test.cut_at', min(page.resume_event_at)::text, true),
+  set_config('hid.test.cut_id', min(page.resume_notice_id::text), true)
+  from ehr.list_order_notices('unread', null, null, null, 3) with ordinality page;
+reset role;
+select ehr.order_notice_write(notice.order_kind, notice.order_id, notice.patient_id, notice.order_route_id, notice.kind,
+  notice.source_table, notice.source_row_id, notice.result_id, notice.result_version, notice.dispensing_id,
+  notice.recipient_account_id, notice.ordering_facility_id)
+  from ehr.order_notices notice where notice.id = current_setting('hid.test.below_id')::uuid;
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(11);
+select set_config('hid.test.page_rest', split_part(pg_temp.pages('unread', 3, current_setting('hid.test.cut_tier')::integer,
+  current_setting('hid.test.cut_at')::timestamptz, current_setting('hid.test.cut_id')::uuid), ' ', 1), true);
+select pg_temp.same('12l the merged notice is on neither page 1 nor the pages after it; the traversal misses it alone; '
+    || 'the summary counts it; a list from the start shows it first after the critical notices',
+  (current_setting('hid.test.below_id') = any (string_to_array(current_setting('hid.test.page_one'), ',')))::text || ' '
+  || (current_setting('hid.test.below_id') = any (string_to_array(current_setting('hid.test.page_rest'), ',')))::text
+  || ' ' || ((select count(distinct listed.id) from unnest(string_to_array(current_setting('hid.test.page_one') || ','
+       || current_setting('hid.test.page_rest'), ',')) listed(id))
+     = cardinality(string_to_array(pg_temp.expected_order('unread', 'e4c10000-0000-4000-8000-000000000011'), ',')) - 1)::text
+  || ' ' || ((select sum(summary_row.unread_count) from ehr.order_notice_summary() summary_row)
+     = pg_temp.unread_of('e4c10000-0000-4000-8000-000000000011'))::text
+  || ' ' || (select (listing.notice_id::text = current_setting('hid.test.below_id'))::text
+               from ehr.list_order_notices('unread', null, null, null, 50) with ordinality listing
+              where not listing.needs_seen or listing.seen_at is not null order by listing.ordinality limit 1),
+  'false false true true true');
+reset role;
+rollback to savepoint paging_merge_below;
 
 -- 13. Access ended: DA's consents for Q end (each of DA's memberships;
 -- owner SQL, ended before this transaction began, since the consent test
@@ -2538,9 +2628,9 @@ select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 139 then
+  if currval('pg_temp.order_notices_passed') is distinct from 142 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 139;
+      currval('pg_temp.order_notices_passed'), 142;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;

@@ -155,9 +155,18 @@ export class OrderNoticesService {
 
   /**
    * A page, and where the next one starts. The cursor carries the position
-   * the page was cut at, as it was then, so a notice Seen or merged between
-   * pages neither hides nor repeats the rest. It is valid only for the
-   * member, facility and state it was issued for.
+   * the page was cut at (tier, last event and id), as it was then, so the
+   * notice the page was cut at, Seen or merged since, neither hides nor
+   * repeats the rest. No keyset cursor can hold a position whose sort key
+   * changes, so two limits remain (the contract states them; Rahman's
+   * 7230720975 item 3): in state=all, a critical notice Seen after its page
+   * was shown drops to tier 0 at its own last event and is listed again on a
+   * later page; and a notice below the cut that merges a new event moves
+   * above the cut and is not listed again in that traversal, though the
+   * summary counts it. The website de-duplicates by noticeId and loads the
+   * list again from the start when the summary changes. A cursor is accepted
+   * only in the form this service writes, for the member, facility and state
+   * it was made for (decodeCursor).
    */
   async list(context: DataAccessContext, query: ListOrderNoticesQueryDto): Promise<OrderNoticePage> {
     this.requireEnabled();
@@ -302,7 +311,10 @@ const CURSOR_VERSION = 1;
 const CURSOR_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const CURSOR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Where the next page starts, and the member, facility and state it was issued for (hashed). */
+/**
+ * Where the next page starts, and the member, facility and state it was issued for, as an unkeyed hash: it ties
+ * the cursor to them and is no secret. It grants nothing; the definer reads only the session's own notices.
+ */
 interface OrderNoticesCursor {
   scope: string;
   /** 1 for a critical notice not Seen, else 0, as the page's last notice was when the page was cut. */
@@ -322,7 +334,11 @@ function encodeCursor(cursor: OrderNoticesCursor): string {
     'utf8').toString('base64url');
 }
 
-/** The position a cursor names, or 400 INVALID_CURSOR: another member, facility or state, or not as issued. */
+/**
+ * The position a cursor names, or 400 INVALID_CURSOR: one not in the form this service writes (its exact encoding,
+ * a version, a tier of 0 or 1, a time to the microsecond, an id), or one made for another member, facility or state.
+ * The binding hash is unkeyed, so this is a form and scope check, not an authenticity one; it has no access effect.
+ */
 function decodeCursor(value: string, scope: string): OrderNoticesCursor {
   let decoded: unknown;
   try {
@@ -337,7 +353,7 @@ function decodeCursor(value: string, scope: string): OrderNoticesCursor {
     throw invalidCursor();
   }
   const cursor: OrderNoticesCursor = { scope, tier: r, at: t, id: i };
-  // Only the exact issued encoding is accepted.
+  // Only the exact encoding this service writes is accepted.
   if (encodeCursor(cursor) !== value) throw invalidCursor();
   return cursor;
 }

@@ -150,10 +150,19 @@
 --      event, id), 1-50 a page (20 by default). A page that has more answers
 --      where it was cut (its last row's tier, last event and id, as they
 --      were then, on every row as resume_*); ehr-api carries that in an
---      opaque cursor, and the next page starts after it, so a notice Seen or
---      merged between pages neither hides nor repeats the rest. state
---      'unread' lists unread notices and critical ones not Seen; 'all' every
---      notice. For each row it reads the order by id under the order
+--      opaque cursor, and the next page starts after it, so the notice the
+--      page was cut at, Seen or merged since, neither hides nor repeats the
+--      rest. No keyset cursor can hold a position whose sort key changes
+--      (Rahman's 7230720975 item 3), so two limits remain, stated in the
+--      contract and the suite (cases 12k and 12l): in state 'all', a
+--      critical notice Seen after its page was shown drops to tier 0 at its
+--      own last event and is listed again on a later page; and a notice
+--      below the cut that merges a new event moves above the cut and is not
+--      listed again in that traversal, though the summary counts it. The
+--      website de-duplicates by notice id and loads the list again from the
+--      start when the summary changes. state 'unread' lists unread notices
+--      and critical ones not Seen; 'all' every notice. For each row it
+--      reads the order by id under the order
 --      table's row-level security in this session and asks
 --      ehr.context_allows(patient, facility, 'read_records') itself, so a
 --      superuser owner and a NOBYPASSRLS owner answer alike. A row whose

@@ -3719,8 +3719,12 @@ Notice:
 List answer: `{ "items": [notice], "nextCursor": "opaque string or null" }`.
 - Critical notices not yet Seen are always on top, read or not. Then newest first.
 - `state=unread` lists unread notices and critical notices not yet Seen. `state=all` lists every notice. `state` is required.
-- `cursor` is `nextCursor` from the page before, sent back as it came, with the same `state`. It is opaque: it records where that page was cut (whether its last notice was a critical one not Seen, that notice's `lastEventAt` to the microsecond, and its id), as it was then. So a notice marked Seen, or merged with a new event, between pages does not make the next page skip or repeat the rest. A notice that changed may show again higher up on a fresh list; load the list from the start to see the order now.
-- A cursor is good only for the member, facility and `state` it was issued with, exactly as issued. Any other is 400 `INVALID_CURSOR`; load the list from the start.
+- `cursor` is `nextCursor` from the page before, sent back as it came, with the same `state`. It is opaque: it records where that page was cut (whether its last notice was a critical one not Seen, that notice's `lastEventAt` to the microsecond, and its id), as it was then. So the notice the page was cut at, marked Seen or merged with a new event since, does not make the next page skip or repeat the rest.
+- **Limits of the cursor.** No cursor can hold a place in a list whose order changes, so two cases remain:
+  - with `state=all`, a critical notice marked Seen after its page was shown drops below the critical notices, at its own `lastEventAt`, and a later page lists it again;
+  - a notice further down that merges a new event moves above the place the page was cut, so the later pages of that pass never list it, though `summary` counts it.
+- So the website keeps one entry per `noticeId` (a notice listed again replaces the one shown), and loads the list again from the start when `summary` changes.
+- A cursor is accepted only in the form ehr-api writes it, for the member, facility and `state` it was made for (an unkeyed hash ties it to them; it is not a secret and gives no access). Any other is 400 `INVALID_CURSOR`; load the list from the start.
 - `limit` defaults to 20.
 
 Summary answer:
@@ -3782,6 +3786,7 @@ Audit:
 - **After:**
   - Poll `summary` at most once a minute and put it on the bell: "4 new, 1 critical".
   - The results list puts critical notices first, in red, with "Open result" and then "Mark as Seen". Seen stays disabled until the result has been opened on the page.
+  - Keep one entry per `noticeId` while paging, and load the list again from the start when `summary` changes (see the limits of the cursor).
   - Mark read sends the version the list showed.
   - Unread and read: bold and plain.
   - When `accessEnded` is true, show the message and "Ask for access". Show no name.
