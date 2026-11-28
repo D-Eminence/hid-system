@@ -23,7 +23,8 @@
 --      the last event is the database's time of the merge); 2g, undone: own
 --      withdrawals (the Lab runtime may invalidate an own result's current
 --      version): a released version, and v2 entered over a released v1, are
---      lab_result_withdrawn; a result never released writes nothing;
+--      lab_result_withdrawn; a result never released writes nothing; the
+--      count check balances;
 --   3. own pharmacy work at GH (0133's send): the first fill is
 --      prescription_dispensed, a refill writes nothing, each reversal (the
 --      refill's too) is dispensing_reversed, merged while unread;
@@ -39,7 +40,8 @@
 --      no gap; 7g-7j, undone (Rahman's must-fix): v1 released, v2 entered
 --      as lab-api enters a correction (not checked or released), then 0088
 --      (R6) or 0090 (R7): each invalidates only v2, and the doctor is told
---      lab_result_withdrawn from v1's entered_in_error report each time;
+--      lab_result_withdrawn from v1's entered_in_error report each time; the
+--      count check balances with those reports counted;
 --   8. every notice went to DA at GH; routed ones carry their route;
 --   9. DA's summary; the unread list page by page (critical not Seen first,
 --      then newest, each once); every notice; a routed and an own row as
@@ -66,9 +68,12 @@
 --  13. access ended (DA's consents for Q end): Q's notices are listed with
 --      no patient, card, visit or display, the critical one in its place;
 --      mark read works; Seen is refused (42501 ORDER_NOTICE_CONSENT_REQUIRED);
---  14. the release notes' count check: source rows = events in notices +
---      gaps, and no gap; no own pharmacy item names a prescriber other than
---      its prescription's creator;
+--  14. the release notes' count check, as 0159's header writes it (the
+--      suite's start in place of applied_at; releases timed by their
+--      lab.result.release audit rows, withdrawals counted as entered_in_error
+--      reports and own invalidations of released results): per key, source
+--      rows = events; no gap; no own pharmacy item names a prescriber other
+--      than its prescription's creator;
 --  15. the switch off: no notice and no gap;
 --  16. the catch rule under READ COMMITTED (the switch's read made to
 --      fail): 40P01 in 0088's report is a gap row and the report goes
@@ -285,8 +290,22 @@ begin
   return check_id;
 end
 $f$;
--- lab-api's release statement, as the session's member. released_at is
--- lab-api's occurredAt, the workstation's clock: now unless a time is given.
+-- lab-api's lab.result.release audit row, written in the release's own
+-- transaction (lab-executions.service.ts govern: auditEvent), as the
+-- session's member. The release notes' count check times a release by it.
+create function pg_temp.release_audit(result uuid, version_number bigint, execution uuid, patient uuid, facility uuid)
+returns void language sql as $f$
+  insert into audit.events (correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    facility_id, patient_id, action, resource_type, resource_id, outcome, purpose_of_use, details, provenance,
+    source_system)
+  values (current_setting('app.correlation_id'), 'staff', current_setting('app.actor_subject'),
+    current_setting('hid.test.actor_account')::uuid, current_setting('app.membership_id')::uuid, facility, patient,
+    'lab.result.release', 'lab-result', execution::text, 'success', current_setting('app.purpose_of_use'),
+    jsonb_build_object('resultId', result, 'resultVersion', version_number), 'application', 'lab-api')
+$f$;
+-- lab-api's release statement, as the session's member, and its audit row.
+-- released_at is lab-api's occurredAt, the workstation's clock: now unless
+-- a time is given.
 create function pg_temp.release_as(result uuid, version_number bigint, check_id uuid, key text,
   released timestamptz default null)
 returns void language plpgsql as $f$
@@ -300,6 +319,7 @@ begin
     current_setting('hid.test.actor_account')::uuid, current_setting('app.membership_id')::uuid,
     coalesce(released, clock_timestamp()), 'Released to the requester', key, repeat('b', 64),
     current_setting('app.correlation_id'));
+  perform pg_temp.release_audit(result, version_number, head.execution_id, head.patient_id, head.facility_id);
 end
 $f$;
 -- A prescription by DA for patient n (1 P, 2 Q, 3 N), active, with refills
@@ -953,6 +973,7 @@ begin
     current_setting('hid.test.actor_account')::uuid, current_setting('app.membership_id')::uuid, clock_timestamp(),
     'Released to the requester',
     key, repeat('b', 64), current_setting('app.correlation_id'));
+  perform pg_temp.release_audit(result_id, result_version, head.execution_id, head.patient_id, head.facility_id);
 end
 $f$;
 -- The Pharmacy's dispensing statement, as the session's member.
@@ -1103,6 +1124,97 @@ begin
   return entered;
 end
 $f$;
+-- The release notes' count check, as 0159's header writes it, word for word
+-- but for its first line: the suite's start (hid.test.count_since) stands in
+-- for 0159's applied_at. As the owner (a superuser here, as on the
+-- rehearsal copy). One line.
+create function pg_temp.count_check()
+returns table (source_rows bigint, events numeric, unbalanced_keys bigint, gaps bigint,
+  own_items_by_another_prescriber bigint)
+language sql security definer as $f$
+  with applied as (select current_setting('hid.test.count_since')::timestamptz as applied_at),
+     released as (
+       select release.result_id, release.result_version, release.execution_id
+         from lab.result_releases release cross join applied
+        where exists (select 1 from audit.events event
+                       where event.action = 'lab.result.release' and event.correlation_id = release.correlation_id
+                         and event.details ->> 'resultId' = release.result_id::text
+                         and event.recorded_at > applied.applied_at)),
+     sources as (
+       select 'lab_request'::text as order_kind,
+              coalesce(route.source_lab_request_id, item.source_ehr_order_id) as order_id,
+              case when coalesce(report.abnormal_flag, revision.abnormal_flag) = 'critical_candidate'
+                     then 'lab_result_critical'
+                   when exists (select 1 from lab.result_releases earlier
+                                 where earlier.result_id = released.result_id
+                                   and earlier.result_version < released.result_version)
+                     then 'lab_result_corrected'
+                   else 'lab_result_ready' end as kind
+         from released
+         left join lab.order_route_result_reports report on report.result_id = released.result_id
+              and report.result_version = released.result_version and report.kind = 'released'
+         left join ehr.order_routes route on route.id = report.route_id
+         left join lab.result_revisions revision on report.id is null and revision.result_id = released.result_id
+              and revision.version = released.result_version
+         left join lab.test_executions execution on report.id is null and execution.id = released.execution_id
+         left join lab.work_item_requested_tests requested on requested.id = execution.requested_test_id
+         left join lab.work_items item on item.id = requested.work_item_id
+       union all
+       select 'lab_request', route.source_lab_request_id, 'lab_result_withdrawn'
+         from lab.order_route_result_reports report cross join applied
+         join ehr.order_routes route on route.id = report.route_id
+        where report.kind = 'entered_in_error' and report.recorded_at > applied.applied_at
+       union all
+       select 'lab_request', item.source_ehr_order_id, 'lab_result_withdrawn'
+         from lab.result_invalidations invalidation cross join applied
+         join lab.test_executions execution on execution.id = invalidation.execution_id
+         join lab.work_item_requested_tests requested on requested.id = execution.requested_test_id
+         join lab.work_items item on item.id = requested.work_item_id
+        where invalidation.occurred_at > applied.applied_at
+          and not exists (select 1 from lab.order_route_result_reports report
+                           where report.result_id = invalidation.result_id)
+          and exists (select 1 from lab.result_releases release where release.result_id = invalidation.result_id)
+       union all
+       select 'prescription', coalesce(route.source_prescription_id, item.source_ehr_prescription_id),
+              'prescription_dispensed'
+         from pharmacy.dispensings dispensing cross join applied
+         left join pharmacy.order_route_dispensing_reports report on report.dispensing_id = dispensing.id
+              and report.kind = 'dispensed'
+         left join ehr.order_routes route on route.id = report.route_id
+         left join pharmacy.work_items item on report.id is null and item.id = dispensing.work_item_id
+        where dispensing.created_at > applied.applied_at and dispensing.fill_number = 1
+       union all
+       select 'prescription', coalesce(route.source_prescription_id, item.source_ehr_prescription_id),
+              'dispensing_reversed'
+         from pharmacy.dispensing_reversals reversal cross join applied
+         left join pharmacy.order_route_dispensing_reports report on report.dispensing_id = reversal.dispensing_id
+              and report.kind = 'dispensed'
+         left join ehr.order_routes route on route.id = report.route_id
+         left join pharmacy.work_items item on report.id is null and item.id = reversal.work_item_id
+        where reversal.created_at > applied.applied_at),
+     counted as (
+       select sources.order_kind, sources.order_id, sources.kind, count(*) as source_rows
+         from sources group by 1, 2, 3),
+     noticed as (
+       select notice.order_kind, notice.order_id, notice.kind, sum(notice.event_count) as events
+         from ehr.order_notices notice cross join applied
+        where notice.created_at > applied.applied_at group by 1, 2, 3)
+select (select count(*) from sources) as source_rows,
+       (select coalesce(sum(noticed.events), 0) from noticed) as events,
+       (select count(*) from counted full join noticed using (order_kind, order_id, kind)
+         where coalesce(counted.source_rows, 0) <> coalesce(noticed.events, 0)) as unbalanced_keys,
+       (select count(*) from ehr.order_notice_gaps gap cross join applied
+         where gap.recorded_at > applied.applied_at) as gaps,
+       (select count(*) from pharmacy.work_items item
+          join ehr.prescriptions prescription on prescription.id = item.source_ehr_prescription_id
+         where item.order_route_id is null and item.prescribed_by is distinct from prescription.created_by)
+         as own_items_by_another_prescriber
+$f$;
+create function pg_temp.count_line() returns text language sql security definer as $f$
+  select format('sources %s = events %s; unbalanced keys %s; gaps %s; own items by another prescriber %s',
+    checked.source_rows, checked.events, checked.unbalanced_keys, checked.gaps, checked.own_items_by_another_prescriber)
+    from pg_temp.count_check() checked
+$f$;
 -- Every notice of the fixture's patients, as the owner reads it (for "nothing
 -- changed").
 create function pg_temp.fingerprint() returns text language sql security definer as $f$
@@ -1166,6 +1278,7 @@ select gen_random_uuid(), ('e4c30000-0000-4000-8000-00000000000' || c.patient)::
   from (values (52, 52, 1, 1), (52, 52, 1, 2), (53, 11, 1, 1), (53, 11, 1, 2), (53, 11, 1, 3), (54, 11, 3, 1),
                (55, 11, 1, 1), (55, 11, 1, 2), (55, 11, 1, 3)) c(n, staff, org, patient);
 select set_config('hid.test.gaps_before', pg_temp.gaps()::text, true);
+select set_config('hid.test.count_since', clock_timestamp()::text, true);
 
 -- 1. Who may run and read what.
 -- Superusers and the owners are left out of 1a and 1b: the rehearsal applies
@@ -1284,7 +1397,8 @@ select pg_temp.same('2f Q''s critical result', pg_temp.notices(pg_temp.id('lr_q'
 -- DA, no route, the invalidation its source. B1 (v1 released, critical)
 -- gets a correction v2, checked, not released; LA invalidates v2: B's order
 -- is told too, since its released v1 is withdrawn with it. An own result
--- never released (Q2), invalidated: no notice and no gap. Undone.
+-- never released (Q2), invalidated: no notice and no gap. The count check
+-- balances. Undone.
 savepoint own_withdrawn;
 select set_config('hid.test.b1_check_2', pg_temp.own_version(pg_temp.id('res_b1'), 'b1', 2, 'normal', 12.0)::text, true);
 select set_config('hid.test.res_q2', pg_temp.own_result(pg_temp.id('item_q'), 'q2', 'normal', 13.0)::text, true);
@@ -1311,6 +1425,8 @@ select pg_temp.same('2g own withdrawals: lab_result_withdrawn to DA at GH, no ro
   || 'lab_result_critical:1:1:needs-seen lab_result_withdrawn:1:1 | lab_result_critical:1:1:needs-seen | '
   || 'lab.result_invalidations 1 e4c10000-0000-4000-8000-000000000011 e4c21000-0000-4000-8000-000000000001, '
   || 'lab.result_invalidations 2 e4c10000-0000-4000-8000-000000000011 e4c21000-0000-4000-8000-000000000001 | gaps 0');
+select pg_temp.same('2g the count check balances, the own withdrawals counted', pg_temp.count_line(),
+  'sources 8 = events 8; unbalanced keys 0; gaps 0; own items by another prescriber 0');
 rollback to savepoint own_withdrawn;
 
 -- 3. Own pharmacy at GH: DA's prescription RA for P with one refill, QX for
@@ -1572,7 +1688,8 @@ select pg_temp.same('7i 0090 the same way: lab_result_withdrawn to DA, from v1''
        where invalidation.result_id = pg_temp.id('res_r7')),
   'lab_result_ready:1:1:routed lab_result_withdrawn:1:1:routed | lab.order_route_result_reports 1 e4c10000-0000-4000-8000-000000000011 | '
   || 'invalidated 2');
-select pg_temp.same('7j no gap', (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint)::text, '0');
+select pg_temp.same('7j no gap, and the count check balances with the entered_in_error reports counted',
+  pg_temp.count_line(), 'sources 28 = events 28; unbalanced keys 0; gaps 0; own items by another prescriber 0');
 rollback to savepoint released_then_entered;
 
 -- 8. Every notice so far went to the order's creator (DA) at the ordering
@@ -1986,25 +2103,18 @@ reset role;
 select pg_temp.same('13e the refused Seen changed nothing', pg_temp.notices(pg_temp.id('lr_q')) || ' | '
   || pg_temp.notices(pg_temp.id('rx_q')), 'lab_result_critical:1:1:needs-seen | prescription_dispensed:1:2:read');
 
--- 14. The count check (as the release notes run it): per source table, the
--- source rows of the fixture's patients against the notices' events and the
--- gaps. Fills above 1 and invalidations of versions never released write
--- nothing.
-select pg_temp.same('14 sources = events counted in notices + gaps',
-  (select format('releases %s invalidations %s first fills %s reversals %s = notices %s + gaps %s',
-     (select count(*) from lab.result_releases release where release.patient_id = any(patients)),
-     (select count(*) from lab.result_invalidations invalidation where invalidation.patient_id = any(patients)
-        and exists (select 1 from lab.result_releases release where release.result_id = invalidation.result_id
-                     and release.result_version = invalidation.result_version)),
-     (select count(*) from pharmacy.dispensings dispensing where dispensing.patient_id = any(patients)
-        and dispensing.fill_number = 1),
-     (select count(*) from pharmacy.dispensing_reversals reversal where reversal.patient_id = any(patients)),
-     (select sum(notice.event_count) from ehr.order_notices notice where notice.patient_id = any(patients)),
-     pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint)
-     from (select array['e4c30000-0000-4000-8000-000000000001', 'e4c30000-0000-4000-8000-000000000002',
-             'e4c30000-0000-4000-8000-000000000003']::uuid[] as patients) fixture),
-  'releases 12 invalidations 3 first fills 5 reversals 5 = notices 25 + gaps 0');
-select pg_temp.same('14 and no own pharmacy item names a prescriber other than its prescription''s creator',
+-- 14. The release notes' count check, run as 0159's header writes it, with
+-- the suite's start in place of 0159's applied_at (pg_temp.count_check):
+-- per (order kind, order id, kind), the source rows equal the events in the
+-- notices; no gap; no own pharmacy item names a prescriber other than its
+-- prescription's creator. A release is timed by its lab.result.release
+-- audit row (the release helpers write it as lab-api does); a withdrawal is
+-- an entered_in_error route report (4d, 6 and 7 here; 2g's own ones and
+-- 7g-7j's are undone). Fills above 1 and invalidations of results never
+-- released write nothing and are not counted.
+select pg_temp.same('14 the count check: sources = events, no unbalanced key, no gap, no own item by another prescriber',
+  pg_temp.count_line(), 'sources 25 = events 25; unbalanced keys 0; gaps 0; own items by another prescriber 0');
+select pg_temp.same('14 the own pharmacy items it looked at',
   (select count(*) from pharmacy.work_items item
      join ehr.prescriptions prescription on prescription.id = item.source_ehr_prescription_id
     where item.order_route_id is null and item.prescribed_by is distinct from prescription.created_by)
@@ -2428,9 +2538,9 @@ select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 138 then
+  if currval('pg_temp.order_notices_passed') is distinct from 139 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 138;
+      currval('pg_temp.order_notices_passed'), 139;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;

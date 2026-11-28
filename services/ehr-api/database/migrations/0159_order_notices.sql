@@ -334,17 +334,112 @@
 -- Release notes. Order: 0154, then this file alone at its final number,
 -- then ehr-api (the routes; 42883 from a definer means this file is not
 -- applied: 503 ORDER_NOTICES_UNAVAILABLE), then the website. Either service
--- may roll back; notices wait in the table. The count check runs as the
--- superuser on the rehearsal copy before switch-on and before the first
--- sweep: per (order kind, order id, kind), the source rows inserted in
--- origin mode after this file's applied_at (less fills above 1 and
--- invalidations of versions never released) equal the sum of event_count
--- over its notice rows plus its gap rows. Gaps must be zero. In the same
--- run: own pharmacy work items (no route) whose prescribed_by differs from
--- their prescription's created_by, which must be 0 (pharmacy.work_items
--- joined to ehr.prescriptions on source_ehr_prescription_id). The triggers
--- fire in origin mode only, as 0086's return triggers: a replica-mode insert
--- writes no notice and no gap.
+-- may roll back; notices wait in the table.
+-- The count check runs as the superuser (every source table forces
+-- row-level security) on the rehearsal copy, read-only, before switch-on
+-- and before the first sweep, with the switch never turned off since this
+-- file was applied. It balances, per (order kind, order id, kind), the
+-- source rows written since this file's applied_at against the events in
+-- the notices:
+-- - a release counts when its lab.result.release audit row (lab-api writes
+--   it in the release's own transaction, same correlation id and result)
+--   was recorded after applied_at (a release row has no server time of its
+--   own: released_at is the workstation's); its kind as the release trigger
+--   decides it (critical, corrected, ready);
+-- - lab_result_withdrawn: every entered_in_error route report recorded
+--   after applied_at (0086's, 0088's and 0090's alike), and every
+--   invalidation after applied_at of an own result (no route report) that
+--   has a release;
+-- - prescription_dispensed: fill 1 dispensings created after applied_at;
+--   dispensing_reversed: every reversal created after applied_at;
+-- - every key's source rows equal the sum of event_count over its notices,
+--   and there are no gap rows (a gap carries no order id, but any gap fails
+--   the check: its source has no event);
+-- - own pharmacy work items (no route) whose prescribed_by differs from
+--   their prescription's created_by: 0.
+-- "Origin mode" cannot be checked from the rows. No service writes these
+-- tables in replica mode; a replica-mode insert writes no notice and no
+-- gap, as 0086's return triggers. The query (the order-notices suite's
+-- case 14 runs the same text with the suite's start in place of
+-- applied_at), each line of its answer must read 0:
+--   with applied as (select applied_at from migration.schema_migrations where version like '%\_order\_notices.sql'),
+--        released as (
+--          select release.result_id, release.result_version, release.execution_id
+--            from lab.result_releases release cross join applied
+--           where exists (select 1 from audit.events event
+--                          where event.action = 'lab.result.release' and event.correlation_id = release.correlation_id
+--                            and event.details ->> 'resultId' = release.result_id::text
+--                            and event.recorded_at > applied.applied_at)),
+--        sources as (
+--          select 'lab_request'::text as order_kind,
+--                 coalesce(route.source_lab_request_id, item.source_ehr_order_id) as order_id,
+--                 case when coalesce(report.abnormal_flag, revision.abnormal_flag) = 'critical_candidate'
+--                        then 'lab_result_critical'
+--                      when exists (select 1 from lab.result_releases earlier
+--                                    where earlier.result_id = released.result_id
+--                                      and earlier.result_version < released.result_version)
+--                        then 'lab_result_corrected'
+--                      else 'lab_result_ready' end as kind
+--            from released
+--            left join lab.order_route_result_reports report on report.result_id = released.result_id
+--                 and report.result_version = released.result_version and report.kind = 'released'
+--            left join ehr.order_routes route on route.id = report.route_id
+--            left join lab.result_revisions revision on report.id is null and revision.result_id = released.result_id
+--                 and revision.version = released.result_version
+--            left join lab.test_executions execution on report.id is null and execution.id = released.execution_id
+--            left join lab.work_item_requested_tests requested on requested.id = execution.requested_test_id
+--            left join lab.work_items item on item.id = requested.work_item_id
+--          union all
+--          select 'lab_request', route.source_lab_request_id, 'lab_result_withdrawn'
+--            from lab.order_route_result_reports report cross join applied
+--            join ehr.order_routes route on route.id = report.route_id
+--           where report.kind = 'entered_in_error' and report.recorded_at > applied.applied_at
+--          union all
+--          select 'lab_request', item.source_ehr_order_id, 'lab_result_withdrawn'
+--            from lab.result_invalidations invalidation cross join applied
+--            join lab.test_executions execution on execution.id = invalidation.execution_id
+--            join lab.work_item_requested_tests requested on requested.id = execution.requested_test_id
+--            join lab.work_items item on item.id = requested.work_item_id
+--           where invalidation.occurred_at > applied.applied_at
+--             and not exists (select 1 from lab.order_route_result_reports report
+--                              where report.result_id = invalidation.result_id)
+--             and exists (select 1 from lab.result_releases release where release.result_id = invalidation.result_id)
+--          union all
+--          select 'prescription', coalesce(route.source_prescription_id, item.source_ehr_prescription_id),
+--                 'prescription_dispensed'
+--            from pharmacy.dispensings dispensing cross join applied
+--            left join pharmacy.order_route_dispensing_reports report on report.dispensing_id = dispensing.id
+--                 and report.kind = 'dispensed'
+--            left join ehr.order_routes route on route.id = report.route_id
+--            left join pharmacy.work_items item on report.id is null and item.id = dispensing.work_item_id
+--           where dispensing.created_at > applied.applied_at and dispensing.fill_number = 1
+--          union all
+--          select 'prescription', coalesce(route.source_prescription_id, item.source_ehr_prescription_id),
+--                 'dispensing_reversed'
+--            from pharmacy.dispensing_reversals reversal cross join applied
+--            left join pharmacy.order_route_dispensing_reports report on report.dispensing_id = reversal.dispensing_id
+--                 and report.kind = 'dispensed'
+--            left join ehr.order_routes route on route.id = report.route_id
+--            left join pharmacy.work_items item on report.id is null and item.id = reversal.work_item_id
+--           where reversal.created_at > applied.applied_at),
+--        counted as (
+--          select sources.order_kind, sources.order_id, sources.kind, count(*) as source_rows
+--            from sources group by 1, 2, 3),
+--        noticed as (
+--          select notice.order_kind, notice.order_id, notice.kind, sum(notice.event_count) as events
+--            from ehr.order_notices notice cross join applied
+--           where notice.created_at > applied.applied_at group by 1, 2, 3)
+--   select (select count(*) from sources) as source_rows,
+--          (select coalesce(sum(noticed.events), 0) from noticed) as events,
+--          (select count(*) from counted full join noticed using (order_kind, order_id, kind)
+--            where coalesce(counted.source_rows, 0) <> coalesce(noticed.events, 0)) as unbalanced_keys,
+--          (select count(*) from ehr.order_notice_gaps gap cross join applied
+--            where gap.recorded_at > applied.applied_at) as gaps,
+--          (select count(*) from pharmacy.work_items item
+--             join ehr.prescriptions prescription on prescription.id = item.source_ehr_prescription_id
+--            where item.order_route_id is null and item.prescribed_by is distinct from prescription.created_by)
+--            as own_items_by_another_prescriber;
+-- source_rows must equal events, and the last three must be 0.
 --
 -- Undo (by hand only; owner-signed). The tables stay; old images never read
 -- them.
