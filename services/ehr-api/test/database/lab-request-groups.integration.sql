@@ -18,7 +18,10 @@
 --      on it, PUBLIC granted it, the owner's own EXECUTE revoked (an empty
 --      ACL); and the validator back at 0086's body under the new columns;
 --      0156's marker missing; a pinned function changed; ehr.order_routes
---      owned by another role (section 0's one-owner rule);
+--      owned by another role (section 0's one-owner rule); the owner without
+--      CREATE on schema lab, which section 5's CREATE OR REPLACE needs
+--      (refused by section 0 before the locks, where the owner is not a
+--      superuser; a superuser holds every privilege);
 --   4. the undo of 0158's header (the trigger and the guard dropped, 0086's
 --      validator back, md5 efac1507): the columns stay, so the file refuses
 --      (not in the reviewed state); with the columns dropped as well, and
@@ -306,7 +309,23 @@ set local role :"q158_owner";
 rollback to savepoint tampered;
 select pg_temp.expect('A3l ehr.order_routes owned by another role is refused by section 0 (55000), not in the lock loop',
   '55000 0158: ' || :'q158_owner' || ', the owner of ehr.lab_requests, must own ehr.order_routes and may create in '
-  || 'schema ehr', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+  || 'schemas ehr and lab', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+-- The owner without CREATE on schema lab (Rahman's review of #350, nit): section 5's CREATE OR REPLACE of the validator
+-- needs it, so section 0 refuses before the locks. A superuser owner holds every privilege, so there the revoke changes
+-- nothing and the file finds itself already applied.
+select (select role_row.rolsuper from pg_roles role_row where role_row.rolname = :'q158_owner')::text as q158_owner_super \gset
+revoke create on schema lab from :"q158_owner";
+set local role :"q158_owner";
+\set ON_ERROR_STOP off
+:run0158
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint tampered;
+select pg_temp.expect('A3m the owner without CREATE on schema lab is refused by section 0 (55000), before the locks',
+  case when :'q158_owner_super'::boolean then '55000 0158: already applied'
+       else '55000 0158: ' || :'q158_owner' || ', the owner of ehr.lab_requests, must own lab.work_items, '
+         || 'ehr.order_routes and both Lab validators and may create in schemas ehr and lab' end,
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 select pg_temp.expect('A3j after every tamper, the state is as the runner left it',
   :'q158_applied', md5(pg_temp.schema_print()));
 
@@ -365,7 +384,7 @@ select pg_temp.expect('A4d with the columns dropped too, 0158 applies again, exa
   'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
   || case when md5(pg_temp.schema_print()) = :'q158_applied' then 'as built' else pg_temp.schema_print() end);
 release savepoint undone;
-select pg_temp.expect('A part done', '23', (select last_value::text from pg_temp.lab_request_groups_passed));
+select pg_temp.expect('A part done', '24', (select last_value::text from pg_temp.lab_request_groups_passed));
 
 -- B. The data path. Clinics F1 (e5800000-...02) and F2 (e5800000-...03) of one organization; member A of F1 orders
 -- and accepts (an active write consent for patient P in F1, direct care), member G of F2 accepts a route. Encounter N

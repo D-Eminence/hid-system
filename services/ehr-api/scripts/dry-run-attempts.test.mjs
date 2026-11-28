@@ -300,6 +300,20 @@ test('0158\'s two busy refusals, read from the file, name the three tables and a
   assert.doesNotMatch(code, /\bcreate\s+(temporary|temp)\b/i);
 });
 
+test('0158\'s section 0 refuses every permission its sections need before the locks, CREATE on lab included', async () => {
+  // Rahman's review of #350 (nit): section 5's CREATE OR REPLACE of lab.validate_work_item() needs CREATE on lab, as
+  // section 4's CREATE FUNCTION needs it on ehr; checked only for USAGE, a missing CREATE on lab failed under the locks.
+  // lab-request-groups A3m refuses it live.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0158_lab_request_groups.sql'), 'utf8');
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const locks = code.indexOf('lock table ehr.order_routes in access share mode nowait;');
+  for (const [schema, privilege] of [['ehr', 'CREATE'], ['ehr', 'USAGE'], ['lab', 'CREATE'], ['lab', 'USAGE']]) {
+    const check = code.indexOf(`not has_schema_privilege(owner_oid, '${schema}', '${privilege}')`);
+    assert.ok(check > 0 && check < locks, `${privilege} on ${schema} checked before the locks`);
+  }
+  assert.match(code, /may create in schemas ehr and lab'/);
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [

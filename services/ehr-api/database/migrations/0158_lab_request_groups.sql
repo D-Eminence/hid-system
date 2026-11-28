@@ -111,7 +111,10 @@
 --   already calls them, so nothing new relies on them.
 -- - One owner: the owner of ehr.lab_requests owns lab.work_items,
 --   ehr.order_routes (section 2 locks it, and section 5's compile opens it)
---   and both validators (lab-session-guards' rule), and may create in ehr.
+--   and both validators (lab-session-guards' rule), and may create in ehr
+--   (section 4's CREATE FUNCTION) and in lab (section 5's CREATE OR REPLACE
+--   of lab.validate_work_item() needs CREATE there too; Rahman's review of
+--   this file, nit: every permission refusal before the locks).
 --   The applier is that owner, or inherits it and may SET ROLE to it
 --   (0148's and 0154's rule); section 1 then acts as that owner, so the
 --   guard function is the table owner's on every database.
@@ -400,8 +403,8 @@ begin
     raise exception using errcode = '55000', message = '0158: these functions are not as 0001-0156 left them: ' || mismatch;
   end if;
   -- c. One owner: ehr.lab_requests' owns lab.work_items, ehr.order_routes (section 2 locks it, section 5's compile
-  -- opens it) and both validators, and may create in ehr and use lab; the applier is that owner, or inherits it and
-  -- may SET ROLE to it.
+  -- opens it) and both validators, and may create in ehr (section 4) and in lab (section 5's CREATE OR REPLACE), so
+  -- every permission refusal comes before the locks; the applier is that owner, or inherits it and may SET ROLE to it.
   select string_agg(owned.what, ', ') into mismatch
     from (values ('lab.work_items', (select relation.relowner from pg_class relation
                                       where relation.oid = 'lab.work_items'::regclass)),
@@ -415,9 +418,9 @@ begin
    where owned.owner_id is distinct from owner_oid;
   if mismatch is not null
      or not has_schema_privilege(owner_oid, 'ehr', 'CREATE') or not has_schema_privilege(owner_oid, 'ehr', 'USAGE')
-     or not has_schema_privilege(owner_oid, 'lab', 'USAGE') then
+     or not has_schema_privilege(owner_oid, 'lab', 'CREATE') or not has_schema_privilege(owner_oid, 'lab', 'USAGE') then
     raise exception using errcode = '55000',
-      message = format('0158: %s, the owner of ehr.lab_requests, must own %s and may create in schema ehr',
+      message = format('0158: %s, the owner of ehr.lab_requests, must own %s and may create in schemas ehr and lab',
         pg_get_userbyid(owner_oid), coalesce(mismatch, 'lab.work_items, ehr.order_routes and both Lab validators'));
   end if;
   if not (applier = owner_oid
