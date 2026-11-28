@@ -35,7 +35,10 @@
 --      does not own the catalogue; with every precondition met it applies:
 --      the nine tables at the header's modes and no lock on 0149's or 0152's
 --      lists or versions; a second run answers "already applied", and so
---      does a run after another role is given the code;
+--      does a run after another role is given the code; after any change to
+--      what it made (row security, a policy, the guard trigger, a grant, an
+--      owner, a CHECK, the GIN index, a body) a run answers "not in the
+--      reviewed state";
 --   4. fictional staff at facilities A, B and C (and D, with no items), as
 --      the EHR API runtime: the write check answers for the session only (an
 --      admin at the facility of the session's own membership; never a
@@ -131,6 +134,12 @@ create function pg_temp.answer(sqlstate text, message text) returns text languag
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               else sqlstate || ' ' || message end;
+$$;
+-- A run's answer, as "not in the reviewed state" when it is that refusal.
+create function pg_temp.reviewed(sqlstate text, message text) returns text language sql immutable as $$
+  select case when sqlstate = '55000' and message = '0155: the facility items, their functions or the code '
+                   || 'ehr.catalog.facility-item.write exist, with other content than 0155 leaves; not in the reviewed '
+                   || 'state; nothing applied' then 'not in the reviewed state' else sqlstate || ' ' || message end;
 $$;
 -- What 0155 makes, to show what a run changed.
 create function pg_temp.made() returns text language sql as $$
@@ -738,6 +747,118 @@ select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
 rollback to savepoint later_role;
 select pg_temp.expect('3m another role given the code later: a run still answers "already applied"',
   '55000 0155: already applied | admin org_admin', :'c155_answer');
+-- Each change to what 0155 made (Rahman's review of #347, item 3): a run
+-- compares every object as the post-check does before it answers "already
+-- applied", so each of these answers "not in the reviewed state" instead.
+\set c155_tampers ''
+savepoint tamper;
+alter table ehr.catalog_facility_items disable row level security;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || 'row security off: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+alter table ehr.catalog_facility_items no force row level security;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | FORCE lifted: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+alter policy catalog_facility_items_facility_read on ehr.catalog_facility_items using (true);
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | a policy widened: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+create policy c155_extra on ehr.catalog_facility_items for select using (true);
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | another policy: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+alter table ehr.catalog_facility_items disable trigger catalog_facility_items_guard;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | the guard trigger disabled: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+grant delete on ehr.catalog_facility_items to hid_ehr_runtime;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | DELETE granted: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+revoke execute on function ehr.facility_item_write_allowed() from hid_ehr_runtime;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | the write check revoked: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+alter function ehr.search_catalog_facility_items(text, text, integer) owner to hid_schema_test_runtime;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | the search given away: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+alter table ehr.catalog_facility_items drop constraint catalog_facility_items_kind_fields_ck;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | a CHECK dropped: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+drop index ehr.catalog_facility_items_search_idx;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | the GIN index dropped: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+savepoint tamper;
+do $$
+declare
+  guard regprocedure := 'ehr.catalog_facility_item_guard()'::regprocedure;
+  body text := (select proc.prosrc from pg_proc proc where proc.oid = guard);
+begin
+  execute replace(pg_get_functiondef(guard), body, body || '-- changed by the 0155 suite' || chr(10));
+end $$;
+set local role :"c155_owner";
+\set ON_ERROR_STOP off
+:run0155
+:ran0155
+reset role;
+select :'c155_tampers' || ' | the guard''s body changed: ' || pg_temp.reviewed(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as c155_tampers \gset
+rollback to savepoint tamper;
+select pg_temp.expect('3n row security off or not forced, a policy widened or added, the guard trigger disabled, a grant added or taken, an owner, a CHECK, the GIN index or a body changed: each run answers "not in the reviewed state", not "already applied"',
+  'row security off: not in the reviewed state | FORCE lifted: not in the reviewed state | a policy widened: not in the reviewed state | another policy: not in the reviewed state | the guard trigger disabled: not in the reviewed state | DELETE granted: not in the reviewed state | the write check revoked: not in the reviewed state | the search given away: not in the reviewed state | a CHECK dropped: not in the reviewed state | the GIN index dropped: not in the reviewed state | the guard''s body changed: not in the reviewed state',
+  :'c155_tampers');
 
 -- 4. Fictional staff, as the EHR API runtime.
 -- Facilities A, B and C, and D with no items. Members (account n, the
@@ -1747,7 +1868,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 90 else 83 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 91 else 84 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;

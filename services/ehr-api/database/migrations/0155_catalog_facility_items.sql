@@ -246,10 +246,13 @@
 -- 0. The locks (above).
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. 0149's and 0152's objects; b. not applied yet ("0155: already
---    applied" when every object of this file is as it leaves it, comparing
---    only 0155's own role row: admin's, so a role given the code later does
---    not change the answer; any other state with one of them: "not in the
---    reviewed state"); c. by md5: 0152's
+--    applied" only when every comparison of step 8 holds, through the
+--    helper below, comparing only 0155's own role row, admin's, so a role
+--    given the code later does not change the answer, and with any items;
+--    any other state with one of them: "not in the reviewed state". Before
+--    (Rahman's review of #347, item 3), row security widened or switched
+--    off, the guard trigger disabled, or grants or owners changed still read
+--    "already applied"); c. by md5: 0152's
 --    status (af2b63e1...), 0149's query helper (with its owner and
 --    search_path), auth.membership_has_permission,
 --    auth.account_id_for_subject, the four platform.current_* readers that
@@ -260,7 +263,12 @@
 --    ehr.catalog_versions (as 0153 requires). 0149's searches are neither
 --    called nor changed, so they are not pinned.
 -- 2. F1-F3. 3. F5 and F4. 4. F6 and F7. 5. F9. 6. F8. 7. Comments.
--- 8. Post-checks (55000): the owners; the grants (none but F9's, and F9's
+-- Step 8's comparisons are one helper, pg_temp.catalog_facility_items_0155_differs(),
+-- made after step 0 for this transaction (as 0090, 0098 and 0100 make
+-- theirs) and dropped at the end; precondition b asks it too. It is plpgsql
+-- with no %ROWTYPE or %TYPE and reads only the catalogue, so it opens no
+-- table and takes no lock.
+-- 8. Post-checks (55000), through the helper: the owners; the grants (none but F9's, and F9's
 --    where each role exists); relrowsecurity and relforcerowsecurity; each
 --    policy in full (name, command, roles, permissive, expressions); the
 --    guard trigger (tgtype 23, its function, no WHEN, no column list, no
@@ -271,8 +279,9 @@
 --    the columns (name, type, not null, default or generation), every
 --    constraint (the CHECKs, the primary key, catalog_facility_items_key_uq
 --    and the foreign keys) and every index (the GIN index too) by md5 of
---    their definitions (Rahman's review of #347); admin's new row and the
---    two audit rows; an empty table.
+--    their definitions (Rahman's review of #347); the code active, admin's
+--    new row and the two audit rows; then, outside the helper, the code on
+--    admin alone and an empty table.
 
 -- 0. The locks, NOWAIT, at most 5 s; one attempt when this transaction
 -- already holds an earlier migration's locks.
@@ -320,6 +329,173 @@ begin
 end
 $locks$;
 
+-- Step 8's comparisons, as one helper for this file (as 0090, 0098 and 0100 make theirs in pg_temp), dropped at its
+-- end: it names what differs from what 0155 leaves, or answers null. Precondition b answers "already applied" only
+-- when it answers null (Rahman's review of #347, item 3), and step 8 asks it again after the file. It reads only the
+-- catalogue, by to_regclass and to_regprocedure, so it opens no table and answers for a state with a part missing.
+create or replace function pg_temp.catalog_facility_items_0155_differs()
+returns text
+language plpgsql
+set search_path = pg_catalog, pg_temp
+as $differs$
+declare
+  new_code constant text := 'ehr.catalog.facility-item.write';
+  items constant regclass := to_regclass('ehr.catalog_facility_items');
+  owner_oid constant oid := (select relation.relowner from pg_class relation
+                              where relation.oid = to_regclass('ehr.catalog_versions'));
+  made constant regprocedure[] := array[to_regprocedure('ehr.catalog_facility_item_guard()'),
+    to_regprocedure('ehr.facility_item_write_allowed()'),
+    to_regprocedure('ehr.search_catalog_facility_items(text,text,integer)'), to_regprocedure('ehr.catalog_status()')];
+  differs text[] := '{}';
+  mismatch text;
+begin
+  if items is null then
+    return 'the table';
+  end if;
+  -- The owners: the table and the four functions are the catalogue's owner's.
+  if (select relation.relowner from pg_class relation where relation.oid = items) is distinct from owner_oid
+     or exists (select 1 from unnest(made) function_oid
+                 where (select proc.proowner from pg_proc proc where proc.oid = function_oid)
+                       is distinct from owner_oid) then
+    differs := differs || 'the owners'::text;
+  end if;
+  -- The table's grants: SELECT, INSERT and UPDATE to the EHR runtime (where it exists) and nothing else; no column
+  -- grant.
+  if exists (select 1 from pg_class relation, lateral aclexplode(coalesce(relation.relacl,
+               acldefault('r', relation.relowner))) acl
+              where relation.oid = items and acl.grantee <> relation.relowner
+                and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) <> 'hid_ehr_runtime'
+                     or acl.privilege_type not in ('SELECT', 'INSERT', 'UPDATE')))
+     or (exists (select 1 from pg_roles where rolname = 'hid_ehr_runtime')
+         and (select count(*) from pg_class relation, lateral aclexplode(relation.relacl) acl
+               where relation.oid = items
+                 and acl.grantee = (select oid from pg_roles where rolname = 'hid_ehr_runtime')) <> 3)
+     or exists (select 1 from pg_attribute attribute where attribute.attrelid = items and attribute.attacl is not null) then
+    differs := differs || 'the table''s grants'::text;
+  end if;
+  -- The functions' grants: the write check to the EHR runtime alone; the search and the status to the EHR and
+  -- schema test runtimes; the guard to no role. And the grants step 5 makes, where each role exists: both write
+  -- policies call the write check, so without it every add and change by the EHR runtime would fail (42501).
+  if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+              where proc.oid = any (made)
+                and acl.grantee <> proc.proowner
+                and (acl.grantee = 0
+                     or proc.oid = made[1]
+                     or (proc.oid = made[2] and pg_get_userbyid(acl.grantee) <> 'hid_ehr_runtime')
+                     or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime')))
+     or (exists (select 1 from pg_roles where rolname = 'hid_ehr_runtime')
+         and not coalesce(has_function_privilege('hid_ehr_runtime', made[2], 'EXECUTE')
+                          and has_function_privilege('hid_ehr_runtime', made[3], 'EXECUTE'), false))
+     or (exists (select 1 from pg_roles where rolname = 'hid_schema_test_runtime')
+         and not coalesce(has_function_privilege('hid_schema_test_runtime', made[3], 'EXECUTE'), false)) then
+    differs := differs || 'the functions'' grants'::text;
+  end if;
+  -- Row security, enabled and forced, and each policy in full: command, permissive, roles and both expressions (by
+  -- md5 of the printed text); no other policy.
+  if not exists (select 1 from pg_class relation
+                  where relation.oid = items and relation.relrowsecurity and relation.relforcerowsecurity) then
+    differs := differs || 'row security (enabled and forced)'::text;
+  end if;
+  with expected(policy_name, digest) as (values
+         ('catalog_facility_items_facility_read', 'c6f3661b0f67247fb9239bb5085b55a0'),
+         ('catalog_facility_items_insert', 'a5ef21ce5532fb4542aba9bbbb707d19'),
+         ('catalog_facility_items_owner_read', 'bc461a1eebf81c48cb33edf5d41dd93c'),
+         ('catalog_facility_items_update', 'a7e263b0472c644928e733a36a5f4bf5')),
+       present as (
+         select policy_row.polname::text as policy_name,
+                md5(policy_row.polcmd::text || ':' || policy_row.polpermissive::text || ':'
+                    || case when policy_row.polroles = array[0::oid] then 'public' else policy_row.polroles::text end
+                    || ':' || coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '-') || ':'
+                    || coalesce(pg_get_expr(policy_row.polwithcheck, policy_row.polrelid), '-')) as digest
+           from pg_policy policy_row
+          where policy_row.polrelid = items),
+       differing as (
+         select coalesce(expected.policy_name, present.policy_name) as what
+           from expected full join present on present.policy_name = expected.policy_name
+          where expected.digest is distinct from present.digest)
+  select string_agg(differing.what, ', ' order by differing.what) into mismatch from differing;
+  if mismatch is not null then
+    differs := differs || ('the policies (' || mismatch || ')');
+  end if;
+  -- Each trigger's events as made (pg_trigger.tgtype: 1 for each row, 2 before, 4 insert, 8 delete, 16 update,
+  -- 32 truncate): 23 before insert or update for each row, 11 before delete for each row, 34 before truncate. With
+  -- no WHEN condition (tgqual), no column list (UPDATE OF: tgattr) and no arguments, enabled 'O'.
+  if (select count(*) from pg_trigger trigger_row
+       where not trigger_row.tgisinternal and trigger_row.tgenabled = 'O' and trigger_row.tgrelid = items
+         and trigger_row.tgqual is null and trigger_row.tgattr = ''::int2vector and trigger_row.tgnargs = 0
+         and ((trigger_row.tgname = 'catalog_facility_items_guard' and trigger_row.tgtype = 23
+               and trigger_row.tgfoid = made[1])
+              or (trigger_row.tgname = 'catalog_facility_items_no_delete' and trigger_row.tgtype = 11
+                  and trigger_row.tgfoid = 'platform.reject_mutation()'::regprocedure)
+              or (trigger_row.tgname = 'catalog_facility_items_no_truncate' and trigger_row.tgtype = 34
+                  and trigger_row.tgfoid = 'platform.reject_mutation()'::regprocedure))) <> 3
+     or (select count(*) from pg_trigger trigger_row where not trigger_row.tgisinternal and trigger_row.tgrelid = items) <> 3 then
+    differs := differs || 'the triggers'::text;
+  end if;
+  -- The four bodies exactly, with their owner, SECURITY DEFINER, volatility, language and search_path.
+  select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
+    from (values
+      ('ehr.catalog_facility_item_guard()', 'a313bf1718d3d9773af78f54a3d559a0', false, 'v'),
+      ('ehr.facility_item_write_allowed()', 'b6ed2869600110b6399835bd4c4f6d7e', true, 's'),
+      ('ehr.search_catalog_facility_items(text,text,integer)', '56d5b39e176c83b02a12df1c8a3e3e77', true, 's'),
+      ('ehr.catalog_status()', '99e0abe265d0006f77ff6f279986dea2', true, 's')
+    ) expected(signature, body_md5, definer, volatility)
+   where not exists (select 1 from pg_proc proc
+                      where proc.oid = to_regprocedure(expected.signature)
+                        and md5(proc.prosrc) = expected.body_md5 and proc.proowner = owner_oid
+                        and proc.prosecdef = expected.definer and proc.provolatile = expected.volatility
+                        and proc.prolang = (select language_row.oid from pg_language language_row
+                                             where language_row.lanname = 'plpgsql')
+                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']);
+  if mismatch is not null then
+    differs := differs || ('the functions (' || mismatch || ')');
+  end if;
+  -- The foreign keys and the name index by definition; the columns (name, type, not null, default or generation),
+  -- every constraint (the CHECKs, the primary key, catalog_facility_items_key_uq and the foreign keys) and every
+  -- index (the GIN index too) by md5 of their definitions, in the "C" order of their names.
+  if (select string_agg(pg_get_constraintdef(constraint_row.oid), ' | ' order by constraint_row.conname)
+        from pg_constraint constraint_row where constraint_row.conrelid = items and constraint_row.contype = 'f')
+     is distinct from 'FOREIGN KEY (changed_by_membership_id, facility_id, changed_by) REFERENCES '
+       || 'identity.staff_facility_memberships(id, facility_id, account_id) ON DELETE RESTRICT | FOREIGN KEY '
+       || '(created_by_membership_id, facility_id, created_by) REFERENCES identity.staff_facility_memberships(id, '
+       || 'facility_id, account_id) ON DELETE RESTRICT | FOREIGN KEY (facility_id) REFERENCES identity.facilities(id) '
+       || 'ON DELETE RESTRICT'
+     or (select pg_get_indexdef(index_row.indexrelid) from pg_index index_row
+          where index_row.indexrelid = to_regclass('ehr.catalog_facility_items_active_name_uq'))
+        is distinct from 'CREATE UNIQUE INDEX catalog_facility_items_active_name_uq ON ehr.catalog_facility_items '
+          || 'USING btree (facility_id, kind, lower(display)) WHERE active'
+     or (select md5(string_agg(attribute.attname || ' ' || format_type(attribute.atttypid, attribute.atttypmod) || ' '
+                               || attribute.attnotnull || ' ' || attribute.attgenerated::text || ' '
+                               || coalesce(pg_get_expr(column_default.adbin, column_default.adrelid), '-'),
+                               ', ' order by attribute.attnum))
+           from pg_attribute attribute
+           left join pg_attrdef column_default on column_default.adrelid = attribute.attrelid
+            and column_default.adnum = attribute.attnum
+          where attribute.attrelid = items and attribute.attnum > 0 and not attribute.attisdropped)
+        is distinct from '3030f0a2f3e4c0e2b867ad9330810198'
+     or (select md5(string_agg(constraint_row.conname || ' ' || pg_get_constraintdef(constraint_row.oid), ', '
+                               order by constraint_row.conname))
+           from pg_constraint constraint_row where constraint_row.conrelid = items)
+        is distinct from '62061c8a63c45699830e81a778f6274d'
+     or (select md5(string_agg(pg_get_indexdef(index_row.indexrelid), ', '
+                               order by index_row.indexrelid::regclass::text collate "C"))
+           from pg_index index_row where index_row.indrelid = items)
+        is distinct from 'f16dc8d4a3ea9eceadaa05f3fc7e1c7a' then
+    differs := differs || 'the columns, constraints or indexes'::text;
+  end if;
+  -- The code active, held by admin (0155's own row; a role given it later is another row), and the two audit rows.
+  if not exists (select 1 from auth.permissions permission_row where permission_row.code = new_code and permission_row.active)
+     or not exists (select 1 from auth.role_permissions grant_row
+                     where grant_row.role_code = 'admin' and grant_row.permission_code = new_code)
+     or (select string_agg(event_row.action || ' ' || event_row.resource_id, ',' order by event_row.sequence_id)
+           from audit.events event_row where event_row.correlation_id = '0155-catalog-facility-items')
+        is distinct from 'auth.permission.add ' || new_code || ',auth.role-permission.add admin/' || new_code then
+    differs := differs || 'the code, admin''s row or their audit rows'::text;
+  end if;
+  return case when cardinality(differs) = 0 then null else array_to_string(differs, '; ') end;
+end
+$differs$;
+
 -- 1. Preconditions (under the locks).
 do $$
 declare
@@ -346,22 +522,10 @@ begin
      or to_regprocedure('ehr.search_catalog_facility_items(text,text,integer)') is not null
      or exists (select 1 from auth.permissions permission_row where permission_row.code = new_code)
      or exists (select 1 from auth.role_permissions grant_row where grant_row.permission_code = new_code) then
+    -- Every comparison of step 8 (the helper above), but that admin need not hold the code alone and the table may
+    -- hold items.
     if to_regclass('ehr.catalog_facility_items') is not null
-       and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('ehr.catalog_status()'))
-           = '99e0abe265d0006f77ff6f279986dea2'
-       and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.catalog_facility_item_guard()')) = 'a313bf1718d3d9773af78f54a3d559a0'
-       and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.facility_item_write_allowed()')) = 'b6ed2869600110b6399835bd4c4f6d7e'
-       and (select md5(proc.prosrc) from pg_proc proc
-             where proc.oid = to_regprocedure('ehr.search_catalog_facility_items(text,text,integer)'))
-           = '56d5b39e176c83b02a12df1c8a3e3e77'
-       and exists (select 1 from auth.permissions permission_row
-                    where permission_row.code = new_code and permission_row.active)
-       and exists (select 1 from auth.role_permissions grant_row
-                    where grant_row.role_code = 'admin' and grant_row.permission_code = new_code)
-       and (select count(*) from audit.events event_row
-             where event_row.correlation_id = '0155-catalog-facility-items') = 2 then
+       and pg_temp.catalog_facility_items_0155_differs() is null then
       raise exception using errcode = '55000', message = '0155: already applied';
     end if;
     raise exception using errcode = '55000',
@@ -749,178 +913,18 @@ comment on function ehr.search_catalog_facility_items(text, text, integer) is
 comment on function ehr.catalog_status() is
   '0149 (ORD-7), 0152 (ORD-9), 0155 (ORD-7): per kind (diagnosis, lab_test, medicine): whether an active version exists or the session''s facility offers an item, the version''s label, when it was approved, how many rows it and the facility offer, the notices its sources require and the sha256 of its seed file.';
 
--- 8. Post-checks.
+-- 8. Post-checks: every comparison of the helper, then admin alone holding the code and an empty table.
 do $$
 declare
   new_code constant text := 'ehr.catalog.facility-item.write';
-  owner_oid oid := (select relation.relowner from pg_class relation where relation.oid = 'ehr.catalog_versions'::regclass);
-  mismatch text;
+  mismatch text := pg_temp.catalog_facility_items_0155_differs();
 begin
-  -- The owners: the table and the four functions are the catalogue's owner's.
-  if (select relation.relowner from pg_class relation where relation.oid = 'ehr.catalog_facility_items'::regclass)
-       is distinct from owner_oid
-     or exists (select 1 from pg_proc proc
-                 where proc.oid in ('ehr.catalog_facility_item_guard()'::regprocedure,
-                                    'ehr.facility_item_write_allowed()'::regprocedure,
-                                    'ehr.search_catalog_facility_items(text,text,integer)'::regprocedure,
-                                    'ehr.catalog_status()'::regprocedure)
-                   and proc.proowner is distinct from owner_oid) then
-    raise exception using errcode = '55000',
-      message = '0155: the facility items and their functions are not owned by the owner of ehr.catalog_versions';
-  end if;
-  -- The table's grants: SELECT, INSERT and UPDATE to the EHR runtime (where it exists) and nothing else; no column
-  -- grant.
-  if exists (select 1 from pg_class relation, lateral aclexplode(coalesce(relation.relacl,
-               acldefault('r', relation.relowner))) acl
-              where relation.oid = 'ehr.catalog_facility_items'::regclass and acl.grantee <> relation.relowner
-                and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) <> 'hid_ehr_runtime'
-                     or acl.privilege_type not in ('SELECT', 'INSERT', 'UPDATE')))
-     or (exists (select 1 from pg_roles where rolname = 'hid_ehr_runtime')
-         and (select count(*) from pg_class relation, lateral aclexplode(relation.relacl) acl
-               where relation.oid = 'ehr.catalog_facility_items'::regclass
-                 and acl.grantee = (select oid from pg_roles where rolname = 'hid_ehr_runtime')) <> 3)
-     or exists (select 1 from pg_attribute attribute
-                 where attribute.attrelid = 'ehr.catalog_facility_items'::regclass and attribute.attacl is not null) then
-    raise exception using errcode = '55000',
-      message = '0155: the facility items are granted otherwise than SELECT, INSERT and UPDATE to the EHR runtime';
-  end if;
-  -- The functions' grants: the write check to the EHR runtime alone; the search and the status to the EHR and
-  -- schema test runtimes; the guard to no role.
-  if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-              where proc.oid in ('ehr.catalog_facility_item_guard()'::regprocedure,
-                                 'ehr.facility_item_write_allowed()'::regprocedure,
-                                 'ehr.search_catalog_facility_items(text,text,integer)'::regprocedure,
-                                 'ehr.catalog_status()'::regprocedure)
-                and acl.grantee <> proc.proowner
-                and (acl.grantee = 0
-                     or proc.oid = 'ehr.catalog_facility_item_guard()'::regprocedure
-                     or (proc.oid = 'ehr.facility_item_write_allowed()'::regprocedure
-                         and pg_get_userbyid(acl.grantee) <> 'hid_ehr_runtime')
-                     or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
-    raise exception using errcode = '55000',
-      message = '0155: a facility item function is granted to a role it is not for';
-  end if;
-  -- And the grants step 5 makes, where each role exists: both write policies call the write check, so without it
-  -- every add and change by the EHR runtime would fail (42501).
-  if (exists (select 1 from pg_roles where rolname = 'hid_ehr_runtime')
-      and not (has_function_privilege('hid_ehr_runtime', 'ehr.facility_item_write_allowed()', 'EXECUTE')
-               and has_function_privilege('hid_ehr_runtime', 'ehr.search_catalog_facility_items(text,text,integer)',
-                                          'EXECUTE')))
-     or (exists (select 1 from pg_roles where rolname = 'hid_schema_test_runtime')
-         and not has_function_privilege('hid_schema_test_runtime',
-                                        'ehr.search_catalog_facility_items(text,text,integer)', 'EXECUTE')) then
-    raise exception using errcode = '55000',
-      message = '0155: the write check or the facility search lacks a grant a runtime needs';
-  end if;
-  -- Row security, enabled and forced, and each policy in full: command, permissive, roles and both expressions (by
-  -- md5 of the printed text); no other policy.
-  if not exists (select 1 from pg_class relation
-                  where relation.oid = 'ehr.catalog_facility_items'::regclass
-                    and relation.relrowsecurity and relation.relforcerowsecurity) then
-    raise exception using errcode = '55000', message = '0155: row-level security is not enabled and forced';
-  end if;
-  with expected(policy_name, digest) as (values
-         ('catalog_facility_items_facility_read', 'c6f3661b0f67247fb9239bb5085b55a0'),
-         ('catalog_facility_items_insert', 'a5ef21ce5532fb4542aba9bbbb707d19'),
-         ('catalog_facility_items_owner_read', 'bc461a1eebf81c48cb33edf5d41dd93c'),
-         ('catalog_facility_items_update', 'a7e263b0472c644928e733a36a5f4bf5')),
-       present as (
-         select policy_row.polname::text as policy_name,
-                md5(policy_row.polcmd::text || ':' || policy_row.polpermissive::text || ':'
-                    || case when policy_row.polroles = array[0::oid] then 'public' else policy_row.polroles::text end
-                    || ':' || coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '-') || ':'
-                    || coalesce(pg_get_expr(policy_row.polwithcheck, policy_row.polrelid), '-')) as digest
-           from pg_policy policy_row
-          where policy_row.polrelid = 'ehr.catalog_facility_items'::regclass),
-       differing as (
-         select coalesce(expected.policy_name, present.policy_name) as what
-           from expected full join present on present.policy_name = expected.policy_name
-          where expected.digest is distinct from present.digest)
-  select string_agg(differing.what, ', ' order by differing.what) into mismatch from differing;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0155: these policies are not as made: ' || mismatch;
+    raise exception using errcode = '55000', message = '0155: not as this file makes them: ' || mismatch;
   end if;
-  -- Each trigger's events as made (pg_trigger.tgtype: 1 for each row, 2 before, 4 insert, 8 delete, 16 update,
-  -- 32 truncate): 23 before insert or update for each row, 11 before delete for each row, 34 before truncate. With
-  -- no WHEN condition (tgqual), no column list (UPDATE OF: tgattr) and no arguments, enabled 'O'.
-  if (select count(*) from pg_trigger trigger_row
-       where not trigger_row.tgisinternal and trigger_row.tgenabled = 'O'
-         and trigger_row.tgrelid = 'ehr.catalog_facility_items'::regclass
-         and trigger_row.tgqual is null and trigger_row.tgattr = ''::int2vector and trigger_row.tgnargs = 0
-         and ((trigger_row.tgname = 'catalog_facility_items_guard' and trigger_row.tgtype = 23
-               and trigger_row.tgfoid = 'ehr.catalog_facility_item_guard()'::regprocedure)
-              or (trigger_row.tgname = 'catalog_facility_items_no_delete' and trigger_row.tgtype = 11
-                  and trigger_row.tgfoid = 'platform.reject_mutation()'::regprocedure)
-              or (trigger_row.tgname = 'catalog_facility_items_no_truncate' and trigger_row.tgtype = 34
-                  and trigger_row.tgfoid = 'platform.reject_mutation()'::regprocedure))) <> 3
-     or (select count(*) from pg_trigger trigger_row
-          where not trigger_row.tgisinternal and trigger_row.tgrelid = 'ehr.catalog_facility_items'::regclass) <> 3 then
-    raise exception using errcode = '55000', message = '0155: the facility items'' triggers are not as made';
-  end if;
-  -- The four bodies exactly, with their owner, SECURITY DEFINER, volatility and search_path.
-  select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
-    from (values
-      ('ehr.catalog_facility_item_guard()', 'a313bf1718d3d9773af78f54a3d559a0', false, 'v'),
-      ('ehr.facility_item_write_allowed()', 'b6ed2869600110b6399835bd4c4f6d7e', true, 's'),
-      ('ehr.search_catalog_facility_items(text,text,integer)', '56d5b39e176c83b02a12df1c8a3e3e77', true, 's'),
-      ('ehr.catalog_status()', '99e0abe265d0006f77ff6f279986dea2', true, 's')
-    ) expected(signature, body_md5, definer, volatility)
-   where not exists (select 1 from pg_proc proc
-                      where proc.oid = to_regprocedure(expected.signature)
-                        and md5(proc.prosrc) = expected.body_md5 and proc.proowner = owner_oid
-                        and proc.prosecdef = expected.definer and proc.provolatile = expected.volatility
-                        and proc.prolang = (select language_row.oid from pg_language language_row
-                                             where language_row.lanname = 'plpgsql')
-                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']);
-  if mismatch is not null then
-    raise exception using errcode = '55000', message = '0155: these functions are not as made: ' || mismatch;
-  end if;
-  -- The foreign keys and the name index by definition.
-  if (select string_agg(pg_get_constraintdef(constraint_row.oid), ' | ' order by constraint_row.conname)
-        from pg_constraint constraint_row
-       where constraint_row.conrelid = 'ehr.catalog_facility_items'::regclass and constraint_row.contype = 'f')
-     is distinct from 'FOREIGN KEY (changed_by_membership_id, facility_id, changed_by) REFERENCES '
-       || 'identity.staff_facility_memberships(id, facility_id, account_id) ON DELETE RESTRICT | FOREIGN KEY '
-       || '(created_by_membership_id, facility_id, created_by) REFERENCES identity.staff_facility_memberships(id, '
-       || 'facility_id, account_id) ON DELETE RESTRICT | FOREIGN KEY (facility_id) REFERENCES identity.facilities(id) '
-       || 'ON DELETE RESTRICT'
-     or (select pg_get_indexdef(index_row.indexrelid) from pg_index index_row
-          where index_row.indexrelid = to_regclass('ehr.catalog_facility_items_active_name_uq'))
-        is distinct from 'CREATE UNIQUE INDEX catalog_facility_items_active_name_uq ON ehr.catalog_facility_items '
-          || 'USING btree (facility_id, kind, lower(display)) WHERE active' then
-    raise exception using errcode = '55000', message = '0155: the facility items'' keys or name index are not as made';
-  end if;
-  -- The columns, every constraint and every index, by md5 of their definitions (in the "C" order of their names).
-  if (select md5(string_agg(attribute.attname || ' ' || format_type(attribute.atttypid, attribute.atttypmod) || ' '
-                            || attribute.attnotnull || ' ' || attribute.attgenerated::text || ' '
-                            || coalesce(pg_get_expr(column_default.adbin, column_default.adrelid), '-'),
-                            ', ' order by attribute.attnum))
-        from pg_attribute attribute
-        left join pg_attrdef column_default on column_default.adrelid = attribute.attrelid
-         and column_default.adnum = attribute.attnum
-       where attribute.attrelid = 'ehr.catalog_facility_items'::regclass and attribute.attnum > 0
-         and not attribute.attisdropped) is distinct from '3030f0a2f3e4c0e2b867ad9330810198'
-     or (select md5(string_agg(constraint_row.conname || ' ' || pg_get_constraintdef(constraint_row.oid), ', '
-                               order by constraint_row.conname))
-           from pg_constraint constraint_row
-          where constraint_row.conrelid = 'ehr.catalog_facility_items'::regclass)
-        is distinct from '62061c8a63c45699830e81a778f6274d'
-     or (select md5(string_agg(pg_get_indexdef(index_row.indexrelid), ', '
-                               order by index_row.indexrelid::regclass::text collate "C"))
-           from pg_index index_row
-          where index_row.indrelid = 'ehr.catalog_facility_items'::regclass)
-        is distinct from 'f16dc8d4a3ea9eceadaa05f3fc7e1c7a' then
-    raise exception using errcode = '55000',
-      message = '0155: the facility items'' columns, constraints or indexes are not as made';
-  end if;
-  -- admin's new row (the code active, held by admin alone) and the two audit rows; an empty table.
-  if not exists (select 1 from auth.permissions permission_row where permission_row.code = new_code and permission_row.active)
-     or (select string_agg(grant_row.role_code, ',') from auth.role_permissions grant_row
-          where grant_row.permission_code = new_code) is distinct from 'admin'
-     or (select string_agg(event_row.action || ' ' || event_row.resource_id, ',' order by event_row.sequence_id)
-           from audit.events event_row where event_row.correlation_id = '0155-catalog-facility-items')
-        is distinct from 'auth.permission.add ' || new_code || ',auth.role-permission.add admin/' || new_code then
-    raise exception using errcode = '55000', message = '0155: the code, admin''s row or their audit rows are not as made';
+  if (select string_agg(grant_row.role_code, ',') from auth.role_permissions grant_row
+       where grant_row.permission_code = new_code) is distinct from 'admin' then
+    raise exception using errcode = '55000', message = '0155: the code is held by another role than admin';
   end if;
   if exists (select 1 from ehr.catalog_facility_items) then
     raise exception using errcode = '55000', message = '0155: the facility items must be empty after this file';
@@ -928,3 +932,4 @@ begin
   raise notice '0155: facility items ready; admins hold ehr.catalog.facility-item.write from their next request; two audit rows.';
 end
 $$;
+drop function pg_temp.catalog_facility_items_0155_differs();
