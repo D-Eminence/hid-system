@@ -716,7 +716,7 @@
       },
       {
         "name": "0162_billing_roles_and_codes.sql",
-        "sha256": "1106c58b8ea9d5a402711643cd0f3b8f32d18a74c60c3c24bdb6f48ea7e3b913"
+        "sha256": "68af36e718ae1d36a46a1a4603f988f1e7f1e59b1d51d9939844b8545cac77a2"
       },
       {
         "name": "0163_billing_settings_and_price_list.sql",
@@ -724,11 +724,11 @@
       },
       {
         "name": "0164_bills_payments_and_hmo_cover.sql",
-        "sha256": "1997a0ccd72d6504ce2522afd61f41d9d47ce22c6babb81715957576aefe5be5"
+        "sha256": "fd5afa5eac706bef924194fed6b031ee99d98852a12f13cc2845603273b0604b"
       },
       {
         "name": "0165_till_days_and_end_of_day.sql",
-        "sha256": "b223862f98d18f43475c279f371bc33fb15732316494b381e994a5dc8b1caef6"
+        "sha256": "bf0ce6d8e68dcb1c61a266e1a1e4061ee01bb78e1af5016b6a72a69b8d71919e"
       },
       {
         "name": "0166_pharmacy_point_of_care_stock.sql",
@@ -736,7 +736,7 @@
       },
       {
         "name": "0167_billing_and_stock_hooks.sql",
-        "sha256": "269bc3971851b4e0add7089fbe466d64827ce3257b3e2b8edcfd9581ef612eab"
+        "sha256": "13d953891fbf035d4ef767b718c38b1e490f8819506eacb02520202467980752"
       }
     ]
   },
