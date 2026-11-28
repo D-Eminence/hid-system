@@ -2002,7 +2002,10 @@ and diagnoses by name only are 0156, a later file released alone.
   - The medicine and lab-test searches return this facility's active
     items with the national ones, merged in the first slice's order
     (names that start with `q` first, then A to Z in the "C" collation),
-    at most `limit` in all. `listVersion` is the national list's (`null`
+    at most `limit` in all. The merge lowers names as JavaScript does,
+    where the searches used PostgreSQL's `lower()`; they agree in a UTF-8
+    ctype, which the order assumes (in a "C" ctype a non-ASCII name may be
+    placed otherwise; which items match does not change). `listVersion` is the national list's (`null`
     when only facility items matched). They answer when no national
     version is active.
   - A facility medicine is filtered by `doseForm` and `route` too: with a

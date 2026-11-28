@@ -204,6 +204,15 @@ interface Ranked<Item> {
   item: Item;
 }
 
+/*
+ * The merge reads "starts with q" and the sort name with JavaScript's toLowerCase, where each search ordered its own
+ * rows with PostgreSQL's lower(). The two agree in a UTF-8 ctype, which the order assumes (Rahman's review of #347):
+ * over 295,107 names (the sensitive-list corpus, with case and Unicode variants) they agree on every name in an ICU
+ * database, and in a libc C.UTF-8 one on every name without a dotted capital I (U+0130, which glibc lowers to "i" and
+ * JavaScript to "i" and a combining dot). In a "C" ctype lower() changes ASCII letters only (16,388 names differ), so
+ * there a name such as "Éclair tablet" could be placed otherwise, and with a small limit another row could fill it.
+ * Which rows match never changes: each search finds its own.
+ */
 const startsWith = (name: string | null | undefined, q: string): boolean =>
   typeof name === 'string' && name.toLowerCase().startsWith(q.toLowerCase());
 /** The "C" collation compares UTF-8 bytes. */
