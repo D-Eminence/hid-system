@@ -95,6 +95,20 @@ describe('@hid/api-client: the deadline covers the body', () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 
+  it('a response whose body was already read is answered as it is: the read fails as it always did, at once',
+    async () => {
+      // A test's fetch that answers one Response to two calls (a retry): the second read is the platform's own error.
+      const used = new Response('{"code":"FICTIONAL_BUSY"}', { status: 503 });
+      await used.text();
+      const clear = jest.spyOn(globalThis, 'clearTimeout');
+      jest.spyOn(globalThis, 'fetch').mockResolvedValue(used);
+      const response = await fetchWithTimeout(`${baseUrl}/ends-in-time`, {}, 5_000);
+      expect(response).toBe(used);
+      expect(clear).toHaveBeenCalledTimes(1);
+      // undici's TypeError, from Node's own realm rather than jest's, so by its name.
+      await expect(response.text()).rejects.toMatchObject({ name: 'TypeError' });
+    });
+
   it('an answer without a body releases the timer at once', async () => {
     const clear = jest.spyOn(globalThis, 'clearTimeout');
     const { response, payload } = await requestJson({ baseUrl, path: '/no-content', timeoutMs: 5_000, credentials: 'omit' });

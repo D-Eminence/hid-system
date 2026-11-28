@@ -100,21 +100,23 @@ export async function fetchWithTimeout(
  * The same response, its body passed through as it is read, calling
  * `release` once the body ends, is cancelled or fails. A failure after the
  * deadline is reported as HidRequestTimeoutError. A response without a
- * readable body, or one the platform cannot rebuild, is returned as it is.
+ * readable body, one whose body was already read (a test's fetch that
+ * answers one Response twice), or one the platform cannot rebuild, is
+ * returned as it is, so reading it fails as it always did.
  */
 function holdUntilBodyRead(response: Response, timedOut: () => boolean, release: () => void): Response {
   const source = (response as { body?: ReadableStream<Uint8Array> | null }).body;
   if (!source || typeof source.getReader !== 'function' || typeof ReadableStream !== 'function'
-      || typeof Response !== 'function') {
+      || typeof Response !== 'function' || response.bodyUsed || source.locked) {
     return response;
   }
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   // highWaterMark 0: nothing is read until the caller reads, so the original body stays untouched until then.
   const passed = new ReadableStream<Uint8Array>({
     async pull(stream) {
-      reader ??= source.getReader();
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
+        reader ??= source.getReader();
         chunk = await reader.read();
       } catch (error) {
         release();
