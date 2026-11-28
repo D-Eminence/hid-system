@@ -40,17 +40,19 @@
 -- N3 ehr.order_notice_switch: one row, on. The owner may turn it off (an
 --    UPDATE, no DDL); then the triggers write no notice and no gap. Read by
 --    its primary key. The owner's only, not platform.control_settings.
--- N4 Four AFTER INSERT triggers, each named zz_order_notice, on
---    lab.result_releases, lab.result_invalidations, pharmacy.dispensings and
---    pharmacy.dispensing_reversals (origin mode, as 0086's return triggers).
---    AFTER triggers of one event fire in name order, so each fires after the
+-- N4 Five AFTER INSERT triggers, each named zz_order_notice, on
+--    lab.result_releases, lab.result_invalidations, pharmacy.dispensings,
+--    pharmacy.dispensing_reversals and lab.order_route_result_reports
+--    (origin mode, as 0086's return triggers). AFTER triggers of one event
+--    fire in name order, so on the four event tables each fires after the
 --    table's *_order_route_return trigger, which writes the route report a
 --    routed notice is found by. The trigger functions are plpgsql, SECURITY
 --    DEFINER, the owner's, and run in the same transaction. They find the
 --    order and the doctor without reading an EHR order table:
 --    - routed work: the route report (lab.order_route_result_reports kind
 --      'released' by result and version; pharmacy.order_route_dispensing_reports
---      kind 'dispensed' by dispensing), then ehr.order_routes: the source
+--      kind 'dispensed' by dispensing; for a withdrawal, the
+--      'entered_in_error' report itself), then ehr.order_routes: the source
 --      order, orderer_account_id, ordering_facility_id and patient_id. The
 --      owner reads all three tables in any session (policies using true);
 --    - own work: the work item (lab: through the execution's requested
@@ -69,10 +71,33 @@
 --    result was released), lab_result_ready (any other release),
 --    prescription_dispensed (fill 1 only; refills write nothing),
 --    dispensing_reversed (every reversal, refills included, pending owner
---    item 2), lab_result_withdrawn (an invalidation of a version released
---    on a route; one never released writes nothing and no gap). Critical
---    notices need Seen and never merge (the critical key, on conflict
---    nothing). The rest merge per order while unread: INSERT ... ON
+--    item 2), lab_result_withdrawn (a released version withdrawn as entered
+--    in error).
+--    lab_result_withdrawn is written from what the ordering side is told
+--    (Rahman's must-fix, 7230720975 item 1; the clinical owner's call):
+--    - routed work: every entered_in_error route report, by the trigger on
+--      lab.order_route_result_reports, whoever inserts it: 0086's
+--      invalidation return (an invalidation of a version released on the
+--      route) and 0088's and 0090's own inserts (every version released on
+--      the route and not yet marked). Those two commands invalidate only
+--      each result's current version, and lab-api raises current_version
+--      as soon as a correction of a released result is entered, before it
+--      is checked or released; so with v1 released and v2 entered, the only
+--      invalidation is of v2, never released, and the doctor is told from
+--      v1's entered_in_error report. The invalidation trigger leaves every
+--      result that has a route report to the reports trigger, so each
+--      withdrawal is one event;
+--    - own work (no route): no service invalidates an own result today, but
+--      hid_lab_runtime may insert into lab.result_invalidations for the
+--      current version of an own result (its grant, 0021's policies and
+--      0077's validator allow it), and that withdraws a released result
+--      from the readers that test the current version. So an own
+--      invalidation of a result with a released version (the invalidated
+--      one or an earlier one) is lab_result_withdrawn to the work item's
+--      requester;
+--    - a result never released writes nothing and no gap.
+--    Critical notices need Seen and never merge (the critical key, on
+--    conflict nothing). The rest merge per order while unread: INSERT ... ON
 --    CONFLICT on the merge key, whose arbiter repeats the index predicate,
 --    adds 1 to the count, moves the last event and its source ids, and adds
 --    1 to row_version.
@@ -100,8 +125,13 @@
 --    57014 (cancel, statement timeout) is never caught. A caught error, or a
 --    notice it cannot place, writes a gap row in its own nested block, which
 --    only warns if it fails, and the WARNING "ORD-11: order notice not
---    written (SQLSTATE x, kind y)" with no ids. Each firing opens one
---    subtransaction, and a gap one more.
+--    written (SQLSTATE x, kind y)" with no ids. Each firing that may write
+--    a notice opens one subtransaction, and a gap one more. Two tests come
+--    before the block and open none: the reports trigger returns at once
+--    for a 'released' report (its notice comes from the release), and the
+--    invalidation trigger for a result that has a route report (the
+--    reports trigger tells the doctor). Each is one plain read of a row the
+--    command has just written or read.
 -- N5 The definers, for hid_ehr_runtime only, plpgsql, SECURITY DEFINER:
 --    ehr.order_notice_summary(), ehr.list_order_notices(state, cursor tier,
 --    time and id, limit), ehr.mark_order_notices_read(ids, versions) and
@@ -172,9 +202,9 @@
 --    (identity.patients' card columns in 0143's form); every function the
 --    bodies call, both work-item validators and the four return functions,
 --    by md5 of their text (0154 e2's form; a function missing at its
---    signature counts as a mismatch); the four tables' triggers exactly, as
+--    signature counts as a mismatch); the five tables' triggers exactly, as
 --    Release E and 0154 left them, accepting only Billing's two (below);
---    one owner (0148's e and f) over the four trigger tables, both
+--    one owner (0148's e and f) over the five trigger tables, both
 --    work-item tables, the lab tables the own path reads, the three route
 --    tables, the order tables, identity.patients, the memberships and the
 --    audit log, owning or able to run every pinned function, with CREATE on
@@ -205,46 +235,49 @@
 --    pg_temp, result, EXECUTE); each new trigger as 0152 pins its own
 --    (tgtype 5, tgfoid, tgenabled 'O', tgqual null, tgattr empty, tgnargs
 --    0); each table's triggers exactly, zz_order_notice after its
---    *_order_route_return in name order; the three tables' columns, keys,
+--    *_order_route_return in name order on the four event tables; the
+--    three tables' columns, keys,
 --    indexes and CHECK; RLS on and not forced, no policy, no grant; the
 --    switch row present and on; no notice and no gap row; a probe, undone:
 --    mark read refuses 101 pairs (it opens no table to do so).
 --
 -- Locks. Section 2, one DO block, each attempt in its own subtransaction:
--- ACCESS SHARE NOWAIT on ehr.order_routes, lab.order_route_result_reports,
+-- ACCESS SHARE NOWAIT on ehr.order_routes and
 -- pharmacy.order_route_dispensing_reports (section 3 prints their policies)
 -- and platform.legal_holds (the post-check prints its owner policy); then
--- SHARE ROW
--- EXCLUSIVE NOWAIT on lab.result_releases, lab.result_invalidations,
--- pharmacy.dispensings and pharmacy.dispensing_reversals (CREATE TRIGGER;
--- it also covers the print of 0154's CHECK) and identity.patients (the new
--- foreign key), so an attempt that fails never holds the strong locks. A
--- busy table fails the attempt at once and its subtransaction releases what
--- it took; the attempt is made again every 100 ms for at most 5 seconds,
--- then 55P03 "0159: ... stayed busy for 5 seconds; nothing applied; run the
--- release again at a quieter time". When this transaction already holds an
--- earlier migration's locks (the runner's dry run of every pending file;
--- its own ledger table aside), one attempt and no sleep: 55P03 "0159: ...
--- so it does not wait; nothing applied; ..." at once. Both texts end as the
--- runner's busy-refusal pattern wants (services/ehr-api/scripts/
--- dry-run-attempts.mjs). Not auth.permissions: section 0 reads it, before
--- any lock (above). Not ehr.lab_requests or ehr.prescriptions: no
--- trigger reads them, and the definers are plpgsql, so creating them opens
--- no table. No new function declares a %ROWTYPE or %TYPE, so compiling one
--- opens no table either.
--- What waits, from section 2 to commit: lab releases, invalidations,
--- dispensings and reversals, and every insert or update of a patient (SHARE
--- ROW EXCLUSIVE stops writes). Reads of all five go on, and so do reads and
--- writes of the route tables, the permissions and the holds (ACCESS SHARE
--- stops only DDL). Nothing fails unless its own lock_timeout or
--- statement_timeout is shorter than the hold. Behind an open writer of one
--- of the five tables, an autovacuum of one (SHARE UPDATE EXCLUSIVE), or DDL
--- on any of the nine section 2 locks, the file stops after 5 seconds,
+-- SHARE ROW EXCLUSIVE NOWAIT on lab.result_releases,
+-- lab.result_invalidations, lab.order_route_result_reports,
+-- pharmacy.dispensings and pharmacy.dispensing_reversals (CREATE TRIGGER; it
+-- also covers the prints of 0154's CHECK and of the reports' policies) and
+-- identity.patients (the new foreign key), so an attempt that fails never
+-- holds the strong locks. A busy table fails the attempt at once and its
+-- subtransaction releases what it took; the attempt is made again every
+-- 100 ms for at most 5 seconds, then 55P03 "0159: ... stayed busy for 5
+-- seconds; nothing applied; run the release again at a quieter time". When
+-- this transaction already holds an earlier migration's locks (the runner's
+-- dry run of every pending file; its own ledger table aside), one attempt
+-- and no sleep: 55P03 "0159: ... so it does not wait; nothing applied; ..."
+-- at once. Both texts end as the runner's busy-refusal pattern wants
+-- (services/ehr-api/scripts/dry-run-attempts.mjs). Not auth.permissions:
+-- section 0 reads it, before any lock (above). Not ehr.lab_requests or
+-- ehr.prescriptions: no trigger reads them, and the definers are plpgsql,
+-- so creating them opens no table. No new function declares a %ROWTYPE or
+-- %TYPE, so compiling one opens no table either.
+-- What waits, from section 2 to commit: lab releases, invalidations and
+-- route result reports (0086's return triggers write them inside releases
+-- and invalidations; 0088 and 0090 write them too), dispensings and
+-- reversals, and every insert or update of a patient (SHARE ROW EXCLUSIVE
+-- stops writes). Reads of all six go on, and so do reads and writes of the
+-- order routes, the dispensing reports, the permissions and the holds
+-- (ACCESS SHARE stops only DDL). Nothing fails unless its own lock_timeout
+-- or statement_timeout is shorter than the hold. Behind an open writer of
+-- one of the six tables, an autovacuum of one (SHARE UPDATE EXCLUSIVE), or
+-- DDL on any of the nine section 2 locks, the file stops after 5 seconds,
 -- nothing applied. DDL on auth.permissions, or a REINDEX of its key, makes
 -- section 0's read wait instead, holding nothing of this file's, until the
--- runner's lock_timeout. In the dry run the locks last until the
--- dry run ends. 0159 ships in a release of its own, so the dry-run hold is
--- 0159's alone.
+-- runner's lock_timeout.
+-- In the dry run the locks last until the dry run ends. This file ships in
+-- a release of its own, so the dry-run hold is its alone.
 -- Measured on throwaway PostgreSQL 16, Release E with 0154 and the runtime
 -- roles, 20,000 fictional rows in each of the four trigger tables, the
 -- file in one transaction, 11 runs with a superuser applier and 11 with a
@@ -319,7 +352,7 @@
 --    changed_at = clock_timestamp(); (no DDL: ROW EXCLUSIVE on the switch
 --    table only). The triggers then write nothing.
 -- 2. If DDL is needed: alter table ... disable trigger zz_order_notice on
---    each of the four tables, NOWAIT in a loop as section 2. It takes SHARE
+--    each of the five tables, NOWAIT in a loop as section 2. It takes SHARE
 --    ROW EXCLUSIVE: writes wait, reads do not.
 -- 3. Later, in a quiet window: set lock_timeout = '100ms'; drop trigger
 --    zz_order_notice on each table, repeated until it succeeds (DROP TRIGGER
@@ -347,13 +380,14 @@ begin
     raise exception using errcode = '55000', message = '0159: 0001-0154 must be applied first';
   end if;
   -- b. Already applied: the three tables, the switch row's table and the
-  -- four triggers are there. Nothing changes.
+  -- five triggers are there. Nothing changes.
   if to_regclass('ehr.order_notices') is not null and to_regclass('ehr.order_notice_gaps') is not null
      and to_regclass('ehr.order_notice_switch') is not null
      and (select count(*) from pg_trigger trigger_row
            where trigger_row.tgname = 'zz_order_notice' and not trigger_row.tgisinternal
              and trigger_row.tgrelid in (to_regclass('lab.result_releases'), to_regclass('lab.result_invalidations'),
-                   to_regclass('pharmacy.dispensings'), to_regclass('pharmacy.dispensing_reversals'))) = 4 then
+                   to_regclass('pharmacy.dispensings'), to_regclass('pharmacy.dispensing_reversals'),
+                   to_regclass('lab.order_route_result_reports'))) = 5 then
     raise exception using errcode = '55000', message = '0159: already applied';
   end if;
   -- c. None of this file's names is in use (a hand-made or half-undone
@@ -387,7 +421,8 @@ begin
   -- an EXISTS over the absent columns (never null); the list only names them.
   with expected(schema_name, relation_name, column_names) as (values
          ('lab', 'result_releases', array['id uuid', 'result_id uuid', 'execution_id uuid', 'result_version bigint']),
-         ('lab', 'result_invalidations', array['id uuid', 'result_id uuid', 'result_version bigint']),
+         ('lab', 'result_invalidations', array['id uuid', 'result_id uuid', 'execution_id uuid',
+           'result_version bigint']),
          ('lab', 'result_revisions', array['result_id uuid', 'version bigint', 'abnormal_flag text']),
          ('lab', 'test_executions', array['id uuid', 'requested_test_id uuid']),
          ('lab', 'work_item_requested_tests', array['id uuid', 'work_item_id uuid']),
@@ -399,8 +434,8 @@ begin
            'source_ehr_prescription_id uuid', 'prescribed_by uuid', 'order_route_id uuid']),
          ('ehr', 'order_routes', array['id uuid', 'kind text', 'patient_id uuid', 'ordering_facility_id uuid',
            'source_lab_request_id uuid', 'source_prescription_id uuid', 'orderer_account_id uuid']),
-         ('lab', 'order_route_result_reports', array['route_id uuid', 'result_id uuid', 'result_version bigint',
-           'kind text', 'abnormal_flag text']),
+         ('lab', 'order_route_result_reports', array['id uuid', 'route_id uuid', 'result_id uuid',
+           'result_version bigint', 'kind text', 'abnormal_flag text']),
          ('pharmacy', 'order_route_dispensing_reports', array['route_id uuid', 'dispensing_id uuid', 'kind text']),
          ('ehr', 'lab_requests', array['id uuid', 'patient_id uuid', 'facility_id uuid', 'encounter_id uuid',
            'test_display text']),
@@ -474,7 +509,7 @@ begin
     raise exception using errcode = '55000',
       message = format('0159: a function this migration relies on differs from 0001-0154: %s', missing);
   end if;
-  -- g. The four tables' triggers, by name, function, type and mode (0154 g's
+  -- g. The five tables' triggers, by name, function, type and mode (0154 g's
   -- form), exactly as Release E and 0154 left them; Billing's one trigger on
   -- each dispensing table is accepted when present, and nothing else.
   with expected(relation_name, base, extra) as (values
@@ -497,7 +532,9 @@ begin
            'dispensing_reversals_order_route_return:pharmacy.return_order_route_reversal():5:O',
            'pharmacy_dispensing_reversal_validate:pharmacy.validate_dispensing_reversal():7:O',
            'pharmacy_dispensing_reversals_immutable:pharmacy.reject_immutable_evidence():27:O'],
-           'zz_billing_reversal:commercial.hook_dispensing_reversal():7:O')),
+           'zz_billing_reversal:commercial.hook_dispensing_reversal():7:O'),
+         ('lab.order_route_result_reports', array[
+           'order_route_result_reports_no_mutation:platform.reject_mutation():27:O'], null::text)),
        present as (
          select expected.relation_name, expected.base, expected.extra,
                 (select array_agg(trigger_row.tgname::text || ':' || trigger_row.tgfoid::regprocedure::text || ':'
@@ -622,9 +659,9 @@ begin
 end
 $$;
 
--- 2. Locks (see Locks), NOWAIT, at most 5 s: ACCESS SHARE on the four
+-- 2. Locks (see Locks), NOWAIT, at most 5 s: ACCESS SHARE on the three
 -- tables section 3 and the post-check read, then SHARE ROW EXCLUSIVE on the
--- five this file adds a trigger or a foreign key to, so an attempt that
+-- six this file adds a trigger or a foreign key to, so an attempt that
 -- fails never holds the strong ones. A failed attempt's subtransaction
 -- releases what it took.
 -- When this transaction already holds a lock that stops other sessions'
@@ -647,23 +684,23 @@ begin
   loop
     attempt := attempt + 1;
     begin
-      lock table ehr.order_routes, lab.order_route_result_reports, pharmacy.order_route_dispensing_reports,
-        platform.legal_holds in access share mode nowait;
-      lock table lab.result_releases, lab.result_invalidations, pharmacy.dispensings, pharmacy.dispensing_reversals,
-        identity.patients in share row exclusive mode nowait;
+      lock table ehr.order_routes, pharmacy.order_route_dispensing_reports, platform.legal_holds
+        in access share mode nowait;
+      lock table lab.result_releases, lab.result_invalidations, lab.order_route_result_reports, pharmacy.dispensings,
+        pharmacy.dispensing_reversals, identity.patients in share row exclusive mode nowait;
       exit;
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0159: a lab result, dispensing or patient table, or a table 0159 reads (the order routes, '
-            || 'their reports or the legal holds), is busy, and this transaction already holds an earlier migration''s '
-            || 'locks, so it does not wait; nothing applied; run the release again at a quieter time';
+          message = '0159: a lab result, result report, dispensing or patient table, or a table 0159 reads (the order '
+            || 'routes, the dispensing reports or the legal holds), is busy, and this transaction already holds an earlier '
+            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0159: a lab result, dispensing or patient table, or a table 0159 reads (the order routes, '
-            || 'their reports or the legal holds), stayed busy for 5 seconds; nothing applied; run the release again at a '
-            || 'quieter time';
+          message = '0159: a lab result, result report, dispensing or patient table, or a table 0159 reads (the order '
+            || 'routes, the dispensing reports or the legal holds), stayed busy for 5 seconds; nothing applied; run the '
+            || 'release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -974,8 +1011,14 @@ begin
 end
 $$;
 
--- N4: an invalidated result: only a version released on a route (only 0088
--- and 0090 write invalidations); one never released writes nothing.
+-- N4: an invalidated result, own work only. A result that has a route
+-- report came back on a route, and the trigger on the reports tells the
+-- doctor from its entered_in_error report (0086's invalidation return
+-- writes one for a released version; 0088 and 0090 write them for every
+-- released version), so it is left alone here, before the block. An own
+-- result's invalidation (only a direct insert by the Lab runtime makes one)
+-- withdraws its released version; one never released writes nothing and no
+-- gap.
 create function ehr.order_notice_from_invalidation()
 returns trigger
 language plpgsql
@@ -984,32 +1027,41 @@ security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
-  report_route_id uuid;
-  route_order_id uuid;
-  route_patient_id uuid;
-  route_facility_id uuid;
-  route_orderer_id uuid;
+  item_id uuid;
+  item_route_id uuid;
+  item_order_id uuid;
+  item_patient_id uuid;
+  item_facility_id uuid;
+  item_requester_id uuid;
   failure_state text;
 begin
+  if exists (select 1 from lab.order_route_result_reports report where report.result_id = new.result_id) then
+    return null;
+  end if;
   begin
     if not coalesce((select switch_row.enabled from ehr.order_notice_switch switch_row
                       where switch_row.singleton), false) then
       return null;
     end if;
-    select report.route_id into report_route_id
-      from lab.order_route_result_reports report
-     where report.result_id = new.result_id and report.result_version = new.result_version
-       and report.kind = 'released';
-    if report_route_id is null then
+    if not exists (select 1 from lab.result_releases release where release.result_id = new.result_id) then
       return null;
     end if;
-    select route.source_lab_request_id, route.patient_id, route.ordering_facility_id, route.orderer_account_id
-      into route_order_id, route_patient_id, route_facility_id, route_orderer_id
-      from ehr.order_routes route
-     where route.id = report_route_id;
-    perform ehr.order_notice_write('lab_request', route_order_id, route_patient_id, report_route_id,
-      'lab_result_withdrawn', 'lab.result_invalidations', new.id, new.result_id, new.result_version, null,
-      route_orderer_id, route_facility_id);
+    select item.id, item.order_route_id, item.source_ehr_order_id, item.patient_id, item.ordering_facility_id,
+           item.requested_by
+      into item_id, item_route_id, item_order_id, item_patient_id, item_facility_id, item_requester_id
+      from lab.test_executions execution
+      join lab.work_item_requested_tests requested on requested.id = execution.requested_test_id
+      join lab.work_items item on item.id = requested.work_item_id
+     where execution.id = new.execution_id;
+    if item_id is null or item_route_id is not null then
+      perform ehr.order_notice_gap('lab.result_invalidations', new.id, null,
+        case when item_id is null then 'work_item_not_found' else 'route_report_missing' end, 'lab_result_withdrawn',
+        'lab_request');
+      return null;
+    end if;
+    perform ehr.order_notice_write('lab_request', item_order_id, item_patient_id, null, 'lab_result_withdrawn',
+      'lab.result_invalidations', new.id, new.result_id, new.result_version, null, item_requester_id,
+      item_facility_id);
   exception when others then
     get stacked diagnostics failure_state = returned_sqlstate;
     if failure_state = '40001'
@@ -1018,6 +1070,52 @@ begin
     end if;
     perform ehr.order_notice_gap('lab.result_invalidations', new.id, failure_state, null, 'lab_result_withdrawn',
       'lab_request');
+  end;
+  return null;
+end
+$$;
+
+-- N4: a withdrawn result on a route: every entered_in_error route report,
+-- whoever writes it (0086's invalidation return, 0088, 0090), is what the
+-- ordering side is told, so it is the notice. A 'released' report returns
+-- before the block (its notice comes from the release).
+create function ehr.order_notice_from_report()
+returns trigger
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  route_order_id uuid;
+  route_patient_id uuid;
+  route_facility_id uuid;
+  route_orderer_id uuid;
+  failure_state text;
+begin
+  if new.kind is distinct from 'entered_in_error' then
+    return null;
+  end if;
+  begin
+    if not coalesce((select switch_row.enabled from ehr.order_notice_switch switch_row
+                      where switch_row.singleton), false) then
+      return null;
+    end if;
+    select route.source_lab_request_id, route.patient_id, route.ordering_facility_id, route.orderer_account_id
+      into route_order_id, route_patient_id, route_facility_id, route_orderer_id
+      from ehr.order_routes route
+     where route.id = new.route_id;
+    perform ehr.order_notice_write('lab_request', route_order_id, route_patient_id, new.route_id,
+      'lab_result_withdrawn', 'lab.order_route_result_reports', new.id, new.result_id, new.result_version, null,
+      route_orderer_id, route_facility_id);
+  exception when others then
+    get stacked diagnostics failure_state = returned_sqlstate;
+    if failure_state = '40001'
+       or (failure_state = '40P01' and current_setting('transaction_isolation') <> 'read committed') then
+      raise;
+    end if;
+    perform ehr.order_notice_gap('lab.order_route_result_reports', new.id, failure_state, null,
+      'lab_result_withdrawn', 'lab_request');
   end;
   return null;
 end
@@ -1161,7 +1259,7 @@ end
 $$;
 
 -- The triggers: AFTER INSERT, for each row, origin mode, named to fire
--- after each table's *_order_route_return.
+-- after each event table's *_order_route_return.
 create trigger zz_order_notice after insert on lab.result_releases
   for each row execute function ehr.order_notice_from_release();
 create trigger zz_order_notice after insert on lab.result_invalidations
@@ -1170,6 +1268,8 @@ create trigger zz_order_notice after insert on pharmacy.dispensings
   for each row execute function ehr.order_notice_from_dispensing();
 create trigger zz_order_notice after insert on pharmacy.dispensing_reversals
   for each row execute function ehr.order_notice_from_reversal();
+create trigger zz_order_notice after insert on lab.order_route_result_reports
+  for each row execute function ehr.order_notice_from_report();
 
 -- 5. N5: the session for the four definers: an active, unheld membership of
 -- this account at this facility, for direct care, with one or both kind
@@ -1655,8 +1755,9 @@ $$;
 -- (the hold test to this file's owner, below); the three tables to no role.
 revoke all on function ehr.order_notice_gap(text, uuid, text, text, text, text),
   ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
-  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_dispensing(),
-  ehr.order_notice_from_reversal(), ehr.order_notice_session(), ehr.order_notice_summary(),
+  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_report(),
+  ehr.order_notice_from_dispensing(), ehr.order_notice_from_reversal(), ehr.order_notice_session(),
+  ehr.order_notice_summary(),
   ehr.list_order_notices(text, integer, timestamptz, uuid, integer), ehr.mark_order_notices_read(uuid[], bigint[]),
   ehr.mark_order_notice_seen(uuid), ehr.order_notice_held(uuid, uuid, uuid), ehr.sweep_order_notices(integer)
   from public;
@@ -1679,7 +1780,7 @@ end
 $$;
 
 comment on table ehr.order_notices is
-  '0159 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result, a first fill dispensed, a reversal. Ids and times only; the times are the database''s (written, last changed), never an event''s own. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
+  '0159 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result (an entered_in_error route report, or an own invalidation of a released result), a first fill dispensed, a reversal. Ids and times only; the times are the database''s (written, last changed), never an event''s own. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
 comment on table ehr.order_notice_gaps is
   '0159 ORD-11: one row for each notice a trigger could not write (time, source table and row, SQLSTATE or reason, kind and order kind when known). No patient id. Must stay empty; kept 90 days. The owner''s only.';
 comment on table ehr.order_notice_switch is
@@ -1719,7 +1820,8 @@ begin
          ('order_notice_write', 'text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid',
            'f7039e6262460366334a7683335120ba', 'v', 'void', 'none'),
          ('order_notice_from_release', '', '009826f998317873128e7c9c94c9bfa2', 'v', 'trigger', 'none'),
-         ('order_notice_from_invalidation', '', '54e6330ba0a7165338d2173ff3bcf27e', 'v', 'trigger', 'none'),
+         ('order_notice_from_invalidation', '', '60339b62a134a7fe5706b6ea38b961c4', 'v', 'trigger', 'none'),
+         ('order_notice_from_report', '', '3d7311257baa78eed56e317e177d1761', 'v', 'trigger', 'none'),
          ('order_notice_from_dispensing', '', 'd673b14a75b6bd23dc34e4c275c844e5', 'v', 'trigger', 'none'),
          ('order_notice_from_reversal', '', '6d8e625b7539a003915426ed928b912a', 'v', 'trigger', 'none'),
          ('order_notice_session', '', '0210fa4a467418f4b0ca3958b72a3629', 's',
@@ -1791,7 +1893,8 @@ begin
   if exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
               where namespace.nspname = 'ehr'
                 and proc.proname in ('order_notice_gap', 'order_notice_write', 'order_notice_from_release',
-                      'order_notice_from_invalidation', 'order_notice_from_dispensing', 'order_notice_from_reversal')
+                      'order_notice_from_invalidation', 'order_notice_from_report', 'order_notice_from_dispensing',
+                      'order_notice_from_reversal')
                 and (proc.prosrc ~* 'ehr\.prescriptions' or proc.prosrc ~* 'ehr\.lab_requests'
                   or (select count(*) from regexp_matches(proc.prosrc, 'ehr\.order_notices\M', 'gi'))
                      <> (select count(*) from regexp_matches(proc.prosrc, 'insert into ehr\.order_notices\M', 'gi')))) then
@@ -1807,14 +1910,16 @@ begin
          and (trigger_row.tgrelid, trigger_row.tgfoid) in (
                ('lab.result_releases'::regclass, 'ehr.order_notice_from_release()'::regprocedure),
                ('lab.result_invalidations'::regclass, 'ehr.order_notice_from_invalidation()'::regprocedure),
+               ('lab.order_route_result_reports'::regclass, 'ehr.order_notice_from_report()'::regprocedure),
                ('pharmacy.dispensings'::regclass, 'ehr.order_notice_from_dispensing()'::regprocedure),
-               ('pharmacy.dispensing_reversals'::regclass, 'ehr.order_notice_from_reversal()'::regprocedure))) <> 4
-     or (select count(*) from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice') <> 4 then
-    raise exception using errcode = '55000', message = '0159: the four zz_order_notice triggers are not as this file makes them';
+               ('pharmacy.dispensing_reversals'::regclass, 'ehr.order_notice_from_reversal()'::regprocedure))) <> 5
+     or (select count(*) from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice') <> 5 then
+    raise exception using errcode = '55000', message = '0159: the five zz_order_notice triggers are not as this file makes them';
   end if;
   -- Each table's triggers exactly: section 0's set (Billing's one accepted)
-  -- and zz_order_notice; and zz_order_notice fires after the table's route
-  -- return (both AFTER INSERT; name order, C collation).
+  -- and zz_order_notice; and on the four event tables zz_order_notice fires
+  -- after the table's route return (both AFTER INSERT; name order, C
+  -- collation). The reports table has no route return.
   with expected(relation_name, base, extra, route_return, notice_trigger) as (values
          ('lab.result_releases', array[
            'lab_release_validate:lab.validate_result_governance():7:O',
@@ -1839,7 +1944,10 @@ begin
            'pharmacy_dispensing_reversal_validate:pharmacy.validate_dispensing_reversal():7:O',
            'pharmacy_dispensing_reversals_immutable:pharmacy.reject_immutable_evidence():27:O'],
            'zz_billing_reversal:commercial.hook_dispensing_reversal():7:O', 'dispensing_reversals_order_route_return',
-           'zz_order_notice:ehr.order_notice_from_reversal():5:O')),
+           'zz_order_notice:ehr.order_notice_from_reversal():5:O'),
+         ('lab.order_route_result_reports', array[
+           'order_route_result_reports_no_mutation:platform.reject_mutation():27:O'], null::text, null::text,
+           'zz_order_notice:ehr.order_notice_from_report():5:O')),
        present as (
          select expected.*,
                 (select array_agg(trigger_row.tgname::text || ':' || trigger_row.tgfoid::regprocedure::text || ':'
@@ -1859,10 +1967,11 @@ begin
           where (present.triggers is distinct from present.base || present.notice_trigger
                  and (present.extra is null
                       or present.triggers is distinct from present.base || present.extra || present.notice_trigger))
-             or array_position(present.after_insert, present.route_return) is null
              or array_position(present.after_insert, 'zz_order_notice') is null
-             or array_position(present.after_insert, present.route_return)
-                >= array_position(present.after_insert, 'zz_order_notice'))
+             or (present.route_return is not null
+                 and (array_position(present.after_insert, present.route_return) is null
+                      or array_position(present.after_insert, present.route_return)
+                         >= array_position(present.after_insert, 'zz_order_notice'))))
   select string_agg(differing.relation_name, ', ') into mismatch from differing;
   if mismatch is not null then
     raise exception using errcode = '55000',

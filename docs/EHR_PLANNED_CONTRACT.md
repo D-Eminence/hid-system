@@ -3644,8 +3644,9 @@ Who gets a notice:
 - Nobody else sees a notice: not colleagues, admins, the laboratory, the pharmacy or the patient.
 
 When a notice is written:
-- By four database triggers (0159), after each insert into `lab.result_releases`, `lab.result_invalidations`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals and invalidations in SQL.
+- By five database triggers (0159), after each insert into `lab.result_releases`, `lab.result_invalidations`, `lab.order_route_result_reports`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals, invalidations and route reports in SQL.
 - Routed work is found through the route reports that 0086's return triggers write just before, so 0090's late corrections write notices too.
+- A withdrawn result is told from what the ordering side is told: on a route, every `entered_in_error` route report, whoever writes it (0086's invalidation return, 0088 and 0090). Those two commands invalidate only each result's current version, and lab-api raises the current version as soon as a correction of a released result is entered, before it is checked or released; so with version 1 released and version 2 entered, the doctor is told from version 1's report (Rahman's review of 0159, 7230720975).
 - The notice's times are the database's: `createdAt` when the notice was written, `lastEventAt` when an event last changed it. An event's own time (a release's `occurredAt`, set by the workstation) is never used, so a workstation clock behind or ahead can neither bring a notice to the sweep early nor pin it to the top. The event's own time stays on the result or dispensing, which the result page shows.
 - A notice never stops the event. One that cannot be written leaves a row in an owner-only gaps table and a warning, with no patient id; the count check before switch-on must find none.
 - The owner can stop the triggers with a switch row in the database, without DDL.
@@ -3657,7 +3658,7 @@ So no notice is lost, and no event bus is needed. This works for the hospital's 
 | `lab_result_critical` | the released version's `abnormalFlag` is `critical_candidate` (`lab-api/src/lab/dto/execution.dto.ts:31`) | **yes** (owner decision Q128 A, 19 Nov 2026) |
 | `lab_result_corrected` | a later version of a result that was already released is released | no |
 | `lab_result_ready` | any other release | no |
-| `lab_result_withdrawn` | a released version is withdrawn as entered in error. Only 0088 and 0090 write these, so on routed orders only. A version never released gets no notice | no |
+| `lab_result_withdrawn` | a released version is withdrawn as entered in error: on a route, an `entered_in_error` route report (0086's return, 0088, 0090); for the hospital's own work, an invalidation of a result that has a released version (no service makes one today; the Lab runtime may). A result never released gets no notice | no |
 | `prescription_dispensed` | the first fill is dispensed (refills, ORD-12, do not notify) | no |
 | `dispensing_reversed` | a dispensing is reversed, a refill's too (owner item 2, pending) | no |
 
@@ -3795,7 +3796,7 @@ Audit:
 ### Target
 
 Release C (lane D); Phase 1 (Q162). Size **L**:
-- four triggers in the database (0159) on Lab's releases and invalidations and Pharmacy's dispensings and reversals, inside the event's own transaction;
+- five triggers in the database (0159) on Lab's releases, invalidations and route result reports and Pharmacy's dispensings and reversals, inside the event's own transaction;
 - one ehr table with a per-read consent filter, a gaps table and a switch row;
 - four routes;
 - audit;

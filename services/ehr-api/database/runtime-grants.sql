@@ -2106,7 +2106,7 @@ grant execute on function pharmacy.refill_scan_open() to public;
 -- November 2026), exactly as 0159 grants them: the summary, the list, mark
 -- read, Seen and the sweep to the EHR runtime only. No runtime has a
 -- privilege on the notices, the gaps or the switch (the owner's only), on the
--- four trigger functions and their two helpers (the triggers run them as
+-- five trigger functions and their two helpers (the triggers run them as
 -- their owner) or on the session check; the hold test is platform.legal_holds'
 -- owner's, with EXECUTE for 0159's owner alone.
 grant execute on function ehr.order_notice_summary(),
@@ -2117,6 +2117,7 @@ revoke all on function ehr.order_notice_summary(), ehr.list_order_notices(text, 
   ehr.mark_order_notices_read(uuid[], bigint[]), ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer),
   ehr.order_notice_session(), ehr.order_notice_gap(text, uuid, text, text, text, text),
   ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
-  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_dispensing(),
-  ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid) from public;
+  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_report(),
+  ehr.order_notice_from_dispensing(), ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid)
+  from public;
 revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch from public;

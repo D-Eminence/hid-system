@@ -12,27 +12,34 @@
 -- Cases (the labels start with their number):
 --   1. EXECUTE on the five definers for the EHR runtime only; no runtime
 --      role reads or writes the three tables; each zz_order_notice fires
---      after its table's route return;
+--      after its table's route return (the route result reports have no
+--      other AFTER INSERT trigger);
 --   2. own lab work at GH: a release is lab_result_ready to the order's
 --      creator at the ordering facility; a later version is
 --      lab_result_corrected; a version flagged critical_candidate is
 --      lab_result_critical (needs Seen), a correction too (critical, then
 --      corrected, then ready); a second result on the order merges into the
 --      unread ready notice (count 2, version 2, last event and source moved;
---      the last event is the database's time of the merge);
+--      the last event is the database's time of the merge); 2g, undone: own
+--      withdrawals (the Lab runtime may invalidate an own result's current
+--      version): a released version, and v2 entered over a released v1, are
+--      lab_result_withdrawn; a result never released writes nothing;
 --   3. own pharmacy work at GH (0133's send): the first fill is
 --      prescription_dispensed, a refill writes nothing, each reversal (the
 --      refill's too) is dispensing_reversed, merged while unread;
 --   4. routed lab work at L1, found through the route reports: ready,
 --      corrected, critical (the report's flag), withdrawn for a released
---      version; a version never released, entered in error: no notice and
---      no gap;
+--      version (from the entered_in_error report 0086's return writes); a
+--      version never released, entered in error: no notice and no gap;
 --   5. routed pharmacy work at PH1: dispensed, then reversed;
 --   6. 0088's reports in the window, lab and pharmacy: the command's own
 --      invalidation and reversal are notices; no gap;
 --   7. 0090's late corrections by members without the patient's consent
 --      (who then read none of the work item), lab and pharmacy: notices;
---      no gap;
+--      no gap; 7g-7j, undone (Rahman's must-fix): v1 released, v2 entered
+--      as lab-api enters a correction (not checked or released), then 0088
+--      (R6) or 0090 (R7): each invalidates only v2, and the doctor is told
+--      lab_result_withdrawn from v1's entered_in_error report each time;
 --   8. every notice went to DA at GH; routed ones carry their route;
 --   9. DA's summary; the unread list page by page (critical not Seen first,
 --      then newest, each once); every notice; a routed and an own row as
@@ -1068,6 +1075,34 @@ begin
     'The specimen belonged to another patient', key, repeat('d', 64), current_setting('app.correlation_id'));
 end
 $f$;
+-- lab-api's correction of a released result (lab.result.correct, with
+-- lab.result.revise-released), as the session's member, in origin mode:
+-- current_version is raised and the next version entered at once, before
+-- it is checked or released (lab-executions.service.ts writeResult). Answers
+-- the new version.
+create function pg_temp.enter_correction(result uuid, label text, numeric_value numeric)
+returns bigint language plpgsql as $f$
+declare
+  head record;
+  entered bigint;
+begin
+  select result_row.execution_id, result_row.patient_id, result_row.facility_id, result_row.current_version
+    into head from lab.results result_row where result_row.id = result;
+  update lab.results set current_version = current_version + 1
+   where id = result and execution_id = head.execution_id and current_version = head.current_version
+     and (not exists (select 1 from lab.result_releases release
+                       where release.result_id = result and release.result_version = head.current_version) or true)
+  returning current_version into entered;
+  insert into lab.result_revisions (result_id, execution_id, patient_id, facility_id, version, result_type,
+    numeric_value, text_value, unit, reference_range, abnormal_flag, entered_by, entered_by_membership_id,
+    correction_reason, idempotency_key, request_sha256, correlation_id, revision_kind, supersedes_version)
+  values (result, head.execution_id, head.patient_id, head.facility_id, entered, 'numeric', numeric_value, null,
+    'g/dL', '12.0-15.5', 'normal', current_setting('hid.test.actor_account')::uuid,
+    current_setting('app.membership_id')::uuid, 'Read again after calibration', 'order-notices-correct-' || label,
+    repeat('f', 64), current_setting('app.correlation_id'), 'correction', entered - 1);
+  return entered;
+end
+$f$;
 -- Every notice of the fixture's patients, as the owner reads it (for "nothing
 -- changed").
 create function pg_temp.fingerprint() returns text language sql security definer as $f$
@@ -1157,13 +1192,15 @@ select pg_temp.same('1b no runtime role may read or write the notices, the gaps 
     where role_row.rolname like 'hid\_%' and not role_row.rolsuper
       and role_row.oid <> (select relation.relowner from pg_class relation where relation.oid = t.name::regclass)
       and has_table_privilege(role_row.oid, t.name, p.privilege)), '0');
-select pg_temp.same('1c each zz_order_notice fires after its table''s route return (AFTER INSERT, origin, name order)',
+select pg_temp.same('1c each zz_order_notice fires after its table''s route return (AFTER INSERT, origin, name order); '
+    || 'on the route result reports it is the only AFTER INSERT trigger',
   (select string_agg(trigger_row.tgrelid::regclass::text || ':' || (select string_agg(after_row.tgname, ',' order by
             after_row.tgname collate "C") from pg_trigger after_row
             where after_row.tgrelid = trigger_row.tgrelid and not after_row.tgisinternal and after_row.tgtype = 5
               and after_row.tgenabled = 'O'), ' ' order by trigger_row.tgrelid::regclass::text)
      from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice'),
-  'lab.result_invalidations:result_invalidations_order_route_return,zz_order_notice '
+  'lab.order_route_result_reports:zz_order_notice '
+  || 'lab.result_invalidations:result_invalidations_order_route_return,zz_order_notice '
   || 'lab.result_releases:result_releases_order_route_return,zz_order_notice '
   || 'pharmacy.dispensing_reversals:dispensing_reversals_order_route_return,zz_order_notice '
   || 'pharmacy.dispensings:dispensings_order_route_return,zz_order_notice');
@@ -1240,6 +1277,41 @@ select pg_temp.same('2e a critical correction keeps its result and version (the 
   (select (notice ->> 'result_id')::uuid = pg_temp.id('res_a1') and notice ->> 'result_version' = '3'
      from pg_temp.notice(pg_temp.id('lr_a'), 'lab_result_critical') notice)::text, 'true');
 select pg_temp.same('2f Q''s critical result', pg_temp.notices(pg_temp.id('lr_q')), 'lab_result_critical:1:1:needs-seen');
+-- 2g. Own work, withdrawn (Rahman's 7230720975 item 1, the own path). No
+-- service invalidates an own result today, but the Lab runtime may insert
+-- an invalidation of an own result's current version, and that withdraws a
+-- released result. LA invalidates A2 v1 (released): lab_result_withdrawn to
+-- DA, no route, the invalidation its source. B1 (v1 released, critical)
+-- gets a correction v2, checked, not released; LA invalidates v2: B's order
+-- is told too, since its released v1 is withdrawn with it. An own result
+-- never released (Q2), invalidated: no notice and no gap. Undone.
+savepoint own_withdrawn;
+select set_config('hid.test.b1_check_2', pg_temp.own_version(pg_temp.id('res_b1'), 'b1', 2, 'normal', 12.0)::text, true);
+select set_config('hid.test.res_q2', pg_temp.own_result(pg_temp.id('item_q'), 'q2', 'normal', 13.0)::text, true);
+set local role hid_lab_api_runtime;
+select pg_temp.as_member(14);
+select pg_temp.same('2g LA (the Lab runtime) may invalidate A2 v1 (released), B1 v2 (entered, B1 v1 released) and Q2 v1 '
+    || '(never released)',
+  pg_temp.try(format($s$select pg_temp.invalidate(%L, 1, 'order-notices-invalid-a2-1')$s$, pg_temp.id('res_a2')))
+  || ' ' || pg_temp.try(format($s$select pg_temp.invalidate(%L, 2, 'order-notices-invalid-b1-2')$s$,
+    pg_temp.id('res_b1')))
+  || ' ' || pg_temp.try(format($s$select pg_temp.invalidate(%L, 1, 'order-notices-invalid-q2-1')$s$,
+    pg_temp.id('res_q2'))), 'ok ok ok');
+reset role;
+select pg_temp.same('2g own withdrawals: lab_result_withdrawn to DA at GH, no route, each invalidation its source; Q2 '
+    || 'never released: nothing, no gap',
+  pg_temp.notices(pg_temp.id('lr_a')) || ' | ' || pg_temp.notices(pg_temp.id('lr_b')) || ' | '
+  || pg_temp.notices(pg_temp.id('lr_q')) || ' | '
+  || (select string_agg(format('%s %s %s %s', notice.source_table, notice.result_version,
+        notice.recipient_account_id, notice.ordering_facility_id), ', ' order by notice.result_version)
+        from ehr.order_notices notice
+       where notice.order_id in (pg_temp.id('lr_a'), pg_temp.id('lr_b')) and notice.kind = 'lab_result_withdrawn')
+  || ' | gaps ' || (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint),
+  'lab_result_ready:2:2 lab_result_corrected:1:1 lab_result_critical:1:1:needs-seen lab_result_withdrawn:1:1 | '
+  || 'lab_result_critical:1:1:needs-seen lab_result_withdrawn:1:1 | lab_result_critical:1:1:needs-seen | '
+  || 'lab.result_invalidations 1 e4c10000-0000-4000-8000-000000000011 e4c21000-0000-4000-8000-000000000001, '
+  || 'lab.result_invalidations 2 e4c10000-0000-4000-8000-000000000011 e4c21000-0000-4000-8000-000000000001 | gaps 0');
+rollback to savepoint own_withdrawn;
 
 -- 3. Own pharmacy at GH: DA's prescription RA for P with one refill, QX for
 -- Q, and C for P (kept for case 18), each sent to GH's own pharmacy; PA
@@ -1332,12 +1404,13 @@ reset role;
 select pg_temp.same('4c-4d a routed correction, then its withdrawal: lab_result_corrected and lab_result_withdrawn',
   pg_temp.notices(pg_temp.id('lr_r1')),
   'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed lab_result_withdrawn:1:1:routed');
-select pg_temp.same('4d the withdrawal names the invalidation and the version withdrawn',
+select pg_temp.same('4d the withdrawal is the entered_in_error route report 0086''s return wrote, with the version '
+    || 'withdrawn',
   (select format('%s %s %s', notice ->> 'source_table', notice ->> 'result_version',
-     notice ->> 'source_row_id' = (select invalidation.id::text from lab.result_invalidations invalidation
-                                    where invalidation.result_id = pg_temp.id('res_r1')))
+     notice ->> 'source_row_id' = (select report.id::text from lab.order_route_result_reports report
+                                    where report.result_id = pg_temp.id('res_r1') and report.kind = 'entered_in_error'))
      from pg_temp.notice(pg_temp.id('lr_r1'), 'lab_result_withdrawn') notice),
-  'lab.result_invalidations 2 t');
+  'lab.order_route_result_reports 2 t');
 select pg_temp.same('4e a version never released, entered in error: no notice and no gap',
   pg_temp.notices(pg_temp.id('lr_r2')) || ' gaps ' || (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint),
   'none gaps 0');
@@ -1425,6 +1498,82 @@ select pg_temp.same('7f 0090''s invalidation and reversal are notices, not gaps'
   || (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint),
   'lab_result_ready:1:1:routed lab_result_withdrawn:1:1:routed | prescription_dispensed:1:1:routed '
   || 'dispensing_reversed:1:1:routed | gaps 0');
+-- 7g. Rahman's 7230720975 item 1: v1 released, then v2 entered as lab-api
+-- enters a correction of a released result (current_version raised at
+-- once, before any check or release), then 0088 (R6, by LB2) or 0090 (R7,
+-- by LB1 after support closes it). Each invalidates only v2, never
+-- released, and marks v1 entered in error with a report of its own; the
+-- doctor is told from that report. Undone.
+savepoint released_then_entered;
+set local role hid_ehr_api_runtime;
+select set_config('hid.test.lr_r' || n, pg_temp.lab_request(1, 'active')::text, true) from generate_series(6, 7) n;
+select set_config('hid.test.route_r' || n, pg_temp.send(11, 'lab_request', pg_temp.id('lr_r' || n),
+  current_setting('hid.test.facility_1')::uuid, 'order-notices-send-r' || n)::text, true) from generate_series(6, 7) n;
+reset role;
+set local role hid_lab_api_runtime;
+select set_config('hid.test.item_r' || n, pg_temp.accept_lab(pg_temp.id('route_r' || n))::text, true)
+  from generate_series(6, 7) n;
+reset role;
+select set_config('hid.test.res_r' || n, pg_temp.lab_chain(pg_temp.id('item_r' || n), 'r' || n, 10.4)::text, true)
+  from generate_series(6, 7) n;
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7g LB1 releases R6 v1 and R7 v1',
+  pg_temp.try(format($s$select pg_temp.release(%L, 1, %L, 'order-notices-release-r6-1')$s$, pg_temp.id('res_r6'),
+    current_setting('hid.test.r6_verification_1'))) || ' '
+  || pg_temp.try(format($s$select pg_temp.release(%L, 1, %L, 'order-notices-release-r7-1')$s$, pg_temp.id('res_r7'),
+    current_setting('hid.test.r7_verification_1'))), 'ok ok');
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7g LB2 enters a correction of each as lab-api does: version 2, not checked, not released',
+  pg_temp.enter_correction(pg_temp.id('res_r6'), 'r6-2', 11.0) || ' '
+  || pg_temp.enter_correction(pg_temp.id('res_r7'), 'r7-2', 11.1), '2 2');
+reset role;
+select pg_temp.same('7g each order has its ready notice; each result is at version 2, with only v1 released and reported',
+  pg_temp.notices(pg_temp.id('lr_r6')) || ' | ' || pg_temp.notices(pg_temp.id('lr_r7')) || ' | '
+  || (select string_agg(format('%s %s', result_row.current_version,
+        (select string_agg(report.result_version || ':' || report.kind, ',') from lab.order_route_result_reports report
+          where report.result_id = result_row.id)), ' | ' order by result_row.id = pg_temp.id('res_r7'))
+        from lab.results result_row where result_row.id in (pg_temp.id('res_r6'), pg_temp.id('res_r7'))),
+  'lab_result_ready:1:1:routed | lab_result_ready:1:1:routed | 2 1:released | 2 1:released');
+set local role hid_lab_api_runtime;
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7h LB2 reports R6 (0088)', pg_temp.value_of(format($s$select reported.result from
+  lab.report_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'The person gave another patient''s details',
+  'order-notices-wrong-r6', %L) reported$s$, pg_temp.id('route_r6'), pg_temp.route_version(pg_temp.id('route_r6')),
+  encode(sha256('order-notices-wrong-r6'::bytea), 'hex'))), 'ended');
+reset role;
+select pg_temp.same('7h 0088 invalidated v2 only and marked v1 entered in error: lab_result_withdrawn to DA, from '
+    || 'v1''s report',
+  pg_temp.notices(pg_temp.id('lr_r6')) || ' | '
+  || (select format('%s %s %s', notice ->> 'source_table', notice ->> 'result_version', notice ->> 'recipient_account_id')
+        from pg_temp.notice(pg_temp.id('lr_r6'), 'lab_result_withdrawn') notice) || ' | invalidated '
+  || (select string_agg(invalidation.result_version::text, ',') from lab.result_invalidations invalidation
+       where invalidation.result_id = pg_temp.id('res_r6')),
+  'lab_result_ready:1:1:routed lab_result_withdrawn:1:1:routed | lab.order_route_result_reports 1 e4c10000-0000-4000-8000-000000000011 | '
+  || 'invalidated 2');
+set local role hid_identity_api_runtime;
+select pg_temp.as_platform(3);
+select closed.state from identity.admin_close_order_route(pg_temp.id('route_r7'),
+  pg_temp.route_version(pg_temp.id('route_r7')), 'The hospital asked support to close it') closed;
+reset role;
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7i LB1 corrects R7 late (0090)', pg_temp.value_of(format($s$select corrected.result from
+  lab.correct_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'patient',
+  (clock_timestamp() at time zone 'Africa/Lagos')::date, 'The patient says it was not them', 'order-notices-late-r7',
+  %L) corrected$s$, pg_temp.id('route_r7'), pg_temp.route_version(pg_temp.id('route_r7')),
+  encode(sha256('order-notices-late-r7'::bytea), 'hex'))), 'corrected');
+reset role;
+select pg_temp.same('7i 0090 the same way: lab_result_withdrawn to DA, from v1''s report',
+  pg_temp.notices(pg_temp.id('lr_r7')) || ' | '
+  || (select format('%s %s %s', notice ->> 'source_table', notice ->> 'result_version', notice ->> 'recipient_account_id')
+        from pg_temp.notice(pg_temp.id('lr_r7'), 'lab_result_withdrawn') notice) || ' | invalidated '
+  || (select string_agg(invalidation.result_version::text, ',') from lab.result_invalidations invalidation
+       where invalidation.result_id = pg_temp.id('res_r7')),
+  'lab_result_ready:1:1:routed lab_result_withdrawn:1:1:routed | lab.order_route_result_reports 1 e4c10000-0000-4000-8000-000000000011 | '
+  || 'invalidated 2');
+select pg_temp.same('7j no gap', (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint)::text, '0');
+rollback to savepoint released_then_entered;
 
 -- 8. Every notice so far went to the order's creator (DA) at the ordering
 -- facility (GH), with the route on routed ones only.
@@ -2143,6 +2292,7 @@ begin
   drop trigger zz_order_notice on lab.result_invalidations;
   drop trigger zz_order_notice on pharmacy.dispensings;
   drop trigger zz_order_notice on pharmacy.dispensing_reversals;
+  drop trigger zz_order_notice on lab.order_route_result_reports;
   for proc in select function_row.oid::regprocedure as signature from pg_proc function_row
                 join pg_namespace namespace on namespace.oid = function_row.pronamespace
                where namespace.nspname = 'ehr'
@@ -2208,7 +2358,7 @@ create trigger zz_billing_reversal before insert on pharmacy.dispensing_reversal
 :run0159
 select pg_temp.same('18b Billing''s two triggers (BEFORE INSERT, origin): the file applies as written',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made_0159(),
-  '00000 applied | 3 tables, 13 functions, 4 triggers, switch true');
+  '00000 applied | 3 tables, 14 functions, 5 triggers, switch true');
 select pg_temp.same('18c the two dispensing tables then: Release E''s and 0154''s, Billing''s and zz_order_notice',
   pg_temp.triggers_on('pharmacy.dispensings') || ' | ' || pg_temp.triggers_on('pharmacy.dispensing_reversals'),
   'dispensings_claim_prescription:pharmacy.claim_prescription_dispensing():5:A '
@@ -2274,13 +2424,13 @@ select pg_temp.same('18g with the other trigger left in place the post-check ref
   '55000 0159: the triggers on lab.result_releases are not as this file leaves them, or zz_order_notice does not fire '
   || 'after the route return');
 rollback to savepoint other_lanes;
-select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables, 13 functions, 4 triggers, switch true');
+select pg_temp.same('18h 0159 is back as it was', pg_temp.made_0159(), '3 tables, 14 functions, 5 triggers, switch true');
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 128 then
+  if currval('pg_temp.order_notices_passed') is distinct from 138 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 128;
+      currval('pg_temp.order_notices_passed'), 138;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;
