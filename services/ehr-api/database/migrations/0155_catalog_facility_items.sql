@@ -92,8 +92,11 @@
 -- F4 Row security, enabled and forced (Rahman's point 1). Four permissive
 --    policies, for every role (privileges say who may use them: only the
 --    EHR runtime has any on the table, F9). Every session reader and the
---    write check are called as (select ...), so each runs once per
---    statement, not once per row (Rahman's 0180 review, item 3):
+--    write check are called as (select ...), so each runs once per policy
+--    expression in a statement, never once per row (Rahman's 0180 review,
+--    item 3). An UPDATE has two (USING and WITH CHECK), so ehr-api's PATCH,
+--    a SELECT ... FOR UPDATE and then the UPDATE, makes three calls of the
+--    write check (Rahman's review of #347):
 --    - read: facility_id = the session's facility;
 --    - insert: facility_id, created_by and created_by_membership_id equal
 --      the session's facility, account and membership, and the write check
@@ -137,11 +140,15 @@
 --    same columns. offered adds the session facility's active items of the
 --    kind; available is "a national version is active, or the facility
 --    offers an item". Versions, approval dates, notices and sha256 stay the
---    national list's. With no facility items, or no session facility, it
---    answers exactly as 0152's: Release E's ehr-api calls it on the pool
---    (no session facility) and needs offered > 0, so its answer does not
---    change. STABLE, SECURITY DEFINER and search_path are restated
---    (CREATE OR REPLACE keeps the owner and 0149's grants).
+--    national list's. With no session facility, or a valid one with no
+--    active items, it answers exactly as 0152's: Release E's ehr-api calls
+--    it on the pool (no session facility) and needs offered > 0, so its
+--    answer does not change. A malformed app.facility_id (not a UUID) makes
+--    it raise 22023 (platform.current_facility_id()), where 0152's body
+--    never read the setting; ehr-api sets none or a valid one, so
+--    production cannot reach it (Rahman's review of #347). STABLE,
+--    SECURITY DEFINER and search_path are restated (CREATE OR REPLACE
+--    keeps the owner and 0149's grants).
 -- F8 auth.permissions gains ehr.catalog.facility-item.write, and
 --    auth.role_permissions one row, admin (owner question 5: admin only; a
 --    later role is one more row), in 0150's form; audit.events two rows as
@@ -213,8 +220,8 @@
 -- lists or versions.
 --
 -- Old services on this schema: nothing calls F5 or F6 or reads the table;
--- F7 answers as 0152's while no facility item exists or no session facility
--- is set (Release E's ehr-api calls it on the pool). The new code is held by
+-- F7 answers as 0152's with no session facility (Release E's ehr-api calls it
+-- on the pool) or a valid one with no items. The new code is held by
 -- admin only, which no old service checks. New services on a schema without
 -- this file: the facility-item routes and search answer 503
 -- CATALOG_UNAVAILABLE (42P01 or 42883), and the status answers as 0152's.

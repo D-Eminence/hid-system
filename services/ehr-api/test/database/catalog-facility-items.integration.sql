@@ -49,8 +49,9 @@
 --      an admin adds items (no RETURNING needed), each a 36-character
 --      lower-case code; each facility reads, searches and counts only its own
 --      items, and nothing without a session; the status answers as 0152's,
---      row for row, with no item or no session facility, with and without a
---      national list; one active name per kind (re-activation too), the
+--      row for row, with no session facility or a valid one with no items,
+--      with and without a national list (a malformed app.facility_id raises
+--      22023, where 0152's body answered); one active name per kind (re-activation too), the
 --      Idempotency-Key per creator, at most 500 active items of a kind
 --      (re-activation counted, an add whose key was used not counted, an add
 --      under any level but READ COMMITTED refused, a SERIALIZABLE add beside a
@@ -369,7 +370,7 @@ select pg_temp.expect('2a row security enabled and forced; four permissive polic
                                          else policy_row.polroles::text end,
                                  ' | ' order by policy_row.polname)
                  from pg_policy policy_row where policy_row.polrelid = 'ehr.catalog_facility_items'::regclass));
-select pg_temp.expect('2b a session reads its facility''s items; it adds them as itself, at its facility, with its membership, and changes them so, when it holds the code (each session reader and the write check once per statement)',
+select pg_temp.expect('2b a session reads its facility''s items; it adds them as itself, at its facility, with its membership, and changes them so, when it holds the code (each session reader and the write check once per policy expression, never per row)',
   'read: (facility_id = ( SELECT platform.current_facility_id() AS current_facility_id)) | '
   || 'insert: ((facility_id = ( SELECT platform.current_facility_id() AS current_facility_id)) AND (created_by = ( SELECT '
   || 'platform.current_account_id() AS current_account_id)) AND (created_by_membership_id = ( SELECT '
@@ -1310,6 +1311,17 @@ select pg_temp.expect('4m 0152''s answer, with a national list active: at D (no 
 rollback to savepoint national;
 select pg_temp.expect('4n 0152''s answer with no list active: D and no session the same, row for row', 'same same',
   pg_temp.as_0152(null, 'd') || ' ' || pg_temp.as_0152(null, null));
+-- A malformed app.facility_id: 0155's status reads the session facility, so
+-- it raises where 0152's body (which never read it) answered. ehr-api sets
+-- none or a valid one, so production cannot reach it (Rahman's review of
+-- #347): the status answers as 0152's with no session facility, or a valid
+-- one with no items.
+select set_config('app.facility_id', 'not-a-facility-id', true) as c155_ignored \gset
+select pg_temp.expect('4ba a malformed app.facility_id: 0155''s status raises 22023, where 0152''s body answered',
+  '22023 Invalid facility request context | 0152''s: 3 rows',
+  pg_temp.try('select * from ehr.catalog_status()') || ' | 0152''s: '
+  || (select count(*) from pg_temp.status_0152()) || ' rows');
+select pg_temp.no_session();
 
 -- A session at A never writes B's items.
 select pg_temp.items_print('a') as c155_a_before, pg_temp.items_print('b') as c155_b_before \gset
@@ -1916,7 +1928,7 @@ rollback to savepoint undo;
 
 do $$
 declare
-  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 92 else 85 end;
+  wanted integer := case when exists (select 1 from pg_extension where extname = 'dblink') then 93 else 86 end;
 begin
   if currval('pg_temp.c155_passed') is distinct from wanted then
     raise exception '0155 facility items suite failed: % cases ran, % expected', currval('pg_temp.c155_passed'), wanted;
