@@ -438,5 +438,11 @@ by hand:
   file.
 
 ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an ANALYZE or autovacuum still running on
-one of the six when 0156 starts makes 0156 stop after 5 seconds with its busy refusal, nothing applied. The dry run
-tries again; the apply does not, so run the release again.
+one of the six when 0156 starts makes 0156 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
+held or queued on one of them. The dry run tries again; the apply does not, so run the release again.
+
+0156 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
+plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
+the tables' owner: only before any name-only row is saved, and only while 0156 is the newest applied file that needs it
+(with 0158 applied, 0158's undo comes first). After the undo, 0156's two lines leave `runtime-grants.sql` before the next
+role bootstrap, which otherwise fails (42883).

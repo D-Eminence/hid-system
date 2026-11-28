@@ -7,7 +7,10 @@
 -- The number is a booking, given in release order at integration; no
 -- migration number appears inside a function body or a CHECK, so
 -- renumbering leaves every md5. This file requires 0152's and 0153's
--- objects (0001-0153 applied); it does not need 0154 or 0155. It is
+-- objects (0001-0153 applied); it does not need 0154 or 0155. Staging
+-- now carries Release G's 0154 (75fbc62a), which alters none of the six
+-- tables and replaces none of the functions pinned here, so this branch
+-- is built and measured on 0001-0154. It is
 -- released alone, never with another file (Rahman's answer 1). The
 -- declaration is signed separately.
 --
@@ -115,7 +118,7 @@
 --    Billing's trigger on lab.work_items (0167) does not make this file
 --    refuse; it skips a null pair.
 -- 0159 (ORD-11, order notices; #345) ships before this file, but is not
--- on staging 0cfddcc9, so this branch cannot test with it. At #345's
+-- on staging 75fbc62a, so this branch cannot test with it. At #345's
 -- 5857690e (0159 unchanged since b99011fd) its triggers are on
 -- lab.result_releases, lab.result_invalidations, pharmacy.dispensings and
 -- pharmacy.dispensing_reversals, and its functions read ehr.lab_requests,
@@ -309,8 +312,11 @@
 -- UPDATE EXCLUSIVE, which section 1's NOWAIT cannot pass, and a NOWAIT
 -- request never cancels an autovacuum: the file stops after 5 seconds with
 -- the busy refusal, nothing applied (measured: behind an open ANALYZE of
--- lab.work_items, 5.0 s). The dry run tries again, up to 20 times in 5
--- minutes; the apply does not, so the release stops and is run again.
+-- lab.work_items, 5.0 s). So does DDL held or queued on one of the six
+-- (another lane's ALTER TABLE, say): section 0 opens no table, so it is
+-- section 1's NOWAIT that meets it (measured: 4.98 s). The dry run tries
+-- again, up to 20 times in 5 minutes; the apply does not, so the release
+-- stops and is run again.
 --
 -- NO ROWS READ AS THE MIGRATOR (Rahman's point 3). All six tables force row
 -- security; as a NOSUPERUSER NOBYPASSRLS owner, a count(*) runs the
@@ -578,17 +584,18 @@
 -- diagnosis-release-switch, which the migration rehearsal (CI) and
 -- check:db run on every build, as for every suite in that directory.
 --
--- Measured on throwaway PostgreSQL 16 with 0001-0153 applied and about
--- 20,000 rows of fictional data in each of the six tables, analysed; ten
--- runs with a superuser applier and ten with a NOSUPERUSER NOBYPASSRLS
--- applier that owns the tables:
--- - the hold, from section 1 to the end of COMMIT: 34-44 ms (median 39.1)
---   and 37-52 ms (median 40.1); the whole file 47-70 ms;
--- - in one run with each applier: section 0, before any lock, 14-22 ms;
---   the lock 1.2-1.4 ms; the size bound 0.9-1.0 ms; each pair's VALIDATE
---   2.0-8.4 ms and the route check's 8.7 ms (one scan of 20,000 rows
---   each); the two functions, their grants and comments 2.1-2.4 ms; the
---   post-checks 8.1-8.4 ms;
+-- Measured on throwaway PostgreSQL 16 with 0001-0154 applied (staging
+-- 75fbc62a's runner) and about 20,000 rows of fictional data in each of the
+-- six tables, analysed; ten runs with a superuser applier and ten with a
+-- NOSUPERUSER NOBYPASSRLS applier that owns the tables (re-taken with this
+-- file on 28 November 2026):
+-- - the hold, from section 1 to the end of COMMIT: 29.6-34.2 ms (median
+--   30.5) and 32.9-49.0 ms (median 34.9); the whole file 40.8-74.9 ms;
+-- - in one run with each applier: section 0, before any lock, 12.0-13.9
+--   ms; the lock 0.9-1.0 ms; section 1b's printed CHECKs 3.6 ms; the size
+--   bound 0.8 ms; the five pairs' VALIDATEs 12.3-12.4 ms and the route
+--   check's 6.6-6.8 ms (one scan of 20,000 rows each); the two functions,
+--   their grants and comments 1.4-1.8 ms; the post-checks 5.2-5.4 ms;
 -- - pg_locks before commit: ACCESS EXCLUSIVE (and VALIDATE's SHARE UPDATE
 --   EXCLUSIVE) on the six tables, and no other relation;
 -- - pg_stat_xact_user_tables before commit: no row inserted, updated or
@@ -600,11 +607,13 @@
 --   ehr.order_routes and lab.order_route_result_reports, whose policies let
 --   the owner read, it returned every row in 17 ms and 2.5 ms. So the file
 --   runs no policy per row;
--- - behind an open read of any one of the six tables, the file stops after
---   4.99-5.02 s with section 1's 55P03, nothing applied (both appliers);
---   with an earlier migration's lock held in the same transaction it stops
---   at once (25-32 ms) with the one-attempt text; the runner's dry run
---   retries it.
+-- - behind an open read of, or DDL held on, ehr.diagnoses or
+--   lab.order_route_result_reports, the file stops after 4.98-4.99 s with
+--   section 1's 55P03, nothing applied; with an earlier migration's lock
+--   held in the same transaction it stops at once (19-23 ms) with the
+--   one-attempt text; the runner's dry run behind DDL retries it and
+--   passes when the DDL is gone (the NOSUPERUSER NOBYPASSRLS owner, on
+--   0001-0154).
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000 and
 --    nothing applied), and the six tables' write counts so far, for

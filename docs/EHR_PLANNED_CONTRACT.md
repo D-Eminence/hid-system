@@ -2512,7 +2512,10 @@ above is the lab request's part.
     and `order_routes_kind_ck` now asks a lab request route for its name
     and both codes or neither.
   - The six are locked in one NOWAIT step with both busy refusals, each
-    starting "0156: ", which a dry run tries again. While they are held,
+    starting "0156: ", which a dry run tries again; nothing before it opens
+    a table (its preconditions read the catalog only, and the CHECKs'
+    printed definitions are compared under the locks), so DDL held on one
+    of the six meets the busy refusal too. While they are held,
     every read and write of the six waits, and so does nearly all lab-api
     work (35 policies on 16 lab tables join `lab.work_items`), and every
     write to the ten tables whose foreign keys point at the six (route
@@ -2526,8 +2529,9 @@ above is the lab request's part.
     cross-facility route access is checked, so even with it off. Whether
     such a statement waits depends on its rows: with one routed item and no
     consent, a count of `pharmacy.work_items` as the Pharmacy runtime waited;
-    at another facility it ran. The hold was 34-52 ms with 20,000
-    fictional rows in each table, and 133-184 ms with 150,000.
+    at another facility it ran. The hold was 30-49 ms with 20,000
+    fictional rows in each table, and 133-184 ms with 150,000 (on
+    0001-0154).
   - The file reads each of the six tables' size under the locks, without
     reading a row, and refuses (55000) while an analysed one has
     `pg_class.reltuples` above 5,000,000, or one never analysed (`reltuples`
@@ -2560,7 +2564,7 @@ above is the lab request's part.
     triggers on the six, are pinned by md5; each already passes a null pair
     through.
   - 0159 (order notices, #345) ships first but is not on staging
-    `0cfddcc9`. At `5857690e` no 0159 function reads a code column of the
+    `75fbc62a`. At `5857690e` no 0159 function reads a code column of the
     six (they read by id, and the request's `test_display`), so none is
     pinned. Owed at integration on 0159: a `name-only-codes` case that
     releases a name-only result with no row in `ehr.order_notice_gaps`
