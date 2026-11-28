@@ -72,10 +72,15 @@
 --    - every other pick (ICD-10 or any other system) comes back as stored;
 --    - the limit applies after picks are left out.
 --    The clinical owner confirmed this on 27 November 2026: while a release
---    is active, an ICD-11 pick the release does not hold is left out of the
---    list, so a clinician is never offered an invalid code again. The
---    diagnosis saved with that code stays recorded on the chart
---    (ehr.diagnoses is not touched), and so does the pick's row.
+--    is active, an ICD-11 pick whose first code the active release does not
+--    hold is left out of the list. What is checked is only that first code
+--    of a pick saved as 'ICD-11' exactly: the rest of a post-coordinated
+--    code (after & or /) is not checked (the list holds stem codes only),
+--    and a pick saved under another spelling of the code system ('icd-11',
+--    say) comes back as stored, as any other code system does (Rahman's
+--    7230409912, item 3). The diagnosis saved with a left-out code stays
+--    recorded on the chart (ehr.diagnoses is not touched), and so does the
+--    pick's row.
 --    It restates SECURITY DEFINER, search_path and STABLE (without STABLE,
 --    CREATE OR REPLACE makes it volatile), and the post-check reads
 --    provolatile, as 0152 does. It ships before any second ICD-11 release

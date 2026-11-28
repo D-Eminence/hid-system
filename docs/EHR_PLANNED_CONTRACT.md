@@ -2624,10 +2624,17 @@ above is the lab request's part.
   - There is no in-list flag: a dropped code is left out instead, so the
     columns stay the same.
   - Confirmed by the clinical owner on 27 November 2026: while a release is
-    active, an `ICD-11` pick the release does not hold is left out of the
-    list, so a clinician is never offered an invalid code again. The
-    diagnosis saved with it stays recorded on the chart (`ehr.diagnoses` is
-    not touched), and so does the pick's row.
+    active, an `ICD-11` pick whose first code the active release does not
+    hold is left out of the list. Only that first code of a pick saved as
+    `ICD-11` exactly is checked: the rest of a post-coordinated code (after
+    `&` or `/`) is not (the list holds stem codes only), and a pick saved
+    under another spelling of the code system (`icd-11`) comes back as
+    saved, as any other code system does. `codeStatus` follows the same
+    rule: `in_list` for a post-coordinated code whose first code the
+    release holds, whatever follows it, and `not_checked` for another
+    spelling of the code system. The diagnosis saved with a left-out
+    code stays recorded on the chart (`ehr.diagnoses` is not touched), and
+    so does the pick's row.
   - It ships before any second ICD-11 release is loaded.
 - **One way once used.** The first time either setting goes on in
   production is recorded, with the time, on hid-system#258 and in the next
