@@ -271,7 +271,21 @@
 -- whole transaction, so section 0 keeps the counts it finds (an earlier
 -- file's writes, in a dry run of several files) in a setting for this
 -- transaction only (hid.m0156_writes), and section 9 compares with them.
--- The size bound needs no such baseline. In a fresh install a table that an
+-- The size bound needs no such baseline.
+-- ONE TRANSACTION. The file works only inside one transaction: the
+-- runner's (plan, dry run and apply each run a file in one), the
+-- rehearsal's, the suites' (psql inside BEGIN), or psql --single-transaction
+-- (-1) with ON_ERROR_STOP. 0096 has the same dependency. Under plain
+-- psql -f each statement commits on its own, and section 0's mark
+-- (hid.m0156_writes) is gone by section 1: section 1 then refuses before
+-- any lock or change (55000 "0156: runs only inside one transaction ...;
+-- nothing applied"), and with ON_ERROR_STOP psql stops there. Without
+-- ON_ERROR_STOP psql goes on: sections 3-8 would each commit, and section 9
+-- refuses with a "0156: " 55000 that says so. That leaves the schema
+-- changed with no ledger row, and the runner then answers "0156: already
+-- applied"; the owner decides from there (the undo below, or a ledger row
+-- by hand). Do not run it that way.
+-- In a fresh install a table that an
 -- earlier file wrote rows to is never analysed and has pages: on Amazon RDS
 -- (where the role rds_superuser exists) 0102 seeds the sealed demo story,
 -- with 3 diagnoses and 3 lab requests (0102:813-886) and, through the order
@@ -548,13 +562,16 @@ begin
   end if;
   -- g. The six tables' writes so far in this transaction (an earlier file's, in a dry run of several files), kept
   -- for this transaction only, so that section 9 counts only what is written while this file runs.
+  -- It is also the mark that sections 1 and 9 look for: set for this transaction only, it is gone in a later
+  -- statement that runs in a transaction of its own.
   perform set_config('hid.m0156_writes',
-    (select jsonb_object_agg(statistics.relid::text,
-                             statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del)::text
-       from pg_stat_xact_user_tables statistics
-      where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
-                                 'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
-                                 'lab.order_route_result_reports'::regclass)), true);
+    coalesce((select jsonb_object_agg(statistics.relid::text,
+                                      statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del)::text
+                from pg_stat_xact_user_tables statistics
+               where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass,
+                                          'ehr.order_routes'::regclass, 'lab.work_items'::regclass,
+                                          'lab.work_item_requested_tests'::regclass,
+                                          'lab.order_route_result_reports'::regclass)), '{}'), true);
 end
 $$;
 
@@ -573,6 +590,13 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
 begin
+  -- One transaction only: section 0's mark is set for its transaction alone, so without it each statement of this
+  -- file would commit on its own (plain psql -f). Refused here, before any lock or change.
+  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+    raise exception using errcode = '55000',
+      message = '0156: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+        || 'nothing applied';
+  end if;
   loop
     attempt := attempt + 1;
     begin
@@ -944,14 +968,20 @@ begin
     raise exception using errcode = '55000', message = '0156: these functions changed: ' || mismatch;
   end if;
   -- No row of the six tables inserted, updated or deleted while this file ran (it has no DML): the counts against
-  -- section 0's, so an earlier file's writes in the same transaction are not counted.
+  -- section 0's, so an earlier file's writes in the same transaction are not counted. Without section 0's counts
+  -- this file did not run inside one transaction (section 1 refuses that, but psql without ON_ERROR_STOP goes on).
+  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+    raise exception using errcode = '55000',
+      message = '0156: section 0''s counts are gone, so this file did not run inside one transaction; what ran before '
+        || 'this check is committed and no ledger row is written (see the header, "One transaction")';
+  end if;
   select string_agg(statistics.relid::regclass::text, ', ' order by statistics.relid::regclass::text) into mismatch
     from pg_stat_xact_user_tables statistics
    where statistics.relid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                               'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
                               'lab.order_route_result_reports'::regclass)
      and statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del
-         > coalesce((current_setting('hid.m0156_writes')::jsonb ->> statistics.relid::text)::bigint, 0);
+         > coalesce((current_setting('hid.m0156_writes', true)::jsonb ->> statistics.relid::text)::bigint, 0);
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0156: rows were written while this file ran: ' || mismatch;
   end if;
