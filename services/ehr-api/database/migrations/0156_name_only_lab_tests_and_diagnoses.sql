@@ -178,8 +178,30 @@
 -- row-level security policy joins one of them. After Release E, 35 policies
 -- on 16 lab tables join lab.work_items, so nearly all lab-api work waits:
 -- result entry, verification and release included (Rahman's 7167493074,
--- item 3). Such a read by a superuser or BYPASSRLS role does not wait (no
--- policy runs); the services' runtime roles do. Writes to the ten tables
+-- item 3). Policies that look a row up in one of the six through a function
+-- wait too, when a row takes them to that lookup (Rahman's 7230409912, item
+-- 1): for a row at the session's facility whose consent check fails (routed
+-- work, or a lapsed consent), pharmacy.work_item_allows and
+-- pharmacy.context_allows look in ehr.order_routes (ehr.order_route_allows,
+-- ehr.order_route_access_allows) before ehr.order_route_access_open() is
+-- checked, so even with cross-facility route access off. That is 14
+-- policies on 7 pharmacy tables (pharmacy.work_items, work_item_events,
+-- work_item_acceptances, dispensings, dispensing_reversals, outbox_events
+-- and imported_medication_evidence), so pharmacy-api's reads and writes,
+-- and through lab.context_allows 4 on lab.imported_evidence and
+-- lab.imported_observations, Lab's imported evidence. Whether such a
+-- statement waits depends on the rows it meets. Measured on 0001-0154
+-- behind 0156's open transaction (cross-facility route access off,
+-- lock_timeout 1 s, each statement run): a count(*) as the Pharmacy runtime
+-- at the pharmacy waited on pharmacy.work_items (one routed item, no
+-- consent) and on pharmacy.outbox_events (one row, no consent), and as the
+-- Lab runtime on lab.imported_evidence (one row, no consent); the same
+-- count at another facility, or on a pharmacy table with no row, ran in
+-- 10-13 ms. Every policy's functions followed to the six through the
+-- catalogue (three levels): no other table's policy reaches them (ehr's
+-- own context_allows reads no route). Such a read by a superuser or
+-- BYPASSRLS role does not wait (no policy runs); the services' runtime
+-- roles do. Writes to the ten tables
 -- whose foreign keys point at the six wait too: the key check locks the
 -- row it points at FOR KEY SHARE, which takes ROW SHARE on that table
 -- (measured: a ROW SHARE request on ehr.order_routes waited):

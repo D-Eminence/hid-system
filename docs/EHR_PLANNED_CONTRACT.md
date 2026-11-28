@@ -2517,8 +2517,17 @@ above is the lab request's part.
     work (35 policies on 16 lab tables join `lab.work_items`), and every
     write to the ten tables whose foreign keys point at the six (route
     events, accessions, test executions, pharmacy work items and others;
-    0156's header lists them). The hold was
-    34-52 ms with 20,000 fictional rows in each table.
+    0156's header lists them). So does pharmacy-api's work, and Lab's
+    imported evidence, on any row at the session's facility whose consent
+    check fails (routed work, or a lapsed consent): 14 policies on 7
+    pharmacy tables (`pharmacy.work_item_allows`, `pharmacy.context_allows`)
+    and 4 on `lab.imported_evidence` and `lab.imported_observations`
+    (`lab.context_allows`) look that row up in `ehr.order_routes`, before
+    cross-facility route access is checked, so even with it off. Whether
+    such a statement waits depends on its rows: with one routed item and no
+    consent, a count of `pharmacy.work_items` as the Pharmacy runtime waited;
+    at another facility it ran. The hold was 34-52 ms with 20,000
+    fictional rows in each table, and 133-184 ms with 150,000.
   - The file reads each of the six tables' size under the locks, without
     reading a row, and refuses (55000) while an analysed one has
     `pg_class.reltuples` above 5,000,000, or one never analysed (`reltuples`
