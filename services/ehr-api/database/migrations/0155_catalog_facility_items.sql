@@ -238,7 +238,11 @@
 --    false and row_version = row_version + 1 (only those two columns change,
 --    so the guard lets it through, and the "changed" columns keep their
 --    all-or-none CHECK); restore FORCE. Under FORCE, the owner's UPDATE
---    changes 0 rows (Rahman's test).
+--    changes 0 rows (Rahman's test). Then check, in the same transaction,
+--    and raise (so nothing is kept) unless no active item remains and
+--    relforcerowsecurity is true again, as suite cases 6a and 6c check:
+--    without FORCE lifted the withdrawal would change 0 rows silently
+--    (Rahman's review of #347).
 -- The table, F5, F6 and the code stay; the ledger row stays.
 -- Images: ehr-api, lab-api and identity-api can roll back to Release E's,
 -- which never read the table. Rollback floor: once a facility lab test has

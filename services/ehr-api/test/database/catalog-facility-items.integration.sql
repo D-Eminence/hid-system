@@ -1870,6 +1870,16 @@ alter table ehr.catalog_facility_items no force row level security;
 update ehr.catalog_facility_items set active = false, row_version = row_version + 1 where active;
 select :ROW_COUNT as c155_withdrawn \gset
 alter table ehr.catalog_facility_items force row level security;
+-- The check after step 3, as the header's undo says: no active item remains
+-- (the owner reads every row through its read policy) and FORCE is back.
+do $$
+begin
+  if exists (select 1 from ehr.catalog_facility_items where active)
+     or not (select relation.relforcerowsecurity from pg_class relation
+              where relation.oid = 'ehr.catalog_facility_items'::regclass) then
+    raise exception using errcode = '55000', message = '0155 undo: an item is still active, or FORCE is not back';
+  end if;
+end $$;
 reset role;
 select pg_temp.expect('6a the undo withdrew every active item with FORCE lifted, and restored FORCE', :'c155_active' || ' | true',
   :'c155_withdrawn' || ' | ' || (select relforcerowsecurity::text from pg_class
