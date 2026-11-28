@@ -149,8 +149,9 @@
 --    platform.legal_holds' owner (whose policy alone reads the holds), with
 --    EXECUTE for this file's owner only, as 0141's.
 --
--- 0. Preconditions (catalog reads only, no table lock; 55000, or 42501 for
---    the owner; nothing applied): 0154 applied (its marker:
+-- 0. Preconditions (catalog reads, and one read of auth.permissions, all
+--    before any lock this file takes; 55000, or 42501 for the owner;
+--    nothing applied): 0154 applied (its marker:
 --    pharmacy.dispensings.fill_number, smallint NOT NULL); not applied yet,
 --    and none of this file's names in use; platform.legal_holds and its
 --    owner policy (as 0141); every column the bodies read, by name and type
@@ -163,7 +164,17 @@
 --    work-item tables, the lab tables the own path reads, the three route
 --    tables, the order tables, identity.patients, the memberships and the
 --    audit log, owning or able to run every pinned function, with CREATE on
---    ehr; no hid_ role but a superuser a member of that owner.
+--    ehr; no hid_ role but a superuser a member of that owner; and (j) the
+--    two permission codes the definers ask for exist and are active. That
+--    one reads a table, auth.permissions (and its key index), and was in
+--    section 3 under the locks; it moved here (Rahman's 7230720975 item 4)
+--    because a plain REINDEX of auth.permissions_pkey, compatible with an
+--    ACCESS SHARE on the table, made section 3 wait for the runner's
+--    lock_timeout while this file held SHARE ROW EXCLUSIVE on the trigger
+--    tables and identity.patients, stalling releases, dispensings and
+--    patient writes, and then refuse with a lock timeout the dry run does
+--    not retry. Here it waits holding nothing of this file's. Its ACCESS
+--    SHARE lasts until commit and stops only DDL on auth.permissions.
 -- 1. Act as the owner for the rest of the transaction.
 -- 2. Locks (below).
 -- 3. Under the locks: 0154's fill_number CHECK by its definition (printing
@@ -171,8 +182,7 @@
 --    lab.order_route_result_reports and pharmacy.order_route_dispensing_reports
 --    by name and md5 of command, permissive flag, roles and printed
 --    expressions (0154's 3c form): today 0086's four command policies on
---    each, none restrictive, no other; the two permission codes exist and
---    are active.
+--    each, none restrictive, no other.
 -- 4. N1-N3, the switch row (on), then N4's functions and triggers.
 -- 5. N5-N7.
 -- 6. Grants and comments (here and in runtime-grants.sql).
@@ -188,9 +198,9 @@
 --
 -- Locks. Section 2, one DO block, each attempt in its own subtransaction:
 -- ACCESS SHARE NOWAIT on ehr.order_routes, lab.order_route_result_reports,
--- pharmacy.order_route_dispensing_reports (section 3 prints their policies),
--- auth.permissions (section 3 reads the two codes) and platform.legal_holds
--- (the post-check prints its owner policy); then SHARE ROW
+-- pharmacy.order_route_dispensing_reports (section 3 prints their policies)
+-- and platform.legal_holds (the post-check prints its owner policy); then
+-- SHARE ROW
 -- EXCLUSIVE NOWAIT on lab.result_releases, lab.result_invalidations,
 -- pharmacy.dispensings and pharmacy.dispensing_reversals (CREATE TRIGGER;
 -- it also covers the print of 0154's CHECK) and identity.patients (the new
@@ -203,7 +213,8 @@
 -- its own ledger table aside), one attempt and no sleep: 55P03 "0159: ...
 -- so it does not wait; nothing applied; ..." at once. Both texts end as the
 -- runner's busy-refusal pattern wants (services/ehr-api/scripts/
--- dry-run-attempts.mjs). Not ehr.lab_requests or ehr.prescriptions: no
+-- dry-run-attempts.mjs). Not auth.permissions: section 0 reads it, before
+-- any lock (above). Not ehr.lab_requests or ehr.prescriptions: no
 -- trigger reads them, and the definers are plpgsql, so creating them opens
 -- no table. No new function declares a %ROWTYPE or %TYPE, so compiling one
 -- opens no table either.
@@ -214,8 +225,10 @@
 -- stops only DDL). Nothing fails unless its own lock_timeout or
 -- statement_timeout is shorter than the hold. Behind an open writer of one
 -- of the five tables, an autovacuum of one (SHARE UPDATE EXCLUSIVE), or DDL
--- on any of the ten, the file stops
--- after 5 seconds, nothing applied. In the dry run the locks last until the
+-- on any of the nine section 2 locks, the file stops after 5 seconds,
+-- nothing applied. DDL on auth.permissions, or a REINDEX of its key, makes
+-- section 0's read wait instead, holding nothing of this file's, until the
+-- runner's lock_timeout. In the dry run the locks last until the
 -- dry run ends. 0159 ships in a release of its own, so the dry-run hold is
 -- 0159's alone.
 -- Measured on throwaway PostgreSQL 16, Release E with 0154 and the runtime
@@ -572,6 +585,16 @@ begin
       message = format('0159: these roles are members of %s, the owner of the tables this file reads: %s',
         pg_get_userbyid(owner_oid), missing);
   end if;
+  -- j. The two permission codes the definers ask for exist and are active
+  -- (this file adds no role row and pins no role list). The one table read
+  -- of this section, here before any lock this file takes, so that a busy
+  -- auth.permissions or its key index (a REINDEX) makes it wait holding
+  -- nothing (Rahman's 7230720975 item 4).
+  if (select count(*) from auth.permissions permission_row
+       where permission_row.code in ('ehr.lab-request.read', 'ehr.prescription.read') and permission_row.active) <> 2 then
+    raise exception using errcode = '55000',
+      message = '0159: the permissions ehr.lab-request.read and ehr.prescription.read are not both active';
+  end if;
   raise notice '0159: preconditions checked; applier %; owner %', current_user, pg_get_userbyid(owner_oid);
 end
 $$;
@@ -589,7 +612,7 @@ begin
 end
 $$;
 
--- 2. Locks (see Locks), NOWAIT, at most 5 s: ACCESS SHARE on the five
+-- 2. Locks (see Locks), NOWAIT, at most 5 s: ACCESS SHARE on the four
 -- tables section 3 and the post-check read, then SHARE ROW EXCLUSIVE on the
 -- five this file adds a trigger or a foreign key to, so an attempt that
 -- fails never holds the strong ones. A failed attempt's subtransaction
@@ -615,7 +638,7 @@ begin
     attempt := attempt + 1;
     begin
       lock table ehr.order_routes, lab.order_route_result_reports, pharmacy.order_route_dispensing_reports,
-        auth.permissions, platform.legal_holds in access share mode nowait;
+        platform.legal_holds in access share mode nowait;
       lock table lab.result_releases, lab.result_invalidations, pharmacy.dispensings, pharmacy.dispensing_reversals,
         identity.patients in share row exclusive mode nowait;
       exit;
@@ -623,14 +646,14 @@ begin
       if holding then
         raise exception using errcode = '55P03',
           message = '0159: a lab result, dispensing or patient table, or a table 0159 reads (the order routes, '
-            || 'their reports, the permissions or the legal holds), is busy, and this transaction already holds an earlier '
-            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
+            || 'their reports or the legal holds), is busy, and this transaction already holds an earlier migration''s '
+            || 'locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
           message = '0159: a lab result, dispensing or patient table, or a table 0159 reads (the order routes, '
-            || 'their reports, the permissions or the legal holds), stayed busy for 5 seconds; nothing applied; run the release '
-            || 'again at a quieter time';
+            || 'their reports or the legal holds), stayed busy for 5 seconds; nothing applied; run the release again at a '
+            || 'quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -640,8 +663,8 @@ $$;
 
 -- 3. Under the locks: what prints a CHECK or a policy (pg_get_constraintdef
 -- and pg_get_expr open the table they print for; every table printed here
--- is held by section 2), and the two permission codes. Each failure raises
--- 55000 and nothing is applied.
+-- is held by section 2). Each failure raises 55000 and nothing is applied.
+-- The permission codes are read in section 0, before the locks.
 do $$
 declare
   owner_oid oid := (select relation.relowner from pg_class relation where relation.oid = 'pharmacy.work_items'::regclass);
@@ -709,13 +732,6 @@ begin
     raise exception using errcode = '55000',
       message = format('0159: the policies of ehr.order_routes, lab.order_route_result_reports or '
         || 'pharmacy.order_route_dispensing_reports are not 0086''s: %s', mismatch);
-  end if;
-  -- c. The two permission codes the definers ask for exist and are active
-  -- (this file adds no role row and pins no role list).
-  if (select count(*) from auth.permissions permission_row
-       where permission_row.code in ('ehr.lab-request.read', 'ehr.prescription.read') and permission_row.active) <> 2 then
-    raise exception using errcode = '55000',
-      message = '0159: the permissions ehr.lab-request.read and ehr.prescription.read are not both active';
   end if;
 end
 $$;
