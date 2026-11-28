@@ -2057,14 +2057,38 @@ file released alone.
   and whether 0167 should skip a routed prescription's `HID-FACILITY` code
   from another facility.
 - **Release and rollback:** 0155, then ehr-api, lab-api (the sensitive
-  list) and identity-api, then the website. Release E's images never read
-  the table and get the same status answer while a facility has no items,
-  so they can be rolled back to, with one floor: **once a facility lab
-  test has been ordered, ehr-api and lab-api stay at or above 0155's
-  images**, because Release E's lists do not hide a dotted or kit name.
+  list) and identity-api, then the website. Release G's (and E's) images
+  never read the table and get the same status answer while a facility has
+  no items, so they can be rolled back to, until the floor binds:
+  - **The floor:** once a facility lab test has been ordered **or a
+    facility medicine prescribed**, no rollback may restore images from
+    before 0155's. Their sensitive lists hide neither a dotted or kit test
+    name nor most facility medicines' names, and a facility item's code is
+    a UUID, so only its name can hide it (Release E's ehr-api shows
+    "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP").
+  - **It binds the whole receipt, not one component.** A rollback restores
+    every component's image from one receipt
+    (`COMPLETE_ROLLBACK_TARGET_REQUIRED`), so once the floor binds no
+    receipt from before 0155's images may be restored, identity-api's
+    included.
+  - **Whether it binds** is this query, recorded in the release
+    declaration and run before any rollback candidate is approved, as a
+    role that reads every row (both tables force row-level security: as
+    their NOSUPERUSER NOBYPASSRLS owner, or as a runtime, it answers
+    `false`):
+
+    ```sql
+    select exists (select 1 from ehr.lab_requests
+                    where upper(btrim(test_code_system)) = 'HID-FACILITY')
+        or exists (select 1 from ehr.prescriptions
+                    where upper(btrim(medication_code_system)) = 'HID-FACILITY')
+        as floor_binds;
+    ```
+
   Withdrawing items stops new orders only; recorded requests and results
   keep their names. 0155's undo (owner-signed) removes admin's row, puts
-  back 0152's status and may withdraw every item; the table stays.
+  back 0152's status and may withdraw every item, then checks that no
+  item is active and FORCE is back; the table stays.
 - **Not in this slice:** lab tests and diagnoses by name only (0156),
   `ehr.duplicate_class_rules` (ORD-10 phase 2, waiting on the WHOCC
   terms), and the screens (the admin screen, "Added by this facility" in

@@ -244,10 +244,27 @@
 --    without FORCE lifted the withdrawal would change 0 rows silently
 --    (Rahman's review of #347).
 -- The table, F5, F6 and the code stay; the ledger row stays.
--- Images: ehr-api, lab-api and identity-api can roll back to Release E's,
--- which never read the table. Rollback floor: once a facility lab test has
--- been ordered, ehr-api and lab-api stay at or above 0155's images, because
--- Release E's sensitive-test lists do not hide a dotted or kit name.
+-- Images: ehr-api, lab-api and identity-api can roll back to Release G's
+-- (and E's), which never read the table, until the floor binds. Rollback
+-- floor (Rahman's review of #347, item 5): once a facility lab test has
+-- been ordered or a facility medicine prescribed, no rollback may restore
+-- images from before 0155's. Those images' sensitive lists hide neither a
+-- dotted or kit test name nor most facility medicines' names (their code is
+-- a UUID, so only the name can hide them: Release E's ehr-api shows
+-- "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP"). The
+-- release's rollback restores the whole set of images from one receipt
+-- (COMPLETE_ROLLBACK_TARGET_REQUIRED, scripts/production_deployment.py), so
+-- the floor binds the whole receipt, not one component: once it binds, no
+-- receipt from before 0155's images may be restored, identity-api's
+-- included. Whether it binds is this query, recorded in the release
+-- declaration and run before any rollback candidate is approved, as a role
+-- that reads every row: both tables force row-level security, so as their
+-- NOSUPERUSER NOBYPASSRLS owner, or as a runtime, it answers false.
+--   select exists (select 1 from ehr.lab_requests
+--                   where upper(btrim(test_code_system)) = 'HID-FACILITY')
+--       or exists (select 1 from ehr.prescriptions
+--                   where upper(btrim(medication_code_system)) = 'HID-FACILITY')
+--       as floor_binds;
 -- Withdrawing items (step 3) stops new orders only; recorded requests and
 -- results keep their names.
 --
