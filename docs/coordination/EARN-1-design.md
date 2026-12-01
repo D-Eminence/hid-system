@@ -831,7 +831,7 @@ The API client is `createApiClient({clientId:'partner-web', sessionMode:'cookie'
   - B: activate it as written.
   - **Recommend A.** Note that with A, **no partner can use earn. beyond the agreement page until a version is activated**, so legal sign-off is on the go-live path.
   - Re-acceptance is required only when a new version is flagged `requires_reacceptance`.
-- **Q-O7 Ops mailbox for acceptance records.** A: a healthidentitydirectory.com address (for example partners@). B: keep hidirectoryhq@gmail.com. **Recommend A.** The mailbox receives ids and an admin link only.
+- **Q-O7 Ops mailbox for acceptance records.** A: a healthidentitydirectory.com address (for example partners@). B: keep the current Gmail operations address. **Recommend A.** The mailbox receives ids and an admin link only.
 - **Q-O8 Supabase data.** The Step 0 counts in §8 are **mandatory** before this is answered, and the recovered code suggests real invitees exist.
   - A: start fresh and re-invite, only if the counts show no real data.
   - B: import as in §8.
