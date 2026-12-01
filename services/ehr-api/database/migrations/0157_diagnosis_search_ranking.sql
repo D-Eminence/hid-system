@@ -201,13 +201,25 @@
 -- entry's clauses (the second addendum's rule for them): "hiv disease
 -- clinical stage 4 tuberculosis w/o malaria" puts the 1C62.3 family
 -- (without mention of tuberculosis or malaria) first, as 9d770116 does
--- (0152 put 1C60.3 first). Four problems 0152 already has in which entries
--- match, outside 0157 (Ola tracks them separately; the fix is our other
--- names in #342, or reading q's shorthand in a later file): "w/o" makes o a
--- word that must match; ca matches calculus, so "bladder ca" puts a stone
--- first; "1C62.3 hiv", a code and a word, is not a code, so 1C62.2 comes
--- first; and "gestational hypertension with proteinuria" matches only "...
--- without hypertension" entries.
+-- (0152 put 1C60.3 first). And a q with both words counts its other words
+-- outside the entries' clauses (the second addendum's rule for them), so a
+-- site that ICD-11 writes inside a clause no longer counts for the entry
+-- meant: "laceration of forearm w/o foreign body with infection" puts
+-- NC31.1 Laceration with foreign body of forearm first and NC31.0 second,
+-- as 0152 does (9d770116 put NC31.0 first); without the "with ..." tail
+-- NC31.0 comes first. Of 255 such queries that match (the 24 "Laceration
+-- or Puncture wound without foreign body of ..." titles, typed "<kind> of
+-- <site> w/o foreign body with ...", with four forms of w/o and three
+-- tails), the entry meant comes first in 45, as on 0152 (255 on
+-- 9d770116), and lower than on 0152 in 12. A rule for it is for a later
+-- file (the fourth addendum is the last 0157 rule). Four problems 0152
+-- already has in which entries match, outside 0157 (Ola tracks them
+-- separately; the fix is our other names in #342, or reading q's shorthand
+-- in a later file): "w/o" makes o a word that must match; ca matches
+-- calculus, so "bladder ca" puts a stone first; "1C62.3 hiv", a code and a
+-- word, is not a code, so 1C62.2 comes first; and "gestational
+-- hypertension with proteinuria" matches only "... without hypertension"
+-- entries.
 --
 -- Locks: none on tables. The search stays PL/pgSQL, as 0152 made it. The
 -- runner leaves check_function_bodies on, and for PL/pgSQL that check is
