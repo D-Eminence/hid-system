@@ -7,9 +7,10 @@
 -- (Ola, 26 November 2026, 13:20 UTC) is the plan, Ola's addendum there
 -- (27 November 2026, 10:10 UTC, from the build's clinical review) changes
 -- fix 2's count twice, her second addendum (27 November 2026, 16:20 UTC,
--- from the first addendum's review) narrows both changes, and her third
+-- from the first addendum's review) narrows both changes, her third
 -- (27 November 2026, 19:20 UTC, from the second's review) reads shorthand
--- in the count (below).
+-- in the count, and her fourth and last (28 November 2026, 18:50 UTC, from
+-- the third's build) counts the words q excludes by polarity (below).
 -- Written on 0152 (#320).
 -- The number is a booking, given at integration in release order; neither
 -- function body names 0152 or 0157 (both name only 0149, the helper's file,
@@ -57,36 +58,58 @@
 --    but not stopped at 6; on the second attempt, the words as shortened, as
 --    the match uses them) is counted for each entry when it starts one of
 --    the words the count reads, never a code part. Those are the entry's own
---    words. But when q has the word with and not the word without, each
---    "without ..." clause of its title and of our other names is taken out
---    first: the word without, split as q is, up to the next , or ; or the
---    next word with, or the end (a , is put before each word with, so the
---    clause's pattern needs no nested look-around). Ola's addenda: with
---    starts without, so "hiv disease clinical stage 4 with tuberculosis and
---    malaria" put 1C62.3, "... without mention of tuberculosis or malaria",
---    first, and "calculus of bile duct with cholangitis and cholecystitis"
---    put DC11.6, "... without cholangitis or cholecystitis", first. Any
---    other q counts every word (the second addendum: taken out for every q,
---    a clause also took the site of "Laceration without foreign body of
---    forearm" and the pelvic ring of the stable pelvic fractures), so
---    "laceration of forearm" keeps NC31.0 third, "pelvic fracture" 0152's
---    order, "spontaneous abortion complete w/o complication" JA00.09 first,
---    and "meconium without ileus" still puts KB87.1 Meconium plug without
---    ileus first. A clause ends at the next
---    word with, so 6A02.2 "... without disorder of intellectual development
---    and with impaired functional language" still names functional and
---    language. That list is made once per row, beside the entry's own words,
---    only for such a q and only for an entry with the letters without in its
---    title or other names (the 2026-01 release has 260 such titles and no
---    such other name); every other entry's count reads its own words. Fix
---    1's whole-word check still reads all of the entry's own words. For a q
---    of one word, or of an ICD-11 code's shape (the first key's shape, with
---    a digit third, as every ICD-11 code has: "ME24.A", "KA21.2", "1C62.3",
---    "NC31 0"), every entry counts 0, so such a q keeps 0152's order (Ola,
---    clinical owner: a clinician who types a code fragment such as "1a"
---    usually means the code, so 1A00 Cholera stays before GC51.00 Female
---    Genital Mutilation Type 1a; and the addendum: "ME24.A", counted as two
---    words, put its own subcodes in rows 2-5 behind other ME24 entries).
+--    words. But when q has the word with, each "without ..." clause of its
+--    title and of our other names is taken out first: the word without,
+--    split as q is, up to the next , or ; or the next word with, or the end
+--    (a , is put before each word with, so the clause's pattern needs no
+--    nested look-around). Ola's addenda: with starts without, so "hiv
+--    disease clinical stage 4 with tuberculosis and malaria" put 1C62.3,
+--    "... without mention of tuberculosis or malaria", first, and "calculus
+--    of bile duct with cholangitis and cholecystitis" put DC11.6, "...
+--    without cholangitis or cholecystitis", first. A q without the word with
+--    counts every word of the entry (the second addendum: taken out for
+--    every q, a clause also took the site of "Laceration without foreign
+--    body of forearm" and the pelvic ring of the stable pelvic fractures),
+--    so "laceration of forearm" keeps NC31.0 third, "pelvic fracture"
+--    0152's order and "spontaneous abortion complete w/o complication"
+--    JA00.09 first. A clause ends at the next word with, so 6A02.2 "...
+--    without disorder of intellectual development and with impaired
+--    functional language" still names functional and language. That list is
+--    made once per row, beside the entry's own words, only for such a q and
+--    only for an entry with the letters without in its title or other names
+--    (the 2026-01 release has 260 such titles and no such other name); every
+--    other entry's count reads its own words. Fix 1's whole-word check still
+--    reads all of the entry's own words.
+--    Polarity (the fourth addendum): q's own "without ..." clauses, read as
+--    an entry's are (the word without, or its shorthand as read below, to
+--    the next , or ; or the next word with, or the end), hold the words the
+--    clinician excludes. Those words (the word without itself never counts)
+--    count only when they start a word of one of the entry's own "without
+--    ..." clauses (the word without not among them either); every other
+--    word of q counts as above: in the words outside the entry's clauses
+--    when q has the word with, and in all its words otherwise. Before (the
+--    second addendum), a q with the word without counted every word of q in
+--    every word of the entry, so an excluded word still counted toward the
+--    entries that assert it: "hiv disease clinical stage 4 with tuberculosis
+--    w/o malaria", or with the word without, put the 1C62.3 family (without
+--    mention of tuberculosis or malaria) first and 1C60.3 5th (2nd on 0152).
+--    Now the 1C60.3 family comes first, then the malaria entries, then
+--    1C62.3's. "meconium without ileus" still puts KB87.1 Meconium plug
+--    without ileus first, now by its clause (it names meconium and ileus,
+--    and KB87.2 Meconium ileus without perforation only meconium), and
+--    "laceration of forearm w/o foreign body" NC31.0 before NC31.1. The
+--    words of the entry's clauses are listed once per row, only for a q
+--    with excluded words and only for an entry with the letters without in
+--    its title or other names. A q with no word without has no excluded
+--    word, and its count is as before.
+--    For a q of one word, or of an ICD-11 code's shape (the first key's
+--    shape, with a digit third, as every ICD-11 code has: "ME24.A",
+--    "KA21.2", "1C62.3", "NC31 0"), every entry counts 0, so such a q keeps
+--    0152's order (Ola, clinical owner: a clinician who types a code
+--    fragment such as "1a" usually means the code, so 1A00 Cholera stays
+--    before GC51.00 Female Genital Mutilation Type 1a; and the addendum:
+--    "ME24.A", counted as two words, put its own subcodes in rows 2-5 behind
+--    other ME24 entries).
 --    Four letters or digits, a space and one or two more have the first
 --    key's shape too, but no digit third, so "type 1", "lung ca" and "loss
 --    of" are counted (the second addendum).
@@ -97,15 +120,18 @@
 --    before, no digit just after) as the word with, so the stray o or out is
 --    no word of the count. "w/" before a word is with and that word:
 --    "w/oedema" is with oedema, never without, and "w/o2" with o2; "hw/o"
---    and "w/2" stay as typed. The clause rule reads the words so read: "...
---    with chronic hepatitis w/o cirrhosis" has both words, so every word
---    counts and DB95.11 (without cirrhosis) comes before DB95.10, where
---    edd1adc5 took its clause out and put it 4th; "... w/ tuberculosis and
---    malaria" has the word with, so 1C62.3's clause is out. Before, the o of
---    "w/o" also started Other, of and or. The match, "is q" and "starts with
---    q" still read q as searched (w and o), so which entries match, how many
---    and more never change. Neither pattern has a backslash or a nested
---    look-around.
+--    and "w/2" stay as typed. The rules above read the words so read, and
+--    q's own clauses start at "w/o" as at the word without: "... with
+--    chronic hepatitis w/o cirrhosis" excludes cirrhosis, so DB95.11
+--    (without cirrhosis) comes first, and DB95.10 (with cirrhosis) after
+--    DB95.1 and DB95.1Z, 4th (edd1adc5 took DB95.11's clause out and put it
+--    4th; 9d770116 counted every word, cirrhosis too, and put DB95.10 2nd);
+--    "... w/ tuberculosis and malaria" has the word with, so 1C62.3's
+--    clause is out. Before, the o of "w/o" also started Other, of and or.
+--    The match, "is q" and "starts with q" still read q as searched (w and
+--    o), so which entries match, how many and more never change. Neither
+--    pattern has a backslash or a nested look-around, nor do the fourth
+--    addendum's (the clause rule's two, as above, on q and on the entry).
 -- 3. The order:
 --    a. the entry whose code q is;
 --    b. entries whose title or one of our other names is q;
@@ -118,10 +144,11 @@
 --    name different numbers of q's words, which happens only when q has 2
 --    or more words and no ICD-11 code's shape, and either has 7 or more
 --    words, or one of its words starts a code part of an entry, or (when q
---    has the word with and not the word without) a word of one of its
---    "without ..." clauses, and no word the count reads, or has shorthand
---    the count reads as with or without (a word the match did not read).
---    So "HIV disease
+--    has the word with) a word of one of its "without ..." clauses, and no
+--    word the count reads, or has the word without (a word of q's own
+--    clauses counts only in an entry's clauses, and the word without not at
+--    all), or has shorthand the count reads as with or without (a word the
+--    match did not read). So "HIV disease
 --    stage 1 associated with tuberculosis" puts 1C60.0 first and 1C61.0
 --    second, "grade 2 follicular lymphoma" 2A80.1 first, "hiv stage 2" the
 --    stage 2 entries before the stage 3 ones, "stage 3" 1C60.2 and 1C62.2
@@ -132,7 +159,10 @@
 --    with cholangitis and cholecystitis" DC11.4 before DC11.6; typed with
 --    "w/", the hiv q does too, "varicella w/ complication" puts 1E90.Y
 --    before 1E90.0 (without complication), and "drug-induced or toxic liver
---    disease with chronic hepatitis w/o cirrhosis" DB95.11 first.
+--    disease with chronic hepatitis w/o cirrhosis" DB95.11 first; and "hiv
+--    disease clinical stage 4 with tuberculosis w/o malaria", or with the
+--    word without, the 1C60.3 family first, "Injury of heart w/o
+--    haemopericardium, unspecified" NB31.1Z first and NB31.1 second.
 -- 4. The body's comment on the release, as Rahman worded it: the active
 --    release's id is read first, and the code through the key (version_id,
 --    code), but the words' index finds every kept release's matches, and
@@ -158,18 +188,26 @@
 -- 44 that start no word (each reads every word of every row), about 3.4 to
 -- 3.7 times (about 700 ms against 190 ms; accepted at that figure by the
 -- third addendum). Real queries are unchanged within noise. Both are
--- bounded by the 100-character limit and the 429 rate limit. A q with the
--- word with and "w/o" now has both words, so the clause rule does not apply
--- and every word counts: "hiv disease clinical stage 4 with tb w/o malaria"
--- puts the 1C62.3 family (without mention of tuberculosis or malaria)
--- first and 1C60.3 7th (2nd on 0152, 5th on edd1adc5; open for Ola). Four
--- problems 0152 already has in which entries match, outside 0157 (Ola
--- tracks them separately; the fix is our other names in #342, or reading
--- q's shorthand in a later file): "w/o" makes o a word that must match;
--- ca matches calculus, so "bladder ca" puts a stone first; "1C62.3 hiv", a
--- code and a word, is not a code, so 1C62.2 comes first; and "gestational
--- hypertension with proteinuria" matches only "... without hypertension"
--- entries.
+-- bounded by the 100-character limit and the 429 rate limit. The fourth
+-- addendum leaves these: with no excluded word the count is as before, and
+-- excluded words are counted only in the clauses of the entries with the
+-- letters without, so a junk q with "w/o" costs less. An excluded word
+-- never counts against an entry, only no longer for it (the fourth
+-- addendum): "hiv disease clinical stage 4 with tb w/o malaria" puts 1C61.3
+-- (associated with malaria) first and 1C60.3 second, as 0152 does (tb
+-- starts no word, so 1C60.3 names no more of q's words than the malaria
+-- entries; 7th on 9d770116, 5th on edd1adc5). And a q with the word
+-- without and not the word with still counts its other words in an
+-- entry's clauses (the second addendum's rule for them): "hiv disease
+-- clinical stage 4 tuberculosis w/o malaria" puts the 1C62.3 family
+-- (without mention of tuberculosis or malaria) first, as 9d770116 does
+-- (0152 put 1C60.3 first). Four problems 0152 already has in which entries
+-- match, outside 0157 (Ola tracks them separately; the fix is our other
+-- names in #342, or reading q's shorthand in a later file): "w/o" makes o a
+-- word that must match; ca matches calculus, so "bladder ca" puts a stone
+-- first; "1C62.3 hiv", a code and a word, is not a code, so 1C62.2 comes
+-- first; and "gestational hypertension with proteinuria" matches only "...
+-- without hypertension" entries.
 --
 -- Locks: none on tables. The search stays PL/pgSQL, as 0152 made it. The
 -- runner leaves check_function_bodies on, and for PL/pgSQL that check is
@@ -217,7 +255,7 @@ begin
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure)
-     = '919a76bbc36b0e5328fb3546d87a6b39' then
+     = '56ebc86e8df1db023c9ff6d6dacda94d' then
     raise exception using errcode = '55000', message = '0157: already applied';
   end if;
   -- The search as 0152 made it: its body, language, SECURITY DEFINER, STABLE, search_path, owner and columns.
@@ -267,6 +305,13 @@ declare
   exact text;
   -- Every word of q as searched, not only the first 6: an entry is ranked by how many of them it names.
   typed_words text[];
+  -- q as searched, lower case, as the count reads it (its shorthand read as the word it stands for).
+  typed_text text;
+  -- Ola's fourth addendum: the words of q outside its own "without ..." clauses, which count as before, and the words
+  -- of those clauses, which count only in the entry's own clauses (the word without itself in neither). With no word
+  -- without in q, the first are typed_words and the second none.
+  positive_words text[];
+  excluded_words text[];
   code_text text;
   typed_code text;
   release_id uuid;
@@ -316,13 +361,30 @@ begin
     -- for: "w/o", "w.o" and "w/out", in any case, with or without spaces around the mark, and with no letter or digit
     -- just before or after, as without; then "w/" with no letter or digit just before it and no digit just after it
     -- as with ("w/ fever" and "w/oedema" are with fever and with oedema, "w/o2" with o2).
+    typed_text := regexp_replace(regexp_replace(lower(searched),
+                    '(?<![[:alnum:]])w[[:space:]]*(/[[:space:]]*o(ut)?|[.][[:space:]]*o)(?![[:alnum:]])',
+                    'without', 'g'),
+                    '(?<![[:alnum:]])w[[:space:]]*/(?![[:digit:]])', 'with ', 'g');
     typed_words := array(select left(split.word, 40)
-                           from regexp_split_to_table(regexp_replace(regexp_replace(lower(searched),
-                                  '(?<![[:alnum:]])w[[:space:]]*(/[[:space:]]*o(ut)?|[.][[:space:]]*o)(?![[:alnum:]])',
-                                  'without', 'g'),
-                                  '(?<![[:alnum:]])w[[:space:]]*/(?![[:digit:]])', 'with ', 'g'),
-                                '[^[:alnum:]]+') as split(word)
+                           from regexp_split_to_table(typed_text, '[^[:alnum:]]+') as split(word)
                           where split.word <> '');
+    -- Ola's fourth addendum: q's own "without ..." clauses, read as an entry's are (the word without, as q is split,
+    -- to the next , or ; or the next word with, or the end: a , is put before each word with, and the clause then runs
+    -- to the next , or ;). The words outside them are q's positive words, as above; the words of each clause but the
+    -- word without itself are q's excluded words. With no word without in q, every word is positive.
+    positive_words := array(select left(split.word, 40)
+                              from regexp_split_to_table(regexp_replace(regexp_replace(typed_text,
+                                     '(?<![[:alnum:]])with(?![[:alnum:]])', ',with', 'g'),
+                                     '(?<![[:alnum:]])without(?![[:alnum:]])[^,;]*', ' ', 'g'), '[^[:alnum:]]+')
+                                     as split(word)
+                             where split.word <> '');
+    excluded_words := array(select left(split.word, 40)
+                              from regexp_matches(regexp_replace(typed_text,
+                                     '(?<![[:alnum:]])with(?![[:alnum:]])', ',with', 'g'),
+                                     '(?<![[:alnum:]])without(?![[:alnum:]])[^,;]*', 'g') as clause(clause_text)
+                                   cross join lateral regexp_split_to_table(clause.clause_text[1], '[^[:alnum:]]+')
+                                     as split(word)
+                             where split.word <> '' and split.word <> 'without');
     return query
       with candidates as materialized (
         -- The release's rows whose words match, or whose code q is; each title split into words once, as q is.
@@ -337,13 +399,13 @@ begin
                -- The entry's own words: its title's and our other names', each split as q is; never the code's.
                string_to_array(btrim(candidate.title_words || ' '
                  || regexp_replace(lower(candidate.other_names), '[^[:alnum:]]+', ' ', 'g')), ' ') as entry_words,
-               -- The words the count reads, when they are not the entry's own: its title's and our other names', each
-               -- "without ..." clause taken out first (the word without, as q is split, to the next , or ; or the
-               -- next word with, or the end: a , is put before each word with, and the clause then runs to the next ,
-               -- or ;), then split as q is. Only when q has the word with and not the word without, and the title or
-               -- our other names have the letters without; null otherwise, and the count then reads the entry's own
-               -- words. Made once per row.
-               case when 'with' = any(typed_words) and 'without' <> all(typed_words)
+               -- The words q's positive words are counted in, when they are not the entry's own: its title's and our
+               -- other names', each "without ..." clause taken out first (the word without, as q is split, to the next
+               -- , or ; or the next word with, or the end: a , is put before each word with, and the clause then runs
+               -- to the next , or ;), then split as q is. Only when q has the word with (Ola's fourth addendum: with or
+               -- without the word without), and the title or our other names have the letters without; null
+               -- otherwise, and the count then reads the entry's own words. Made once per row.
+               case when 'with' = any(typed_words)
                          and (strpos(candidate.title_words, 'without') > 0
                               or strpos(lower(candidate.other_names), 'without') > 0)
                     then string_to_array(btrim(regexp_replace(regexp_replace(regexp_replace(lower(candidate.title),
@@ -353,6 +415,21 @@ begin
                            '(?<![[:alnum:]])with(?![[:alnum:]])', ',with', 'g'),
                            '(?<![[:alnum:]])without(?![[:alnum:]])[^,;]*', ' ', 'g'), '[^[:alnum:]]+', ' ', 'g')), ' ')
                end as counted_words,
+               -- The words q's excluded words are counted in (Ola's fourth addendum): the words of the entry's own
+               -- "without ..." clauses, in its title and our other names (each name ends at its ;), read as q's are,
+               -- the word without itself not among them. Only when q has excluded words and the title or our other
+               -- names have the letters without; null otherwise, and no excluded word counts. Made once per row.
+               case when cardinality(excluded_words) > 0
+                         and (strpos(candidate.title_words, 'without') > 0
+                              or strpos(lower(candidate.other_names), 'without') > 0)
+                    then array(select split.word
+                                 from regexp_matches(regexp_replace(lower(candidate.title || '; '
+                                        || candidate.other_names), '(?<![[:alnum:]])with(?![[:alnum:]])', ',with', 'g'),
+                                        '(?<![[:alnum:]])without(?![[:alnum:]])[^,;]*', 'g') as clause(clause_text)
+                                      cross join lateral regexp_split_to_table(clause.clause_text[1], '[^[:alnum:]]+')
+                                        as split(word)
+                                where split.word <> '' and split.word <> 'without')
+               end as clause_words,
                coalesce(candidate.code = typed_code, false) as code_hit,
                -- The code and the title, split as q is (a code is A-Z, 0-9 and dots only).
                to_tsvector('simple'::regconfig, replace(lower(candidate.code), '.', ' ') || ' ' || candidate.title_words)
@@ -387,14 +464,19 @@ begin
                lower(regexp_replace(found.other_hit, '([[:alnum:]])[''’][sS](?![[:alnum:]])', '\1', 'g'))
                  as compared_other,
                -- How many words of q start a word the count reads: every word, not only the first 6, and never a code
-               -- part. 0 for every row when q is one word, or has an ICD-11 code's shape (the code key's shape, with a
-               -- digit third), so such a q keeps its order.
+               -- part. Ola's fourth addendum: q's positive words in the words above, and its excluded words in the
+               -- entry's own clauses only; the word without of q in neither. With no word without in q, every word is
+               -- positive and the count is as before. 0 for every row when q is one word, or has an ICD-11 code's
+               -- shape (the code key's shape, with a digit third), so such a q keeps its order.
                case when cardinality(typed_words) < 2
                          or (typed_code is not null and substr(typed_code, 3, 1) ~ '[0-9]') then 0
-                    else (select count(*)::integer from unnest(typed_words) as typed(word)
+                    else (select count(*)::integer from unnest(positive_words) as typed(word)
                            where exists (select 1
                                            from unnest(coalesce(found.counted_words, found.entry_words)) as entry(word)
-                                          where starts_with(entry.word, typed.word))) end as words_named
+                                          where starts_with(entry.word, typed.word)))
+                         + (select count(*)::integer from unnest(excluded_words) as typed(word)
+                             where exists (select 1 from unnest(found.clause_words) as entry(word)
+                                            where starts_with(entry.word, typed.word))) end as words_named
           from found
          where (found.code_hit or found.title_hit or found.other_hit is not null)
            -- On the second attempt, each word whose final s was dropped, or that word as typed, is a whole word of the
@@ -442,7 +524,7 @@ $$;
 
 -- 2. Its comment.
 comment on function ehr.search_catalog_diagnoses(text, integer) is
-  '0152 (ORD-9), 0157 (ORD-9, Rahman''s two ranking fixes, with Ola''s three addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with and not the word without, a word of a "without ..." clause, which ends at the next comma, semicolon or word with), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
+  '0152 (ORD-9), 0157 (ORD-9, Rahman''s two ranking fixes, with Ola''s four addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with, a word of a "without ..." clause, which ends at the next comma, semicolon or word with; a word of a "without ..." clause of q itself counts only when it starts a word of such a clause of the entry, and the word without of q not at all), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
 
 -- 3. Post-checks.
 do $$
@@ -451,7 +533,7 @@ declare
 begin
   if not exists (select 1 from pg_proc proc
                   where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure
-                    and md5(proc.prosrc) = '919a76bbc36b0e5328fb3546d87a6b39'
+                    and md5(proc.prosrc) = '56ebc86e8df1db023c9ff6d6dacda94d'
                     and proc.prosecdef and proc.provolatile = 's' and proc.proowner = owner_oid
                     and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
     raise exception using errcode = '55000', message = '0157: the diagnosis search is not as made';
