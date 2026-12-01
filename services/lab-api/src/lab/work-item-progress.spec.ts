@@ -152,3 +152,62 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
     expect(LAB_WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);
   });
 });
+
+/*
+ * ID-8b (0208): ehr-api asks about the chart patient, whose chart lists the
+ * lab requests of a record linked to it by a merge. The statement reads the
+ * chart's record ids, so such a request answers its own progress
+ * ('some_results_ready' once a result is released), never 'not_received'
+ * (case MR-RES-3); the audit row names the chart patient, with viaMerge and
+ * the linked ids.
+ */
+describe('ID-8b: progress of a lab request of a record linked to the chart', () => {
+  const source = '8b2d1e3f-0000-4000-8000-0000000000f1';
+
+  it('calls identity.patient_record_ids once per statement, with the chart patient bound once', () => {
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY.match(/\$1\b/g)).toHaveLength(1);
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toContain(
+      'where w.patient_id=any((select identity.patient_record_ids($1::uuid))::uuid[]) and w.facility_id=$2::uuid');
+    expect(LAB_WORK_ITEM_PROGRESS_QUERY).toContain('w.patient_id::text as patient_id');
+  });
+
+  it('answers the linked record\'s request with results as some_results_ready, and audits viaMerge', async () => {
+    const { service, query, audit } = harness([
+      { patient_id: ids.patient, work_item_id: ids.workA, source_ehr_order_id: ids.reqA, accepted_at: at('09:00'),
+        collected_at: null, test_count: 1, released_count: 0, released_at: null },
+      { patient_id: source, work_item_id: ids.workC, source_ehr_order_id: ids.reqC, accepted_at: at('08:00'),
+        collected_at: at('08:10'), test_count: 2, released_count: 1, released_at: at('10:15') }]);
+    const answer = await service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqC, ids.reqA] });
+    expect(answer.items).toEqual([
+      { sourceEhrOrderId: ids.reqC, status: 'some_results_ready', receivedAt: '2026-11-18T08:00:00.000Z',
+        collectedAt: '2026-11-18T08:10:00.000Z', lastResultAt: '2026-11-18T10:15:00.000Z' },
+      { sourceEhrOrderId: ids.reqA, status: 'received', receivedAt: '2026-11-18T09:00:00.000Z', collectedAt: null,
+        lastResultAt: null }]);
+    expect(JSON.stringify(answer)).not.toContain(source);
+    expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
+      'release savepoint lab_chart_record_ids']);
+    expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      action: 'lab.work-item.progress.read', patientId: ids.patient, outcome: 'success',
+      details: { requestedCount: 2, foundCount: 2, workItemIds: [ids.workA, ids.workC], breakGlass: false,
+        viaMerge: true, sourcePatientIds: [source] } }));
+  });
+
+  it('on a schema without 0208 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+    const { service, query } = harness([]);
+    const missing = Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
+    query.mockImplementation(async (sql: string) => {
+      if (sql === LAB_WORK_ITEM_PROGRESS_QUERY) throw missing;
+      return { rows: sql.includes('(select array[$1::uuid])::uuid[]') ? [{ patient_id: ids.patient,
+        work_item_id: ids.workA, source_ehr_order_id: ids.reqA, accepted_at: at('09:00'), collected_at: null,
+        test_count: 1, released_count: 0, released_at: null }] : [] };
+    });
+    const answer = await service.read(context, { patientId: ids.patient, sourceEhrOrderIds: [ids.reqA] });
+    expect(answer.items.map((item) => item.status)).toEqual(['received']);
+    const fallback = LAB_WORK_ITEM_PROGRESS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
+      '(select array[$1::uuid])::uuid[]');
+    expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint lab_chart_record_ids', LAB_WORK_ITEM_PROGRESS_QUERY,
+      'rollback to savepoint lab_chart_record_ids', fallback, 'release savepoint lab_chart_record_ids']);
+    expect((query.mock.calls[3] as unknown[])[1]).toEqual([ids.patient, ids.facility, [ids.reqA]]);
+  });
+});

@@ -9,6 +9,7 @@ import { IsOptionalButNotNull } from '../../common/validation';
 import { calendarDate } from '../shared/calendar-date';
 import { clinicalContext } from '../shared/clinical-context';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 
 /*
  * ORD-10 phase 1: a duplicate-medicine warning. It never blocks: the
@@ -68,19 +69,22 @@ export const DUPLICATE_COMPARE_LIMIT = 500;
 interface CurrentPrescriptionRow extends QueryResultRow {
   id: string; encounterId: string; medicationDisplay: string; medicationCodeSystem: string | null;
   medicationCode: string | null; status: DuplicateMedicineMatch['status']; startsOn: Date | string | null;
-  endsOn: Date | string | null; createdAt: Date;
+  endsOn: Date | string | null; createdAt: Date; patientId?: string;
 }
 
 /**
  * This patient's current prescriptions at this facility, newest first: $1
  * patient, $2 facility, $3 a prescription to leave out (or null), $4 limit.
- * Row-level security applies as well. Exported for the tests.
+ * ID-8b: the patient's own and those of a record linked to it by a merge
+ * (identity.patient_record_ids), so a source's medicine is a duplicate on the
+ * target. Row-level security applies as well. Exported for the tests.
  */
 export const CURRENT_PRESCRIPTIONS_QUERY = `select id, encounter_id as "encounterId",
   medication_display as "medicationDisplay", medication_code_system as "medicationCodeSystem",
-  medication_code as "medicationCode", status, starts_on as "startsOn", ends_on as "endsOn", created_at as "createdAt"
+  medication_code as "medicationCode", status, starts_on as "startsOn", ends_on as "endsOn", created_at as "createdAt",
+  patient_id as "patientId"
   from ehr.prescriptions
-  where patient_id = $1 and facility_id = $2 and ($3::uuid is null or id <> $3::uuid)
+  where patient_id = any(${chartRecordIds(1)}) and facility_id = $2 and ($3::uuid is null or id <> $3::uuid)
     and status in ('draft', 'active', 'on_hold')
     and (ends_on is null or ends_on >= (now() at time zone 'Africa/Lagos')::date)
   order by created_at desc, id desc limit $4`;
@@ -193,7 +197,7 @@ export class DuplicateMedicineChecker {
       { action: 'ehr.prescription.duplicate-check', resourceType: 'prescription', resourceId: patientId },
       async (client) => {
         await requireRecordRead(client, context, patientId);
-        const rows = (await client.query<CurrentPrescriptionRow>(CURRENT_PRESCRIPTIONS_QUERY,
+        const rows = (await client.query<CurrentPrescriptionRow>(chartRecordSql(client, CURRENT_PRESCRIPTIONS_QUERY),
           [patientId, context.facilityId, input.excludePrescriptionId ?? null, DUPLICATE_COMPARE_LIMIT])).rows;
         const matches = rows.flatMap((row): DuplicateMedicineMatch[] => {
           const matchedBy = matchKind(input, row);
@@ -202,7 +206,7 @@ export class DuplicateMedicineChecker {
             endsOn: calendarDate(row.endsOn) ?? null, createdAt: new Date(row.createdAt).toISOString(), matchedBy }] : [];
         });
         return { value: { checked: true, matches, message: duplicateMessage(matches.length) },
-          details: { comparedCount: rows.length, matchCount: matches.length } };
+          details: { comparedCount: rows.length, matchCount: matches.length, ...mergedReadDetails(rows, patientId) } };
       },
     );
   }

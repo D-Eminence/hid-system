@@ -1,6 +1,7 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { AuditService } from '../audit/audit.service';
+import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/patient-record-ids';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -51,6 +52,8 @@ type BatchVerdict = { outcome: 'answered'; breakGlass: boolean }
 const TIME_LIMIT: BatchVerdict = { outcome: 'unavailable', code: 'PROGRESS_CHECK_TIME_LIMIT' };
 
 interface ProgressRow extends QueryResultRow {
+  /** ID-8b: the work item's own patient (the chart patient, or a record linked to it); for the audit row only. */
+  patient_id?: string;
   work_item_id: string; source_ehr_order_id: string; accepted_at: Date; collected_at: Date | null;
   test_count: number; released_count: number; released_at: Date | null;
 }
@@ -62,9 +65,14 @@ interface ProgressRow extends QueryResultRow {
  * route). Every Lab table is read under row-level security, which the
  * clinician passes with their own consent grant (lab.context_allows), never a
  * laboratory member's. A sample counts once taken (collected or received; not
- * one rejected, cancelled or entered in error). Exported for the tests.
+ * one rejected, cancelled or entered in error). ID-8b (0208): the patient is
+ * the chart's, so the work items are those of the chart's record ids
+ * (identity.patient_record_ids, called once): a lab request of a record
+ * linked to the chart by a merge answers its own progress ('some_results_ready'
+ * when it has a released result), not 'not_received'. Each row names its own
+ * patient, for the audit row. Exported for the tests.
  */
-export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id,
+export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_order_id::text as source_ehr_order_id, w.accepted_at,
   c.collected_at, t.test_count, rl.released_count, rl.released_at
   from lab.work_items w
@@ -81,7 +89,7 @@ export const LAB_WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id,
     join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
     where rt.work_item_id=w.id and not exists(select 1 from lab.result_invalidations i
       where i.result_id=r.id and i.result_version=r.current_version)) rl
-  where w.patient_id=$1::uuid and w.facility_id=$2::uuid and w.order_route_id is null
+  where w.patient_id=any(${chartRecordIds(1)}) and w.facility_id=$2::uuid and w.order_route_id is null
     and w.source_ehr_order_id=any($3::uuid[])`;
 
 /**
@@ -180,15 +188,19 @@ export class LabWorkItemProgressService {
   /**
    * One patient's rows, its success row and its items, in the caller's
    * transaction; read() and readBatch() share it, so a batch entry is the
-   * one-patient answer. Rows are matched to ids of this patient only.
+   * one-patient answer. Rows are matched to ids of this patient only (ID-8b:
+   * of this patient's chart, its own and its linked records'; a read that
+   * reached a linked record adds viaMerge and the linked ids to its row).
    */
   private async readPatient(client: PoolClient, context: DataAccessContext, input: LabWorkItemProgressDto,
     breakGlass: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[]> {
-    const rows = (await client.query<ProgressRow>(LAB_WORK_ITEM_PROGRESS_QUERY,
+    // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone.
+    const rows = (await queryChartRecords<ProgressRow>(client, LAB_WORK_ITEM_PROGRESS_QUERY,
       [input.patientId, context.facilityId, input.sourceEhrOrderIds])).rows;
     await this.audit.recordWithClient(client, this.event(context, input.patientId, 'success', {
       requestedCount: input.sourceEhrOrderIds.length, foundCount: rows.length,
-      workItemIds: rows.map((row) => row.work_item_id), breakGlass, ...extra }));
+      workItemIds: rows.map((row) => row.work_item_id), breakGlass, ...extra,
+      ...mergedReadDetails(rows.map((row) => row.patient_id), input.patientId) }));
     const found = new Map(rows.map((row) => [row.source_ehr_order_id.toLowerCase(), row]));
     return input.sourceEhrOrderIds.map((id) => project(id, found.get(id.toLowerCase())));
   }

@@ -771,6 +771,7 @@ export class HidRegionalStack extends Stack {
           STAFF_FACILITY_SELECTION_MODE: this.configuration.staffFacilitySelectionMode,
           STAFF_OPEN_PATIENT_ENABLED: this.configuration.staffOpenPatientEnabled ? 'true' : 'false',
           PATIENT_MERGE_REQUESTS_ENABLED: this.configuration.patientMergeRequestsEnabled ? 'true' : 'false',
+          PATIENT_MERGE_APPROVE_ENABLED: this.configuration.patientMergeApproveEnabled ? 'true' : 'false',
           WORKLOAD_ISSUER_URL: issuer, WORKLOAD_JWKS_URL: jwks, WORKLOAD_AUDIENCE: 'hid-identity-api',
           IDENTITY_EHR_CALLER_SUBJECT: subjects.ehr, IDENTITY_LAB_CALLER_SUBJECT: subjects.lab,
           IDENTITY_PHARMACY_CALLER_SUBJECT: subjects.pharmacy, IDENTITY_OCR_CALLER_SUBJECT: subjects.ocr,

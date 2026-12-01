@@ -1738,8 +1738,12 @@ insert into d18_pins values
   ('ehr.require_order_route_first_event()', 'ae41186236e61c14f252bfa38a008e6a'),
   ('ehr.write_order_route_change(ehr.order_routes,ehr.order_routes,text,text,text)', 'b11691bfe99d65a93d60eefe0fc8c0c1'),
   -- 0104 (owner decision 34(1)) gave the consent gate one more alternative,
-  -- the records-processing cover, which it reaches.
-  ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+  -- the records-processing cover, which it reaches. 0208 (ID-8b) looks up a
+  -- live merge link inline (no new function reached): its body once 0208 is
+  -- applied.
+  ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '38da7d3bfc6c78d30a1f4ad5640ba07a'
+        else '732d11892dd4e27e1ff9093ae3b7de5a' end),
   ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
   ('identity.lock_self_service_application(uuid)', '4eeb309085494a7652c19e7d6365e131'),
   ('identity.order_route_destination_eligible(uuid,text)', '6b274d9be9056cefc831a9fd92040bc6'),

@@ -2,6 +2,8 @@ import { Injectable, OnApplicationShutdown, ServiceUnavailableException } from '
 import { Pool, type PoolClient, type PoolConfig, type QueryResult, type QueryResultRow } from 'pg';
 import { getEnvironment } from '../config/environment';
 import type { DataAccessContext } from '../common/request-context';
+import { forgetPatientRecordLink, PATIENT_RECORD_IDS_PRESENT_SQL,
+  rememberPatientRecordLink } from '../ehr/shared/patient-record-ids';
 
 /**
  * 0133 D13 and D14 (owner's Q120 B and Q121 A): a staff session that sets
@@ -27,6 +29,16 @@ export const OWN_FACILITY_WORK = '0133';
  * which reads no vitals). On a schema without 0142 the setting is unused.
  */
 export const VITALS_STATUS_AWARE = '0142';
+
+/*
+ * ID-8b (0208): the opening statement of withTransaction's staff
+ * transactions also answers whether the database has
+ * identity.patient_record_ids (to_regprocedure, as ehr-api asks for its other
+ * optional functions), at no extra round trip. The clinical reads go through
+ * a record linked by a merge only where it does; on a schema without 0208 they
+ * read the chart patient alone (ehr/shared/patient-record-ids.ts). The answer
+ * holds for that transaction only and is forgotten when its client goes back.
+ */
 
 export interface TransactionOptions {
   readOnly?: boolean;
@@ -132,7 +144,7 @@ export class DatabaseService implements OnApplicationShutdown {
       const isolationLevel = options.isolationLevel ?? 'READ COMMITTED';
       await client.query(`SET TRANSACTION ISOLATION LEVEL ${isolationLevel}`);
       if (options.readOnly) await client.query('SET TRANSACTION READ ONLY');
-      await client.query(
+      const opened = await client.query<{ patientRecordLink?: boolean | null }>(
         `select
            set_config('app.actor_subject', $1, true),
            set_config('app.facility_id', $2, true),
@@ -140,7 +152,8 @@ export class DatabaseService implements OnApplicationShutdown {
            set_config('app.membership_id', $4, true),
            set_config('app.purpose_of_use', $5, true),
            set_config('app.own_facility_work', $6, true),
-           set_config('app.vitals_status', $7, true)`,
+           set_config('app.vitals_status', $7, true),
+           ${PATIENT_RECORD_IDS_PRESENT_SQL} as "patientRecordLink"`,
         [
           context.actor.subject,
           context.facilityId,
@@ -151,6 +164,7 @@ export class DatabaseService implements OnApplicationShutdown {
           VITALS_STATUS_AWARE,
         ],
       );
+      rememberPatientRecordLink(client, opened?.rows?.[0]?.patientRecordLink === true);
       const result = await operation(client);
       await client.query('COMMIT');
       return result;
@@ -158,6 +172,7 @@ export class DatabaseService implements OnApplicationShutdown {
       await client.query('ROLLBACK');
       throw error;
     } finally {
+      forgetPatientRecordLink(client);
       client.release();
     }
   }

@@ -77,13 +77,15 @@ create function pg_temp.answer(sqlstate text, message text) returns text languag
               when sqlstate = '00000' then 'applied'
               else sqlstate || ' ' || message end;
 $$;
--- What the file makes, in one line.
+-- What the file makes, in one line (ID-8b's approve and undo, 0208's, are not 0207's).
 create function pg_temp.made() returns text language sql as $$
   select (select count(*) from pg_class where oid = to_regclass('identity.patient_merges')) || ' table, '
       || (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
-           where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') || ' functions, '
+           where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%'
+             and proc.proname not in ('approve_patient_merge', 'undo_patient_merge')) || ' functions, '
       || (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%'
+             and proc.proname not in ('approve_patient_merge', 'undo_patient_merge')
              and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE')) || ' granted';
 $$;
 -- The locks the header declares (pg_locks' names).
@@ -211,7 +213,35 @@ select pg_temp.expect('2d another identity function named like patient_merge: a 
   '55000 0207: the schema is not in the reviewed state (part of 0207 is there); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
--- 3. 0207 taken away for this transaction.
+-- 3. 0207 taken away for this transaction. On a build with 0208 (ID-8b), what 0207's run needs first, for this
+-- transaction only: 0104's consent gate (0207 pins that body; 0208's is the same text with the effective patient of a
+-- live link, so 0104's is rebuilt from it and checked by its md5), and no approve or undo (ID-8b's objects, which
+-- 0207 refuses). 0208's other objects name nothing 0207 checks.
+do $$
+declare
+  gate constant regprocedure := 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)';
+  body text;
+begin
+  if to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)') is null
+     and to_regprocedure('identity.undo_patient_merge(uuid,bigint,text,text,text)') is null then
+    return;
+  end if;
+  drop function if exists identity.approve_patient_merge(uuid, bigint, text, text),
+    identity.undo_patient_merge(uuid, bigint, text, text, text);
+  select proc.prosrc into body from pg_proc proc where proc.oid = gate;
+  body := replace(body, 'directive.patient_id in (effective.patient_id, request_patient_id)',
+    'directive.patient_id = request_patient_id');
+  body := replace(body, 'effective.patient_id', 'request_patient_id');
+  body := regexp_replace(body, '\n  -- 0208 \(ID-8b\).*$', E'\n');
+  if md5(body) <> '732d11892dd4e27e1ff9093ae3b7de5a' then
+    raise exception '0207 migrations suite failed: 0104''s consent gate could not be rebuilt from 0208''s (md5 %)', md5(body);
+  end if;
+  execute format('create or replace function identity.has_active_consent_grant(request_patient_id uuid, '
+    || 'request_subject text, request_membership_id uuid, request_facility_id uuid, request_action text, '
+    || 'request_purpose text, at_time timestamp with time zone default current_timestamp) returns boolean '
+    || 'language sql stable security definer set search_path = identity, auth, pg_temp as %L', body);
+end
+$$;
 drop function identity.request_patient_merge(uuid, text, text, text, text),
   identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid), identity.read_patient_merge(uuid),
   identity.refuse_patient_merge(uuid, bigint, text, text, text), identity.cancel_patient_merge(uuid, bigint, text, text),

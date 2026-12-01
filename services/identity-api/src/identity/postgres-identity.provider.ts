@@ -10,6 +10,7 @@ import type {
 } from './identity.types';
 import type { DataAccessContext, PurposeOfUse } from '../common/request-context';
 import { patientHasVerifiedNinSql } from './nin-status';
+import { type MergedRecords, MergedRecordsReader } from './merged-records';
 
 interface PatientRow {
   id: string;
@@ -39,6 +40,8 @@ interface GrantRow {
 export class PostgresIdentityProvider implements IdentityProvider {
   /** Once 0145 is seen it stays (a migration is never undone); before that, each read asks again. */
   private recordKindPresent = false;
+  /** ID-8b (0208): the header's merged-records read (asks whether the helper exists until it does). */
+  private readonly mergedRecordsReader = new MergedRecordsReader();
 
   constructor(private readonly database: DatabaseService) {}
 
@@ -79,6 +82,16 @@ export class PostgresIdentityProvider implements IdentityProvider {
       const recordKind=await this.recordKind(client,row.id);
       return this.patient(recordKind===undefined?row:{...row,record_kind:recordKind});
     },{readOnly:true});
+  }
+
+  /**
+   * ID-8b (0208): read as the member at the facility with the request's
+   * purpose (identity.patient_record_ids checks the same gate the decision
+   * did); before 0208, nothing merged in.
+   */
+  async mergedRecords(patientId: string, context: DataAccessContext): Promise<MergedRecords> {
+    return this.database.withTransaction(context, (client) => this.mergedRecordsReader.read(client, patientId),
+      { readOnly: true });
   }
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationDecision> {

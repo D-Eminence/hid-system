@@ -3100,6 +3100,9 @@ drop function ehr.own_pharmacy_send_withdrawn_on_change();
 drop function ehr.send_prescription_to_own_pharmacy(uuid, bigint);
 drop function ehr.withdraw_own_pharmacy_send(uuid);
 drop function pharmacy.own_work_item_states(uuid[]);
+-- On a build with 0208 (ID-8b), its approve reads the sends table too (the source still in care, Q4): 0208 is undone
+-- before 0133, so its approve goes first here.
+drop function if exists identity.approve_patient_merge(uuid, bigint, text, text);
 select pg_temp.expect('no function left reads the sends table', (select coalesce(string_agg(oid::regprocedure::text, ', '),
   'none') from pg_proc where prosrc like '%own\_prescription\_sends%'), 'none');
 drop table pharmacy.own_prescription_sends;

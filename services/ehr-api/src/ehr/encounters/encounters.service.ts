@@ -11,6 +11,7 @@ import {
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import { lagosCalendarDate, lagosDaySql, VISIT_DAY_TIME_ZONE } from './lagos-day';
 
 export interface EncounterRow extends QueryResultRow {
@@ -63,6 +64,23 @@ const ENCOUNTER_COLUMNS = `
   started_at as "startedAt", ended_at as "endedAt", chief_complaint as "chiefComplaint",
   row_version as "rowVersion", created_at as "createdAt", updated_at as "updatedAt",
   imported_paper_records as "importedPaperRecords"`;
+
+/**
+ * The visit timeline, newest first ($1 the chart patient, $2 facility, $3/$4
+ * the cursor, $5 limit). ID-8b: the chart patient's visits and those of a
+ * record linked to it by a merge (each row's patientId says whose), so the
+ * per-visit reads reach a linked record's visits. Never used to find a visit
+ * to reuse: findOpenToday reads the chart patient alone.
+ */
+export const ENCOUNTER_LIST_SQL = `select ${ENCOUNTER_COLUMNS}, ${timelineCursorSql('started_at')} as "cursorAt"
+           from ehr.encounters
+           where patient_id = any(${chartRecordIds(1)}) and facility_id = $2
+             and ($3::timestamptz is null or (started_at, id) < ($3::timestamptz, $4::uuid))
+           order by started_at desc, id desc limit $5`;
+
+/** One visit, read ($1 visit, $2 the chart patient, $3 facility): ID-8b, a linked record's visit too. */
+export const ENCOUNTER_READ_SQL = `select ${ENCOUNTER_COLUMNS} from ehr.encounters
+       where id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3`;
 
 const TRANSITIONS: Readonly<Record<EncounterStatus, readonly EncounterStatus[]>> = {
   [EncounterStatus.Planned]: [EncounterStatus.InProgress, EncounterStatus.Cancelled, EncounterStatus.EnteredInError],
@@ -125,15 +143,11 @@ export class EncountersService {
       { action: 'ehr.encounter.list', resourceType: 'encounter' },
       async (client) => {
         const result = await client.query<EncounterRow & { cursorAt: string }>(
-          `select ${ENCOUNTER_COLUMNS}, ${timelineCursorSql('started_at')} as "cursorAt"
-           from ehr.encounters
-           where patient_id = $1 and facility_id = $2
-             and ($3::timestamptz is null or (started_at, id) < ($3::timestamptz, $4::uuid))
-           order by started_at desc, id desc limit $5`,
+          chartRecordSql(client, ENCOUNTER_LIST_SQL),
           [patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
-        return { value: page, details: { resultCount: page.items.length } };
+        return { value: page, details: { resultCount: page.items.length, ...mergedReadDetails(page.items, patientId) } };
       },
     );
   }
@@ -144,8 +158,11 @@ export class EncountersService {
       patientId,
       'read_records',
       { action: 'ehr.encounter.read', resourceType: 'encounter', resourceId: encounterId },
-      async (client) => ({ value: await this.requireRow(client, patientId, context.facilityId, encounterId) }),
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      async (client) => {
+        const row = this.single(await this.findReadable(client, patientId, context.facilityId, encounterId));
+        return { value: row, details: mergedReadDetails([row], patientId) };
+      },
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
   }
 
@@ -466,8 +483,12 @@ export class EncountersService {
     return result.rows[0];
   }
 
-  private async requireRow(client: PoolClient, patientId: string, facilityId: string, id: string): Promise<EncounterRow> {
-    return this.single(await this.findRow(client, patientId, facilityId, id));
+  /** ID-8b: a visit as the read route finds it (the chart patient's, or a linked record's). Never for a write. */
+  private async findReadable(client: PoolClient, patientId: string, facilityId: string, id: string):
+    Promise<EncounterRow | undefined> {
+    const result = await client.query<EncounterRow>(chartRecordSql(client, ENCOUNTER_READ_SQL),
+      [id, patientId, facilityId]);
+    return result.rows[0];
   }
 
   private async lockRow(client: PoolClient, patientId: string, facilityId: string, id: string): Promise<EncounterRow> {

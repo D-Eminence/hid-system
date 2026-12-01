@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
+import { chartRecordIds, chartRecordSql } from '../shared/patient-record-ids';
 import { allergyTerms, matchAllergies, normalizeMedicineText, type AllergyForCheck,
   type AllergyMatch } from './allergy-match';
 
@@ -35,10 +36,21 @@ export interface PatientReportedAllergies {
 }
 
 /**
+ * The active recorded allergies the check reads ($1 the chart patient): the
+ * chart's own and, ID-8b, those of a record linked to it by a merge
+ * (identity.patient_record_ids), so a source's allergy warns on the target.
+ */
+export const ALLERGIES_FOR_CHECK_SQL = `select id, substance, reaction, severity, facility_id, created_at
+     from ehr.recorded_allergies
+     where patient_id = any(${chartRecordIds(1)}) and status = 'active' order by created_at, id`;
+
+/**
  * Everything the allergy check reads, inside the caller's transaction (forced
  * RLS: the clinician's access to the patient at the current facility): the
  * active recorded allergies (any facility, with where and when each was
- * recorded) and the patient's own allergy text.
+ * recorded; ID-8b: of any record linked to the chart too) and the patient's
+ * own allergy text (the chart patient's only: a merged source never had a
+ * login).
  */
 export async function allergiesForCheck(
   client: PoolClient, patientId: string, facilityId: string,
@@ -46,11 +58,7 @@ export async function allergiesForCheck(
   const recorded = await client.query<{
     id: string; substance: string; reaction: string | null; severity: string;
     facility_id?: string; created_at?: Date | string;
-  }>(
-    `select id, substance, reaction, severity, facility_id, created_at from ehr.recorded_allergies
-     where patient_id = $1 and status = 'active' order by created_at, id`,
-    [patientId],
-  );
+  }>(chartRecordSql(client, ALLERGIES_FOR_CHECK_SQL), [patientId]);
   const reported = await patientReportedAllergies(client, patientId);
   return [
     ...recorded.rows.map((row) => ({ source: 'recorded' as const, id: row.id, substance: row.substance,
@@ -87,26 +95,30 @@ export interface EmergencyAllergies {
     severity: string;
     recordedHere: boolean;
     recordedOn: Date;
+    /** ID-8b: recorded in a record merged into this one (read through the link). */
+    fromMergedRecord: boolean;
   }[];
   patientReported: { source: 'patient_reported'; allergies: string | null; updatedAt: Date | null };
 }
+
+/** The emergency read's allergies ($1 the chart patient): the chart's own and, ID-8b, a linked record's. */
+export const EMERGENCY_ALLERGIES_SQL = `select id, substance, reaction, severity, facility_id as "facilityId",
+       created_at as "createdAt", patient_id <> $1::uuid as "fromMergedRecord"
+       from ehr.recorded_allergies where patient_id = any(${chartRecordIds(1)}) and status = 'active'
+      order by array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
+      limit 200`;
 
 export async function emergencyAllergies(
   client: PoolClient, patientId: string, facilityId: string,
 ): Promise<EmergencyAllergies> {
   const recorded = await client.query<{ id: string; substance: string; reaction: string | null; severity: string;
-    facilityId: string; createdAt: Date }>(
-    `select id, substance, reaction, severity, facility_id as "facilityId", created_at as "createdAt"
-       from ehr.recorded_allergies where patient_id = $1 and status = 'active'
-      order by array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
-      limit 200`,
-    [patientId],
-  );
+    facilityId: string; createdAt: Date; fromMergedRecord?: boolean | null }>(
+    chartRecordSql(client, EMERGENCY_ALLERGIES_SQL), [patientId]);
   const reported = await patientReportedAllergies(client, patientId);
   return {
     recorded: recorded.rows.map((row) => ({ source: 'recorded' as const, id: row.id, substance: row.substance,
       reaction: row.reaction, severity: row.severity, recordedHere: row.facilityId === facilityId,
-      recordedOn: row.createdAt })),
+      recordedOn: row.createdAt, fromMergedRecord: row.fromMergedRecord === true })),
     patientReported: { source: 'patient_reported', allergies: reported.text, updatedAt: reported.updatedAt },
   };
 }

@@ -108,6 +108,14 @@ describe('GET /identity/me/access-log (0093; owner decision of 2026-10-28)', () 
     const found = event({ action: 'found_in_emergency_search', facilityName: 'Lagos General' });
     expect(publishAccessLog({ events: [found], next: null })).toEqual({ events: [found], nextBefore: null });
   });
+
+  it('publishes a merge into the record and its undo (0208, ID-8b), and no other merge kind', () => {
+    const merged = event({ action: 'records_merged_in', facilityName: 'Lagos General' });
+    const undone = event({ id: '9b2c1d4e-0000-4000-8000-000000000002', action: 'records_merge_undone',
+      facilityName: 'Lagos General' });
+    expect(publishAccessLog({ events: [merged, undone, event({ action: 'records_merged_out' }),
+      event({ action: 'patient-merge.approve' })], next: null })).toEqual({ events: [merged, undone], nextBefore: null });
+  });
 });
 
 describe('GET /identity/me/notifications/unread-count (0093)', () => {

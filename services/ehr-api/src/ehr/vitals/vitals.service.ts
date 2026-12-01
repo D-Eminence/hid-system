@@ -12,6 +12,7 @@ import {
 } from '../shared/clinical.dto';
 import { requireChangeReason } from '../shared/change-reason';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import type { MarkVitalEnteredInErrorDto, VitalsListQueryDto } from './vitals.dto';
 import { measureWarning, moreSerious, USUAL_RANGES_VERSION, vitalWarnings, type VitalWarning,
   type WarnedMeasure } from './usual-ranges';
@@ -100,6 +101,17 @@ const CORRECTION_COLUMNS = `
   created_by as "createdBy", created_by_membership_id as "createdByMembershipId",
   content_sha256 as "contentSha256", created_at as "createdAt"`;
 
+/**
+ * One visit's readings, newest first ($1 visit, $2 the chart patient, $3
+ * facility, $4/$5 the cursor, $6 limit, $7 include entered in error). ID-8b:
+ * the visit may be one of a record linked to the chart by a merge.
+ */
+export const VITALS_LIST_SQL = `select ${VITAL_COLUMNS}, ${timelineCursorSql('recorded_at')} as "cursorAt" from ehr.vitals
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (recorded_at, id) < ($4::timestamptz, $5::uuid))
+             and ($7 or ${recordedVitalSql('vitals')})
+           order by recorded_at desc, id desc limit $6`;
+
 /** EHR-C3: the measures `latest` answers, each the newest corrected value. */
 export const LATEST_VITAL_MEASURES = [
   'heightCm', 'weightKg', 'temperatureC', 'pulseBpm', 'respiratoryRate', 'bloodPressure', 'oxygenSaturationPercent',
@@ -118,6 +130,8 @@ export interface LatestVitalValue {
   vitalId: string;
   encounterId: string;
   corrected: boolean;
+  /** ID-8b: the reading is of a record merged into this one (read through the link). */
+  fromMergedRecord: boolean;
 }
 
 export interface LatestVitals {
@@ -132,6 +146,7 @@ interface LatestVitalRow extends QueryResultRow {
   vitalId: string;
   encounterId: string;
   corrected: boolean;
+  fromMergedRecord?: boolean | null;
 }
 
 /**
@@ -140,11 +155,14 @@ interface LatestVitalRow extends QueryResultRow {
  * applies it: the correction's values over the original ones). Blood pressure
  * is one measure, kept as its systolic and diastolic pair from the same
  * reading. Vitals of a visit entered in error, and readings entered in error
- * (EHR-C8b), are left out: the next newest reading is used.
+ * (EHR-C8b), are left out: the next newest reading is used. ID-8b: the
+ * readings of a record linked to the chart by a merge count too ($1 the chart
+ * patient, bound once), so a newer reading there is the latest
+ * (`fromMergedRecord`).
  */
 export const LATEST_VITALS_SQL = `
   with effective as (
-    select v.id, v.encounter_id, v.recorded_at, v.created_at,
+    select v.id, v.encounter_id, v.recorded_at, v.created_at, v.patient_id,
            to_jsonb(v) || coalesce(c.replacement_values, '{}'::jsonb) as m,
            coalesce(c.replacement_values, '{}'::jsonb) as r
     from ehr.vitals v
@@ -153,12 +171,13 @@ export const LATEST_VITALS_SQL = `
     left join ehr.vital_corrections c
       on c.vital_id = v.id and c.correction_no = v.current_correction_no
      and c.patient_id = v.patient_id and c.facility_id = v.facility_id
-    where v.patient_id = $1 and v.facility_id = $2 and e.status <> 'entered_in_error'
+    where v.patient_id = any(${chartRecordIds(1)}) and v.facility_id = $2 and e.status <> 'entered_in_error'
       and ${recordedVitalSql('v')}
   )
   select distinct on (x.measure)
          x.measure, x.value, effective.recorded_at as "recordedAt", effective.id as "vitalId",
-         effective.encounter_id as "encounterId", x.corrected
+         effective.encounter_id as "encounterId", x.corrected,
+         effective.patient_id <> $1::uuid as "fromMergedRecord"
   from effective
   cross join lateral (values
     ('heightCm', effective.m->'height_cm', effective.r ? 'height_cm'),
@@ -181,12 +200,12 @@ export const LATEST_VITALS_SQL = `
  * patient at this facility. Also read by the chart summary (EHR-C4).
  */
 export async function readLatestVitals(client: PoolClient, patientId: string, facilityId: string): Promise<LatestVitals> {
-  const result = await client.query<LatestVitalRow>(LATEST_VITALS_SQL, [patientId, facilityId]);
+  const result = await client.query<LatestVitalRow>(chartRecordSql(client, LATEST_VITALS_SQL), [patientId, facilityId]);
   const measures: Partial<Record<LatestVitalMeasure, LatestVitalValue>> = {};
   for (const row of result.rows) {
     if (!LATEST_VITAL_MEASURES.includes(row.measure)) continue;
     measures[row.measure] = { value: latestValue(row.value), recordedAt: row.recordedAt, vitalId: row.vitalId,
-      encounterId: row.encounterId, corrected: row.corrected === true };
+      encounterId: row.encounterId, corrected: row.corrected === true, fromMergedRecord: row.fromMergedRecord === true };
   }
   return { facilityId, measures };
 }
@@ -207,7 +226,7 @@ export class VitalsService {
       { action: 'ehr.vital.latest', resourceType: 'vital' },
       async (client) => {
         const value = await readLatestVitals(client, patientId, context.facilityId);
-        return { value, details: { measureCount: Object.keys(value.measures).length } };
+        return { value, details: { measureCount: Object.keys(value.measures).length, ...mergedLatestDetails(value) } };
       },
     );
     return latestWithWarnings(latest);
@@ -223,20 +242,15 @@ export class VitalsService {
       context, patientId, 'read_records',
       { action: 'ehr.vital.list', resourceType: 'vital', resourceId: encounterId },
       async (client) => {
-        const result = await client.query<VitalRow & { cursorAt: string }>(
-          `select ${VITAL_COLUMNS}, ${timelineCursorSql('recorded_at')} as "cursorAt" from ehr.vitals
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (recorded_at, id) < ($4::timestamptz, $5::uuid))
-             and ($7 or ${recordedVitalSql('vitals')})
-           order by recorded_at desc, id desc limit $6`,
+        const result = await client.query<VitalRow & { cursorAt: string }>(chartRecordSql(client, VITALS_LIST_SQL),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1,
-            includeEnteredInError],
-        );
+            includeEnteredInError]);
         const page = timelinePage(result.rows, query.limit, scope);
         return { value: page, details: { resultCount: page.items.length,
-          ...(includeEnteredInError ? { includeEnteredInError: true } : {}) } };
+          ...(includeEnteredInError ? { includeEnteredInError: true } : {}), ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      // ID-8b: a visit of a record linked to the chart by a merge is listed too (its readings are its own).
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
   }
 
@@ -552,6 +566,11 @@ function correctionWithWarnings(vital: VitalRow, correction: VitalCorrectionRow)
     if (key in after) after[key as WarnedMeasure] = value === null ? null : Number(value);
   }
   return { ...correction, ...warningsOf(after) };
+}
+
+/** ID-8b: the audit details of `latest` when a measure's newest value came through a merge link (no ids: none are read). */
+function mergedLatestDetails(latest: LatestVitals): { viaMerge?: true } {
+  return Object.values(latest.measures).some((entry) => entry?.fromMergedRecord) ? { viaMerge: true } : {};
 }
 
 function latestWithWarnings(latest: LatestVitals): LatestVitalsWithWarnings {

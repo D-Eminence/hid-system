@@ -7733,7 +7733,9 @@ migration and no new setting.
 
 ### `POST /api/v1/identity/patient-lookup`
 
-Body unchanged (`hid` in the body, never in a URL; `purpose`). Answers:
+Body unchanged (`hid` in the body, never in a URL; `purpose`). With ID-8b
+(0208), the `200` answer's `patient` also carries `mergedRecords` (see that
+section). Answers:
 
 | Case | Status | Body |
 | --- | --- | --- |
@@ -11614,7 +11616,8 @@ Safe to repeat.
 ```
 
 The card has a 0132 search card's fields, with no full Health ID and no
-`matchRef`. It is shown only after the access check allows the patient, and it
+`matchRef` (with ID-8b, 0208, also `mergedRecords`: see that section). It is
+shown only after the access check allows the patient, and it
 is read as the member at the reported facility with the stored purpose, only
 while `identity.has_active_consent_grant` allows it for `read_records`: the
 access check's own test, so the card and the decision agree (0131's
@@ -13586,8 +13589,9 @@ booted from source against a database without 0154 answers `live` 200 and
 
 Akos P0-4 and the duplicate risk of P0-1. The planned contract's "ID-8"
 (docs/EHR_PLANNED_CONTRACT.md) is the spec; this section is what ID-8a builds:
-routes 1, 2, 3, 5 and 6. Routes 4 (approve) and 7 (undo) are ID-8b's (0208, not
-built: its mechanism waits for the owner) and answer 503 `MERGE_UNAVAILABLE`.
+routes 1, 2, 3, 5 and 6. Routes 4 (approve) and 7 (undo) are ID-8b's (0208, the
+next section: a merge links the two records) and answer 503
+`MERGE_UNAVAILABLE` while `PATIENT_MERGE_APPROVE_ENABLED` is off.
 Owner decision Q127 A applies: one member asks and another decides; the source
 is an unknown or NIN Not Verified record that nobody signs in to, made at this
 facility; the target is an active standard record on the same side of the
@@ -13682,8 +13686,10 @@ Answer `201` (`200` with `replayed: true` for a replay):
   read; the visits 0131's owner read). Notes and vitals are counted through
   the source's visits (every note and vital belongs to one visit of its
   patient), so a count reads the source's own rows by index, never the whole
-  table. Lab, pharmacy, waiting-list and OCR rows are not counted (ID-8b
-  decides what moves).
+  table. **They are EHR rows only:** lab results, dispensings, imported
+  records, waiting-list and OCR rows are not counted. Under ID-8b nothing
+  moves: the counts are the source's EHR rows that the link brings into the
+  kept record's chart (the name `moves` is kept).
 - **Added to the plan's shape:** `reason` (the asker's), `requestedByMe` (so
   the approver's screen can hide Refuse and Approve on its own requests),
   `sourceStillAllowed` (while `requested`: whether the source still meets the
@@ -13711,8 +13717,9 @@ one): 404 `MERGE_NOT_FOUND`.
 
 **4. `POST /api/v1/identity/patient-merges/:mergeId/approve`** (ID-8b):
 `identity.registration.approve`, body `{ "expectedVersion": 1, "purpose":
-"healthcare-operations" }`, `Idempotency-Key`. Answers 503 `MERGE_UNAVAILABLE`
-in this release, with a denied audit row.
+"healthcare-operations" }`, `Idempotency-Key`. See ID-8b below; while
+`PATIENT_MERGE_APPROVE_ENABLED` is off it answers 503 `MERGE_UNAVAILABLE`, with
+a denied audit row.
 
 **5. `POST /api/v1/identity/patient-merges/:mergeId/refuse`**: an approver
 (`identity.registration.approve`) refuses. Body `{ "expectedVersion": 1,
@@ -13733,8 +13740,9 @@ the version plus one, `cancelledAt`, `replayed`. An approver who did not ask:
 
 **7. `POST /api/v1/identity/patient-merges/:mergeId/undo`** (ID-8b):
 `identity.registration.approve`, body `{ "expectedVersion", "reason" (8-500),
-"purpose" }`, `Idempotency-Key`. Answers 503 `MERGE_UNAVAILABLE` in this
-release, with a denied audit row.
+"purpose" }`, `Idempotency-Key`. See ID-8b below; while
+`PATIENT_MERGE_APPROVE_ENABLED` is off it answers 503 `MERGE_UNAVAILABLE`, with
+a denied audit row.
 
 ### Errors
 
@@ -13753,10 +13761,11 @@ release, with a denied audit row.
 | 409 | `MERGE_ALREADY_DECIDED` | "This merge request has already been decided." |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | "This request was already sent with different details. Please reload and try again." |
 | 412 | `VERSION_CONFLICT` | "Someone else changed this merge request. Reload it and try again." |
-| 503 | `MERGE_UNAVAILABLE` | the code only: like every 5xx, the problem's `detail` is Identity's generic "The service could not complete the request." (a database without 0207, any other database failure, and approve and undo in this release) |
+| 503 | `MERGE_UNAVAILABLE` | the code only: like every 5xx, the problem's `detail` is Identity's generic "The service could not complete the request." (a database without 0207, any other database failure, and approve and undo while `PATIENT_MERGE_APPROVE_ENABLED` is off) |
 
-`MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` and `MERGE_UNDO_EXPIRED` are ID-8b's and
-are not answered in this release.
+Approve's and undo's own codes are in ID-8b's section.
+`MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` is dropped: under the link nothing moves,
+so another facility's open work never changes patient under it.
 
 ### Audit
 
@@ -13778,8 +13787,8 @@ are not answered in this release.
   When the caller may see the request, the database names the merge and both
   patients (the source as the row's patient, the target's id in details);
   otherwise only the ids the caller sent (`requestedSourcePatientId` in
-  details, never as the row's patient). Approve and undo write a denied row
-  with `MERGE_UNAVAILABLE`.
+  details, never as the row's patient). While `PATIENT_MERGE_APPROVE_ENABLED`
+  is off, approve and undo write a denied row with `MERGE_UNAVAILABLE`.
 - No row holds a name, date of birth, phone or Health ID.
 
 ### Database (0207)
@@ -13828,7 +13837,248 @@ are not answered in this release.
 - **The matchRef pairing:** 0132's `resolvePatientMatchRef` cannot resolve a
   `direct-care` ref under `healthcare-operations` (the resolver requires the
   session's purpose), so 0207 reads the ref itself with `direct-care` named.
-- **For ID-8b (0208):** `identity.unknown_patients_identified_ck` (0145)
-  refuses status `merged` for a record that was never identified, so 0208
-  must change that CHECK (the plan's "already a value in the CHECK" holds for
-  `identity.patients` only, `0002_auth_and_canonical_identity.sql` line 180).
+- **For ID-8b (0208), superseded by the link:** `identity.unknown_patients_identified_ck`
+  (0145) refuses status `merged` for a record that was never identified, but
+  0208 does not change that CHECK or set `identity.unknown_patients.status`:
+  a merged unknown record is read from `identity.patient_merges`, and 0208
+  guards 0145's list, identify and decide instead (relaxing the CHECK would
+  take ACCESS EXCLUSIVE on `identity.unknown_patients` and make undo inexact).
+  The plan's "already a value in the CHECK" holds for `identity.patients`
+  (`0002_auth_and_canonical_identity.sql` line 180), whose status 0208 sets.
+
+## ID-8b. A merge links two records: approve and undo (Release C, migration 0208, provisional; not live until signed)
+
+Owner decision of 1 December 2026: "link with Ola's condition" (Rahman's
+design note on #258, part ID-8b). **Nothing moves.** Every row stays on the
+record it was written on (the source). Approve turns 0207's
+`identity.patient_merges` row into a live link (status `merged`); undo, within
+30 days, unlinks it (status `undone`). Staff reads of the kept record (the
+target) then include the source's rows, and say so. The note's recommended
+answers are what is built:
+
+- **Q1 (open):** the link opens reads only (`read_records`). Corrections of
+  the source's rows from the target's chart (`write_records`) are not mapped.
+- **Q3:** the patient's own portal shows no linked rows; only the two
+  access-log entries below.
+- **Q4:** approve refuses a source still in care (`MERGE_SOURCE_IN_CARE`,
+  naming what is open) and closes nothing.
+- **Q5:** the source's pending access requests become `expired`.
+- **Q6:** any approver at the merge's facility may undo, with a typed reason;
+  a legal hold does not block undo.
+- **Q7:** order routes do not follow the link.
+- **Q9:** notices are left as they are (0159 is not on this base): access to
+  a notice follows the gate, and its card still names the order's own patient
+  (the source). Bills stay on the source.
+
+The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
+answer's shape, the list's audit rows and 0207's table.
+
+### Setting
+
+`PATIENT_MERGE_APPROVE_ENABLED` (Identity; `true` or `false`, default
+`false`; any other value refuses to boot). While it is `false`, approve and
+undo answer 503 `MERGE_UNAVAILABLE` with a denied audit row, as in ID-8a, and
+call nothing. With it `true` (and `PATIENT_MERGE_REQUESTS_ENABLED` `true`),
+Identity starts only on a definite answer that the runtime may execute 0207's
+five functions and `identity.approve_patient_merge(uuid,bigint,text,text)`
+and `identity.undo_patient_merge(uuid,bigint,text,text,text)`; a missing one
+names 0208 and the setting, and the deploy rolls back. It does nothing while
+`PATIENT_MERGE_REQUESTS_ENABLED` is `false` (every merge route answers 404).
+In AWS it is synthesized from `HID_PATIENT_MERGE_APPROVE_ENABLED` (`true` or
+`false`, default `false`; any other value refuses to synthesize), passed to
+identity-api only.
+
+It is turned on **last** (release order in the note, section 4): 0207; 0159
+and 0168 (their pins); 0208, inert until a merge is approved; the EHR, Lab and
+Pharmacy reads and the chart line, inert while there are no merges; both
+suites green on the integrated build and on the live images, every Ola case
+included, and the gate's extra lookup measured under load; then this setting.
+
+### Routes
+
+**4. `POST /api/v1/identity/patient-merges/:mergeId/approve`**: an approver
+(`identity.registration.approve`) links the source to the kept record. Never
+the member who asked (Q127 A). Body `{ "expectedVersion": 1, "purpose":
+"healthcare-operations" }`, `Idempotency-Key`. Answer 200 (a replay: the
+same, with `replayed: true`):
+
+```json
+{ "mergeId": "uuid", "status": "merged", "version": 2, "requestedAt": "2026-11-27T10:00:00.123Z",
+  "reason": "Identified on 19 Nov; her own record found by full name and date of birth.",
+  "requestedByMe": false, "sourceStillAllowed": null,
+  "decidedAt": "2026-12-01T10:00:00.000Z", "decisionReason": null, "cancelledAt": null,
+  "mergedAt": "2026-12-01T10:00:00.000Z", "undoUntil": "2026-12-31T10:00:00.000Z",
+  "source": { "patientId": "uuid", "fullName": "Unknown patient U-0007", "sex": "male", "dateOfBirth": "1991-07-01",
+              "dateOfBirthEstimated": true, "healthIdLast4": "QX7P", "ninStatus": "not_verified", "recordKind": "unknown" },
+  "target": { "fullName": "Musa Bello", "sex": "male", "dateOfBirth": "1990-03-14",
+              "healthIdLast4": "AB12", "ninStatus": "verified", "recordKind": "standard" },
+  "moves": { "visits": 2, "notes": 3, "vitals": 5, "diagnoses": 1, "prescriptions": 2,
+             "labRequests": 1, "documents": 0, "allergies": 0 },
+  "grantsClosed": 3, "requestsClosed": 1, "replayed": false }
+```
+
+- The target is answered as the search card only: never its patient id, in
+  an answer or a problem body.
+- `grantsClosed`: the source's grants approve ended, at any facility
+  (consent, own-facility, break-glass). `requestsClosed`: its pending access
+  requests approve expired. Both are counts only (Q8: the source's treating
+  team gets a basis for the kept record as usual).
+- `undoUntil` is `mergedAt` + 30 days.
+- After the locks, the source and target rules are checked again (0207's
+  source rule; the target active, standard and on the same side of the
+  seals), then the refusals below. Nothing is written on a refusal.
+
+**7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: any approver at
+the merge's facility (`identity.registration.approve`), within 30 days.
+Body `{ "expectedVersion": 2, "reason": "8-500 characters, trimmed",
+"purpose": "healthcare-operations" }`, `Idempotency-Key`. Answer 200: the
+merge with `status: "undone"`, the version plus one, `mergedAt` and
+`undoUntil`, and `replayed`. The source becomes `active` again; grants ended
+at the merge are **not** restored; rows written on the kept record since the
+merge stay there.
+
+Replays (both): the same key and body answer the stored outcome again with
+`replayed: true`; the same key with another body, or on another merge, is 409
+`IDEMPOTENCY_KEY_REUSED`. A replay of an approve since undone is 409
+`MERGE_ALREADY_DECIDED`, never "merged" again.
+
+### Errors (approve and undo)
+
+| HTTP | Code | Route | Message |
+|---|---|---|---|
+| 400 | `VALIDATION_FAILED`, `IDEMPOTENCY_KEY_REQUIRED` | both | as ID-8a |
+| 403 | `PERMISSION_DENIED` | both | "You do not have permission to do this." |
+| 403 | `MERGE_SECOND_PERSON_REQUIRED` | approve | "Another approver must approve this. You asked for this merge." |
+| 404 | `MERGE_NOT_FOUND` | both | "No merge request of this facility matches." |
+| 409 | `MERGE_ALREADY_DECIDED` | approve | "This merge request has already been decided." |
+| 409 | `MERGE_SOURCE_NOT_ALLOWED` | approve | as ID-8a (re-checked under the locks; also the live-link index in a race) |
+| 409 | `MERGE_TARGET_NOT_ALLOWED` | approve | as ID-8a (re-checked under the locks) |
+| 409 | `MERGE_CHAIN` | approve | "Other records are merged into this record, so it cannot be merged into another. Undo those merges first." (the source is the kept record of a live link: links stay one step deep) |
+| 409 | `MERGE_SOURCE_HELD` | approve | "This record is under a legal hold and cannot be merged." |
+| 409 | `MERGE_TARGET_DELETION_PENDING` | approve | "The record to keep has an account deletion pending, so it cannot receive a merge." |
+| 409 | `MERGE_SOURCE_IN_CARE` | approve | "This record is still in care here. Finish or close what is open on it, then approve again." With `open`: a list of kinds (below). |
+| 409 | `MERGE_NOT_MERGED` | undo | "This merge request is not merged, so there is nothing to undo." |
+| 409 | `MERGE_UNDO_EXPIRED` | undo | "The 30 days to undo this merge have passed." |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | both | as ID-8a |
+| 412 | `VERSION_CONFLICT` | both | as ID-8a |
+| 503 | `MERGE_UNAVAILABLE` | both | the setting off; a database without 0208 or its grant; 0208's care check unable to read a table (`MERGE_CARE_CHECK_UNAVAILABLE` in the database); any other database failure |
+
+`MERGE_SOURCE_IN_CARE`'s `open` names each of, in this order, only what is
+open on the source: `waiting_list` (an open waiting-list entry, any
+facility), `emergency_department` (an ED attendance not closed, where 0168 is
+applied), `appointments` (an appointment booked for later, where
+Appointments is applied), `lab_work` (an open lab request in a facility's own
+lab work), `pharmacy_work` (an own prescription send pending, or an own
+pharmacy item claimed and not dispensed), `consultation_draft` (a draft not
+expired). Kinds only, never an id. Approve closes none of them: 0168's
+mirror would close an ED record.
+
+### What the link does
+
+- **The gate, `identity.has_active_consent_grant`, for `read_records` only:**
+  a source of a live link is read under its kept record's basis: the kept
+  record's grants, break-glass and records-processing cover decide, and the
+  deny directives of **both** records apply (never wider than either). Every
+  staff read that ends in the gate follows: the EHR, Lab and Pharmacy
+  policies, the imported-records reader, the definer card readers and "Ordered
+  by me". The facility test stays: a source row made at another facility is
+  hidden here, as the kept record's own row there would be.
+- **The source:** its `identity.patients.status` becomes `merged`. Search,
+  emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
+  access requests, the waiting list, appointments, ED arrival and the bill
+  attach all require `active`, so the source cannot be found or selected, and
+  its Health ID answers "not found", never "see the kept record". Every grant
+  on it ends at approve and its pending access requests expire, so
+  `POST /identity/authorization/check` (and every service that authorizes
+  through it) refuses the source itself. The open-patient card needs
+  `active`, so a stored source is `ended`. Writes naming the source are
+  refused; new rows always go to the kept record.
+- **Not opened:** `write_records` (Q1), the patient's own portal (Q3), order
+  routes at a receiving facility (Q7), and `identity.own_facility_basis` (a
+  source made here never makes the kept record "this facility's own").
+- **Undo:** unlinks at once; the reads drop the source's rows.
+
+### The chart line (Ola's condition)
+
+Approve stays closed (the setting) until these reads read through
+`identity.patient_record_ids` (0208) and each is pinned by a suite case
+(MR-ALG, MR-MED, MR-DX, MR-RES, MR-ALR, MR-VIS, MR-CHART): allergies (every
+prescribing gate, the emergency read, the list), current and recent
+medicines (the chart, the duplicate check, prescriptions, pharmacy progress
+and imports, route summaries), diagnoses and problems, results (Lab's staff
+results with the flag, open lab requests and progress, lab imports, latest
+vitals and VIT-1), alerts (the allergy gate, duplicate medicines, the lab
+flag, VIT-1, critical notices; Q2) and visits.
+
+- `GET /ehr/patients/:patientId/chart-summary` gains `mergedRecords`:
+  `{ "included": true, "count": 1 }` (`{ "included": false, "count": 0 }`
+  when nothing is linked in, or the session may not read the kept record's
+  links). Each row gains `fromMergedRecord` (`true` for a linked record's
+  row): `recentVisits`, `problems`, `medications`, `allergies.recorded`, each
+  `latestVitals` measure, `openLabRequests` and `recentResults` items. This
+  holds in emergency mode too.
+- `POST /api/v1/identity/patient-lookup` gains `patient.mergedRecords`
+  (`{ included, count }`), read after the decision allows, as the member with
+  the request's purpose. A failure of that read fails the lookup (with an
+  `identity.patient.lookup` failure row); it never answers a header that
+  hides linked rows. Before 0208 it answers `{ "included": false, "count": 0 }`.
+- `GET /api/v1/auth/session`'s `openPatient.card` (SX-8) gains the same
+  `mergedRecords`, read in the card's own transaction after the card; a
+  failure answers `state: "unavailable"`.
+- Counts only: no answer carries a linked record's id.
+
+### Counts
+
+0207's `moves` (kept as the field's name) counts the source's **EHR rows** in
+eight categories: visits, notes, vitals, diagnoses, prescriptions, lab
+requests, documents and recorded allergies. Lab results, dispensings and
+imported records are not counted, though the linked reads show them.
+
+### Audit
+
+- 0208 writes, in the command's transaction (replays included), two rows
+  per approve or undo: `identity.patient-merge.approve` (or `.undo`) for the
+  source (details `record: "source"` and `targetPatientId`; approve's also
+  the counts, `undoUntil`, `grantsClosed` and `requestsClosed`; undo's the
+  source's status after it) and one for the kept record (`record: "target"`,
+  `sourcePatientId`); undo's typed reason is both rows' `reason`. Approve also
+  writes one `identity.consent-grant.close` row per
+  grant ended and one `identity.access-request.close` row per request
+  expired (patient the source, cause `record-merged`, the item's id and
+  facility in details).
+- Identity writes one denied row per refusal (the code; the merge, the
+  source as the row's patient and the target's id in details when the
+  database named them; `open` for `MERGE_SOURCE_IN_CARE`; undo's typed
+  reason), and none for a 5xx.
+- Linked reads keep their actions under the chart's patient, with `viaMerge`
+  and the linked records' ids in details.
+- The kept record's own access log (`GET /api/v1/identity/me/access-log`)
+  gains `records_merged_in` ("Records from <facility> were added to your
+  Health ID") and `records_merge_undone`.
+- No row holds a name, date of birth, phone or Health ID.
+
+### Database (0208)
+
+- One partial unique index, `patient_merges_one_live_link_per_source_ux`
+  (`source_patient_id` where `status = 'merged'`); no ALTER TABLE (0207
+  reserved every column).
+- `identity.has_active_consent_grant` replaced in place (the inline link
+  lookup, `read_records` only); owner, ACL and attributes kept. The md5
+  `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above is the body
+  before 0208; 0208's own post-check pins the new body, and the suites that
+  pin the gate (0159's, 0207's, `order-routes-cannot-complete` d18 and
+  `records-processing` 1g) restore or re-pin it.
+- `identity.patient_record_ids(uuid) returns uuid[]`: the patient and, while
+  the session's gate allows `read_records` on it, its live sources (oldest
+  link first); else the patient alone. SECURITY DEFINER, STABLE, STRICT;
+  EXECUTE to the EHR, Lab, Pharmacy, Identity and schema-test runtimes. The
+  services read `patient_id = any(identity.patient_record_ids($1::uuid))`,
+  once per statement; row-level security still filters every row.
+- `identity.approve_patient_merge(merge, expected version, key, sha256)` and
+  `identity.undo_patient_merge(merge, expected version, reason, key,
+  sha256)`, EXECUTE to `hid_identity_runtime` only.
+- 0145's list, identify and decide skip or refuse a live source; the
+  patient's access log gains the two kinds above.
+- No ACCESS EXCLUSIVE on any table and no policy change: SHARE on
+  `identity.patient_merges` for the index and ACCESS SHARE on the tables the
+  gate's body names, each NOWAIT.

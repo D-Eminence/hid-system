@@ -639,8 +639,13 @@ describe('an allergy marked entered in error, across facilities and beside an ac
       join(__dirname, '../../../test/database/recorded-allergies-entered-in-error.integration.sql'), 'utf8');
     const suiteRead = /create function pg_temp\.allergies_for_check\(uuid\)[\s\S]*?as \$\$([\s\S]*?)\$\$/
       .exec(suite)?.[1];
-    expect(words(suiteRead ?? 'pg_temp.allergies_for_check is missing'))
-      .toBe(words(sent?.sql ?? 'no allergy read was sent'));
+    // ID-8b: the read also reaches a record linked by a merge (identity.patient_record_ids, which the merge-link
+    // suite tests). Word for word apart from that one filter, whichever of the two forms the suite holds.
+    const unlinked = (text: string) => words(text).replace(
+      'patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])', 'patient_id = $1');
+    expect(sent?.sql).toContain('patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[])');
+    expect(unlinked(suiteRead ?? 'pg_temp.allergies_for_check is missing'))
+      .toBe(unlinked(sent?.sql ?? 'no allergy read was sent'));
   });
 });
 

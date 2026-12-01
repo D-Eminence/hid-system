@@ -5,10 +5,11 @@ import type { DataAccessContext } from '../../common/request-context';
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
 import { AcceptPrescriptionForPharmacyDto, OrderStatus, TimelineQueryDto, UpdatePrescriptionDto } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import { hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 import { PharmacyApiService } from '../../integrations/pharmacy-api.service';
-import { OrderRouteReader } from '../order-routes/order-route-reader';
+import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
 import { routeInForce, withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
 import { checkPrescriptionAllergies, readAllergyAcknowledgements,
@@ -107,16 +108,15 @@ export class PrescriptionsService {
       context, patientId, 'read_records',
       { action: 'ehr.prescription.list', resourceType: 'prescription', resourceId: encounterId },
       async (client) => {
+        // ID-8b: the visit may be one of a record linked to the chart by a merge; its prescriptions are its own.
         const result = await client.query<PrescriptionRow & { cursorAt: string }>(
-          `select ${this.columns()}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.prescriptions
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, this.listSql()),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
         const ids = page.items.map((item) => item.id);
-        const routes = await this.orderRoutes.summaries(client, context, 'prescription', patientId, ids);
+        // Each order's route is read under the order's own patient (C4 refuses an order of another patient).
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, page.items);
         // 0117: each prescription's stored allergy acknowledgements (audited as a count, never the reason).
         const acknowledgements = await readAllergyAcknowledgements(client, context, patientId, ids);
         // 0133: whether a send to this hospital's own pharmacy can reach somebody here (no field without 0133).
@@ -124,9 +124,10 @@ export class PrescriptionsService {
         const items = page.items.map((item) => ({ ...withOrderRoute(this.project(item), routes),
           allergyAcknowledgements: acknowledgements.get(item.id) ?? [], ...staffed }));
         return { value: { ...page, items },
-          details: { resultCount: page.items.length, allergyAcknowledgementCount: countValues(acknowledgements) } };
+          details: { resultCount: page.items.length, allergyAcknowledgementCount: countValues(acknowledgements),
+            ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
     return { ...page, crossFacilityOrders: await this.orderRoutes.crossFacilityOrdersEnabled(), wrongPatientReports: true,
       lateCorrection: true, ...this.details.flag(), ...this.refills.flag() };
@@ -138,7 +139,7 @@ export class PrescriptionsService {
       { action: 'ehr.prescription.read', resourceType: 'prescription', resourceId: prescriptionId },
       async (client) => {
         const row = this.single(await this.find(client, context, patientId, encounterId, prescriptionId));
-        const routes = await this.orderRoutes.summaries(client, context, 'prescription', patientId, [row.id]);
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, [row]);
         // 0117: the allergy acknowledgements stored for it, so whoever activates or resumes a draft
         // sees the earlier reason (audited as a count, never the reason).
         const acknowledgements = (await readAllergyAcknowledgements(client, context, patientId, [row.id])).get(row.id) ?? [];
@@ -146,10 +147,28 @@ export class PrescriptionsService {
         const staffed = withStaffed(await this.ownPharmacy.staffed(client, context.correlationId));
         return { value: { ...withOrderRoute(this.project(row), routes), allergyAcknowledgements: acknowledgements,
           ...staffed },
-          details: { allergyAcknowledgementCount: acknowledgements.length } };
+          details: { allergyAcknowledgementCount: acknowledgements.length, ...mergedReadDetails([row], patientId) } };
       },
-      (client) => this.repository.exists(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId),
+      (client) => this.repository.existsForRead(client, 'prescriptions', prescriptionId, patientId, context.facilityId,
+        encounterId),
     );
+  }
+
+  /**
+   * One visit's prescriptions, newest first ($1 visit, $2 the chart patient,
+   * $3 facility, $4/$5 the cursor, $6 limit). ID-8b: through the merge link.
+   */
+  listSql(): string {
+    return `select ${this.columns()}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.prescriptions
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+  }
+
+  /** One prescription as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+  readSql(): string {
+    return `select ${this.columns()} from ehr.prescriptions
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
   }
 
   /**
@@ -504,12 +523,10 @@ export class PrescriptionsService {
     );
   }
 
+  /** The read route's lookup (get): ID-8b, a linked record's prescription too. Never for a write. */
   private async find(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<PrescriptionRow>(
-      `select ${this.columns()} from ehr.prescriptions
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
+    const result = await client.query<PrescriptionRow>(chartRecordSql(client, this.readSql()),
+      [id, encounterId, patientId, context.facilityId]);
     return result.rows[0];
   }
 

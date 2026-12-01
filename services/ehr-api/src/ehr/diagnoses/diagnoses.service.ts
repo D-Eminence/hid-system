@@ -5,6 +5,7 @@ import type { DataAccessContext } from '../../common/request-context';
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
 import { CreateDiagnosisDto, TimelineQueryDto, UpdateDiagnosisDto } from '../shared/clinical.dto';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 
 export interface DiagnosisRow extends QueryResultRow {
   id: string;
@@ -33,6 +34,20 @@ const COLUMNS = `
   verification_status as "verificationStatus", onset_at as "onsetAt", abatement_at as "abatementAt",
   notes, row_version as "rowVersion", created_at as "createdAt", updated_at as "updatedAt"`;
 
+/**
+ * One visit's diagnoses, newest first ($1 visit, $2 the chart patient, $3
+ * facility, $4/$5 the cursor, $6 limit). ID-8b: the visit may be one of a
+ * record linked to the chart by a merge (each row's patientId says whose).
+ */
+export const DIAGNOSIS_LIST_SQL = `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.diagnoses
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+
+/** One diagnosis as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+export const DIAGNOSIS_READ_SQL = `select ${COLUMNS} from ehr.diagnoses
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
+
 @Injectable()
 export class DiagnosesService {
   private readonly logger = new Logger(DiagnosesService.name);
@@ -47,16 +62,13 @@ export class DiagnosesService {
       { action: 'ehr.diagnosis.list', resourceType: 'diagnosis', resourceId: encounterId },
       async (client) => {
         const result = await client.query<DiagnosisRow & { cursorAt: string }>(
-          `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.diagnoses
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, DIAGNOSIS_LIST_SQL),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
-        return { value: page, details: { resultCount: page.items.length } };
+        return { value: page, details: { resultCount: page.items.length, ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
   }
 
@@ -64,8 +76,11 @@ export class DiagnosesService {
     return this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.diagnosis.read', resourceType: 'diagnosis', resourceId: diagnosisId },
-      async (client) => ({ value: this.single(await this.find(client, context, patientId, encounterId, diagnosisId)) }),
-      (client) => this.repository.exists(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId),
+      async (client) => {
+        const row = this.single(await this.find(client, context, patientId, encounterId, diagnosisId));
+        return { value: row, details: mergedReadDetails([row], patientId) };
+      },
+      (client) => this.repository.existsForRead(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId),
     );
   }
 
@@ -195,12 +210,10 @@ export class DiagnosesService {
     );
   }
 
+  /** The read route's lookup (get): ID-8b, a linked record's diagnosis too. Never for a write. */
   private async find(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<DiagnosisRow>(
-      `select ${COLUMNS} from ehr.diagnoses
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
+    const result = await client.query<DiagnosisRow>(chartRecordSql(client, DIAGNOSIS_READ_SQL),
+      [id, encounterId, patientId, context.facilityId]);
     return result.rows[0];
   }
 

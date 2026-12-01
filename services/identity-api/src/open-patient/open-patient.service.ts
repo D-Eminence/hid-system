@@ -7,6 +7,7 @@ import { DomainProblem } from '../common/problem';
 import type { ActorContext, DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
+import { type MergedRecords, MergedRecordsReader } from '../identity/merged-records';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from '../identity/nin-status';
 import { isDatabaseError } from '../patient-safety/database-error';
 
@@ -22,13 +23,18 @@ export const OPEN_PATIENT_MESSAGES = {
   facilityDenied: 'You are not working at this facility.',
 } as const;
 
-/** The card a restore carries: a 0132 search card's fields, with no full Health ID and no matchRef. */
+/**
+ * The card a restore carries: a 0132 search card's fields, with no full
+ * Health ID and no matchRef, and (ID-8b, 0208) whether the chart includes
+ * records merged into it, as the patient lookup answers it.
+ */
 export interface OpenPatientCard {
   fullName: string;
   sex: string | null;
   dateOfBirth: string | null;
   healthIdLast4: string | null;
   ninStatus: NinStatus;
+  mergedRecords: MergedRecords;
 }
 
 export type OpenPatientRestore =
@@ -172,6 +178,8 @@ type StaffSignIn = ActorContext & { sessionId: string };
 @Injectable()
 export class OpenPatientService {
   private readonly logger = new Logger(OpenPatientService.name);
+  /** ID-8b (0208): the card's merged-records read, in the card's own transaction. */
+  private readonly mergedRecords = new MergedRecordsReader();
 
   constructor(
     private readonly database: DatabaseService,
@@ -326,16 +334,27 @@ export class OpenPatientService {
     return { state };
   }
 
+  /**
+   * The card, and then (only for a card the gate allowed) whether the chart
+   * includes merged records, in the same transaction as the member with the
+   * stored purpose. OPEN_PATIENT_CARD_SQL itself is unchanged (0140's suite
+   * runs it verbatim).
+   */
   private async card(patientId: string, context: DataAccessContext): Promise<OpenPatientCard | undefined> {
-    const row = await this.database.withTransaction(context, async (client) =>
-      (await client.query<CardRow>(OPEN_PATIENT_CARD_SQL, [patientId])).rows[0], { readOnly: true });
-    if (!row || typeof row.full_name !== 'string') return undefined;
+    const read = await this.database.withTransaction(context, async (client) => {
+      const row = (await client.query<CardRow>(OPEN_PATIENT_CARD_SQL, [patientId])).rows[0];
+      if (!row || typeof row.full_name !== 'string') return undefined;
+      return { row, mergedRecords: await this.mergedRecords.read(client, patientId) };
+    }, { readOnly: true });
+    if (!read) return undefined;
+    const { row, mergedRecords } = read;
     return {
-      fullName: row.full_name,
+      fullName: row.full_name as string,
       sex: row.sex ?? null,
       dateOfBirth: row.date_of_birth ?? null,
       healthIdLast4: row.health_id_last4 ?? null,
       ninStatus: ninStatusOf(row.nin_verified),
+      mergedRecords: { included: mergedRecords.included, count: mergedRecords.count },
     };
   }
 

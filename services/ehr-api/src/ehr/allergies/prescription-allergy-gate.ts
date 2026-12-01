@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
+import { chartRecordIds, chartRecordSql } from '../shared/patient-record-ids';
 import type { AllergyMatch } from './allergy-match';
 import { checkMedicineAgainstAllergies, lockPatientAllergies, patientReportedTerm, warningToken } from './allergy-reader';
 import { type AllergyAcknowledgementDto, isValidAcknowledgementReason, WARNING_TOKEN } from './allergies.dto';
@@ -211,6 +212,19 @@ export interface PrescriptionAllergyAcknowledgement {
 }
 
 /**
+ * The acknowledgements of the listed prescriptions ($1 their ids, $2 the
+ * chart patient, $3 the facility): ID-8b, a prescription of a record linked
+ * to the chart by a merge keeps its own.
+ */
+export const ALLERGY_ACKNOWLEDGEMENTS_SQL = `select id, prescription_id as "prescriptionId", stage, reason,
+            created_by as "createdBy", created_by_membership_id as "createdByMembershipId", created_at as "createdAt",
+            matched_recorded_allergy_ids as "matchedRecordedAllergyIds",
+            patient_reported_matched as "patientReportedMatched", patient_reported_terms as "patientReportedTerms"
+       from ehr.prescription_allergy_acknowledgements
+      where prescription_id = any($1::uuid[]) and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+      order by created_at, id`;
+
+/**
  * The acknowledgements stored for these prescriptions, by prescription id,
  * in the caller's transaction (RLS: read access at their own facility).
  */
@@ -220,13 +234,7 @@ export async function readAllergyAcknowledgements(
   const byPrescription = new Map<string, PrescriptionAllergyAcknowledgement[]>();
   if (prescriptionIds.length === 0) return byPrescription;
   const result = await client.query<PrescriptionAllergyAcknowledgement & { prescriptionId: string }>(
-    `select id, prescription_id as "prescriptionId", stage, reason, created_by as "createdBy",
-            created_by_membership_id as "createdByMembershipId", created_at as "createdAt",
-            matched_recorded_allergy_ids as "matchedRecordedAllergyIds",
-            patient_reported_matched as "patientReportedMatched", patient_reported_terms as "patientReportedTerms"
-       from ehr.prescription_allergy_acknowledgements
-      where prescription_id = any($1::uuid[]) and patient_id = $2 and facility_id = $3
-      order by created_at, id`,
+    chartRecordSql(client, ALLERGY_ACKNOWLEDGEMENTS_SQL),
     [prescriptionIds, patientId, context.facilityId],
   );
   for (const { prescriptionId, ...row } of result.rows) {

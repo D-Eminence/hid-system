@@ -2861,14 +2861,23 @@ Akos items:
 
 Status: planned, not live.
 
+**Corrections, ID-8b (owner, 1 December 2026: "link with Ola's condition"; Rahman's design note on #258).** A merge is a **link**, not a move. Where the text below says rows move, a manifest is kept, or undo moves rows back, read it as corrected here; docs/INTERFACE_CONTRACT.md sections ID-8a and ID-8b are what is built:
+- **Nothing moves.** Every row stays on the source. Approve sets 0207's `identity.patient_merges` row to `merged` (a live link) and undo sets it to `undone`. There is no `identity.patient_merge_moves` table and no `identity.patients.merged_into_patient_id` column.
+- **Reads follow the link:** the consent gate maps a live source to its kept record for `read_records` only (the kept record's grants, break-glass and cover decide; both records' deny directives apply), and the EHR, Lab and Pharmacy reads take `identity.patient_record_ids`. Approve stays closed behind identity-api's `PATIENT_MERGE_APPROVE_ENABLED` (default off, 503 `MERGE_UNAVAILABLE`) until the reads of allergies, medicines, diagnoses, results, alerts and visits all follow the link, each pinned by a suite case (Ola's condition).
+- **The chart says so:** the chart summary answers `mergedRecords: { included, count }` and each row `fromMergedRecord`; the patient lookup and the open-patient card answer `mergedRecords` too.
+- **Refusals:** `MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` is dropped (nothing moves under another facility's work). New: `MERGE_CHAIN` (the source is the kept record of a live link), `MERGE_SOURCE_HELD` (a legal hold on the source), `MERGE_TARGET_DELETION_PENDING`, `MERGE_SOURCE_IN_CARE` (with `open`: what is still open on the source; nothing is closed automatically), and for undo `MERGE_NOT_MERGED` besides `MERGE_UNDO_EXPIRED`.
+- **Undo** unlinks: the source is active again, its ended grants are not restored, and rows written on the kept record since stay there. Any approver at the facility may undo, with a typed reason.
+- **The counts** (`moves`) are the source's EHR rows in eight categories; lab results, dispensings and imported records are not counted.
+- **Answers to the note's questions as built:** writes are not mapped (Q1 open); the patient's own portal shows no linked rows, only `records_merged_in` and `records_merge_undone` in the access log (Q3); the source's pending access requests become `expired` (Q5); order routes do not follow the link (Q7); notices and bills keep the order's own patient (Q9).
+
 The work is in two parts, as in the plan:
 - **ID-8a:** merge requests and the review list.
 - **ID-8b:** the merge itself and the 30-day undo. ID-8b ships in its own Release D if its rehearsal is not clean by the Release C cut-off.
 
 Both need migrations, numbered at the cut-off. They add:
 - `identity.patient_merges` (request, decision and status);
-- `identity.patient_merge_moves` (the manifest of moved rows);
-- `identity.patients.merged_into_patient_id`;
+- ~~`identity.patient_merge_moves` (the manifest of moved rows)~~ not added (ID-8b links, see Corrections);
+- ~~`identity.patients.merged_into_patient_id`~~ not added (the link is the `patient_merges` row);
 - the definer functions behind the routes;
 - two access-log actions.
 
@@ -2931,9 +2940,9 @@ Answer `201`:
 
 **7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: an approver at this facility undoes the merge, until `undoUntil` (30 days after `mergedAt`). (owner decision Q127 A, 19 Nov 2026)
 - Body `{ expectedVersion, reason (8-500), purpose }`.
-- Answer: the merge with `status: "undone"` and the counts moved back.
+- Answer: the merge with `status: "undone"`. (Corrected for ID-8b: nothing moves back; undo unlinks.)
 
-What a merge does (ID-8b):
+What a merge does (ID-8b). **Superseded by the link (see Corrections above): the move, the manifest and the routed-order refusal below are not built.**
 
 - **Rows that move:** every row that names the source patient in the clinical, order, lab, pharmacy, waiting-list and document tables moves to the target, and each moved row is recorded in the manifest.
 - **The table list is checked:** the migration and a test both read pg_catalog. Every foreign key to `identity.patients(id)` must be on the "moved" list or the "kept" list, or the migration fails.
@@ -2942,10 +2951,10 @@ What a merge does (ID-8b):
   - So nobody gains access to the target through the source. Each member still needs their own basis for the target: Access PIN, approval, 0131 own-facility, or break-glass.
 - **No own-facility basis on the target:** the merge creates none, and moved visits never count toward 0131's "visit here".
 - **The source record:** its `status` becomes `merged` (already a value in the CHECK, `0002_auth_and_canonical_identity.sql:180`). 0132 search already leaves merged records out. A staff lookup of its Health ID gets the answer for any patient who is not active (contract "Q100 B": 404 `NOT_FOUND`, "Patient was not found or is not available"). That answer never points to the target.
-- **Refusals:** a source with an order sent to another facility that is still open (contract sections 21-24) is refused, because the other facility's work would otherwise change patient under it.
+- **Refusals:** ~~a source with an order sent to another facility that is still open (contract sections 21-24) is refused~~ dropped under the link: nothing moves, so the other facility's work never changes patient under it. Approve refuses a source still in care instead (`MERGE_SOURCE_IN_CARE`).
 - **The target patient's access log:** when the target has a login, `GET /api/v1/identity/me/access-log` gains `records_merged_in` ("Records from <facility> were added to your Health ID") and, after an undo, `records_merge_undone`.
 
-What an undo does:
+What an undo does (corrected for ID-8b: it unlinks. Only these hold: rows added to the target since stay there, the source is active again, and ended grants are not restored. Nothing moves back, no manifest is kept, and the answer counts nothing):
 - It moves every manifest row back. It also moves back any row added after the merge that hangs off a moved row (for example a result on a moved lab request), found through the same foreign-key list.
 - Other rows added to the target after the merge stay there. The answer counts them.
 - The source becomes active again, as it was.
@@ -2965,7 +2974,7 @@ What an undo does:
 | 409 | `MERGE_SOURCE_NOT_ALLOWED` | "Only an unknown or NIN Not Verified record that nobody signs in to can be merged into another." (owner decision Q127 A, 19 Nov 2026) |
 | 409 | `MERGE_SAME_RECORD` | "These are the same record." |
 | 409 | `MERGE_TARGET_NOT_ALLOWED` | "This record cannot receive a merge." (not active, unknown, or across the seals) |
-| 409 | `MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` | "This record has an order sent to another facility that is still open. Wait until it is finished or stopped." |
+| ~~409~~ | ~~`MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER`~~ | dropped under the link (ID-8b); approve's new codes (`MERGE_CHAIN`, `MERGE_SOURCE_HELD`, `MERGE_TARGET_DELETION_PENDING`, `MERGE_SOURCE_IN_CARE`) and undo's `MERGE_NOT_MERGED` are in docs/INTERFACE_CONTRACT.md, section ID-8b |
 | 409 | `MERGE_ALREADY_OPEN` | "There is already a merge request for this record." |
 | 409 | `MERGE_ALREADY_DECIDED` | "This merge request has already been decided." |
 | 409 | `MERGE_UNDO_EXPIRED` | "The 30 days to undo this merge have passed." (owner decision Q127 A, 19 Nov 2026) |
@@ -2991,6 +3000,8 @@ Audit:
 - After a merge:
   - Say "Merged. Open the patient's own record with their Access PIN or an access request." The merge gives no access to the target.
   - Show "Undo merge" until `undoUntil`.
+  - (ID-8b) On `MERGE_SOURCE_IN_CARE`, list what `open` names (waiting list, emergency department, appointments, lab work, pharmacy work, consultation draft) so the desk can finish them first.
+  - (ID-8b) In the kept record's chart header, when `mergedRecords.included`, say "Includes records from a merged record", and mark each row with `fromMergedRecord`.
 - Under ID-6's `NIN_ON_ANOTHER_RECORD` and ID-7's `sent_for_review`, link to "Ask to merge".
 
 **Before this ships (Release B and earlier):**

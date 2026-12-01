@@ -16,8 +16,15 @@ import { DomainProblem } from '../common/problem';
  * nin_added (0138, ID-6): a facility's desk linked a NIN to the patient's
  * record; the screen says "NIN added at <facility>".
  */
+/**
+ * records_merged_in and records_merge_undone (0208, ID-8b): an approver at a
+ * facility merged another record into this one (the screen says "Records from
+ * <facility> were added to your Health ID"), or undid that merge. Only the
+ * kept record's log has them; the linked rows themselves are never shown in
+ * the patient's own portal (Q3).
+ */
 export const ACCESS_LOG_ACTIONS = ['viewed', 'changed', 'access_granted', 'access_ended', 'emergency_access',
-  'found_in_emergency_search', 'nin_added'] as const;
+  'found_in_emergency_search', 'nin_added', 'records_merged_in', 'records_merge_undone'] as const;
 export const ACCESS_LOG_ACTOR_KINDS = ['clinician', 'facility', 'patient', 'support', 'system'] as const;
 
 export interface AccessLogEvent {

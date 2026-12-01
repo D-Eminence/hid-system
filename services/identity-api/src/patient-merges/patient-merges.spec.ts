@@ -6,12 +6,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AUDIT_ACTION, REQUIRED_PERMISSIONS } from '../common/decorators';
 import { DomainProblem } from '../common/problem';
-import { PATIENT_MERGE_FUNCTIONS, PATIENT_MERGE_ID8B_FUNCTIONS, PATIENT_MERGE_STARTUP_SQL } from './patient-merges';
+import {
+  PATIENT_MERGE_APPROVE_STARTUP_SQL, PATIENT_MERGE_FUNCTIONS, PATIENT_MERGE_ID8B_COMMANDS, PATIENT_MERGE_ID8B_FUNCTIONS,
+  PATIENT_MERGE_ID8B_SIGNATURES, PATIENT_MERGE_STARTUP_SQL, patientMergeCommandSql, patientMergeCommandValues,
+} from './patient-merges';
 import { PatientMergesController } from './patient-merges.controller';
 import {
-  CANCEL_PATIENT_MERGE_SQL, decodePatientMergeCursor, encodePatientMergeCursor, LIST_PATIENT_MERGES_SQL, PATIENT_MERGE_ACTIONS, patientMergeAnswer,
-  type PatientMergeItem, patientMergeProblem, READ_PATIENT_MERGE_SQL, refusalIds, REFUSE_PATIENT_MERGE_SQL,
-  REQUEST_PATIENT_MERGE_SQL,
+  APPROVE_PATIENT_MERGE_SQL, CANCEL_PATIENT_MERGE_SQL, decodePatientMergeCursor, encodePatientMergeCursor,
+  LIST_PATIENT_MERGES_SQL, PATIENT_MERGE_ACTIONS, patientMergeAnswer, type PatientMergeItem, patientMergeProblem,
+  READ_PATIENT_MERGE_SQL, refusalIds, refusalOpenItems, REFUSE_PATIENT_MERGE_SQL, REQUEST_PATIENT_MERGE_SQL,
+  UNDO_PATIENT_MERGE_SQL,
 } from './patient-merges.service';
 
 // ID-8a (0207): the pieces of the patient-merges module that need no HTTP
@@ -20,6 +24,8 @@ import {
 // patient-merge-requests-migration.integration.sql).
 
 const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0207_patient_merge_requests.sql'), 'utf8');
+// ID-8b's migration (0208, provisional number): approve, undo and the link helper.
+const LINK_MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0208_patient_merge_link.sql'), 'utf8');
 const databaseError = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(message), { code, ...extra });
 
@@ -224,5 +230,127 @@ describe('ID-8a (0207): the refusals', () => {
     expect(refusalIds(databaseError('P0001', 'X', { detail: 'not json' }))).toEqual({});
     expect(refusalIds(databaseError('P0001', 'X', { detail: JSON.stringify({ mergeId: 'Musa Bello' }) }))).toEqual({});
     expect(refusalIds(new Error('plain'))).toEqual({});
+  });
+});
+
+describe('ID-8b (0208): the two commands against the migration', () => {
+  // The argument names 0208 gives each parameter, for the names this module uses.
+  const PARAMETERS: Record<string, string> = { mergeId: 'requested_merge_id', expectedVersion: 'requested_expected_version',
+    reason: 'requested_reason', idempotencyKey: 'requested_idempotency_key', requestSha256: 'requested_request_sha256' };
+
+  it.each(['approve', 'undo'] as const)('%s: one argument list, the same names, types and order as 0208 creates it',
+    (command) => {
+      const { name, arguments: list } = PATIENT_MERGE_ID8B_COMMANDS[command];
+      const created = new RegExp(`create function ${name.replace('.', '\\.')}\\(([^)]*)\\)`).exec(LINK_MIGRATION);
+      expect(created).not.toBeNull();
+      const parameters = created![1]!.split(',').map((parameter) => parameter.trim().split(/\s+/));
+      expect(parameters).toEqual(list.map(([key, type]) => [PARAMETERS[key], type]));
+      // 0208's own signature constant, its EXECUTE to the Identity runtime alone, and the start-up check.
+      expect(LINK_MIGRATION).toContain(`'${PATIENT_MERGE_ID8B_SIGNATURES[command]}'`);
+      expect(PATIENT_MERGE_APPROVE_STARTUP_SQL).toContain(`to_regprocedure('${PATIENT_MERGE_ID8B_SIGNATURES[command]}')`);
+      expect(PATIENT_MERGE_STARTUP_SQL).not.toContain(name);
+      expect(PATIENT_MERGE_ID8B_FUNCTIONS[command]).toBe(name.slice('identity.'.length));
+    });
+
+  it('approve mirrors 0207\'s cancel and undo mirrors refuse (with the reason after the version)', () => {
+    expect(PATIENT_MERGE_ID8B_SIGNATURES).toEqual({ approve: 'identity.approve_patient_merge(uuid,bigint,text,text)',
+      undo: 'identity.undo_patient_merge(uuid,bigint,text,text,text)' });
+    expect(PATIENT_MERGE_ID8B_SIGNATURES.approve.slice(PATIENT_MERGE_ID8B_SIGNATURES.approve.indexOf('(')))
+      .toBe(PATIENT_MERGE_FUNCTIONS[4].slice(PATIENT_MERGE_FUNCTIONS[4].indexOf('(')));
+    expect(PATIENT_MERGE_ID8B_SIGNATURES.undo.slice(PATIENT_MERGE_ID8B_SIGNATURES.undo.indexOf('(')))
+      .toBe(PATIENT_MERGE_FUNCTIONS[3].slice(PATIENT_MERGE_FUNCTIONS[3].indexOf('(')));
+    expect(APPROVE_PATIENT_MERGE_SQL).toBe(patientMergeCommandSql('approve'));
+    expect(APPROVE_PATIENT_MERGE_SQL).toBe(`select merge, replayed
+  from identity.approve_patient_merge($1::uuid, $2::bigint, $3::text, $4::text)`);
+    expect(UNDO_PATIENT_MERGE_SQL).toBe(`select merge, replayed
+  from identity.undo_patient_merge($1::uuid, $2::bigint, $3::text, $4::text, $5::text)`);
+    expect(patientMergeCommandValues('approve', { mergeId: 'm', expectedVersion: 1, idempotencyKey: 'k', requestSha256: 's' }))
+      .toEqual(['m', 1, 'k', 's']);
+    expect(patientMergeCommandValues('undo', { mergeId: 'm', expectedVersion: 2, reason: 'r', idempotencyKey: 'k',
+      requestSha256: 's' })).toEqual(['m', 2, 'r', 'k', 's']);
+  });
+
+  it('grants the commands to the Identity runtime and answers both as (merge jsonb, replayed boolean)', () => {
+    expect(LINK_MIGRATION).toContain("execute format('grant execute on function %s to hid_identity_runtime', v_signature);");
+    for (const name of ['identity.approve_patient_merge', 'identity.undo_patient_merge']) {
+      const body = LINK_MIGRATION.slice(LINK_MIGRATION.indexOf(`create function ${name}(`));
+      expect(body.slice(0, 400)).toContain('returns table (merge jsonb, replayed boolean)');
+    }
+    // The helper the header reads is not named like a merge function (0207's re-run counts those).
+    expect(LINK_MIGRATION).toContain('create function identity.patient_record_ids(requested_patient_id uuid)');
+    expect('patient_record_ids').not.toMatch(/patient_merge/);
+  });
+
+  it('reads the same refusal codes 0208 raises, and the live-link index by name', () => {
+    for (const code of ['MERGE_DENIED', 'MERGE_INVALID', 'MERGE_NOT_FOUND', 'IDEMPOTENCY_KEY_REUSED',
+      'MERGE_ALREADY_DECIDED', 'MERGE_SECOND_PERSON_REQUIRED', 'VERSION_CONFLICT', 'MERGE_SOURCE_NOT_ALLOWED',
+      'MERGE_TARGET_NOT_ALLOWED', 'MERGE_CHAIN', 'MERGE_SOURCE_HELD', 'MERGE_TARGET_DELETION_PENDING',
+      'MERGE_SOURCE_IN_CARE', 'MERGE_NOT_MERGED', 'MERGE_UNDO_EXPIRED', 'MERGE_CARE_CHECK_UNAVAILABLE']) {
+      expect(LINK_MIGRATION).toContain(`'${code}'`);
+    }
+    expect(LINK_MIGRATION).toContain('patient_merges_one_live_link_per_source_ux');
+    // MERGE_SOURCE_IN_CARE's DETAIL carries what is open as 'open'.
+    expect(LINK_MIGRATION).toMatch(/message = 'MERGE_SOURCE_IN_CARE',\s*detail = jsonb_build_object\([^;]*'open', to_jsonb\(open_items\)/);
+    for (const kind of ['waiting_list', 'emergency_department', 'appointments', 'lab_work', 'pharmacy_work',
+      'consultation_draft']) {
+      expect(LINK_MIGRATION).toContain(`'${kind}'::text`);
+    }
+  });
+});
+
+describe('ID-8b (0208): the refusals of approve and undo', () => {
+  const ids = { detail: JSON.stringify({ mergeId: '70000000-0000-4000-8000-000000000001',
+    sourcePatientId: '50000000-0000-4000-8000-000000000001', targetPatientId: '50000000-0000-4000-8000-000000000009' }) };
+
+  it.each([
+    ['P0001', 'MERGE_CHAIN', 409, 'MERGE_CHAIN',
+      'Other records are merged into this record, so it cannot be merged into another. Undo those merges first.'],
+    ['P0001', 'MERGE_SOURCE_HELD', 409, 'MERGE_SOURCE_HELD', 'This record is under a legal hold and cannot be merged.'],
+    ['P0001', 'MERGE_TARGET_DELETION_PENDING', 409, 'MERGE_TARGET_DELETION_PENDING',
+      'The record to keep has an account deletion pending, so it cannot receive a merge.'],
+    ['P0001', 'MERGE_NOT_MERGED', 409, 'MERGE_NOT_MERGED', 'This merge request is not merged, so there is nothing to undo.'],
+    ['P0001', 'MERGE_UNDO_EXPIRED', 409, 'MERGE_UNDO_EXPIRED', 'The 30 days to undo this merge have passed.'],
+  ])('%s %s is %i %s with the contract\'s words', (code, message, status, problemCode, words) => {
+    const problem = patientMergeProblem(databaseError(code, message, ids)) as DomainProblem;
+    expect(problem).toBeInstanceOf(DomainProblem);
+    expect([problem.getStatus(), problem.code, problem.getResponse()]).toEqual([status, problemCode, words]);
+    expect(problem.extensions).toBeUndefined();
+    expect(JSON.stringify(problem.getResponse())).not.toContain('50000000-0000-4000-8000-000000000009');
+  });
+
+  it('MERGE_SOURCE_IN_CARE is 409 and names what is open, kinds only, never an id', () => {
+    const problem = patientMergeProblem(databaseError('P0001', 'MERGE_SOURCE_IN_CARE', { detail: JSON.stringify({
+      mergeId: '70000000-0000-4000-8000-000000000001', sourcePatientId: '50000000-0000-4000-8000-000000000001',
+      targetPatientId: '50000000-0000-4000-8000-000000000009', open: ['waiting_list', 'appointments', 'lab_work'] }) })) as
+      DomainProblem;
+    expect([problem.getStatus(), problem.code, problem.getResponse()]).toEqual([409, 'MERGE_SOURCE_IN_CARE',
+      'This record is still in care here. Finish or close what is open on it, then approve again.']);
+    expect(problem.extensions).toEqual({ open: ['waiting_list', 'appointments', 'lab_work'] });
+    expect(JSON.stringify(problem.extensions)).not.toMatch(/50000000/);
+  });
+
+  it('the in-care list keeps short lower-case kinds only, once each, in order; anything else is dropped', () => {
+    const open = (value: unknown) => refusalOpenItems(databaseError('P0001', 'MERGE_SOURCE_IN_CARE',
+      { detail: JSON.stringify({ open: value }) }));
+    expect(open(['emergency_department', 'pharmacy_work', 'consultation_draft', 'pharmacy_work']))
+      .toEqual(['emergency_department', 'pharmacy_work', 'consultation_draft']);
+    expect(open(['waiting_list', '50000000-0000-4000-8000-000000000001', 'Musa Bello', 7, null, 'x'.repeat(41),
+      'Waiting_list'])).toEqual(['waiting_list']);
+    expect(open('waiting_list')).toEqual([]);
+    expect(refusalOpenItems(databaseError('P0001', 'MERGE_SOURCE_IN_CARE', { detail: 'not json' }))).toEqual([]);
+    expect(refusalOpenItems(new Error('plain'))).toEqual([]);
+  });
+
+  it('the live-link index in a race is MERGE_SOURCE_NOT_ALLOWED; the care check unavailable and a missing 0208 are 503', () => {
+    const race = patientMergeProblem(databaseError('23505', 'duplicate key value violates unique constraint',
+      { constraint: 'patient_merges_one_live_link_per_source_ux' })) as DomainProblem;
+    expect([race.getStatus(), race.code]).toEqual([409, 'MERGE_SOURCE_NOT_ALLOWED']);
+    for (const error of [databaseError('55000', 'MERGE_CARE_CHECK_UNAVAILABLE', { detail: 'ehr.appointments is not readable' }),
+      databaseError('42883', 'function identity.approve_patient_merge(uuid, bigint, text, text) does not exist'),
+      databaseError('42501', 'permission denied for function undo_patient_merge'),
+      databaseError('P0001', 'MERGE_SOMETHING_NEW')]) {
+      const problem = patientMergeProblem(error) as DomainProblem;
+      expect([problem.getStatus(), problem.code]).toEqual([503, 'MERGE_UNAVAILABLE']);
+    }
   });
 });

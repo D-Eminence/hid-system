@@ -77,6 +77,11 @@ const mergeRequestsRegional = Template.fromStack(new HidRegionalStack(mergeReque
   'MergeRequestsRegionalTest', {
     configuration: environmentConfig('production', { patientMergeRequestsEnabled: 'true' }),
   })).toJSON() as typeof regional;
+const mergeApproveApplication = new App();
+const mergeApproveRegional = Template.fromStack(new HidRegionalStack(mergeApproveApplication,
+  'MergeApproveRegionalTest', {
+    configuration: environmentConfig('production', { patientMergeRequestsEnabled: 'true', patientMergeApproveEnabled: 'true' }),
+  })).toJSON() as typeof regional;
 
 function resources(template: typeof regional, type: string): Array<[string, Resource]> {
   return Object.entries(template.Resources).filter(([, resource]) => resource.Type === type);
@@ -161,6 +166,20 @@ test('environment names are typed and production is multi-AZ', () => {
   assert.equal(environmentConfig('production', { patientMergeRequestsEnabled: 'true' }).patientMergeRequestsEnabled, true);
   assert.equal(environmentConfig('production', { patientMergeRequestsEnabled: 'true' }).staffOpenPatientEnabled, false);
   assert.equal(environmentSettingsFrom({ HID_PATIENT_MERGE_REQUESTS_ENABLED: 'true' }).patientMergeRequestsEnabled, 'true');
+  // ID-8b (0208): approve and undo. Off unless true is given at synth time;
+  // anything else refuses to synthesize; independent of the requests setting.
+  for (const invalid of ['on', 'TRUE', 'True', ' true', 'true ', '', '1', 'yes']) {
+    assert.throws(() => environmentConfig('staging', { stagingMode: 'economy', patientMergeApproveEnabled: invalid }),
+      /HID_PATIENT_MERGE_APPROVE_ENABLED must be true or false when supplied/);
+  }
+  assert.equal(environmentConfig('development').patientMergeApproveEnabled, false);
+  assert.equal(environmentConfig('staging', { stagingMode: 'economy' }).patientMergeApproveEnabled, false);
+  assert.equal(environmentConfig('production', { patientMergeRequestsEnabled: 'true' }).patientMergeApproveEnabled, false);
+  assert.equal(environmentConfig('staging', { stagingMode: 'economy', patientMergeApproveEnabled: 'false' }).patientMergeApproveEnabled, false);
+  assert.equal(environmentConfig('staging', { stagingMode: 'economy', patientMergeApproveEnabled: 'true' }).patientMergeApproveEnabled, true);
+  assert.equal(environmentConfig('production', { patientMergeApproveEnabled: 'true' }).patientMergeApproveEnabled, true);
+  assert.equal(environmentConfig('production', { patientMergeApproveEnabled: 'true' }).patientMergeRequestsEnabled, false);
+  assert.equal(environmentSettingsFrom({ HID_PATIENT_MERGE_APPROVE_ENABLED: 'true' }).patientMergeApproveEnabled, 'true');
   assert.equal(environmentConfig('production').staffFacilitySelectionMode, 'off');
   for (const mode of ['off', 'keep', 'ask'] as const) {
     assert.equal(environmentConfig('staging', { stagingMode: 'economy', staffFacilitySelectionMode: mode }).staffFacilitySelectionMode, mode);
@@ -202,6 +221,7 @@ test('each setting is named, read by its own variable, and changes only its own 
     staffFacilitySelectionMode: 'HID_STAFF_FACILITY_SELECTION_MODE',
     staffOpenPatientEnabled: 'HID_STAFF_OPEN_PATIENT_ENABLED',
     patientMergeRequestsEnabled: 'HID_PATIENT_MERGE_REQUESTS_ENABLED',
+    patientMergeApproveEnabled: 'HID_PATIENT_MERGE_APPROVE_ENABLED',
   });
   assert.equal(new Set(Object.values(environmentSettingVariables)).size, Object.keys(environmentSettingVariables).length);
   // Read from an environment by name; unset and unrelated variables are left out.
@@ -209,11 +229,12 @@ test('each setting is named, read by its own variable, and changes only its own 
     HID_INFRA_ENV: 'staging', HID_STAGING_MODE: 'economy', HID_QOREID_ENABLED: 'true',
     HID_OWN_WORK_PATIENT_CARD_ENABLED: 'false', HID_PRESCRIPTION_DISPENSING_DETAILS_ENABLED: 'true',
     HID_STAFF_FACILITY_SELECTION_MODE: 'ask', HID_STAFF_OPEN_PATIENT_ENABLED: 'true',
-    HID_PATIENT_MERGE_REQUESTS_ENABLED: 'false', HID_SOMETHING_ELSE: 'true', PATH: '/usr/bin',
+    HID_PATIENT_MERGE_REQUESTS_ENABLED: 'false', HID_PATIENT_MERGE_APPROVE_ENABLED: 'true', HID_SOMETHING_ELSE: 'true',
+    PATH: '/usr/bin',
   }), {
     stagingMode: 'economy', qoreIdEnabled: 'true', ownWorkPatientCardEnabled: 'false',
     prescriptionDispensingDetailsEnabled: 'true', staffFacilitySelectionMode: 'ask', staffOpenPatientEnabled: 'true',
-    patientMergeRequestsEnabled: 'false',
+    patientMergeRequestsEnabled: 'false', patientMergeApproveEnabled: 'true',
   });
   assert.deepEqual(environmentSettingsFrom({}), {});
   assert.deepEqual(environmentSettingsFrom({ HID_QOREID_ENABLED: undefined }), {});
@@ -226,6 +247,7 @@ test('each setting is named, read by its own variable, and changes only its own 
     ['staffFacilitySelectionMode', 'keep', { staffFacilitySelectionMode: 'keep' }],
     ['staffOpenPatientEnabled', 'true', { staffOpenPatientEnabled: true }],
     ['patientMergeRequestsEnabled', 'true', { patientMergeRequestsEnabled: true }],
+    ['patientMergeApproveEnabled', 'true', { patientMergeApproveEnabled: true }],
   ];
   for (const [name, value, changed] of alone) {
     const fromSettings = environmentConfig('production', { [name]: value });
@@ -772,6 +794,7 @@ test('the merge requests setting (ID-8a, 0207) is passed to identity-api only, f
   const cases: Array<[typeof regional, string]> = [
     [regional, 'false'], [stagingRegional, 'false'], [fidelityRegional, 'false'], [sleepRegional, 'false'],
     [qoreIdStagingRegional, 'false'], [openPatientRegional, 'false'], [mergeRequestsRegional, 'true'],
+    [mergeApproveRegional, 'true'],
   ];
   for (const [template, expected] of cases) {
     const tasks = properties(template, 'AWS::ECS::TaskDefinition');
@@ -787,6 +810,31 @@ test('the merge requests setting (ID-8a, 0207) is passed to identity-api only, f
     for (const task of others) {
       assert.doesNotMatch(JSON.stringify(task.ContainerDefinitions), /PATIENT_MERGE_REQUESTS_ENABLED/,
         `${JSON.stringify(task.Family)} should not carry PATIENT_MERGE_REQUESTS_ENABLED`);
+    }
+  }
+});
+
+test('the merge approve setting (ID-8b, 0208) is passed to identity-api only, false unless true is given', () => {
+  const cases: Array<[typeof regional, string]> = [
+    [regional, 'false'], [stagingRegional, 'false'], [fidelityRegional, 'false'], [sleepRegional, 'false'],
+    [qoreIdStagingRegional, 'false'], [openPatientRegional, 'false'], [mergeRequestsRegional, 'false'],
+    [mergeApproveRegional, 'true'],
+  ];
+  for (const [template, expected] of cases) {
+    const tasks = properties(template, 'AWS::ECS::TaskDefinition');
+    const identity = tasks.find(item => JSON.stringify(item.Family).includes('identity-api'));
+    assert.ok(identity, 'missing identity-api');
+    const api = (identity.ContainerDefinitions as Array<{ Name: string; Environment: Array<{ Name: string; Value: unknown }> }>)
+      .find(item => item.Name === 'identity-api')!;
+    const environment = Object.fromEntries(api.Environment.map(item => [item.Name, item.Value]));
+    assert.equal(environment.PATIENT_MERGE_APPROVE_ENABLED, expected);
+    assert.equal(environment.PATIENT_MERGE_REQUESTS_ENABLED,
+      template === mergeRequestsRegional || template === mergeApproveRegional ? 'true' : 'false');
+    const others = tasks.filter(task => task !== identity);
+    assert.ok(others.length > 0);
+    for (const task of others) {
+      assert.doesNotMatch(JSON.stringify(task.ContainerDefinitions), /PATIENT_MERGE_APPROVE_ENABLED/,
+        `${JSON.stringify(task.Family)} should not carry PATIENT_MERGE_APPROVE_ENABLED`);
     }
   }
 });

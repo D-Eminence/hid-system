@@ -120,8 +120,9 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
     const page = await service.listImports(context, { patientId: ids.patient });
     expect(page.items.map((item) => item.id)).toEqual([row(1).id]);
     expect(audit.recordWithClient.mock.calls[0]?.[4]).toMatchObject({ returnedCount: 1, importIds: [row(1).id] });
-    expect(PATIENT_IMPORTS_QUERY).toMatch(/where e\.patient_id=\$1 and e\.facility_id=\$2/);
-    expect(PATIENT_IMPORTS_QUERY).toMatch(/c\.id=\$3 and c\.patient_id=\$1 and c\.facility_id=\$2/);
+    // ID-8b (0208): the chart patient's record ids (its own and a record linked to it by a merge), in both places.
+    expect(PATIENT_IMPORTS_QUERY).toContain('where e.patient_id=any((select chart.record_ids from chart)::uuid[]) and e.facility_id=$2');
+    expect(PATIENT_IMPORTS_QUERY).toContain('where c.id=$3 and c.patient_id=any((select chart.record_ids from chart)::uuid[]) and c.facility_id=$2');
   });
 
   it('pages: reads one row more than asked, answers at most the limit and the next cursor', async () => {
@@ -145,5 +146,61 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
     }
     expect(await errors({ patientId: ids.patient, cursor: '2026-11-05' })).toEqual(['cursor']);
     expect(await errors({ patientId: ids.patient, healthId: 'HID-0000-0000' })).toEqual(['healthId']);
+  });
+});
+
+/*
+ * ID-8b (0208): GET pharmacy/imports?patientId=<chart patient> lists the
+ * imported medicines of a record linked to the chart by a merge too (case
+ * MR-MED-5): the statement reads the chart's record ids once, in the page and
+ * in the cursor's lookup, and the service keeps a row only when its patient is
+ * the one asked for or one of the chart's record ids the statement read. Each
+ * item still names its own patient; the audit row names the chart patient,
+ * with viaMerge and the linked ids. A schema without 0208 lists the chart
+ * patient's alone.
+ */
+describe('ID-8b: imported medicines of a record linked to the chart', () => {
+  const source = '123e4567-e89b-42d3-a456-42661417400d';
+  const chart = [ids.patient, source];
+
+  it('calls identity.patient_record_ids once per statement, with the chart patient bound once', () => {
+    expect(PATIENT_IMPORTS_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+    expect(PATIENT_IMPORTS_QUERY).toMatch(/^with chart as materialized \(select \(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\] as record_ids\)/);
+    expect(PATIENT_IMPORTS_QUERY.match(/\$1\b/g)).toHaveLength(1);
+    expect(PATIENT_IMPORTS_QUERY).not.toMatch(/patient_id\s*=\s*\$1\b/);
+    expect(PATIENT_IMPORTS_QUERY).toContain('select e.*, (select chart.record_ids from chart)::text[] as chart_record_ids');
+  });
+
+  it('lists the linked record\'s imports, each naming its own patient, keeps no other patient\'s, and audits viaMerge',
+    async () => {
+      const rows = [row(1, { chart_record_ids: chart }), row(2, { patient_id: source, chart_record_ids: chart }),
+        row(3, { patient_id: ids.otherPatient, chart_record_ids: chart })];
+      const { service, query, audit } = harness(rows);
+      const page = await service.listImports(context, { patientId: ids.patient });
+      expect(page.items.map((item) => [item.id, item.patientId])).toEqual([[row(1).id, ids.patient], [row(2).id, source]]);
+      expect(page.items[0]).not.toHaveProperty('chartRecordIds');
+      expect(JSON.stringify(page)).not.toContain('chart_record_ids');
+      expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', PATIENT_IMPORTS_QUERY,
+        'release savepoint pharmacy_chart_record_ids']);
+      expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'pharmacy.import.list', {
+        patientId: ids.patient, resourceType: 'pharmacy-imported-medication-evidence-collection', resourceId: ids.patient,
+      }, { returnedCount: 2, importIds: [row(1).id, row(2).id], paged: false, viaMerge: true, sourcePatientIds: [source] });
+    });
+
+  it('on a schema without 0208 (42883) rolls back to its savepoint and lists the chart patient\'s alone', async () => {
+    const { service, query } = harness([]);
+    const fallback = PATIENT_IMPORTS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
+      '(select array[$1::uuid])::uuid[]');
+    query.mockImplementation(async (sql: string) => {
+      if (sql === PATIENT_IMPORTS_QUERY) {
+        throw Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
+      }
+      return { rows: sql === fallback ? [row(1, { chart_record_ids: [ids.patient] })] : [] };
+    });
+    const page = await service.listImports(context, { patientId: ids.patient, cursor: row(0).id });
+    expect(page.items.map((item) => item.id)).toEqual([row(1).id]);
+    expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', PATIENT_IMPORTS_QUERY,
+      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids']);
+    expect((query.mock.calls[3] as unknown[])[1]).toEqual([ids.patient, ids.facility, row(0).id, 51]);
   });
 });

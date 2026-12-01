@@ -96,16 +96,18 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
     .filter((event) => event.action === action);
   const listRows = () => audit.recordWithClient.mock.calls.map(([, event]) => event as AuditRow);
 
-  async function boot(enabled: string | null = 'true'): Promise<void> {
+  async function boot(enabled: string | null = 'true', approve: string | null = null): Promise<void> {
     Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/hid',
       CORS_ORIGINS: 'https://app.healthidentitydirectory.com', AUTH_MODE: 'local',
       AUTH_SIGNING_SECRET: 'test-signing-secret-with-at-least-32-characters',
       AUTH_LOGIN_PEPPER: 'test-login-pepper-with-at-least-32-characters' });
     if (enabled === null) delete process.env.PATIENT_MERGE_REQUESTS_ENABLED;
     else process.env.PATIENT_MERGE_REQUESTS_ENABLED = enabled;
+    if (approve === null) delete process.env.PATIENT_MERGE_APPROVE_ENABLED;
+    else process.env.PATIENT_MERGE_APPROVE_ENABLED = approve;
     resetEnvironmentForTests();
     handlers['has_function_privilege'] = () => ({ rows: [{ function_0: true, function_1: true, function_2: true,
-      function_3: true, function_4: true }] });
+      function_3: true, function_4: true, function_5: true, function_6: true }] });
     @Global()
     @Module({ providers: [{ provide: DatabaseService, useValue: database }, { provide: AuditService, useValue: audit }],
       exports: [DatabaseService, AuditService] })
@@ -161,9 +163,9 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
     reason: 'Identified by family at the bedside today', purpose: 'healthcare-operations' };
 
   describe('PATIENT_MERGE_REQUESTS_ENABLED', () => {
-    it.each([['unset', null], ['false', 'false']] as const)('%s: every route answers a plain 404 and reads nothing',
-      async (_label, value) => {
-        await boot(value);
+    it.each([['unset', null, null], ['false', 'false', null], ['false, with approve on', 'false', 'true']] as const)(
+      '%s: every route answers a plain 404 and reads nothing', async (_label, value, approve) => {
+        await boot(value, approve);
         for (const answer of [await post('').send(requestBody), await get(''), await get(`/${mergeId}`),
           await post(`/${mergeId}/refuse`).send({}), await post(`/${mergeId}/cancel`).send({}),
           await post(`/${mergeId}/approve`).send({}), await post(`/${mergeId}/undo`).send({})]) {
@@ -509,6 +511,225 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
       const undoNoKey = await post(`/${mergeId}/undo`, null).send({ expectedVersion: 1, reason: 'Merged the wrong record',
         purpose: 'healthcare-operations' });
       expect([undoNoKey.status, undoNoKey.body.code]).toEqual([400, 'IDEMPOTENCY_KEY_REQUIRED']);
+    });
+  });
+
+  describe('POST :mergeId/approve and :mergeId/undo with PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0208)', () => {
+    const approveBody = { expectedVersion: 1, purpose: 'healthcare-operations' };
+    const undoBody = { expectedVersion: 2, reason: 'Merged the wrong record at the desk', purpose: 'healthcare-operations' };
+    const merged = (overrides: Partial<PatientMergeItem> = {}) => item({ status: 'merged', version: 2,
+      decidedAt: '2026-12-01T10:00:00+00:00', mergedAt: '2026-12-01T10:00:00+00:00',
+      undoUntil: '2026-12-31T10:00:00+00:00', sourceStillAllowed: null, requestedByMe: false, ...overrides });
+    const both = { detail: JSON.stringify({ mergeId, sourcePatientId: sourceId, targetPatientId: targetId }) };
+
+    it.each([['false', 'false'], ['unset', null]] as const)(
+      'approve setting %s: 503 MERGE_UNAVAILABLE with a denied row, and neither command is called', async (_label, approve) => {
+        await boot('true', approve);
+        as(APPROVER);
+        handlers['proc.proname = $1'] = () => ({ rows: [{ present: true }] });
+        expect((await post(`/${mergeId}/approve`).send(approveBody)).body.code).toBe('MERGE_UNAVAILABLE');
+        expect((await post(`/${mergeId}/undo`).send(undoBody)).body.code).toBe('MERGE_UNAVAILABLE');
+        expect(sqlCalls('approve_patient_merge(')).toEqual([]);
+        expect(sqlCalls('undo_patient_merge(')).toEqual([]);
+        expect(database.withTransaction).not.toHaveBeenCalled();
+        expect(rows('identity.patient-merge.approve').map((row) => [row.outcome, row.details])).toEqual([
+          ['denied', { refusal: 'MERGE_UNAVAILABLE', id8b: 'present' }]]);
+        expect(rows('identity.patient-merge.undo').map((row) => [row.outcome, row.details])).toEqual([
+          ['denied', { refusal: 'MERGE_UNAVAILABLE', id8b: 'present' }]]);
+      });
+
+    it('approve: 200 with the merge, undoUntil and what ended; the call and its values; never the target\'s id', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.approve_patient_merge('] = () => ({ rows: [{ merge: { ...merged(), grantsClosed: 3,
+        requestsClosed: 1 }, replayed: false }] });
+      const approved = await post(`/${mergeId}/approve`).send(approveBody);
+      expect(approved.status).toBe(200);
+      expect(approved.body).toEqual({ mergeId, status: 'merged', version: 2, requestedAt: '2026-11-27T10:00:00.123Z',
+        reason: 'Identified by family at the bedside today', requestedByMe: false, sourceStillAllowed: null,
+        decidedAt: '2026-12-01T10:00:00.000Z', decisionReason: null, cancelledAt: null,
+        mergedAt: '2026-12-01T10:00:00.000Z', undoUntil: '2026-12-31T10:00:00.000Z',
+        source: { patientId: sourceId, fullName: 'Unknown patient U-0007', sex: 'male', dateOfBirth: '1991-07-01',
+          dateOfBirthEstimated: true, healthIdLast4: 'QX7P', ninStatus: 'not_verified', recordKind: 'unknown' },
+        target: { fullName: 'Musa Bello', sex: 'male', dateOfBirth: '1990-03-14', healthIdLast4: 'AB12',
+          ninStatus: 'verified', recordKind: 'standard' },
+        moves: { visits: 2, notes: 3, vitals: 5, diagnoses: 1, prescriptions: 2, labRequests: 1, documents: 0, allergies: 0 },
+        grantsClosed: 3, requestsClosed: 1, replayed: false });
+      expect(approved.body.target).not.toHaveProperty('patientId');
+      expect(JSON.stringify(approved.body)).not.toContain(targetId);
+      const [call] = sqlCalls('identity.approve_patient_merge(');
+      expect(call?.sql).toBe(`select merge, replayed
+  from identity.approve_patient_merge($1::uuid, $2::bigint, $3::text, $4::text)`);
+      expect(call?.values).toEqual([mergeId, 1, 'id8a-http-key-00000001', requestDigest('identity.patient-merge.approve',
+        { mergeId, expectedVersion: 1, purpose: 'healthcare-operations' })]);
+      expect(call?.purpose).toBe('healthcare-operations');
+      // The database wrote approve's rows (source, target, each close); Identity writes none for a success.
+      expect(rows('identity.patient-merge.approve')).toEqual([]);
+      expect(sqlCalls('proc.proname = $1')).toEqual([]);
+    });
+
+    it('approve: a replay answers 200 replayed: true; the same key and body give the same digest', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.approve_patient_merge('] = () => ({ rows: [{ merge: { ...merged(), grantsClosed: 3,
+        requestsClosed: 1 }, replayed: true }] });
+      const first = await post(`/${mergeId}/approve`).send(approveBody);
+      const again = await post(`/${mergeId}/approve`).send(approveBody);
+      expect([again.status, again.body.replayed, again.body.status, again.body.grantsClosed]).toEqual([200, true, 'merged', 3]);
+      expect(first.body).toEqual(again.body);
+      const [one, two] = sqlCalls('identity.approve_patient_merge(');
+      expect(two?.values).toEqual(one?.values);
+      expect(JSON.stringify(again.body)).not.toContain(targetId);
+    });
+
+    it('approve: an answer without counts says 0, never undefined', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.approve_patient_merge('] = () => ({ rows: [{ merge: merged(), replayed: false }] });
+      const approved = await post(`/${mergeId}/approve`).send(approveBody);
+      expect([approved.body.grantsClosed, approved.body.requestsClosed]).toEqual([0, 0]);
+    });
+
+    it('approve maps every refusal, writes one denied row each with the ids the database gave, and never answers the target\'s id',
+      async () => {
+        await boot('true', 'true');
+        as(APPROVER);
+        const inCare = { detail: JSON.stringify({ mergeId, sourcePatientId: sourceId, targetPatientId: targetId,
+          open: ['waiting_list', 'emergency_department', 'appointments'] }) };
+        const cases: [unknown, number, string][] = [
+          [databaseError('42501', 'MERGE_DENIED'), 403, 'PERMISSION_DENIED'],
+          [databaseError('22023', 'MERGE_INVALID'), 400, 'VALIDATION_FAILED'],
+          [databaseError('P0001', 'MERGE_NOT_FOUND', { detail: '{}' }), 404, 'MERGE_NOT_FOUND'],
+          [databaseError('23505', 'IDEMPOTENCY_KEY_REUSED'), 409, 'IDEMPOTENCY_KEY_REUSED'],
+          [databaseError('42501', 'MERGE_SECOND_PERSON_REQUIRED', both), 403, 'MERGE_SECOND_PERSON_REQUIRED'],
+          [databaseError('P0001', 'MERGE_ALREADY_DECIDED', both), 409, 'MERGE_ALREADY_DECIDED'],
+          [databaseError('40001', 'VERSION_CONFLICT', both), 412, 'VERSION_CONFLICT'],
+          [databaseError('P0001', 'MERGE_SOURCE_NOT_ALLOWED', both), 409, 'MERGE_SOURCE_NOT_ALLOWED'],
+          [databaseError('P0001', 'MERGE_TARGET_NOT_ALLOWED', both), 409, 'MERGE_TARGET_NOT_ALLOWED'],
+          [databaseError('P0001', 'MERGE_CHAIN', both), 409, 'MERGE_CHAIN'],
+          [databaseError('P0001', 'MERGE_SOURCE_HELD', both), 409, 'MERGE_SOURCE_HELD'],
+          [databaseError('P0001', 'MERGE_TARGET_DELETION_PENDING', both), 409, 'MERGE_TARGET_DELETION_PENDING'],
+          [databaseError('P0001', 'MERGE_SOURCE_IN_CARE', inCare), 409, 'MERGE_SOURCE_IN_CARE'],
+          [databaseError('23505', 'duplicate key', { constraint: 'patient_merges_one_live_link_per_source_ux' }), 409,
+            'MERGE_SOURCE_NOT_ALLOWED'],
+        ];
+        const answers = [];
+        for (const [error, status, code] of cases) {
+          handlers['identity.approve_patient_merge('] = () => { throw error; };
+          const answer = await post(`/${mergeId}/approve`).send(approveBody);
+          expect([answer.status, answer.body.code]).toEqual([status, code]);
+          expect(JSON.stringify(answer.body)).not.toContain(targetId);
+          expect(JSON.stringify(answer.body)).not.toContain(sourceId);
+          answers.push(answer.body);
+        }
+        // What is still open on the source, kinds only.
+        expect(answers[12]).toMatchObject({ code: 'MERGE_SOURCE_IN_CARE', status: 409,
+          detail: 'This record is still in care here. Finish or close what is open on it, then approve again.',
+          open: ['waiting_list', 'emergency_department', 'appointments'] });
+        expect(answers[9]?.detail)
+          .toBe('Other records are merged into this record, so it cannot be merged into another. Undo those merges first.');
+        expect(answers[10]?.detail).toBe('This record is under a legal hold and cannot be merged.');
+        expect(answers[11]?.detail).toBe('The record to keep has an account deletion pending, so it cannot receive a merge.');
+        for (const answer of answers.filter((_answer, index) => index !== 12)) expect(answer).not.toHaveProperty('open');
+        const denied = rows('identity.patient-merge.approve');
+        expect(denied.map((row) => [row.outcome, row.details?.refusal])).toEqual(cases.map(([, , code]) => ['denied', code]));
+        // The source as the row's patient and the target's id in details, only when the database named them.
+        expect(denied[9]).toMatchObject({ patientId: sourceId, resourceId: mergeId,
+          details: { refusal: 'MERGE_CHAIN', mergeId, targetPatientId: targetId } });
+        expect(denied[12]).toMatchObject({ patientId: sourceId, details: { refusal: 'MERGE_SOURCE_IN_CARE', mergeId,
+          targetPatientId: targetId, open: ['waiting_list', 'emergency_department', 'appointments'] } });
+        expect(denied[2]).toEqual(expect.objectContaining({ resourceId: mergeId, details: { refusal: 'MERGE_NOT_FOUND', mergeId } }));
+        expect(denied[2]).not.toHaveProperty('patientId');
+        expect(denied.every((row) => row.reason === undefined)).toBe(true);
+        expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(PERSONAL);
+      });
+
+    it('approve: the care check unavailable, a database without 0208 or a lost grant is 503 with no refusal row', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      for (const error of [databaseError('55000', 'MERGE_CARE_CHECK_UNAVAILABLE', { detail: 'ehr.appointments is not readable' }),
+        databaseError('42883', 'function identity.approve_patient_merge(uuid, bigint, text, text) does not exist'),
+        databaseError('42501', 'permission denied for function approve_patient_merge')]) {
+        handlers['identity.approve_patient_merge('] = () => { throw error; };
+        const answer = await post(`/${mergeId}/approve`).send(approveBody);
+        expect([answer.status, answer.body.code]).toEqual([503, 'MERGE_UNAVAILABLE']);
+        expect(answer.body.detail).toBe('The service could not complete the request.');
+      }
+      expect(rows('identity.patient-merge.approve')).toEqual([]);
+    });
+
+    it('approve still needs the approver, the key and the body before anything is called', async () => {
+      await boot('true', 'true');
+      const desk = await post(`/${mergeId}/approve`).send(approveBody);
+      expect([desk.status, desk.body.code]).toEqual([403, 'PERMISSION_DENIED']);
+      as(APPROVER);
+      expect((await post(`/${mergeId}/approve`, null).send(approveBody)).body.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+      for (const body of [{ ...approveBody, expectedVersion: 0 }, { ...approveBody, purpose: 'direct-care' },
+        { ...approveBody, targetPatientId: targetId }, { purpose: 'healthcare-operations' }]) {
+        expect((await post(`/${mergeId}/approve`).send(body)).body.code).toBe('VALIDATION_FAILED');
+      }
+      expect((await post('/not-a-uuid/approve').send(approveBody)).status).toBe(400);
+      expect(sqlCalls('approve_patient_merge(')).toEqual([]);
+    });
+
+    it('undo: 200 with the merge undone; the call with the typed reason; never the target\'s id', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),
+        replayed: false }] });
+      const undone = await post(`/${mergeId}/undo`).send(undoBody);
+      expect(undone.status).toBe(200);
+      expect(undone.body).toMatchObject({ mergeId, status: 'undone', version: 3, mergedAt: '2026-12-01T10:00:00.000Z',
+        undoUntil: '2026-12-31T10:00:00.000Z', sourceStillAllowed: null, replayed: false });
+      expect(undone.body).not.toHaveProperty('grantsClosed');
+      expect(undone.body.target).not.toHaveProperty('patientId');
+      expect(JSON.stringify(undone.body)).not.toContain(targetId);
+      const [call] = sqlCalls('identity.undo_patient_merge(');
+      expect(call?.sql).toBe(`select merge, replayed
+  from identity.undo_patient_merge($1::uuid, $2::bigint, $3::text, $4::text, $5::text)`);
+      expect(call?.values).toEqual([mergeId, 2, 'Merged the wrong record at the desk', 'id8a-http-key-00000001',
+        requestDigest('identity.patient-merge.undo', { mergeId, expectedVersion: 2,
+          reason: 'Merged the wrong record at the desk', purpose: 'healthcare-operations' })]);
+      expect(rows('identity.patient-merge.undo')).toEqual([]);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),
+        replayed: true }] });
+      const replay = await post(`/${mergeId}/undo`).send(undoBody);
+      expect([replay.status, replay.body.replayed, replay.body.status]).toEqual([200, true, 'undone']);
+    });
+
+    it('undo maps every refusal with one denied row carrying the typed reason; needs the approver, key and reason', async () => {
+      await boot('true', 'true');
+      const desk = await post(`/${mergeId}/undo`).send(undoBody);
+      expect([desk.status, desk.body.code]).toEqual([403, 'PERMISSION_DENIED']);
+      as(APPROVER);
+      const cases: [unknown, number, string][] = [
+        [databaseError('42501', 'MERGE_DENIED'), 403, 'PERMISSION_DENIED'],
+        [databaseError('22023', 'MERGE_INVALID'), 400, 'VALIDATION_FAILED'],
+        [databaseError('P0001', 'MERGE_NOT_FOUND', { detail: '{}' }), 404, 'MERGE_NOT_FOUND'],
+        [databaseError('23505', 'IDEMPOTENCY_KEY_REUSED'), 409, 'IDEMPOTENCY_KEY_REUSED'],
+        [databaseError('P0001', 'MERGE_NOT_MERGED', both), 409, 'MERGE_NOT_MERGED'],
+        [databaseError('P0001', 'MERGE_UNDO_EXPIRED', both), 409, 'MERGE_UNDO_EXPIRED'],
+        [databaseError('40001', 'VERSION_CONFLICT', both), 412, 'VERSION_CONFLICT'],
+      ];
+      for (const [error, status, code] of cases) {
+        handlers['identity.undo_patient_merge('] = () => { throw error; };
+        const answer = await post(`/${mergeId}/undo`).send(undoBody);
+        expect([answer.status, answer.body.code]).toEqual([status, code]);
+        expect(JSON.stringify(answer.body)).not.toContain(targetId);
+      }
+      const denied = rows('identity.patient-merge.undo');
+      expect(denied.map((row) => [row.outcome, row.details?.refusal])).toEqual(cases.map(([, , code]) => ['denied', code]));
+      expect(denied.every((row) => row.reason === 'Merged the wrong record at the desk')).toBe(true);
+      expect(denied[5]).toMatchObject({ patientId: sourceId, resourceId: mergeId,
+        details: { refusal: 'MERGE_UNDO_EXPIRED', mergeId, targetPatientId: targetId } });
+      const before = sqlCalls('identity.undo_patient_merge(').length;
+      expect((await post(`/${mergeId}/undo`, null).send(undoBody)).body.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+      for (const body of [{ ...undoBody, reason: 'short' }, { ...undoBody, reason: undefined }, { ...undoBody, expectedVersion: 0 },
+        { ...undoBody, purpose: 'direct-care' }]) {
+        expect((await post(`/${mergeId}/undo`).send(body)).body.code).toBe('VALIDATION_FAILED');
+      }
+      expect(sqlCalls('identity.undo_patient_merge(')).toHaveLength(before);
+      expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(PERSONAL);
     });
   });
 

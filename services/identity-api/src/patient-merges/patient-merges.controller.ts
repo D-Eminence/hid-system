@@ -12,8 +12,9 @@ import { PatientMergesService } from './patient-merges.service';
  * ID-8a (0207): merge requests at the X-Facility-ID facility, for healthcare
  * operations (POST bodies carry `purpose`, GETs the X-Purpose-Of-Use header).
  * Every write needs an Idempotency-Key. Routes 1, 2, 3, 5 and 6 of the
- * contract; approve (4) and undo (7) are ID-8b's and answer 503
- * MERGE_UNAVAILABLE. The list and the read take no fixed permission here: the
+ * contract; approve (4) and undo (7) are ID-8b's (0208) and answer 503
+ * MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. The list and
+ * the read take no fixed permission here: the
  * list's view decides (mine: identity.registration.write; facility:
  * identity.registration.approve) and the read is for the member who asked or
  * an approver; the database checks both.
@@ -67,26 +68,26 @@ export class PatientMergesController {
     return this.merges.cancel(mergeId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 
-  /** ID-8b: 503 MERGE_UNAVAILABLE until 0208 and an image that calls it. */
+  /** ID-8b (0208): link the source to the kept record; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
   @Post(':mergeId/approve')
   @HttpCode(200)
   @RequirePermissions('identity.registration.approve')
   @AuditAction('identity.patient-merge.approve.request')
   approve(@Param('mergeId', new ParseUUIDPipe()) mergeId: string, @Body() input: VersionedPatientMergeDto,
     @Headers('idempotency-key') key: string | undefined, @Req() request: HidRequest) {
-    requireIdempotencyKey(key);
-    return this.merges.unavailable('approve', mergeId, input, requireRequestContext(request, input.purpose));
+    const idempotencyKey = requireIdempotencyKey(key);
+    return this.merges.approve(mergeId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 
-  /** ID-8b: 503 MERGE_UNAVAILABLE until 0208 and an image that calls it. */
+  /** ID-8b (0208): unlink within 30 days; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
   @Post(':mergeId/undo')
   @HttpCode(200)
   @RequirePermissions('identity.registration.approve')
   @AuditAction('identity.patient-merge.undo.request')
   undo(@Param('mergeId', new ParseUUIDPipe()) mergeId: string, @Body() input: UndoPatientMergeDto,
     @Headers('idempotency-key') key: string | undefined, @Req() request: HidRequest) {
-    requireIdempotencyKey(key);
-    return this.merges.unavailable('undo', mergeId, input, requireRequestContext(request, input.purpose));
+    const idempotencyKey = requireIdempotencyKey(key);
+    return this.merges.undo(mergeId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 }
 

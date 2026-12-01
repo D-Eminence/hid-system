@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { getEnvironment, resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import {
-  PATIENT_MERGE_FUNCTIONS, PATIENT_MERGE_STARTUP_ATTEMPTS, PATIENT_MERGE_STARTUP_RETRY_MS, PatientMergeStartupCheck,
+  PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS, PATIENT_MERGE_FUNCTIONS, PATIENT_MERGE_ID8B_SIGNATURES,
+  PATIENT_MERGE_STARTUP_ATTEMPTS, PATIENT_MERGE_STARTUP_RETRY_MS, PatientMergeStartupCheck,
 } from './patient-merges';
 import { PatientMergesController } from './patient-merges.controller';
 import { PatientMergesModule } from './patient-merges.module';
@@ -39,13 +40,15 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0207)', (
     resetEnvironmentForTests();
   });
 
-  function environment(value: string | undefined): void {
+  function environment(value: string | undefined, approve?: string): void {
     Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/hid',
       CORS_ORIGINS: 'http://localhost:5173', AUTH_MODE: 'local',
       AUTH_SIGNING_SECRET: 'test-signing-secret-with-at-least-32-characters',
       AUTH_LOGIN_PEPPER: 'test-login-pepper-with-at-least-32-characters' });
     if (value === undefined) delete process.env.PATIENT_MERGE_REQUESTS_ENABLED;
     else process.env.PATIENT_MERGE_REQUESTS_ENABLED = value;
+    if (approve === undefined) delete process.env.PATIENT_MERGE_APPROVE_ENABLED;
+    else process.env.PATIENT_MERGE_APPROVE_ENABLED = approve;
     resetEnvironmentForTests();
   }
 
@@ -146,6 +149,94 @@ describe('the start-up check of PATIENT_MERGE_REQUESTS_ENABLED (ID-8a, 0207)', (
     expect(example).toMatch(/# Merge requests and the review list \(ID-8a, 0207\)\.[^]*?PATIENT_MERGE_REQUESTS_ENABLED=false/);
     environment(undefined);
     expect(getEnvironment().PATIENT_MERGE_REQUESTS_ENABLED).toBe(false);
+  });
+
+  describe('PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0208)', () => {
+    const SEVEN: Row = { ...ALL, function_5: true, function_6: true };
+
+    it.each(['TRUE', '1', 'yes', 'on', '', ' true'])('refuses to boot on %j: only true or false', (value) => {
+      environment('true', value);
+      expect(() => getEnvironment()).toThrow();
+    });
+
+    it('defaults to false; true and false are read as such', () => {
+      environment('true');
+      expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(false);
+      environment('true', 'false');
+      expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(false);
+      environment('true', 'true');
+      expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(true);
+    });
+
+    it('off: asks about 0207\'s five only, and starts while approve and undo are missing', async () => {
+      environment('true', 'false');
+      const { database, subject } = check(ALL);
+      await expect(subject.onModuleInit()).resolves.toBeUndefined();
+      const sql = String(database.query.mock.calls[0]![0]);
+      expect(sql).not.toContain('approve_patient_merge');
+      expect(sql).not.toContain('undo_patient_merge');
+    });
+
+    it('on: asks about the seven, 0207\'s five then approve and undo with their argument lists, and starts', async () => {
+      environment('true', 'true');
+      const { database, subject } = check(SEVEN);
+      await expect(subject.onModuleInit()).resolves.toBeUndefined();
+      expect(database.query).toHaveBeenCalledTimes(1);
+      const sql = String(database.query.mock.calls[0]![0]);
+      expect([...sql.matchAll(/has_function_privilege\(to_regprocedure\('([^']+)'\)::oid, 'EXECUTE'\) as function_(\d)/g)]
+        .map(([, signature, index]) => `${index} ${signature}`)).toEqual([
+        ...PATIENT_MERGE_FUNCTIONS.map((signature, index) => `${index} ${signature}`),
+        '5 identity.approve_patient_merge(uuid,bigint,text,text)',
+        '6 identity.undo_patient_merge(uuid,bigint,text,text,text)',
+      ]);
+      expect(PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS.slice(5)).toEqual([PATIENT_MERGE_ID8B_SIGNATURES.approve,
+        PATIENT_MERGE_ID8B_SIGNATURES.undo]);
+    });
+
+    it.each([['approve', 5], ['undo', 6]] as const)(
+      'on: refuses to start when %s is missing or not granted, naming it, 0208 and the setting', async (command, index) => {
+        environment('true', 'true');
+        for (const value of [false, null]) {
+          const { subject } = check({ ...SEVEN, [`function_${index}`]: value });
+          const failure = await subject.onModuleInit().then(() => undefined, (error: unknown) => error);
+          expect(failure).toBeInstanceOf(Error);
+          const message = (failure as Error).message;
+          expect(message).toContain(PATIENT_MERGE_ID8B_SIGNATURES[command]);
+          expect(message).toContain('0208');
+          expect(message).toContain('PATIENT_MERGE_APPROVE_ENABLED=false');
+          for (const other of PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS.filter((name) => name !== PATIENT_MERGE_ID8B_SIGNATURES[command])) {
+            expect(message).not.toContain(other);
+          }
+        }
+      });
+
+    it('on: a missing 0207 function is still named as 0207\'s', async () => {
+      environment('true', 'true');
+      const { subject } = check({ ...SEVEN, function_3: false });
+      await expect(subject.onModuleInit()).rejects.toThrow(/refuse_patient_merge[^]*0207/);
+    });
+
+    it('on, with the requests setting off: reads nothing and starts (every route answers 404)', async () => {
+      environment('false', 'true');
+      const { database, subject } = check({ ...SEVEN, function_5: null, function_6: null });
+      await expect(subject.onModuleInit()).resolves.toBeUndefined();
+      expect(database.query).not.toHaveBeenCalled();
+    });
+
+    it('on: an unreachable database refuses to start after the tries, saying which settings asked', async () => {
+      environment('true', 'true');
+      const { database, subject } = check(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }));
+      await expect(subject.onModuleInit()).rejects.toThrow(/PATIENT_MERGE_APPROVE_ENABLED[^]*0208/);
+      expect(database.query).toHaveBeenCalledTimes(PATIENT_MERGE_STARTUP_ATTEMPTS);
+    });
+
+    it('.env.example documents the setting, off, as the code\'s default', () => {
+      const example = readFileSync(join(__dirname, '../../.env.example'), 'utf8');
+      expect(/^PATIENT_MERGE_APPROVE_ENABLED=(.*)$/m.exec(example)?.[1]).toBe('false');
+      expect(example).toMatch(/# Approve and undo of a merge request \(ID-8b, 0208\)[^]*?PATIENT_MERGE_APPROVE_ENABLED=false/);
+      environment(undefined);
+      expect(getEnvironment().PATIENT_MERGE_APPROVE_ENABLED).toBe(false);
+    });
   });
 
   it('PatientMergesModule holds the check, the service and the controller, and AppModule imports it', () => {

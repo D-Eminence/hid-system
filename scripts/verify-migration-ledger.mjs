@@ -169,6 +169,8 @@ const acceptedMigrations = new Map([
   ['0154_prescription_refills.sql', 'bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02'],
   // ID-8a (merge requests and the review list), number provisional (given at integration, in release order: #258), unsigned.
   ['0207_patient_merge_requests.sql', 'a6b5a31db7520f87947a7cb4db7be6cc5de8a11fb6527c259defaefbd54272e7'],
+  // ID-8b (a merge links two records), number provisional (given at integration, in release order: #258), unsigned.
+  ['0208_patient_merge_link.sql', 'f9c8d876255e92e4bcf76135d4d8b4590dec6a043c97dce27d138f6fdca2d4e7'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

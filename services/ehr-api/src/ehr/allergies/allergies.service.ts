@@ -4,6 +4,7 @@ import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { requestDigest } from '../shared/clinical-context';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import { isNoKnownAllergy } from './allergy-match';
 import { checkMedicineAgainstAllergies, patientReportedAllergies, RECORDED_ALLERGY_COLUMNS,
   lockPatientAllergies, type RecordedAllergyRow, warningToken } from './allergy-reader';
@@ -11,6 +12,18 @@ import type { AllergyCheckDto, CreateAllergyDto, MarkAllergyEnteredInErrorDto } 
 
 /** A recorded allergy as the routes answer it; recordedHere tells the website whether it may mark it entered in error. */
 export type RecordedAllergy = RecordedAllergyRow & { recordedHere: boolean };
+
+/**
+ * The allergy list ($1 the chart patient, $2 include entered in error): the
+ * chart's own and, ID-8b, those of a record linked to it by a merge (each
+ * row's patientId says whose). Marking one entered in error stays on the
+ * chart patient's own allergies.
+ */
+export const ALLERGY_LIST_SQL = `select ${RECORDED_ALLERGY_COLUMNS} from ehr.recorded_allergies
+           where patient_id = any(${chartRecordIds(1)}) and ($2::boolean or status = 'active')
+           order by (status = 'active') desc,
+             array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
+           limit 200`;
 
 /**
  * Allergies (0117). Recorded allergies (ehr.recorded_allergies) are what a
@@ -30,14 +43,8 @@ export class AllergiesService {
       context, patientId, 'read_records',
       { action: 'ehr.allergy.list', resourceType: 'allergy', resourceId: patientId },
       async (client) => {
-        const recorded = await client.query<RecordedAllergyRow>(
-          `select ${RECORDED_ALLERGY_COLUMNS} from ehr.recorded_allergies
-           where patient_id = $1 and ($2::boolean or status = 'active')
-           order by (status = 'active') desc,
-             array_position(array['severe', 'unknown', 'moderate', 'mild'], severity), created_at desc, id desc
-           limit 200`,
-          [patientId, includeEnteredInError],
-        );
+        const recorded = await client.query<RecordedAllergyRow>(chartRecordSql(client, ALLERGY_LIST_SQL),
+          [patientId, includeEnteredInError]);
         const reported = await patientReportedAllergies(client, patientId);
         const items = recorded.rows.map((row) => withPlace(row, context));
         return {
@@ -45,7 +52,8 @@ export class AllergiesService {
             recorded: items,
             patientReported: { allergies: reported.text, updatedAt: reported.updatedAt },
           },
-          details: { resultCount: items.length, patientReported: reported.text !== null },
+          details: { resultCount: items.length, patientReported: reported.text !== null,
+            ...mergedReadDetails(items, patientId) },
         };
       },
     );

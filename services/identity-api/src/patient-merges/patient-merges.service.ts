@@ -8,7 +8,8 @@ import { DatabaseService } from '../database/database.service';
 import type { NinStatus } from '../identity/nin-status';
 import type { ListPatientMergesDto, PatientMergeStatus, RefusePatientMergeDto, RequestPatientMergeDto,
   UndoPatientMergeDto, VersionedPatientMergeDto } from './patient-merges.dto';
-import { PATIENT_MERGE_ID8B_FUNCTIONS } from './patient-merges';
+import { PATIENT_MERGE_ID8B_FUNCTIONS, patientMergeApproveEnabled, patientMergeCommandSql,
+  patientMergeCommandValues } from './patient-merges';
 
 /**
  * ID-8a (0207): the database decides every rule (identity.request_patient_merge,
@@ -19,6 +20,13 @@ import { PATIENT_MERGE_ID8B_FUNCTIONS } from './patient-merges';
  * shown, both ids in details) and one denied row per refusal, and never
  * answers the target's patient id. Nothing here logs or audits a name, a date
  * of birth, a phone or a Health ID.
+ *
+ * ID-8b (0208): with PATIENT_MERGE_APPROVE_ENABLED on, approve and undo call
+ * identity.approve_patient_merge and identity.undo_patient_merge, which decide
+ * every rule and write their own rows (one for the source and one for the
+ * target, one close row per grant or access request ended); a refusal is
+ * mapped and gets one denied row here, as for refuse and cancel. Off, both
+ * answer 503 MERGE_UNAVAILABLE with a denied row, as in ID-8a.
  */
 
 export const REQUEST_PATIENT_MERGE_SQL = `select merge, replayed
@@ -30,6 +38,9 @@ export const REFUSE_PATIENT_MERGE_SQL = `select merge, replayed
   from identity.refuse_patient_merge($1::uuid, $2, $3, $4, $5)`;
 export const CANCEL_PATIENT_MERGE_SQL = `select merge, replayed
   from identity.cancel_patient_merge($1::uuid, $2, $3, $4)`;
+/** ID-8b (0208): built from PATIENT_MERGE_ID8B_COMMANDS, the one place their argument lists are written. */
+export const APPROVE_PATIENT_MERGE_SQL = patientMergeCommandSql('approve');
+export const UNDO_PATIENT_MERGE_SQL = patientMergeCommandSql('undo');
 /** Whether ID-8b's command of this name exists (0208 applied). */
 export const PATIENT_MERGE_ID8B_PRESENT_SQL = `select exists (
   select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
@@ -77,6 +88,9 @@ export interface PatientMergeItem {
   target: PatientMergeCard;
   targetPatientId: string;
   moves: PatientMergeMoves;
+  /** ID-8b (0208), approve's answer only: the source's grants (any facility) and pending access requests it ended. */
+  grantsClosed?: number;
+  requestsClosed?: number;
 }
 interface MergeRow extends QueryResultRow { merge: PatientMergeItem; replayed?: boolean; has_more?: boolean }
 
@@ -154,6 +168,24 @@ export function decodePatientMergeCursor(cursor: string | undefined): { requeste
   } catch { /* answered below */ }
   throw new DomainProblem(400, 'VALIDATION_FAILED', 'Check the highlighted fields.',
     [{ field: 'cursor', messages: ['cursor is not a page cursor of this list'] }]);
+}
+
+/**
+ * What MERGE_SOURCE_IN_CARE's DETAIL names as still open on the source (0208,
+ * Q4): `waiting_list`, `emergency_department`, `appointments`, `lab_work`,
+ * `pharmacy_work`, `consultation_draft`. Only short lower-case kinds pass
+ * (never an id or free text), each once, in the database's order.
+ */
+export function refusalOpenItems(error: unknown): string[] {
+  const detail = typeof error === 'object' && error !== null ? (error as { detail?: unknown }).detail : undefined;
+  if (typeof detail !== 'string') return [];
+  try {
+    const open = (JSON.parse(detail) as { open?: unknown }).open;
+    if (!Array.isArray(open)) return [];
+    return [...new Set(open.filter((kind): kind is string => typeof kind === 'string' && /^[a-z][a-z_]{0,39}$/.test(kind)))];
+  } catch {
+    return [];
+  }
 }
 
 /** The ids a refusal's DETAIL carries (0207 sets them only when the caller may see the request). */
@@ -268,9 +300,56 @@ export class PatientMergesService {
   }
 
   /**
-   * Approve and undo are ID-8b's (0208), which is not built: 503
+   * ID-8b (0208): an approver (never the member who asked) links the source
+   * to the kept record. 200 with the merge (`merged`, `mergedAt`,
+   * `undoUntil`), how many of the source's grants and pending access requests
+   * ended, and `replayed`. Never the target's patient id. While
+   * PATIENT_MERGE_APPROVE_ENABLED is off: 503 MERGE_UNAVAILABLE and one denied
+   * row, as in ID-8a.
+   */
+  async approve(mergeId: string, input: VersionedPatientMergeDto, idempotencyKey: string, context: DataAccessContext) {
+    if (!patientMergeApproveEnabled()) return this.unavailable('approve', mergeId, input, context);
+    const requestSha256 = requestDigest(PATIENT_MERGE_ACTIONS.approve, { mergeId, expectedVersion: input.expectedVersion,
+      purpose: input.purpose });
+    let row: MergeRow | undefined;
+    try {
+      row = await this.database.withTransaction(context, async (client) => (await client.query<MergeRow>(
+        APPROVE_PATIENT_MERGE_SQL, patientMergeCommandValues('approve', { mergeId, expectedVersion: input.expectedVersion,
+          idempotencyKey, requestSha256 }))).rows[0]);
+    } catch (error) {
+      throw await this.refusal(context, PATIENT_MERGE_ACTIONS.approve, error, { mergeId });
+    }
+    if (!row) throw unavailable();
+    return { ...patientMergeAnswer(row.merge), grantsClosed: count(row.merge.grantsClosed),
+      requestsClosed: count(row.merge.requestsClosed), replayed: row.replayed === true };
+  }
+
+  /**
+   * ID-8b (0208): any approver at this facility unlinks a merge within 30
+   * days, with a typed reason. 200 with the merge (`undone`) and `replayed`.
+   * Grants ended at the merge stay ended. While PATIENT_MERGE_APPROVE_ENABLED
+   * is off: 503 MERGE_UNAVAILABLE and one denied row, as in ID-8a.
+   */
+  async undo(mergeId: string, input: UndoPatientMergeDto, idempotencyKey: string, context: DataAccessContext) {
+    if (!patientMergeApproveEnabled()) return this.unavailable('undo', mergeId, input, context);
+    const requestSha256 = requestDigest(PATIENT_MERGE_ACTIONS.undo, { mergeId, expectedVersion: input.expectedVersion,
+      reason: input.reason, purpose: input.purpose });
+    let row: MergeRow | undefined;
+    try {
+      row = await this.database.withTransaction(context, async (client) => (await client.query<MergeRow>(
+        UNDO_PATIENT_MERGE_SQL, patientMergeCommandValues('undo', { mergeId, expectedVersion: input.expectedVersion,
+          reason: input.reason, idempotencyKey, requestSha256 }))).rows[0]);
+    } catch (error) {
+      throw await this.refusal(context, PATIENT_MERGE_ACTIONS.undo, error, { mergeId }, input.reason);
+    }
+    if (!row) throw unavailable();
+    return { ...patientMergeAnswer(row.merge), replayed: row.replayed === true };
+  }
+
+  /**
+   * Approve and undo while PATIENT_MERGE_APPROVE_ENABLED is off: 503
    * MERGE_UNAVAILABLE and one denied row, whether 0208's command exists or
-   * not (this image carries no call to it; a later image does).
+   * not (nothing is called; the row says which).
    */
   async unavailable(command: 'approve' | 'undo', mergeId: string, _input: VersionedPatientMergeDto | UndoPatientMergeDto,
     context: DataAccessContext): Promise<never> {
@@ -282,8 +361,8 @@ export class PatientMergesService {
       present = null;
     }
     if (present) {
-      // 0208 is applied but this image does not call it: a deploy order to fix, never a patient detail.
-      this.logger.warn({ event: 'identity.patient_merge.id8b_present_image_without_merge', command,
+      // 0208 is applied but the approve setting is off: expected until the reads are green; never a patient detail.
+      this.logger.warn({ event: 'identity.patient_merge.id8b_present_approve_off', command,
         correlationId: context.correlationId });
     }
     const problem = unavailable();
@@ -331,12 +410,14 @@ export class PatientMergesService {
     if (problem instanceof DomainProblem && problem.getStatus() < 500) {
       const ids = refusalIds(error);
       const mergeId = ids.mergeId ?? known.mergeId;
+      const open = problem.code === 'MERGE_SOURCE_IN_CARE' ? refusalOpenItems(error) : [];
       await this.audit.record(this.event(context, action, 'denied',
         { ...(mergeId ? { mergeId } : {}), ...(ids.sourcePatientId ? { patientId: ids.sourcePatientId } : {}) },
         { refusal: problem.code,
           ...(mergeId ? { mergeId } : {}),
           ...(ids.targetPatientId ? { targetPatientId: ids.targetPatientId } : {}),
-          ...(!ids.sourcePatientId && known.sourcePatientId ? { requestedSourcePatientId: known.sourcePatientId } : {}) },
+          ...(!ids.sourcePatientId && known.sourcePatientId ? { requestedSourcePatientId: known.sourcePatientId } : {}),
+          ...(problem.code === 'MERGE_SOURCE_IN_CARE' ? { open } : {}) },
         reason));
     }
     return problem;
@@ -345,6 +426,12 @@ export class PatientMergesService {
 
 function unavailable(): DomainProblem {
   return new DomainProblem(503, 'MERGE_UNAVAILABLE', 'Merging records is not available right now.');
+}
+
+/** A count the database answered, as a whole number (0 when absent). */
+function count(value: unknown): number {
+  const number = Number(value ?? 0);
+  return Number.isSafeInteger(number) && number >= 0 ? number : 0;
 }
 
 const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = Object.freeze({
@@ -365,14 +452,28 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = Ob
   IDEMPOTENCY_KEY_REUSED: [409, 'IDEMPOTENCY_KEY_REUSED',
     'This request was already sent with different details. Please reload and try again.'],
   VERSION_CONFLICT: [412, 'VERSION_CONFLICT', 'Someone else changed this merge request. Reload it and try again.'],
+  // ID-8b (0208): approve.
+  MERGE_CHAIN: [409, 'MERGE_CHAIN',
+    'Other records are merged into this record, so it cannot be merged into another. Undo those merges first.'],
+  MERGE_SOURCE_HELD: [409, 'MERGE_SOURCE_HELD', 'This record is under a legal hold and cannot be merged.'],
+  MERGE_TARGET_DELETION_PENDING: [409, 'MERGE_TARGET_DELETION_PENDING',
+    'The record to keep has an account deletion pending, so it cannot receive a merge.'],
+  MERGE_SOURCE_IN_CARE: [409, 'MERGE_SOURCE_IN_CARE',
+    'This record is still in care here. Finish or close what is open on it, then approve again.'],
+  // ID-8b (0208): undo.
+  MERGE_NOT_MERGED: [409, 'MERGE_NOT_MERGED', 'This merge request is not merged, so there is nothing to undo.'],
+  MERGE_UNDO_EXPIRED: [409, 'MERGE_UNDO_EXPIRED', 'The 30 days to undo this merge have passed.'],
 });
 const STATES = new Set(['P0001', '22023', '42501', '40001', '23505']);
 
 /**
  * The answer to a database refusal of these routes. A missing function or
- * table (0207 not applied) and any other database failure is 503
- * MERGE_UNAVAILABLE; the one-open-request index (two requests in a race) is
- * MERGE_ALREADY_OPEN.
+ * table (0207 or 0208 not applied), 0208's MERGE_CARE_CHECK_UNAVAILABLE
+ * (55000) and any other database failure is 503 MERGE_UNAVAILABLE; the
+ * one-open-request index (two requests in a race) is MERGE_ALREADY_OPEN, and
+ * 0208's one-live-link index MERGE_SOURCE_NOT_ALLOWED (the source is already
+ * merged). MERGE_SOURCE_IN_CARE carries `open`: what is still open on the
+ * source, as kinds only.
  */
 export function patientMergeProblem(error: unknown): DomainProblem | unknown {
   if (error instanceof DomainProblem) return error;
@@ -384,8 +485,15 @@ export function patientMergeProblem(error: unknown): DomainProblem | unknown {
     const [status, problemCode, detail] = REFUSALS.MERGE_ALREADY_OPEN as readonly [number, string, string];
     return new DomainProblem(status, problemCode, detail);
   }
+  if (code === '23505' && constraint === 'patient_merges_one_live_link_per_source_ux') {
+    const [status, problemCode, detail] = REFUSALS.MERGE_SOURCE_NOT_ALLOWED as readonly [number, string, string];
+    return new DomainProblem(status, problemCode, detail);
+  }
   if (STATES.has(String(code)) && Object.prototype.hasOwnProperty.call(REFUSALS, message)) {
     const [status, problemCode, detail] = REFUSALS[message] as readonly [number, string, string];
+    if (problemCode === 'MERGE_SOURCE_IN_CARE') {
+      return new DomainProblem(status, problemCode, detail, undefined, { extensions: { open: refusalOpenItems(error) } });
+    }
     return new DomainProblem(status, problemCode, detail);
   }
   if (typeof code === 'string') return unavailable();
