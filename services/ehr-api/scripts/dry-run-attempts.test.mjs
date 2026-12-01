@@ -254,3 +254,71 @@ test('0154 locks, NOWAIT and before it prints them, every table whose policies o
   assert.ok(printed.has('pharmacy.dispensing_reversals'));
   for (const table of printed) assert.ok(locked.has(table), `section 3 prints for ${table}, which section 2 does not lock`);
 });
+
+test('0178\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0178_lab_one_person_check.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'lab.result_verifications or a table 0178 reads or references (the Lab executions, accessions, work '
+    + 'items, results and result versions, the permission tables, the facilities and staff memberships, on Amazon RDS '
+    + 'the audit events, organizations, patients, accounts and sealed demo members, or their indexes)';
+  assert.deepEqual(refusals, [
+    `0178: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0178: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, refusals.length, 'every 55P03 the file raises is read here');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    // Under another file's name, or another SQLSTATE, it is not this file's busy refusal.
+    assert.equal(isBusyRefusal(new MigrationFileError('0154_prescription_refills.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+});
+
+test('0178 takes its locks in one NOWAIT attempt, as its header lists them, before anything that opens a table', async () => {
+  // The clinical owner's note for 0178 (hid-system#258, 7214807340): 0148's form, ACCESS EXCLUSIVE on
+  // lab.result_verifications last; the Amazon RDS-only locks (the demo seed's audit row and its reads) only where
+  // rds_superuser exists; lab.results and lab.result_revisions because compiling the governance body opens them
+  // (its %ROWTYPE declarations): behind DDL on lab.results the compile waited for the runner's lock_timeout with the
+  // ACCESS EXCLUSIVE held, then failed with the server's message, which the dry run does not retry.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const section1b = sql.indexOf('\n-- 1b. Under section 1\'s locks: lab.result_verifications\' constraints as 0021');
+  const section1 = sql.slice(sql.indexOf('\n-- 1. Locks (see Locks)'), section1b);
+  const handler = section1.indexOf('exception when lock_not_available then');
+  const statements = [...section1.slice(0, handler).matchAll(/lock table ([^;]+?) in ([a-z ]+) mode nowait;/g)]
+    .map(([, tables, mode]) => [mode, tables.split(',').map((name) => name.trim())]);
+  assert.deepEqual(statements, [
+    ['access share', ['auth.permissions', 'auth.role_permissions', 'lab.test_executions', 'lab.accessions',
+      'lab.work_items', 'lab.results', 'lab.result_revisions']],
+    ['share row exclusive', ['identity.facilities', 'identity.staff_facility_memberships']],
+    ['row exclusive', ['audit.events']],
+    ['row share', ['identity.organizations', 'identity.patients', 'auth.accounts']],
+    ['access share', ['identity.sealed_demo_members']],
+    ['access exclusive', ['lab.result_verifications']],
+  ]);
+  // The Amazon RDS-only ones are inside the branch on rds_superuser, which section 4's seed tests the same way.
+  const rds = section1.slice(section1.indexOf('if on_rds then'), section1.indexOf('end if;', section1.indexOf('if on_rds then')));
+  for (const table of ['audit.events', 'identity.organizations', 'identity.sealed_demo_members']) assert.ok(rds.includes(table), table);
+  assert.match(section1, /on_rds boolean := exists \(select 1 from pg_catalog\.pg_roles where rolname = 'rds_superuser'\);/);
+  // Every ACCESS SHARE table's indexes are probed under a 10 ms lock_timeout, inside the attempt.
+  for (const [mode, tables] of statements.filter(([mode]) => mode === 'access share')) {
+    for (const table of tables) assert.ok(section1.includes(`execute 'select 1 from ${table} where false';`), `${mode} ${table}`);
+  }
+  // Each %ROWTYPE the new bodies declare names a table the attempt holds (or a table this file makes).
+  const locked = new Set(statements.flatMap(([, tables]) => tables));
+  const made = new Set(['identity.facility_lab_check_settings', 'identity.facility_lab_check_current']);
+  const rowtypes = new Set([...sql.slice(sql.indexOf('\n-- 2a. ')).matchAll(/([a-z_]+\.[a-z_]+)%rowtype/g)].map((found) => found[1]));
+  assert.deepEqual([...rowtypes].sort(), ['identity.facilities', 'identity.facility_lab_check_current',
+    'identity.facility_lab_check_settings', 'lab.result_revisions', 'lab.results']);
+  for (const table of rowtypes) assert.ok(locked.has(table) || made.has(table), `${table} is compiled but not locked`);
+  // Section 1b prints lab.result_verifications' constraints under the locks; section 0 prints no constraint.
+  const section0 = sql.slice(sql.indexOf('\n-- 0. Preconditions.'), sql.indexOf('\n-- 1. Locks (see Locks)'));
+  assert.doesNotMatch(section0, /pg_get_constraintdef|pg_get_expr/);
+  const printed = sql.slice(section1b, sql.indexOf('\n-- The state before, for the post-checks'));
+  assert.ok(section1b > 0 && printed.length > 0);
+  assert.match(printed, /pg_get_constraintdef\(constraint_row\.oid\)/);
+  assert.ok([...printed.matchAll(/'([a-z_]+\.[a-z_]+)'::regclass/g)].every((found) => locked.has(found[1])));
+  // Section 0 prints a governance trigger only when it has no WHEN clause (pg_get_triggerdef opens the table of one).
+  assert.match(section0, /and trigger_row\.tgqual is null\s+offset 0\) trigger_row\s+where pg_get_triggerdef/);
+});
