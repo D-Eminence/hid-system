@@ -84,9 +84,18 @@
 --      the word without), and fail on 9d770116's body, as 5ac does; 5ad-5af
 --      held there too and fail on 0152's (5ac too). Each of the addendum's
 --      mutants fails here: excluded words counted as the other words are, or
---      in all of an entry's words (5i 5y 5z 5ac-5af), the word without
+--      in all of an entry's words (5i 5y 5z 5ac-5aj), the word without
 --      counted (5ad 5af), the clause rule chosen by anything but q's word
---      with (5m 5n 5p 5w, and 5ae when it applies to every q).
+--      with (5m 5n 5p 5w, and 5ae and 5ag when it applies to every q). From
+--      the fourth review (5ag-5aj, a release of its own): q's own clause
+--      ends at its next word with (5ah), so does an entry's (5ai), and an
+--      entry's clauses are read in our other names too (5aj). Each fails on
+--      9d770116's body (5ah and 5aj on 0152's too) and on the mutant that
+--      breaks its rule, which passed every case above. 5ag names a known
+--      effect: a q with the word with and an exclusion counts its other
+--      words outside an entry's clauses, so "laceration of forearm w/o
+--      foreign body with infection" puts NC31.1 first (as 0152 does;
+--      NC31.0 on 9d770116's body).
 -- Synthetic version ids: prefix c150. The codes and titles are ICD-11's
 -- (WHO, CC BY-ND 3.0 IGO), verbatim; the other names are ours.
 set plpgsql.variable_conflict = error;
@@ -996,6 +1005,84 @@ select pg_temp.expect('5ae "laceration of forearm w/o foreign body" puts NC31.0 
 select pg_temp.expect('5af the word without itself does not count: NB31.0Z before NB31.1Y',
   'NB31.1Z NB31.1 NB31.0Z NB31.1Y NB31.0 NB31.0Y more=false',
   pg_temp.found('injury of heart w/o haemopericardium, unspecified', 10));
+
+-- The fourth addendum's other rules, and a known effect (the fourth review: its mutants for these rules passed every
+-- case above). A release of its own (2026-09), so the rows above keep their answers. WHO's titles verbatim; the other
+-- names of 6C40.40-6C40.42 are ours (the 2026-01 seed has no other name with the word without).
+insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
+  values ('c1500000-0000-4000-8000-000000000013', 'diagnosis', '2026-09', repeat('4', 64),
+          'synthetic polarity rules sign-off', repeat('6', 64), now());
+insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+  -- HIV disease, stage 4, by co-morbidity: q's own clause before its word with.
+  ('c1500000-0000-4000-8000-000000000013', '1C60.3', 'HIV disease clinical stage 4 associated with tuberculosis', '',
+   '01', false),
+  ('c1500000-0000-4000-8000-000000000013', '1C61.3', 'HIV disease clinical stage 4 associated with malaria', '', '01',
+   false),
+  ('c1500000-0000-4000-8000-000000000013', '1C62.3',
+   'HIV disease clinical stage 4 without mention of tuberculosis or malaria', '', '01', false),
+  -- Oppositional defiant disorder: an entry's clause before its word with.
+  ('c1500000-0000-4000-8000-000000000013', '6C90.1', 'Oppositional defiant disorder without chronic irritability-anger',
+   '', '06', false),
+  ('c1500000-0000-4000-8000-000000000013', '6C90.10',
+   'Oppositional defiant disorder without chronic irritability-anger with limited prosocial emotions', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000013', '6C90.11',
+   'Oppositional defiant disorder without chronic irritability-anger with typical prosocial emotions', '', '06', false),
+  -- Alcohol withdrawal: clauses in our other names only (no title has the word without).
+  ('c1500000-0000-4000-8000-000000000013', '6C40.40', 'Alcohol withdrawal, uncomplicated',
+   'alcohol withdrawal without seizures or perceptual disturbances', '06', false),
+  ('c1500000-0000-4000-8000-000000000013', '6C40.41', 'Alcohol withdrawal with perceptual disturbances',
+   'alcohol withdrawal with perceptual disturbances without seizures', '06', false),
+  ('c1500000-0000-4000-8000-000000000013', '6C40.42', 'Alcohol withdrawal with seizures',
+   'alcohol withdrawal with seizures without perceptual disturbances', '06', false),
+  -- Laceration of forearm, without and with foreign body: the site is inside NC31.0's clause.
+  ('c1500000-0000-4000-8000-000000000013', 'NC31.0', 'Laceration without foreign body of forearm', '', '22', false),
+  ('c1500000-0000-4000-8000-000000000013', 'NC31.1', 'Laceration with foreign body of forearm', '', '22', false);
+update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
+update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000013';
+-- Known effect (the fourth review): a q with the word with counts its positive words outside the entries' clauses
+-- (the second addendum's rule for them), and ICD-11 writes the site inside the clause of "Laceration without foreign
+-- body of forearm". So "laceration of forearm w/o foreign body with infection" (or "W/O ... w/ bleeding") gives
+-- NC31.0, the entry meant, 3 (laceration, and foreign and body in its clause), and NC31.1 4 (laceration, of, forearm
+-- and with): NC31.1 comes first, as on 0152 (by its shorter title). Without the "with ..." tail, q has no word with,
+-- so its positive words count in all of each entry's words and NC31.0 comes first (5ae). On 9d770116's body every
+-- word counted, and NC31.0 came first for all three. A rule for it is for a later file (Ola: no further 0157 rules).
+select pg_temp.expect('5ag "laceration of forearm w/o foreign body with infection": NC31.1 first (known effect)',
+  'NC31.1 NC31.0 more=false|NC31.1 NC31.0 more=false|NC31.0 NC31.1 more=false',
+  pg_temp.found('laceration of forearm w/o foreign body with infection', 10) || '|'
+  || pg_temp.found('laceration of forearm W/O foreign body w/ bleeding', 10) || '|'
+  || pg_temp.found('laceration of forearm w/o foreign body', 10));
+-- q's own clause ends at its next word with (or "w/"): in "... w/o malaria with tuberculosis" malaria is excluded and
+-- tuberculosis, after with, is positive. So 1C60.3 names 7 (hiv, disease, clinical, stage, 4, with, tuberculosis),
+-- 1C61.3 6, and 1C62.3 6 (5 outside its clause, and malaria in it); the shorter 1C61.3 comes before 1C62.3. Were q's
+-- clause run past with, tuberculosis would be excluded too, and 1C62.3 (without mention of tuberculosis or malaria)
+-- would name 7 and come first, the malaria and tuberculosis entries 5; on 9d770116's body it came first (every word
+-- counted, without too).
+select pg_temp.expect('5ah q''s own clause ends at its next word with: "w/o malaria with tuberculosis", 1C60.3 first',
+  '1C60.3 1C61.3 1C62.3 more=false|1C60.3 1C61.3 1C62.3 more=false',
+  pg_temp.found('hiv disease clinical stage 4 w/o malaria with tuberculosis', 10) || '|'
+  || pg_temp.found('hiv disease clinical stage 4 w.o malaria w/ tuberculosis', 10));
+-- An entry's own clause ends at its next word with too, for q's excluded words as for its other words: 6C90.10's
+-- clause is "without chronic irritability-anger", not its "with limited prosocial emotions". q has no word with, so
+-- oppositional, defiant and disorder count in all words (3 each), and its two clauses' words (chronic, irritability,
+-- anger, limited, prosocial, emotions) only in an entry's clauses: chronic, irritability and anger in each entry's (3
+-- each). All three name 6, and the shorter 6C90.1 comes first, then 6C90.10 and 6C90.11 by A to Z (an excluded word
+-- never counts against an entry). Were an entry's clause run past its word with, 6C90.10 would name 9 (limited too,
+-- which q excludes) and 6C90.11 8, and both would come before 6C90.1, 6C90.10 first, as on 9d770116's body.
+select pg_temp.expect('5ai an entry''s clause ends at its next word with: 6C90.10 gets no credit for "limited"',
+  '6C90.1 6C90.10 6C90.11 more=false',
+  pg_temp.found('oppositional defiant disorder without chronic irritability-anger, w/o limited prosocial emotions',
+    10));
+-- An entry's clauses are read in our other names too, each name to its ; (as the second addendum reads them for q's
+-- other words). "alcohol withdrawal without seizures": seizures is excluded. 6C40.40's other name starts with q, so it
+-- comes first by the third key. 6C40.41 names 3 (alcohol, withdrawal, and seizures in its other name's clause, "without
+-- seizures"), and 6C40.42 2 (seizures is in its title and outside its clause, "without perceptual disturbances"): the
+-- entry without seizures comes before the shorter one with seizures. Were the clauses read in titles only, both would
+-- name 2 and the shorter 6C40.42 would come second; on 9d770116's and 0152's bodies it did.
+select pg_temp.expect('5aj an entry''s clauses are read in our other names too: 6C40.41 before 6C40.42 (with seizures)',
+  '6C40.40(alcohol withdrawal without seizures or perceptual disturbances) '
+  || '6C40.41(alcohol withdrawal with perceptual disturbances without seizures) '
+  || '6C40.42(alcohol withdrawal with seizures without perceptual disturbances) more=false',
+  pg_temp.found('alcohol withdrawal without seizures', 10));
 
 do $$
 declare
