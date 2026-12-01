@@ -176,6 +176,9 @@ const acceptedMigrations = new Map([
   ['0165_till_days_and_end_of_day.sql', 'bf0ce6d8e68dcb1c61a266e1a1e4061ee01bb78e1af5016b6a72a69b8d71919e'],
   ['0166_pharmacy_point_of_care_stock.sql', '3441e248f685947a9ffa3477fbefe9132aef846cd4c33b100f5589f2848a369f'],
   ['0167_billing_and_stock_hooks.sql', '13d953891fbf035d4ef767b718c38b1e490f8819506eacb02520202467980752'],
+  // ED-1 (Release D), numbers provisional (given at merge, after 0152-0154 and the files cut before them), unsigned.
+  ['0168_emergency_department_board.sql', '84790e95ec22711b31cf1172acb8bb2883ab5fc353ae6cc7e9cd29d15bdb44d9'],
+  ['0169_emergency_department_board_access.sql', '9aa42c47c4e6ed38a6c2a51333ce777066f3b97cb982cb3db27efff220d7d72b'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

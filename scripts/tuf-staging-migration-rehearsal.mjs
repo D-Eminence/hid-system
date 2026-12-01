@@ -35,10 +35,11 @@ const baseEnvironment = {
   PGHOST: temporary, PGPORT: '5432', PGUSER: admin, PGSSLMODE: 'disable',
 };
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-// The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one, and
+// The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0162 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
-// QA tenant). Each dry run and each apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9 + 77;
+// QA tenant) and ED-1's 0169 thirteen (one per emergency board role row; 0168 writes none). Each dry run and each
+// apply takes that many numbers from audit.events' identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -300,10 +301,10 @@ try {
   migration('existing baseline schema upgrade dry run', 'apply-migrations.mjs', 'hid_upgrade', {}, 0, ['--dry-run']);
   // Migration 0150 (owner decision Q141 B) writes one audit row at any data,
   // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
-  // control, seeded off) and 0162 (BILL-1) 77, so the dry run takes
-  // AUDITED_MIGRATION_ROWS numbers from
-  // audit.events' identity sequence:
-  // sequences are not transactional, so the rollback leaves that one number
+  // control, seeded off), 0162 (BILL-1) 77 and 0169 (ED-1) thirteen (one per
+  // emergency board role row), so the dry run takes AUDITED_MIGRATION_ROWS
+  // numbers from audit.events' identity sequence:
+  // sequences are not transactional, so the rollback leaves those numbers
   // unused (a gap, as any rolled-back audited request leaves; nothing reads
   // the numbers as gap-free). Every row, and every other sequence, is as
   // before.
@@ -420,13 +421,15 @@ try {
   // Migration 0150 (owner decision Q141 B) writes exactly one audit row, the
   // system actor's auth.role-permission.add for doctor/ocr.job.start; 0155
   // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
-  // platform.control.add for the SMS control. Every historical audit row is
-  // unchanged.
+  // platform.control.add for the SMS control; 0162 (BILL-1) its 77 rows; 0169
+  // (ED-1) one auth.role-permission.add per emergency board role row. Every
+  // historical audit row is unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
-        '0156-appointment-notices-appt1', '0162-billing-roles-and-codes') order by to_jsonb(t)::text collate "C"`)).rows;
+        '0156-appointment-notices-appt1', '0162-billing-roles-and-codes', '0169-emergency-board-ed1')
+      order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
     assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
@@ -454,9 +457,19 @@ try {
         and facility_id is null and patient_id is null group by action order by action`)).rows,
     [{ action: 'auth.permission.add', n: 17 }, { action: 'auth.role-permission.add', n: 58 },
       { action: 'auth.role.add', n: 2 }], 'Migration 0162 must write exactly its 77 audit rows');
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0169-emergency-board-ed1' order by resource_id collate "C"`)).rows,
+    ['clinician/ehr.ed.arrive', 'clinician/ehr.ed.disposition', 'clinician/ehr.ed.read', 'clinician/ehr.ed.triage',
+      'doctor/ehr.ed.arrive', 'doctor/ehr.ed.disposition', 'doctor/ehr.ed.read', 'doctor/ehr.ed.triage',
+      'nurse/ehr.ed.arrive', 'nurse/ehr.ed.read', 'nurse/ehr.ed.triage', 'receptionist/ehr.ed.arrive',
+      'receptionist/ehr.ed.read'].map((resource) => ({ actor_type: 'system', action: 'auth.role-permission.add',
+      outcome: 'success', resource_type: 'role-permission', resource_id: resource, provenance: 'migration',
+      source_system: 'hid-0169', actor_account_id: null, facility_id: null, patient_id: null })),
+    'Migration 0169 must write exactly its thirteen audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156 and 0162 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0162 and 0169 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -559,6 +572,12 @@ try {
   // hid_pharmacy_api_runtime through the functions the routes call (totals agree after each; the stock ledger agrees).
   evidence.checks.patient_billing_runtime = JSON.parse(command('exact-role patient billing and pharmacy stock',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-billing-runtime.mjs')], workflowEnvironment));
+  // 0168 and 0169 (ED-1): the emergency department board through ehr-api's EdBoardService as its exact runtime role:
+  // arrival by each basis (a search's matchRef, this facility's own patient, an emergency search with the member's
+  // break-glass grant), triage, move, the visit link, each disposition, leave, cancel, the waiting-list helper and the
+  // mirror of a close on the waiting list.
+  evidence.checks.ed_board_runtime = JSON.parse(command('exact-role emergency department board',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-ed-board-runtime.mjs')], workflowEnvironment));
   await withClient(database, (client) => client.query(baselineSql));
   evidence.checks.schema = { dry_run_rolled_back: true, applied: files.length, rerun_pending: 0, schema_rls_suite: 'passed' };
   // Release A (coordinator, 19 November 2026, on #280): the runner applies the pending files one by one, each in

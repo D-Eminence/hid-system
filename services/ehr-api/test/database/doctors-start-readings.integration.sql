@@ -141,6 +141,8 @@ delete from auth.role_permissions where permission_code in ('ehr.appointment.rea
 delete from auth.role_permissions
  where permission_code like 'billing.%'
     or permission_code in ('pharmacy.walk-in.create', 'pharmacy.stock.read', 'pharmacy.stock.manage');
+-- A later file's role rows go too (0169, ED-1: the thirteen emergency board rows), so the role table is as 0150 found it.
+delete from auth.role_permissions where permission_code like 'ehr.ed.%';
 select pg_temp.expect('2a the state before 0150, for this transaction', '0 rows, 0 audit rows', pg_temp.made());
 select pg_temp.expect('2b the doctor''s codes as Release C leaves them (0150''s pin)', '35 186a1ece641bffd2be5ebb05b80479b2',
   (select count(*) || ' ' || md5(string_agg(permission_code, ',' order by permission_code collate "C"))

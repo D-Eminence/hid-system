@@ -195,6 +195,9 @@ $$;
 -- A later file's role rows (0155, APPT-1: the seven appointment rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code in ('ehr.appointment.read', 'ehr.appointment.write');
+-- A later file's role rows (0169, ED-1: the thirteen emergency board rows) are
+-- taken away for this transaction, so the role table is as 0151 found it.
+delete from auth.role_permissions where permission_code like 'ehr.ed.%';
 
 -- 2. Without the QA tenant.
 select pg_temp.expect('2a no QA tenant here', 'false',
