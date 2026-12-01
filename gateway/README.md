@@ -21,5 +21,12 @@ Details for unavailable or unknown routes. Every non-API path returns
 routes (`/api/v1/ehr/documents/scan-events` and `/scan-targets`) answer 404
 here; only the internal load balancer serves them (INTERFACE_CONTRACT.md §33).
 
+A 502, 503 or 504 from an upstream becomes the gateway's own `503
+UPSTREAM_UNAVAILABLE`, with the server's security headers, except on the
+locations that proxy to ehr-api (EHR, patient chat and Billing): there only
+nginx's own 502 and 504 (ehr-api down or slow) are replaced, and ehr-api's own
+503 passes through with its code (owner Q299 A; INTERFACE_CONTRACT.md, "What
+the website gets").
+
 The image accepts no frontend configuration, workload tokens, database
 credentials, provider secrets, or AWS credentials as build inputs.
