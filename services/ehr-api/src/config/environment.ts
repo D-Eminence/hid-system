@@ -118,6 +118,19 @@ const environmentSchema = z
     // APPOINTMENTS_NOT_AVAILABLE and the reminder sweep does not run. On in staging and at the sealed
     // demo and QA facilities; in production only after the clinical lead's checklist and the owner's go-live.
     APPOINTMENTS_ENABLED: booleanString,
+    // BILL-1 (0157-0162): patient billing. Off by default; the sealed QA and demo facilities are on regardless.
+    COMMERCIAL_BILLING_ENABLED: booleanString,
+    // BILL-3: pay-before for pharmacy and lab may be saved only once the clinical lead signs it.
+    COMMERCIAL_PAY_BEFORE_ENABLED: booleanString,
+    // BILL-14: paying online through the facility's own Paystack account; off everywhere until approved.
+    COMMERCIAL_ONLINE_PAYMENT_ENABLED: booleanString,
+    // ED-1 (0163, 0164): the emergency department board. Off by default; every board route answers 503
+    // ED_BOARD_NOT_AVAILABLE. One switch for the whole process: it does not look at the facility. Production is the
+    // one deployment and serves the sealed demo and QA facilities beside the real ones (0098), so it cannot be on for
+    // the demo and QA facilities alone: they get the board at the go-live with every other facility. Off in
+    // production until the clinical lead's checklist (the triage scale first) and the owner's go-live; on only for
+    // local development and tests.
+    ED_BOARD_ENABLED: booleanString,
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {
