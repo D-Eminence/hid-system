@@ -415,14 +415,21 @@ runtime roles. No role bootstrap is part of the release itself.
 ## Billing and Emergency (0157-0164; BILL-1 and ED-1 of Release D, Backend release I, renumbered from 0162-0169)
 
 Production applies these eight files after release H (0001-0156: Release E's 0001-0153, 0154 and Appointments'
-0155-0156), as the migration login, with a dry run of every pending file in one transaction first. The owner's
-decision of 1 December 2026 ("approve several departments per release") lets Billing (0157-0162, booked as
-0162-0167) and Emergency (0163-0164, booked as 0168-0169) ship in one release, Billing first, as the release order
-(0154, Appointments, Billing, Emergency) already had them. Only the numbers changed at integration.
+0155-0156). Release H is live: production release `backend-46661973800-1-cac60b52ebcd5f52`, deployed 1 December 2026
+at about 14:12 UTC, built from `3d1a6fe4`, with 0001-0156 applied. The files apply as the migration login, with a
+dry run of every pending file in one transaction first. The owner's decision of 1 December 2026 ("approve several
+departments per release") lets Billing (0157-0162, booked as 0162-0167) and Emergency (0163-0164, booked as
+0168-0169) ship in one release, Billing first, as the release order (0154, Appointments, Billing, Emergency) already
+had them. Only the numbers changed at integration, and not every number: the do-block tags were not renumbered
+(Billing's files have no numbered tag; Emergency's 0163 and 0164 still use `$ed0168$` and `$ed0169$`). That is
+harmless, since a tag only delimits the block, and they are left so the signed hashes hold.
 
 - **`runtime-grants.sql` is release H's file (`29e2a535…`) followed by Billing's block and then Emergency's block**,
-  byte for byte except the numbers in the blocks' comments. Any role bootstrap after 0164 uses it; release H's,
-  0154's or Release E's file run after 0163 takes `hid_ehr_runtime`'s EXECUTE on the board's functions away again.
+  byte for byte except the numbers in the blocks' comments. Any role bootstrap after 0164 uses it. Release H's,
+  0154's or Release E's file run after 0161 takes the Pharmacy and schema test runtimes' EXECUTE on the 8 stock and
+  counter-sale functions away again, and after 0163 also `hid_ehr_runtime`'s on the board's 11 functions (27 grants
+  after 0164). The runtime-roles suite's Billing and Emergency blocks make such a bootstrap fail instead of reporting
+  "verified".
 - **The runner commits file by file, so a release can stop part-way** (as Release E's could). Read the apply task's
   log for the `Applied <file>` lines to see what committed. The release's declaration then no longer matches
   production's pending set and the controller refuses it (`UNREVIEWED_PENDING_MIGRATIONS`) before a dry run. Use
