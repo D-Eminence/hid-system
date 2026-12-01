@@ -1800,11 +1800,12 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which the gateway replaces with its own
-`UPSTREAM_UNAVAILABLE` (as it does every 502, 503 and 504), so the browser
-cannot tell the two apart. ehr-api logs only the category (for example
-`timeout`, `model_answer_cut_off`, `model_request_failed` with the provider's
-status), the audience and the correlation ID, never the question, record text,
+answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
+it (the gateway passes ehr-api's own 503s through: "What the website gets",
+under Q108). Only when ehr-api is down or past the gateway's read timeout does
+the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
+the category (for example `timeout`, `model_answer_cut_off`,
+`model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
 the model's words or an error message.
 
 ## 18. API Documentation
@@ -6838,10 +6839,11 @@ NIN_REGISTRATION_IN_PROGRESS`, the receptionist's own case.
 
 What the website gets. The public gateway answers every identity `502`, `503`
 and `504` itself (`gateway/nginx.conf.template`: `error_page 502 503 504 =
-@upstream_unavailable` for the whole server; `gateway/proxy-headers.conf`,
-included in `location ^~ /api/v1/identity/`, sets `proxy_intercept_errors
-on`). The browser receives `503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required
-platform service is temporarily unavailable.", with no `retryAfterSeconds`.
+@upstream_unavailable` for the server, which every location except ehr-api's
+keeps; `gateway/proxy-headers.conf`, included in `location ^~
+/api/v1/identity/`, sets `proxy_intercept_errors on`). The browser receives
+`503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required platform service is
+temporarily unavailable.", with no `retryAfterSeconds`.
 That includes the desk's `504 QOREID_TIMEOUT`, its `503
 NIN_PROVIDER_UNAVAILABLE` (the guard's `NIN_CHECK_UNAVAILABLE` among them)
 and `503 NIN_PROTECTION_UNAVAILABLE`, and `502
@@ -6855,6 +6857,26 @@ receptionist try again with the same `Idempotency-Key` (the guard and the
 stored answer mean a retry after QoreID answered is not charged again). On a
 `409` with `retryAfterSeconds` it shows the message and offers to try again
 after that time, with the same `Idempotency-Key`. It never retries on its own.
+
+ehr-api and Billing are different (owner Q299 A). Every gateway location that
+proxies to ehr-api (`= /api/v1/ehr`, `^~ /api/v1/ehr/` with its nested staff
+chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
+locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
+ehr-api's own `503` passes through with its own code and body
+(`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
+`PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
+UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
+the read timeout) and ehr-api's own, including the single lab request create's
+`502 LAB_HANDOFF_UNCONFIRMED` (EHR_PLANNED_CONTRACT.md), so behind the public
+gateway the browser receives `503 UPSTREAM_UNAVAILABLE` for it, as before Q299
+A. Q299 A passes through only `503`s. A website treats a `503` with a code it does not know as
+the general "unavailable". Identity, lab, pharmacy, OCR, outreach and support
+`502`/`503`/`504` stay intercepted. The gateway's own `503
+UPSTREAM_UNAVAILABLE` carries the server's security headers
+(`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`) and `Cache-Control: no-store`.
 
 ### Details refused before any check
 
