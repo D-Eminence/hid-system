@@ -254,8 +254,11 @@ async function request(
     credentials: 'include',
     cache: 'no-store',
     headers,
-  }, answer => answer.text(), options.timeoutMs ?? NETWORK_TIMEOUT_MS)
-  readCsrfToken(response)
+  }, answer => {
+    // Stored before the body is read, as before: a rotated token survives a failed read.
+    readCsrfToken(answer)
+    return answer.text()
+  }, options.timeoutMs ?? NETWORK_TIMEOUT_MS)
   const payload = safeJson(body)
   if (!response.ok && !(options.allowUnauthorized && response.status === 401)) {
     throw requestError(response, payload)

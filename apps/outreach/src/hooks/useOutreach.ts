@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { HidRequestTimeoutError, type CreateOutreachRegistrationCase, type OutreachRegistrationCase } from '@hid/api-client'
+import type { CreateOutreachRegistrationCase, OutreachRegistrationCase } from '@hid/api-client'
 import {
   getIdentityActorContext,
   safeSignOut,
   type IdentityActorContext,
   type IdentityFacilityAssignment,
 } from '@hid/identity-browser-client'
-import { OutreachApiProblem, outreachClient, outreachRequestContext } from '../lib/outreachApi'
+import { outreachClient, outreachRequestContext } from '../lib/outreachApi'
+import { retryable } from '../lib/outreachSyncRetry'
 import {
   acknowledgeOutreachCommand,
   clearOutreachOfflineData,
@@ -24,13 +25,6 @@ function outreachFacility(actor: IdentityActorContext): IdentityFacilityAssignme
   const allowed = actor.facilities.filter((facility) =>
     facility.permissions.includes('outreach.registration.read'))
   return allowed.find((facility) => facility.isPrimary) ?? allowed[0] ?? null
-}
-
-// A timeout, at the headers or while the body is read, is retried like the network failure it used to arrive as.
-function retryable(error: unknown): boolean {
-  return error instanceof OutreachApiProblem ? error.retryable
-    : error instanceof TypeError || error instanceof HidRequestTimeoutError
-      || (error instanceof DOMException && error.name === 'AbortError')
 }
 
 export function useOutreach() {

@@ -99,6 +99,18 @@ test('identity client: a body read stopped by the caller stays cancelled', async
     error => error instanceof DOMException && error.name === 'AbortError')
 })
 
+test('identity client: a rotated CSRF token is kept when the body read then fails', async () => {
+  for (const [token, failAfterMs] of [['rotated-at-deadline', scaled(config.NETWORK_TIMEOUT_MS) + 100], ['rotated-before-deadline', 20]]) {
+    routes = [{ match: '/api/v1/ehr/me/records', answer: init => {
+      const response = stalledBody(init.signal, failAfterMs)
+      response.headers.set('X-CSRF-Token', token)
+      return response
+    } }]
+    await assert.rejects(identity.canonicalRequest('/api/v1/ehr/me/records'))
+    assert.equal(identity.getIdentityCsrfToken(), token)
+  }
+})
+
 test('apps/web edgeRequest: a body cut off at the deadline is the retryable 408, before it the 503 network error', async () => {
   routes.push({ match: '/functions/patients-me', answer: afterDeadline(config.NETWORK_TIMEOUT_MS) })
   await assert.rejects(hidApi.fetchPatientProfileBundle(), error => error instanceof hidApi.HidApiError

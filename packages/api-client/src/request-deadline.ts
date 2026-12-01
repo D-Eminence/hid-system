@@ -13,6 +13,12 @@
  * caller signal: its timer is then set first and fires first. It works the
  * same with a helper that clears its timer at the headers and with one that
  * keeps it until the body is read.
+ *
+ * "Passed" is measured from the start, not caused by the helper: with a
+ * helper that clears its timer at the headers nothing cuts a body read off,
+ * so a slow read that fails for another reason after timeoutMs (a 120 s export
+ * dropped at 150 s) is reported as the timeout, not the network failure. Both
+ * are retryable; the wording is the only difference.
  */
 export type HidRequestFailure = 'timeout' | 'cancelled' | 'failed';
 
