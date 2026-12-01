@@ -713,6 +713,319 @@ begin
 end
 $$;
 
+-- Billing (0157-0162, BILL-1, Backend release I; booked as 0162-0167), once
+-- each file is applied: exactly the grants Billing's block of runtime-grants.sql
+-- gives, which are also the grants each file gives where the role exists. The
+-- bootstrap revokes every runtime grant in the schemas it resets (pharmacy
+-- among them, commercial not) before it applies a file, so a grants file
+-- without Billing's block (release H's 29e2a535..., or an older one) run after
+-- 0161 would take away the Pharmacy and schema test runtimes' EXECUTE on the
+-- eight stock and counter-sale functions and would still report "provisioned
+-- and verified" (Rahman's check of release I, 1 December 2026, #258
+-- 7318190178). Here that bootstrap fails instead. On a database whose runtime
+-- roles were made after 0158-0160 (so those files granted nothing), the same
+-- file would leave the commercial functions without their runtimes; that
+-- fails here too. Each file is asked about once it is applied (the runner
+-- applies them one by one, so a release can stop between them, and release
+-- H's file is the one for a stop after 0157-0160, where the files' own grants
+-- on schema commercial stay); before 0158 nothing is asked, and a database
+-- with only part of a file fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  -- Each file's functions as 'signature=grantee,grantee'; no grantee: no runtime may execute it (helpers and trigger
+  -- functions, which run as their owner).
+  functions_0158 constant text[] := array[
+    'commercial.billing_switched_on(boolean)=hid_ehr_runtime,hid_pharmacy_runtime,hid_schema_test_runtime',
+    'commercial.audit_refusal(text,text,text,uuid,text)=hid_ehr_runtime,hid_pharmacy_runtime,hid_schema_test_runtime',
+    'commercial.settings_get()=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.settings_put(jsonb,bigint,boolean,boolean,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.catalogue_list(text,text,boolean,integer)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.catalogue_create(jsonb,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.catalogue_update(uuid,jsonb,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.catalogue_unpriced_codes()=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.lagos_day(timestamptz)=', 'commercial.caller(text)=', 'commercial.holds(text)=',
+    'commercial.audit(text,text,text,text,uuid,jsonb,text)=', 'commercial.command_replay(text,text,text)=',
+    'commercial.command_record(text,text,text,uuid)=', 'commercial.next_number(uuid,text,integer)=',
+    'commercial.search_text(text)=', 'commercial.name_matches(text,text)=', 'commercial.national_code_ok(text,text)=',
+    'commercial.facility_item_ok(text,text)=', 'commercial.member_name(uuid)=', 'commercial.settings_json(uuid)=',
+    'commercial.catalogue_item_json(uuid)=', 'commercial.catalogue_write_prices(uuid,uuid,jsonb)=',
+    'commercial.catalogue_check(uuid,uuid,text,text,text,text,text,jsonb,text,text,jsonb)='];
+  tables_0158 constant text[] := array['commercial.payment_settings', 'commercial.facility_hmos', 'commercial.tills',
+    'commercial.catalogue_items', 'commercial.catalogue_item_prices', 'commercial.catalogue_events',
+    'commercial.number_counters', 'commercial.commands', 'commercial.unpriced_code_hits'];
+  functions_0159 constant text[] := array[
+    'commercial.bill_list(text,text,text,date,integer)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_summary(date)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_get(uuid)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_create(jsonb,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_line_add(uuid,jsonb,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_line_cancel(uuid,uuid,text,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_void(uuid,text,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_defer(uuid,text,text,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.bill_attach_patient(uuid,text,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.hmo_cover_cancel(uuid,uuid,text,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.outstanding(integer,integer)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.hmo_receivables(uuid,integer)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.work_item_bills(text,uuid[])=hid_ehr_runtime,hid_lab_runtime,hid_pharmacy_runtime,hid_schema_test_runtime',
+    'commercial.staff_source(uuid)=', 'commercial.patient_card(uuid)=', 'commercial.bill_json(uuid)=',
+    'commercial.bill_sums(uuid)=', 'commercial.bill_recompute(uuid)=', 'commercial.bill_totals_agree(uuid)=',
+    'commercial.bill_lock(uuid,uuid,bigint)=', 'commercial.bill_event(uuid,uuid,text,uuid,jsonb)=',
+    'commercial.bill_defer_put(uuid,text,text,text,uuid)=',
+    'commercial.bill_new(uuid,text,uuid,uuid,text,boolean,uuid,text,text)=',
+    'commercial.bill_line_put(uuid,uuid,integer,text,text,uuid,boolean,text,uuid,text,text)=',
+    'commercial.bill_for_work(uuid,uuid,text)=', 'commercial.resolve_health_id(text,text)='];
+  tables_0159 constant text[] := array['commercial.bills', 'commercial.bill_lines', 'commercial.payments',
+    'commercial.hmo_covers', 'commercial.bill_events'];
+  functions_0160 constant text[] := array[
+    'commercial.day_current(uuid)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.day_open(uuid,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.day_close(uuid,bigint,text,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.day_list(date,boolean)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.payment_record(uuid,jsonb,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.payment_confirm(uuid,uuid,bigint,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.payment_void(uuid,uuid,text,bigint,uuid,text,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.receipt(uuid,uuid)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.payment_record_online(uuid,bigint,text)=hid_ehr_runtime,hid_schema_test_runtime',
+    'commercial.till_day_closed_guard()=', 'commercial.day_scope(uuid,uuid,uuid)=',
+    'commercial.open_day(uuid,text,uuid,uuid)=', 'commercial.open_day_locked(uuid,text,uuid,uuid)=',
+    'commercial.counter_staff_only(uuid)=', 'commercial.day_json(uuid)='];
+  tables_0160 constant text[] := array['commercial.till_days'];
+  -- The eight stock and counter-sale functions are the Pharmacy runtime's (and the schema test runtime's).
+  functions_0161 constant text[] := array[
+    'pharmacy.stock_list(text,text,integer)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_settings_put(uuid,text,integer,bigint,text,text)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_receive(jsonb,text,text)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_adjust(jsonb,text,text)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_movement_list(uuid,integer)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.counter_sale_create(jsonb,text,text)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.sale_hand_over(uuid,bigint,text,text)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_for_codes(jsonb)=hid_pharmacy_runtime,hid_schema_test_runtime',
+    'pharmacy.stock_item_for_code(uuid,text,text)=', 'pharmacy.stock_ledger_agrees(uuid)=',
+    'pharmacy.stock_line_json(uuid)=', 'pharmacy.take_stock_expiry_first(uuid,uuid,integer,uuid,text,uuid,uuid,uuid)='];
+  tables_0161 constant text[] := array['pharmacy.stock_items', 'pharmacy.stock_batches', 'pharmacy.stock_receipts',
+    'pharmacy.stock_receipt_lines', 'pharmacy.stock_adjustments', 'pharmacy.stock_movements'];
+  -- 0162's hooks run as their owner from triggers; no runtime executes them.
+  functions_0162 constant text[] := array['commercial.hook_facility(uuid)=',
+    'commercial.pay_before_refusal(uuid,text,uuid)=',
+    'commercial.work_item_line(uuid,uuid,text,uuid,text,text,text,numeric,text)=', 'commercial.hook_check_in()=',
+    'commercial.hook_triage()=', 'commercial.hook_pharmacy_acceptance()=', 'commercial.hook_lab_work_item()=',
+    'commercial.hook_dispensing()=', 'commercial.hook_dispensing_reversal()=', 'commercial.hook_specimen_collected()='];
+  applied boolean[];
+  file_functions text[];
+  file_tables text[];
+  functions text[] := '{}';
+  tables text[] := '{}';
+  entry text;
+  signature text;
+  role_name text;
+  expected_names text[];
+  grantee_names text[];
+  owner_oid oid;
+  schema_grantees text[];
+  index integer;
+begin
+  for index in 1..5 loop
+    file_functions := case index when 1 then functions_0158 when 2 then functions_0159 when 3 then functions_0160
+                                 when 4 then functions_0161 else functions_0162 end;
+    file_tables := case index when 1 then tables_0158 when 2 then tables_0159 when 3 then tables_0160
+                              when 4 then tables_0161 else '{}'::text[] end;
+    applied[index] := exists (select 1 from unnest(file_tables) as name where to_regclass(name) is not null)
+      or exists (select 1 from unnest(file_functions) as item where to_regprocedure(split_part(item, '=', 1)) is not null);
+    if applied[index] and index > 1 and not applied[index - 1] then
+      raise exception 'billing: 0%''s objects without 0%''s', 157 + index, 156 + index;
+    end if;
+    if applied[index] then
+      functions := functions || file_functions;
+      tables := tables || file_tables;
+    end if;
+  end loop;
+  if not applied[1] then
+    return;
+  end if;
+  foreach entry in array functions loop
+    if to_regprocedure(split_part(entry, '=', 1)) is null then
+      raise exception 'billing: % is missing (only part of a file of 0158-0162 applied?)', split_part(entry, '=', 1);
+    end if;
+  end loop;
+  foreach signature in array tables loop
+    if to_regclass(signature) is null then
+      raise exception 'billing: table % is missing (only part of a file of 0158-0162 applied?)', signature;
+    end if;
+  end loop;
+
+  -- Schema commercial: USAGE for the EHR, Pharmacy and schema test runtimes from 0158, and the Lab runtime's from
+  -- 0159 (the work items' bills), and for no one else.
+  expected_names := array['hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_schema_test_runtime']
+    || case when applied[2] then array['hid_lab_runtime'] else '{}'::text[] end;
+  select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into schema_grantees
+    from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+            from pg_namespace namespace, lateral aclexplode(coalesce(namespace.nspacl,
+                   acldefault('n', namespace.nspowner))) acl
+           where namespace.nspname = 'commercial' and acl.privilege_type = 'USAGE'
+             and acl.grantee <> namespace.nspowner) names;
+  select coalesce(array_agg(name order by name), '{}'::text[]) into expected_names from unnest(expected_names) name;
+  if schema_grantees is distinct from expected_names then
+    raise exception 'billing: USAGE on schema commercial is held by %, not by % as Billing''s block grants it',
+      schema_grantees, expected_names;
+  end if;
+
+  foreach entry in array functions loop
+    signature := split_part(entry, '=', 1);
+    select coalesce(array_agg(name order by name), '{}'::text[]) into expected_names
+      from unnest(string_to_array(nullif(split_part(entry, '=', 2), ''), ',')) name;
+    -- The grants the block gives (the stock and counter-sale functions among them) ...
+    foreach role_name in array expected_names loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing: % cannot execute % (a runtime-grants.sql without Billing''s block, such as release H''s 29e2a535..., after 0161?)',
+          role_name, signature;
+      end if;
+    end loop;
+    -- ... and no other direct EXECUTE grant (the owner's own aside; PUBLIC included) ...
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from expected_names then
+      raise exception 'billing: EXECUTE on % is held by %, not by % as Billing''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    -- ... nor through membership.
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing: % may execute %, which Billing''s block does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: only the functions read and write them, as their owner.
+  foreach signature in array tables loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = signature::regclass;
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                  and has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) then
+      raise exception 'billing: a runtime role may read or write %', signature;
+    end if;
+  end loop;
+end
+$$;
+
+-- Emergency (0163 and 0164, ED-1, Backend release I; booked as 0168 and 0169),
+-- once 0163 is applied: exactly the grants Emergency's block of
+-- runtime-grants.sql gives (0164, who holds the four codes, adds none). The
+-- bootstrap revokes every runtime grant in schema ehr before it applies a
+-- file, so a grants file without that block (release H's 29e2a535..., or
+-- release H's file followed by Billing's block, d07626da...) run after 0163
+-- would take away the EHR runtime's EXECUTE on the board's 11 functions
+-- (arrival, the board, one record, triage, move, the visit link, the
+-- disposition, leave, cancel, the waiting list's helper and its update while
+-- the board is off), would leave the schema-wide sequence grants on the
+-- history's sequence_no, and would still report "provisioned and verified"
+-- (Rahman's check of release I, 1 December 2026, #258 7318190178). Here that
+-- bootstrap fails instead. Before 0163 nothing is asked, and a database with
+-- only part of 0163 fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  board constant text[] := array[
+    'ehr.ed_arrive(text,uuid,text,timestamptz,smallint,text,text,text)',
+    'ehr.ed_board(boolean)',
+    'ehr.ed_read(uuid)',
+    'ehr.ed_triage(uuid,bigint,smallint,text,boolean,text,text)',
+    'ehr.ed_move(uuid,bigint,text,uuid,boolean,text,text)',
+    'ehr.ed_link_visit(uuid,bigint,uuid,text,text)',
+    'ehr.ed_record_disposition(uuid,bigint,text,text,uuid,text,text,text,text)',
+    'ehr.ed_leave(uuid,bigint,text,text)',
+    'ehr.ed_cancel(uuid,bigint,text,text,text)',
+    'ehr.visit_queue_ed_attendances(uuid[])',
+    'ehr.visit_queue_ed_board_off_update(uuid,bigint,text,smallint,boolean,uuid,boolean)'];
+  helpers constant text[] := array[
+    'ehr.ed_cards(uuid[],uuid,uuid,uuid,boolean)',
+    'ehr.ed_caller(text,text[])',
+    'ehr.ed_audit(text,uuid,uuid,uuid,uuid,text,text,uuid,text,text,text,text,jsonb)',
+    'ehr.ed_idempotency(uuid,text,text)',
+    'ehr.ed_attendance_events_immutable()',
+    'ehr.visit_queue_ed_close_mirror()',
+    'ehr.visit_queue_ed_guard()'];
+  tables constant text[] := array['ehr.ed_attendances', 'ehr.ed_attendance_events'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if not exists (select 1 from unnest(tables) as name where to_regclass(name) is not null)
+     and not exists (select 1 from unnest(board || helpers) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array board || helpers loop
+    if to_regprocedure(signature) is null then
+      raise exception 'emergency: % is missing (only part of 0163 applied?)', signature;
+    end if;
+  end loop;
+  foreach signature in array tables || array['ehr.ed_attendance_events_sequence_no_seq'] loop
+    if to_regclass(signature) is null then
+      raise exception 'emergency: % is missing (only part of 0163 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants the block gives: the EHR runtime runs the board's 11 functions.
+  foreach signature in array board loop
+    if not has_function_privilege('hid_ehr_runtime', signature, 'EXECUTE') then
+      raise exception 'emergency: hid_ehr_runtime cannot execute % (a runtime-grants.sql without Emergency''s block, such as release H''s 29e2a535..., after 0163?)',
+        signature;
+    end if;
+  end loop;
+  -- And no one else: no other direct EXECUTE grant (the owner's own aside; PUBLIC included), none on the card,
+  -- caller, audit and idempotency helpers, the history's immutability trigger or the waiting list's close mirror
+  -- and guard, and no other runtime through membership (the schema test runtime included).
+  foreach signature in array board || helpers loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(board) then array['hid_ehr_runtime'] else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'emergency: EXECUTE on % is held by %, not by % as Emergency''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'emergency: % may execute %, which Emergency''s block does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The tables: only the functions read and write them, as their owner.
+  foreach signature in array tables loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = signature::regclass;
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                  and has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) then
+      raise exception 'emergency: a runtime role may read or write %', signature;
+    end if;
+  end loop;
+  -- The history's sequence_no: the block takes back what the schema-wide sequence grants give the EHR and schema
+  -- test runtimes.
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'ehr.ed_attendance_events_sequence_no_seq'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and has_sequence_privilege(role_row.oid, 'ehr.ed_attendance_events_sequence_no_seq', 'USAGE,SELECT,UPDATE')) then
+    raise exception 'emergency: a runtime role may use or read ehr.ed_attendance_events_sequence_no_seq (a runtime-grants.sql without Emergency''s block?)';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
