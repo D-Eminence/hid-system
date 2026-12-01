@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0156",
-    "count": 156,
+    "last": "0179",
+    "count": 157,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -721,6 +721,10 @@
       {
         "name": "0156_name_only_lab_tests_and_diagnoses.sql",
         "sha256": "d24574fe25a33fcb294eda60306e4fbae285c63589cd50abe9cd122629169b8e"
+      },
+      {
+        "name": "0179_lab_result_discussions.sql",
+        "sha256": "55270dbdaefefb83b00042e8ca5abaa28bc1f608ab36ecb5388ed7a69928d68d"
       }
     ]
   },
