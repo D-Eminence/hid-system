@@ -2629,8 +2629,13 @@ The number 0157 is a booking, given at integration in release order.
   titles that have the word, and short "P w/o X" and "P without X" forms
   of the titles with a clause), 88 change order and 4 their first row
   (the gestational oedema family, below); none changes which entries
-  match, how many or `more`, and no title's own entry comes lower than on
-  the third addendum's body or on 0152. No table, index, trigger or grant
+  match, how many or `more`, and in none of those 1,199 does the title's
+  own entry come lower than on the third addendum's body or on 0152 (a
+  `q` with the word with and an exclusion can put another entry first:
+  Known limits, below). In the probe's 342,403 queries on both seeds,
+  205 change order against the third addendum's body, every one with the
+  word without or its shorthand, and none changes which entries match,
+  how many or `more`. No table, index, trigger or grant
   changes, and no table is locked (PL/pgSQL's body check is syntax only);
   a search in progress finishes on the old body, and the next one uses the
   new.
@@ -2686,6 +2691,32 @@ The number 0157 is a booking, given at integration in release order.
     w/o malaria" puts the 1C62.3 family (... without mention of
     tuberculosis or malaria) first, as the third addendum's body does
     (0152 put 1C60.3 first).
+  - A `q` with both words counts its other words outside the entries'
+    clauses (the second addendum's rule for them), so a site that ICD-11
+    writes inside a clause no longer counts for the entry meant (the
+    fourth review): "laceration of forearm w/o foreign body with
+    infection" puts NC31.1 Laceration with foreign body of forearm first
+    and NC31.0 Laceration without foreign body of forearm second, as 0152
+    does (the third addendum's body put NC31.0 first); without the "with
+    ..." tail NC31.0 comes first. Of 255 such queries that match (the 24
+    "Laceration or Puncture wound without foreign body of ..." titles,
+    typed "<kind> of <site> w/o foreign body with ...", with four forms of
+    w/o and three tails), the entry meant comes first in 45, as on 0152
+    (255 on the third addendum's body), and lower than on 0152 in 12;
+    without the tail, first in all 85 that match (15 on 0152). The suite's
+    case 5ag holds it. A rule for it is for a later file: the fourth
+    addendum is the last 0157 rule.
+  - The word without of `q` never counts (the fourth addendum), so a `q`
+    that ends in it or in "w/o", as while typing, loses the third
+    addendum's lift: "bipolar type i disorder current episode manic
+    without" puts 6A60.1 (... with psychotic symptoms) first and 6A60.0
+    (... without psychotic symptoms) second (first on the third
+    addendum's body, 8th on 0152). The 260 titles with the word without,
+    each typed up to it with its punctuation dropped: ending in the word
+    (253 within 100 characters, all matching), the entry meant comes first
+    in 198 (211 on the third addendum's body, 197 on 0152); ending in
+    "w/o" (254), in 102 of the 226 that match (162, and 97 on 0152). None
+    comes lower than on 0152. No screen calls the search yet.
   - Four problems 0152 already has in which entries match, outside 0157,
     which never changes which entries match (Ola tracks them separately;
     the fix is our other names in #342, or reading `q`'s shorthand in a
