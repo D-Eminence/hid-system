@@ -59,7 +59,7 @@ function page(query: QueryValues): number {
 const uuidPipe = () => new ParseUUIDPipe();
 
 /**
- * BILL-1 (0166): pharmacy point-of-care stock (POC section 5) and counter
+ * BILL-1 (0161): pharmacy point-of-care stock (POC section 5) and counter
  * sales with their hand-over (POC section 4, counter only; BILL-13). Codes are
  * checked here and again by each database function (403 BILLING_NOT_ALLOWED,
  * never "permission" words). No Health ID is ever in a path or query; a

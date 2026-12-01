@@ -55,10 +55,10 @@ create extension dblink with schema public;
 \endif
 
 begin;
--- BILL-1 (0162) adds the billing and pharmacy-stock codes to these roles. This
+-- BILL-1 (0157) adds the billing and pharmacy-stock codes to these roles. This
 -- suite checks its file against the role table as Release C leaves it, so its
--- rolled-back transaction first takes 0162's rows out where 0162 is applied
--- (the patient-billing suite checks 0162's own rows).
+-- rolled-back transaction first takes 0157's rows out where 0157 is applied
+-- (the patient-billing suite checks 0157's own rows).
 delete from auth.role_permissions
  where permission_code like 'billing.%'
     or permission_code in ('pharmacy.walk-in.create', 'pharmacy.stock.read', 'pharmacy.stock.manage');
@@ -195,7 +195,7 @@ $$;
 -- A later file's role rows (0155, APPT-1: the seven appointment rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code in ('ehr.appointment.read', 'ehr.appointment.write');
--- A later file's role rows (0169, ED-1: the thirteen emergency board rows) are
+-- A later file's role rows (0164, ED-1: the thirteen emergency board rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code like 'ehr.ed.%';
 

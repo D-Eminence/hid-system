@@ -1,41 +1,41 @@
 \set ON_ERROR_STOP on
--- 0168 and 0169 (ED-1, Release D): the migration files themselves, run as
+-- 0163 and 0164 (ED-1, Release D): the migration files themselves, run as
 -- written (psql \ir) the way the runner runs them inside its transaction.
 -- Rollback-only, apart from the dblink extension below. On a migrated
 -- database both have run already:
 --   1. busy refusals, first, before this transaction locks any table: a
 --      second session (dblink) holds ehr.visit_queue in ACCESS SHARE mode
---      (readers go on; 0168's ACCESS EXCLUSIVE cannot be had), or
---      auth.role_permissions in ROW EXCLUSIVE mode (a writer; 0169's SHARE ROW
+--      (readers go on; 0163's ACCESS EXCLUSIVE cannot be had), or
+--      auth.role_permissions in ROW EXCLUSIVE mode (a writer; 0164's SHARE ROW
 --      EXCLUSIVE cannot be had): the file tries for about 5 seconds and
---      refuses with 55P03 "0168: ... stayed busy for 5 seconds; nothing
+--      refuses with 55P03 "0163: ... stayed busy for 5 seconds; nothing
 --      applied; run the release again at a quieter time"; when this
 --      transaction already holds another file's strong lock, it refuses at
 --      once ("... so it does not wait; ..."). Both messages are the ones the
 --      runner's dry run retries (its own number first, its wording last;
 --      hid-system#306), and nothing is applied;
 --   2. on the waiting-list basis CHECK found (0135's, or APPT-1's when its
---      0160 is applied, before or after 0168: every expected basis below is
---      derived from it), 0168 and 0169 are applied; 0168's four triggers as
+--      0155 is applied, before or after 0163: every expected basis below is
+--      derived from it), 0163 and 0164 are applied; 0163's four triggers as
 --      made (events, UPDATE OF columns, WHEN condition, function), the bodies
 --      of the guard, the mirror (at the md5 ADT-1's 0171 pins) and the
 --      waiting list's update while the board is off, and the history's
 --      sequence the owner's alone (after runtime-grants.sql too); a second run
 --      of each answers "already applied" (55000) and changes nothing;
---   3. 0169 taken away for this transaction: a half state, a changed
+--   3. 0164 taken away for this transaction: a half state, a changed
 --      permission check and a role without 0135's pair refuse with 55000 and
---      apply nothing; 0169 without 0168 refuses; then 0169 applies: four
+--      apply nothing; 0164 without 0163 refuses; then 0164 applies: four
 --      codes, thirteen role rows, thirteen audit rows; it takes no lock beyond
 --      its header's and every lock its header declares;
---   4. 0168 taken away too (the CHECK found put back without 'emergency'): a
+--   4. 0163 taken away too (the CHECK found put back without 'emergency'): a
 --      half state, a changed pinned body (one it calls, 0135's update, and
 --      the two waiting-list writers its guard and mirror run inside: 0135's
 --      check-in and 0145's decision) and an unknown extra waiting-list basis
---      refuse; then 0168 applies, in its own savepoint, on APPT-1's
+--      refuse; then 0163 applies, in its own savepoint, on APPT-1's
 --      CHECK (search, own_facility, appointment, emergency) and on the CHECK
 --      found (0135's: search, own_facility, emergency; or APPT-1's), each time
 --      keeping every waiting-list row; it takes no lock beyond its header's
---      and every lock its header declares; then 0169 applies on top.
+--      and every lock its header declares; then 0164 applies on top.
 -- Synthetic values only.
 set plpgsql.variable_conflict = error;
 
@@ -52,8 +52,8 @@ create extension dblink with schema public;
 
 begin;
 
-\set run0168 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0168_emergency_department_board.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
-\set run0169 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0169_emergency_department_board_access.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
+\set run0168 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0163_emergency_department_board.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
+\set run0169 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0164_emergency_department_board_access.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
 
 -- A case: stops the suite at once when it fails. (Functions only until 1 is
 -- done: a temporary table or sequence would be a relation this transaction
@@ -61,7 +61,7 @@ begin;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception '0168-0169 migrations suite failed: %: expected [%] got [%]', case_name, expected,
+    raise exception '0163-0164 migrations suite failed: %: expected [%] got [%]', case_name, expected,
       coalesce(actual, 'null');
   end if;
   -- Counted in a setting until 1 is done, then in a sequence (which keeps its count across ROLLBACK TO SAVEPOINT).
@@ -98,7 +98,7 @@ $$;
 create function pg_temp.made0169() returns text language sql as $$
   select (select count(*) from auth.permissions where code like 'ehr.ed.%') || ' codes, '
       || (select count(*) from auth.role_permissions where permission_code like 'ehr.ed.%') || ' role rows, '
-      || (select count(*) from audit.events where correlation_id = '0169-emergency-board-ed1') || ' audit rows';
+      || (select count(*) from audit.events where correlation_id = '0164-emergency-board-ed1') || ' audit rows';
 $$;
 
 -- 1. Busy refusals.
@@ -116,36 +116,36 @@ select pg_temp.made0169() as made0169_before \gset
 select public.dblink_exec('m168_blocker', 'begin') as began \gset
 select public.dblink_exec('m168_blocker', 'lock table ehr.visit_queue in access share mode') as blocked \gset
 :run0168
-select pg_temp.expect('1b ehr.visit_queue read by another session: 0168 tries for 5 seconds, then refuses as the runner retries',
+select pg_temp.expect('1b ehr.visit_queue read by another session: 0163 tries for 5 seconds, then refuses as the runner retries',
   'busy refusal: stayed busy for 5 seconds | ' || :'made0168_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 savepoint holding;
 lock table ehr.catalog_versions in share mode;
 :run0168
 select pg_temp.made0168() as made0168_holding \gset
 rollback to savepoint holding;
-select pg_temp.expect('1c the same while this transaction holds an earlier file''s lock: 0168 refuses at once',
+select pg_temp.expect('1c the same while this transaction holds an earlier file''s lock: 0163 refuses at once',
   'busy refusal: so it does not wait | ' || :'made0168_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'made0168_holding');
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'made0168_holding');
 select public.dblink_exec('m168_blocker', 'rollback') as ended \gset
 select public.dblink_exec('m168_blocker', 'begin') as began \gset
 select public.dblink_exec('m168_blocker', 'lock table auth.role_permissions in row exclusive mode') as blocked \gset
 :run0169
-select pg_temp.expect('1d auth.role_permissions written by another session: 0169 tries for 5 seconds, then refuses',
+select pg_temp.expect('1d auth.role_permissions written by another session: 0164 tries for 5 seconds, then refuses',
   'busy refusal: stayed busy for 5 seconds | ' || :'made0169_before',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 savepoint holding;
 lock table ehr.catalog_versions in share mode;
 :run0169
 select pg_temp.made0169() as made0169_holding \gset
 rollback to savepoint holding;
-select pg_temp.expect('1e the same while this transaction holds an earlier file''s lock: 0169 refuses at once',
+select pg_temp.expect('1e the same while this transaction holds an earlier file''s lock: 0164 refuses at once',
   'busy refusal: so it does not wait | ' || :'made0169_before',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'made0169_holding');
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'made0169_holding');
 select public.dblink_exec('m168_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('m168_blocker') as disconnected \gset
 \else
-\echo '0168-0169 migrations suite: dblink is not available on this server, so 1 (the busy refusals) is skipped'
+\echo '0163-0164 migrations suite: dblink is not available on this server, so 1 (the busy refusals) is skipped'
 \endif
 
 create temporary sequence m168_passed;
@@ -153,16 +153,16 @@ select setval('pg_temp.m168_passed', coalesce(nullif(current_setting('m168.passe
   as counted \gset
 
 -- 2. A second run.
--- The waiting-list basis values found before 0168: the live CHECK's values without 'emergency'. 0135's (search,
--- own_facility), or APPT-1's (search, own_facility, appointment) when its 0160 is applied, before or after 0168
--- (0160 puts appointment third and keeps every value after it). Every expected basis below is derived from it.
+-- The waiting-list basis values found before 0163: the live CHECK's values without 'emergency'. 0135's (search,
+-- own_facility), or APPT-1's (search, own_facility, appointment) when its 0155 is applied, before or after 0163
+-- (0155 puts appointment third and keeps every value after it). Every expected basis below is derived from it.
 select coalesce(string_agg(basis.value[1], ', ' order by basis.position), '-') as basis_before
   from regexp_matches((select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
                         where constraint_row.conrelid = 'ehr.visit_queue'::regclass
                           and constraint_row.conname = 'visit_queue_check_in_basis_check'),
                       '''([a-z][a-z0-9_]*)''::text', 'g') with ordinality as basis(value, position)
  where basis.value[1] <> 'emergency' \gset
-select pg_temp.expect('2 the basis found before 0168 is 0135''s or APPT-1''s', 'true',
+select pg_temp.expect('2 the basis found before 0163 is 0135''s or APPT-1''s', 'true',
   (:'basis_before' in ('search, own_facility', 'search, own_facility, appointment'))::text);
 -- Puts the waiting-list basis CHECK back with the given values (comma-separated), as a step of this suite.
 create function pg_temp.set_basis(basis_list text) returns void language plpgsql as $$
@@ -175,12 +175,12 @@ end
 $$;
 select pg_temp.made0168() as made0168_applied \gset
 select pg_temp.made0169() as made0169_applied \gset
-select pg_temp.expect('2a 0168 and 0169 are applied here',
+select pg_temp.expect('2a 0163 and 0164 are applied here',
   '2 tables, 18 functions, 4 triggers, basis ' || :'basis_before' || ', emergency | 4 codes, 13 role rows, 13 audit rows',
   :'made0168_applied' || ' | ' || :'made0169_applied');
--- 0168's four triggers as made: a guard that lost a column of its UPDATE OF list or a mirror whose WHEN condition
--- changed fails here (and in 0168's own post-check).
-select pg_temp.expect('2b 0168''s triggers as made',
+-- 0163's four triggers as made: a guard that lost a column of its UPDATE OF list or a mirror whose WHEN condition
+-- changed fails here (and in 0163's own post-check).
+select pg_temp.expect('2b 0163''s triggers as made',
   'ed_attendance_events_immutable: CREATE TRIGGER ed_attendance_events_immutable BEFORE DELETE OR UPDATE ON '
     || 'ehr.ed_attendance_events FOR EACH ROW EXECUTE FUNCTION ehr.ed_attendance_events_immutable() | '
   || 'ed_attendance_events_no_truncate: CREATE TRIGGER ed_attendance_events_no_truncate BEFORE TRUNCATE ON '
@@ -205,7 +205,7 @@ select pg_temp.expect('2c the guard, the mirror and the board-off update as made
      from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
     where namespace.nspname = 'ehr'
       and proc.proname in ('visit_queue_ed_guard', 'visit_queue_ed_close_mirror', 'visit_queue_ed_board_off_update')));
--- The history's identity sequence: the owner's and granted to no other role, after 0168 and after runtime-grants.sql
+-- The history's identity sequence: the owner's and granted to no other role, after 0163 and after runtime-grants.sql
 -- (whose schema-wide sequence grants would give the EHR and schema test runtimes USAGE and SELECT on it).
 select pg_temp.expect('2d the history''s sequence is the owner''s alone', 'ehr.ed_attendance_events_sequence_no_seq: no grantee',
   (select sequence_row.oid::regclass::text || ': '
@@ -216,11 +216,11 @@ select pg_temp.expect('2d the history''s sequence is the owner''s alone', 'ehr.e
      from pg_class sequence_row
     where sequence_row.oid = pg_get_serial_sequence('ehr.ed_attendance_events', 'sequence_no')::regclass));
 :run0168
-select pg_temp.expect('2e 0168 again: already applied, nothing changed', '55000 0168: already applied | ' || :'made0168_applied',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+select pg_temp.expect('2e 0163 again: already applied, nothing changed', '55000 0163: already applied | ' || :'made0168_applied',
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 :run0169
-select pg_temp.expect('2f 0169 again: already applied, nothing changed', '55000 0169: already applied | ' || :'made0169_applied',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+select pg_temp.expect('2f 0164 again: already applied, nothing changed', '55000 0164: already applied | ' || :'made0169_applied',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 
 -- The locks a file adds, on tables that were there before it ran: (table, mode) pairs held by this backend after
 -- the run and not before; catalogs, temporary objects and the runner's own schema left out.
@@ -249,18 +249,18 @@ $$;
 -- A lock the header declares covers the same table at the same or a weaker mode.
 create temporary table declared_locks (file text, table_name text, mode text);
 insert into declared_locks values
-  ('0168', 'identity.patients', 'ShareRowExclusiveLock'), ('0168', 'identity.facilities', 'ShareRowExclusiveLock'),
-  ('0168', 'identity.staff_facility_memberships', 'ShareRowExclusiveLock'),
-  ('0168', 'ehr.encounters', 'ShareRowExclusiveLock'), ('0168', 'ehr.visit_queue', 'AccessExclusiveLock'),
-  ('0168', 'audit.events', 'RowExclusiveLock'), ('0168', 'identity.unknown_patients', 'AccessShareLock'),
-  ('0168', 'identity.consent_grants', 'AccessShareLock'), ('0168', 'identity.consent_directives', 'AccessShareLock'),
-  ('0168', 'identity.consent_directive_versions', 'AccessShareLock'), ('0168', 'auth.permissions', 'AccessShareLock'),
-  ('0169', 'auth.role_permissions', 'ShareRowExclusiveLock'), ('0169', 'auth.permissions', 'RowExclusiveLock'),
-  ('0169', 'audit.events', 'RowExclusiveLock'), ('0169', 'auth.roles', 'RowShareLock'),
-  ('0169', 'auth.accounts', 'RowShareLock'), ('0169', 'identity.staff_facility_memberships', 'RowShareLock'),
-  ('0169', 'identity.organizations', 'RowShareLock'), ('0169', 'identity.facilities', 'RowShareLock'),
-  ('0169', 'identity.patients', 'RowShareLock'), ('0169', 'auth.account_roles', 'AccessShareLock'),
-  ('0169', 'identity.sealed_demo_members', 'AccessShareLock'), ('0169', 'identity.sealed_qa_members', 'AccessShareLock');
+  ('0163', 'identity.patients', 'ShareRowExclusiveLock'), ('0163', 'identity.facilities', 'ShareRowExclusiveLock'),
+  ('0163', 'identity.staff_facility_memberships', 'ShareRowExclusiveLock'),
+  ('0163', 'ehr.encounters', 'ShareRowExclusiveLock'), ('0163', 'ehr.visit_queue', 'AccessExclusiveLock'),
+  ('0163', 'audit.events', 'RowExclusiveLock'), ('0163', 'identity.unknown_patients', 'AccessShareLock'),
+  ('0163', 'identity.consent_grants', 'AccessShareLock'), ('0163', 'identity.consent_directives', 'AccessShareLock'),
+  ('0163', 'identity.consent_directive_versions', 'AccessShareLock'), ('0163', 'auth.permissions', 'AccessShareLock'),
+  ('0164', 'auth.role_permissions', 'ShareRowExclusiveLock'), ('0164', 'auth.permissions', 'RowExclusiveLock'),
+  ('0164', 'audit.events', 'RowExclusiveLock'), ('0164', 'auth.roles', 'RowShareLock'),
+  ('0164', 'auth.accounts', 'RowShareLock'), ('0164', 'identity.staff_facility_memberships', 'RowShareLock'),
+  ('0164', 'identity.organizations', 'RowShareLock'), ('0164', 'identity.facilities', 'RowShareLock'),
+  ('0164', 'identity.patients', 'RowShareLock'), ('0164', 'auth.account_roles', 'AccessShareLock'),
+  ('0164', 'identity.sealed_demo_members', 'AccessShareLock'), ('0164', 'identity.sealed_qa_members', 'AccessShareLock');
 -- Every table that exists now, before 3 and 4 take the files away (their own new tables are left out of the
 -- comparison because they do not exist before the run).
 create temporary table existing_tables as
@@ -271,13 +271,13 @@ create temporary table existing_tables as
      and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%'
      and relation.relname not like 'ed\_attendance%';
 
--- 3. 0169 taken away for this transaction (its audit rows with triggers off: the audit log is append-only).
+-- 3. 0164 taken away for this transaction (its audit rows with triggers off: the audit log is append-only).
 delete from auth.role_permissions where permission_code like 'ehr.ed.%';
 delete from auth.permissions where code like 'ehr.ed.%';
 set local session_replication_role = replica;
-delete from audit.events where correlation_id = '0169-emergency-board-ed1';
+delete from audit.events where correlation_id = '0164-emergency-board-ed1';
 set local session_replication_role = origin;
-select pg_temp.expect('3a the state before 0169, for this transaction', '0 codes, 0 role rows, 0 audit rows',
+select pg_temp.expect('3a the state before 0164, for this transaction', '0 codes, 0 role rows, 0 audit rows',
   pg_temp.made0169());
 
 savepoint s169;
@@ -285,8 +285,8 @@ insert into auth.permissions (code, description) values ('ehr.ed.read', 'Half st
 :run0169
 rollback to savepoint s169;
 select pg_temp.expect('3b a half state (one of its codes there) is refused, nothing applied',
-  '55000 0169: the role table is not in the reviewed state (an emergency board code or row is there, but not exactly what 0169 leaves); nothing applied | 0 codes, 0 role rows, 0 audit rows',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+  '55000 0164: the role table is not in the reviewed state (an emergency board code or row is there, but not exactly what 0164 leaves); nothing applied | 0 codes, 0 role rows, 0 audit rows',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('auth.membership_has_permission(text,uuid,uuid,text)'::regprocedure),
@@ -295,46 +295,46 @@ end $$;
 :run0169
 rollback to savepoint s169;
 select pg_temp.expect('3c the permission check changed: refused, nothing applied',
-  '55000 0169: auth.membership_has_permission is not as 0001-0151 leave it; nothing applied | 0 codes, 0 role rows, 0 audit rows',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+  '55000 0164: auth.membership_has_permission is not as 0001-0151 leave it; nothing applied | 0 codes, 0 role rows, 0 audit rows',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 delete from auth.role_permissions where role_code = 'receptionist' and permission_code = 'ehr.encounter.write';
 :run0169
 rollback to savepoint s169;
 select pg_temp.expect('3d the front desk without 0135''s pair: refused, nothing applied',
-  '55000 0169: these roles do not hold 0135''s pair (every ED function needs it): receptionist ehr.encounter.write | 0 codes, 0 role rows, 0 audit rows',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+  '55000 0164: these roles do not hold 0135''s pair (every ED function needs it): receptionist ehr.encounter.write | 0 codes, 0 role rows, 0 audit rows',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 
 delete from locks_seen;
 select pg_temp.record_locks('before');
 :run0169
 select pg_temp.record_locks('after');
-select pg_temp.expect('3e 0169 applies: four codes, thirteen role rows, thirteen audit rows',
+select pg_temp.expect('3e 0164 applies: four codes, thirteen role rows, thirteen audit rows',
   'applied | 4 codes, 13 role rows, 13 audit rows',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 select pg_temp.expect('3f the rows, and every audit row as the system actor with no account, facility or patient',
   'clinician:ehr.ed.arrive,ehr.ed.disposition,ehr.ed.read,ehr.ed.triage|doctor:ehr.ed.arrive,ehr.ed.disposition,ehr.ed.read,ehr.ed.triage|nurse:ehr.ed.arrive,ehr.ed.read,ehr.ed.triage|receptionist:ehr.ed.arrive,ehr.ed.read / 13 system rows',
   (select string_agg(role_code || ':' || codes, '|' order by role_code)
      from (select role_code, string_agg(permission_code, ',' order by permission_code) as codes
              from auth.role_permissions where permission_code like 'ehr.ed.%' group by role_code) grouped)
   || ' / ' || (select count(*) from audit.events
-                where correlation_id = '0169-emergency-board-ed1' and actor_type = 'system' and actor_account_id is null
+                where correlation_id = '0164-emergency-board-ed1' and actor_type = 'system' and actor_account_id is null
                   and facility_id is null and patient_id is null and action = 'auth.role-permission.add'
                   and reason = 'ED-1 Emergency department board (Release D, recommended Q-ED-2 A)') || ' system rows');
-select pg_temp.expect('3g 0169 takes no lock beyond its header''s', '',
+select pg_temp.expect('3g 0164 takes no lock beyond its header''s', '',
   coalesce((select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
               from pg_temp.added_locks((select tables from existing_tables)) added
-             where not exists (select 1 from declared_locks declared where declared.file = '0169'
+             where not exists (select 1 from declared_locks declared where declared.file = '0164'
                                 and declared.table_name = added.table_name
                                 and pg_temp.lock_rank(declared.mode) >= pg_temp.lock_rank(added.mode))), ''));
 select pg_temp.expect('3h and holds every lock its header declares', '',
   coalesce((select string_agg(declared.table_name || ' ' || declared.mode, ', ' order by declared.table_name)
               from declared_locks declared
-             where declared.file = '0169'
+             where declared.file = '0164'
                and not exists (select 1 from locks_seen held where held.label = 'after'
                                 and held.table_name = declared.table_name and held.mode = declared.mode)), ''));
 rollback to savepoint s169;
 
--- 4. 0168 taken away too (0169 is away already in this transaction). A waiting-list row first, which every
+-- 4. 0163 taken away too (0164 is away already in this transaction). A waiting-list row first, which every
 -- apply below must keep.
 set local session_replication_role = replica;
 insert into identity.organizations (id, name, slug) values
@@ -380,27 +380,27 @@ drop function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text,
 drop table ehr.ed_attendance_events, ehr.ed_attendances;
 drop function ehr.ed_attendance_events_immutable();
 select pg_temp.set_basis(:'basis_before');
-select pg_temp.expect('4a the state before 0168, for this transaction', '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
+select pg_temp.expect('4a the state before 0163, for this transaction', '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
   pg_temp.made0168());
 :run0169
-select pg_temp.expect('4b 0169 without 0168: refused', '55000 0169: 0168 must be applied first',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('4b 0164 without 0163: refused', '55000 0164: 0163 must be applied first',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
 savepoint s168;
 create table ehr.ed_attendances (id integer);
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4c a half state (one of its tables there) is refused, nothing applied',
-  '55000 0168: the schema is not in the reviewed state (part of 0168 is there); nothing applied | '
+  '55000 0163: the schema is not in the reviewed state (part of 0163 is there); nothing applied | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 select pg_temp.set_basis(:'basis_before' || ', emergency');
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4d the basis CHECK already with emergency (a half state) is refused, nothing applied',
-  '55000 0168: the schema is not in the reviewed state (part of 0168 is there); nothing applied | '
+  '55000 0163: the schema is not in the reviewed state (part of 0163 is there); nothing applied | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('identity.resolve_patient_search_ref(text,text)'::regprocedure),
@@ -409,9 +409,9 @@ end $$;
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4e a body it calls changed (0132''s matchRef check) is refused, nothing applied',
-  '55000 0168: these bodies are not as 0001-0151 left them: identity.resolve_patient_search_ref(text,text) | '
+  '55000 0163: these bodies are not as 0001-0151 left them: identity.resolve_patient_search_ref(text,text) | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('ehr.visit_queue_update(uuid,bigint,text,smallint,boolean,uuid,boolean)'::regprocedure),
@@ -420,10 +420,10 @@ end $$;
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4e2 0135''s update changed (the board-off update calls it) is refused, nothing applied',
-  '55000 0168: these bodies are not as 0001-0151 left them: ehr.visit_queue_update(uuid,bigint,text,smallint,boolean,uuid,boolean) | '
+  '55000 0163: these bodies are not as 0001-0151 left them: ehr.visit_queue_update(uuid,bigint,text,smallint,boolean,uuid,boolean) | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
--- The two waiting-list writers the guard and the mirror run inside, pinned though 0168 calls neither.
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+-- The two waiting-list writers the guard and the mirror run inside, pinned though 0163 calls neither.
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('ehr.visit_queue_check_in(text,uuid)'::regprocedure),
@@ -432,9 +432,9 @@ end $$;
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4e3 0135''s check-in changed (the arrival shares its lock and its one open row) is refused, nothing applied',
-  '55000 0168: these bodies are not as 0001-0151 left them: ehr.visit_queue_check_in(text,uuid) | '
+  '55000 0163: these bodies are not as 0001-0151 left them: ehr.visit_queue_check_in(text,uuid) | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('identity.decide_unknown_patient(uuid,text,bigint,text,text,text)'::regprocedure),
@@ -443,69 +443,69 @@ end $$;
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4e4 0145''s decision changed (the one close of a board row the guard lets through) is refused, nothing applied',
-  '55000 0168: these bodies are not as 0001-0151 left them: identity.decide_unknown_patient(uuid,text,bigint,text,text,text) | '
+  '55000 0163: these bodies are not as 0001-0151 left them: identity.decide_unknown_patient(uuid,text,bigint,text,text,text) | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 select pg_temp.set_basis(:'basis_before' || ', walk_in');
 :run0168
 rollback to savepoint s168;
 select pg_temp.expect('4f an unknown extra waiting-list basis: refused, nothing applied',
-  '55000 0168: the waiting-list basis CHECK is neither 0135''s nor APPT-1''s; nothing applied | '
+  '55000 0163: the waiting-list basis CHECK is neither 0135''s nor APPT-1''s; nothing applied | '
   || '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 rollback to savepoint s168;
 
--- On APPT-1's CHECK (0160 applied first), in its own savepoint.
+-- On APPT-1's CHECK (0155 applied first), in its own savepoint.
 select pg_temp.set_basis('search, own_facility, appointment');
 :run0168
 select pg_temp.expect('4g on APPT-1''s CHECK: applies and keeps appointment',
   'applied | 2 tables, 18 functions, 4 triggers, basis search, own_facility, appointment, emergency',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 select pg_temp.expect('4h every waiting-list row kept', 'true',
   ((select md5(string_agg(to_jsonb(entry)::text, ',' order by entry.id)) from ehr.visit_queue entry)
    = (select rows from queue_before))::text);
 :run0168
-select pg_temp.expect('4i and answers already applied again', '55000 0168: already applied',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('4i and answers already applied again', '55000 0163: already applied',
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint s168;
 
--- On the CHECK found (0135's, or APPT-1's when 0160 is applied), measuring the locks.
+-- On the CHECK found (0135's, or APPT-1's when 0155 is applied), measuring the locks.
 delete from locks_seen;
 select pg_temp.record_locks('before');
 :run0168
 select pg_temp.record_locks('after');
 select pg_temp.expect('4j on the CHECK found: applies',
   'applied | 2 tables, 18 functions, 4 triggers, basis ' || :'basis_before' || ', emergency',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0168());
 select pg_temp.expect('4k every waiting-list row kept', 'true',
   ((select md5(string_agg(to_jsonb(entry)::text, ',' order by entry.id)) from ehr.visit_queue entry)
    = (select rows from queue_before))::text);
-select pg_temp.expect('4l 0168 takes no lock beyond its header''s', '',
+select pg_temp.expect('4l 0163 takes no lock beyond its header''s', '',
   coalesce((select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
               from pg_temp.added_locks((select tables from existing_tables)) added
-             where not exists (select 1 from declared_locks declared where declared.file = '0168'
+             where not exists (select 1 from declared_locks declared where declared.file = '0163'
                                 and declared.table_name = added.table_name
                                 and pg_temp.lock_rank(declared.mode) >= pg_temp.lock_rank(added.mode))), ''));
 select pg_temp.expect('4m and holds every lock its header declares', '',
   coalesce((select string_agg(declared.table_name || ' ' || declared.mode, ', ' order by declared.table_name)
               from declared_locks declared
-             where declared.file = '0168'
+             where declared.file = '0163'
                and not exists (select 1 from locks_seen held where held.label = 'after'
                                 and held.table_name = declared.table_name and held.mode = declared.mode)), ''));
 select pg_temp.expect('4n no audit row of its own', '0',
-  (select count(*)::text from audit.events where source_system like 'hid-0168%'));
+  (select count(*)::text from audit.events where source_system like 'hid-0163%'));
 :run0169
-select pg_temp.expect('4o then 0169 applies on top', 'applied | 4 codes, 13 role rows, 13 audit rows',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
+select pg_temp.expect('4o then 0164 applies on top', 'applied | 4 codes, 13 role rows, 13 audit rows',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0169());
 :run0168
-select pg_temp.expect('4p and each answers already applied again: 0168', '55000 0168: already applied',
-  pg_temp.answer('0168', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('4p and each answers already applied again: 0163', '55000 0163: already applied',
+  pg_temp.answer('0163', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 :run0169
-select pg_temp.expect('4q 0169 too', '55000 0169: already applied',
-  pg_temp.answer('0169', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('4q 0164 too', '55000 0164: already applied',
+  pg_temp.answer('0164', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
 select nextval('pg_temp.m168_passed') - 1 as passed \gset
-\echo '0168-0169 migrations suite: ' :passed ' cases passed'
+\echo '0163-0164 migrations suite: ' :passed ' cases passed'
 rollback;
 
 \if :m168_dblink_available

@@ -26,9 +26,9 @@ const SEEDS = seededRolePermissions();
 const permissionsOf = (role: string): readonly string[] => SEEDS.get(role) ?? [];
 const KEYS: FacilityModuleKey[] = ['patients', 'registration', 'accessRequests', 'emergencyAccess', 'triage', 'consultation',
   'orders', 'lab', 'labResults', 'pharmacy', 'prescriptions', 'migrate', 'outreach', 'admin', 'audit',
-  // BILL-1 (0162): the Finance group and the pharmacy's stock.
+  // BILL-1 (0157): the Finance group and the pharmacy's stock.
   'billing', 'priceList', 'endOfDay', 'pharmacyStock',
-  // ED-1 (0169, Q-ED-2 A): the emergency department board.
+  // ED-1 (0164, Q-ED-2 A): the emergency department board.
   'emergencyBoard'];
 const only = (...shown: FacilityModuleKey[]) => Object.fromEntries(KEYS.map((key) => [key, shown.includes(key)]));
 
@@ -41,8 +41,8 @@ describe('facility areas for each seeded role (SX-1)', () => {
 
   it.each<[string, FacilityModuleKey[]]>([
     // 0136 (Q103 A, Q112 A): the front desk sees vitals (triage) and scans paper records into the file.
-    // BILL-1 (0162): small clinics take money at the desk.
-    // ED-1 (0169, Q-ED-2 A): the front desk, nurses, clinicians and doctors see the emergency department board.
+    // BILL-1 (0157): small clinics take money at the desk.
+    // ED-1 (0164, Q-ED-2 A): the front desk, nurses, clinicians and doctors see the emergency department board.
     ['receptionist', ['patients', 'registration', 'accessRequests', 'triage', 'outreach', 'billing', 'priceList',
       'endOfDay', 'emergencyBoard']],
     ['nurse', ['patients', 'registration', 'accessRequests', 'emergencyAccess', 'triage', 'consultation', 'labResults',
@@ -57,7 +57,7 @@ describe('facility areas for each seeded role (SX-1)', () => {
       'pharmacyStock']],
     ['admin', ['registration', 'labResults', 'outreach', 'admin', 'audit', 'billing', 'priceList']],
     ['org_admin', ['registration', 'outreach', 'admin', 'audit', 'billing', 'priceList']],
-    // BILL-1 (0162, BILL-5): the two new roles see only what a bill shows.
+    // BILL-1 (0157, BILL-5): the two new roles see only what a bill shows.
     ['cashier', ['billing', 'priceList', 'endOfDay']],
     ['billing_officer', ['billing', 'priceList', 'endOfDay']],
     ['org_admin_awaiting_review', ['outreach', 'admin', 'audit']],
@@ -97,7 +97,7 @@ describe('facility areas for each seeded role (SX-1)', () => {
       'emergencyBoard'));
   });
 
-  it('ED-1 (0169, Q-ED-2 A): the board is used in full by clinicians and doctors, shown to the front desk and nurses', () => {
+  it('ED-1 (0164, Q-ED-2 A): the board is used in full by clinicians and doctors, shown to the front desk and nurses', () => {
     const board = FACILITY_MODULE_RULES.find((area) => area.key === 'emergencyBoard')!;
     expect([board.label, board.show, board.act]).toEqual(['Emergency department board', ['ehr.ed.read'],
       ['ehr.ed.read', 'ehr.ed.arrive', 'ehr.ed.triage', 'ehr.ed.disposition']]);

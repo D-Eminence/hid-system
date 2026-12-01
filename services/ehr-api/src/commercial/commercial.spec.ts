@@ -76,7 +76,7 @@ async function problemOf(promise: Promise<unknown> | (() => unknown)): Promise<D
   throw new Error('expected a refusal');
 }
 
-describe('BILL-1 patient billing (0162-0167)', () => {
+describe('BILL-1 patient billing (0157-0162)', () => {
   describe('routes', () => {
     it('lives at commercial with the contract\'s paths, and never answers in "permission" words', () => {
       expect(Reflect.getMetadata(PATH_METADATA, CommercialController)).toBe('commercial');
@@ -188,7 +188,7 @@ describe('BILL-1 patient billing (0162-0167)', () => {
       expect([stale.problem.getStatus(), stale.problem.code]).toEqual([412, 'VERSION_CONFLICT']);
     });
 
-    it('answers 503 BILLING_UNAVAILABLE on a schema without 0162-0167 and logs the SQLSTATE only', async () => {
+    it('answers 503 BILLING_UNAVAILABLE on a schema without 0157-0162 and logs the SQLSTATE only', async () => {
       const { controller: routes, calls } = controller(databaseError('42883', 'function commercial.bill_get(uuid) does not exist'));
       const problem = await problemOf(routes.bill(request(), billId));
       expect([problem.getStatus(), problem.code]).toEqual([503, 'BILLING_UNAVAILABLE']);

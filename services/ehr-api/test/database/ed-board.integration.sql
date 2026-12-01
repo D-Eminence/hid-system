@@ -1,10 +1,10 @@
 \set ON_ERROR_STOP on
--- 0168 and 0169 (ED-1, Release D; built at the recommended options Q-ED-1 A to
+-- 0163 and 0164 (ED-1, Release D; built at the recommended options Q-ED-1 A to
 -- Q-ED-7 A, not yet answered by the owner): the emergency department board.
 -- Rollback-only. The board's functions run as ehr-api's login role
 -- (hid_ehr_api_runtime) and the patient search that hands out a matchRef as
 -- identity-api's (hid_identity_api_runtime), each in the context its
--- service's transactions set. Needs 0001-0151 with 0168 and 0169 applied and
+-- service's transactions set. Needs 0001-0151 with 0163 and 0164 applied and
 -- the runtime roles bootstrapped. Fictional people, places and identifiers
 -- only; ids start e168.
 --
@@ -1186,7 +1186,7 @@ select pg_temp.check_case('13 the mirror stayed out: the ED record is still open
 select pg_temp.check_case('13 the marker cleared: the guard is back for the row', '55000',
   pg_temp.try($s$update ehr.visit_queue entry set triage_level = 1 where entry.id = pg_temp.queue_entry(19)$s$));
 -- The caller closes the ED record itself (0171 with closed_via 'admission' and an 'admitted' event, which its own
--- CHECKs add; here the closed_via 0168 knows).
+-- CHECKs add; here the closed_via 0163 knows).
 update ehr.ed_attendances attendance
    set status = 'closed', left_at = clock_timestamp(), closed_via = 'waiting_list',
        updated_by_membership_id = pg_temp.member(3), updated_at = clock_timestamp(), row_version = attendance.row_version + 1
@@ -1233,9 +1233,9 @@ begin
   select string_agg(format('%s: expected %s, got %s', name, expected, actual), E'\n' order by seq) into mismatch
     from pg_temp.b_outcomes where actual is distinct from expected;
   if mismatch is not null then
-    raise exception E'0168-0169 emergency board:\n%', mismatch;
+    raise exception E'0163-0164 emergency board:\n%', mismatch;
   end if;
-  raise notice '0168-0169 emergency board: % cases passed', (select count(*) from pg_temp.b_outcomes);
+  raise notice '0163-0164 emergency board: % cases passed', (select count(*) from pg_temp.b_outcomes);
 end $$;
 
 rollback;

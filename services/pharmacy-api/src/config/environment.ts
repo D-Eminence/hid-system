@@ -52,7 +52,7 @@ const environmentSchema = z.object({
   // Recording refills (ORD-12, needs 0154): off by default, separate from 0125's setting. Off, no fill above the
   // first is recorded and every answer is today's, except that an item with several fills is still one row.
   PRESCRIPTION_REFILLS_ENABLED: booleanString,
-  // BILL-1 (0166): stock and counter sales. Off by default; the sealed QA and demo facilities are on regardless.
+  // BILL-1 (0161): stock and counter sales. Off by default; the sealed QA and demo facilities are on regardless.
   COMMERCIAL_BILLING_ENABLED: booleanString,
 }).superRefine((environment, context) => {
   if (environment.PHARMACY_SERVICE_IDENTITY_MODE === 'local-secret'

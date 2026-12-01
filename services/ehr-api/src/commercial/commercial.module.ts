@@ -5,7 +5,7 @@ import { COMMERCIAL_SWITCHES, CommercialService } from './commercial.service';
 import { noPaystackSecrets, OnlinePaymentService, PAYSTACK_FETCH, PAYSTACK_SECRETS } from './online-payment.service';
 
 /**
- * BILL-1 (0162-0167): patient billing release 1. Every route answers 404
+ * BILL-1 (0157-0162): patient billing release 1. Every route answers 404
  * BILLING_NOT_AVAILABLE at a real facility while COMMERCIAL_BILLING_ENABLED is
  * false (the production default until go-live); the sealed QA and demo
  * facilities have it on (owner sprint approval, 25 November 2026).

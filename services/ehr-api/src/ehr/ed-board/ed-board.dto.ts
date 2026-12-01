@@ -6,7 +6,7 @@ import { IsOptionalButNotNull } from '../../common/validation';
 import { MATCH_REF_PATTERN } from '../worklist/visit-queue.dto';
 
 /**
- * ED-1 (0168, 0169): the emergency department board's request bodies. Built at
+ * ED-1 (0163, 0164): the emergency department board's request bodies. Built at
  * the recommended options Q-ED-1 A to Q-ED-7 A (not yet answered by the
  * owner). No Health ID or NIN in any field: a patient is named by a search
  * card's `matchRef` or by the patient's UUID, an ED record by its UUID.

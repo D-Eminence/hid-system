@@ -1,7 +1,7 @@
 import { DomainProblem } from '../common/problem';
 
 /**
- * BILL-1 (0162-0167): the billing functions refuse with SQLSTATE HB400, HB403,
+ * BILL-1 (0157-0162): the billing functions refuse with SQLSTATE HB400, HB403,
  * HB404, HB409, HB412 or HB422 and the contract's code as the message (and,
  * where the contract adds fields, a JSON detail). These are the words the
  * screens show (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Errors). None says
@@ -79,7 +79,7 @@ export interface BillingFailure {
  * Turns a database error into the contract's answer. HB4xx: the function's
  * code, with the JSON detail's fields (OUT_OF_STOCK's onHand, unit and
  * expiredOnHand; VALIDATION_FAILED's field) as extensions. 42883, 42P01 and
- * 3F000 (a schema without 0162-0167) and anything else: 503
+ * 3F000 (a schema without 0157-0162) and anything else: 503
  * BILLING_UNAVAILABLE, logged by the caller with the SQLSTATE only.
  */
 export function classifyBillingError(error: unknown): BillingFailure {

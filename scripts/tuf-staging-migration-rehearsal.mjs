@@ -36,8 +36,8 @@ const baseEnvironment = {
 };
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
-// BILL-1's 0162 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
-// QA tenant) and ED-1's 0169 thirteen (one per emergency board role row; 0168 writes none). Each dry run and each
+// BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
+// QA tenant) and ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none). Each dry run and each
 // apply takes that many numbers from audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13;
 const evidence = {
@@ -301,7 +301,7 @@ try {
   migration('existing baseline schema upgrade dry run', 'apply-migrations.mjs', 'hid_upgrade', {}, 0, ['--dry-run']);
   // Migration 0150 (owner decision Q141 B) writes one audit row at any data,
   // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
-  // control, seeded off), 0162 (BILL-1) 77 and 0169 (ED-1) thirteen (one per
+  // control, seeded off), 0157 (BILL-1) 77 and 0164 (ED-1) thirteen (one per
   // emergency board role row), so the dry run takes AUDITED_MIGRATION_ROWS
   // numbers from audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
@@ -370,7 +370,7 @@ try {
   // the upgrade is unchanged. (0147 gives its two to nobody here: 0136's
   // counts are 0, 0 and 0 once the rehearsal has ended this baseline's one
   // synthetic admin membership above, so the auth.account_roles comparison
-  // below holds.) BILL-1's 0162 adds exactly two, cashier and billing_officer (BILL-5).
+  // below holds.) BILL-1's 0157 adds exactly two, cashier and billing_officer (BILL-5).
   const declaredRoles = ['billing_officer', 'cashier', 'org_admin_awaiting_review', 'outreach_organiser',
     'outreach_volunteer', 'reading_starter', 'work_list_reader'];
   await withClient('hid_upgrade', async client => {
@@ -381,7 +381,7 @@ try {
       upgradeBefore['auth.roles'], 'Upgrade changed a historical auth.roles row');
     assert.deepEqual((await client.query(`select code, active from auth.roles where code = any($1::text[])
       order by code`, [declaredRoles])).rows, declaredRoles.map(code => ({ code, active: true })),
-    'Migrations 0086, 0115, 0147 and 0162 must add exactly their declared roles');
+    'Migrations 0086, 0115, 0147 and 0157 must add exactly their declared roles');
   });
   // Migrations 0105 (document scanning) and 0106 (the OCR worker) each seed
   // exactly one workload account and its platform role; every other row of
@@ -421,14 +421,14 @@ try {
   // Migration 0150 (owner decision Q141 B) writes exactly one audit row, the
   // system actor's auth.role-permission.add for doctor/ocr.job.start; 0155
   // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
-  // platform.control.add for the SMS control; 0162 (BILL-1) its 77 rows; 0169
+  // platform.control.add for the SMS control; 0157 (BILL-1) its 77 rows; 0164
   // (ED-1) one auth.role-permission.add per emergency board role row. Every
   // historical audit row is unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
-        '0156-appointment-notices-appt1', '0162-billing-roles-and-codes', '0169-emergency-board-ed1')
+        '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -451,25 +451,25 @@ try {
       resource_id: 'appointment_sms_reminders_enabled', provenance: 'migration', source_system: 'hid-0156',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migrations 0155 and 0156 must write exactly their eight audit rows');
-    // BILL-1's 0162: exactly its 77 rows, as the system actor, naming no person, facility or patient.
+    // BILL-1's 0157: exactly its 77 rows, as the system actor, naming no person, facility or patient.
     assert.deepEqual((await client.query(`select action, count(*)::int as n from audit.events
-      where correlation_id = '0162-billing-roles-and-codes' and actor_type = 'system' and actor_account_id is null
+      where correlation_id = '0157-billing-roles-and-codes' and actor_type = 'system' and actor_account_id is null
         and facility_id is null and patient_id is null group by action order by action`)).rows,
     [{ action: 'auth.permission.add', n: 17 }, { action: 'auth.role-permission.add', n: 58 },
-      { action: 'auth.role.add', n: 2 }], 'Migration 0162 must write exactly its 77 audit rows');
+      { action: 'auth.role.add', n: 2 }], 'Migration 0157 must write exactly its 77 audit rows');
     assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
         source_system, actor_account_id, facility_id, patient_id
-      from audit.events where correlation_id = '0169-emergency-board-ed1' order by resource_id collate "C"`)).rows,
+      from audit.events where correlation_id = '0164-emergency-board-ed1' order by resource_id collate "C"`)).rows,
     ['clinician/ehr.ed.arrive', 'clinician/ehr.ed.disposition', 'clinician/ehr.ed.read', 'clinician/ehr.ed.triage',
       'doctor/ehr.ed.arrive', 'doctor/ehr.ed.disposition', 'doctor/ehr.ed.read', 'doctor/ehr.ed.triage',
       'nurse/ehr.ed.arrive', 'nurse/ehr.ed.read', 'nurse/ehr.ed.triage', 'receptionist/ehr.ed.arrive',
       'receptionist/ehr.ed.read'].map((resource) => ({ actor_type: 'system', action: 'auth.role-permission.add',
       outcome: 'success', resource_type: 'role-permission', resource_id: resource, provenance: 'migration',
-      source_system: 'hid-0169', actor_account_id: null, facility_id: null, patient_id: null })),
-    'Migration 0169 must write exactly its thirteen audit rows');
+      source_system: 'hid-0164', actor_account_id: null, facility_id: null, patient_id: null })),
+    'Migration 0164 must write exactly its thirteen audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0162 and 0169 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157 and 0164 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -568,11 +568,11 @@ try {
   // consent whatever 0133's check does, so only this proves the check answers).
   evidence.checks.own_facility_work_runtime = JSON.parse(command('exact-role own facility pharmacy and lab work',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-own-facility-work-runtime.mjs')], workflowEnvironment));
-  // BILL-1 (0162-0167): patient billing and pharmacy point-of-care stock, every command as hid_ehr_api_runtime or
+  // BILL-1 (0157-0162): patient billing and pharmacy point-of-care stock, every command as hid_ehr_api_runtime or
   // hid_pharmacy_api_runtime through the functions the routes call (totals agree after each; the stock ledger agrees).
   evidence.checks.patient_billing_runtime = JSON.parse(command('exact-role patient billing and pharmacy stock',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-billing-runtime.mjs')], workflowEnvironment));
-  // 0168 and 0169 (ED-1): the emergency department board through ehr-api's EdBoardService as its exact runtime role:
+  // 0163 and 0164 (ED-1): the emergency department board through ehr-api's EdBoardService as its exact runtime role:
   // arrival by each basis (a search's matchRef, this facility's own patient, an emergency search with the member's
   // break-glass grant), triage, move, the visit link, each disposition, leave, cancel, the waiting-list helper and the
   // mirror of a close on the waiting list.
@@ -621,9 +621,9 @@ try {
       'services/ehr-api/scripts/verify-records-processing-runtime.mjs': [
         "assert.deepEqual([code?.active, listColumns], [true, 12], 'a database with 0104');",
         "assert.deepEqual([code?.active, listColumns], [true, 14], 'a database with 0104 and 0128');"],
-      // BILL-5 (0162): a hospital's invitable roles gain cashier and billing_officer (the database's
+      // BILL-5 (0157): a hospital's invitable roles gain cashier and billing_officer (the database's
       // identity.staff_invitable_roles, which the live staff page answers as it is).
-      // The governed administrator's codes are org_admin's nine and 0162's ten billing codes.
+      // The governed administrator's codes are org_admin's nine and 0157's ten billing codes.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);"], [
@@ -637,7 +637,7 @@ try {
     const liveScript = async (verifier) => {
       const entry = liveGuards[verifier];
       if (!entry) return join(live, verifier);
-      // One [before, after] pair, or a list of them (BILL-1's 0162 changes two lines of one verifier).
+      // One [before, after] pair, or a list of them (BILL-1's 0157 changes two lines of one verifier).
       const guards = Array.isArray(entry[0]) ? entry : [entry];
       const original = await readFile(join(live, verifier), 'utf8');
       // A live tree with 0128 (Release A and later) reads the shape itself (`has0128 ? 14 : 12`): no old line, so

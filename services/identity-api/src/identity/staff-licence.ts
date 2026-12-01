@@ -8,7 +8,7 @@
  * choices to the browser.
  */
 
-// BILL-5 (0162): cashier and billing_officer are staff roles too, with no licence (like the front desk).
+// BILL-5 (0157): cashier and billing_officer are staff roles too, with no licence (like the front desk).
 export const STAFF_ROLES = ['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'] as const;
 export type StaffRole = typeof STAFF_ROLES[number];
 

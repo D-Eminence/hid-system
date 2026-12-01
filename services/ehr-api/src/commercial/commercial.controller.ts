@@ -93,7 +93,7 @@ function searchText(query: QueryValues): string | null {
 const uuidPipe = () => new ParseUUIDPipe();
 
 /**
- * BILL-1 (0162-0167): patient billing release 1 at /api/v1/commercial
+ * BILL-1 (0157-0162): patient billing release 1 at /api/v1/commercial
  * (docs/EHR_PLANNED_CONTRACT.md, BILL-1; docs/INTERFACE_CONTRACT.md section
  * 53). Pricing and demo requests stay on identity-api; the gateway sends only
  * these paths here. Codes are checked here and again by each database

@@ -28,7 +28,7 @@ export interface VisitQueueCard {
   /**
    * How the patient was checked in: from a search, already this facility's
    * patient, (APPT-1, 0155) from this facility's appointment on its day, or
-   * (ED-1, 0168) put on the emergency board from an emergency search with the
+   * (ED-1, 0163) put on the emergency board from an emergency search with the
    * member's break-glass grant.
    */
   checkInBasis: 'search' | 'own-facility' | 'appointment' | 'emergency';
@@ -45,7 +45,7 @@ export interface VisitQueueCard {
   /** 0145 (ID-7): the date of birth is estimated (an unknown record's age). */
   dateOfBirthEstimated: boolean;
   /**
-   * ED-1 (0168): the open or decided emergency department record of this row,
+   * ED-1 (0163): the open or decided emergency department record of this row,
    * or null. The waiting list marks the row "Emergency department" and links
    * to the board. Always null while ED_BOARD_ENABLED is off: the board is not
    * served then, so its patients' rows are ordinary waiting-list rows.
@@ -101,8 +101,8 @@ const CARD_COLUMNS = `entry_id, patient_id, full_name, sex, date_of_birth::text 
 export const CHECK_IN_SQL = `select outcome, ${CARD_COLUMNS} from ehr.visit_queue_check_in($1, $2)`;
 /**
  * 0145 (ID-7): the record kinds of the cards' entries, read only where 0145 is
- * applied; ED-1 (0168): their emergency department records, read only where
- * 0168 is applied.
+ * applied; ED-1 (0163): their emergency department records, read only where
+ * 0163 is applied.
  */
 export const RECORD_KINDS_PRESENT_SQL =
   `select to_regprocedure('ehr.visit_queue_record_kinds(uuid[])') is not null as present,
@@ -115,11 +115,11 @@ export const LIST_SQL = `select ${CARD_COLUMNS}, has_more from ehr.visit_queue_l
 export const UPDATE_SQL = `select outcome, ${CARD_COLUMNS}
   from ehr.visit_queue_update($1, $2, $3, $4::smallint, $5, $6, $7)`;
 /**
- * ED-1 (0168), the kill switch: while ED_BOARD_ENABLED is off, a change goes
- * through 0168's ehr.visit_queue_ed_board_off_update (0135's update under the
+ * ED-1 (0163), the kill switch: while ED_BOARD_ENABLED is off, a change goes
+ * through 0163's ehr.visit_queue_ed_board_off_update (0135's update under the
  * board's marker; when the row is updated it closes the row's open or decided
  * ED record, with an event and an audit row), so a board patient's row is
- * never stuck while the board is off. Only where 0168 is applied.
+ * never stuck while the board is off. Only where 0163 is applied.
  */
 export const BOARD_OFF_PRESENT_SQL =
   `select to_regprocedure('ehr.visit_queue_ed_board_off_update(uuid,bigint,text,smallint,boolean,uuid,boolean)')
@@ -169,7 +169,7 @@ export class VisitQueueService {
 
   /**
    * Moves a row between stages, closes it, or sets or clears its triage level
-   * or assignee. While the board is on, 0168's guard refuses this for a row
+   * or assignee. While the board is on, 0163's guard refuses this for a row
    * with an open or decided ED record (409 VISIT_QUEUE_ON_ED_BOARD). While it
    * is off, the change is made and that record closes (BOARD_OFF_UPDATE_SQL).
    */
@@ -300,7 +300,7 @@ export function translate(error: unknown): unknown {
       'Choose a stage, a triage level from 1 to 5, or a person to see the patient.');
   }
   if (code === '55000' && message === 'VISIT_QUEUE_ON_ED_BOARD') {
-    // 0168's guard: an emergency department patient's stage, triage level and who sees them belong to the board.
+    // 0163's guard: an emergency department patient's stage, triage level and who sees them belong to the board.
     return new DomainProblem(409, 'VISIT_QUEUE_ON_ED_BOARD',
       'This patient is on the emergency department board. Make this change on the board.');
   }

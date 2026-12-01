@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import test from 'node:test'
 
-// ED-1 (0168, 0169): what the contracts and the flag's comments say holds to what the code does. Found in the agent
+// ED-1 (0163, 0164): what the contracts and the flag's comments say holds to what the code does. Found in the agent
 // review of #337 at feb4ac76: the texts promised the board at the sealed demo and QA facilities while ED_BOARD_ENABLED
 // is one process-wide switch, and Rahman's front-desk nit and his second Q-ED-3 condition (#337 7175564791) were on
 // neither the clinical lead's checklist nor the DPO items. (A service test may not read docs/: a change there would
@@ -12,8 +12,8 @@ const repository = resolve(import.meta.dirname, '..', '..')
 const read = (path) => readFileSync(resolve(repository, path), 'utf8')
 const planned = read('docs/EHR_PLANNED_CONTRACT.md')
 const interfaceContract = read('docs/INTERFACE_CONTRACT.md')
-const migration = read('services/ehr-api/database/migrations/0168_emergency_department_board.sql')
-const access = read('services/ehr-api/database/migrations/0169_emergency_department_board_access.sql')
+const migration = read('services/ehr-api/database/migrations/0163_emergency_department_board.sql')
+const access = read('services/ehr-api/database/migrations/0164_emergency_department_board_access.sql')
 const environment = read('services/ehr-api/src/config/environment.ts')
 const boardService = read('services/ehr-api/src/ehr/ed-board/ed-board.service.ts')
 const queueService = read('services/ehr-api/src/ehr/worklist/visit-queue.service.ts')
@@ -50,13 +50,13 @@ test('ED_BOARD_ENABLED is one switch for the whole process: no facility is looke
 test('so no text says the board is on at the sealed demo and QA facilities, or in a separate staging', () => {
   // Production is the one deployment (0098: no separate staging backend) and serves the sealed facilities beside the
   // real ones: switching the flag on for them switches the board on at every facility.
-  const flagComment = environment.slice(environment.lastIndexOf('\n', environment.indexOf('// ED-1 (0168, 0169)')),
+  const flagComment = environment.slice(environment.lastIndexOf('\n', environment.indexOf('// ED-1 (0163, 0164)')),
     environment.indexOf('ED_BOARD_ENABLED: booleanString'))
-  const exampleLines = environmentExample.slice(environmentExample.indexOf('# ED-1 (0168, 0169)'),
+  const exampleLines = environmentExample.slice(environmentExample.indexOf('# ED-1 (0163, 0164)'),
     environmentExample.indexOf('ED_BOARD_ENABLED='))
   const promise = /\bon in staging\b|\bon at the sealed\b|\band at the sealed demo and QA facilities\b/i
   for (const [where, text] of [['EHR_PLANNED_CONTRACT ED-1', plannedEd], ['INTERFACE_CONTRACT ED-1', interfaceEd],
-    ['environment.ts', flagComment], ['.env.example', exampleLines], ['0168', migration]]) {
+    ['environment.ts', flagComment], ['.env.example', exampleLines], ['0163', migration]]) {
     assert.doesNotMatch(flat(text), promise, where)
   }
   for (const [where, text] of [['EHR_PLANNED_CONTRACT ED-1', plannedEd], ['INTERFACE_CONTRACT ED-1', interfaceEd],
@@ -80,7 +80,7 @@ test('route 3 gives the history\'s reasons only to members who hold ehr.ed.triag
 })
 
 test('the clinical lead\'s checklist names the front desk\'s cancel of a triaged arrival while the desk can make it', () => {
-  // ehr.ed_cancel needs only ehr.ed.arrive, and 0169 gives ehr.ed.arrive to the receptionist.
+  // ehr.ed_cancel needs only ehr.ed.arrive, and 0164 gives ehr.ed.arrive to the receptionist.
   assert.match(body(migration, 'ehr.ed_cancel'), /ehr\.ed_caller\('ehr\.ed\.arrive', array\['direct-care'\]\)/)
   assert.match(access, /\('receptionist', 'ehr\.ed\.arrive'\)/)
   const checklist = flat(section(plannedEd, '### Clinical lead checklist'))

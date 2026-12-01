@@ -34,7 +34,7 @@ export const SWITCHED_ON_SQL = 'select commercial.billing_switched_on($1) as swi
 export const AUDIT_REFUSAL_SQL = 'select commercial.audit_refusal($1, $2, $3, $4, $5)';
 
 /**
- * BILL-1 (0162-0167): every billing route is one SECURITY DEFINER function
+ * BILL-1 (0157-0162): every billing route is one SECURITY DEFINER function
  * of the commercial schema, called in one transaction with the request's
  * context (the function checks the member's code at the session facility,
  * locks, writes and audits). Before it, the facility must have billing

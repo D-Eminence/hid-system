@@ -22,7 +22,7 @@ import { ChartSummaryModule } from './ehr/chart-summary/chart-summary.module';
     DocumentModule,
     StorageModule,
     EhrModule,
-    // BILL-1 (0162-0167): patient billing release 1.
+    // BILL-1 (0157-0162): patient billing release 1.
     CommercialModule,
     ServiceClientsModule,
     OfflineModule,

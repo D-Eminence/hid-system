@@ -1,9 +1,9 @@
 \set ON_ERROR_STOP on
--- 0162-0167 (BILL-1, Release D): patient billing release 1 with pharmacy
+-- 0157-0162 (BILL-1, Release D): patient billing release 1 with pharmacy
 -- point-of-care stock. Rollback-only. Billing commands run as ehr-api's login
 -- role (hid_ehr_api_runtime) and stock and counter-sale commands as
 -- pharmacy-api's (hid_pharmacy_api_runtime), each in the context its
--- service's transactions set. The hooks of 0167 are exercised by writing the
+-- service's transactions set. The hooks of 0162 are exercised by writing the
 -- live tables as the suite's owner in the pharmacist's or desk's session with
 -- the live tables' own validators switched off for this transaction only (the
 -- validators have their own suites; what is tested here is the hook).
@@ -13,7 +13,7 @@
 --      cannot be removed, pay-before not available, version conflict;
 --   2. the price list: create, the national link (ORD-7 code checked, one
 --      priced item per code), names unique per kind, update, who may;
---   3. bills: the check-in charge (0167 H1), one bill per visit, manual lines,
+--   3. bills: the check-in charge (0162 H1), one bill per visit, manual lines,
 --      emergency and unknown patients deferred by the system (BILL-3), a
 --      facility with no settings sees no bill, search text refused;
 --   4. money: no open day, overpayment, POS, cash, transfer pending and its
@@ -52,10 +52,10 @@
 --      as it was (no refund due, on the bill, its log, the audit rows or the
 --      badge); the first one's own reversal makes what was paid the refund.
 --  12. bill and receipt numbers past 999999 have seven digits.
---  13. facility items (ORD-7's 0155, HID-FACILITY): priced by this
+--  13. facility items (ORD-7's, HID-FACILITY): priced by this
 --      facility's own active item of the kind only; the hooks and the stock
 --      match them by code pair; another facility's code is not counted here.
---      The items are in 0155's own table when 0155 is applied, or else in a
+--      The items are in ORD-7's own table when that file is applied, or else in a
 --      stand-in of its shape (row security forced, no owner write).
 --
 -- Each case records its outcome; the suite fails at the end listing every
@@ -465,10 +465,10 @@ select pg_temp.check_case('4 outstanding includes p1''s 70000', 'true',
                    where item->'patient'->>'healthIdLast4' = 'AA22' and (item->>'dueKobo')::bigint = 70000)::text));
 select pg_temp.check_case('4 the cashier cannot read the outstanding list', 'HB403 BILLING_NOT_ALLOWED',
   pg_temp.ehr('x', 1, $s$select commercial.outstanding(0, 1)$s$));
--- The EHR runtime makes, in its own session, a temporary table of the name an earlier 0164 used
+-- The EHR runtime makes, in its own session, a temporary table of the name an earlier 0159 used
 -- (pg_temp.commercial_outstanding), open to everyone, with a trigger on TRUNCATE and on every write that would
 -- record who ran it and give the runtime SELECT on identity.patients. The list uses no temporary table, so it
--- answers as before, nothing fires and nothing is granted. (The earlier 0164 left its own table of that name in
+-- answers as before, nothing fires and nothing is granted. (The earlier 0159 left its own table of that name in
 -- this session after the call above; it is dropped first so that this case fails against that version.)
 drop table if exists pg_temp.commercial_outstanding;
 set local role hid_ehr_api_runtime;
@@ -1395,11 +1395,11 @@ select pg_temp.check_case('12 the receipt numbers', '999999/1000000',
      from commercial.payments where bill_id = (pg_temp.v('n7')->'bill'->>'id')::uuid));
 select pg_temp.check_case('12 every bill''s totals agree', '0', pg_temp.agree());
 
--- 13. Facility items (ORD-7's 0155, HID-FACILITY and the item's id; coordinator decision, option 2, #258, 25 November
+-- 13. Facility items (ORD-7's, HID-FACILITY and the item's id; coordinator decision, option 2, #258, 25 November
 -- 2026): a drug or a test is priced by one of this facility's own active items of its kind, never another facility's
 -- or a withdrawn one; the accepted prescription and the own lab work item find their price by the code pair, the
 -- dispensing takes the facility item's stock; another facility's facility code (a routed prescription) is not counted
--- as unpriced here, this facility's own unpriced one is. With 0155 applied its own table is used; without it a
+-- as unpriced here, this facility's own unpriced one is. With ORD-7's file applied its own table is used; without it a
 -- stand-in of its shape is made here (rolled back). Neither takes a write from its owner, so the five items are
 -- written into either by the suite's superuser (below).
 select pg_temp.check_case('13 a facility code must be an item id', 'HB400 VALIDATION_FAILED',
@@ -1428,7 +1428,7 @@ do $$ begin
     drop table ehr.catalog_facility_items;
   end if;
 end $$;
--- 0155's table when 0155 is applied; otherwise a stand-in of the shape Ola's 0155 note gives (#258, 26 November 2026,
+-- ORD-7's table when that file is applied; otherwise a stand-in of the shape Ola's ORD-7 note gives (#258, 26 November 2026,
 -- 12:44 UTC), made here and rolled back: owned by the schema owner, row security forced, read by the owner through
 -- an owner read policy only (as 0141's), read and written by the EHR runtime at its session's facility only, the
 -- display, key, request sha256 and creator NOT NULL, the creator a member of the item's facility.
@@ -1479,8 +1479,8 @@ select pg_temp.check_case('13 the facility items table is the schema owner''s, i
            and relation.relowner = (select nspowner from pg_namespace where nspname = 'commercial'))::text
      from pg_class relation where relation.oid = 'ehr.catalog_facility_items'::regclass));
 -- So its owner cannot write it (no owner write policy): the five items are written by the suite's superuser, to
--- which row security does not apply, with triggers and foreign keys off for these rows only (0155's guard and its
--- write path are 0155's suite's). Every NOT NULL column without a default is filled from the catalog, and a
+-- which row security does not apply, with triggers and foreign keys off for these rows only (ORD-7's guard and its
+-- write path are ORD-7's suite's). Every NOT NULL column without a default is filled from the catalog, and a
 -- medicine's generic name (the contract requires one); the creator is facility A's admin, or facility B's cashier for
 -- B's item. A write that still fails is this case's outcome, and the suite goes on to report every case.
 do $$
@@ -1688,7 +1688,7 @@ select pg_temp.check_case('13 every bill''s totals agree', '0', pg_temp.agree())
 --   Item 7: only staff who hold pharmacy.walk-in.create or the front desk's code (identity.registration.write) put a
 --   counter sale on a Health ID; a cashier never does, so a cashier sees only what a bill shows. The front desk finds
 --   by a Health ID alone only this facility's own patients (0132's desk rule), so another facility's patient is not
---   named; the pharmacist finds the patient as the walk-in does (0166's counter sale).
+--   named; the pharmacist finds the patient as the walk-in does (0161's counter sale).
 --   Item 8: each HMO cover and each waiver is recorded against its bill line, and a reversal gives back only what the
 --   patient paid for that line: Rahman's N4,000 + N300 example (consultation paid in cash; a medicine of 30000 the
 --   HMO covers 20000 and the patient pays 10000), the same with a waiver, and a part-paid bill.
@@ -1921,9 +1921,9 @@ begin
   select string_agg(format('%s: expected %s, got %s', name, expected, actual), E'\n' order by seq) into mismatch
     from pg_temp.b_outcomes where actual is distinct from expected;
   if mismatch is not null then
-    raise exception E'0162-0167 patient billing:\n%', mismatch;
+    raise exception E'0157-0162 patient billing:\n%', mismatch;
   end if;
-  raise notice '0162-0167 patient billing: % cases passed', (select count(*) from pg_temp.b_outcomes);
+  raise notice '0157-0162 patient billing: % cases passed', (select count(*) from pg_temp.b_outcomes);
 end $$;
 
 rollback;

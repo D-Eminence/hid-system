@@ -1,14 +1,14 @@
--- 0169 ED-1 Emergency department board: who uses it (Release D, the
+-- 0164 ED-1 Emergency department board: who uses it (Release D, the
 -- department sprint the owner approved on 25 November 2026). Written on
--- staging-novu-ci-20261005 at 95fa1e52 (0001-0151 applied) with 0168. The
+-- staging-novu-ci-20261005 at 95fa1e52 (0001-0151 applied) with 0163. The
 -- number is provisional: numbers are given at merge, after the files booked
--- before it (0152-0153 ORD-9, 0154 ORD-12 refills, APPT-1's 0160-0161 and any
--- department file cut earlier). It reads nothing 0152-0167 create or change:
+-- before it (0152-0153 ORD-9, 0154 ORD-12 refills, APPT-1's 0155-0156 and any
+-- department file cut earlier). It reads nothing 0152-0162 create or change:
 -- it pins no role's whole code list, only that no ED code exists yet and that
 -- every other row of the role table is the same after it as before. The
 -- declaration in config/production-schema-compatibility.json stays unsigned
 -- until the owner signs this file. It is its own file so Rahman can review who
--- gets the board apart from the tables, and it can be signed after 0168 if the
+-- gets the board apart from the tables, and it can be signed after 0163 if the
 -- role table changes.
 --
 -- Decision taken at the recommended option, not yet answered by the owner
@@ -66,7 +66,7 @@
 -- (nothing applied). When this transaction already holds an earlier
 -- migration's locks that stop other sessions' reads or writes (the runner's
 -- dry run applies every pending file in one transaction), one attempt and no
--- sleep: 55P03 at once, nothing applied. Both refusals begin "0169: " and end
+-- sleep: 55P03 at once, nothing applied. Both refusals begin "0164: " and end
 -- "run the release again at a quieter time", so the runner's dry run rolls
 -- back and tries again (#306). Other waits are not NOWAIT, and the runner's
 -- lock_timeout ends each after 5 seconds (nothing applied): a row of
@@ -75,15 +75,15 @@
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): take the
 -- thirteen rows out of auth.role_permissions (or mark the four codes
--- inactive). Every member is back where 0168 left them (no board) from the
+-- inactive). Every member is back where 0163 left them (no board) from the
 -- next request.
 --
 -- The whole file is one statement (do $ed0169$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The locks (one attempt, made up to 50 times while a table is busy).
--- 1. Preconditions (55000, nothing applied): 0168 applied (its tables and its
---    functions); "0169: already applied" when the four codes and exactly the
---    thirteen rows are there, "0169: the role table is not in the reviewed
+-- 1. Preconditions (55000, nothing applied): 0163 applied (its tables and its
+--    functions); "0164: already applied" when the four codes and exactly the
+--    thirteen rows are there, "0164: the role table is not in the reviewed
 --    state" when any ED code or row is there otherwise; the four roles exist
 --    and are active; 0135's pair exists and each of the four roles holds it;
 --    auth.membership_has_permission, which every service's permission check
@@ -108,7 +108,7 @@ declare
        and namespace.nspname <> 'migration');
   v_missing text;
   v_reason constant text := 'ED-1 Emergency department board (Release D, recommended Q-ED-2 A)';
-  v_correlation constant text := '0169-emergency-board-ed1';
+  v_correlation constant text := '0164-emergency-board-ed1';
   -- The thirteen rows, in byte order (role, then code), joined by ','.
   v_rows_expected constant text := 'clinician ehr.ed.arrive,clinician ehr.ed.disposition,clinician ehr.ed.read,'
     || 'clinician ehr.ed.triage,doctor ehr.ed.arrive,doctor ehr.ed.disposition,doctor ehr.ed.read,'
@@ -139,14 +139,14 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0169: auth.role_permissions, auth.permissions, audit.events or a table 0169''s rows check or '
+        message = '0164: auth.role_permissions, auth.permissions, audit.events or a table 0164''s rows check or '
           || 'count (the roles, accounts, staff memberships, organizations, facilities, patients, role assignments '
           || 'and sealed member lists) is busy, and this transaction already holds an earlier migration''s locks, so '
           || 'it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0169: auth.role_permissions, auth.permissions, audit.events or a table 0169''s rows check or '
+        message = '0164: auth.role_permissions, auth.permissions, audit.events or a table 0164''s rows check or '
           || 'count (the roles, accounts, staff memberships, organizations, facilities, patients, role assignments '
           || 'and sealed member lists) stayed busy for 5 seconds; nothing applied; run the release again at a '
           || 'quieter time';
@@ -160,7 +160,7 @@ begin
      or to_regprocedure('ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text)') is null
      or to_regprocedure('ehr.ed_record_disposition(uuid, bigint, text, text, uuid, text, text, text, text)') is null
      or to_regprocedure('ehr.visit_queue_ed_close_mirror()') is null then
-    raise exception using errcode = '55000', message = '0169: 0168 must be applied first';
+    raise exception using errcode = '55000', message = '0164: 0163 must be applied first';
   end if;
 
   if (select count(*) from auth.permissions
@@ -170,20 +170,20 @@ begin
                             order by grant_row.role_code collate "C", grant_row.permission_code collate "C")
             from auth.role_permissions grant_row where grant_row.permission_code like 'ehr.ed.%')
          is not distinct from v_rows_expected then
-    raise exception using errcode = '55000', message = '0169: already applied';
+    raise exception using errcode = '55000', message = '0164: already applied';
   end if;
   if exists (select 1 from auth.permissions where code like 'ehr.ed.%')
      or exists (select 1 from auth.role_permissions where permission_code like 'ehr.ed.%') then
     raise exception using errcode = '55000',
-      message = '0169: the role table is not in the reviewed state (an emergency board code or row is there, '
-        || 'but not exactly what 0169 leaves); nothing applied';
+      message = '0164: the role table is not in the reviewed state (an emergency board code or row is there, '
+        || 'but not exactly what 0164 leaves); nothing applied';
   end if;
 
   select string_agg(code, ', ' order by code) into v_missing
     from (values ('receptionist'), ('nurse'), ('clinician'), ('doctor')) wanted(code)
    where not exists (select 1 from auth.roles role_row where role_row.code = wanted.code and role_row.active);
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0169: role missing or inactive: ' || v_missing;
+    raise exception using errcode = '55000', message = '0164: role missing or inactive: ' || v_missing;
   end if;
   select string_agg(wanted.role_code || ' ' || wanted.permission_code, ', '
                     order by wanted.role_code, wanted.permission_code) into v_missing
@@ -196,14 +196,14 @@ begin
                        and permission_row.active);
   if v_missing is not null then
     raise exception using errcode = '55000',
-      message = '0169: these roles do not hold 0135''s pair (every ED function needs it): ' || v_missing;
+      message = '0164: these roles do not hold 0135''s pair (every ED function needs it): ' || v_missing;
   end if;
   if to_regprocedure('auth.membership_has_permission(text,uuid,uuid,text)') is null
      or (select md5(proc.prosrc) from pg_proc proc
           where proc.oid = to_regprocedure('auth.membership_has_permission(text,uuid,uuid,text)'))
         is distinct from v_permission_check_md5 then
     raise exception using errcode = '55000',
-      message = '0169: auth.membership_has_permission is not as 0001-0151 leave it; nothing applied';
+      message = '0164: auth.membership_has_permission is not as 0001-0151 leave it; nothing applied';
   end if;
 
   select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text, ','
@@ -212,10 +212,10 @@ begin
 
   -- 2. F1. The four codes.
   insert into auth.permissions (code, description) values
-    ('ehr.ed.read', 'See this facility''s emergency department board (ED-1, 0169)'),
-    ('ehr.ed.arrive', 'Put patients on this facility''s emergency department board, and cancel an arrival made in error (ED-1, 0169)'),
-    ('ehr.ed.triage', 'Triage, record the presenting complaint, move patients, link the visit and record that a patient left, on the emergency department board (ED-1, 0169)'),
-    ('ehr.ed.disposition', 'Record where an emergency department patient goes next (ED-1, 0169)');
+    ('ehr.ed.read', 'See this facility''s emergency department board (ED-1, 0164)'),
+    ('ehr.ed.arrive', 'Put patients on this facility''s emergency department board, and cancel an arrival made in error (ED-1, 0164)'),
+    ('ehr.ed.triage', 'Triage, record the presenting complaint, move patients, link the visit and record that a patient left, on the emergency department board (ED-1, 0164)'),
+    ('ehr.ed.disposition', 'Record where an emergency department patient goes next (ED-1, 0164)');
 
   -- F2. The thirteen rows (Q-ED-2 A).
   insert into auth.role_permissions (role_code, permission_code) values
@@ -233,9 +233,9 @@ begin
   )
   select v_correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', v_reason, 'migration',
-         'hid-0169',
+         'hid-0164',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0169', 'decision', 'Q-ED-2 A (recommended option)')
+           'migration', '0164', 'decision', 'Q-ED-2 A (recommended option)')
     from auth.role_permissions grant_row
    where grant_row.permission_code like 'ehr.ed.%'
    order by grant_row.role_code collate "C", grant_row.permission_code collate "C";
@@ -252,7 +252,7 @@ begin
         is distinct from v_rows_before
      or (select count(*) from auth.permissions where code like 'ehr.ed.%' and active) <> 4
      or v_audited <> 13 then
-    raise exception using errcode = '55000', message = '0169: post-check failed';
+    raise exception using errcode = '55000', message = '0164: post-check failed';
   end if;
 
   -- What the rows give, at real (not sealed) facilities: the active memberships that gain each code.
@@ -268,7 +268,7 @@ begin
      and grant_row.permission_code like 'ehr.ed.%'
      and not identity.sealed_demo_facility(membership.facility_id)
      and not identity.sealed_qa_facility(membership.facility_id);
-  raise notice '0169: the emergency department board codes are given (Q-ED-2 A): at real facilities ehr.ed.read is now held by % active staff memberships, ehr.ed.arrive by %, ehr.ed.triage by %, ehr.ed.disposition by %; thirteen role rows, thirteen audit rows.',
+  raise notice '0164: the emergency department board codes are given (Q-ED-2 A): at real facilities ehr.ed.read is now held by % active staff memberships, ehr.ed.arrive by %, ehr.ed.triage by %, ehr.ed.disposition by %; thirteen role rows, thirteen audit rows.',
     v_read_gain, v_arrive_gain, v_triage_gain, v_disposition_gain;
 end
 $ed0169$;

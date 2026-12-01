@@ -11,9 +11,9 @@ import type {
 } from './ed-board.dto';
 
 /**
- * ED-1 (0168, 0169): the emergency department board.
+ * ED-1 (0163, 0164): the emergency department board.
  *
- * Every route works through 0168's SECURITY DEFINER functions, which check the
+ * Every route works through 0163's SECURITY DEFINER functions, which check the
  * caller (an active membership here, ehr.ed.read and the route's own code,
  * 0135's pair ehr.encounter.read and ehr.encounter.write, the purpose, the
  * facility's seal), decide, and audit in the request's transaction, refusals
@@ -22,7 +22,7 @@ import type {
  * second scale) and assignee are the waiting-list row's own fields.
  *
  * Built at the recommended options, not yet answered by the owner: Q-ED-1 A
- * (one list), Q-ED-2 A (who uses the board, 0169), Q-ED-3 A (an emergency
+ * (one list), Q-ED-2 A (who uses the board, 0164), Q-ED-3 A (an emergency
  * search with the member's own break-glass grant may put the patient on the
  * board), Q-ED-4 A (a short complaint, never shown to the front desk), Q-ED-5 A
  * (two-step disposition), Q-ED-6 A (the admission request is kept until wards
@@ -543,11 +543,11 @@ export function translate(error: unknown): unknown {
     }
   }
   if (code === '40P01') {
-    // A close on the waiting list at the same moment as a board write for the same patient (0168's header).
+    // A close on the waiting list at the same moment as a board write for the same patient (0163's header).
     return new DomainProblem(412, 'ED_VERSION_CONFLICT', ED_MESSAGES.versionConflict);
   }
   if (code === '42883' || code === '42P01') {
-    // A new image on a schema without 0168: the routes stay closed until the migration is applied.
+    // A new image on a schema without 0163: the routes stay closed until the migration is applied.
     return notAvailable();
   }
   return error;

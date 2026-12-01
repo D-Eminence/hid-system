@@ -1,8 +1,8 @@
--- 0164 BILL-1 (Release D): bills, bill lines, payments, HMO cover and the
+-- 0159 BILL-1 (Release D): bills, bill lines, payments, HMO cover and the
 -- bill's own log, with the bill commands and reads. Written on
 -- claude/sprint-billing-backend (staging at 95fa1e52, 0001-0151 applied)
--- after 0162 and 0163 in the same pull request. Provisional number (Release
--- D block 0162-0167); nothing here reads 0152-0154. No migration number
+-- after 0157 and 0158 in the same pull request. Provisional number (Release
+-- D block 0157-0162); nothing here reads 0152-0154. No migration number
 -- appears inside a function body. The declaration is signed separately.
 --
 -- Owner decisions: the sprint approval of 25 November 2026 (BILL-1 A as
@@ -25,7 +25,7 @@
 --    status; deferral (reason emergency, inpatient or unknown_patient, by
 --    system or staff); void; hand-over of a counter sale; the outside
 --    prescriber a counter sale of a prescription-only medicine was sold on
---    (0166 writes it; a counter sale only). A bill with live lines and
+--    (0161 writes it; a counter sale only). A bill with live lines and
 --    nothing left to pay is paid, even when every line is free (a sale of
 --    free programme medicines is handed over like any other). An anonymous
 --    bill is a pharmacy counter sale or a walk-in lab bill (the lab keeps
@@ -43,11 +43,11 @@
 --    pharmacy, lab, counter, manual), the work item (unique while not
 --    cancelled, so a work item gets at most one automatic line), a "check
 --    quantity" mark, cancellation with reason and member, the dispensing
---    the line bills (0167 records on a pharmacy line the first dispensing of
+--    the line bills (0162 records on a pharmacy line the first dispensing of
 --    its work item made while the line is live; unique; no foreign key, as
---    0167 writes it in the dispensing's BEFORE INSERT trigger and pharmacy
+--    0162 writes it in the dispensing's BEFORE INSERT trigger and pharmacy
 --    dispensings are never deleted), and when that
---    dispensing was reversed (0167 then always cancels the line, so its
+--    dispensing was reversed (0162 then always cancels the line, so its
 --    unpaid balance is never asked for, and what was collected for it is
 --    left as the bill's refund due). A reversal of any other dispensing of
 --    the same work item (a refill, if refills are recorded as further
@@ -55,7 +55,7 @@
 -- T3 commercial.payments: cash, pos, transfer, waiver, online; status
 --    recorded, pending_check (a transfer until a second person confirms it)
 --    or confirmed; a receipt number unique per facility; the till day it was
---    taken in and the till day its void was recorded in (0165 adds their
+--    taken in and the till day its void was recorded in (0160 adds their
 --    foreign keys); the paper receipt number of the downtime book (BILL-6);
 --    void columns. A void has a reason and a member other than the one who
 --    took it; a waiver has a reason and the bill line it is for (and only a
@@ -115,16 +115,16 @@
 -- Locks: SHARE ROW EXCLUSIVE NOWAIT on identity.facilities,
 -- identity.staff_facility_memberships, identity.patients, ehr.visit_queue,
 -- commercial.catalogue_items and commercial.facility_hmos (the new tables'
--- foreign keys; 0163's two are checked to exist first), in one attempt made
+-- foreign keys; 0158's two are checked to exist first), in one attempt made
 -- up to 50 times 100 ms apart, or once when this transaction holds an
--- earlier file's locks; busy refusals begin "0164: ". Readers go on; writers
+-- earlier file's locks; busy refusals begin "0159: ". Readers go on; writers
 -- of those six tables wait for the commit (milliseconds).
 --
 -- Old services: nothing calls the new functions. New services on a schema
 -- without it: 503 BILLING_UNAVAILABLE.
 --
--- Undo (docs/rollback/0164_bills_payments_and_hmo_cover.md): drop F2, F1 and
--- the five tables (after 0165-0167's undo).
+-- Undo (docs/rollback/0159_bills_payments_and_hmo_cover.md): drop F2, F1 and
+-- the five tables (after 0160-0162's undo).
 
 do $pre$
 declare
@@ -168,9 +168,9 @@ declare
   present integer;
   differing text;
 begin
-  -- 0163's two tables are locked below (the new tables' foreign keys), so they must be there first.
+  -- 0158's two tables are locked below (the new tables' foreign keys), so they must be there first.
   if to_regclass('commercial.catalogue_items') is null or to_regclass('commercial.facility_hmos') is null then
-    raise exception using errcode = '55000', message = '0164: 0001-0151, 0162 and 0163 must be applied first';
+    raise exception using errcode = '55000', message = '0159: 0001-0151, 0157 and 0158 must be applied first';
   end if;
   loop
     attempt := attempt + 1;
@@ -182,14 +182,14 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0164: identity.facilities, identity.staff_facility_memberships, identity.patients, '
+          message = '0159: identity.facilities, identity.staff_facility_memberships, identity.patients, '
             || 'ehr.visit_queue, commercial.catalogue_items or commercial.facility_hmos is busy, and this transaction '
             || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
             || 'again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0164: identity.facilities, identity.staff_facility_memberships, identity.patients, '
+          message = '0159: identity.facilities, identity.staff_facility_memberships, identity.patients, '
             || 'ehr.visit_queue, commercial.catalogue_items or commercial.facility_hmos stayed busy for 5 seconds; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
@@ -201,7 +201,7 @@ begin
      or to_regprocedure('commercial.caller(text)') is null or to_regclass('ehr.visit_queue') is null
      or to_regprocedure('identity.patient_record_kind(uuid)') is null
      or to_regprocedure('identity.own_facility_basis(uuid,uuid)') is null then
-    raise exception using errcode = '55000', message = '0164: 0001-0151, 0162 and 0163 must be applied first';
+    raise exception using errcode = '55000', message = '0159: 0001-0151, 0157 and 0158 must be applied first';
   end if;
   select count(*) into present from jsonb_object_keys(made) signature where to_regprocedure(signature) is not null;
   if present > 0 or to_regclass('commercial.bills') is not null then
@@ -209,10 +209,10 @@ begin
      where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(pinned.signature))
            is distinct from pinned.digest;
     if differing is null and present = (select count(*) from jsonb_object_keys(made)) then
-      raise exception using errcode = '55000', message = '0164: already applied';
+      raise exception using errcode = '55000', message = '0159: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0164: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
+      message = '0159: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
   end if;
   -- The columns of ehr.visit_queue it reads, by name and type.
   if (select count(*) from pg_attribute attribute_row
@@ -221,7 +221,7 @@ begin
          and attribute_row.attname || ' ' || format_type(attribute_row.atttypid, attribute_row.atttypmod) in (
            'id uuid', 'facility_id uuid', 'patient_id uuid', 'queue_day date', 'triage_level smallint',
            'closed_at timestamp with time zone', 'checked_in_at timestamp with time zone')) <> 7 then
-    raise exception using errcode = '55000', message = '0164: ehr.visit_queue is not as 0135 made it';
+    raise exception using errcode = '55000', message = '0159: ehr.visit_queue is not as 0135 made it';
   end if;
 end
 $pre$;
@@ -750,7 +750,7 @@ $$;
 
 -- Adds a line to a locked bill at the item's cash price now (BILL-15). A
 -- counter sale takes no line once handed over (its goods have gone), and a
--- prescription-only medicine only as a counter-sale line (0166's
+-- prescription-only medicine only as a counter-sale line (0161's
 -- pharmacy.counter_sale_create) on a sale with its outside prescriber.
 create function commercial.bill_line_put(requested_bill uuid, requested_item uuid, quantity_value integer,
   origin_value text, work_kind_value text, work_id_value uuid, check_value boolean, note_value text, member_value uuid,
@@ -1257,7 +1257,7 @@ $$;
 -- Puts an anonymous counter-sale bill on a Health ID: a patient lookup,
 -- audited; only the bill moves, no clinical record is written. Owner, 26
 -- November 2026 (Rahman's item 7): only staff who hold
--- pharmacy.walk-in.create (who find the patient as the walk-in does, 0166)
+-- pharmacy.walk-in.create (who find the patient as the walk-in does, 0161)
 -- or the front desk's identity.registration.write (who find by a Health ID
 -- alone only this facility's own patients, identity.own_facility_basis, as
 -- 0132's desk search does; another is PATIENT_NOT_FOUND, never named). A
@@ -1583,11 +1583,11 @@ end
 $grants$;
 
 comment on table commercial.bills is
-  '0164 (BILL-1): one bill per visit (waiting-list entry) or counter sale; source visit, pharmacy or lab; totals kept by the definer functions under FOR UPDATE (commercial.bill_totals_agree checks them); deferred by the system for unknown patients and triage 1-2 (BILL-3). Never deleted.';
+  '0159 (BILL-1): one bill per visit (waiting-list entry) or counter sale; source visit, pharmacy or lab; totals kept by the definer functions under FOR UPDATE (commercial.bill_totals_agree checks them); deferred by the system for unknown patients and triage 1-2 (BILL-3). Never deleted.';
 comment on table commercial.payments is
-  '0164 (BILL-1): money received (cash, POS, transfer, online) and waivers, with a gap-free receipt number per facility and year (BILL-16). A void keeps the row and its number, by a member other than the one who took it (BILL-4). HMO cover is never here (BILL-8).';
+  '0159 (BILL-1): money received (cash, POS, transfer, online) and waivers, with a gap-free receipt number per facility and year (BILL-16). A void keeps the row and its number, by a member other than the one who took it (BILL-4). HMO cover is never here (BILL-8).';
 comment on table commercial.hmo_covers is
-  '0164 (BILL-8, recommended option): what an HMO is to pay: owed by the HMO until a claim is accepted (Release 2); never money received, never in a day''s totals, no receipt.';
+  '0159 (BILL-8, recommended option): what an HMO is to pay: owed by the HMO until a claim is accepted (Release 2); never money received, never in a day''s totals, no receipt.';
 
 -- Post-checks: the functions (md5, owner, search_path, SECURITY DEFINER, grants), and each new table's
 -- row-level security, its one policy (permissive, for PUBLIC, its USING and WITH CHECK rule), its ACL and its
@@ -1655,21 +1655,21 @@ begin
   select jsonb_object_agg(signature, md5(proc.prosrc)) into computed
     from unnest(own) signature join pg_proc proc on proc.oid = to_regprocedure(signature);
   if (select count(*) from jsonb_object_keys(computed)) <> cardinality(own) then
-    raise exception using errcode = '55000', message = '0164: post-check failed: a function is missing';
+    raise exception using errcode = '55000', message = '0159: post-check failed: a function is missing';
   end if;
   if made = '{}'::jsonb then
-    raise notice '0164 made: %', computed;
+    raise notice '0159 made: %', computed;
   elsif computed is distinct from made then
     select string_agg(key, ', ') into differing from (
       select key from jsonb_each_text(made) where computed->>key is distinct from value
       union select key from jsonb_each_text(computed) where made->>key is null) keys;
-    raise exception using errcode = '55000', message = '0164: post-check failed: functions differ: ' || differing;
+    raise exception using errcode = '55000', message = '0159: post-check failed: functions differ: ' || differing;
   end if;
   if exists (select 1 from jsonb_object_keys(computed) signature, pg_proc proc
               where proc.oid = to_regprocedure(signature)
                 and (proc.proowner <> owner_oid or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']
                      or proc.prosecdef <> (signature = any (granted)))) then
-    raise exception using errcode = '55000', message = '0164: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
+    raise exception using errcode = '55000', message = '0159: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
   end if;
   if exists (select 1 from jsonb_object_keys(computed) signature, pg_proc proc,
                lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
@@ -1678,7 +1678,7 @@ begin
                      or (pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime')
                          and not (signature = 'commercial.work_item_bills(text,uuid[])'
                                   and pg_get_userbyid(acl.grantee) in ('hid_pharmacy_runtime', 'hid_lab_runtime'))))) then
-    raise exception using errcode = '55000', message = '0164: post-check failed: a function is granted to another role';
+    raise exception using errcode = '55000', message = '0159: post-check failed: a function is granted to another role';
   end if;
   if (select count(*) from pg_class relation
        where relation.oid = any (select to_regclass(name) from unnest(tables) name)
@@ -1701,7 +1701,7 @@ begin
                     else 'no_delete:11:O:0::true:platform.reject_mutation(),' end
                || 'no_truncate:34:O:0::true:platform.reject_mutation()')
      <> cardinality(tables) then
-    raise exception using errcode = '55000', message = '0164: post-check failed: a table''s row-level security, policy, ACL or triggers';
+    raise exception using errcode = '55000', message = '0159: post-check failed: a table''s row-level security, policy, ACL or triggers';
   end if;
 end
 $post$;

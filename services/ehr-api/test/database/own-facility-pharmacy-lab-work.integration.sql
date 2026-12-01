@@ -508,7 +508,7 @@ begin
   -- reads as the owner too (today ehr.order_belongs_to, called by
   -- ehr.list_order_routes_for_order and ehr.order_route_summaries after
   -- ehr.order_route_reader's read consent test; 0133 D5), so whoever adds
-  -- one adds it to D5's analysis by hand. BILL-1's 0167 adds
+  -- one adds it to D5's analysis by hand. BILL-1's 0162 adds
   -- commercial.hook_pharmacy_acceptance(), the pharmacist acceptance's billing
   -- hook: it reads only the accepted prescription's quantity to dispense and
   -- unit, in the acceptance's own transaction, to price its bill line; it

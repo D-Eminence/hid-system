@@ -88,7 +88,7 @@ function staffRequest(permissions: string[], purpose = 'direct-care'): HidReques
   } as unknown as HidRequest;
 }
 
-describe('ED-1 the emergency department board (0168, 0169)', () => {
+describe('ED-1 the emergency department board (0163, 0164)', () => {
   const original = { ...process.env };
   const base = { NODE_ENV: 'test', DATABASE_URL: 'postgresql://ehr:test@localhost:5432/hid',
     CORS_ORIGINS: 'http://localhost:3000', STORAGE_MODE: 'disabled' };
@@ -474,7 +474,7 @@ describe('ED-1 the emergency department board (0168, 0169)', () => {
     });
   });
 
-  describe('the waiting list (EHR-C7) with 0168', () => {
+  describe('the waiting list (EHR-C7) with 0163', () => {
     it('marks the rows on the board with their ED record', async () => {
       const queueRow = (id: string) => ({ entry_id: id, patient_id: patientId, full_name: 'Tunde Boardone', sex: 'male',
         date_of_birth: '1984-03-09', health_id_last4: 'BB33', stage: 'ready', triage_level: 2, assigned_membership_id: null,

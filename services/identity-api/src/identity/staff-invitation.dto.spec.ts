@@ -34,7 +34,7 @@ const token = 'Ab3_-Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LzXcVbNm';
 const invitationId = '3f2a9c1b-7d4e-4a5b-8c6d-0e1f2a3b4c5d';
 
 describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
-  // BILL-5 (0162): cashier and billing_officer for hospitals and clinics; cashier for laboratories and pharmacies.
+  // BILL-5 (0157): cashier and billing_officer for hospitals and clinics; cashier for laboratories and pharmacies.
   it('invitable roles by organization type and product', () => {
     for (const type of ['hospital', 'clinic']) {
       for (const product of ['ehr', 'migrate', 'laboratory', 'pharmacy']) {

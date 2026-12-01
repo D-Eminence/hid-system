@@ -1,10 +1,10 @@
--- 0166 BILL-1 (Release D): pharmacy point-of-care stock (POINT_OF_CARE_SPEC
+-- 0161 BILL-1 (Release D): pharmacy point-of-care stock (POINT_OF_CARE_SPEC
 -- section 5) and counter sales with their hand-over (section 4, counter
 -- only). Written on claude/sprint-billing-backend (staging at 95fa1e52,
--- 0001-0151 applied) after 0162-0165 in the same pull request. Provisional
--- number (Release D block 0162-0167); nothing here reads 0152-0154. No
+-- 0001-0151 applied) after 0157-0160 in the same pull request. Provisional
+-- number (Release D block 0157-0162); nothing here reads 0152-0154. No
 -- migration number appears inside a function body. The declaration is
--- signed separately. Ola reviews this file and 0167 (the pharmacy and lab
+-- signed separately. Ola reviews this file and 0162 (the pharmacy and lab
 -- hooks); Rahman gives the final database check.
 --
 -- Owner decisions: the sprint approval of 25 November 2026, the challenger's
@@ -64,16 +64,16 @@
 --
 -- Locks: SHARE ROW EXCLUSIVE NOWAIT on identity.facilities,
 -- identity.staff_facility_memberships and commercial.catalogue_items (the
--- new foreign keys; 0163's table), in one attempt made up to 50 times 100 ms
+-- new foreign keys; 0158's table), in one attempt made up to 50 times 100 ms
 -- apart, or once when this transaction holds an earlier file's locks; busy
--- refusals begin "0166: ". Nothing of pharmacy's existing tables is locked or
--- changed here (0167 adds the dispensing hooks).
+-- refusals begin "0161: ". Nothing of pharmacy's existing tables is locked or
+-- changed here (0162 adds the dispensing hooks).
 --
 -- Old services: nothing calls the new functions. New services on a schema
 -- without it: 503 BILLING_UNAVAILABLE.
 --
--- Undo (docs/rollback/0166_pharmacy_point_of_care_stock.md): drop F2, F1 and
--- the six tables (after 0167's undo).
+-- Undo (docs/rollback/0161_pharmacy_point_of_care_stock.md): drop F2, F1 and
+-- the six tables (after 0162's undo).
 
 do $pre$
 declare
@@ -105,7 +105,7 @@ declare
 begin
   if to_regclass('commercial.till_days') is null or to_regprocedure('commercial.bill_line_put(uuid,uuid,integer,text,text,uuid,boolean,text,uuid,text,text)') is null
      or to_regclass('pharmacy.dispensings') is null then
-    raise exception using errcode = '55000', message = '0166: 0001-0151 and 0162-0165 must be applied first';
+    raise exception using errcode = '55000', message = '0161: 0001-0151 and 0157-0160 must be applied first';
   end if;
   loop
     attempt := attempt + 1;
@@ -116,13 +116,13 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0166: identity.facilities, identity.staff_facility_memberships or commercial.catalogue_items is '
+          message = '0161: identity.facilities, identity.staff_facility_memberships or commercial.catalogue_items is '
             || 'busy, and this transaction already holds an earlier migration''s locks, so it does not wait; nothing '
             || 'applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0166: identity.facilities, identity.staff_facility_memberships or commercial.catalogue_items '
+          message = '0161: identity.facilities, identity.staff_facility_memberships or commercial.catalogue_items '
             || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -134,10 +134,10 @@ begin
      where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(pinned.signature))
            is distinct from pinned.digest;
     if differing is null and present = (select count(*) from jsonb_object_keys(made)) then
-      raise exception using errcode = '55000', message = '0166: already applied';
+      raise exception using errcode = '55000', message = '0161: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0166: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
+      message = '0161: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
   end if;
 end
 $pre$;
@@ -925,9 +925,9 @@ end
 $grants$;
 
 comment on table pharmacy.stock_batches is
-  '0166 (POC section 5, BILL-12): stock by batch and expiry in whole units of the item''s stock unit; issued expiry-first, never from an expired batch; on hand equals the sum of its movements (pharmacy.stock_ledger_agrees).';
+  '0161 (POC section 5, BILL-12): stock by batch and expiry in whole units of the item''s stock unit; issued expiry-first, never from an expired batch; on hand equals the sum of its movements (pharmacy.stock_ledger_agrees).';
 comment on table pharmacy.stock_movements is
-  '0166: the append-only stock ledger: receipt, adjustment, dispensing, counter_sale (a dispensing reversal moves no stock; what comes back is counted back). No patient.';
+  '0161: the append-only stock ledger: receipt, adjustment, dispensing, counter_sale (a dispensing reversal moves no stock; what comes back is counted back). No patient.';
 
 -- Post-checks: the functions (md5, owner, search_path, SECURITY DEFINER, grants), and each new table's
 -- row-level security, its one policy (permissive, for PUBLIC, its USING and WITH CHECK rule), its ACL and its
@@ -975,26 +975,26 @@ begin
   select jsonb_object_agg(signature, md5(proc.prosrc)) into computed
     from unnest(own) signature join pg_proc proc on proc.oid = to_regprocedure(signature);
   if (select count(*) from jsonb_object_keys(computed)) <> cardinality(own) then
-    raise exception using errcode = '55000', message = '0166: post-check failed: a function is missing';
+    raise exception using errcode = '55000', message = '0161: post-check failed: a function is missing';
   end if;
   if made = '{}'::jsonb then
-    raise notice '0166 made: %', computed;
+    raise notice '0161 made: %', computed;
   elsif computed is distinct from made then
     select string_agg(key, ', ') into differing from jsonb_each_text(made) where computed->>key is distinct from value;
-    raise exception using errcode = '55000', message = '0166: post-check failed: functions differ: ' || differing;
+    raise exception using errcode = '55000', message = '0161: post-check failed: functions differ: ' || differing;
   end if;
   if exists (select 1 from unnest(own) signature, pg_proc proc
               where proc.oid = to_regprocedure(signature)
                 and (proc.proowner <> owner_oid or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']
                      or proc.prosecdef <> (signature = any (granted)))) then
-    raise exception using errcode = '55000', message = '0166: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
+    raise exception using errcode = '55000', message = '0161: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
   end if;
   if exists (select 1 from unnest(own) signature, pg_proc proc,
                lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.oid = to_regprocedure(signature) and acl.grantee <> proc.proowner
                 and (acl.grantee = 0 or not (signature = any (granted))
                      or pg_get_userbyid(acl.grantee) not in ('hid_pharmacy_runtime', 'hid_schema_test_runtime'))) then
-    raise exception using errcode = '55000', message = '0166: post-check failed: a function is granted to another role';
+    raise exception using errcode = '55000', message = '0161: post-check failed: a function is granted to another role';
   end if;
   if (select count(*) from pg_class relation
        where relation.oid = any (select to_regclass(name) from unnest(tables) name)
@@ -1017,7 +1017,7 @@ begin
                     else 'no_delete:11:O:0::true:platform.reject_mutation(),' end
                || 'no_truncate:34:O:0::true:platform.reject_mutation()')
      <> cardinality(tables) then
-    raise exception using errcode = '55000', message = '0166: post-check failed: a table''s row-level security, policy, ACL or triggers';
+    raise exception using errcode = '55000', message = '0161: post-check failed: a table''s row-level security, policy, ACL or triggers';
   end if;
 end
 $post$;

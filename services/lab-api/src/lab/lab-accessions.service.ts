@@ -175,7 +175,7 @@ export class LabAccessionsService {
 }
 
 /**
- * BILL-1 (0167): the collection gate's refusal when the facility's pay-before
+ * BILL-1 (0162): the collection gate's refusal when the facility's pay-before
  * for lab is on (off everywhere until the clinical lead signs BILL-3) and the
  * test's bill is neither paid nor deferred. The words are the billing
  * contract's (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Errors).

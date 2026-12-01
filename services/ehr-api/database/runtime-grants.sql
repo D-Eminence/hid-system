@@ -2181,13 +2181,13 @@ revoke all on function
 revoke all on ehr.appointment_email_outbox, ehr.appointment_sms_outbox from public;
 
 -- Patient billing release 1 with pharmacy point-of-care stock (BILL-1,
--- 0162-0167), exactly as those files grant and revoke them: the commercial
+-- 0157-0162), exactly as those files grant and revoke them: the commercial
 -- schema's command and read functions (SECURITY DEFINER; each checks the
 -- member's code at the session facility) to the EHR runtime and the schema
 -- test runtime; the work items' bills to the Lab and Pharmacy runtimes; the
 -- stock and counter-sale functions to the Pharmacy runtime. No runtime holds
 -- any privilege on a commercial table or on the pharmacy stock tables, the
--- helpers or the hook functions of 0167, which their triggers run as their
+-- helpers or the hook functions of 0162, which their triggers run as their
 -- owner.
 grant usage on schema commercial to hid_ehr_runtime, hid_pharmacy_runtime, hid_lab_runtime, hid_schema_test_runtime;
 grant execute on function commercial.billing_switched_on(boolean),
@@ -2215,15 +2215,15 @@ grant execute on function pharmacy.stock_list(text, text, integer),
   pharmacy.counter_sale_create(jsonb, text, text), pharmacy.sale_hand_over(uuid, bigint, text, text),
   pharmacy.stock_for_codes(jsonb) to hid_pharmacy_runtime, hid_schema_test_runtime;
 
--- The emergency department board (0168, ED-1 of Release D; built at the
+-- The emergency department board (0163, ED-1 of Release D; built at the
 -- recommended options Q-ED-1 A, Q-ED-3 A, Q-ED-4 A, Q-ED-5 A, Q-ED-6 A and
--- Q-ED-7 A, not yet answered by the owner), exactly as 0168 grants and revokes
+-- Q-ED-7 A, not yet answered by the owner), exactly as 0163 grants and revokes
 -- them: arrival, the board, one record, triage, move, the visit link, the
 -- disposition, leave, cancel, the waiting list's helper and the waiting
 -- list's update while the board is switched off to the EHR runtime only. No privilege for any runtime on ehr.ed_attendances,
 -- ehr.ed_attendance_events or the history's sequence (only these functions
 -- read and write them, as their owner), and none on the card, caller, audit and idempotency helpers, the
--- history's immutability trigger or the waiting-list close mirror. 0169 (who
+-- history's immutability trigger or the waiting-list close mirror. 0164 (who
 -- holds the four codes) adds no grant.
 grant execute on function
   ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text),
@@ -2257,7 +2257,7 @@ revoke all on function
   ehr.visit_queue_ed_close_mirror(),
   ehr.visit_queue_ed_guard() from public;
 revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
--- The history's identity sequence (sequence_no): 0168 grants nothing on it and
+-- The history's identity sequence (sequence_no): 0163 grants nothing on it and
 -- only the history's owner uses it, but the schema-wide grants above (USAGE and
 -- SELECT on all sequences in schema ehr, to hid_ehr_runtime and to
 -- hid_schema_test_runtime) would give both its last_value, a platform-wide

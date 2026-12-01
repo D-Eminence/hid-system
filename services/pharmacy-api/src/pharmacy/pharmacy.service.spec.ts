@@ -156,7 +156,7 @@ describe('PharmacyService', () => {
     expect(query.mock.calls.every(([sql]) => !/^update pharmacy\.work_items/i.test(String(sql).trim()))).toBe(true);
   });
 
-  it('BILL-1 (0167): passes the batch to the hook and answers its pay-before refusal, audited after the rollback', async () => {
+  it('BILL-1 (0162): passes the batch to the hook and answers its pay-before refusal, audited after the rollback', async () => {
     const refusal = Object.assign(new Error('PAYMENT_REQUIRED'), { code: 'HB409' });
     const query = jest.fn().mockResolvedValueOnce({ rows: [workRow] })
       .mockResolvedValueOnce({ rows: [{ outcome: 'none', route_id: null, work_item_id: ids.work }] })

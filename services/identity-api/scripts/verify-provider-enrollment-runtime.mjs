@@ -2111,7 +2111,7 @@ try {
   assert.deepEqual(pendingStaff.body.inviteOptions.roles, [{ code: 'doctor', licenceBody: 'MDCN' },
     { code: 'nurse', licenceBody: 'NMCN' }, { code: 'lab', licenceBody: 'MLSCN' },
     { code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null },
-    // BILL-5 (0162): cashier and billing officer, with no licence.
+    // BILL-5 (0157): cashier and billing officer, with no licence.
     { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);
   assert.equal(pendingStaff.body.inviteOptions.attestation.version, 'facility-staff-attestation-v1');
   assert.deepEqual(pendingStaff.body.members.map(member => [member.accountId, member.isAdministrator, member.isSelf,
@@ -2641,7 +2641,7 @@ try {
   const governedAdmin = await signedIn(governedFixture.email, invitationPassword, 'ehr', governedFixture.facilityId);
   const governedView = await facilityPermissions(governedAdmin, governedFixture.facilityId);
   assert.deepEqual(governedView.permissions, await permissionsOf('org_admin'));
-  // BILL-1 (0162): org_admin's nine and the ten billing codes.
+  // BILL-1 (0157): org_admin's nine and the ten billing codes.
   assert.equal(governedView.permissions.length, 19);
   assert.equal(governedView.selfService, undefined, 'A governed facility carries selfService');
   expectProblem(await staffCall(governedAdmin, 'get', '/identity/facility-staff'), 403, 'STAFF_MANAGEMENT_NOT_AVAILABLE');

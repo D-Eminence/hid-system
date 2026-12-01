@@ -1,14 +1,14 @@
--- 0167 BILL-1 (Release D): the billing and stock hooks on the live pharmacy,
+-- 0162 BILL-1 (Release D): the billing and stock hooks on the live pharmacy,
 -- lab and waiting-list tables. Written on claude/sprint-billing-backend
--- (staging at 95fa1e52, 0001-0151 applied) after 0162-0166 in the same pull
--- request. Provisional number (Release D block 0162-0167); nothing here reads
+-- (staging at 95fa1e52, 0001-0151 applied) after 0157-0161 in the same pull
+-- request. Provisional number (Release D block 0157-0162); nothing here reads
 -- 0152-0154. With ORD-12's 0154 refills (further dispensings of one work
 -- item), a work item keeps one automatic line, which bills its first
 -- dispensing only (H5 records which); a refill of a billed work item is
 -- refused until refills are billed (ORD-12's follow-up, H5), and a reversal
 -- of any dispensing but the billed one leaves the line alone (H6). No
 -- migration number appears inside a function body. The declaration is signed
--- separately. Ola reviews this file and 0166 (the pharmacy and lab hooks);
+-- separately. Ola reviews this file and 0161 (the pharmacy and lab hooks);
 -- Rahman gives the final database check.
 --
 -- Owner decisions: the sprint approval of 25 November 2026 (BILL-1 A,
@@ -30,7 +30,7 @@
 -- H1 ehr.visit_queue AFTER INSERT (zz_billing_check_in): when the facility's
 --    settings name a check-in charge item that is still active, the visit's
 --    bill is opened with that line (origin check_in). A new bill for an entry
---    at triage level 1 or 2 is deferred "emergency" by the system (0164's
+--    at triage level 1 or 2 is deferred "emergency" by the system (0159's
 --    commercial.bill_new), and for an unknown patient "unknown_patient".
 -- H2 ehr.visit_queue AFTER UPDATE OF triage_level (zz_billing_triage): an
 --    entry raised to triage level 1 or 2 defers its bill "emergency" (by the
@@ -38,11 +38,11 @@
 -- H3 pharmacy.work_item_acceptances AFTER INSERT (zz_billing_acceptance):
 --    the accepted prescription's code (system and code) is matched to the
 --    facility's active priced drug item; a line is added to the patient's
---    visit bill (0164's commercial.bill_for_work) with the prescription's
+--    visit bill (0159's commercial.bill_for_work) with the prescription's
 --    quantity to dispense when it is a whole number in the item's stock unit,
 --    else quantity 1 and "check quantity". No match: the code is counted in
 --    commercial.unpriced_code_hits (no patient, no person), and no line. The
---    match is by the code pair exactly, so ORD-7's facility items (0155,
+--    match is by the code pair exactly, so ORD-7's facility items (not yet released,
 --    HID-FACILITY and the item's id) are priced and stock-kept as national
 --    codes are (coordinator decision, option 2, #258, 25 November 2026); a
 --    HID-FACILITY code that is not one of this facility's own items (another
@@ -58,7 +58,7 @@
 --    FOR SHARE, so a payment or void on it waits for the dispensing, or the
 --    dispensing for it); then, for a
 --    stock-kept item, the quantity in the item's stock unit and whole (HB409
---    STOCK_UNIT_MISMATCH) taken expiry first (0166's
+--    STOCK_UNIT_MISMATCH) taken expiry first (0161's
 --    pharmacy.take_stock_expiry_first; HB409 OUT_OF_STOCK takes nothing). The
 --    batch named by pharmacy-api in hid.stock_batch_id (transaction-local) is
 --    used when set; what was taken is left in hid.stock_taken for the
@@ -68,7 +68,7 @@
 --    refused HB409 REFILL_BILLING_NOT_AVAILABLE until refills are billed
 --    (ORD-12's follow-up); a work item with no line is never refused. Before
 --    the stock, once past the gate: the work item's live automatic line that
---    bills no dispensing yet records this one (0164's
+--    bills no dispensing yet records this one (0159's
 --    commercial.bill_lines.dispensing_id), so a line bills exactly the first
 --    dispensing of its work item.
 -- H6 pharmacy.dispensing_reversals BEFORE INSERT (zz_billing_reversal): the
@@ -78,7 +78,7 @@
 --    ("Dispensing reversed"), whether it was unpaid, part paid or paid: its
 --    unpaid balance is never asked for, and pay-before never holds up the
 --    corrected medicine for it. What was collected beyond the bill's new
---    total is left on the bill (0164's bill_recompute) as refund due (the
+--    total is left on the bill (0159's bill_recompute) as refund due (the
 --    patient's money, given back first) and cover over the bill (a waiver or
 --    HMO cover to cancel and record again); billing staff see the refund on
 --    the bill and on the work item's badge. A later line on the same bill
@@ -97,7 +97,7 @@
 -- pharmacy.dispensings, pharmacy.dispensing_reversals and lab.specimens, ROW
 -- EXCLUSIVE NOWAIT then SHARE ROW EXCLUSIVE NOWAIT (CREATE TRIGGER), in one
 -- attempt made up to 50 times 100 ms apart, or once when this transaction
--- holds an earlier file's locks; busy refusals begin "0167: ". Readers go on;
+-- holds an earlier file's locks; busy refusals begin "0162: ". Readers go on;
 -- check-ins, acceptances, dispensings, reversals and specimen updates wait for
 -- the commit (milliseconds).
 --
@@ -105,25 +105,25 @@
 -- refusal (HB409) is reached only where billing is set up. New services on a
 -- schema without it: the billing routes answer 503 BILLING_UNAVAILABLE.
 --
--- Undo (not in the ledger; docs/rollback/0167_billing_and_stock_hooks.md):
+-- Undo (not in the ledger; docs/rollback/0162_billing_and_stock_hooks.md):
 -- drop the seven triggers and the hook functions.
 --
--- 0. Locks and preconditions (55000 and nothing applied; "0167: already
+-- 0. Locks and preconditions (55000 and nothing applied; "0162: already
 --    applied" when every function and trigger this file makes is there
 --    exactly as made). Each of the six tables must have exactly the triggers
 --    Release C gave it (name, type and function; 0152-0153 add none), and
 --    ehr.visit_queue may also have, both or neither, exactly the Emergency
---    board's two (0168): visit_queue_ed_close_mirror (type 17, AFTER UPDATE,
+--    board's two (0163): visit_queue_ed_close_mirror (type 17, AFTER UPDATE,
 --    ehr.visit_queue_ed_close_mirror()) and visit_queue_ed_guard (type 19,
 --    BEFORE UPDATE, ehr.visit_queue_ed_guard()), which fire before this
 --    file's zz_billing_* triggers of the same timing and event, as triggers
 --    fire in name order. pharmacy.dispensings and
 --    pharmacy.dispensing_reversals may also have, both or neither, exactly
---    ORD-11's (0159) zz_order_notice: on pharmacy.dispensings type 5 (AFTER
+--    ORD-11's (not yet released) zz_order_notice: on pharmacy.dispensings type 5 (AFTER
 --    INSERT) with ehr.order_notice_from_dispensing(), on
 --    pharmacy.dispensing_reversals type 5 with
 --    ehr.order_notice_from_reversal() (Rahman, #258, 28 November 2026;
---    coordinator: accepted), so this file applies after 0159 as before it.
+--    coordinator: accepted), so this file applies after ORD-11's file as before it.
 --    Any other trigger on them is refused (coordinator,
 --    #258, 25 November 2026, extending the wave 1 decision to the trigger
 --    pins exactly as Rahman worded it at 21:48 UTC). 1. Helpers. 2. Hook
@@ -158,7 +158,7 @@ declare
     "commercial.pay_before_refusal(uuid,text,uuid)": "221e77c9fa06bab796189469f4e38c99",
     "commercial.work_item_line(uuid,uuid,text,uuid,text,text,text,numeric,text)": "1581e7e1a65cfed432a050b654fe9c15"}';
   -- The six tables' triggers before this file, exactly (name:tgtype:function, in name order): Release C's, which
-  -- 0152-0153 do not change; on ehr.visit_queue also, both or neither, exactly the Emergency board's two (0168,
+  -- 0152-0153 do not change; on ehr.visit_queue also, both or neither, exactly the Emergency board's two (0163,
   -- ed_triggers). Any other trigger is refused (coordinator, #258, 25 November 2026, after Rahman's 21:48 UTC check).
   live_triggers constant jsonb := '{
     "ehr.visit_queue": "",
@@ -169,7 +169,7 @@ declare
     "lab.specimens": "lab_specimen_parent_validate:7:lab.validate_specimen_parent,lab_specimen_transition:19:lab.validate_specimen_transition,lab_specimens_no_delete:11:lab.reject_immutable_evidence"}';
   ed_triggers constant text :=
     'visit_queue_ed_close_mirror:17:ehr.visit_queue_ed_close_mirror,visit_queue_ed_guard:19:ehr.visit_queue_ed_guard';
-  -- ORD-11's (0159) one trigger on each of the two pharmacy tables, both or neither (Rahman, #258, 28 November 2026).
+  -- ORD-11's one trigger on each of the two pharmacy tables, both or neither (Rahman, #258, 28 November 2026).
   notice_triggers constant jsonb := '{
     "pharmacy.dispensings": "zz_order_notice:5:ehr.order_notice_from_dispensing",
     "pharmacy.dispensing_reversals": "zz_order_notice:5:ehr.order_notice_from_reversal"}';
@@ -188,14 +188,14 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0167: a table 0167 puts a trigger on (ehr.visit_queue, pharmacy.work_item_acceptances, '
+          message = '0162: a table 0162 puts a trigger on (ehr.visit_queue, pharmacy.work_item_acceptances, '
             || 'lab.work_items, pharmacy.dispensings, pharmacy.dispensing_reversals or lab.specimens) is busy, and '
             || 'this transaction already holds an earlier migration''s locks, so it does not wait; nothing applied; '
             || 'run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0167: a table 0167 puts a trigger on (ehr.visit_queue, pharmacy.work_item_acceptances, '
+          message = '0162: a table 0162 puts a trigger on (ehr.visit_queue, pharmacy.work_item_acceptances, '
             || 'lab.work_items, pharmacy.dispensings, pharmacy.dispensing_reversals or lab.specimens) stayed busy '
             || 'for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
@@ -210,7 +210,7 @@ begin
      or to_regprocedure('commercial.bill_line_put(uuid,uuid,integer,text,text,uuid,boolean,text,uuid,text,text)') is null
      or to_regprocedure('commercial.bill_defer_put(uuid,text,text,text,uuid)') is null
      or to_regprocedure('commercial.facility_item_ok(text,text)') is null then
-    raise exception using errcode = '55000', message = '0167: 0001-0151 and 0162-0166 must be applied first';
+    raise exception using errcode = '55000', message = '0162: 0001-0151 and 0157-0161 must be applied first';
   end if;
 
   select count(*) into present from pg_trigger trigger_row
@@ -224,15 +224,15 @@ begin
      where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(pinned.signature))
            is distinct from pinned.digest;
     if differing is null and present = 7 and made <> '{}'::jsonb then
-      raise exception using errcode = '55000', message = '0167: already applied';
+      raise exception using errcode = '55000', message = '0162: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0167: an object this file makes exists with other content: ' || coalesce(differing, 'a trigger');
+      message = '0162: an object this file makes exists with other content: ' || coalesce(differing, 'a trigger');
   end if;
 
   -- The six tables' triggers exactly as Release C leaves them, with the Emergency board's two on ehr.visit_queue
   -- accepted (both or neither, by name, type and function), and ORD-11's zz_order_notice on the two pharmacy tables
-  -- (on both or on neither: when either has a trigger of that name, both must have exactly 0159's); nothing else.
+  -- (on both or on neither: when either has a trigger of that name, both must have exactly ORD-11's); nothing else.
   notices := exists (select 1 from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice'
                       and not trigger_row.tgisinternal
                       and trigger_row.tgrelid in (to_regclass('pharmacy.dispensings'),
@@ -252,7 +252,7 @@ begin
                       then target.value || ',' || (notice_triggers->>target.key) else target.value end);
   if differing is not null then
     raise exception using errcode = '55000',
-      message = '0167: these tables'' triggers are not exactly Release C''s (with, on ehr.visit_queue, the Emergency '
+      message = '0162: these tables'' triggers are not exactly Release C''s (with, on ehr.visit_queue, the Emergency '
         || 'board''s visit_queue_ed_close_mirror and visit_queue_ed_guard, and on pharmacy.dispensings and '
         || 'pharmacy.dispensing_reversals ORD-11''s zz_order_notice): ' || differing || '; nothing applied';
   end if;
@@ -268,7 +268,7 @@ begin
                      where column_row.table_schema = 'lab' and column_row.table_name = 'work_items'
                        and column_row.column_name = 'order_route_id') then
     raise exception using errcode = '55000',
-      message = '0167: a column or function this file reads is missing; nothing applied';
+      message = '0162: a column or function this file reads is missing; nothing applied';
   end if;
 end
 $pre$;
@@ -322,7 +322,7 @@ end
 $$;
 
 -- The automatic line of a work item: its priced item by its code pair (a
--- national code, or HID-FACILITY and one of this facility's own items, 0163),
+-- national code, or HID-FACILITY and one of this facility's own items, 0158),
 -- else a count of the unpriced code. At most one line per work item.
 create function commercial.work_item_line(requested_facility uuid, requested_patient uuid, requested_kind text,
   requested_work uuid, code_system text, code text, display text, quantity_value numeric, quantity_unit text)
@@ -627,7 +627,7 @@ create trigger zz_billing_collect_gate before update of status on lab.specimens
   for each row execute function commercial.hook_specimen_collected();
 
 comment on function commercial.hook_dispensing() is
-  '0167 (BILL-1): pay-before gate for pharmacy (off until the clinical lead signs BILL-3) and expiry-first stock for a stock-kept item; silent where billing is not set up.';
+  '0162 (BILL-1): pay-before gate for pharmacy (off until the clinical lead signs BILL-3) and expiry-first stock for a stock-kept item; silent where billing is not set up.';
 
 -- 4. Post-checks.
 do $post$
@@ -684,12 +684,12 @@ begin
   select jsonb_object_agg(signature, md5(proc.prosrc)) into computed
     from unnest(hooks) signature join pg_proc proc on proc.oid = to_regprocedure(signature);
   if made = '{}'::jsonb then
-    raise notice '0167 made: %', computed;
+    raise notice '0162 made: %', computed;
   elsif computed is distinct from made then
     select string_agg(key, ', ') into differing from (
       select key from jsonb_each_text(made) where computed->>key is distinct from value
       union select key from jsonb_each_text(computed) where made->>key is null) keys;
-    raise exception using errcode = '55000', message = '0167: post-check failed: functions differ: ' || differing;
+    raise exception using errcode = '55000', message = '0162: post-check failed: functions differ: ' || differing;
   end if;
   if (select count(*) from unnest(hooks) signature join pg_proc proc on proc.oid = to_regprocedure(signature)
        where proc.proowner = owner_oid and proc.proconfig = array['search_path=pg_catalog, pg_temp']
@@ -697,7 +697,7 @@ begin
          and not exists (select 1 from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                           where acl.grantee <> proc.proowner)) <> cardinality(hooks) then
     raise exception using errcode = '55000',
-      message = '0167: post-check failed: a hook function''s owner, search_path, SECURITY DEFINER or grants';
+      message = '0162: post-check failed: a hook function''s owner, search_path, SECURITY DEFINER or grants';
   end if;
   if (select count(*) from unnest(expected) target(value)
        join pg_trigger trigger_row
@@ -712,11 +712,11 @@ begin
                                                     and attribute_row.attname = split_part(target.value, '|', 5)
                                                     and not attribute_row.attisdropped), ''))
      <> cardinality(expected) then
-    raise exception using errcode = '55000', message = '0167: post-check failed: the seven triggers';
+    raise exception using errcode = '55000', message = '0162: post-check failed: the seven triggers';
   end if;
   if (select count(*) from pg_trigger trigger_row where not trigger_row.tgisinternal
        and trigger_row.tgname like 'zz\_billing\_%') <> 7 then
-    raise exception using errcode = '55000', message = '0167: post-check failed: an unexpected billing trigger';
+    raise exception using errcode = '55000', message = '0162: post-check failed: an unexpected billing trigger';
   end if;
   select string_agg(target.key, ', ' order by target.key) into differing
     from jsonb_each_text(live_triggers) target
@@ -733,7 +733,7 @@ begin
                       when notices and notice_triggers ? target.key
                       then target.value || ',' || (notice_triggers->>target.key) else target.value end);
   if differing is not null then
-    raise exception using errcode = '55000', message = '0167: post-check failed: the other triggers of ' || differing;
+    raise exception using errcode = '55000', message = '0162: post-check failed: the other triggers of ' || differing;
   end if;
 end
 $post$;

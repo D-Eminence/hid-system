@@ -1,6 +1,6 @@
 import { labPayBeforeRefusal } from './lab-accessions.service';
 
-describe('BILL-1 (0167): the lab collection gate', () => {
+describe('BILL-1 (0162): the lab collection gate', () => {
   it('answers the pay-before refusals in the billing contract\'s words and passes anything else on', () => {
     const required = labPayBeforeRefusal(Object.assign(new Error('PAYMENT_REQUIRED'), { code: 'HB409' }));
     expect([required?.getStatus(), required?.code, required?.message])

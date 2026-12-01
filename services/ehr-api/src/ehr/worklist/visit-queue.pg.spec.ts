@@ -53,7 +53,7 @@ describeRehearsal('EHR-C7 the waiting list on PostgreSQL (0135)', () => {
   const originalEnvironment = { ...process.env };
 
   beforeAll(async () => {
-    // The service reads ED_BOARD_ENABLED (0168's kill switch); the board is on here, as before.
+    // The service reads ED_BOARD_ENABLED (0163's kill switch); the board is on here, as before.
     Object.assign(process.env, { NODE_ENV: 'test', DATABASE_URL: 'postgresql://ehr:test@localhost:5432/hid',
       CORS_ORIGINS: 'http://localhost:3000', STORAGE_MODE: 'disabled', ED_BOARD_ENABLED: 'true' });
     resetEnvironmentForTests();

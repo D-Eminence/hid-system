@@ -11,6 +11,8 @@ import test from 'node:test'
 // those files (0161; 0163 and 0167); and the pull request body still named db83d733's sha256s for signing and did
 // not say that ED-1 ships after APPT-1 and BILL-1. Every case is skipped once the declaration is no longer ED-1's (a
 // later release rewrites it, and integration closes the numbers up).
+// Backend release I is that case: Emergency's 0168 and 0169 ship there renumbered as 0163 and 0164, under
+// release I's own declaration, so nothing below runs on release I's branch (its checks are in that PR).
 //
 // The checks against other branches use only what this clone already holds: a cited commit, and the remote-tracking
 // branch of each department ED-1 ships after (CI's shallow checkout has neither, so they skip there). The pull

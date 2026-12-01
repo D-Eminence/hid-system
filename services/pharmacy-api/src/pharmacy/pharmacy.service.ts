@@ -380,10 +380,10 @@ function routedDispensingRefusal(error: unknown): DomainProblem | undefined {
  * That one answers its own detail and the problem member `withdrawnReason`.
  * There is no check before the insert: the database decides, free of races.
  */
-/** BILL-1 (0167): the dispensing hook's refusals (pay-before, stock, a billed refill), in the contract's words. */
+/** BILL-1 (0162): the dispensing hook's refusals (pay-before, stock, a billed refill), in the contract's words. */
 const DISPENSING_BILLING_REFUSALS = new Set(['PAYMENT_REQUIRED', 'PAYMENT_PENDING_CHECK', 'OUT_OF_STOCK',
   'STOCK_UNIT_MISMATCH', 'REFILL_BILLING_NOT_AVAILABLE']);
-/** BILL-1 (0167): the pay-before refusals, which leave the medicine's line on the bill for the cashier to collect. */
+/** BILL-1 (0162): the pay-before refusals, which leave the medicine's line on the bill for the cashier to collect. */
 const PAY_BEFORE_REFUSALS = new Set(['PAYMENT_REQUIRED', 'PAYMENT_PENDING_CHECK']);
 export const STOCK_BATCH_SQL = "select set_config('hid.stock_batch_id', $1, true), set_config('hid.billing_source', 'pharmacy-api', true)";
 export const STOCK_TAKEN_SQL = "select current_setting('hid.stock_taken', true) as taken";
@@ -668,7 +668,7 @@ export class PharmacyService {
       // person is shown); a failure leaves `refills` out, and the list says refillsUnavailable.
       const refills = await this.refills.read(client, ownIds, context.correlationId);
       const receiving = await this.routeCards.receiving(client, context);
-      // BILL-1 (0164-0166): each own row's bill and its medicine's stock; nothing when billing is not set up.
+      // BILL-1 (0159-0161): each own row's bill and its medicine's stock; nothing when billing is not set up.
       const billing = await workItemBilling(client, result.rows.filter((row) => !row.order_route_id));
       return { items: result.rows.map((row) => ({ ...this.projectWorkItem(row, cards.get(row.id), own.get(row.id),
         this.prescriptionDetails.forRow(row, details.get(row.id)), states?.get(row.id), changed.get(row.id),
@@ -784,7 +784,7 @@ export class PharmacyService {
       // ORD-12 (refills on): an own item's refills (0154's reader; none when it cannot be read). The reader writes
       // 0154's scan marker, so this transaction stays read-write (READ COMMITTED, DatabaseService's default).
       const refills = row.order_route_id ? undefined : await this.refills.read(client, [row.id], context.correlationId);
-      // BILL-1 (0164-0166): its bill and its medicine's stock, for own work; nothing when billing is not set up.
+      // BILL-1 (0159-0161): its bill and its medicine's stock, for own work; nothing when billing is not set up.
       const billing = row.order_route_id ? undefined : await workItemBilling(client, [row]);
       return { ...this.projectWorkItem(row, cards?.get(row.id), own?.get(row.id),
         this.prescriptionDetails.forRow(row, details?.get(row.id)), states?.get(row.id), changed?.get(row.id),
@@ -1000,7 +1000,7 @@ export class PharmacyService {
    *   event-dispatcher that takes `fillNumber` is released first), and the
    *   audit row, with `fillNumber` for a refill.
    *
-   * BILL-1 (0167): a pay-before or stock refusal rolls the dispensing back and
+   * BILL-1 (0162): a pay-before or stock refusal rolls the dispensing back and
    * is audited as refused; a pay-before refusal of a first fill that would
    * have accepted the item records that acceptance on its own
    * (acceptForPayment), so the cashier has the medicine's line to collect.
@@ -1010,12 +1010,12 @@ export class PharmacyService {
     try {
       return await this.dispenseOnce(context, workItemId, input, key, attempt);
     } catch (error) {
-      // BILL-1 (0167): a pay-before or stock refusal rolled the dispensing back; its refusal row is written now.
+      // BILL-1 (0162): a pay-before or stock refusal rolled the dispensing back; its refusal row is written now.
       if (error instanceof DomainProblem && DISPENSING_BILLING_REFUSALS.has(error.code)) {
         await this.database.withTransaction(context, (client) => this.audit.recordWithClient(client, context,
           'pharmacy.dispensing.create', { resourceType: 'pharmacy-work-item', resourceId: workItemId },
           { code: error.code }, 'denied')).catch(() => undefined);
-        // The refusal also rolled back the acceptance this dispensing made, and with it the medicine's line (0167
+        // The refusal also rolled back the acceptance this dispensing made, and with it the medicine's line (0162
         // adds it as the item is accepted): with nothing on the bill to pay, every Dispense would be refused again.
         // The acceptance is recorded on its own now, so the cashier has the line to collect and, once it is paid,
         // the next Dispense goes through.
@@ -1033,7 +1033,7 @@ export class PharmacyService {
   }
 
   /**
-   * BILL-1 (0167) with ORD-4: a pay-before refusal of a dispensing that would have accepted the item first records
+   * BILL-1 (0162) with ORD-4: a pay-before refusal of a dispensing that would have accepted the item first records
    * that acceptance (as the dispensing's: by the dispensing pharmacist, with its key and digest) in its own
    * transaction, under the same rules as acceptWithDispensing, and audits it as the accept route does. Nothing is
    * recorded when the item was accepted or dispensed meanwhile, or can no longer be accepted.
@@ -1088,7 +1088,7 @@ export class PharmacyService {
       const acceptedWithDispensing = fill === 1 ? await this.acceptWithDispensing(client, context, work, key, digest)
         : false;
       attempt.acceptedWithDispensing = acceptedWithDispensing;
-      // BILL-1 (0167): the batch to take a stock-kept item from (else expiry first), for the dispensing's hook.
+      // BILL-1 (0162): the batch to take a stock-kept item from (else expiry first), for the dispensing's hook.
       await client.query(STOCK_BATCH_SQL, [input.batchId ?? '']);
       const inserted = await client.query<DispensingRow>(INSERT_DISPENSING,
         [randomUUID(), work.id, input.expectedWorkItemVersion, work.patient_id, work.facility_id,
@@ -1120,7 +1120,7 @@ export class PharmacyService {
     }, { isolationLevel: 'SERIALIZABLE' });
   }
 
-  /** BILL-1 (0167): the batches and counts the dispensing's hook took (batch ids and counts only), if any. */
+  /** BILL-1 (0162): the batches and counts the dispensing's hook took (batch ids and counts only), if any. */
   private async stockTaken(client: PoolClient): Promise<unknown[] | undefined> {
     const value = (await client.query<{ taken: string | null }>(STOCK_TAKEN_SQL)).rows[0]?.taken;
     if (typeof value !== 'string' || value === '') return undefined;

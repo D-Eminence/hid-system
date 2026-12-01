@@ -16,7 +16,7 @@ import { HealthIdInUrlRefusalModule } from './health-id-in-url';
 // ORD-3: read-only progress of this facility's own work items, for ehr-api.
 import { PharmacyWorkItemProgressController } from './work-item-progress.controller';
 import { PharmacyWorkItemProgressService } from './work-item-progress.service';
-// BILL-1 (0166): point-of-care stock and counter sales.
+// BILL-1 (0161): point-of-care stock and counter sales.
 import { PharmacyStockController } from './stock/stock.controller';
 import { PharmacyStockService, STOCK_BILLING_ENABLED } from './stock/stock.service';
 

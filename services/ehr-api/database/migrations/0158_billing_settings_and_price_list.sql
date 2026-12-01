@@ -1,8 +1,8 @@
--- 0163 BILL-1 (Release D): payment settings, HMOs, tills and the facility's
+-- 0158 BILL-1 (Release D): payment settings, HMOs, tills and the facility's
 -- one price list (the item master, BILL-7), with the helpers every billing
 -- function shares. Written on claude/sprint-billing-backend (staging at
--- 95fa1e52, 0001-0151 applied) after 0162 in the same pull request. The
--- number is provisional (Release D block 0162-0167); nothing here reads
+-- 95fa1e52, 0001-0151 applied) after 0157 in the same pull request. The
+-- number is provisional (Release D block 0157-0162); nothing here reads
 -- 0152-0154. No migration number appears inside a function body, so
 -- renumbering keeps every md5. The declaration is signed separately.
 --
@@ -19,7 +19,7 @@
 --    the transfer account, the receipt footer, how the day is closed, the
 --    check-in charge item), with row_version, the last change's member, key
 --    and request sha256. A facility with no row answers the defaults and sees
---    no automatic line or gate (0167).
+--    no automatic line or gate (0162).
 -- T2 commercial.facility_hmos and T3 commercial.tills: per facility, a name
 --    unique in any case, active or not; never deleted.
 -- T4 commercial.catalogue_items: the facility's one list of what it charges
@@ -27,14 +27,14 @@
 --    (national_code_system, national_code) is unique among a facility's
 --    active items (a partial unique index), so a prescription or lab request
 --    finds its price by its code. Name unique among the active items of a
---    kind, in any case. stock_kept is set only by 0166's stock settings.
+--    kind, in any case. stock_kept is set only by 0161's stock settings.
 --    The link is HID-MED (MED-nnnnn) for a drug, LOINC or HID-LAB for a test,
 --    or, for either, HID-FACILITY with the id of one of this facility's own
---    items (ORD-7's facility items, 0155; coordinator decision, option 2, #258,
---    25 November 2026, 23:10 UTC): 0166's stock and 0167's hooks then match a
+--    items (ORD-7's facility items, a file not yet released; coordinator decision, option 2, #258,
+--    25 November 2026, 23:10 UTC): 0161's stock and 0162's hooks then match a
 --    facility item by its code pair exactly as a national code. A
 --    HID-FACILITY code is accepted only for an active item of this facility
---    and of that kind in 0155's table (read when 0155 is applied; before it
+--    and of that kind in ORD-7's table (read when that file is applied; before it
 --    there is none, NATIONAL_CODE_NOT_FOUND), so neither file needs the
 --    other first.
 -- T5 commercial.catalogue_item_prices: the cash price (hmo_id null) and one
@@ -48,7 +48,7 @@
 --    the same key and body answers the resource and a different body is
 --    IDEMPOTENCY_KEY_REUSED.
 -- T9 commercial.unpriced_code_hits: each national code that reached this
---    facility's pharmacy or lab with no priced item (written by 0167's
+--    facility's pharmacy or lab with no priced item (written by 0162's
 --    hooks): code system, code, display, when. No patient, no person.
 -- Every table: facility_id on every row; row-level security enabled and
 -- forced with one policy, for the owner at the session's facility only
@@ -63,8 +63,8 @@
 --    (commercial.next_number), the Lagos day (commercial.lagos_day), the
 --    search-text check (commercial.search_text), the national-code check
 --    (commercial.national_code_ok, reading 0149's lists), the facility-item
---    check (commercial.facility_item_ok, reading 0155's items when 0155 is
---    applied), the staff display
+--    check (commercial.facility_item_ok, reading ORD-7's items when that file
+--    is applied), the staff display
 --    name (commercial.member_name) and the JSON of settings and items.
 -- F2 For the EHR runtime and the schema test runtime (SECURITY DEFINER,
 --    search_path pg_catalog, pg_temp): commercial.billing_switched_on,
@@ -84,7 +84,7 @@
 -- Locks: SHARE ROW EXCLUSIVE NOWAIT on identity.facilities and
 -- identity.staff_facility_memberships (the new tables' foreign keys), in one
 -- attempt made up to 50 times 100 ms apart, or once when this transaction
--- holds an earlier file's locks; busy refusals begin "0163: ". Everything
+-- holds an earlier file's locks; busy refusals begin "0158: ". Everything
 -- else it makes is new. Readers of both tables go on; writers of facilities
 -- and memberships wait for the commit (milliseconds).
 --
@@ -92,10 +92,10 @@
 -- services on a schema without it: the billing routes answer 503
 -- BILLING_UNAVAILABLE (42883/42P01/3F000).
 --
--- Undo (not in the ledger; docs/rollback/0163_billing_settings_and_price_list.md):
--- drop the F2 and F1 functions and the nine tables (after 0164-0167's undo).
+-- Undo (not in the ledger; docs/rollback/0158_billing_settings_and_price_list.md):
+-- drop the F2 and F1 functions and the nine tables (after 0159-0162's undo).
 --
--- 0. Locks and preconditions (55000 and nothing applied; "0163: already
+-- 0. Locks and preconditions (55000 and nothing applied; "0158: already
 --    applied" when every function this file makes is there exactly as made).
 -- 1-9. As above. 10. Post-checks: tables, RLS forced, each table's one
 --    policy (permissive, for PUBLIC, its USING and WITH CHECK rule), ACLs,
@@ -151,13 +151,13 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0163: identity.facilities or identity.staff_facility_memberships is busy, and this transaction '
+          message = '0158: identity.facilities or identity.staff_facility_memberships is busy, and this transaction '
             || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
             || 'again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0163: identity.facilities or identity.staff_facility_memberships stayed busy for 5 seconds; '
+          message = '0158: identity.facilities or identity.staff_facility_memberships stayed busy for 5 seconds; '
             || 'nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -167,7 +167,7 @@ begin
   if to_regnamespace('commercial') is null or not exists (select 1 from auth.roles where code = 'billing_officer')
      or to_regclass('ehr.catalog_versions') is null or to_regclass('ehr.catalog_medicines') is null
      or to_regclass('ehr.catalog_lab_tests') is null then
-    raise exception using errcode = '55000', message = '0163: 0001-0151 and 0162 must be applied first';
+    raise exception using errcode = '55000', message = '0158: 0001-0151 and 0157 must be applied first';
   end if;
   -- The pins name each function as its signature without spaces (see the post-checks).
   select count(*) into present from jsonb_object_keys(made) signature
@@ -178,10 +178,10 @@ begin
      where (select md5(proc.prosrc) from pg_proc proc where replace(proc.oid::regprocedure::text, ' ', '') = pinned.signature)
            is distinct from pinned.digest;
     if differing is null and present = (select count(*) from jsonb_object_keys(made)) then
-      raise exception using errcode = '55000', message = '0163: already applied';
+      raise exception using errcode = '55000', message = '0158: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0163: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
+      message = '0158: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
   end if;
   if (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('platform.reject_mutation()'))
      is distinct from '398738f39f6eebed2c54da5009495def'
@@ -198,7 +198,7 @@ begin
      or to_regprocedure('identity.sealed_demo_facility(uuid)') is null
      or to_regprocedure('identity.sealed_qa_facility(uuid)') is null then
     raise exception using errcode = '55000',
-      message = '0163: a function this file calls is missing or not as Release C leaves it; nothing applied';
+      message = '0158: a function this file calls is missing or not as Release C leaves it; nothing applied';
   end if;
 end
 $pre$;
@@ -615,17 +615,17 @@ as $$
     else false end
 $$;
 
--- This facility's own item (ORD-7's facility items, 0155: code system
+-- This facility's own item (ORD-7's facility items: code system
 -- HID-FACILITY, the code the item's id as PostgreSQL writes it), active and of
--- the kind (a drug is 0155's medicine), at the session's facility (never an
+-- the kind (a drug is ORD-7's medicine), at the session's facility (never an
 -- argument's). Coordinator decision, option 2 (#258, 25 November 2026, 23:10
 -- UTC): Billing prices facility items by their code pair, exactly as national
--- codes, and neither file waits for the other. So 0155's table is read only
+-- codes, and neither file waits for the other. So ORD-7's table is read only
 -- when it exists, through one constant, schema-qualified query with bound
--- values (its name and the four columns 0155 keeps stable for Billing: id,
+-- values (its name and the four columns ORD-7 keeps stable for Billing: id,
 -- facility_id, kind and active; Ola, #258, 26 November 2026, 12:44 UTC),
--- matching facility_id because 0155's owner read policy shows every facility,
--- and only as an ordinary table of the schema owner's. Without 0155 there is
+-- matching facility_id because ORD-7's owner read policy shows every facility,
+-- and only as an ordinary table of the schema owner's. Without ORD-7's file there is
 -- no facility item, so no such code is found.
 create function commercial.facility_item_ok(requested_kind text, requested_code text)
 returns boolean
@@ -1312,15 +1312,15 @@ end
 $grants$;
 
 comment on table commercial.payment_settings is
-  '0163 (BILL-1): one row per facility: where money is taken, the methods, pay-before per department (off until the clinical lead signs BILL-3), deferral reasons (emergency always), transfer account, receipt footer, how the day is closed, the check-in charge item. No row: defaults, and no automatic line or gate.';
+  '0158 (BILL-1): one row per facility: where money is taken, the methods, pay-before per department (off until the clinical lead signs BILL-3), deferral reasons (emergency always), transfer account, receipt footer, how the day is closed, the check-in charge item. No row: defaults, and no automatic line or gate.';
 comment on table commercial.catalogue_items is
-  '0163 (BILL-7, recommended option): the facility''s one item master for prices, services and stock (drug, lab_test, other). A drug or test may link to ORD-7''s national list by fixed code, or to one of this facility''s own items (HID-FACILITY, its id), unique among the facility''s active items. Never deleted.';
+  '0158 (BILL-7, recommended option): the facility''s one item master for prices, services and stock (drug, lab_test, other). A drug or test may link to ORD-7''s national list by fixed code, or to one of this facility''s own items (HID-FACILITY, its id), unique among the facility''s active items. Never deleted.';
 comment on table commercial.number_counters is
-  '0163 (BILL-16): gap-free numbers per facility: bills (year 0) and receipts per year, taken FOR UPDATE.';
+  '0158 (BILL-16): gap-free numbers per facility: bills (year 0) and receipts per year, taken FOR UPDATE.';
 comment on table commercial.commands is
-  '0163: one row per billing command (facility, member, Idempotency-Key, request sha256, command, resource). Append-only.';
+  '0158: one row per billing command (facility, member, Idempotency-Key, request sha256, command, resource). Append-only.';
 comment on table commercial.unpriced_code_hits is
-  '0163 (BILL-7): national codes that reached this facility''s pharmacy or lab with no priced item. No patient, no person. Append-only.';
+  '0158 (BILL-7): national codes that reached this facility''s pharmacy or lab with no priced item. No patient, no person. Append-only.';
 
 -- 11. Post-checks.
 do $post$
@@ -1370,17 +1370,17 @@ begin
   select jsonb_object_agg(replace(proc.oid::regprocedure::text, ' ', ''), md5(proc.prosrc)) into computed
     from pg_proc proc where proc.pronamespace = 'commercial'::regnamespace;
   if made = '{}'::jsonb then
-    raise notice '0163 made: %', computed;
+    raise notice '0158 made: %', computed;
   elsif computed is distinct from made then
     select string_agg(key, ', ') into differing from (
       select key from jsonb_each_text(made) where computed->>key is distinct from value
       union select key from jsonb_each_text(computed) where made->>key is null) keys;
-    raise exception using errcode = '55000', message = '0163: post-check failed: functions differ: ' || differing;
+    raise exception using errcode = '55000', message = '0158: post-check failed: functions differ: ' || differing;
   end if;
   if exists (select 1 from pg_proc proc where proc.pronamespace = 'commercial'::regnamespace
               and (proc.proowner <> owner_oid or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']
                    or proc.prosecdef <> (replace(proc.oid::regprocedure::text, ' ', '') = any (granted)))) then
-    raise exception using errcode = '55000', message = '0163: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
+    raise exception using errcode = '55000', message = '0158: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
   end if;
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.pronamespace = 'commercial'::regnamespace and acl.grantee <> proc.proowner
@@ -1390,7 +1390,7 @@ begin
                                                       ('commercial.billing_switched_on(boolean)',
                                                        'commercial.audit_refusal(text,text,text,uuid,text)')))
                      or not (replace(proc.oid::regprocedure::text, ' ', '') = any (granted)))) then
-    raise exception using errcode = '55000', message = '0163: post-check failed: a function is granted to another role';
+    raise exception using errcode = '55000', message = '0158: post-check failed: a function is granted to another role';
   end if;
   if (select count(*) from pg_class relation
        where relation.oid = any (select to_regclass(name) from unnest(tables) name)
@@ -1413,10 +1413,10 @@ begin
                     else 'no_delete:11:O:0::true:platform.reject_mutation(),' end
                || 'no_truncate:34:O:0::true:platform.reject_mutation()')
      <> cardinality(tables) then
-    raise exception using errcode = '55000', message = '0163: post-check failed: a table''s row-level security, policy, ACL or triggers';
+    raise exception using errcode = '55000', message = '0158: post-check failed: a table''s row-level security, policy, ACL or triggers';
   end if;
   if exists (select 1 from commercial.payment_settings) or exists (select 1 from commercial.catalogue_items) then
-    raise exception using errcode = '55000', message = '0163: post-check failed: the tables must be empty';
+    raise exception using errcode = '55000', message = '0158: post-check failed: the tables must be empty';
   end if;
 end
 $post$;

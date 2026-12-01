@@ -37,7 +37,7 @@ import { ConsultationDraftsModule } from './consultation-drafts/consultation-dra
 import { MyOrdersModule } from './my-orders/my-orders.module';
 // APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
 import { AppointmentsModule } from './appointments/appointments.module';
-// ED-1 (0168, 0169): the emergency department board, behind ED_BOARD_ENABLED.
+// ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
 import { EdBoardModule } from './ed-board/ed-board.module';
 @Module({
   imports: [
@@ -61,7 +61,7 @@ import { EdBoardModule } from './ed-board/ed-board.module';
     CatalogModule,
     // APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
     AppointmentsModule,
-    // ED-1 (0168, 0169): the emergency department board, behind ED_BOARD_ENABLED.
+    // ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
     EdBoardModule,
   ],
   controllers: [PatientRecordsController,StaffPatientChatController,HealthProfileController],

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BILL-1 (0162-0167): each migration's own mechanics, and the two things a
+// BILL-1 (0157-0162): each migration's own mechanics, and the two things a
 // rolled-back SQL suite cannot show (two sessions at once). Runs only against
 // a disposable local PostgreSQL cluster reached by a Unix socket under /tmp or
 // /var/tmp, with fictional data, from a template database at the live schema
@@ -10,24 +10,24 @@
 //   HID_BILLING_MECHANICS_TEMPLATE=<db at the live schema> HID_BILLING_MECHANICS_OWNER=<its owner> \
 //   node services/ehr-api/scripts/test-patient-billing-migrations.mjs
 //
-// Checked, for each of 0162-0167:
+// Checked, for each of 0157-0162:
 //   1. preconditions: on the live schema alone (without the earlier BILL-1 files), each
-//      of 0163-0167 refuses 55000 with a message that begins with its number,
+//      of 0158-0162 refuses 55000 with a message that begins with its number,
 //      and nothing is applied;
 //   1b. other release lanes first: with another lane's code on shared roles
 //      and the Emergency board's two triggers on ehr.visit_queue, all six
-//      apply and keep them; so they do with ORD-11's (0159) zz_order_notice
+//      apply and keep them; so they do with ORD-11's zz_order_notice
 //      on pharmacy.dispensings and pharmacy.dispensing_reversals too (both
 //      or neither, each AFTER INSERT with its own function; one alone, the
-//      other's function or BEFORE INSERT is refused), and 0167 run again
-//      answers "already applied"; 0162 run again after later files add rows
+//      other's function or BEFORE INSERT is refused), and 0162 run again
+//      answers "already applied"; 0157 run again after later files add rows
 //      (a Billing code on another role, another code on a Billing role) and
-//      change a role function still answers "already applied"; 0167 refuses
+//      change a role function still answers "already applied"; 0162 refuses
 //      any other trigger on the six tables (another lane's on ehr.visit_queue
 //      or pharmacy.dispensings, one of the Emergency board's two alone, either
 //      of them with another function or type); with a code 0001-0151 gave a
-//      role gone 0162 refuses, and with a trigger Release C gave a table gone
-//      0167 refuses;
+//      role gone 0157 refuses, and with a trigger Release C gave a table gone
+//      0162 refuses;
 //   2. locks first, NOWAIT: with a second session holding a table the file
 //      locks, the file refuses 55P03 with a message that begins with its
 //      number, and nothing is applied;
@@ -44,8 +44,9 @@
 // And the numbers closed up, as the coordinator does at integration:
 //   0. no function body of the six files names a migration number (their
 //      headers say so), so renumbering changes no pinned md5;
-//   7. the six renamed 0154-0159, with every number from 0154 on rewritten in
-//      their text (their own to 0154-0159, the other lanes' to others), apply
+//   7. the six renamed once more, 0154-0159, with every number from 0154 on
+//      rewritten in their text (their own to 0154-0159, the other lanes' to
+//      others), apply
 //      on the live schema with every post-check, and each re-run answers
 //      "already applied" under its new number.
 import assert from 'node:assert/strict';
@@ -66,12 +67,12 @@ const template = process.env.HID_BILLING_MECHANICS_TEMPLATE ?? '';
 const owner = process.env.HID_BILLING_MECHANICS_OWNER ?? '';
 assert(/^[a-z][a-z0-9_]{0,40}$/.test(template) && /^[a-z][a-z0-9_]{0,40}$/.test(owner), 'Name the template and its owner');
 const migrations = join(service, 'database/migrations');
-const files = ['0162_billing_roles_and_codes.sql', '0163_billing_settings_and_price_list.sql',
-  '0164_bills_payments_and_hmo_cover.sql', '0165_till_days_and_end_of_day.sql',
-  '0166_pharmacy_point_of_care_stock.sql', '0167_billing_and_stock_hooks.sql'];
+const files = ['0157_billing_roles_and_codes.sql', '0158_billing_settings_and_price_list.sql',
+  '0159_bills_payments_and_hmo_cover.sql', '0160_till_days_and_end_of_day.sql',
+  '0161_pharmacy_point_of_care_stock.sql', '0162_billing_and_stock_hooks.sql'];
 // A table each file locks first, which a second session holds to make it busy.
-const busyTable = { '0162': 'auth.roles', '0163': 'identity.facilities', '0164': 'ehr.visit_queue',
-  '0165': 'commercial.payments', '0166': 'commercial.catalogue_items', '0167': 'pharmacy.dispensings' };
+const busyTable = { '0157': 'auth.roles', '0158': 'identity.facilities', '0159': 'ehr.visit_queue',
+  '0160': 'commercial.payments', '0161': 'commercial.catalogue_items', '0162': 'pharmacy.dispensings' };
 const results = {};
 
 const client = async (database, role) => {
@@ -121,7 +122,7 @@ const applied = async (database, file) => {
   try {
     return (await connection.query('select count(*)::int as n from migration.schema_migrations where version = $1',
       [file])).rows[0].n === 1 || (await connection.query(
-      "select (to_regnamespace('commercial') is not null and $1 = '0162') as made", [file.slice(0, 4)])).rows[0].made;
+      "select (to_regnamespace('commercial') is not null and $1 = '0157') as made", [file.slice(0, 4)])).rows[0].made;
   } finally { await connection.end(); }
 };
 
@@ -139,7 +140,7 @@ await drop('hid_bill_pre');
 
 // 1b. Other release lanes first (coordinator, #258, 25 November 2026: wave 1 releases in order of readiness). A
 // code another lane gave the shared roles is accepted; on ehr.visit_queue exactly the Emergency board's two triggers
-// (0168: name, type and function) are accepted, and any other trigger is refused; a code 0001-0151 gave a role, or a
+// (0163: name, type and function) are accepted, and any other trigger is refused; a code 0001-0151 gave a role, or a
 // trigger Release C gave a table, that is gone is refused (fictional names and bodies).
 const asOwner = async (database, sql) => {
   const connection = await client(database);
@@ -177,7 +178,7 @@ assert.equal((await kept.query(`select string_agg(tgname, ',' order by tgname) a
 'visit_queue_ed_close_mirror,visit_queue_ed_guard,zz_billing_check_in,zz_billing_triage');
 await kept.end();
 // Integrated: later files give a Billing code to another role, another code to a Billing role and change a role
-// function; 0162 run again still answers "already applied" (its own rows only).
+// function; 0157 run again still answers "already applied" (its own rows only).
 await asOwner('hid_bill_lanes', `
   insert into auth.permissions (code, description) values ('ehr.later-lane.read', 'A later lane''s code (fictional)');
   insert into auth.role_permissions (role_code, permission_code) values ('nurse', 'billing.bill.read'),
@@ -189,16 +190,16 @@ await asOwner('hid_bill_lanes', `
 {
   const [status, sqlstate, message] = apply('hid_bill_lanes', files[0]);
   assert.notEqual(status, 0);
-  assert.deepEqual([sqlstate, message], ['55000', '0162: already applied'], '0162 re-run on an integrated database');
-  results.integrated_rerun_0162 = message;
+  assert.deepEqual([sqlstate, message], ['55000', '0157: already applied'], '0157 re-run on an integrated database');
+  results.integrated_rerun_0157 = message;
 }
 await drop('hid_bill_lanes');
 results.other_lanes_first = 'applied with another lane\'s code on four shared roles and the Emergency board\'s two '
   + 'triggers on ehr.visit_queue';
-// ORD-11 (0159) first (Rahman, #258, 28 November 2026; coordinator: accepted): exactly its zz_order_notice on
+// ORD-11 first (Rahman, #258, 28 November 2026; coordinator: accepted): exactly its zz_order_notice on
 // pharmacy.dispensings (AFTER INSERT, ehr.order_notice_from_dispensing()) and on pharmacy.dispensing_reversals (AFTER
 // INSERT, ehr.order_notice_from_reversal()), both or neither, are accepted beside the Emergency board's two; all six
-// files apply and keep them, and 0167 run again answers "already applied". One alone, either with the other's
+// files apply and keep them, and 0162 run again answers "already applied". One alone, either with the other's
 // function, or either BEFORE INSERT, is refused (fictional bodies).
 const orderNoticeFunctions = `
   create function ehr.order_notice_from_dispensing() returns trigger language plpgsql set search_path = pg_catalog, pg_temp
@@ -225,13 +226,13 @@ for (const file of files) {
   await notices.end();
   const [status, sqlstate, message] = apply('hid_bill_notices', files[5]);
   assert.notEqual(status, 0);
-  assert.deepEqual([sqlstate, message], ['55000', '0167: already applied'], '0167 re-run after 0159');
+  assert.deepEqual([sqlstate, message], ['55000', '0162: already applied'], '0162 re-run after ORD-11');
 }
 await drop('hid_bill_notices');
 results.order_notices_first = 'applied with ORD-11\'s zz_order_notice on pharmacy.dispensings and '
-  + 'pharmacy.dispensing_reversals and the Emergency board\'s two triggers; 0167 re-run: already applied';
-// 0167's refusal when a table's other triggers are not as Release C, the Emergency board (0168) and ORD-11 (0159) leave them.
-const refusedMessage = (tables) => '0167: these tables\' triggers are not exactly Release C\'s (with, on ehr.visit_queue, '
+  + 'pharmacy.dispensing_reversals and the Emergency board\'s two triggers; 0162 re-run: already applied';
+// 0162's refusal when a table's other triggers are not as Release C, the Emergency board (0163) and ORD-11 leave them.
+const refusedMessage = (tables) => '0162: these tables\' triggers are not exactly Release C\'s (with, on ehr.visit_queue, '
   + 'the Emergency board\'s visit_queue_ed_close_mirror and visit_queue_ed_guard, and on pharmacy.dispensings and '
   + `pharmacy.dispensing_reversals ORD-11's zz_order_notice): ${tables}; nothing applied`;
 const refusedTrigger = async (label, sql) => {
@@ -244,8 +245,8 @@ const refusedTrigger = async (label, sql) => {
   }
   const [status, sqlstate, message] = apply(database, files[5]);
   await drop(database);
-  assert.notEqual(status, 0, `0167 applied with ${label}`);
-  assert.equal(sqlstate, '55000', `0167 with ${label}: ${sqlstate} ${message}`);
+  assert.notEqual(status, 0, `0162 applied with ${label}`);
+  assert.equal(sqlstate, '55000', `0162 with ${label}: ${sqlstate} ${message}`);
   return message;
 };
 results.other_trigger = await refusedTrigger('other_trigger', `
@@ -303,9 +304,9 @@ await asOwner('hid_bill_lost', `delete from auth.role_permissions
   where role_code = 'receptionist' and permission_code = 'identity.registration.write'`);
 {
   const [status, sqlstate, message] = apply('hid_bill_lost', files[0]);
-  assert.notEqual(status, 0, '0162 applied with a receptionist code of 0001-0151 gone');
+  assert.notEqual(status, 0, '0157 applied with a receptionist code of 0001-0151 gone');
   assert.deepEqual([sqlstate, message],
-    ['55000', '0162: these roles are inactive or lack a code 0001-0151 gave them: receptionist']);
+    ['55000', '0157: these roles are inactive or lack a code 0001-0151 gave them: receptionist']);
   results.code_gone = message;
 }
 await asOwner('hid_bill_lost', `insert into auth.role_permissions (role_code, permission_code)
@@ -317,7 +318,7 @@ for (const file of files.slice(0, 5)) {
 await asOwner('hid_bill_lost', 'drop trigger lab_specimens_no_delete on lab.specimens');
 {
   const [status, sqlstate, message] = apply('hid_bill_lost', files[5]);
-  assert.notEqual(status, 0, '0167 applied with a Release C trigger gone');
+  assert.notEqual(status, 0, '0162 applied with a Release C trigger gone');
   assert.deepEqual([sqlstate, message],
     ['55000', refusedMessage('lab.specimens')]);
   results.trigger_gone = message;
@@ -478,16 +479,17 @@ results.bill_numbers = `${numbers[0]}..${numbers.at(-1)} (${numbers.length}, no 
 for (const connection of [...sessions, check]) await connection.end();
 await drop('hid_bill_steps');
 
-// 7. Closed up (coordinator, #258: numbers closed up at integration in release order). Billing's six become
-// 0154-0159 by name and in their text; every other number from 0154 on (the other lanes' files) is moved out of the
-// way. Nothing pinned may change: each applies with its post-checks on the live schema, and runs again as
+// 7. Closed up (coordinator, #258: numbers closed up at integration in release order). Backend release I closed
+// Billing's six up from the booked 0162-0167 to 0157-0162; this case renames them once more, to 0154-0159, by name
+// and in their text, and moves every other number from 0154 on (the other lanes' files) out of the way, so a later
+// renumbering is proved to change nothing pinned either. Nothing pinned may change: each applies with its post-checks on the live schema, and runs again as
 // "already applied" under its new number.
 {
   const closedUp = mkdtempSync(join(tmpdir(), 'hid-bill-closed-'));
   const renumber = (text) => text.replace(/(?<![0-9a-fA-F])01[5-9][0-9](?![0-9a-fA-F])/g, (number) => {
     const value = Number(number);
     if (value < 154) return number;
-    const moved = value >= 162 && value <= 167 ? value - 8 : value + 100;
+    const moved = value >= 157 && value <= 162 ? value - 3 : value + 100;
     return String(moved).padStart(4, '0');
   });
   const renamed = files.map((file) => {

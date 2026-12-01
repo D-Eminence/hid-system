@@ -1,9 +1,9 @@
--- 0165 BILL-1 (Release D): till days (end of day), and the money commands
+-- 0160 BILL-1 (Release D): till days (end of day), and the money commands
 -- that need them: taking a payment or recording HMO cover, confirming a
 -- transfer, voiding a payment, the receipt, and online payments (built,
 -- switched off). Written on claude/sprint-billing-backend (staging at
--- 95fa1e52, 0001-0151 applied) after 0162-0164 in the same pull request.
--- Provisional number (Release D block 0162-0167); nothing here reads
+-- 95fa1e52, 0001-0151 applied) after 0157-0159 in the same pull request.
+-- Provisional number (Release D block 0157-0162); nothing here reads
 -- 0152-0154. No migration number appears inside a function body. The
 -- declaration is signed separately.
 --
@@ -66,13 +66,13 @@
 -- identity.staff_facility_memberships, commercial.tills and
 -- commercial.payments (the new foreign keys), in one attempt made up to 50
 -- times 100 ms apart, or once when this transaction holds an earlier file's
--- locks; busy refusals begin "0165: ".
+-- locks; busy refusals begin "0160: ".
 --
 -- Old services: nothing calls the new functions. New services on a schema
 -- without it: 503 BILLING_UNAVAILABLE.
 --
--- Undo (docs/rollback/0165_till_days_and_end_of_day.md): drop F2, F1, the
--- two foreign keys and commercial.till_days (after 0166-0167's undo).
+-- Undo (docs/rollback/0160_till_days_and_end_of_day.md): drop F2, F1, the
+-- two foreign keys and commercial.till_days (after 0161-0162's undo).
 
 do $pre$
 declare
@@ -107,7 +107,7 @@ declare
 begin
   if to_regclass('commercial.payments') is null or to_regclass('commercial.tills') is null
      or to_regprocedure('commercial.bill_recompute(uuid)') is null then
-    raise exception using errcode = '55000', message = '0165: 0001-0151 and 0162-0164 must be applied first';
+    raise exception using errcode = '55000', message = '0160: 0001-0151 and 0157-0159 must be applied first';
   end if;
   loop
     attempt := attempt + 1;
@@ -118,13 +118,13 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0165: identity.facilities, identity.staff_facility_memberships, commercial.tills or '
+          message = '0160: identity.facilities, identity.staff_facility_memberships, commercial.tills or '
             || 'commercial.payments is busy, and this transaction already holds an earlier migration''s locks, so it '
             || 'does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0165: identity.facilities, identity.staff_facility_memberships, commercial.tills or '
+          message = '0160: identity.facilities, identity.staff_facility_memberships, commercial.tills or '
             || 'commercial.payments stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -136,10 +136,10 @@ begin
      where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(pinned.signature))
            is distinct from pinned.digest;
     if differing is null and present = (select count(*) from jsonb_object_keys(made)) then
-      raise exception using errcode = '55000', message = '0165: already applied';
+      raise exception using errcode = '55000', message = '0160: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0165: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
+      message = '0160: an object this file makes exists with other content: ' || coalesce(differing, 'a table');
   end if;
 end
 $pre$;
@@ -923,7 +923,7 @@ end
 $grants$;
 
 comment on table commercial.till_days is
-  '0165 (BILL-10, recommended option: "till day", so "shift" stays free for the clinical rota): one open day per scope (facility, cashier or till); a payment is recorded in the day it was taken in and its void in the voider''s open day, so a closed day never changes.';
+  '0160 (BILL-10, recommended option: "till day", so "shift" stays free for the clinical rota): one open day per scope (facility, cashier or till); a payment is recorded in the day it was taken in and its void in the voider''s open day, so a closed day never changes.';
 
 -- Post-checks: the functions (md5, owner, search_path, SECURITY DEFINER, grants), and each new table's
 -- row-level security, its one policy (permissive, for PUBLIC, its USING and WITH CHECK rule), its ACL and its
@@ -969,26 +969,26 @@ begin
   select jsonb_object_agg(signature, md5(proc.prosrc)) into computed
     from unnest(own) signature join pg_proc proc on proc.oid = to_regprocedure(signature);
   if (select count(*) from jsonb_object_keys(computed)) <> cardinality(own) then
-    raise exception using errcode = '55000', message = '0165: post-check failed: a function is missing';
+    raise exception using errcode = '55000', message = '0160: post-check failed: a function is missing';
   end if;
   if made = '{}'::jsonb then
-    raise notice '0165 made: %', computed;
+    raise notice '0160 made: %', computed;
   elsif computed is distinct from made then
     select string_agg(key, ', ') into differing from jsonb_each_text(made) where computed->>key is distinct from value;
-    raise exception using errcode = '55000', message = '0165: post-check failed: functions differ: ' || differing;
+    raise exception using errcode = '55000', message = '0160: post-check failed: functions differ: ' || differing;
   end if;
   if exists (select 1 from unnest(own) signature, pg_proc proc
               where proc.oid = to_regprocedure(signature)
                 and (proc.proowner <> owner_oid or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']
                      or proc.prosecdef <> (signature = any (granted)))) then
-    raise exception using errcode = '55000', message = '0165: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
+    raise exception using errcode = '55000', message = '0160: post-check failed: a function''s owner, search_path or SECURITY DEFINER';
   end if;
   if exists (select 1 from unnest(own) signature, pg_proc proc,
                lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.oid = to_regprocedure(signature) and acl.grantee <> proc.proowner
                 and (acl.grantee = 0 or not (signature = any (granted))
                      or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
-    raise exception using errcode = '55000', message = '0165: post-check failed: a function is granted to another role';
+    raise exception using errcode = '55000', message = '0160: post-check failed: a function is granted to another role';
   end if;
   if not exists (select 1 from pg_class relation
                   where relation.oid = 'commercial.till_days'::regclass and relation.relrowsecurity
@@ -1015,7 +1015,7 @@ begin
           where constraint_row.conrelid = 'commercial.payments'::regclass and constraint_row.convalidated
             and constraint_row.conname in ('payments_till_day_fk', 'payments_void_till_day_fk')) <> 2 then
     raise exception using errcode = '55000',
-      message = '0165: post-check failed: commercial.till_days (row-level security, policy, ACL or triggers) '
+      message = '0160: post-check failed: commercial.till_days (row-level security, policy, ACL or triggers) '
         || 'or the payments'' day keys';
   end if;
 end

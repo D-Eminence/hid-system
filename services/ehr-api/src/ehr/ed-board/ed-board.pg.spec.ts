@@ -1,10 +1,10 @@
 /**
- * ED-1 (0168, 0169): the board's service and its SQL on PostgreSQL, not on a
+ * ED-1 (0163, 0164): the board's service and its SQL on PostgreSQL, not on a
  * fake client.
  *
  * Runs only when EHR_ED_BOARD_REHEARSAL_URL names a disposable rehearsal
- * database whose name ends in `_rehearsal` or `_joined`, with 0001-0151, 0168
- * and 0169 applied and the runtime roles bootstrapped (skipped otherwise, so
+ * database whose name ends in `_rehearsal` or `_joined`, with 0001-0151, 0163
+ * and 0164 applied and the runtime roles bootstrapped (skipped otherwise, so
  * CI without one is unchanged). Everything runs in one transaction that is
  * rolled back. The service and its SQL are the real ones; only
  * DatabaseService.withTransaction is replaced by a savepoint on that
@@ -51,7 +51,7 @@ function boardEnabled(on: boolean): void {
   resetEnvironmentForTests();
 }
 
-describeRehearsal('ED-1 the emergency department board on PostgreSQL (0168, 0169)', () => {
+describeRehearsal('ED-1 the emergency department board on PostgreSQL (0163, 0164)', () => {
   let pool: Pool;
   let client: PoolClient;
   let board: EdBoardService;

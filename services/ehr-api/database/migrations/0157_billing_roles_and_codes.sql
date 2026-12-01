@@ -1,8 +1,8 @@
--- 0162 BILL-1 (Release D): the billing and pharmacy-stock codes, the two new
+-- 0157 BILL-1 (Release D): the billing and pharmacy-stock codes, the two new
 -- staff roles cashier and billing_officer, and the schema commercial.
 -- Written on claude/sprint-billing-backend at cc80db3f (staging-novu-ci-20261005
 -- at 95fa1e52, that is 0001-0151 applied: Releases A, B and C and 0150-0151).
--- The number is provisional (Release D block 0162-0167); 0152-0154 are booked
+-- The number is provisional (Release D block 0157-0162); 0152-0154 are booked
 -- by Ola and nothing here reads them. No migration number appears inside a
 -- function body this file makes, so renumbering keeps every md5. The
 -- declaration in config/production-schema-compatibility.json is signed
@@ -18,7 +18,7 @@
 -- billing release 1, with pharmacy point-of-care stock" is what this builds.
 --
 -- WHAT IT DOES (nothing else)
--- B1 schema commercial, owned by the applier, no privilege for anyone (0163
+-- B1 schema commercial, owned by the applier, no privilege for anyone (0158
 --    grants USAGE to the EHR and Pharmacy runtimes with its functions).
 -- B2 auth.permissions: 17 new codes, the point-of-care spec's list less its
 --    two lab codes, plus billing.bill.adjust and billing.report.read:
@@ -86,7 +86,7 @@
 --    adds and every billing route stays switched off at real facilities
 --    until go-live (COMMERCIAL_BILLING_ENABLED, owner sprint approval).
 -- B7 audit.events, as the system actor (no account, membership, facility or
---    patient), correlation 0162-billing-roles-and-codes, source hid-0162:
+--    patient), correlation 0157-billing-roles-and-codes, source hid-0157:
 --    one auth.permission.add per code (17), one auth.role.add per role (2)
 --    and one auth.role-permission.add per row (58): 77 rows. Details hold
 --    the codes, the migration and the decision; never a name or address.
@@ -104,15 +104,15 @@
 --        c0a00005-0000-4000-8000-0000000000b1;
 --    each a sealed QA member first (so 0123's seal sees it), one staff
 --    record, one membership, one facility role with the membership's id, and
---    one audit row identity.sealed-qa.staff-login-add. Refused 55000 "0162:
+--    one audit row identity.sealed-qa.staff-login-add. Refused 55000 "0157:
 --    SEALED_QA_ADDRESS_TAKEN" when an address is held elsewhere (0123's
---    rule), "0162: SEALED_QA_ID_TAKEN" when a fixed id is. On every other
+--    rule), "0157: SEALED_QA_ID_TAKEN" when a fixed id is. On every other
 --    database (CI, throwaway clusters, the rehearsal) nothing is written for
 --    this step, not even an audit row, and a NOTICE says so.
 --
 -- Locks, taken first, NOWAIT, in one attempt made up to 50 times 100 ms
 -- apart (about 5 seconds), so the file never waits for one of its locks while
--- holding the others; then 55P03 "0162: ... busy ...; nothing applied; run
+-- holding the others; then 55P03 "0157: ... busy ...; nothing applied; run
 -- the release again at a quieter time". When this transaction already holds
 -- an earlier migration's locks that stop other sessions (the runner's dry run
 -- applies every pending file in one transaction), one attempt, no sleep.
@@ -139,10 +139,10 @@
 -- Release C's images are unaffected. New services on a schema without this
 -- file: the billing routes answer 503 BILLING_UNAVAILABLE.
 --
--- Undo (not in the ledger; docs/rollback/0162_billing_roles_and_codes.md):
+-- Undo (not in the ledger; docs/rollback/0157_billing_roles_and_codes.md):
 -- revoke both roles' assignments, delete the 58 role rows, the two roles and
 -- the 17 codes, restore the eight functions and the two checks from their
--- pinned definitions, and drop schema commercial if 0163 is not applied.
+-- pinned definitions, and drop schema commercial if 0158 is not applied.
 --
 -- The whole file is one statement (do $bill1$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -151,12 +151,12 @@
 --    a. markers of the earlier files whose objects it uses only: 0123 (the
 --       sealed QA tenant) and 0150 (doctor's ocr.job.start, one of the codes
 --       d requires); c, d and e check everything else it reads exactly;
---    b. not applied yet: "0162: already applied" when its own rows are there
+--    b. not applied yet: "0157: already applied" when its own rows are there
 --       (the two roles and the 17 codes active, schema commercial, each of
 --       its 58 role rows, its 77 audit rows), whatever other files have added
 --       since (other roles' codes, other rows of these codes, later changes
 --       to the role functions), so a re-run on an integrated database says
---       so (Rahman, #258, 25 November 2026, 21:48 UTC); "0162: ... not in the
+--       so (Rahman, #258, 25 November 2026, 21:48 UTC); "0157: ... not in the
 --       reviewed state" when any of them exists otherwise;
 --    c. the eight role functions and the two checks exactly as Release C
 --       leaves them (md5 of pg_proc.prosrc, SECURITY DEFINER, search_path
@@ -190,7 +190,7 @@ declare
                              where database_row.datname = current_database())
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
-  correlation constant text := '0162-billing-roles-and-codes';
+  correlation constant text := '0157-billing-roles-and-codes';
   decision constant text := 'BILL-5 (owner sprint approval, 25 November 2026)';
   reason_text constant text := 'Owner sprint approval (25 November 2026), BILL-5: billing roles and codes';
   -- The new codes and their descriptions.
@@ -344,9 +344,9 @@ declare
   -- Sealed QA step (BILL-17).
   qa_hospital_organization constant uuid := 'c0a00001-0000-4000-8000-000000000001';
   qa_hospital constant uuid := 'c0a00002-0000-4000-8000-000000000001';
-  qa_role_reason constant text := 'Sealed QA tenant: QA Hospital cashier and billing officer (0162, BILL-17)';
+  qa_role_reason constant text := 'Sealed QA tenant: QA Hospital cashier and billing officer (0157, BILL-17)';
   qa_audit_reason constant text := 'BILL-17 (recommended option): a cashier and a billing officer login at QA Hospital, sealed QA only';
-  qa_correlation constant text := '0162-sealed-qa-cashier-billing';
+  qa_correlation constant text := '0157-sealed-qa-cashier-billing';
   logins constant jsonb := '[
     {"account": "c0a00003-0000-4000-8000-00000000000a", "staff": "c0a00004-0000-4000-8000-00000000000a",
      "membership": "c0a00005-0000-4000-8000-0000000000a1",
@@ -390,14 +390,14 @@ begin
   lock table identity.sealed_demo_members
     in access share mode nowait;
   if not pg_try_advisory_xact_lock(hashtextextended('hid-sealed-qa-install', 0)) then
-    raise exception using errcode = '55P03', message = '0162: the sealed QA install lock is held';
+    raise exception using errcode = '55P03', message = '0157: the sealed QA install lock is held';
   end if;
   exit;
 
   exception when lock_not_available then
     if holding then
       raise exception using errcode = '55P03',
-        message = '0162: a table 0162 writes or checks (the role table, staff invitations, audit events, the sealed '
+        message = '0157: a table 0157 writes or checks (the role table, staff invitations, audit events, the sealed '
           || 'QA members, accounts, staff records, staff memberships, account roles, organization applications and '
           || 'the tables their keys reference) or the sealed QA install lock is busy, and this transaction already '
           || 'holds an earlier migration''s locks, so it does not wait; nothing applied; run the release again at a '
@@ -405,7 +405,7 @@ begin
     end if;
     if attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0162: a table 0162 writes or checks (the role table, staff invitations, audit events, the sealed '
+        message = '0157: a table 0157 writes or checks (the role table, staff invitations, audit events, the sealed '
           || 'QA members, accounts, staff records, staff memberships, account roles, organization applications and '
           || 'the tables their keys reference) or the sealed QA install lock stayed busy for 5 seconds; nothing '
           || 'applied; run the release again at a quieter time';
@@ -419,7 +419,7 @@ begin
   -- sealed QA tenant (the QA step) and 0150's row (in the roles' codes, d). c, d and e check the rest exactly.
   if not exists (select 1 from auth.role_permissions where role_code = 'doctor' and permission_code = 'ocr.job.start')
      or to_regprocedure('identity.sealed_qa_install()') is null then
-    raise exception using errcode = '55000', message = '0162: 0001-0151 must be applied first';
+    raise exception using errcode = '55000', message = '0157: 0001-0151 must be applied first';
   end if;
 
   -- b. Not applied yet.
@@ -435,18 +435,18 @@ begin
              where exists (select 1 from auth.role_permissions grant_row
                             where grant_row.role_code = owned.key and grant_row.permission_code = owned_code.code)) = 58
        and (select count(*) from audit.events event_row where event_row.correlation_id = correlation) = 77 then
-      raise exception using errcode = '55000', message = '0162: already applied';
+      raise exception using errcode = '55000', message = '0157: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0162: the role table is not in the reviewed state (a role, code or schema this file adds exists, '
-        || 'with other content than 0162 leaves); nothing applied';
+      message = '0157: the role table is not in the reviewed state (a role, code or schema this file adds exists, '
+        || 'with other content than 0157 leaves); nothing applied';
   end if;
 
   -- c. The role functions and the two checks as Release C leaves them.
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = to_regprocedure('identity.staff_invitable_roles(text,text)')) is distinct from invitable_before_md5 then
     raise exception using errcode = '55000',
-      message = '0162: identity.staff_invitable_roles is not as 0086 made it; nothing applied';
+      message = '0157: identity.staff_invitable_roles is not as 0086 made it; nothing applied';
   end if;
   select string_agg(fn.value->>'f', ', ') into missing
     from jsonb_array_elements(role_functions) fn
@@ -454,7 +454,7 @@ begin
          is distinct from fn.value->>'before';
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0162: these role functions differ from Release C or are missing: ' || missing;
+      message = '0157: these role functions differ from Release C or are missing: ' || missing;
   end if;
   if (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
        where constraint_row.conrelid = 'identity.staff_invitations'::regclass
@@ -463,7 +463,7 @@ begin
           where constraint_row.conrelid = 'identity.staff_invitations'::regclass
             and constraint_row.conname = 'staff_invitations_licence_ck') is distinct from licence_check_before then
     raise exception using errcode = '55000',
-      message = '0162: identity.staff_invitations'' role checks are not as Release C leaves them; nothing applied';
+      message = '0157: identity.staff_invitations'' role checks are not as Release C leaves them; nothing applied';
   end if;
   select string_agg(pinned.key, ', ' order by pinned.key) into missing
     from jsonb_each_text(function_settings) pinned
@@ -482,7 +482,7 @@ begin
                                         where role_row.rolname = split_part(pinned_grant.item, ':', 1))), '');
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0162: these role functions'' SECURITY DEFINER, search_path or grants differ from Release C: ' || missing;
+      message = '0157: these role functions'' SECURITY DEFINER, search_path or grants differ from Release C: ' || missing;
   end if;
 
   -- d. The eight roles active, each still holding every code 0001-0151 gave it (others' additions accepted).
@@ -494,7 +494,7 @@ begin
                                      where grant_row.role_code = pinned.key and grant_row.permission_code = wanted.code));
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0162: these roles are inactive or lack a code 0001-0151 gave them: ' || missing;
+      message = '0157: these roles are inactive or lack a code 0001-0151 gave them: ' || missing;
   end if;
 
   -- e. The QA step's helpers and seal triggers as 0151 checks them.
@@ -517,11 +517,11 @@ begin
     into found_absent, missing;
   if found_absent then
     raise exception using errcode = '55000',
-      message = format('0162: these functions differ from 0123''s (and 0098''s) or are missing: %s', missing);
+      message = format('0157: these functions differ from 0123''s (and 0098''s) or are missing: %s', missing);
   end if;
   if exists (select 1 from jsonb_to_recordset(logins) login(email text)
               where not identity.sealed_qa_recipient(login.email)) then
-    raise exception using errcode = '55000', message = '0162: an address is not of the owner''s domain';
+    raise exception using errcode = '55000', message = '0157: an address is not of the owner''s domain';
   end if;
   owner_oid := (select relation.relowner from pg_class relation
                  where relation.oid = 'identity.sealed_qa_members'::regclass);
@@ -542,13 +542,13 @@ begin
     into found_absent, missing;
   if found_absent then
     raise exception using errcode = '42501',
-      message = format('0162: these are not owned by %s, the owner of identity.sealed_qa_members: %s',
+      message = format('0157: these are not owned by %s, the owner of identity.sealed_qa_members: %s',
         coalesce(pg_get_userbyid(owner_oid), 'nobody'), missing);
   end if;
   if not (applier = owner_oid
           or (pg_has_role(applier, owner_oid, 'USAGE') and pg_has_role(applier, owner_oid, 'SET'))) then
     raise exception using errcode = '42501',
-      message = format('0162: %s must own, or inherit from and be able to SET ROLE to, %s', current_user,
+      message = format('0157: %s must own, or inherit from and be able to SET ROLE to, %s', current_user,
         pg_get_userbyid(owner_oid));
   end if;
   select count(*) into held
@@ -559,7 +559,7 @@ begin
       or exists (select 1 from identity.staff_facility_memberships membership where membership.id = login.membership)
       or exists (select 1 from auth.account_roles assignment where assignment.id = login.membership);
   if held > 0 then
-    raise exception using errcode = '55000', message = '0162: SEALED_QA_ID_TAKEN';
+    raise exception using errcode = '55000', message = '0157: SEALED_QA_ID_TAKEN';
   end if;
 
   select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text, ','
@@ -570,7 +570,7 @@ begin
   create schema commercial;
   revoke all on schema commercial from public;
   comment on schema commercial is
-    '0162 (BILL-1, BILL-9): patient billing release 1. Tables are read and written only by its SECURITY DEFINER functions.';
+    '0157 (BILL-1, BILL-9): patient billing release 1. Tables are read and written only by its SECURITY DEFINER functions.';
 
   -- B2 the codes, B3 the roles, B4 the rows.
   insert into auth.permissions (code, description)
@@ -608,7 +608,7 @@ $invitable$;
        or (length(source) - length(replace(source, r2_old, ''))) / length(r2_old) <> (entry->>'r2')::integer
        or (length(source) - length(replace(source, r3_old, ''))) / length(r3_old) <> (entry->>'r3')::integer then
       raise exception using errcode = '55000',
-        message = '0162: ' || (entry->>'f') || ' does not name the roles as Release C does; nothing applied';
+        message = '0157: ' || (entry->>'f') || ' does not name the roles as Release C does; nothing applied';
     end if;
     replaced := replace(replace(replace(source, r1_old, r1_new), r2_old, r2_new), r3_old, r3_new);
     execute replaced;
@@ -640,26 +640,26 @@ $invitable$;
        where membership.active
          and not identity.sealed_demo_facility(membership.facility_id)
          and not identity.sealed_qa_facility(membership.facility_id)) gained on true;
-  raise notice '0162: active memberships at real facilities that gain each code (switched off until go-live): %', counts;
+  raise notice '0157: active memberships at real facilities that gain each code (switched off until go-live): %', counts;
 
   -- B7 the audit rows.
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   select correlation, 'system', 'auth.permission.add', 'success', 'permission', value->>0, 'healthcare-operations',
-         reason_text, 'migration', 'hid-0162',
-         jsonb_build_object('permissionCode', value->>0, 'migration', '0162', 'decision', decision)
+         reason_text, 'migration', 'hid-0157',
+         jsonb_build_object('permissionCode', value->>0, 'migration', '0157', 'decision', decision)
     from jsonb_array_elements(new_codes);
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   select correlation, 'system', 'auth.role.add', 'success', 'role', role_code, 'healthcare-operations', reason_text,
-         'migration', 'hid-0162', jsonb_build_object('roleCode', role_code, 'migration', '0162', 'decision', decision)
+         'migration', 'hid-0157', jsonb_build_object('roleCode', role_code, 'migration', '0157', 'decision', decision)
     from (values ('cashier'), ('billing_officer')) added(role_code);
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   select correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', reason_text, 'migration',
-         'hid-0162', jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0162', 'decision', decision)
+         'hid-0157', jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
+           'migration', '0157', 'decision', decision)
     from auth.role_permissions grant_row
    where grant_row.permission_code in (select value->>0 from jsonb_array_elements(new_codes))
    order by grant_row.role_code collate "C", grant_row.permission_code collate "C";
@@ -669,7 +669,7 @@ $invitable$;
                         where facility.id = qa_hospital and facility.organization_id = qa_hospital_organization)
                and identity.sealed_qa_facility(qa_hospital);
   if not installed then
-    raise notice '0162: the sealed QA tenant is not installed here (QA Hospital is not a QA facility): no QA login written';
+    raise notice '0157: the sealed QA tenant is not installed here (QA Hospital is not a QA facility): no QA login written';
   else
     if exists (select 1 from auth.accounts account
                  join jsonb_to_recordset(logins) login(account uuid, email text) on lower(account.email) = login.email
@@ -684,7 +684,7 @@ $invitable$;
        or exists (select 1 from identity.staff_invitations invitation
                     join jsonb_to_recordset(logins) login(email text) on lower(invitation.invitee_email) = login.email
                    where invitation.status = 'pending' and invitation.expires_at > clock_timestamp()) then
-      raise exception using errcode = '55000', message = '0162: SEALED_QA_ADDRESS_TAKEN';
+      raise exception using errcode = '55000', message = '0157: SEALED_QA_ADDRESS_TAKEN';
     end if;
     saved_role := current_setting('role');
     if applier <> owner_oid then
@@ -716,7 +716,7 @@ $invitable$;
       purpose_of_use, reason, provenance, source_system, details)
     select qa_correlation, 'system', qa_hospital, 'identity.sealed-qa.staff-login-add', 'success', 'staff-membership',
            login.membership::text, 'healthcare-operations', qa_audit_reason, 'migration', 'hid-sealed-qa',
-           jsonb_build_object('membershipId', login.membership, 'roleCode', login.role, 'migration', '0162',
+           jsonb_build_object('membershipId', login.membership, 'roleCode', login.role, 'migration', '0157',
              'decision', 'BILL-17 (recommended option)')
       from jsonb_to_recordset(logins) login(membership uuid, role text);
     get diagnostics step = row_count; written := written + step;
@@ -729,7 +729,7 @@ $invitable$;
         from auth.role_permissions grant_row
        where grant_row.permission_code in (select value->>0 from jsonb_array_elements(new_codes)))
      is distinct from rows_md5 then
-    raise exception using errcode = '55000', message = '0162: post-check failed: the 58 rows of the new codes';
+    raise exception using errcode = '55000', message = '0157: post-check failed: the 58 rows of the new codes';
   end if;
   if (select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text,
                         ',' order by grant_row.role_code collate "C", grant_row.permission_code collate "C")
@@ -741,18 +741,18 @@ $invitable$;
      or (select count(*) from auth.role_permissions grant_row
           where grant_row.role_code in ('cashier', 'billing_officer')
             and grant_row.permission_code not like 'billing.%') <> 0 then
-    raise exception using errcode = '55000', message = '0162: post-check failed: the role table';
+    raise exception using errcode = '55000', message = '0157: post-check failed: the role table';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = to_regprocedure('identity.staff_invitable_roles(text,text)')) is distinct from invitable_after_md5 then
-    raise exception using errcode = '55000', message = '0162: post-check failed: identity.staff_invitable_roles';
+    raise exception using errcode = '55000', message = '0157: post-check failed: identity.staff_invitable_roles';
   end if;
   select string_agg(fn.value->>'f', ', ') into missing
     from jsonb_array_elements(role_functions) fn
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(fn.value->>'f'))
          is distinct from fn.value->>'after';
   if missing is not null then
-    raise exception using errcode = '55000', message = '0162: post-check failed: ' || missing;
+    raise exception using errcode = '55000', message = '0157: post-check failed: ' || missing;
   end if;
   select string_agg(pinned.key, ', ' order by pinned.key) into missing
     from jsonb_each_text(function_settings) pinned
@@ -772,7 +772,7 @@ $invitable$;
       or (select proc.proowner from pg_proc proc where proc.oid = to_regprocedure(pinned.key)) is distinct from owner_oid;
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0162: post-check failed: these role functions'' owner, SECURITY DEFINER, search_path or grants: ' || missing;
+      message = '0157: post-check failed: these role functions'' owner, SECURITY DEFINER, search_path or grants: ' || missing;
   end if;
   if (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
        where constraint_row.conrelid = 'identity.staff_invitations'::regclass and constraint_row.convalidated
@@ -780,19 +780,19 @@ $invitable$;
      or (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
           where constraint_row.conrelid = 'identity.staff_invitations'::regclass and constraint_row.convalidated
             and constraint_row.conname = 'staff_invitations_licence_ck') is distinct from licence_check_after then
-    raise exception using errcode = '55000', message = '0162: post-check failed: the invitation role checks';
+    raise exception using errcode = '55000', message = '0157: post-check failed: the invitation role checks';
   end if;
   if exists (select 1 from pg_namespace namespace,
                lateral aclexplode(coalesce(namespace.nspacl, acldefault('n', namespace.nspowner))) acl
               where namespace.nspname = 'commercial' and acl.grantee <> namespace.nspowner)
      or (select nspowner from pg_namespace where nspname = 'commercial') <> applier then
-    raise exception using errcode = '55000', message = '0162: post-check failed: schema commercial';
+    raise exception using errcode = '55000', message = '0157: post-check failed: schema commercial';
   end if;
   if (select count(*) from audit.events event_row
        where event_row.correlation_id = correlation and event_row.actor_type = 'system'
          and event_row.actor_account_id is null and event_row.actor_membership_id is null
          and event_row.facility_id is null and event_row.patient_id is null) <> 77 then
-    raise exception using errcode = '55000', message = '0162: post-check failed: the audit rows';
+    raise exception using errcode = '55000', message = '0157: post-check failed: the audit rows';
   end if;
   if installed then
     if written <> 12
@@ -808,15 +808,15 @@ $invitable$;
                            where assignment.id = login.membership and assignment.role_code = login.role
                              and assignment.facility_id = qa_hospital and assignment.revoked_at is null)) <> 2
        or (select count(*) from audit.events event_row where event_row.correlation_id = qa_correlation) <> 2 then
-      raise exception using errcode = '55000', message = '0162: post-check failed: the two QA logins are not as written';
+      raise exception using errcode = '55000', message = '0157: post-check failed: the two QA logins are not as written';
     end if;
   elsif exists (select 1 from jsonb_to_recordset(logins) login(account uuid)
                  where exists (select 1 from auth.accounts account where account.id = login.account))
         or exists (select 1 from audit.events event_row where event_row.correlation_id = qa_correlation) then
-    raise exception using errcode = '55000', message = '0162: post-check failed: QA rows written without the QA tenant';
+    raise exception using errcode = '55000', message = '0157: post-check failed: QA rows written without the QA tenant';
   end if;
 
-  raise notice '0162: 17 codes, roles cashier and billing_officer, 58 role rows, 77 audit rows; the two roles are given like the front desk (no licence)%.',
+  raise notice '0157: 17 codes, roles cashier and billing_officer, 58 role rows, 77 audit rows; the two roles are given like the front desk (no licence)%.',
     case when installed then '; QA Cashier and QA Billing Officer at QA Hospital (pending_reset)' else '' end;
 end
 $bill1$;

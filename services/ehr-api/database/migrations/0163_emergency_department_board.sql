@@ -1,18 +1,18 @@
--- 0168 ED-1 Emergency department board: records, arrival, triage and
+-- 0163 ED-1 Emergency department board: records, arrival, triage and
 -- disposition (Release D, the department sprint the owner approved on 25
 -- November 2026). Written on staging-novu-ci-20261005 at 95fa1e52 (0001-0151
 -- applied: Release A, B and C, 0150 and 0151). The number is provisional:
 -- numbers are given at merge, after the files booked before it (0152-0153
--- ORD-9, 0154 ORD-12 refills, APPT-1's 0160-0161 and any department file cut
+-- ORD-9, 0154 ORD-12 refills, APPT-1's 0155-0156 and any department file cut
 -- earlier). This file reads nothing 0152-0154 create or change, so it applies
 -- on 0001-0151 and on 0001-0154 alike; it applies with or without APPT-1's
--- 0160 (the waiting-list basis CHECK, below). Release order (Rahman, #258
+-- 0155 (the waiting-list basis CHECK, below). Release order (Rahman, #258
 -- 7175579690, accepted in 7177085826): 0154, APPT-1, BILL-1, then this file,
 -- one department per release, each on a staging that holds the one before;
--- this file is proved on 0001-0153 alone, after APPT-1's 0160-0161 and after
--- BILL-1's 0162-0167 too. The declaration in
+-- this file is proved on 0001-0153 alone, after APPT-1's 0155-0156 and after
+-- BILL-1's 0157-0162 too. The declaration in
 -- config/production-schema-compatibility.json stays unsigned until the owner
--- signs this file. 0169 (who gets the board) is its own file.
+-- signs this file. 0164 (who gets the board) is its own file.
 --
 -- Decisions taken at the recommended option, not yet answered by the owner
 -- (docs/EHR_PLANNED_CONTRACT.md, ED-1): Q-ED-1 A (an ED patient is a row of
@@ -27,7 +27,7 @@
 -- department"; left before being seen, left against advice, died and sent to
 -- outpatients close at once), Q-ED-6 A (the admission request is stored on the
 -- ED record until wards ship), Q-ED-7 A (no new write basis: break-glass stays
--- read only). Q-ED-2 A (who uses the board) is 0169.
+-- read only). Q-ED-2 A (who uses the board) is 0164.
 --
 -- Not a choice: the triage scale. The board reuses 0135's live
 -- ehr.visit_queue.triage_level (1 most urgent to 5) and adds no second scale.
@@ -142,7 +142,7 @@
 --    ehr.encounter.read and ehr.encounter.write, and the purpose (direct care;
 --    emergency only for ehr.ed_arrive with an emergency search's matchRef). A
 --    sealed demo or QA facility puts only its own sealed patients on its board,
---    as 0135. Without 0169 no role holds an ED code, so every function
+--    as 0135. Without 0164 no role holds an ED code, so every function
 --    refuses: the database half of "built but switched off".
 -- E5 Audit, in the request's transaction (as 0135: a refusal the function
 --    raises is recorded by ehr-api's request audit; an answer that refuses is
@@ -233,7 +233,7 @@
 -- 55P03 (nothing applied). When this transaction already holds an earlier
 -- migration's locks that stop other sessions' reads or writes (the runner's
 -- dry run applies every pending file in one transaction), one attempt and no
--- sleep: 55P03 at once, nothing applied. Both refusals begin "0168: " and end
+-- sleep: 55P03 at once, nothing applied. Both refusals begin "0163: " and end
 -- "run the release again at a quieter time", so the runner's dry run rolls back
 -- and tries again (#306). Other waits are not NOWAIT, and the runner's
 -- lock_timeout ends each after 5 seconds (nothing applied): an index or
@@ -259,7 +259,7 @@
 -- it does not look at the facility. Production is the one deployment and
 -- serves the sealed demo and QA facilities beside the real ones (0098), so
 -- switching it on there switches the board on at every facility whose staff
--- hold 0169's codes: the demo and QA facilities get the board at the go-live,
+-- hold 0164's codes: the demo and QA facilities get the board at the go-live,
 -- not before.
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): drop the
@@ -274,8 +274,8 @@
 --    objects this file uses are held by the md5 pins and the columns below,
 --    and it uses nothing of 0149's or 0150's, so it needs no marker of either:
 --    #258, 7168672285 item 3);
---    "0168: already applied" when every object of this file is there with the
---    CHECK it leaves, "0168: the schema is not in the reviewed state" for any
+--    "0163: already applied" when every object of this file is there with the
+--    CHECK it leaves, "0163: the schema is not in the reviewed state" for any
 --    half state; the bodies this file calls md5-pinned, and the two
 --    waiting-list writers the guard and the mirror run inside (0135's
 --    check-in, whose one open row per patient the arrival shares, and 0145's
@@ -345,15 +345,15 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0168: identity.patients, identity.facilities, identity.staff_facility_memberships, '
-          || 'ehr.encounters, ehr.visit_queue, audit.events or a table 0168 reads (the unknown patient records, consent '
+        message = '0163: identity.patients, identity.facilities, identity.staff_facility_memberships, '
+          || 'ehr.encounters, ehr.visit_queue, audit.events or a table 0163 reads (the unknown patient records, consent '
           || 'grants, consent directives and permissions) is busy, and this transaction already holds an '
           || 'earlier migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0168: identity.patients, identity.facilities, identity.staff_facility_memberships, '
-          || 'ehr.encounters, ehr.visit_queue, audit.events or a table 0168 reads (the unknown patient records, consent '
+        message = '0163: identity.patients, identity.facilities, identity.staff_facility_memberships, '
+          || 'ehr.encounters, ehr.visit_queue, audit.events or a table 0163 reads (the unknown patient records, consent '
           || 'grants, consent directives and permissions) stayed busy for 5 seconds; nothing applied; run '
           || 'the release again at a quieter time';
     end if;
@@ -368,7 +368,7 @@ begin
   if to_regprocedure('ehr.visit_queue_record_kinds(uuid[])') is null
      or to_regclass('identity.unknown_patients') is null
      or to_regclass('migration.schema_migrations') is null then
-    raise exception using errcode = '55000', message = '0168: 0001-0151 must be applied first';
+    raise exception using errcode = '55000', message = '0163: 0001-0151 must be applied first';
   end if;
 
   select pg_get_constraintdef(constraint_row.oid) into v_check_found from pg_constraint constraint_row
@@ -392,18 +392,18 @@ begin
          present(object_id)
    where present.object_id is not null;
   if v_present = 11 and v_check_found in (v_check_0135_ed, v_check_appt_ed) then
-    raise exception using errcode = '55000', message = '0168: already applied';
+    raise exception using errcode = '55000', message = '0163: already applied';
   end if;
   if v_present <> 0
      or v_check_found like '%emergency%'
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname = 'ehr' and (proc.proname like 'ed\_%' or proc.proname like 'visit\_queue\_ed\_%')) then
     raise exception using errcode = '55000',
-      message = '0168: the schema is not in the reviewed state (part of 0168 is there); nothing applied';
+      message = '0163: the schema is not in the reviewed state (part of 0163 is there); nothing applied';
   end if;
   if v_check_found is null or v_check_found not in (v_check_0135, v_check_appt) then
     raise exception using errcode = '55000',
-      message = '0168: the waiting-list basis CHECK is neither 0135''s nor APPT-1''s; nothing applied';
+      message = '0163: the waiting-list basis CHECK is neither 0135''s nor APPT-1''s; nothing applied';
   end if;
 
   select string_agg(expected.signature, ', ') into v_mismatch
@@ -426,7 +426,7 @@ begin
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0168: these bodies are not as 0001-0151 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0163: these bodies are not as 0001-0151 left them: ' || v_mismatch;
   end if;
   if to_regprocedure('platform.current_actor_subject()') is null
      or to_regprocedure('platform.current_membership_id()') is null
@@ -435,14 +435,14 @@ begin
      or to_regprocedure('platform.current_purpose_of_use()') is null
      or to_regprocedure('auth.account_id_for_subject(text)') is null
      or to_regprocedure('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)') is null then
-    raise exception using errcode = '55000', message = '0168: a function this file calls is missing';
+    raise exception using errcode = '55000', message = '0163: a function this file calls is missing';
   end if;
   select string_agg(code, ', ' order by code) into v_mismatch
     from (values ('ehr.encounter.read'), ('ehr.encounter.write'), ('ehr.note.write')) wanted(code)
    where not exists (select 1 from auth.permissions permission_row
                       where permission_row.code = wanted.code and permission_row.active);
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0168: permission missing or inactive: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0163: permission missing or inactive: ' || v_mismatch;
   end if;
   -- The columns this file reads, by name and type.
   select string_agg(wanted.relation || '.' || wanted.column_name, ', ' order by wanted.relation, wanted.column_name)
@@ -482,7 +482,7 @@ begin
                         and not attribute_row.attisdropped
                         and format_type(attribute_row.atttypid, attribute_row.atttypmod) = wanted.type_name);
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0168: these columns are not as 0001-0151 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0163: these columns are not as 0001-0151 left them: ' || v_mismatch;
   end if;
   v_owner_oid := (select proowner from pg_proc
                    where oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)'::regprocedure);
@@ -490,7 +490,7 @@ begin
   if not pg_has_role(v_owner, (select relation.relowner from pg_class relation
                                 where relation.oid = 'ehr.encounters'::regclass), 'USAGE') then
     raise exception using errcode = '55000',
-      message = '0168: the owner of 0135''s functions cannot read ehr.encounters under its forced row-level security';
+      message = '0163: the owner of 0135''s functions cannot read ehr.encounters under its forced row-level security';
   end if;
   -- This transaction's own row counters for the waiting list (rows inserted, updated, deleted, subtransactions
   -- included; kept while track_counts is on, PostgreSQL's default), for the post-check that this file writes none.
@@ -590,7 +590,7 @@ begin
   alter table ehr.ed_attendances enable row level security;
   revoke all on ehr.ed_attendances from public;
   comment on table ehr.ed_attendances is
-    '0168 (ED-1): one row per arrival on the emergency department board, beside its waiting-list row (0135), which keeps the stage, the triage level and the assignee (for a patient moved from the outpatient waiting list, that row as it was before the move is kept too, so a cancel puts it back). The presenting complaint is shown only to members holding ehr.ed.triage. Cancelled records are kept. Only the ED functions read and write it, as its owner.';
+    '0163 (ED-1): one row per arrival on the emergency department board, beside its waiting-list row (0135), which keeps the stage, the triage level and the assignee (for a patient moved from the outpatient waiting list, that row as it was before the move is kept too, so a cancel puts it back). The presenting complaint is shown only to members holding ehr.ed.triage. Cancelled records are kept. Only the ED functions read and write it, as its owner.';
 
   -- E2. The history.
   create table ehr.ed_attendance_events (
@@ -633,7 +633,7 @@ begin
   alter table ehr.ed_attendance_events enable row level security;
   revoke all on ehr.ed_attendance_events from public;
   comment on table ehr.ed_attendance_events is
-    '0168 (ED-1): one row per arrival, triage, move, visit link, disposition, leave, cancel or mirrored close of an ED record, with the Idempotency-Key and the request''s SHA-256. Never the complaint text. Append only (triggers refuse update, delete and truncate). Only the ED functions read and write it, as its owner.';
+    '0163 (ED-1): one row per arrival, triage, move, visit link, disposition, leave, cancel or mirrored close of an ED record, with the Idempotency-Key and the request''s SHA-256. Never the complaint text. Append only (triggers refuse update, delete and truncate). Only the ED functions read and write it, as its owner.';
 
   create function ehr.ed_attendance_events_immutable()
   returns trigger
@@ -836,7 +836,7 @@ begin
      order by ordering.ord_position
   $fn$;
   comment on function ehr.ed_cards(uuid[], uuid, uuid, uuid, boolean) is
-    '0168 (ED-1): the board card of each given ED record at the viewer''s facility, in the given order: 0135''s card fields, 0145''s record kind and label, the arrival, the column, the waiting-list row''s stage, triage level and assignee, the complaint (only when show_complaint), the visit, the disposition and the row version. Called by the ED functions as their owner; no role may execute it.';
+    '0163 (ED-1): the board card of each given ED record at the viewer''s facility, in the given order: 0135''s card fields, 0145''s record kind and label, the arrival, the column, the waiting-list row''s stage, triage level and assignee, the complaint (only when show_complaint), the visit, the disposition and the row version. Called by the ED functions as their owner; no role may execute it.';
   revoke all on function ehr.ed_cards(uuid[], uuid, uuid, uuid, boolean) from public;
 
   -- Route 1: put a patient on the board.
@@ -1067,7 +1067,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text) is
-    '0168 (ED-1, Q-ED-1 A, Q-ED-3 A): put a patient on this facility''s emergency board. Exactly one of a matchRef from this member''s own direct-care search in the last 10 minutes (basis search), a patient id of this facility''s own patient (0131, basis own_facility), or (session purpose emergency) a matchRef from this member''s own emergency search while this member holds an active break-glass grant for that patient here (basis emergency); anything else answers needs_search, the same for every reason. Under 0135''s advisory lock: a new waiting-list row (arrived), the open outpatient row (moved_from_waiting_list) or the record already on the board (already_on_board, triage fields not applied). Needs ehr.ed.read, ehr.ed.arrive and 0135''s pair; the triage level and complaint need ehr.ed.triage. Audited (ehr.ed.arrive; ehr.visit-queue.check-in when a row is made).';
+    '0163 (ED-1, Q-ED-1 A, Q-ED-3 A): put a patient on this facility''s emergency board. Exactly one of a matchRef from this member''s own direct-care search in the last 10 minutes (basis search), a patient id of this facility''s own patient (0131, basis own_facility), or (session purpose emergency) a matchRef from this member''s own emergency search while this member holds an active break-glass grant for that patient here (basis emergency); anything else answers needs_search, the same for every reason. Under 0135''s advisory lock: a new waiting-list row (arrived), the open outpatient row (moved_from_waiting_list) or the record already on the board (already_on_board, triage fields not applied). Needs ehr.ed.read, ehr.ed.arrive and 0135''s pair; the triage level and complaint need ehr.ed.triage. Audited (ehr.ed.arrive; ehr.visit-queue.check-in when a row is made).';
   revoke all on function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text, text) from public;
 
   -- Route 2: the board.
@@ -1148,7 +1148,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_board(boolean) is
-    '0168 (ED-1): this facility''s open and decided ED records (and, when asked, the closed ones that left the department today, Lagos day, whenever they arrived), by column (waiting, being seen, disposition, closed), then triage level (1 first, no level last), then arrival, at most 200, has_more when there are more, with the counts of the three columns. Needs ehr.ed.read and 0135''s pair, for direct care. The complaint only for members holding ehr.ed.triage. Audited: one ehr.ed.board row and one ehr.ed.board.shown row per patient shown.';
+    '0163 (ED-1): this facility''s open and decided ED records (and, when asked, the closed ones that left the department today, Lagos day, whenever they arrived), by column (waiting, being seen, disposition, closed), then triage level (1 first, no level last), then arrival, at most 200, has_more when there are more, with the counts of the three columns. Needs ehr.ed.read and 0135''s pair, for direct care. The complaint only for members holding ehr.ed.triage. Audited: one ehr.ed.board row and one ehr.ed.board.shown row per patient shown.';
   revoke all on function ehr.ed_board(boolean) from public;
 
   -- Route 3: one record with its history. The free-text reasons (a cancel's and a changed disposition's, 8-500
@@ -1206,7 +1206,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_read(uuid) is
-    '0168 (ED-1): one ED record of this facility with its history (arrived, moved_from_waiting_list, triaged, moved, visit_linked, disposition, disposition_changed, left, cancelled, closed_on_waiting_list; never the complaint text; the reasons of a cancel and a changed disposition only for members holding ehr.ed.triage, null for the front desk). Needs ehr.ed.read and 0135''s pair, for direct care. Another facility''s record answers not_found. Audited (ehr.ed.record-read).';
+    '0163 (ED-1): one ED record of this facility with its history (arrived, moved_from_waiting_list, triaged, moved, visit_linked, disposition, disposition_changed, left, cancelled, closed_on_waiting_list; never the complaint text; the reasons of a cancel and a changed disposition only for members holding ehr.ed.triage, null for the front desk). Needs ehr.ed.read and 0135''s pair, for direct care. Another facility''s record answers not_found. Audited (ehr.ed.record-read).';
   revoke all on function ehr.ed_read(uuid) from public;
 
   -- Route 4: triage (the level on the waiting-list row; the complaint on the ED record).
@@ -1326,7 +1326,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_triage(uuid, bigint, smallint, text, boolean, text, text) is
-    '0168 (ED-1): triage an open ED record: the triage level (1-5, 0135''s scale) on the waiting-list row, which moves from waiting or triage to ready, and optionally the presenting complaint (1-120; null clears). Triage again is allowed; every change is kept in the history (never the complaint text). Needs ehr.ed.triage. Outcomes updated (replayed for the same Idempotency-Key and body), not_found, closed, decided, changed, key_reused. Audited (ehr.ed.triage).';
+    '0163 (ED-1): triage an open ED record: the triage level (1-5, 0135''s scale) on the waiting-list row, which moves from waiting or triage to ready, and optionally the presenting complaint (1-120; null clears). Triage again is allowed; every change is kept in the history (never the complaint text). Needs ehr.ed.triage. Outcomes updated (replayed for the same Idempotency-Key and body), not_found, closed, decided, changed, key_reused. Audited (ehr.ed.triage).';
   revoke all on function ehr.ed_triage(uuid, bigint, smallint, text, boolean, text, text) from public;
 
   -- Route 5: the stage and who is seeing the patient.
@@ -1459,7 +1459,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_move(uuid, bigint, text, uuid, boolean, text, text) is
-    '0168 (ED-1): move an open ED record''s waiting-list row between waiting, triage, ready and with_clinician, and set or clear who is seeing the patient (0135''s rule: an active nurse, clinician or doctor here). "Start care" sends with_clinician and the member''s own membership. Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, decided, changed, assignee_invalid, key_reused. Audited (ehr.ed.move).';
+    '0163 (ED-1): move an open ED record''s waiting-list row between waiting, triage, ready and with_clinician, and set or clear who is seeing the patient (0135''s rule: an active nurse, clinician or doctor here). "Start care" sends with_clinician and the member''s own membership. Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, decided, changed, assignee_invalid, key_reused. Audited (ehr.ed.move).';
   revoke all on function ehr.ed_move(uuid, bigint, text, uuid, boolean, text, text) from public;
 
   -- Route 6: link the visit (the usual emergency visit, opened under the usual chart access).
@@ -1576,7 +1576,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_link_visit(uuid, bigint, uuid, text, text) is
-    '0168 (ED-1): link this patient''s visit at this facility (not cancelled or entered in error, started no earlier than one hour before the arrival, or still open and started earlier on the arrival''s Lagos day: EHR-C1''s open visit of the day) to an open or decided ED record; a linked visit can be replaced, and the change is kept in the history. Reads no clinical content and answers none. Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, changed, visit_invalid (the same for every reason), key_reused. Audited (ehr.ed.link-visit).';
+    '0163 (ED-1): link this patient''s visit at this facility (not cancelled or entered in error, started no earlier than one hour before the arrival, or still open and started earlier on the arrival''s Lagos day: EHR-C1''s open visit of the day) to an open or decided ED record; a linked visit can be replaced, and the change is kept in the history. Reads no clinical content and answers none. Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, changed, visit_invalid (the same for every reason), key_reused. Audited (ehr.ed.link-visit).';
   revoke all on function ehr.ed_link_visit(uuid, bigint, uuid, text, text) from public;
 
   -- Route 7: where the patient goes next (Q-ED-5 A, Q-ED-6 A).
@@ -1749,7 +1749,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_record_disposition(uuid, bigint, text, text, uuid, text, text, text, text) is
-    '0168 (ED-1, Q-ED-5 A, Q-ED-6 A): record where the patient goes next. discharged, admit_requested (a department of this facility other than emergency, optionally the admitting clinician or doctor) and referred_out (optionally the facility''s name) make the record decided (it stays in Disposition); left_before_seen and left_against_advice close it and the waiting-list row (left); died closes both (finished; no notice of any kind); sent_to_outpatients closes the ED record only and puts the waiting-list row back to waiting with nobody down to see the patient. From decided the decision can be changed with a reason (8-500). Never completes or changes the visit. Needs ehr.ed.disposition. Outcomes updated (replayed), not_found, closed, changed, reason_required, admit_department_invalid, admitting_invalid, key_reused. Audited (ehr.ed.disposition; never the referral name or the reason).';
+    '0163 (ED-1, Q-ED-5 A, Q-ED-6 A): record where the patient goes next. discharged, admit_requested (a department of this facility other than emergency, optionally the admitting clinician or doctor) and referred_out (optionally the facility''s name) make the record decided (it stays in Disposition); left_before_seen and left_against_advice close it and the waiting-list row (left); died closes both (finished; no notice of any kind); sent_to_outpatients closes the ED record only and puts the waiting-list row back to waiting with nobody down to see the patient. From decided the decision can be changed with a reason (8-500). Never completes or changes the visit. Needs ehr.ed.disposition. Outcomes updated (replayed), not_found, closed, changed, reason_required, admit_department_invalid, admitting_invalid, key_reused. Audited (ehr.ed.disposition; never the referral name or the reason).';
   revoke all on function ehr.ed_record_disposition(uuid, bigint, text, text, uuid, text, text, text, text) from public;
 
   -- Route 8: "Left the department".
@@ -1854,7 +1854,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_leave(uuid, bigint, text, text) is
-    '0168 (ED-1, Q-ED-5 A): "Left the department" for a decided ED record (for an admission request, "Handed over to the ward"): closes it and its waiting-list row (finished). Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, not_decided, changed, key_reused. Audited (ehr.ed.leave).';
+    '0163 (ED-1, Q-ED-5 A): "Left the department" for a decided ED record (for an admission request, "Handed over to the ward"): closes it and its waiting-list row (finished). Needs ehr.ed.triage. Outcomes updated (replayed), not_found, closed, not_decided, changed, key_reused. Audited (ehr.ed.leave).';
   revoke all on function ehr.ed_leave(uuid, bigint, text, text) from public;
 
   -- Route 9: cancel an arrival made in error.
@@ -1983,7 +1983,7 @@ begin
   end
   $fn$;
   comment on function ehr.ed_cancel(uuid, bigint, text, text, text) is
-    '0168 (ED-1): cancel an arrival made in error: only an open ED record with no visit linked and no disposition, with a reason (8-500). Only the ED record closes; the waiting-list row stays open, as an outpatient check-in may have claimed it since: a row moved from the outpatient waiting list is put back as it was before the move (stage, triage level, assignee), and the row the arrival made goes back to waiting with no triage level and no assignee (the desk cancels it on the waiting list if the patient is not waiting). The record is kept. Needs ehr.ed.arrive. Outcomes updated (replayed), not_found, closed, cancel_not_allowed, changed, key_reused. Audited (ehr.ed.cancel; never the reason).';
+    '0163 (ED-1): cancel an arrival made in error: only an open ED record with no visit linked and no disposition, with a reason (8-500). Only the ED record closes; the waiting-list row stays open, as an outpatient check-in may have claimed it since: a row moved from the outpatient waiting list is put back as it was before the move (stage, triage level, assignee), and the row the arrival made goes back to waiting with no triage level and no assignee (the desk cancels it on the waiting list if the patient is not waiting). The record is kept. Needs ehr.ed.arrive. Outcomes updated (replayed), not_found, closed, cancel_not_allowed, changed, key_reused. Audited (ehr.ed.cancel; never the reason).';
   revoke all on function ehr.ed_cancel(uuid, bigint, text, text, text) from public;
 
   -- The waiting-list helper: the open or decided ED record of each given waiting-list row at this facility.
@@ -2018,7 +2018,7 @@ begin
   end
   $fn$;
   comment on function ehr.visit_queue_ed_attendances(uuid[]) is
-    '0168 (ED-1): for the waiting list''s cards, the open or decided ED record of each given waiting-list row at the session facility (at most 500 ids). The same caller rule as 0145''s ehr.visit_queue_record_kinds. Writes no audit row: the waiting list''s own ehr.visit-queue.list.shown rows cover each patient.';
+    '0163 (ED-1): for the waiting list''s cards, the open or decided ED record of each given waiting-list row at the session facility (at most 500 ids). The same caller rule as 0145''s ehr.visit_queue_record_kinds. Writes no audit row: the waiting list''s own ehr.visit-queue.list.shown rows cover each patient.';
   revoke all on function ehr.visit_queue_ed_attendances(uuid[]) from public;
 
   -- The mirror: a waiting-list row that closes (finished, left or cancelled, by 0135's update) closes its open or
@@ -2087,7 +2087,7 @@ begin
   end
   $fn$;
   comment on function ehr.visit_queue_ed_close_mirror() is
-    '0168 (ED-1): when a waiting-list row closes (finished, left or cancelled) other than by an ED function, its open or decided ED record closes too (closed_via waiting_list), with a closed_on_waiting_list event and one ehr.ed.closed-on-waiting-list audit row as the waiting-list action''s actor. No role may execute it.';
+    '0163 (ED-1): when a waiting-list row closes (finished, left or cancelled) other than by an ED function, its open or decided ED record closes too (closed_via waiting_list), with a closed_on_waiting_list event and one ehr.ed.closed-on-waiting-list audit row as the waiting-list action''s actor. No role may execute it.';
   revoke all on function ehr.visit_queue_ed_close_mirror() from public;
   create trigger visit_queue_ed_close_mirror
     after update of closed_at on ehr.visit_queue
@@ -2127,7 +2127,7 @@ begin
   end
   $fn$;
   comment on function ehr.visit_queue_ed_guard() is
-    '0168 (ED-1): refuses (55000 VISIT_QUEUE_ON_ED_BOARD) a change of the stage, triage level, assignee or close of a waiting-list row that has an open or decided ED record, unless it comes from an ED function (its transaction-local marker, hid.ed_board_closing, names the row) or it closes the row of a patient whose record is no longer active (0145''s cancel of an unknown record). No role may execute it.';
+    '0163 (ED-1): refuses (55000 VISIT_QUEUE_ON_ED_BOARD) a change of the stage, triage level, assignee or close of a waiting-list row that has an open or decided ED record, unless it comes from an ED function (its transaction-local marker, hid.ed_board_closing, names the row) or it closes the row of a patient whose record is no longer active (0145''s cancel of an unknown record). No role may execute it.';
   revoke all on function ehr.visit_queue_ed_guard() from public;
   create trigger visit_queue_ed_guard
     before update of stage, triage_level, assigned_membership_id, closed_at on ehr.visit_queue
@@ -2211,7 +2211,7 @@ begin
   end
   $fn$;
   comment on function ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean) is
-    '0168 (ED-1): the waiting list''s update while ED_BOARD_ENABLED is off (ehr-api calls it only then): 0135''s ehr.visit_queue_update under the board''s marker, so a board patient''s row can be finished, cancelled, closed or changed; when the row is updated, its open or decided ED record closes (closed_via waiting_list) with a closed_on_waiting_list event and one ehr.ed.closed-on-waiting-list audit row (boardOff true) as the waiting-list action''s actor. Any other outcome leaves the ED record as it was. Same arguments, outcomes and answer as 0135''s update. EXECUTE for hid_ehr_runtime only.';
+    '0163 (ED-1): the waiting list''s update while ED_BOARD_ENABLED is off (ehr-api calls it only then): 0135''s ehr.visit_queue_update under the board''s marker, so a board patient''s row can be finished, cancelled, closed or changed; when the row is updated, its open or decided ED record closes (closed_via waiting_list) with a closed_on_waiting_list event and one ehr.ed.closed-on-waiting-list audit row (boardOff true) as the waiting-list action''s actor. Any other outcome leaves the ED record as it was. Same arguments, outcomes and answer as 0135''s update. EXECUTE for hid_ehr_runtime only.';
   revoke all on function ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean)
     from public;
 
@@ -2247,14 +2247,14 @@ begin
      and constraint_row.conname = 'visit_queue_check_in_basis_check' and constraint_row.contype = 'c'
      and constraint_row.convalidated;
   if v_check_after is distinct from (array[v_check_0135_ed, v_check_appt_ed])[1 + (v_check_found = v_check_appt)::integer] then
-    raise exception using errcode = '55000', message = '0168: post-check failed (the waiting-list basis CHECK)';
+    raise exception using errcode = '55000', message = '0163: post-check failed (the waiting-list basis CHECK)';
   end if;
   -- No waiting-list row inserted, updated or deleted by this file: this transaction's own counters for the table are
   -- as they were before step 2.
   if array[pg_stat_get_xact_tuples_inserted('ehr.visit_queue'::regclass),
            pg_stat_get_xact_tuples_updated('ehr.visit_queue'::regclass),
            pg_stat_get_xact_tuples_deleted('ehr.visit_queue'::regclass)] is distinct from v_queue_writes then
-    raise exception using errcode = '55000', message = '0168: post-check failed (a waiting-list row changed)';
+    raise exception using errcode = '55000', message = '0163: post-check failed (a waiting-list row changed)';
   end if;
   -- The two tables: plain tables of the owner (v_owner, the owner of 0135's functions; the migrator on production),
   -- row-level security enabled and not forced (the exception the header states), no policy, no privilege for any role
@@ -2268,7 +2268,7 @@ begin
      or exists (select 1 from pg_policy policy_row
                  where policy_row.polrelid in ('ehr.ed_attendances'::regclass, 'ehr.ed_attendance_events'::regclass)) then
     raise exception using errcode = '55000',
-      message = '0168: post-check failed (a table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
+      message = '0163: post-check failed (a table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
   end if;
   -- The sequences the two tables own: exactly the history's identity sequence (sequence_no), the owner's and granted
   -- to no other role. (runtime-grants.sql takes it back from hid_ehr_runtime and hid_schema_test_runtime after its
@@ -2286,7 +2286,7 @@ begin
                  where sequence_row.oid = to_regclass('ehr.ed_attendance_events_sequence_no_seq')
                    and acl.grantee <> sequence_row.relowner) then
     raise exception using errcode = '55000',
-      message = '0168: post-check failed (a sequence of the new tables is granted to a role or is not the owner''s)';
+      message = '0163: post-check failed (a sequence of the new tables is granted to a role or is not the owner''s)';
   end if;
   -- The four triggers, 0152's form (pg_trigger.tgtype: 1 for each row, 2 before, 4 insert, 8 delete, 16 update,
   -- 32 truncate; a WHEN condition or an UPDATE OF list leaves tgtype as it is, so each is held apart):
@@ -2331,7 +2331,7 @@ begin
                      and trigger_row.tgqual is not null
                      and substring(pg_get_triggerdef(trigger_row.oid) from ' WHEN (.*) EXECUTE FUNCTION ')
                          = '(((old.closed_at IS NULL) AND (new.closed_at IS NOT NULL)))'))) <> 4 then
-    raise exception using errcode = '55000', message = '0168: post-check failed (the triggers)';
+    raise exception using errcode = '55000', message = '0163: post-check failed (the triggers)';
   end if;
   -- The 18 functions: each the owner's, with its SECURITY DEFINER setting, volatility and body (the md5 of prosrc) as
   -- made above, all with the fixed search_path. (0171, ADT-1, pins the mirror's body at the same md5.)
@@ -2371,7 +2371,7 @@ begin
       or made.prokind is distinct from 'f'
       or made.proconfig is distinct from array['search_path=pg_catalog, pg_temp'];
   if v_mismatch_after is not null then
-    raise exception using errcode = '55000', message = '0168: post-check failed (these functions are not as made: '
+    raise exception using errcode = '55000', message = '0163: post-check failed (these functions are not as made: '
       || v_mismatch_after || ')';
   end if;
   -- EXECUTE: hid_ehr_runtime only on the 11 entry points (when the role exists), no role on the 7 helpers.
@@ -2392,9 +2392,9 @@ begin
                  and (proc.proname like 'ed\_%' or proc.proname like 'visit\_queue\_ed\_%')
                  and acl.grantee = (select oid from pg_roles where rolname = 'hid_ehr_runtime')
                  and acl.privilege_type = 'EXECUTE') <> 11) then
-    raise exception using errcode = '55000', message = '0168: post-check failed (the functions'' grants)';
+    raise exception using errcode = '55000', message = '0163: post-check failed (the functions'' grants)';
   end if;
 
-  raise notice '0168: the emergency department board is installed (2 tables, 18 functions, the waiting-list guard and close mirror, the waiting list''s update while the board is off; basis emergency on the waiting list). Nobody can use it until 0169 gives the codes.';
+  raise notice '0163: the emergency department board is installed (2 tables, 18 functions, the waiting-list guard and close mirror, the waiting list''s update while the board is off; basis emergency on the waiting list). Nobody can use it until 0164 gives the codes.';
 end
 $ed0168$;

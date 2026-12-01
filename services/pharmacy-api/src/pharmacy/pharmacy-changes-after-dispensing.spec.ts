@@ -317,7 +317,7 @@ describe('Q132 A: changedAfterDispensing on the work list', () => {
       'savepoint pharmacy_prescription_details', 'details', 'release savepoint pharmacy_prescription_details',
       'savepoint pharmacy_changes_after_dispensing', 'changes', 'release savepoint pharmacy_changes_after_dispensing',
       'savepoint pharmacy_order_route_receives', 'receiving', 'release savepoint pharmacy_order_route_receives',
-      // BILL-1 (0164-0166): the bills and stock of the own rows, in their own savepoint (none here).
+      // BILL-1 (0159-0161): the bills and stock of the own rows, in their own savepoint (none here).
       "savepoint work_item_billing",
       "select work_item_id::text as work_item_id, bill from commercial.work_item_bills('pharmacy', $1::uuid[])",
       "rollback to savepoint work_item_billing", 'COMMIT']);
@@ -408,7 +408,7 @@ describe('Q132 A: changedAfterDispensing on a single read and the hand-off repla
       'release savepoint pharmacy_own_work_access', 'audit', 'savepoint pharmacy_own_work_states', 'steps',
       'release savepoint pharmacy_own_work_states', 'savepoint pharmacy_changes_after_dispensing', 'changes',
       'release savepoint pharmacy_changes_after_dispensing',
-      // BILL-1 (0164-0166): the own item's bill and stock, in its own savepoint (none here).
+      // BILL-1 (0159-0161): the own item's bill and stock, in its own savepoint (none here).
       "savepoint work_item_billing",
       "select work_item_id::text as work_item_id, bill from commercial.work_item_bills('pharmacy', $1::uuid[])",
       "rollback to savepoint work_item_billing", 'COMMIT']);

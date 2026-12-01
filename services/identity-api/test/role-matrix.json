@@ -343,7 +343,7 @@
         "cashier": "full",
         "billingOfficer": "full"
       },
-      "derived": "Not a row of Akos's table: BILL-1 (migration 0162, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
+      "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
     {
       "label": "Price list",
@@ -358,7 +358,7 @@
         "cashier": "view",
         "billingOfficer": "full"
       },
-      "derived": "Not a row of Akos's table: BILL-1 (migration 0162, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
+      "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
     {
       "label": "End of day",
@@ -373,7 +373,7 @@
         "cashier": "full",
         "billingOfficer": "full"
       },
-      "derived": "Not a row of Akos's table: BILL-1 (migration 0162, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
+      "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
     {
       "label": "Pharmacy stock",
@@ -388,7 +388,7 @@
         "cashier": "hidden",
         "billingOfficer": "hidden"
       },
-      "derived": "Not a row of Akos's table: BILL-1 (migration 0162, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
+      "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
     {
       "label": "Emergency department board",
@@ -403,7 +403,7 @@
         "cashier": "hidden",
         "billingOfficer": "hidden"
       },
-      "derived": "Not a row of Akos's table: ED-1 (migrations 0168 and 0169, owner sprint approval of 25 November 2026, built at the recommended option Q-ED-2 A, not yet answered by the owner) adds the emergency department board; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, ED-1, Roles and access codes): the front desk puts patients on the board and sees it, nurses also triage, clinicians and doctors also record where the patient goes next."
+      "derived": "Not a row of Akos's table: ED-1 (migrations 0163 and 0164, owner sprint approval of 25 November 2026, built at the recommended option Q-ED-2 A, not yet answered by the owner) adds the emergency department board; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, ED-1, Roles and access codes): the front desk puts patients on the board and sees it, nurses also triage, clinicians and doctors also record where the patient goes next."
     }
   ],
   "todayRolePermissions": {

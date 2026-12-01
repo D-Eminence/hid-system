@@ -20,9 +20,9 @@ export interface StockCall {
 }
 
 /**
- * BILL-1 (0166): pharmacy point-of-care stock and counter sales
+ * BILL-1 (0161): pharmacy point-of-care stock and counter sales
  * (POINT_OF_CARE_SPEC sections 4 and 5). Each route is one SECURITY DEFINER
- * function (the pharmacy schema's stock functions, 0166), in one transaction
+ * function (the pharmacy schema's stock functions, 0161), in one transaction
  * with the request's context, after the switched-on check (404
  * BILLING_NOT_AVAILABLE at a real facility until go-live). A refusal is
  * audited after the rollback; any other failure is 503 BILLING_UNAVAILABLE,
@@ -82,7 +82,7 @@ export const STOCK_FOR_CODES_SQL = 'select pharmacy.stock_for_codes($1::jsonb) a
  * Reads, in a savepoint of the list's or read's own transaction, each own
  * work item's bill (commercial.work_item_bills) and the stock of its
  * medication code (pharmacy.stock_for_codes). Anything that fails (a schema
- * without 0164-0166, billing not set up) answers nothing for every row, as
+ * without 0159-0161, billing not set up) answers nothing for every row, as
  * before: the work list never fails for billing.
  */
 export async function workItemBilling(client: PoolClient,

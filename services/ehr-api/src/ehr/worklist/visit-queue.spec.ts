@@ -266,9 +266,9 @@ describe('EHR-C7 the waiting list (0135)', () => {
     });
   });
 
-  describe('ED-1 (0168): the board on and off (ED_BOARD_ENABLED, the kill switch)', () => {
+  describe('ED-1 (0163): the board on and off (ED_BOARD_ENABLED, the kill switch)', () => {
     const attendanceId = '123e4567-e89b-42d3-a456-426614174071';
-    /** 0168 applied (its helper and the board-off update), or not; one row with an open ED record. */
+    /** 0163 applied (its helper and the board-off update), or not; one row with an open ED record. */
     function boardDatabase(rows: readonly Record<string, unknown>[], applied = true) {
       const calls: string[] = [];
       const values: unknown[][] = [];
@@ -309,7 +309,7 @@ describe('EHR-C7 the waiting list (0135)', () => {
       expect(calls).not.toContain(ED_ATTENDANCES_SQL);
     });
 
-    it('while the board is off, sends a change through 0168\'s board-off update, so the row can be finished', async () => {
+    it('while the board is off, sends a change through 0163\'s board-off update, so the row can be finished', async () => {
       boardEnabled(false);
       const { database, calls, values } = boardDatabase([{ outcome: 'updated',
         ...cardRow({ stage: 'finished', closed_at: new Date('2026-11-18T10:00:00Z'), row_version: '4' }) }]);
@@ -322,7 +322,7 @@ describe('EHR-C7 the waiting list (0135)', () => {
       expect(BOARD_OFF_UPDATE_SQL).toContain('ehr.visit_queue_ed_board_off_update($1, $2, $3, $4::smallint, $5, $6, $7)');
     });
 
-    it('while the board is off on a schema without 0168, sends a change to 0135\'s update', async () => {
+    it('while the board is off on a schema without 0163, sends a change to 0135\'s update', async () => {
       boardEnabled(false);
       const { database, calls } = boardDatabase([{ outcome: 'updated', ...cardRow({ stage: 'triage' }) }], false);
       await new VisitQueueService(database).update(context, entryId, { expectedRowVersion: 3, stage: 'triage' });
@@ -338,7 +338,7 @@ describe('EHR-C7 the waiting list (0135)', () => {
       expect(problem.code).toBe('VISIT_QUEUE_NOT_PERMITTED');
     });
 
-    it('answers a change of an emergency department patient\'s row as 409, in plain words (0168\'s guard)', async () => {
+    it('answers a change of an emergency department patient\'s row as 409, in plain words (0163\'s guard)', async () => {
       const { database } = fakeDatabase(Object.assign(new Error('VISIT_QUEUE_ON_ED_BOARD'), { code: '55000' }));
       const problem = await problemOf(new VisitQueueService(database).update(context, entryId,
         { expectedRowVersion: 2, stage: 'finished' }));

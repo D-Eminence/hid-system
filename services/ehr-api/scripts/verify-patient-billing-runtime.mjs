@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// BILL-1 (0162-0167): the patient-billing flow of release 1 as the exact
+// BILL-1 (0157-0162): the patient-billing flow of release 1 as the exact
 // runtime roles, on an isolated copy of the database. Every billing command
 // runs as hid_ehr_api_runtime and every stock and counter-sale command as
 // hid_pharmacy_api_runtime (a session with `-c role=`, as the other runtime

@@ -44,7 +44,7 @@ function arrivalContext(request: HidRequest, input: EdArriveDto): DataAccessCont
 const uuid = () => new ParseUUIDPipe();
 
 /**
- * ED-1 (0168, 0169): this facility's emergency department board. The front
+ * ED-1 (0163, 0164): this facility's emergency department board. The front
  * desk puts patients on it and sees it (without the complaint); nurses also
  * triage and move patients; clinicians and doctors also record where the
  * patient goes next (Q-ED-2 A). No Health ID or NIN in any path, query or

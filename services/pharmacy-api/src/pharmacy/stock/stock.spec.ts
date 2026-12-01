@@ -56,7 +56,7 @@ async function problemOf(attempt: () => unknown): Promise<DomainProblem> {
   throw new Error('expected a refusal');
 }
 
-describe('BILL-1 pharmacy point-of-care stock and counter sales (0166, 0167)', () => {
+describe('BILL-1 pharmacy point-of-care stock and counter sales (0161, 0162)', () => {
   it('serves the contract\'s paths with the codes checked by the service, never in "permission" words', () => {
     expect(Reflect.getMetadata(PATH_METADATA, PharmacyStockController)).toBe('pharmacy');
     const routes: [keyof PharmacyStockController, string, RequestMethod][] = [
