@@ -6866,9 +6866,12 @@ ehr-api's own `503` passes through with its own code and body
 (`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
 `PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
 `DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
-`PLATFORM_MAINTENANCE`, ...). nginx's own `502` and `504` there (ehr-api down,
-refusing connections or past the read timeout) still become `503
-UPSTREAM_UNAVAILABLE`. A website treats a `503` with a code it does not know as
+`PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
+UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
+the read timeout) and ehr-api's own, including the single lab request create's
+`502 LAB_HANDOFF_UNCONFIRMED` (EHR_PLANNED_CONTRACT.md), so behind the public
+gateway the browser receives `503 UPSTREAM_UNAVAILABLE` for it, as before Q299
+A. Q299 A passes through only `503`s. A website treats a `503` with a code it does not know as
 the general "unavailable". Identity, lab, pharmacy, OCR, outreach and support
 `502`/`503`/`504` stay intercepted. The gateway's own `503
 UPSTREAM_UNAVAILABLE` carries the server's security headers
