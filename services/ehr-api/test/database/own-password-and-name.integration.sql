@@ -322,8 +322,9 @@ select pg_temp.check_case('1 keys and the one foreign key each (restrict)',
      from pg_constraint
     where conrelid in ('auth.staff_name_changes'::regclass, 'auth.password_change_requests'::regclass)
       and contype in ('p', 'u', 'f')));
+-- The owner is auth.accounts' owner, whatever the migrator is called (relb_migrator on the production kind).
 select pg_temp.check_case('1 both tables: the migrator''s, row-level security on and not forced, no policy, no grant',
-  'relb_migrator t f 0 {relb_migrator=arwdDxt/relb_migrator}|relb_migrator t f 0 {relb_migrator=arwdDxt/relb_migrator}',
+  format('%1$s t f 0 {%1$s=arwdDxt/%1$s}|%1$s t f 0 {%1$s=arwdDxt/%1$s}', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass)),
   (select string_agg(format('%s %s %s %s %s', pg_get_userbyid(relowner), relrowsecurity, relforcerowsecurity,
        (select count(*) from pg_policy where polrelid = class_row.oid), relacl), '|' order by relname)
      from pg_class class_row
@@ -334,7 +335,7 @@ select pg_temp.check_case('1 append-only triggers',
      from pg_trigger where not tgisinternal
       and tgrelid in ('auth.staff_name_changes'::regclass, 'auth.password_change_requests'::regclass)));
 select pg_temp.check_case('1 the four functions: owner, definer, volatility, search_path and EXECUTE',
-  'change_own_display_name relb_migrator t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|change_own_password relb_migrator t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|own_profile_version relb_migrator t s {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|staff_person_name_acceptable relb_migrator f i {"search_path=pg_catalog, pg_temp"} -',
+  format('change_own_display_name %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|change_own_password %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|own_profile_version %1$s t s {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|staff_person_name_acceptable %1$s f i {"search_path=pg_catalog, pg_temp"} -', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass)),
   (select string_agg(format('%s %s %s %s %s %s', proname, pg_get_userbyid(proowner), case when prosecdef then 't' else 'f' end,
        provolatile, proconfig,
        coalesce((select string_agg(case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end

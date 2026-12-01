@@ -287,7 +287,7 @@ select pg_temp.expect('3h it locks no existing table but auth.accounts, at SHARE
             where after_run.label = 'after' and after_run.table_name::regclass = any (existing.tables)
            except
            select before_run.table_name, before_run.mode from locks_seen before_run where before_run.label = 'before') added));
-select pg_temp.expect('3i its objects are auth.accounts'' owner''s, whoever ran it', 'relb_migrator x6',
+select pg_temp.expect('3i its objects are auth.accounts'' owner''s, whoever ran it', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass) || ' x6',
   (select string_agg(distinct owner, ',') || ' x' || count(*) from (
      select pg_get_userbyid(relowner) as owner from pg_class
       where oid in ('auth.staff_name_changes'::regclass, 'auth.password_change_requests'::regclass)
