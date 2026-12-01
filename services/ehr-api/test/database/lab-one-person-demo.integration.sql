@@ -9,6 +9,13 @@
 -- the owner, inside its transaction. (0178's own call on Amazon RDS, and
 -- the locks it takes there, were measured once in a rolled-back run with
 -- the role rds_superuser, never committed; see the build note.)
+-- It lives beside 0098's and 0102's sealed-demo suites in test/database/,
+-- which the container acceptance script runs (scripts/
+-- run-container-database-acceptance.sh), not in database/tests/: the
+-- migration rehearsal runs every suite there also on a copy whose schema it
+-- gives to another owner, and 0098's install cannot run on that copy (its
+-- identity.patient_consent_shares policy names the owner that ran 0098, by
+-- name), whatever this suite does.
 --   1. structure: the install is the owner's, SECURITY DEFINER, granted to
 --      no role, and the migration switched nothing on here;
 --   2. refusals, each writing nothing: before 0098's install (no demo), and

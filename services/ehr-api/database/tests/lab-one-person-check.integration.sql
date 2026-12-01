@@ -113,10 +113,15 @@ $f$;
 -- and constraints, and the governance body and triggers. 'none' parts when 0178 is not applied.
 create function pg_temp.catalog_print() returns text language sql as $f$
   select concat_ws(E'\n',
+    -- The privileges as granted (a NULL ACL is the default one, as after a dump and restore, so read through
+    -- acldefault): any grantee but the owner is printed.
     (select string_agg(format('%s rls %s %s owner %s acl %s', relation.oid::regclass, relation.relrowsecurity,
               relation.relforcerowsecurity, case when relation.relowner = (select nspowner from pg_namespace
                 where nspname = 'identity') then 'identity owner' else 'other' end,
-              coalesce(relation.relacl::text, 'default')), E'\n' order by relation.relname)
+              coalesce((select string_agg(case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
+                                          || ':' || acl.privilege_type, ',' order by acl.grantee, acl.privilege_type)
+                          from aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+                         where acl.grantee <> relation.relowner), 'owner only')), E'\n' order by relation.relname)
        from pg_class relation
       where relation.oid in (to_regclass('identity.facility_lab_check_settings'),
                              to_regclass('identity.facility_lab_check_current'))),
