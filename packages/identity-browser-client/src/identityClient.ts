@@ -9,6 +9,7 @@ import {
 import {
   fetchWithTimeout as sharedFetchWithTimeout,
   HidRequestTimeoutError,
+  startRequestDeadline,
 } from '@hid/api-client'
 
 export type IdentityAuthEvent =
@@ -248,14 +249,14 @@ async function request(
   headers.set('Accept', 'application/json')
   if (init.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   if (isMutation(method) && csrfToken && !headers.has('X-CSRF-Token')) headers.set('X-CSRF-Token', csrfToken)
-  const response = await fetchWithTimeout(options.absolute ? pathOrUrl : identityApiUrl(pathOrUrl), {
+  const { response, body } = await fetchAndRead(options.absolute ? pathOrUrl : identityApiUrl(pathOrUrl), {
     ...init,
     credentials: 'include',
     cache: 'no-store',
     headers,
-  }, options.timeoutMs ?? NETWORK_TIMEOUT_MS)
+  }, answer => answer.text(), options.timeoutMs ?? NETWORK_TIMEOUT_MS)
   readCsrfToken(response)
-  const payload = safeJson(await response.text())
+  const payload = safeJson(body)
   if (!response.ok && !(options.allowUnauthorized && response.status === 401)) {
     throw requestError(response, payload)
   }
@@ -344,6 +345,35 @@ export async function fetchWithTimeout(
   } catch (error) {
     if (error instanceof HidRequestTimeoutError) throw new Error(timeoutMessage)
     throw error
+  }
+}
+
+/**
+ * fetchWithTimeout, then `read` of the response body, under one deadline.
+ * A read that fails once the deadline has passed throws the same
+ * Error(timeoutMessage) as a fetch that timed out: in Chromium a body that
+ * stalls after its headers fails as "TypeError: Failed to fetch" at the
+ * deadline. A read stopped by `init.signal` throws the caller's abort
+ * reason, and any other failed read throws its own error. `read` should
+ * only read the body (text(), json(), blob(), arrayBuffer()); parse after.
+ */
+export async function fetchAndRead<T>(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
+  timeoutMs = NETWORK_TIMEOUT_MS,
+  timeoutMessage = NETWORK_TIMEOUT_MESSAGE,
+): Promise<{ response: Response; body: T }> {
+  const deadline = startRequestDeadline(timeoutMs, init.signal)
+  try {
+    const response = await fetchWithTimeout(input, init, timeoutMs, timeoutMessage)
+    try {
+      return { response, body: await read(response) }
+    } catch (error) {
+      throw deadline.toError(error, () => new Error(timeoutMessage))
+    }
+  } finally {
+    deadline.stop()
   }
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { CreateOutreachRegistrationCase, OutreachRegistrationCase } from '@hid/api-client'
+import { HidRequestTimeoutError, type CreateOutreachRegistrationCase, type OutreachRegistrationCase } from '@hid/api-client'
 import {
   getIdentityActorContext,
   safeSignOut,
@@ -26,9 +26,11 @@ function outreachFacility(actor: IdentityActorContext): IdentityFacilityAssignme
   return allowed.find((facility) => facility.isPrimary) ?? allowed[0] ?? null
 }
 
+// A timeout, at the headers or while the body is read, is retried like the network failure it used to arrive as.
 function retryable(error: unknown): boolean {
   return error instanceof OutreachApiProblem ? error.retryable
-    : error instanceof TypeError || (error instanceof DOMException && error.name === 'AbortError')
+    : error instanceof TypeError || error instanceof HidRequestTimeoutError
+      || (error instanceof DOMException && error.name === 'AbortError')
 }
 
 export function useOutreach() {
