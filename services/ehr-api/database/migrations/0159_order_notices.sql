@@ -359,21 +359,30 @@
 -- platform.legal_holds, 4.99-5.00 seconds; an open reader of
 -- pharmacy.dispensings does not stop it.)
 -- Subtransactions: a firing that may write a notice opens one, a gap one
--- more; a 'released' report and an invalidation of a result with a route
--- report open none. The most in one transaction come from an 0088 report
--- or an 0090 correction of a routed lab work item. lab-api takes at most 50
--- specimen requirements an accession (one specimen, run and result each),
--- so at most 50 results, merged into one lab_result_withdrawn notice; a
--- pharmacy one writes one reversal. Measured on both owner kinds with
--- pg_stat_get_backend_subxact before the command's transaction ended: K
--- results give K + 1 subtransactions with an XID (one per entered_in_error
--- report and the command's own; 1 with the switch off), so 51 at most,
--- whether each result's current version was released (0086's return
--- writes the report) or a correction had been entered over it (0088 and
--- 0090 write the reports), 0088 and 0090 alike: K withdrawn events, no
--- gap, and the cache was not overflowed. A backend's cache holds 64: 64 or
--- 70 results, beyond any real path, overflowed it (slower visibility
--- checks elsewhere until the transaction ends; no error).
+-- more; a 'released' report, a report of a result withdrawn already and
+-- an invalidation of a result with a route report open none. The most in
+-- one transaction come from an 0088 report or an 0090 correction of a
+-- routed lab work item. lab-api takes at most 50 specimen requirements an
+-- accession (one specimen, run and result each), and a work item has one
+-- accession, so at most 50 results, merged into one lab_result_withdrawn
+-- notice; a pharmacy one writes one reversal. 0088 and 0090 write a report
+-- for every released version, but one withdrawn result counts once (N4),
+-- so a result opens one however many of its versions were released.
+-- Measured again with that rule (Rahman's 7246717864), on both owner kinds,
+-- with pg_stat_get_backend_subxact before the command's transaction ended,
+-- 0088 and 0090 alike: K results give K + 1 subtransactions with an XID
+-- (one per result withdrawn and the command's own; 1 with the switch off)
+-- in each of four shapes: each result's current version released (0086's
+-- return writes the report); a correction entered over a released v1 (0088
+-- and 0090 write v1's); v1 and a correction v2 both released (0086's
+-- return writes v2's, then 0088 and 0090 v1's, no event); v1 and v2
+-- released and v3 entered (one INSERT writes v1's and v2's, one event).
+-- 1, 2, 10, 31, 32, 50 and 63 results gave 2, 3, 11, 32, 33, 51 and 64: K
+-- withdrawn events, no gap, and the cache was not overflowed. So 51 at
+-- most. A backend's cache holds 64: 64 or 70 results, beyond any real
+-- path, overflowed it (slower visibility checks elsewhere until the
+-- transaction ends; no error). Without the rule, the last two shapes gave
+-- 2K + 1 and 2K events (31 results: 63; 32 overflowed), as Rahman found.
 -- Index plans, 100,000 notices (measured on the earlier file; the list and
 -- the summary have not changed since): the summary and the unread list read
 -- order_notices_unread_idx, state 'all' reads order_notices_recipient_idx;
