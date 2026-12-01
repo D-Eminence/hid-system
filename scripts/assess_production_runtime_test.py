@@ -57,12 +57,19 @@ class ProductionAssessmentTests(unittest.TestCase):
         for value in ((now+datetime.timedelta(days=8)).isoformat(),'2026-12-01T00:00:00','not-a-date',None):
             with self.subTest(value=value), self.assertRaises(RuntimeError):a.validate_inputs(*with_expiry(value))
 
-    def test_committed_policy_expires_only_the_20261117_dane_and_cms_findings_on_2026_12_01(self):
+    def test_committed_policy_renews_only_the_five_libssl3t64_findings_to_2026_12_12_q297(self):
         import json
         policy=json.loads(a.POLICY.read_text())
         expiring={f['id']:f['expires_at'] for f in policy['findings'] if 'expires_at' in f}
-        self.assertEqual(expiring,{'CVE-2026-107493':'2026-12-01T00:00:00+00:00','CVE-2026-124709':'2026-12-01T00:00:00+00:00',
-                                  'CVE-2026-84786':'2026-12-01T00:00:00+00:00','CVE-2026-121482':'2026-12-01T00:00:00+00:00',
-                                  'CVE-2026-107494':'2026-12-01T00:00:00+00:00'})
+        # Q297 A (2026-12-01): renewed to the policy's own expiry, never later.
+        self.assertEqual(expiring,{'CVE-2026-107493':'2026-12-12T00:00:00+00:00','CVE-2026-124709':'2026-12-12T00:00:00+00:00',
+                                  'CVE-2026-84786':'2026-12-12T00:00:00+00:00','CVE-2026-121482':'2026-12-12T00:00:00+00:00',
+                                  'CVE-2026-107494':'2026-12-12T00:00:00+00:00'})
+        self.assertEqual(policy['expires_at'],'2026-12-12T00:00:00+00:00')
+        for f in policy['findings']:
+            if 'expires_at' in f:
+                self.assertIn('Rechecked 2026-12-01',f['rationale'])
+                self.assertIn('Q297 A',f['rationale'])
+        self.assertIn('"Q297 A: renew the five libssl3t64 entries in production-runtime-assessment.json to 2026-12-12 after re-review."',policy['review_basis'])
 
 if __name__=='__main__':unittest.main()
