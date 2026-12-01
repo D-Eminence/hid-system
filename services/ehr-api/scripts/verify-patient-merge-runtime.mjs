@@ -30,11 +30,13 @@
 // medicine by code, and the chart summary answers mergedRecords and each source row with fromMergedRecord: visits,
 // problems, current medicines (with the pharmacy's dispensed progress), allergies, latest vitals (the source's
 // newer reading, with its warning), open lab requests and the lab result; the allergy list, the visit list and the
-// per-visit reads under a source visit answer the source's rows; under break-glass, the chart summary in emergency
-// mode and the emergency read answer the source's allergy, visit and note. Each of these reads, Lab's and
-// Pharmacy's included, writes its own audit row under the target with viaMerge and the source's id (F14), and the
-// target's own access log shows records_merged_in. The source itself is refused: its chart (403), its
-// own-facility opening (404), and Lab's released results of its order (F12, 403).
+// per-visit reads under a source visit answer the source's rows; the staff chat's sources read (its evidence
+// snapshot, no model call) answers the source's medicine, note and released result with fromMergedRecord and the
+// kept record's own profile unmarked; under break-glass, the chart summary in emergency mode and the emergency read
+// answer the source's allergy, visit and note. Each of these reads, Lab's and Pharmacy's included, writes its own
+// audit row under the target with viaMerge and the source's id (F14), and the target's own access log shows
+// records_merged_in. The source itself is refused: its chart (403), its staff chat (403), its own-facility opening
+// (404), and Lab's released results of its order (F12, 403).
 // Q1 from the target's chart: hold, then stop, the source's medicine; mark its allergy and its diagnosis entered
 // in error; cancel its open lab request; end its open visit. Each answers 200, the row stays the source's, and
 // its audit row (the command's own, under the target) carries viaMerge and the source as recordPatientId. Any
@@ -734,6 +736,53 @@ try {
   step('MR-ALG-1, MR-ALG-2, MR-MED-2, MR-MED-3, MR-DX-2, MR-RES-5, MR-VIS-1: the allergy check and amoxicillin (409) meet '
     + 'the source\'s penicillin, the duplicate check finds its medicine by code, the allergy list, latest vitals (with '
     + 'its warning), the visit list and every read under a source visit answer the source\'s rows');
+
+  // R2-8: the staff chat's evidence read through the live link, with no model call. Only the chat's answer asks the
+  // model (and AI_ENABLED is off here); GET .../chat/sources/:kind/:id runs the chat's whole evidence snapshot (the
+  // staff evidence query through the chart's record ids, the profile, Lab's released results) and answers the one
+  // source asked for. A source's row answers fromMergedRecord, the kept record's own profile does not, and each read
+  // writes ehr.staff.chat.evidence.read (and Lab its lab.staff.chat.released-results.read) under the kept record with
+  // viaMerge and the source's id. The coverage line (MERGED_DOCUMENTS_NOT_READ) is answered only with the chat's
+  // answer, so this read does not reach it.
+  const chatMark = (await one('select coalesce(max(sequence_id), 0)::bigint as n from audit.events')).n;
+  const chatSource = async (kind, id) => expectStatus(await onTarget(doctor, 'GET', `/chat/sources/${kind}/${id}`), 200,
+    `the staff chat's ${kind} source on the kept record`);
+  const chatPrescription = await chatSource('prescription', prescription.id);
+  const chatNote = await chatSource('note', note.id);
+  const chatResult = await chatSource('lab_result', result.id);
+  const chatProfile = await chatSource('profile', target.id);
+  assert.deepEqual([chatPrescription.kind, chatPrescription.id, chatPrescription.fromMergedRecord,
+    chatPrescription.fields?.medication, chatNote.id, chatNote.fromMergedRecord, chatResult.id, chatResult.fromMergedRecord,
+    chatResult.fields?.numericValue, chatProfile.id, 'fromMergedRecord' in chatProfile],
+  ['prescription', prescription.id, true, medicine.medicationDisplay, note.id, true, result.id, true, '9.4', target.id,
+    false], `the staff chat's sources: ${JSON.stringify([chatPrescription, chatNote, chatResult, chatProfile])}`);
+  expectProblem(await onSource(doctor, 'GET', `/chat/sources/prescription/${prescription.id}`), 403, 'CHAT_ACCESS_DENIED',
+    'the staff chat on the source itself while linked');
+  const chatAudit = await all(`select action, patient_id::text as patient, details from audit.events
+    where sequence_id > $1 and outcome = 'success'
+      and action in ('ehr.staff.chat.evidence.read', 'lab.staff.chat.released-results.read') order by sequence_id`,
+  [chatMark]);
+  const chatAuditOf = action => chatAudit.filter(row => row.action === action);
+  // Four reads, so four rows of each action. The kept record holds no chat evidence of its own yet (its visit is
+  // open), so the seven local rows are all the source's (its note, first visit, diagnosis, medicine, reading and two
+  // requests).
+  assert.deepEqual([chatAuditOf('ehr.staff.chat.evidence.read').length,
+    chatAuditOf('lab.staff.chat.released-results.read').length], [4, 4],
+  `the staff chat's audit rows: ${JSON.stringify(chatAudit)}`);
+  assert(chatAudit.every(row => row.patient === target.id && row.details?.viaMerge === true
+    && JSON.stringify(row.details?.sourcePatientIds) === JSON.stringify([source.id])),
+  `the staff chat's reads are under the kept record and name the source: ${JSON.stringify(chatAudit)}`);
+  assert(chatAuditOf('ehr.staff.chat.evidence.read').every(row => row.details.recordCount === 7
+    && row.details.complete === true), `the staff chat's evidence rows: ${JSON.stringify(chatAudit)}`);
+  evidence.staffChat = { read: 'GET /ehr/patients/:target/chat/sources/:kind/:id (no model call)',
+    fromMergedRecord: ['prescription', 'note', 'lab_result'], keptRecordProfile: 'not marked',
+    sourceChat: '403 CHAT_ACCESS_DENIED', audit: { 'ehr.staff.chat.evidence.read': 'viaMerge, sourcePatientIds [source]',
+      'lab.staff.chat.released-results.read': 'viaMerge, sourcePatientIds [source]' },
+    coverage: 'not answered by the sources read (MERGED_DOCUMENTS_NOT_READ comes only with the chat\'s answer)' };
+  step('R2-8: the staff chat\'s sources read on the kept record (no model call) answers the source\'s medicine, note and '
+    + 'released result with fromMergedRecord and the kept record\'s own profile unmarked; each read\'s '
+    + 'ehr.staff.chat.evidence.read and lab.staff.chat.released-results.read rows are under the kept record with viaMerge '
+    + 'and the source\'s id; the chat on the source itself answers 403');
 
   // MR-ALG-3 and F10: in emergency mode (the doctor's break-glass on the kept record) the chart summary and the
   // emergency read answer the source's allergy and its completed visit and signed note, marked, never its id.

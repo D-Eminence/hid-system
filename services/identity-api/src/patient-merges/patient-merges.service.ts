@@ -27,6 +27,14 @@ import { PATIENT_MERGE_ID8B_FUNCTIONS, patientMergeApproveEnabled, patientMergeC
  * target, one close row per grant or access request ended); a refusal is
  * mapped and gets one denied row here, as for refuse and cancel. Off, both
  * answer 503 MERGE_UNAVAILABLE with a denied row, as in ID-8a.
+ *
+ * A call PostgreSQL's deadlock detector cancels (40P01: an ehr-api create on
+ * the source can race approve, round-2 R2-1) wrote nothing and is idempotent
+ * by its Idempotency-Key, so approve and undo run it again in a fresh
+ * transaction, at most PATIENT_MERGE_DEADLOCK_RETRIES more times, each after a
+ * jittered pause (PATIENT_MERGE_DEADLOCK_PAUSE_MS). A 40P01 on the last try is
+ * answered as before (503 MERGE_UNAVAILABLE, no denied row). No other error
+ * is run again.
  */
 
 export const REQUEST_PATIENT_MERGE_SQL = `select merge, replayed
@@ -98,6 +106,23 @@ export interface PatientMergeItem {
   requestsClosed?: number;
 }
 interface MergeRow extends QueryResultRow { merge: PatientMergeItem; replayed?: boolean; has_more?: boolean }
+
+/** How many more times approve or undo runs a call PostgreSQL cancelled as a deadlock (40P01): 3 tries in all. */
+export const PATIENT_MERGE_DEADLOCK_RETRIES = 2;
+/** The pause before each of those tries: a random whole number of milliseconds from min to max, both included. */
+export const PATIENT_MERGE_DEADLOCK_PAUSE_MS = Object.freeze({ min: 50, max: 150 } as const);
+
+/** One pause before a deadlock retry, within PATIENT_MERGE_DEADLOCK_PAUSE_MS (random in [0, 1), as Math.random). */
+export function patientMergeDeadlockPauseMs(random: () => number = Math.random): number {
+  const { min, max } = PATIENT_MERGE_DEADLOCK_PAUSE_MS;
+  const offset = Math.floor(random() * (max - min + 1));
+  return min + Math.min(max - min, Math.max(0, Number.isFinite(offset) ? offset : 0));
+}
+
+/** Whether PostgreSQL cancelled the call to break a deadlock (SQLSTATE 40P01), and only that. */
+export function isPatientMergeDeadlock(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '40P01';
+}
 
 const MOVE_KEYS: readonly (keyof PatientMergeMoves)[] = ['visits', 'notes', 'vitals', 'diagnoses', 'prescriptions', 'labRequests',
   'documents', 'allergies'];
@@ -320,7 +345,8 @@ export class PatientMergesService {
    * `undoUntil`), how many of the source's grants and pending access requests
    * ended, and `replayed`. Never the target's patient id. While
    * PATIENT_MERGE_APPROVE_ENABLED is off: 503 MERGE_UNAVAILABLE and one denied
-   * row, as in ID-8a.
+   * row, as in ID-8a. A call cancelled as a deadlock (40P01) is run again
+   * (deadlockRetried).
    */
   async approve(mergeId: string, input: VersionedPatientMergeDto, idempotencyKey: string, context: DataAccessContext) {
     if (!patientMergeApproveEnabled()) return this.unavailable('approve', mergeId, input, context);
@@ -328,9 +354,9 @@ export class PatientMergesService {
       purpose: input.purpose });
     let row: MergeRow | undefined;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<MergeRow>(
-        APPROVE_PATIENT_MERGE_SQL, patientMergeCommandValues('approve', { mergeId, expectedVersion: input.expectedVersion,
-          idempotencyKey, requestSha256 }))).rows[0]);
+      row = await this.deadlockRetried('approve', context, () => this.database.withTransaction(context, async (client) =>
+        (await client.query<MergeRow>(APPROVE_PATIENT_MERGE_SQL, patientMergeCommandValues('approve', { mergeId,
+          expectedVersion: input.expectedVersion, idempotencyKey, requestSha256 }))).rows[0]));
     } catch (error) {
       throw await this.refusal(context, PATIENT_MERGE_ACTIONS.approve, error, { mergeId });
     }
@@ -347,7 +373,8 @@ export class PatientMergesService {
    * `replayed`. Grants ended at the merge stay ended. The database writes
    * undo's rows, the counts in the source's row; Identity writes none for a
    * success, as for approve. While PATIENT_MERGE_APPROVE_ENABLED is off: 503
-   * MERGE_UNAVAILABLE and one denied row, as in ID-8a.
+   * MERGE_UNAVAILABLE and one denied row, as in ID-8a. A call cancelled as a
+   * deadlock (40P01) is run again (deadlockRetried).
    */
   async undo(mergeId: string, input: UndoPatientMergeDto, idempotencyKey: string, context: DataAccessContext) {
     if (!patientMergeApproveEnabled()) return this.unavailable('undo', mergeId, input, context);
@@ -355,9 +382,9 @@ export class PatientMergesService {
       reason: input.reason, purpose: input.purpose });
     let row: MergeRow | undefined;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<MergeRow>(
-        UNDO_PATIENT_MERGE_SQL, patientMergeCommandValues('undo', { mergeId, expectedVersion: input.expectedVersion,
-          reason: input.reason, idempotencyKey, requestSha256 }))).rows[0]);
+      row = await this.deadlockRetried('undo', context, () => this.database.withTransaction(context, async (client) =>
+        (await client.query<MergeRow>(UNDO_PATIENT_MERGE_SQL, patientMergeCommandValues('undo', { mergeId,
+          expectedVersion: input.expectedVersion, reason: input.reason, idempotencyKey, requestSha256 }))).rows[0]));
     } catch (error) {
       throw await this.refusal(context, PATIENT_MERGE_ACTIONS.undo, error, { mergeId }, input.reason);
     }
@@ -389,6 +416,35 @@ export class PatientMergesService {
     await this.audit.record(this.event(context, PATIENT_MERGE_ACTIONS[command], 'denied', { mergeId },
       { refusal: problem.code, id8b: present === null ? 'unknown' : present ? 'present' : 'absent' }));
     throw problem;
+  }
+
+  /**
+   * Approve's or undo's database call, run again while PostgreSQL cancels it
+   * as a deadlock (40P01): PATIENT_MERGE_DEADLOCK_RETRIES more times at most,
+   * each a fresh transaction (`call` opens its own) after a jittered pause.
+   * Nothing was written by a cancelled try, and the same Idempotency-Key and
+   * digest go again, so a success is answered once and the database writes its
+   * rows once. Any other error, and a 40P01 on the last try, is thrown as it
+   * came (the caller maps it). The log names the command and the try, never a
+   * patient or a database message.
+   */
+  private async deadlockRetried<Result>(command: 'approve' | 'undo', context: DataAccessContext,
+    call: () => Promise<Result>): Promise<Result> {
+    for (let retry = 1; ; retry += 1) {
+      try {
+        return await call();
+      } catch (error) {
+        if (!isPatientMergeDeadlock(error) || retry > PATIENT_MERGE_DEADLOCK_RETRIES) throw error;
+        this.logger.warn({ event: 'identity.patient_merge.deadlock_retry', command, retry,
+          correlationId: context.correlationId });
+        await this.pause(patientMergeDeadlockPauseMs());
+      }
+    }
+  }
+
+  /** The pause before a deadlock retry (a method, so a test can watch it). */
+  protected pause(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, milliseconds));
   }
 
   private async recordList(client: PoolClient, context: DataAccessContext, query: ListPatientMergesDto,
@@ -489,7 +545,8 @@ const STATES = new Set(['P0001', '22023', '42501', '40001', '23505']);
 /**
  * The answer to a database refusal of these routes. A missing function or
  * table (0207 or 0208 not applied), 0208's MERGE_CARE_CHECK_UNAVAILABLE
- * (55000) and any other database failure is 503 MERGE_UNAVAILABLE; the
+ * (55000) and any other database failure is 503 MERGE_UNAVAILABLE (approve's
+ * and undo's 40P01 only once their retries are spent); the
  * one-open-request index (two requests in a race) is MERGE_ALREADY_OPEN, and
  * 0208's one-live-link index MERGE_SOURCE_NOT_ALLOWED (the source is already
  * merged). MERGE_SOURCE_IN_CARE carries `open`: what is still open on the

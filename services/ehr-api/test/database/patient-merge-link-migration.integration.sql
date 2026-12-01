@@ -59,6 +59,14 @@ set plpgsql.variable_conflict = error;
 select exists (select 1 from pg_available_extensions where name = 'dblink') as m208_dblink_available,
        not exists (select 1 from pg_extension where extname = 'dblink') as m208_dblink_create \gset
 create temporary sequence m208_passed;
+-- The schema's owner, read from the catalogue (the owner of 0003's identity.consent_grants, which 0104's gate reads;
+-- 0208 makes its functions the gate's owner's), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS)
+-- in production, the acceptance run's own user (a superuser) in CI. No case names the role. Read before the
+-- transaction, so it holds no lock.
+select pg_get_userbyid(relation.relowner) as m208_owner,
+       (select role_row.rolsuper or role_row.rolbypassrls from pg_roles role_row where role_row.oid = relation.relowner)
+         as m208_owner_bypasses_rls
+  from pg_class relation where relation.oid = 'identity.consent_grants'::regclass \gset
 \if :m208_dblink_available
 \if :m208_dblink_create
 create extension dblink with schema public;
@@ -723,18 +731,30 @@ rollback to savepoint s3;
 select pg_temp.expect('3d2 0141''s owner read of the drafts changed: refused, nothing applied',
   '55000 0208: these policies are not as 0001-0154 left them: ehr.consultation_drafts.consultation_drafts_owner_read | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+-- 0208 reads 0096's two owner policies only when the owner is subject to row-level security: an owner that bypasses
+-- it (a superuser build's) reads those tables without them, so there the changed policy does not refuse. A column
+-- checked after the policies is renamed too (3e4's), so a run that passes the policies stops at the columns: nothing
+-- applies, and no identify or decide is compiled before 3g needs this backend's type cache cold.
 alter policy legal_holds_owner on platform.legal_holds using (current_user = 'hid_identity_runtime'::name);
+alter table pharmacy.own_prescription_sends rename column state to send_state;
 :run0208
 rollback to savepoint s3;
 select pg_temp.expect('3d3 0096''s holds owner policy changed (another role): refused, nothing applied',
-  '55000 0208: these policies are not as 0001-0154 left them: platform.legal_holds.legal_holds_owner | ' || :'made_away',
+  case when :'m208_owner_bypasses_rls'::boolean
+       then '55000 0208: these columns are not as 0001-0154 and 0207 left them: pharmacy.own_prescription_sends.state'
+       else '55000 0208: these policies are not as 0001-0154 left them: platform.legal_holds.legal_holds_owner' end
+  || ' | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop policy patient_account_deletion_requests_owner on identity.patient_account_deletion_requests;
+alter table pharmacy.own_prescription_sends rename column state to send_state;
 :run0208
 rollback to savepoint s3;
 select pg_temp.expect('3d4 0096''s deletion requests owner policy gone: refused, nothing applied',
-  '55000 0208: these policies are not as 0001-0154 left them: identity.patient_account_deletion_requests.patient_account_deletion_requests_owner | '
-  || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+  case when :'m208_owner_bypasses_rls'::boolean
+       then '55000 0208: these columns are not as 0001-0154 and 0207 left them: pharmacy.own_prescription_sends.state'
+       else '55000 0208: these policies are not as 0001-0154 left them: '
+            || 'identity.patient_account_deletion_requests.patient_account_deletion_requests_owner' end
+  || ' | ' || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
 -- 3e. The other preconditions, each changed alone.
 alter table ehr.visit_queue force row level security;
@@ -749,7 +769,7 @@ rollback to savepoint s3;
 select pg_temp.expect('3e2 a table it reads owned by another role: refused',
   '55000 0208: these tables are not the consent gate owner''s as this file reads them: pharmacy.prescription_item_claims | '
   || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
-grant relb_migrator to hid_identity_runtime;
+select format('grant %I to hid_identity_runtime', :'m208_owner') \gexec
 :run0208
 rollback to savepoint s3;
 select pg_temp.expect('3e3 a hid_ role a member of the owner: refused',
@@ -926,7 +946,7 @@ select pg_temp.expect('3l ACCESS EXCLUSIVE on no table by the run', '',
                and not exists (select 1 from locks_seen before_run where before_run.label = 'before'
                                 and before_run.table_name = after_run.table_name and before_run.mode = 'AccessExclusiveLock')), ''));
 select pg_temp.expect('3m owners: the helper and the commands the gate''s; each reader its table''s; the replaced bodies kept theirs',
-  'relb_migrator relb_migrator relb_migrator relb_migrator relb_migrator | relb_migrator relb_migrator relb_migrator relb_migrator relb_migrator',
+  format('%1$s %1$s %1$s %1$s %1$s | %1$s %1$s %1$s %1$s %1$s', :'m208_owner'),
   (select string_agg(pg_get_userbyid(proc.proowner), ' ' order by ord) from unnest(array['identity.patient_record_ids(uuid)',
      'identity.approve_patient_merge(uuid,bigint,text,text)', 'identity.undo_patient_merge(uuid,bigint,text,text,text)',
      'identity.record_merge_source_held(uuid)', 'identity.record_merge_target_deletion_pending(uuid)'])

@@ -310,8 +310,10 @@ select pg_temp.expect('3g 0132''s table with another column: refused, nothing ap
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
--- 3g2. The other preconditions, each changed alone.
-grant relb_migrator to hid_identity_runtime;
+-- 3g2. The other preconditions, each changed alone. (The clinical tables' owner is read from the catalogue, so no
+-- role is named: relb_migrator in production, the acceptance run's own user in CI.)
+select format('grant %I to hid_identity_runtime', pg_get_userbyid(relation.relowner))
+  from pg_class relation where relation.oid = 'ehr.encounters'::regclass \gexec
 :run0207
 rollback to savepoint s3;
 select pg_temp.expect('3g2a a hid_ role a member of the clinical tables'' owner (0145 D11''s premise): refused, nothing applied',
@@ -487,7 +489,10 @@ select pg_temp.expect('3k and holds every lock its header declares', '',
 select pg_temp.expect('3l no clinical table: no lock at all on any ehr., lab. or pharmacy. table after the run', '',
   coalesce((select string_agg(distinct held.table_name, ', ') from locks_seen held
              where held.label = 'after' and split_part(held.table_name, '.', 1) in ('ehr', 'lab', 'pharmacy')), ''));
-select pg_temp.expect('3m the owner is the consent functions'' owner; no runtime role on the table', 'relb_migrator 0',
+select pg_temp.expect('3m the owner is the consent functions'' owner; no runtime role on the table',
+  (select pg_get_userbyid(proc.proowner) from pg_proc proc
+    where proc.oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)'::regprocedure)
+  || ' 0',
   (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'identity.patient_merges'::regclass)
   || ' ' || (select count(*) from pg_class relation, lateral aclexplode(relation.relacl) acl
               where relation.oid = 'identity.patient_merges'::regclass and acl.grantee <> relation.relowner));

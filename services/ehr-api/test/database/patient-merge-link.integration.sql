@@ -22,10 +22,14 @@
 --      open item: waiting list, emergency department and appointments when
 --      those tables exist: real rows in the lanes' own tables when they are
 --      there (0155, 0163), stand-ins with the columns the check reads when
---      not, open own-facility lab work (an open request that a facility's own
---      lab took in: a request no lab took in, one sent on a route, or an
---      unrelated finished own item does not refuse), own pharmacy work (a
---      pending send or an undispensed own claim), a live consultation draft;
+--      not; an appointment counts while booked on today's Lagos day or later,
+--      one whose start passed earlier today included, one left booked on an
+--      earlier day not), open own-facility lab work (an open request that a
+--      facility's own lab took in: a request no lab took in, an unrelated
+--      finished own item, or one taken in on a route, which the fixture makes
+--      although a source never has a route, does not refuse), own pharmacy
+--      work (a pending send or an undispensed own claim), a live consultation
+--      draft;
 --      a closed or finished item does not refuse; a forced lane table is
 --      MERGE_CARE_CHECK_UNAVAILABLE), a source that is a live target
 --      (MERGE_CHAIN); nothing is written by a refusal;
@@ -55,10 +59,11 @@
 --      not tell the five from another change (ehr-api does); a read does not
 --      read it; a member whose only grant is on the source (one made while
 --      approve ran) reads and writes nothing, with the setting too; no other
---      action; work routed to another facility before the merge is written
---      there on the route's basis (a lab result made, the pharmacy wrapper
---      true; refused once the route's writes end), which does not go through
---      the gate; own-facility work's basis ends for the merged source (0133
+--      action; as defence, on route rows the fixture makes (a source never
+--      has an order route: V12 needs the patient's app account and 0207
+--      refuses a source with one), a route's basis is not the gate's (a lab
+--      result made, the pharmacy wrapper true; refused once the route's
+--      writes end); own-facility work's basis ends for the merged source (0133
 --      needs the patient active); the deny directives of both records apply,
 --      under direct care and under the records-processing cover;
 --      identity.own_facility_basis does not follow the link; requested,
@@ -90,6 +95,13 @@ select set_config('app.merged_record_correction', 'e2086000-0000-4000-8000-00000
   as m208_marked_elsewhere \gset
 begin;
 create temporary sequence m208_link_passed;
+-- The schema's owner, read from the catalogue (the owner of 0003's identity.consent_grants, which 0104's gate reads;
+-- 0208 makes its functions the gate's owner's), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS)
+-- in production, the acceptance run's own user (a superuser) in CI. No case names the role.
+select pg_get_userbyid(relation.relowner) as m208_owner,
+       (select role_row.rolsuper or role_row.rolbypassrls from pg_roles role_row where role_row.oid = relation.relowner)
+         as m208_owner_bypasses_rls
+  from pg_class relation where relation.oid = 'identity.consent_grants'::regclass \gset
 
 set local session_replication_role = replica;
 insert into identity.organizations (id, name, slug) values
@@ -432,7 +444,7 @@ select pg_temp.expect('1a the live-link index',
   'CREATE UNIQUE INDEX patient_merges_one_live_link_per_source_ux ON identity.patient_merges USING btree (source_patient_id) WHERE (status = ''merged''::text)',
   (select pg_get_indexdef('identity.patient_merges_one_live_link_per_source_ux'::regclass)));
 select pg_temp.expect('1b the gate keeps 0104''s attributes and owner; its body is 0208''s',
-  'sql/s/t/{"search_path=identity, auth, pg_temp"}/relb_migrator/2e5710f9308b70eebf20f9e0efb6bcc1',
+  format('sql/s/t/{"search_path=identity, auth, pg_temp"}/%s/2e5710f9308b70eebf20f9e0efb6bcc1', :'m208_owner'),
   (select format('%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
                  pg_get_userbyid(proc.proowner), md5(proc.prosrc))
      from pg_proc proc join pg_language language on language.oid = proc.prolang
@@ -444,7 +456,7 @@ select pg_temp.expect('1c the gate reaches the same functions as 0104''s (the lo
     where proc.oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)'::regprocedure
       and exists (select 1 from pg_namespace namespace where namespace.nspname = called[1])));
 select pg_temp.expect('1d the helper: SQL, STABLE, STRICT, SECURITY DEFINER, its search_path, the gate''s owner, uuid[]',
-  'sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/relb_migrator/uuid[]',
+  format('sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%s/uuid[]', :'m208_owner'),
   (select format('%s/%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.proisstrict, proc.prosecdef,
                  proc.proconfig, pg_get_userbyid(proc.proowner), format_type(proc.prorettype, null))
      from pg_proc proc join pg_language language on language.oid = proc.prolang
@@ -615,16 +627,20 @@ create function pg_temp.items_seen(role_name text, member integer) returns text 
 $f$;
 -- The lanes' tables (Emergency's ED board, 0163; Appointments, 0155): real rows in the real tables when they exist,
 -- written as their own functions write them (columns, CHECKs and foreign keys; replica mode skips their triggers),
--- else stand-ins with the columns the check reads, owned by the check's owner.
+-- else stand-ins with the columns the check reads, owned by the check's owner (approve's, read from the catalogue).
 create function pg_temp.lane_tables() returns text language plpgsql as $f$
+declare
+  check_owner name := (select pg_get_userbyid(proc.proowner) from pg_proc proc
+                        where proc.oid = 'identity.approve_patient_merge(uuid,bigint,text,text)'::regprocedure);
 begin
   if to_regclass('ehr.ed_attendances') is null then
     create table ehr.ed_attendances (patient_id uuid not null, status text not null);
-    alter table ehr.ed_attendances owner to relb_migrator;
+    execute format('alter table ehr.ed_attendances owner to %I', check_owner);
   end if;
   if to_regclass('ehr.appointments') is null then
-    create table ehr.appointments (patient_id uuid not null, status text not null, starts_at timestamptz not null);
-    alter table ehr.appointments owner to relb_migrator;
+    create table ehr.appointments (patient_id uuid not null, status text not null, starts_at timestamptz not null,
+      status_changed_at timestamptz not null default clock_timestamp());
+    execute format('alter table ehr.appointments owner to %I', check_owner);
   end if;
   return concat_ws(' ',
     case when pg_temp.lane_real('ehr.ed_attendances') then 'ED real' else 'ED stand-in' end,
@@ -753,15 +769,16 @@ rollback to savepoint care_lab;
 set local session_replication_role = replica;
 select pg_temp.lab_item(1, pg_temp.id(12, 7), pg_temp.id(14, 9));
 set local session_replication_role = origin;
-select pg_temp.expect('3p5 the open request taken in on an order route (Q7: routes do not follow the link) does not refuse',
+select pg_temp.expect('3p5 (defence, a fixture route: a source never has one) the open request taken in on an order route does not refuse',
   'ok - | listed 0', pg_temp.in_care() || ' | listed ' || (select count(*) from identity.own_work_patients listed
     where listed.kind = 'lab' and listed.patient_id = pg_temp.patient(4)));
-select pg_temp.items_seen('relb_migrator', 2) as owner_unmarked \gset
+select pg_temp.items_seen(:'m208_owner', 2) as owner_unmarked \gset
 insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
 values (pg_backend_pid(), transaction_timestamp());
-select pg_temp.expect('3p6 the marker read of lab.work_items: the owner sees the item only under the marker; a runtime never by it',
-  'owner 0 then 1 | lab 0',
-  'owner ' || :'owner_unmarked' || ' then ' || pg_temp.items_seen('relb_migrator', 2)
+select pg_temp.expect('3p6 the marker read of lab.work_items: the owner sees the item only under the marker (an owner that '
+    || 'bypasses row-level security, as a superuser build''s, sees it either way); a runtime never by it',
+  case when :'m208_owner_bypasses_rls'::boolean then 'owner 1 then 1 | lab 0' else 'owner 0 then 1 | lab 0' end,
+  'owner ' || :'owner_unmarked' || ' then ' || pg_temp.items_seen(:'m208_owner', 2)
   || ' | lab ' || pg_temp.items_seen('hid_lab_api_runtime', 9));
 delete from ehr.unknown_patient_cancel_scans where backend_pid = pg_backend_pid();
 rollback to savepoint care;
@@ -802,7 +819,38 @@ set local session_replication_role = replica;
 select pg_temp.ed_close();
 set local session_replication_role = origin;
 delete from ehr.appointments where starts_at > clock_timestamp() and status = 'booked';
-select pg_temp.expect('3u a closed ED record and past or cancelled appointments do not refuse', 'ok -', pg_temp.in_care());
+savepoint care_lanes_closed;
+select pg_temp.expect('3u a closed ED record, a cancelled appointment and one left booked on an earlier Lagos day do not refuse',
+  'ok -', pg_temp.in_care());
+rollback to savepoint care_lanes_closed;
+-- A booking whose start passed earlier today (as 09:00 seen at 09:20: twenty minutes ago, or the start of today's Lagos
+-- day when that is later), not checked in: its day is today by 0155's day (the Lagos date of starts_at, its
+-- appointment_day, which its check-in compares with today's), so it is care in progress although its start is past.
+-- Within a minute of Lagos midnight the cases below wait for the new day, so the booking and approve read one date.
+select pg_sleep(greatest(0, 61 - extract(epoch from (date_trunc('day', clock_timestamp() at time zone 'Africa/Lagos')
+  + interval '1 day' - (clock_timestamp() at time zone 'Africa/Lagos'))))::double precision)
+ where (date_trunc('day', clock_timestamp() at time zone 'Africa/Lagos') + interval '1 day'
+        - (clock_timestamp() at time zone 'Africa/Lagos')) < interval '1 minute';
+set local session_replication_role = replica;
+select pg_temp.appointment(pg_temp.patient(4), 'booked',
+  greatest(date_trunc('day', clock_timestamp() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos',
+           clock_timestamp() - interval '20 minutes'));
+set local session_replication_role = origin;
+select pg_temp.expect('3u2 an appointment booked for earlier today, its start past and not checked in, refuses',
+  'P0001 MERGE_SOURCE_IN_CARE ["appointments"] | booked 1, started 1, today 1',
+  pg_temp.in_care() || ' | ' || (select 'booked ' || count(*) || ', started ' || count(*) filter (where starts_at < clock_timestamp())
+    || ', today ' || count(*) filter (where (starts_at at time zone 'Africa/Lagos')::date
+                                          = (clock_timestamp() at time zone 'Africa/Lagos')::date)
+    from ehr.appointments where patient_id = pg_temp.patient(4) and status = 'booked'
+      and starts_at >= clock_timestamp() - interval '1 day'));
+update ehr.appointments set status = 'no_show', status_changed_at = clock_timestamp()
+ where patient_id = pg_temp.patient(4) and status = 'booked' and starts_at < clock_timestamp();
+select pg_temp.expect('3u3 ... the same appointment marked no-show today, which check-in still takes today, refuses',
+  'P0001 MERGE_SOURCE_IN_CARE ["appointments"]', pg_temp.in_care());
+update ehr.appointments set status_changed_at = clock_timestamp() - interval '2 days'
+ where patient_id = pg_temp.patient(4) and status = 'no_show';
+select pg_temp.expect('3u4 ... marked no-show on an earlier day (check-in refuses it today) does not refuse', 'ok -',
+  pg_temp.in_care());
 rollback to savepoint care_lanes;
 alter table ehr.ed_attendances force row level security;
 select pg_temp.expect('3v a lane table the owner cannot read in full refuses to guess (the ED board)',
@@ -1063,13 +1111,15 @@ select pg_temp.expect('5q2 inside a correction (the setting names S1) the databa
     || 'of S1: the setting guards against a write path not meant to reach a source, not against the runtime, and ehr-api''s '
     || 'command decides the change', '1 | 1', pg_temp.stray_writes(pg_temp.patient(1)::text));
 rollback to savepoint corrections;
--- Work routed to another facility before the merge carries over (Q4, Q7): the receiving facility's lab and pharmacy
--- write on the route's basis, which 0086's wrappers (lab.context_allows, pharmacy.context_allows, the work items'
--- lab.work_item_allows) OR with the gate; ehr.order_route_access_allows reads the route of the row's own patient and
--- never the gate, so neither the link nor the setting changes it. Owner SQL, triggers and keys off: S1's new lab
--- request at H routed to X's lab and accepted there (its work item, an accession and a completed execution at X), and
--- S1's prescription routed to X's pharmacy and accepted. Approve writes none of these rows (it writes identity tables
--- only), so writing them now is the same as writing them before it.
+-- Defence only: a merge source never has an order route (ehr.send_order_route, V12, needs the patient's active app
+-- account; 0207 refuses a source with an account, and no path clears account_id; an unknown record refuses a login),
+-- so the route rows below are made by this fixture, not by any path a source can take. They show that if one existed,
+-- the link would not change it (Q7): 0086's wrappers (lab.context_allows, pharmacy.context_allows, the work items'
+-- lab.work_item_allows) OR the gate with the route's basis, and ehr.order_route_access_allows reads the route of the
+-- row's own patient and never the gate, so neither the link nor the setting changes it. Owner SQL, triggers and keys
+-- off: S1's new lab request at H routed to X's lab and accepted there (its work item, an accession and a completed
+-- execution at X), and S1's prescription routed to X's pharmacy and accepted. Approve writes none of these rows (it
+-- writes identity tables only), so writing them now is the same as writing them before it.
 savepoint routed;
 -- The route access control on, and readable by its reader, platform.control_enabled (the owner's definer function,
 -- on a table whose forced row-level security admits platform readers only), as the order-route suites make it where
@@ -1137,7 +1187,7 @@ create function pg_temp.routed_result(n integer) returns text language sql as $f
       pg_temp.id(4, 11))), 9);
 $f$;
 savepoint routed_result;
-select pg_temp.expect('5r X''s lab (member 11, no grant) writes its result for S1''s request routed before the merge, on the route: '
+select pg_temp.expect('5r (defence, a fixture route) X''s lab (member 11, no grant) writes its result for S1''s routed request, on the route: '
     || 'the gate false, the lab wrapper and the work item''s true, the result made', 'false true true 1',
   identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-11', pg_temp.id(4, 11),
     pg_temp.facility_of(11), 'write_records', 'direct-care')::text

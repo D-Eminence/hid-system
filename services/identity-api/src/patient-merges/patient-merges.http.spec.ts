@@ -1,5 +1,5 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
-import { Global, type INestApplication, Module, ValidationPipe } from '@nestjs/common';
+import { Global, type INestApplication, Logger, Module, ValidationPipe } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Response } from 'express';
@@ -14,7 +14,8 @@ import type { ActorContext, FacilityAssignment, HidRequest } from '../common/req
 import { resetEnvironmentForTests } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { PatientMergesModule } from './patient-merges.module';
-import { encodePatientMergeCursor, type PatientMergeItem } from './patient-merges.service';
+import { encodePatientMergeCursor, PATIENT_MERGE_DEADLOCK_PAUSE_MS, PATIENT_MERGE_DEADLOCK_RETRIES, type PatientMergeItem,
+  PatientMergesService } from './patient-merges.service';
 
 // ID-8a (0207): the seven routes through the real PatientMergesModule (its
 // controller, service, start-up check and its own wiring of
@@ -776,6 +777,158 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
       }
       expect(sqlCalls('identity.undo_patient_merge(')).toHaveLength(before);
       expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(PERSONAL);
+    });
+
+    describe('a call PostgreSQL cancels as a deadlock (40P01; round-2 R2-1)', () => {
+      // An ehr-api create on the source can deadlock with approve; PostgreSQL cancels one side. A cancelled approve or
+      // undo wrote nothing and is idempotent by its key, so it runs again in a fresh transaction, at most twice more.
+      const deadlock = () => databaseError('40P01', 'deadlock detected');
+      let pause: jest.SpyInstance;
+      let warn: jest.SpyInstance;
+      beforeEach(() => {
+        // Called through: the real jittered pause runs between tries.
+        pause = jest.spyOn(PatientMergesService.prototype as unknown as { pause: (ms: number) => Promise<void> }, 'pause');
+        warn = jest.spyOn(Logger.prototype, 'warn');
+      });
+      afterEach(() => {
+        pause.mockRestore();
+        warn.mockRestore();
+      });
+      /** A handler that throws each of `errors` in turn, then answers `answer` (or fails the test if called again). */
+      const inTurn = (errors: unknown[], answer?: () => unknown) => {
+        let tries = 0;
+        return () => {
+          tries += 1;
+          if (tries <= errors.length) throw errors[tries - 1];
+          if (!answer) throw new Error('called more times than the test allows');
+          return answer();
+        };
+      };
+      /** The interceptor's outcome rows for a route (one per answer). */
+      const outcomes = (command: 'approve' | 'undo') => rows(`api.identity.patient-merge.${command}.request`)
+        .map((row) => row.outcome);
+      const pauses = () => pause.mock.calls.map(([milliseconds]) => milliseconds as number);
+      const retryLogs = () => warn.mock.calls.map(([message]) => message as Record<string, unknown>)
+        .filter((message) => message?.event === 'identity.patient_merge.deadlock_retry');
+      const inWindow = (milliseconds: number) => Number.isInteger(milliseconds)
+        && milliseconds >= PATIENT_MERGE_DEADLOCK_PAUSE_MS.min && milliseconds <= PATIENT_MERGE_DEADLOCK_PAUSE_MS.max;
+
+      it('runs a call again twice at most, after a pause of 50 to 150 ms', () => {
+        expect(PATIENT_MERGE_DEADLOCK_RETRIES).toBe(2);
+        expect(PATIENT_MERGE_DEADLOCK_PAUSE_MS).toEqual({ min: 50, max: 150 });
+      });
+
+      it('approve: a 40P01 then a success answers the success once, from a second transaction with the same key and digest',
+        async () => {
+          await boot('true', 'true');
+          as(APPROVER);
+          handlers['identity.approve_patient_merge('] = inTurn([deadlock()], () => ({ rows: [{ merge: { ...merged(),
+            grantsClosed: 3, requestsClosed: 1 }, replayed: false }] }));
+          const approved = await post(`/${mergeId}/approve`).send(approveBody);
+          expect([approved.status, approved.body.status, approved.body.grantsClosed, approved.body.requestsClosed,
+            approved.body.replayed]).toEqual([200, 'merged', 3, 1, false]);
+          expect(JSON.stringify(approved.body)).not.toContain(targetId);
+          const tries = sqlCalls('identity.approve_patient_merge(');
+          expect(tries).toHaveLength(2);
+          expect(tries[0]?.values).toEqual([mergeId, 1, 'id8a-http-key-00000001', requestDigest('identity.patient-merge.approve',
+            { mergeId, expectedVersion: 1, purpose: 'healthcare-operations' })]);
+          expect(tries[1]).toEqual(tries[0]);
+          // Each try is its own transaction (the cancelled one rolled back).
+          expect(database.withTransaction).toHaveBeenCalledTimes(2);
+          expect(pauses()).toHaveLength(1);
+          expect(pauses().every(inWindow)).toBe(true);
+          // One outcome: the interceptor's success. No denied row, no failure row (the database wrote approve's rows once).
+          expect(outcomes('approve')).toEqual(['success']);
+          expect(rows('identity.patient-merge.approve')).toEqual([]);
+          expect(retryLogs()).toEqual([{ event: 'identity.patient_merge.deadlock_retry', command: 'approve', retry: 1,
+            correlationId: 'id8a-http-correlation' }]);
+          expect(JSON.stringify(warn.mock.calls)).not.toMatch(/50000000|deadlock detected/);
+        });
+
+      it('undo: two 40P01 then a success answers the success once, from the third transaction', async () => {
+        await boot('true', 'true');
+        as(APPROVER);
+        handlers['identity.undo_patient_merge('] = inTurn([deadlock(), deadlock()], () => ({ rows: [{ merge: {
+          ...merged({ status: 'undone', version: 3 }), grantsClosed: 0, requestsClosed: 0 }, replayed: false }] }));
+        const undone = await post(`/${mergeId}/undo`).send(undoBody);
+        expect([undone.status, undone.body.status, undone.body.replayed]).toEqual([200, 'undone', false]);
+        const tries = sqlCalls('identity.undo_patient_merge(');
+        expect(tries).toHaveLength(3);
+        expect(new Set(tries.map((call) => JSON.stringify(call)))).toEqual(new Set([JSON.stringify(tries[0])]));
+        expect(tries[0]?.values).toEqual([mergeId, 2, 'Merged the wrong record at the desk', 'id8a-http-key-00000001',
+          requestDigest('identity.patient-merge.undo', { mergeId, expectedVersion: 2,
+            reason: 'Merged the wrong record at the desk', purpose: 'healthcare-operations' })]);
+        expect(database.withTransaction).toHaveBeenCalledTimes(3);
+        expect(pauses()).toHaveLength(2);
+        expect(pauses().every(inWindow)).toBe(true);
+        expect(outcomes('undo')).toEqual(['success']);
+        expect(rows('identity.patient-merge.undo')).toEqual([]);
+        expect(retryLogs().map((message) => [message.command, message.retry])).toEqual([['undo', 1], ['undo', 2]]);
+      });
+
+      it.each(['approve', 'undo'] as const)('%s: three 40P01 answer 503 MERGE_UNAVAILABLE as before, after three tries; no denied row',
+        async (command) => {
+          await boot('true', 'true');
+          as(APPROVER);
+          handlers[`identity.${command}_patient_merge(`] = inTurn([deadlock(), deadlock(), deadlock()]);
+          const answer = await post(`/${mergeId}/${command}`).send(command === 'approve' ? approveBody : undoBody);
+          expect([answer.status, answer.body.code, answer.body.detail]).toEqual([503, 'MERGE_UNAVAILABLE',
+            'The service could not complete the request.']);
+          expect(sqlCalls(`identity.${command}_patient_merge(`)).toHaveLength(1 + PATIENT_MERGE_DEADLOCK_RETRIES);
+          expect(database.withTransaction).toHaveBeenCalledTimes(3);
+          expect(pauses()).toHaveLength(2);
+          expect(pauses().every(inWindow)).toBe(true);
+          // A 5xx writes no denied row; the interceptor writes one failure.
+          expect(rows(`identity.patient-merge.${command}`)).toEqual([]);
+          expect(outcomes(command)).toEqual(['failure']);
+          expect(retryLogs()).toHaveLength(2);
+        });
+
+      it('approve: a 40P01, then a refusal (someone decided it meanwhile), answers the refusal with one denied row', async () => {
+        await boot('true', 'true');
+        as(APPROVER);
+        handlers['identity.approve_patient_merge('] = inTurn([deadlock(), databaseError('40001', 'VERSION_CONFLICT', both)]);
+        const answer = await post(`/${mergeId}/approve`).send(approveBody);
+        expect([answer.status, answer.body.code]).toEqual([412, 'VERSION_CONFLICT']);
+        expect(sqlCalls('identity.approve_patient_merge(')).toHaveLength(2);
+        expect(pauses()).toHaveLength(1);
+        expect(rows('identity.patient-merge.approve').map((row) => [row.outcome, row.details?.refusal]))
+          .toEqual([['denied', 'VERSION_CONFLICT']]);
+        expect(outcomes('approve')).toEqual(['failure']);
+      });
+
+      it('runs no other error again: each is answered as before, from one try, with no pause', async () => {
+        await boot('true', 'true');
+        as(APPROVER);
+        const inCare = { detail: JSON.stringify({ mergeId, sourcePatientId: sourceId, targetPatientId: targetId,
+          open: ['lab_work'] }) };
+        const cases: ['approve' | 'undo', unknown, number, string][] = [
+          ['approve', databaseError('40001', 'could not serialize access due to concurrent update'), 503, 'MERGE_UNAVAILABLE'],
+          ['approve', databaseError('40001', 'VERSION_CONFLICT', both), 412, 'VERSION_CONFLICT'],
+          ['approve', databaseError('55P03', 'could not obtain lock on row in relation "patients"'), 503, 'MERGE_UNAVAILABLE'],
+          ['approve', databaseError('55000', 'MERGE_CARE_CHECK_UNAVAILABLE'), 503, 'MERGE_UNAVAILABLE'],
+          ['approve', databaseError('57014', 'canceling statement due to statement timeout'), 503, 'MERGE_UNAVAILABLE'],
+          ['approve', databaseError('08006', 'connection failure'), 503, 'MERGE_UNAVAILABLE'],
+          // The code decides, never the words.
+          ['approve', databaseError('XX000', 'deadlock detected'), 503, 'MERGE_UNAVAILABLE'],
+          ['approve', databaseError('P0001', 'MERGE_SOURCE_IN_CARE', inCare), 409, 'MERGE_SOURCE_IN_CARE'],
+          ['undo', databaseError('40001', 'VERSION_CONFLICT', both), 412, 'VERSION_CONFLICT'],
+          ['undo', databaseError('40001', 'could not serialize access due to concurrent update'), 503, 'MERGE_UNAVAILABLE'],
+          ['undo', databaseError('55P03', 'could not obtain lock on row in relation "patient_merges"'), 503, 'MERGE_UNAVAILABLE'],
+          ['undo', databaseError('P0001', 'MERGE_UNDO_EXPIRED', both), 409, 'MERGE_UNDO_EXPIRED'],
+        ];
+        for (const [command, error, status, code] of cases) {
+          const before = sqlCalls(`identity.${command}_patient_merge(`).length;
+          // A second try would fail the test: this handler throws once, then has no answer.
+          handlers[`identity.${command}_patient_merge(`] = inTurn([error]);
+          const answer = await post(`/${mergeId}/${command}`).send(command === 'approve' ? approveBody : undoBody);
+          expect([command, answer.status, answer.body.code]).toEqual([command, status, code]);
+          expect(sqlCalls(`identity.${command}_patient_merge(`).length - before).toBe(1);
+        }
+        expect(database.withTransaction).toHaveBeenCalledTimes(cases.length);
+        expect(pause).not.toHaveBeenCalled();
+        expect(retryLogs()).toEqual([]);
+      });
     });
   });
 

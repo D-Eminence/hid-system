@@ -551,7 +551,8 @@ try {
   // care), the kept record's chart reading the source's rows through the link as each service's exact runtime role
   // (the allergy gate, duplicate medicines, current medicines with pharmacy progress, problems, latest vitals, open
   // lab requests, Lab's released result, the visit list, the per-visit reads and emergency mode, each audited with
-  // viaMerge), the source itself refused, Q1's five named corrections from the kept record's chart and nothing
+  // viaMerge), the staff chat's sources read through the link, the source itself refused, Q1's five named
+  // corrections from the kept record's chart and nothing
   // else, and undo (the reads drop the source; no grant on it is restored).
   evidence.checks.patient_merge_runtime = JSON.parse(command('exact-role merge by link: reads, corrections and undo',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-merge-runtime.mjs')], workflowEnvironment));

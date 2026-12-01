@@ -13,9 +13,10 @@ import {
 import { PatientMergesController } from './patient-merges.controller';
 import {
   APPROVE_PATIENT_MERGE_SQL, CANCEL_PATIENT_MERGE_SQL, decodePatientMergeCursor, encodePatientMergeCursor,
-  LIST_PATIENT_MERGES_SQL, PATIENT_MERGE_ACTIONS, patientMergeAnswer, type PatientMergeItem, patientMergeProblem,
-  READ_PATIENT_MERGE_SQL, refusalIds, refusalOpenItems, REFUSE_PATIENT_MERGE_SQL, REQUEST_PATIENT_MERGE_SQL,
-  UNDO_PATIENT_MERGE_SQL,
+  isPatientMergeDeadlock, LIST_PATIENT_MERGES_SQL, PATIENT_MERGE_ACTIONS, PATIENT_MERGE_DEADLOCK_PAUSE_MS,
+  PATIENT_MERGE_DEADLOCK_RETRIES, patientMergeAnswer, patientMergeDeadlockPauseMs, type PatientMergeItem,
+  patientMergeProblem, READ_PATIENT_MERGE_SQL, refusalIds, refusalOpenItems, REFUSE_PATIENT_MERGE_SQL,
+  REQUEST_PATIENT_MERGE_SQL, UNDO_PATIENT_MERGE_SQL,
 } from './patient-merges.service';
 
 // ID-8a (0207): the pieces of the patient-merges module that need no HTTP
@@ -425,5 +426,43 @@ describe('ID-8b (0208): the refusals of approve and undo', () => {
       const problem = patientMergeProblem(error) as DomainProblem;
       expect([problem.getStatus(), problem.code]).toEqual([503, 'MERGE_UNAVAILABLE']);
     }
+  });
+});
+
+describe('ID-8b (0208): approve and undo cancelled as a deadlock (40P01; round-2 R2-1)', () => {
+  it('runs the call again twice at most (three tries in all)', () => {
+    expect(PATIENT_MERGE_DEADLOCK_RETRIES).toBe(2);
+  });
+
+  it('pauses a whole number of milliseconds from 50 to 150, both included, spread by the random draw', () => {
+    expect(PATIENT_MERGE_DEADLOCK_PAUSE_MS).toEqual({ min: 50, max: 150 });
+    expect(patientMergeDeadlockPauseMs(() => 0)).toBe(50);
+    expect(patientMergeDeadlockPauseMs(() => 0.5)).toBe(100);
+    expect(patientMergeDeadlockPauseMs(() => 0.999_999_999)).toBe(150);
+    // A draw outside [0, 1) still gives a pause inside the window.
+    expect(patientMergeDeadlockPauseMs(() => 1)).toBe(150);
+    expect(patientMergeDeadlockPauseMs(() => -1)).toBe(50);
+    expect(patientMergeDeadlockPauseMs(() => Number.NaN)).toBe(50);
+    const drawn = new Set(Array.from({ length: 2_000 }, () => patientMergeDeadlockPauseMs()));
+    for (const milliseconds of drawn) {
+      expect(Number.isInteger(milliseconds) && milliseconds >= 50 && milliseconds <= 150).toBe(true);
+    }
+    expect(drawn.size).toBeGreaterThan(50);
+  });
+
+  it('is a deadlock by SQLSTATE 40P01 alone, never by other codes or words', () => {
+    expect(isPatientMergeDeadlock(databaseError('40P01', 'deadlock detected'))).toBe(true);
+    expect(isPatientMergeDeadlock({ code: '40P01' })).toBe(true);
+    for (const error of [databaseError('40001', 'could not serialize access'), databaseError('40001', 'VERSION_CONFLICT'),
+      databaseError('55P03', 'could not obtain lock'), databaseError('XX000', 'deadlock detected'),
+      databaseError('57014', 'canceling statement due to statement timeout'), new Error('deadlock detected'),
+      new DomainProblem(503, 'MERGE_UNAVAILABLE', 'Merging records is not available right now.'), '40P01', null, undefined]) {
+      expect(isPatientMergeDeadlock(error)).toBe(false);
+    }
+  });
+
+  it('a 40P01 left after the retries is answered as before: 503 MERGE_UNAVAILABLE', () => {
+    const problem = patientMergeProblem(databaseError('40P01', 'deadlock detected')) as DomainProblem;
+    expect([problem.getStatus(), problem.code]).toEqual([503, 'MERGE_UNAVAILABLE']);
   });
 });

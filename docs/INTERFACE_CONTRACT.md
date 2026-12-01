@@ -14015,6 +14015,11 @@ note's answers Q1 and Q4 to Q9, and they are what is built:
   order notices are not on this base, so 0208 leaves notices as they are
   (see "Known limits").
 
+**Q10 is open** (owner and Ola, #258 7327690414): may the facility's own lab
+and pharmacy keep working on a merged record's existing own items? 0208 does
+not implement either answer; today they cannot (see "Known limits"), and
+approve stays off until Q10 is answered.
+
 The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
 answer's shape, the list's audit rows and 0207's table.
 
@@ -14048,7 +14053,7 @@ It is turned on **last**. The release order (the note, section 4):
    merges.
 5. Both suites green on the integrated build and on the live images, every
    Ola case included, and the gate's extra lookup measured under load.
-6. This setting.
+6. This setting, and only once Q10 is answered (see "Known limits").
 
 ### Routes
 
@@ -14088,6 +14093,22 @@ same, with `replayed: true`):
     before approve reads anything: approve waits for it, then sees its row.
   - One that writes such a row later waits until approve commits.
   - The kept record's own writes are not held up.
+  - **Not deadlock-free (known residual).** An ehr-api create on the source
+    (an allergy, or a prescription through its allergy check) inserts its
+    idempotency key row first, and that row's foreign key takes KEY SHARE on
+    the source's `identity.patients` row; only then does it take the allergy
+    key. Racing approve, the create can hold KEY SHARE and wait for the
+    allergy key while approve holds the key and waits for `FOR UPDATE`.
+    PostgreSQL cancels one of the two (40P01); neither is half-written. In
+    practice it cancels approve, which starts waiting first, and Identity
+    runs approve (and undo) again on 40P01, a few times after a short
+    jittered pause; a 40P01 on the last try answers 503 `MERGE_UNAVAILABLE`,
+    with nothing written. Rarely it cancels the create, which answers an
+    error; once approve has committed, a retry on the source is refused, and
+    the clinician records it on the kept record. Undo takes the same locks,
+    but a create on a merged source is refused before it writes. Reversing
+    the order would not help: the prescribing paths take the allergy key and
+    then write rows naming the patient.
 - After the locks, the source and target rules are checked again (0207's
   source rule; the target active, standard and on the same side of the
   seals), then the refusals below. Nothing is written on a refusal.
@@ -14102,7 +14123,12 @@ same, with `replayed: true`):
   - Its access request can never be approved (a source has no login), and
     undo expires it.
   - Its waiting-list entry stays open on the merged source until the desk
-    closes it (Q4: nothing is closed automatically).
+    closes it (Q4: nothing is closed automatically). The visit queue lists it
+    as an ordinary card (the source's own name, for example "Unknown patient
+    U-0001", and `chartBlocked` false, which reflects deny directives only).
+    Opening its chart answers 403 `CONSENT_REQUIRED`; the desk can cancel the
+    entry (stage `cancelled`); a new check-in of the source answers 403
+    `CHECK_IN_NEEDS_SEARCH`.
 
 **7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: any approver at
 the merge's facility (`identity.registration.approve`), within 30 days.
@@ -14158,8 +14184,13 @@ when it is open on the source:
 - `waiting_list`: an open waiting-list entry, at any facility.
 - `emergency_department`: an ED attendance not closed, where Emergency's
   0163 (release I) is applied.
-- `appointments`: an appointment booked for later, where Appointments (0155)
-  is applied.
+- `appointments`: an appointment still `booked` whose day is today or later,
+  where Appointments (0155) is applied. The day is 0155's own: the Lagos date
+  of its start (its `appointment_day`, which check-in compares with today's
+  Lagos date). So a booking that started earlier today and was not checked
+  in counts; one left `booked` on an earlier day does not. Today's
+  appointment marked `no_show` today also counts, because check-in still
+  takes it on the same Lagos day; a no-show marked on an earlier day does not.
 - `lab_work`: an open (`active` or `on_hold`) lab request of the source that
   a facility's own lab has taken in: an own lab work item, with no order
   route, for that same request.
@@ -14172,8 +14203,11 @@ Kinds only, never an id. Approve closes none of them: Emergency's mirror
 would close an ED record. Two things are not care in progress, and carry
 over to the kept record's chart:
 
-- A lab request no lab has taken in, or one sent to another facility's lab
-  (Q7). The kept record's chart may cancel it (Q1).
+- A lab request no lab has taken in. The kept record's chart may cancel it
+  (Q1). (A source never has an order route: `ehr.send_order_route` needs the
+  patient's active app account, 0207 refuses a source with an account, and
+  an unknown record refuses a login. The `lab_work` test's "no order route"
+  is defence only.)
 - A source visit still `planned`, `in_progress` or `on_hold`. The kept
   record's chart may finish or cancel it (Q1).
 
@@ -14181,7 +14215,11 @@ over to the kept record's chart:
 
 - **The gate, `identity.has_active_consent_grant`:** it answers only
   `read_records` and `write_records` (as 0104; every other action is
-  false). For both, a source of a live link is judged on its kept record:
+  false). A source of a live link is judged on its kept record: for
+  `read_records` always; for `write_records` only inside a named correction,
+  while the transaction's setting `app.merged_record_correction` names the
+  source (see Writes), and otherwise `write_records` on a live source is
+  false. Where it is judged on the kept record:
   - the kept record's grants, break-glass (`read_records` under `emergency`
     only, as 0104) and records-processing cover decide;
   - a grant that names the source itself opens nothing, for any action, so a
@@ -14191,10 +14229,11 @@ over to the kept record's chart:
     own test of the kept record plus the same test of the source (purposes
     records processing or direct care, as the cover reads them).
 
-  Every staff read and write that ends in the gate follows: the EHR, Lab and
-  Pharmacy policies, the imported-records reader, the definer card readers
-  and "Ordered by me". The facility test stays: a source row made at another
-  facility is hidden here, as the kept record's own row there would be.
+  Every staff read that ends in the gate follows the link, and every staff
+  write inside a correction: the EHR, Lab and Pharmacy policies, the
+  imported-records reader, the definer card readers and "Ordered by me". The
+  facility test stays: a source row made at another facility is hidden here,
+  as the kept record's own row there would be.
 - **Writes:** on a source of a live link, the gate answers `write_records`
   on the kept record's basis only while the transaction's setting
   `app.merged_record_correction` is that source's id, as PostgreSQL prints a
@@ -14202,10 +14241,15 @@ over to the kept record's chart:
   - ehr-api sets it only inside the five named corrections, for the row's
     own patient, with `set_config('app.merged_record_correction',
     <the row's patient_id>::text, true)`, so it ends with the transaction.
+    Only this transaction-local form is used (a jest case pins ehr-api's
+    statement). A session-level setting (`SET`, or `set_config(..., false)`)
+    would outlive its transaction and stay on a pooled connection, opening
+    writes on that source for later requests on the connection, so nothing
+    may make one.
   - Without it, a new row naming the source is refused (42501) and a change
     to a source row changes no row. A setting that names another patient,
-    or was made in another transaction, opens nothing. A grant on the source
-    itself stays inert with the setting made.
+    or a transaction-local one made in another transaction, opens nothing.
+    A grant on the source itself stays inert with the setting made.
   - The setting guards against a write path that was not meant to reach a
     source: a create, another field or status, or another service writing
     on the kept record's basis. It is not a privilege boundary against the
@@ -14213,12 +14257,17 @@ over to the kept record's chart:
     not tell the five changes from another one. ehr-api is that limit: it
     changes a source row only by the five named corrections, and writes
     every new row on the chart patient.
-  - Work sent to another facility on an order route before the merge is
-    written there on the route's basis, as before the link: the Lab and
-    Pharmacy policies accept the route's basis or the gate, and the route's
-    basis never calls the gate. The facility's own-work basis (0133) needs
-    the patient `active`, so it ends for a merged source. Approve refuses
-    while own work is open (route 4).
+  - A source never has an order route: `ehr.send_order_route` needs the
+    patient's active app account, 0207 refuses a source with an account (and
+    no path clears one), and an unknown record refuses a login. So no routed
+    work on a source carries over. (Were there one, the link would not
+    change it: the Lab and Pharmacy policies accept the route's basis or the
+    gate, and the route's basis never calls the gate; the link suite keeps
+    this as defence, on route rows its fixture makes.)
+  - The facility's own-work basis (0133) needs the patient `active`, so it
+    ends for a merged source. Approve refuses while own work is open
+    (route 4), but not for finished own work or for own lab work whose
+    request is already completed: see Q10 under "Known limits".
 - **The source:** its `identity.patients.status` becomes `merged`. Search,
   emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
   access requests, the waiting list, appointments, ED arrival and the bill
@@ -14237,7 +14286,8 @@ over to the kept record's chart:
   - The status is read under row security. A member who cannot see the
     source's row (a lab or pharmacy member with no basis on the kept record)
     is refused by the gate alone, which a source grant does not open.
-  - So an EHR route that names the source answers 403 `CONSENT_REQUIRED`.
+  - So an EHR route that names the source answers 403 `CONSENT_REQUIRED`,
+    and the staff chat's routes that name it answer 403 `CHAT_ACCESS_DENIED`.
 - **Not opened:** the patient's own portal (Q3), order routes at a receiving
   facility (Q7), and `identity.own_facility_basis` (a source made here never
   makes the kept record "this facility's own").
@@ -14277,12 +14327,16 @@ under `/api/v1/ehr/patients/:patientId`:
 - **Still refused:**
   - Any other change to a linked record's row (another field or another
     status, for example activating or completing a prescription, or a
-    diagnosis's clinical status) answers 404 `CLINICAL_RESOURCE_NOT_FOUND`,
-    with a `not_found` audit row, as for a row not on this chart.
+    diagnosis's clinical status) answers the route's own 404, with a
+    `not_found` audit row, as for a row not on this chart: 404
+    `CLINICAL_RESOURCE_NOT_FOUND`, or 404 `VITAL_NOT_FOUND` for marking a
+    linked reading entered in error (vitals are not one of Q1's
+    corrections; EHR-C8b's route maps the lookup's not-found to its own
+    code).
   - Every create writes the chart patient. A create under a linked record's
     visit answers the same 404.
   - A route that names the source itself: 403 `CONSENT_REQUIRED` (Identity
-    refuses a merged record).
+    refuses a merged record); the staff chat's routes: 403 `CHAT_ACCESS_DENIED`.
 - If undo commits while a correction runs, the correction changes nothing:
   it answers the command's own 404 (`PRESCRIPTION_NOT_FOUND`,
   `LAB_REQUEST_NOT_FOUND` and so on) or 412.
@@ -14349,6 +14403,14 @@ These reads follow the link too:
     link;
   - a source from a linked record carries `fromMergedRecord: true`. Like
     `origin`, it is outside the source's content and hash;
+  - a linked record's imported health profile, read through the link like
+    the rest of its imported history, is a second "Imported health profile"
+    source whose source id is that record's patient id (the chart patient's
+    own profile keeps the chart patient's id), as the per-visit reads already
+    answer a linked row's own `patientId`. (Imported profiles come from the
+    cutover of legacy records, and a merge source is a desk or unknown record
+    made here, so this is not expected in practice; the emergency read keeps
+    the profile the chart patient's own, see "Known limits".)
   - the model is told such a source is from a merged record, and to say so
     when it uses it;
   - documents and imported files are read for the chart patient alone. With
@@ -14435,10 +14497,11 @@ imported records are not counted, though the linked reads show them.
   leaves notices as they are. Access to a notice follows the gate, and its
   card still names the order's own patient (the source). Naming the kept
   record is ORD-11's work.
-- **Patient notices of a route:** 0087's patient inbox
-  (`notification.enqueue_patient_inbox_item`) needs status `active`. So a
-  route notice for a merged source is not queued, for example when a source
-  lab request sent to another facility is cancelled from the kept record.
+- **Patient notices:** a source has no login (0207 refuses one with an
+  account), so it has no patient inbox, and 0087's inbox
+  (`notification.enqueue_patient_inbox_item`) also needs status `active`.
+  A source never has an order route (see Writes), so no route notice names
+  it.
 - **Bills** stay on the source (Q9).
 - **A linked record's documents** are listed per visit, but their download
   and OCR source answer 403, and the staff chat does not read them (its
@@ -14449,7 +14512,30 @@ imported records are not counted, though the linked reads show them.
   `app.merged_record_correction` names the source. Inside one it does not
   tell the five named corrections from another change, and any session can
   make the setting; ehr-api is the limit there.
-- **The race residual** under route 4.
+- **The race residuals** under route 4: a writer that read the source as
+  active before approve's locks, and the deadlock between approve and a
+  create on the source (Identity retries approve).
+- **Q10, own lab and pharmacy work on a merged record (open with the owner
+  and Ola, #258 7327690414):** after approve, the facility's own lab and
+  pharmacy have no write basis on the merged record's existing own items,
+  and no read basis unless they hold a grant on the kept record (own lab and
+  pharmacy staff rarely do). 0133's own-work basis needs the patient
+  `active`, and the gate opens a source's writes only inside an ehr-api
+  correction. So they cannot correct, verify or release a result, reverse a
+  dispensing or dispense a remaining refill on those items. Without a grant
+  their lookups answer 404 (`LAB_EXECUTION_NOT_FOUND`,
+  `LAB_RESULT_NOT_FOUND`, `PHARMACY_DISPENSING_NOT_FOUND`), and the items
+  leave their work lists, while the kept record's chart keeps showing the
+  results through the link.
+  - Own lab work still in progress whose request a clinician completed early
+    is stranded until undo: Q4's `lab_work` reads the EHR request's status,
+    so approve is not refused, and a collected sample then cannot be
+    received or resulted.
+  - Only undo, within 30 days, reopens them; after that nothing in the
+    product can.
+  - Nothing in 0208 settles Q10, and approve stays off
+    (`PATIENT_MERGE_APPROVE_ENABLED` `false`) until it is answered and its
+    cases pass.
 
 ### Database (0208)
 

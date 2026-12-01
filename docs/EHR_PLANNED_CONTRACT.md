@@ -4096,7 +4096,7 @@ Rules for the screens:
 ### Depends on
 
 - EHR-C7 / 0135 (waiting list), 0131 (own facility), 0132 (search `matchRef`), SX-9 (names), 0037 (inbox), 0097 (web push), 0114 (department codes, facility contacts).
-- ID-8 (Release C): a merge must move or cancel the source record's booked appointments. Until then, check-in after a merge answers `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`. (Corrected for ID-8b: approve refuses a source with an appointment booked for later, `MERGE_SOURCE_IN_CARE` with `appointments`, and moves or cancels nothing.)
+- ID-8 (Release C): a merge must move or cancel the source record's booked appointments. Until then, check-in after a merge answers `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`. (Corrected for ID-8b: approve refuses a source with an appointment its check-in could still take (booked for today's Lagos date or later, or marked no-show today), `MERGE_SOURCE_IN_CARE` with `appointments`, and moves or cancels nothing.)
 - Not blocking: point-of-care billing (deposits later), Telemedicine and Referrals (later bookings).
 
 ### Clinical lead checklist (before real patients)

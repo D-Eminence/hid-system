@@ -23,9 +23,10 @@
 -- bills stay on the source): the order notices are ORD-11's (Ola's lane,
 -- #345, not released), which are not on this base, so this file leaves
 -- notices as they are (they follow the gate for access and still name the
--- order's own patient; 0087's patient inbox skips a patient whose status is
--- not active, so a route notice for a merged source is not queued). Naming
--- the kept record is that lane's work.
+-- order's own patient; a source has no login and never an order route, L2,
+-- and 0087's patient inbox also skips a patient whose status is not active,
+-- so no patient notice is queued for a merged source). Naming the kept
+-- record is that lane's work.
 --
 -- What it adds or replaces (nothing else):
 -- L1 One live link per source: the partial unique index
@@ -49,12 +50,16 @@
 --    app.merged_record_correction equals that source's id as a uuid prints
 --    (current_setting('app.merged_record_correction', true) =
 --    request_patient_id::text); otherwise false (unset, another patient, or
---    set in another transaction). read_records does not read the setting.
---    ehr-api sets it only inside the five named corrections (Q1: stop or
---    hold a medicine, an allergy or a diagnosis entered in error, cancel an
---    open lab request, end the visit), for the row's own patient, with
---    set_config(..., true), so it ends with the transaction (as 0133's
---    app.own_facility_work marks own work). This is a guard against a write
+--    a transaction-local setting made in another transaction).
+--    read_records does not read the setting. ehr-api sets it only inside the
+--    five named corrections (Q1: stop or hold a medicine, an allergy or a
+--    diagnosis entered in error, cancel an open lab request, end the visit),
+--    for the row's own patient, with set_config(..., true) only (a jest case
+--    pins the statement), so it ends with the transaction (as 0133's
+--    app.own_facility_work marks own work). A session-level setting (SET,
+--    or set_config(..., false)) would outlive its transaction and stay on a
+--    pooled connection, opening that source's writes to later requests on
+--    it, so nothing may make one. This is a guard against a write
 --    path that was not meant to reach a source (a create, another field or
 --    status, a write by another service on the kept record's basis), not a
 --    privilege boundary against the runtime itself: any session can set the
@@ -70,9 +75,13 @@
 --    the definer card readers and 0143's my orders. 0086's wrappers OR the
 --    gate with the order-route basis (ehr.order_route_access_allows, 0090;
 --    ehr.order_route_allows for work items), which reads the route of the
---    row's own patient and never the gate, so a receiving facility's routed
---    work on a source's order (Q7: it carries over, Q4) is written as before
---    the link. 0133's own-work basis (identity.lab_work_patient_allows,
+--    row's own patient and never the gate (Q7). A merge source never has an
+--    order route: ehr.send_order_route (V12) needs the patient's active app
+--    account, 0207 refuses a source with an account (no path clears
+--    account_id), and an unknown record refuses a login; so no routed work
+--    on a source exists to carry over, and nothing here would change one
+--    (the link suite's 5r cases keep this as defence, on route rows its
+--    fixture makes). 0133's own-work basis (identity.lab_work_patient_allows,
 --    identity.pharmacy_work_patient_allows) needs the patient's status
 --    'active', so it ends for a merged source; approve refuses while own
 --    work is open (Q4). What it does not open: identity-api's authorize
@@ -132,11 +141,23 @@
 --    clinical row) commits before approve reads anything below, and one that
 --    writes such a row later waits until approve commits; the target's
 --    lighter lock leaves the kept record's own writes alone. The order is
---    deadlock-free: the writers that take one of these keys take it before
---    they write a row naming the patient (0207's request, ehr-api's allergy
---    and prescribing checks), identify and decide take the unknown record
---    first, and every taker of both patients rows (approve, undo) takes them
---    last, in UUID order. Known residual (Q4: nothing is closed
+--    not deadlock-free. identify and decide take the unknown record first,
+--    0207's request takes the source's key before it writes, and every taker
+--    of both patients rows (approve, undo) takes them last, in UUID order;
+--    but an ehr-api create on the source (an allergy, or a prescription
+--    through its allergy check) inserts its ehr.idempotency_keys row, whose
+--    foreign key takes KEY SHARE on the patient's row, before it takes the
+--    allergy key. Racing approve, it can hold that KEY SHARE and wait for
+--    the allergy key while approve holds the key and waits for FOR UPDATE:
+--    a deadlock. PostgreSQL cancels one of the two (40P01), and neither is
+--    half-written. In practice it cancels approve, which starts waiting
+--    first (its check fires first), and identity-api retries it; rarely it
+--    cancels the create, which answers an error, and a retry after approve
+--    commits is refused on the merged source (it is made on the kept
+--    record). Undo takes the same locks, but a merged source's creates are
+--    refused before they write. Reversing the order would not help: the
+--    prescribing paths take the allergy key and then write rows naming the
+--    patient. Known residual (Q4: nothing is closed
 --    automatically): a writer that read the source as active before these
 --    locks and writes after them (one function call: a check-in, a grant
 --    maker, an access request) waits, then writes on the merged source. Its
@@ -150,16 +171,34 @@
 --    (an open account deletion of the target); MERGE_SOURCE_IN_CARE (Q4), the
 --    DETAIL's open naming each of: waiting_list (an open ehr.visit_queue
 --    entry, any facility), emergency_department (an ehr.ed_attendances row not
---    closed, when that table exists: 0168), appointments (an ehr.appointments
---    row booked for later, when that table exists: Appointments), lab_work (an
---    open (active, on hold) lab request of the source that a facility's own
---    lab has taken in: an own lab.work_items row, no route, for that request;
+--    closed, when that table exists: 0163), appointments (an ehr.appointments
+--    row still 'booked' whose day is today or later, when that table exists:
+--    0155; the day is 0155's own, the Lagos date of starts_at, which is its
+--    appointment_day and what its check-in compares with today's Lagos date,
+--    so a booking that started earlier today and was not checked in counts,
+--    and one left booked on an earlier day does not; also today's
+--    appointment marked no_show today, which its check-in still takes on the
+--    same Lagos day), lab_work (an open
+--    (active, on hold) lab request of the source that a facility's own lab
+--    has taken in: an own lab.work_items row, no route, for that request;
 --    both read through 0145's marker, L8), pharmacy_work (an own prescription
 --    send pending, or an own pharmacy item's live undispensed claim, each by
 --    its own item: 0133 D6, D14), consultation_draft (a draft not expired,
---    0141). A lab request no lab has taken in, or one sent to another
---    facility's lab (Q7), is not care in progress: it carries over, and the
---    kept record's chart may cancel it (Q1). Nothing open is closed.
+--    0141). A lab request no lab has taken in is not care in progress: it
+--    carries over, and the kept record's chart may cancel it (Q1). (The
+--    no-route tests are defence: a source never has an order route, L2.)
+--    Nothing open is closed. Known limit (Q10, open with the owner and Ola,
+--    #258 7327690414; not built either way): after approve the facility's
+--    own lab and pharmacy have no write basis on the merged source's
+--    existing own work, and no read basis unless they hold a grant on the
+--    kept record, which own lab and pharmacy staff rarely do (0133's basis
+--    needs the patient active; the gate opens a source's writes only inside
+--    an ehr-api correction), so they cannot correct, verify or release a
+--    result, reverse a dispensing or dispense a remaining refill, and those
+--    items leave their work lists (lookups answer 404); own lab work still
+--    in progress whose request a clinician completed early (lab_work reads
+--    the request's status) is stranded until undo. Approve stays off
+--    (identity-api's setting) until Q10 is answered.
 --    Then, with one clock_timestamp() t: the merge row 'merged' (the decision
 --    columns, merged_at t, undo_until t + 30 days, version + 1); the source's
 --    identity.patients.status 'merged', row_version + 1; every active grant on
@@ -1401,11 +1440,13 @@ $fn$;
     -- the source FOR UPDATE and the target FOR NO KEY UPDATE. FOR UPDATE conflicts with the KEY SHARE that a foreign
     -- key check takes: a transaction that has already written a row naming the source (a waiting-list entry, a
     -- grant, an access request, a clinical row) commits before anything below is read, so the checks see its row
-    -- and the closes end it; one that writes such a row after this waits until approve commits. Deadlock-free: the
-    -- writers that take these keys (0207's request, ehr-api's allergy and prescribing checks) take them before
-    -- they write a row naming the patient, so they never hold that row's KEY SHARE while waiting for a key held
-    -- here; KEY SHARE does not conflict with the target's NO KEY UPDATE; every taker of both rows takes them last,
-    -- in UUID order.
+    -- and the closes end it; one that writes such a row after this waits until approve commits. KEY SHARE does not
+    -- conflict with the target's NO KEY UPDATE, and every taker of both rows takes them last, in UUID order. Not
+    -- deadlock-free: an ehr-api create on the source (an allergy, or a prescription through its allergy check)
+    -- inserts its ehr.idempotency_keys row, whose foreign key takes KEY SHARE on the source's row, before it takes
+    -- the allergy key; racing this, it waits for the allergy key held here while this waits for FOR UPDATE.
+    -- PostgreSQL cancels one (40P01) and nothing is half-written: usually this approve, which starts waiting first
+    -- and which identity-api retries; rarely the create, which answers an error.
     perform 1 from identity.unknown_patients unknown_record
      where unknown_record.patient_id = merge_row.source_patient_id
      for update;
@@ -1479,17 +1520,25 @@ $fn$;
         raise exception using errcode = '55000', message = 'MERGE_CARE_CHECK_UNAVAILABLE',
           detail = 'ehr.appointments is not readable as this function''s owner';
       end if;
+      -- What 0155's check-in would still take: booked on today's Lagos date or later (its day, appointment_day, is the
+      -- Lagos date of starts_at, which check-in compares with today's), so a booking that started earlier today
+      -- counts; or today's appointment marked no-show today, which check-in still accepts on the same Lagos day.
       execute 'select exists (select 1 from ehr.appointments appointment '
-        || 'where appointment.patient_id = $1 and appointment.status = ''booked'' and appointment.starts_at > clock_timestamp())'
+        || 'where appointment.patient_id = $1 and ((appointment.status = ''booked'' '
+        || 'and (appointment.starts_at at time zone ''Africa/Lagos'')::date >= (clock_timestamp() at time zone ''Africa/Lagos'')::date) '
+        || 'or (appointment.status = ''no_show'' '
+        || 'and (appointment.starts_at at time zone ''Africa/Lagos'')::date = (clock_timestamp() at time zone ''Africa/Lagos'')::date '
+        || 'and (appointment.status_changed_at at time zone ''Africa/Lagos'')::date = (clock_timestamp() at time zone ''Africa/Lagos'')::date)))'
         into marked using merge_row.source_patient_id;
       if marked then
         open_items := open_items || 'appointments'::text;
       end if;
     end if;
     -- Open own-facility lab work: an open (active, on hold) lab request of the source that a facility's own lab has
-    -- taken in (an own work item, no route, for that request). A request no lab has taken in, or one sent to
-    -- another facility's lab (Q7), carries over: the kept record's chart may cancel it (Q1). The requests and the
-    -- items are read through 0145's marker (0145 D11, and L8 for lab.work_items), held only around this read.
+    -- taken in (an own work item, no route, for that request). A request no lab has taken in carries over: the kept
+    -- record's chart may cancel it (Q1). The no-route test is defence: a source never has an order route (V12
+    -- needs the patient's app account; 0207 refuses a source with one). The requests and the items are read
+    -- through 0145's marker (0145 D11, and L8 for lab.work_items), held only around this read.
     marked := null;
     insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
     values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
@@ -1669,7 +1718,8 @@ $fn$;
     end if;
 
     -- Approve's locks, in approve's order (the source's row FOR UPDATE, so a grant or request still being written on
-    -- it commits before the sweep below reads).
+    -- it commits before the sweep below reads). Not deadlock-free either (see approve's), but a create on a merged
+    -- source is refused before it writes, so the cycle approve can meet needs a create here that cannot run.
     perform 1 from identity.unknown_patients unknown_record
      where unknown_record.patient_id = merge_row.source_patient_id
      for update;
@@ -2013,8 +2063,8 @@ $fn$;
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
     from (values
       (v_helper, v_owner_oid, 's', true, 'sql', 'ccbd1e254140bbf5726d8dbdc4d94828'),
-      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', 'ca71f0c12930b9406be790b1c501e4f5'),
-      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', '8b52eb876b5561a79da8f550cd3512f7'),
+      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', '588770d8a1145cd0c36a6888341fe686'),
+      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', 'a625d060f4f6a97f46e6240554387fc5'),
       (v_held, (select role_row.oid from pg_roles role_row where role_row.rolname = v_holds_owner), 's', false,
        'plpgsql', '40234d12d6bae58d57c767d7abb053e9'),
       (v_deletion, (select role_row.oid from pg_roles role_row where role_row.rolname = v_deletions_owner), 's', false,

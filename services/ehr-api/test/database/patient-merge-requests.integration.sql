@@ -20,7 +20,8 @@
 --      goes to a sealed QA target;
 --   3. the answer: the source card, the target card without a patient id or
 --      counts, the moves counts equal to the source's rows (another
---      facility's visit included; vitals entered in error not counted; 0 for
+--      facility's visit included; vitals entered in error not counted, by
+--      0142's policy, where the owner is subject to row-level security; 0 for
 --      a source with none), replay and key reuse, MERGE_ALREADY_OPEN;
 --   4. list mine and facility, the permissions, the status filter, paging;
 --   5. read by the asker, an approver, another desk member and another
@@ -34,8 +35,9 @@
 --      write nothing here (identity-api writes them) and carry the ids in
 --      their DETAIL only when the caller may see the request;
 --   8. the marker is never left behind (and one held before is kept), the
---      owner reads nothing clinical outside it, and no runtime role can touch
---      the table or the helpers;
+--      owner reads nothing clinical outside it (where the owner is subject to
+--      row-level security, as relb_migrator is; not run on a build whose owner
+--      bypasses it), and no runtime role can touch the table or the helpers;
 --   9. structure: the reserved ID-8b columns are null, the CHECKs refuse a
 --      status without its shape;
 --  10. the rest of the source rule (a desk record here whose patient is not
@@ -52,6 +54,18 @@
 --      cancel, notes and vitals counted through the visits equal to the
 --      source's rows by patient, an inactive or held membership.
 begin;
+-- The schema's owner, read from the catalogue (identity.patient_merges' owner: 0207 makes it the consent functions'
+-- owner), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS) in production, the acceptance run's
+-- own user (a superuser) in CI. No case names the role. 0142's restrictive policy hides a reading entered in error
+-- from every reader subject to row-level security, the owner included, so the moves leave it out; an owner that
+-- bypasses row-level security counts it (m207_hidden_seen: one more vital per such reading), and 8b's premise (the
+-- owner reads nothing clinical outside 0145's marker) does not hold for it.
+select pg_get_userbyid(relation.relowner) as m207_owner,
+       (select role_row.rolsuper or role_row.rolbypassrls from pg_roles role_row where role_row.oid = relation.relowner)
+         as m207_owner_bypasses_rls,
+       (select case when role_row.rolsuper or role_row.rolbypassrls then 1 else 0 end from pg_roles role_row
+         where role_row.oid = relation.relowner) as m207_hidden_seen
+  from pg_class relation where relation.oid = 'identity.patient_merges'::regclass \gset
 
 set local session_replication_role = replica;
 insert into identity.organizations (id, name, slug) values
@@ -397,7 +411,8 @@ select pg_temp.expect('3c the target card: the search card, no patient id, no co
     || '"healthIdLast4": "GS2T"}',
   (:'first_answer'::jsonb -> 'rows' -> 0 -> 'merge' -> 'target')::text);
 select pg_temp.expect('3d the moves: the source''s rows (a visit at another facility counted, a vital entered in error not)',
-  '{"notes": 3, "visits": 3, "vitals": 5, "allergies": 1, "diagnoses": 1, "documents": 1, "labRequests": 1, "prescriptions": 2}',
+  '{"notes": 3, "visits": 3, "vitals": ' || 5 + :m207_hidden_seen
+    || ', "allergies": 1, "diagnoses": 1, "documents": 1, "labRequests": 1, "prescriptions": 2}',
   (:'first_answer'::jsonb -> 'rows' -> 0 -> 'merge' -> 'moves')::text);
 select pg_temp.expect('3e the target''s id is in the answer for identity-api''s audit rows only', pg_temp.patient(9)::text,
   :'first_answer'::jsonb -> 'rows' -> 0 -> 'merge' ->> 'targetPatientId');
@@ -569,7 +584,8 @@ reset role;
 -- 7. Audit rows.
 select pg_temp.expect('7a the request: one row naming the source, the target and the counts in details, the typed reason',
   'identity.patient-merge.request success ' || pg_temp.patient(1) || ' | ' || pg_temp.patient(9)
-    || ' | {"notes": 3, "visits": 3, "vitals": 5, "allergies": 1, "diagnoses": 1, "documents": 1, "labRequests": 1, "prescriptions": 2}'
+    || ' | {"notes": 3, "visits": 3, "vitals": ' || 5 + :m207_hidden_seen
+    || ', "allergies": 1, "diagnoses": 1, "documents": 1, "labRequests": 1, "prescriptions": 2}'
     || ' | Identified by family at the bedside today | patient-merge ' || (select id from merge_ids where label = 'r1'),
   (select event.action || ' ' || event.outcome || ' ' || event.patient_id || ' | ' || (event.details ->> 'targetPatientId')
           || ' | ' || (event.details -> 'moves')::text || ' | ' || event.reason || ' | ' || event.resource_type || ' '
@@ -604,7 +620,10 @@ select pg_temp.expect('8a no marker is left behind', '0',
   (select count(*)::text from ehr.unknown_patient_cancel_scans scan where scan.backend_pid = pg_backend_pid()));
 select set_config('app.actor_subject', '', true), set_config('app.membership_id', '', true),
   set_config('app.facility_id', '', true), set_config('app.purpose_of_use', '', true);
-set local role relb_migrator;
+\if :m207_owner_bypasses_rls
+\echo '0207 merge requests suite: 8b not run: the owner bypasses row-level security, so it reads every row with or without 0145''s marker'
+\else
+set local role :"m207_owner";
 select pg_temp.expect('8b outside the marker the owner reads no note, vital, diagnosis, prescription, lab request, document or allergy',
   '0 0 0 0 0 0 0',
   (select (select count(*) from ehr.clinical_notes) || ' ' || (select count(*) from ehr.vitals) || ' '
@@ -612,6 +631,7 @@ select pg_temp.expect('8b outside the marker the owner reads no note, vital, dia
           || (select count(*) from ehr.lab_requests) || ' ' || (select count(*) from ehr.documents) || ' '
           || (select count(*) from ehr.recorded_allergies)));
 reset role;
+\endif
 -- A marker held before the call (another owner-run function's) is kept.
 insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
 values (pg_backend_pid(), transaction_timestamp());
@@ -861,14 +881,14 @@ select (pg_temp.call(format('select * from identity.read_patient_merge(%L)', pg_
 reset role;
 insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
 values (pg_backend_pid(), transaction_timestamp());
-set local role relb_migrator;
+set local role :"m207_owner";
 select string_agg((select count(*) from ehr.clinical_notes row_ where row_.patient_id = pg_temp.patient(n)) || ' '
          || (select count(*) from ehr.vitals row_ where row_.patient_id = pg_temp.patient(n)), ' | ' order by n desc) as direct
   from unnest(array[1, 16]) n \gset
 reset role;
 delete from ehr.unknown_patient_cancel_scans scan where scan.backend_pid = pg_backend_pid();
 select pg_temp.expect('10m notes and vitals counted through the visits: the source''s own, as the owner counts them by patient',
-  '1 2 1 | 3 3 5 | 2 1 | 3 5',
+  format('1 2 %1$s | 3 3 %2$s | 2 %1$s | 3 %2$s', 1 + :m207_hidden_seen, 5 + :m207_hidden_seen),
   (:'moves_16'::jsonb ->> 'visits') || ' ' || (:'moves_16'::jsonb ->> 'notes') || ' ' || (:'moves_16'::jsonb ->> 'vitals')
   || ' | ' || (:'moves_1'::jsonb ->> 'visits') || ' ' || (:'moves_1'::jsonb ->> 'notes') || ' ' || (:'moves_1'::jsonb ->> 'vitals')
   || ' | ' || :'direct');
