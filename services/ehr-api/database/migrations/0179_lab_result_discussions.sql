@@ -197,7 +197,17 @@
 --    roles are not the owner and no runtime role is a member of it (checked
 --    before and after), so they gain nothing; the patient-self session
 --    itself still reads no work item. The policy admits rows only to code
---    running as the owner in a patient-self session for that patient. On
+--    running as the owner in a patient-self session for that patient.
+--    An ownership transfer: the policy names the role that owns
+--    lab.work_items when this file runs (as 0118's and 0133's owner-only
+--    policies do), and ALTER ... OWNER TO does not change a policy's roles.
+--    So a later transfer of the tables to another owner moves the policy
+--    too (ALTER POLICY lab_work_items_patient_result_gate ON lab.work_items
+--    TO the new owner); left behind, the new owner sees no work item in a
+--    patient-self session, and the gate reads every result as from an
+--    unfinished visit (the safe direction: the patient chat gets no Lab
+--    result). The rehearsal's non-superuser ownership check makes such a
+--    transfer, and the suite takes that step first (its A0). On
 --    0001-0154 and 0156 these owner-run functions read lab.work_items:
 --    - the triggers lab.validate_work_item_child() (on
 --      lab.work_item_requested_tests and lab.work_item_events),
@@ -616,6 +626,10 @@
 --   default system, the record command writing 'system', the list
 --   returning every reason) is refused, nothing applied, with both
 --   appliers; each copy without section 7 applies;
+-- - after an ownership transfer of every object to a NOLOGIN NOSUPERUSER
+--   NOBYPASSRLS owner (the rehearsal's non-superuser ownership check), the
+--   policy stays on the old owner; moved with the tables, the suite passes
+--   whole (S2, "An ownership transfer");
 -- - the hold (THE HOLD, above);
 -- - for the owner to weigh (#177's functions, unchanged here): as a
 --   NOSUPERUSER owner, lab.list_result_discussions for a patient with 211

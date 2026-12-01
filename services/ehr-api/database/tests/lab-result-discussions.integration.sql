@@ -6,6 +6,9 @@
 --
 -- A. The migration (0179 run as written, psql \ir, as the runner runs it
 --    inside its transaction, as the tables' owner):
+--    0. where the tables changed owner after 0179 (the rehearsal's
+--       non-superuser ownership check), the owner-only policy on
+--       lab.work_items moved with them first, as 0179's header says (S2);
 --    1. as the runner left it: the six functions, the event table (row-level
 --       security forced, no privilege), its two policies by name, command,
 --       roles, permissive flag, USING and WITH CHECK apart, its trigger in
@@ -167,6 +170,29 @@ create function pg_temp.catalog_print() returns text language sql as $f$
 $f$;
 select relation.relowner::regrole::text as q179_owner from pg_class relation
  where relation.oid = 'lab.results'::regclass \gset
+-- A0. The owner-only policy names the role that owned lab.work_items when 0179 ran (the runner's applier, the
+-- owner). An ownership transfer after 0179 leaves it on the old role: the rehearsal's non-superuser ownership check
+-- (tuf-staging-migration-rehearsal.mjs, hid_owner_check) moves every object the admin owns to a new NOSUPERUSER
+-- NOBYPASSRLS owner, and ALTER ... OWNER TO does not change a policy's roles. 0179's header (S2, "An ownership
+-- transfer") says the transfer moves the policy too; owed here, that step is taken first, inside this suite's
+-- transaction, and said.
+select coalesce((select policy_row.polroles <> array[relation.relowner]
+                   from pg_policy policy_row join pg_class relation on relation.oid = policy_row.polrelid
+                  where policy_row.polrelid = 'lab.work_items'::regclass
+                    and policy_row.polname = 'lab_work_items_patient_result_gate'), false) as q179_policy_left_behind \gset
+\if :q179_policy_left_behind
+do $$
+begin
+  raise notice '0179 suite: lab.work_items changed owner after 0179 (from % to %); its owner-only policy moves with it '
+    'first, as 0179''s header says (S2, "An ownership transfer")',
+    (select string_agg(pg_get_userbyid(role_id), ',') from pg_policy policy_row, unnest(policy_row.polroles) role_id
+      where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = 'lab_work_items_patient_result_gate'),
+    (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'lab.work_items'::regclass);
+  execute format('alter policy lab_work_items_patient_result_gate on lab.work_items to %I',
+    (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'lab.work_items'::regclass));
+end
+$$;
+\endif
 select pg_temp.catalog_print() as q179_applied \gset
 
 -- A1. As the runner left it.

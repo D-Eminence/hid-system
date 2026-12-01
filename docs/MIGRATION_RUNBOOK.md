@@ -495,6 +495,11 @@ three actor ids and a system row that is a mark or has another reason code. Then
 once more, after commit: a mark sent while the undo ran is withdrawn by running the block again. A lab-api rollback is
 not this undo: it returns to today's exposure (no finished-visit rule, no critical gate), not 0179's.
 
+**If the tables change owner.** 0179's policy on `lab.work_items` is for the role that owned the table when 0179 ran
+(as 0118's and 0133's owner-only policies are), and `ALTER ... OWNER TO` does not move a policy. A transfer of the
+tables to another owner therefore also runs `ALTER POLICY lab_work_items_patient_result_gate ON lab.work_items TO` the
+new owner; otherwise the patient chat gets no Lab result (every result reads as from an unfinished visit).
+
 **With 0156's undo.** 0156's undo refuses while 0179's ledger row is there. Before 0156's undo, and only while no mark
 or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
 the ledger row; each change audited); then 0179's lines leave `runtime-grants.sql` before the next role bootstrap
