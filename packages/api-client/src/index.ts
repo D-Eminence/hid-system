@@ -96,13 +96,21 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-export { LabApiClient, LabApiProblem } from './lab';
+export { LAB_RESULT_DISCUSSION_REASON_CODES, LabApiClient, LabApiProblem } from './lab';
 export type {
   LabAcceptEhrOrderInput,
   LabClientOptions,
   LabInternalCaller,
+  LabRecordResultDiscussionInput,
   LabRequestContext,
   LabResourceReference,
+  LabResultDiscussionEvent,
+  LabResultDiscussionItem,
+  LabResultDiscussionList,
+  LabResultDiscussionReasonCode,
+  LabResultDiscussionRecorded,
+  LabResultDiscussionWithdrawn,
+  LabWithdrawResultDiscussionInput,
   PatientLabPage,
 } from './lab';
 export { PharmacyApiClient, PharmacyApiProblem } from './pharmacy';
