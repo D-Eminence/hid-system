@@ -62,6 +62,12 @@ test('staging gateway scans accept only exact VEX-applied statements from the co
   assert.throws(()=>assertScan({...report,ignoredMatches:[{...m,vulnerability:{id:'CVE-2026-95691',severity:'High'}}]},null,null,vex));
   assert.throws(()=>assertScan(report,null,null,{...vex,hid_bound_files:{...vex.hid_bound_files,'gateway/nginx.conf.template':'0'.repeat(64)}}),/Gateway changed/);
   assert.throws(()=>assertScan(report,null,null,{...vex,hid_bound_files:undefined}),/Gateway changed/);
+  // A 'fixed' statement (Alpine secfixes ahead of grype's Alpine data) admits only a match grype applied as 'fixed'.
+  const fixed={...m,appliedIgnoreRules:[{namespace:'vex','vex-status':'fixed'}]};
+  const fixedVex={...vex,statements:[{vulnerability:{name:m.vulnerability.id},products:[{'@id':purl}],status:'fixed'}]};
+  assertScan({...report,ignoredMatches:[fixed]},null,null,fixedVex);
+  assert.throws(()=>assertScan(report,null,null,fixedVex),/Unassessed/);
+  assert.throws(()=>assertScan({...report,ignoredMatches:[fixed]},null,null,vex),/Unassessed/);
 });
 test('staging enforces a per-finding expires_at and leaves findings without one unchanged',()=>{
   const m={vulnerability:{id:'CVE-2026-107493',severity:'High'},artifact:{name:'libssl3t64',version:'3.5.7-1~deb13u3',purl:'pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3'},

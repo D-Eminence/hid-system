@@ -156,6 +156,26 @@ and production refuses a per-finding expiry later than the policy's. Findings
 without one are unchanged. All six libssl3t64 entries should be removed once a
 Debian 3.5.10 package is in the base rather than renewed past 2026-12-01.
 
+**1 December 2026: five libssl3t64 entries renewed to 2026-12-12 (Q297 A).** The
+per-finding `expires_at` of CVE-2026-84786, CVE-2026-107493, CVE-2026-124709,
+CVE-2026-107494 and CVE-2026-121482 passed at 00:00 UTC, so every Node and
+migration image build of PR #353 (production-backend-images run `46627259503`)
+failed with `Finding assessment expired`. Debian still lists all five as
+vulnerable and `<postponed>` for trixie (3.5.9-1~deb13u1 and, in
+trixie-security, 3.5.7-1~deb13u3) with no fixed version, so no
+`gcr.io/distroless/nodejs22-debian13` digest can retire them. Each was
+re-reviewed against how the services use OpenSSL: only node's static OpenSSL is
+loaded; the services use it only as TLS clients (pg to RDS with a configured CA,
+HTTPS to AWS and provider APIs) and listen only on plain HTTP behind the gateway;
+neither they nor the node-v22.23.5 source outside `deps/openssl` use DANE,
+`PEM_X509_INFO_read*`, OpenSSL QUIC (`OSSL_QUIC_*`, `SSL_new_listener`; Node 22
+has no public `node:quic`) or CMS/PKCS#7 verification. Replaying that run's twelve
+raw scans and native inventories against the renewed policy admits every image
+with no unassessed row. The five entries now carry a per-finding `expires_at` of
+2026-12-12T00:00:00+00:00, the policy's own expiry, which no finding may exceed.
+Before 2026-12-12 everything in the assessment must be fixed or re-assessed,
+because the assessment itself expires then.
+
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
 image (for example the ehr-api job of PR #280), all fixed in the Node 22.23.5
@@ -188,7 +208,8 @@ QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
 the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
 names the three CVEs that are still unfixed, CVE-2026-84786, CVE-2026-107494 and
-CVE-2026-121482, for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
+CVE-2026-121482, as `not_affected`, and CVE-2026-107493 and CVE-2026-124709 as
+`fixed` (see below), for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
 3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
 refuses it after `hid_expires_at` (2026-12-12), for any other package, version, CVE or Critical finding, or when the
 sha256 of `gateway/Dockerfile`, `gateway/nginx.conf.template` or
@@ -242,6 +263,31 @@ ssl_client packages, moved to the 3.5.9-r2 purls and extended to 2026-12-12. The
 owner named 15 December; 2026-12-12 is the `expires_at` of
 `security/production-runtime-assessment.json`, which no finding may exceed. Every
 other gateway pin is still served by the Alpine 3.24 and nginx.org repositories.
+
+The first gateway build on 3.5.9-r2 (run `46627259503`) still failed: Grype 0.120.0
+reported CVE-2026-107493 and CVE-2026-124709 (High) on libssl3 and libcrypto3
+3.5.9-r2. The Grype database downloaded and validated normally (v6.1.10, built
+2026-12-01T06:28:10Z, still the latest published at 10:46 UTC); the job's
+`::error::` lines about the download are only the step's script text. The two
+matches come from NVD's CPE range for upstream openssl (`< 3.5.10`, namespace
+`nvd:cpe`, fix state unknown). That database's Alpine data was captured at
+00:28:59 UTC, before the 06:11 UTC aports commit, and has fixed records for these
+two CVEs only for Alpine 3.22 and edge, so no Alpine 3.24 record overrides the CPE
+match (Alpine 3.24 records such as CVE-2026-107496, fixed in 3.5.9-r1, do).
+Alpine's own data is already correct: the aports 3.24-stable commit
+451182c954b0df3bb2cfa3072612dddd3563dbe1 lists both under `secfixes: 3.5.9-r2`
+and adds their patches, and `https://secdb.alpinelinux.org/v3.24/main.json`
+(last modified 09:56:30 UTC) lists both fixed in 3.5.9-r2. The gateway VEX
+therefore records the distribution fix with two `fixed` statements on the exact
+3.5.9-r2 purls, citing that commit; this is not an applicability assessment and
+no risk is accepted. `assertGatewayVex` accepts a `fixed` statement only without a
+justification and only for a match that Grype itself applied as `fixed`; a
+`not_affected` statement still needs `vulnerable_code_not_in_execute_path` and a
+`not_affected` match. The scan threshold (`--fail-on high`) is unchanged. A local
+Grype 0.120.0 scan of that run's gateway SBOM with the same database reproduces the
+ten High rows and, with the VEX, reports none unsuppressed; both build scripts
+admit the result. The fixed statements become unnecessary once Grype's Alpine 3.24
+data carries the 3.5.9-r2 secfixes, and lapse with the VEX on 2026-12-12.
 
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
