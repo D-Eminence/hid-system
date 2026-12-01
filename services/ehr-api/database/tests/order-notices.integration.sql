@@ -8,7 +8,7 @@
 -- runtime. Rahman's review of 28 November (#345, 7230720975) and the
 -- clinical owner's calls on it (#258, 7241746749) added 2g, 7g-7j, 12k,
 -- 12l, 14's count check as the release notes run it, 17h and case 18's
--- 0158 step. It passes on
+-- 0158 step; his re-check (#345, 7246717864) added 7k-7n. It passes on
 -- a superuser owner and on a NOSUPERUSER NOBYPASSRLS one (production's);
 -- 17a shows the difference that matters. It passes too in the rehearsal's
 -- copy given to a new NOSUPERUSER owner, where 17 first points 0096's holds
@@ -45,7 +45,13 @@
 --      as lab-api enters a correction (not checked or released), then 0088
 --      (R6) or 0090 (R7): each invalidates only v2, and the doctor is told
 --      lab_result_withdrawn from v1's entered_in_error report each time; the
---      count check balances with those reports counted;
+--      count check balances with those reports counted; 7k-7n, undone (one
+--      withdrawn result counts once, Rahman's 7246717864): v1 and v2 both
+--      released, then 0088 (R8) or 0090 (R9), and v1 and v2 released with
+--      v3 entered, then 0088 (R10): two entered_in_error reports for one
+--      test, one event, from v2's report; R1 (v2 withdrawn in 4d), then
+--      0088: v1's report, no second event; DA's list reads one event each;
+--      the count check balances;
 --   8. every notice went to DA at GH; routed ones carry their route;
 --   9. DA's summary; the unread list page by page (critical not Seen first,
 --      then newest, each once); every notice; a routed and an own row as
@@ -1184,6 +1190,13 @@ language sql security definer as $f$
          from lab.order_route_result_reports report cross join applied
          join ehr.order_routes route on route.id = report.route_id
         where report.kind = 'entered_in_error' and report.recorded_at > applied.applied_at
+          and not exists (select 1 from lab.order_route_result_reports marked
+                           where marked.result_id = report.result_id and marked.route_id = report.route_id
+                             and marked.kind = 'entered_in_error' and marked.id <> report.id
+                             and marked.result_version = (select max(latest.result_version)
+                                   from lab.order_route_result_reports latest
+                                  where latest.result_id = report.result_id and latest.route_id = report.route_id
+                                    and latest.kind = 'released' and latest.recorded_at < report.recorded_at))
        union all
        select 'lab_request', item.source_ehr_order_id, 'lab_result_withdrawn'
          from lab.result_invalidations invalidation cross join applied
@@ -1711,6 +1724,133 @@ select pg_temp.same('7i 0090 the same way: lab_result_withdrawn to DA, from v1''
 select pg_temp.same('7j no gap, and the count check balances with the entered_in_error reports counted',
   pg_temp.count_line(), 'sources 28 = events 28; unbalanced keys 0; gaps 0; own items by another prescriber 0');
 rollback to savepoint released_then_entered;
+-- 7k. One withdrawn result counts once (Rahman's 7246717864; the clinical
+-- owner's call). 0088 and 0090 write an entered_in_error report for every
+-- version released on the route. R8 and R9: v1 and a correction v2 both
+-- released, then 0088 (R8, by LB2) or 0090 (R9, by LB1 after support
+-- closes it): each invalidates v2 (current and released, so 0086's return
+-- reports it) and then marks v1 with a report of its own, two reports for
+-- one test and one event, from v2's report. R10: v1 and v2 released and v3
+-- entered, then 0088: v3 is never released, and v1's and v2's reports are
+-- written by one INSERT, whose AFTER triggers see both rows: one event,
+-- from v2's. R1 (v2 withdrawn in 4d, its notice unread), then 0088: v1's
+-- report alone, no event. Undone.
+savepoint released_twice;
+set local role hid_ehr_api_runtime;
+select set_config('hid.test.lr_r' || n, pg_temp.lab_request(1, 'active')::text, true) from generate_series(8, 10) n;
+select set_config('hid.test.route_r' || n, pg_temp.send(11, 'lab_request', pg_temp.id('lr_r' || n),
+  current_setting('hid.test.facility_1')::uuid, 'order-notices-send-r' || n)::text, true) from generate_series(8, 10) n;
+reset role;
+set local role hid_lab_api_runtime;
+select set_config('hid.test.item_r' || n, pg_temp.accept_lab(pg_temp.id('route_r' || n))::text, true)
+  from generate_series(8, 10) n;
+reset role;
+select set_config('hid.test.res_r' || n, pg_temp.lab_chain(pg_temp.id('item_r' || n), 'r' || n, 10.4)::text, true)
+  from generate_series(8, 10) n;
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7k LB1 releases R8, R9 and R10 v1',
+  (select string_agg(pg_temp.try(format($s$select pg_temp.release(%L, 1, %L, %L)$s$, pg_temp.id('res_r' || n),
+     current_setting('hid.test.r' || n || '_verification_1'), 'order-notices-release-r' || n || '-1')), ' ' order by n)
+     from generate_series(8, 10) n), 'ok ok ok');
+reset role;
+select set_config('hid.test.r' || n || '_verification_2', pg_temp.lab_correction(pg_temp.id('res_r' || n), 'r' || n,
+  11.2, current_setting('hid.test.account_1')::uuid, current_setting('hid.test.membership_1')::uuid)::text, true)
+  from generate_series(8, 10) n;
+set local role hid_lab_api_runtime;
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7k LB2 releases R8, R9 and R10 v2 (a correction), then enters R10 v3, not checked or released',
+  (select string_agg(pg_temp.try(format($s$select pg_temp.release(%L, 2, %L, %L)$s$, pg_temp.id('res_r' || n),
+     current_setting('hid.test.r' || n || '_verification_2'), 'order-notices-release-r' || n || '-2')), ' ' order by n)
+     from generate_series(8, 10) n) || ' ' || pg_temp.enter_correction(pg_temp.id('res_r10'), 'r10-3', 11.5),
+  'ok ok ok 3');
+reset role;
+select pg_temp.same('7k each order is ready, then corrected; v1 and v2 of each result released and reported',
+  (select string_agg(pg_temp.notices(pg_temp.id('lr_r' || n)) || ' ' || (select string_agg(report.result_version || ':'
+     || report.kind, ',' order by report.result_version) from lab.order_route_result_reports report
+     where report.result_id = pg_temp.id('res_r' || n)), ' | ' order by n) from generate_series(8, 10) n),
+  'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed 1:released,2:released | '
+  || 'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed 1:released,2:released | '
+  || 'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed 1:released,2:released');
+set local role hid_lab_api_runtime;
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7l LB2 reports R8 (0088)', pg_temp.value_of(format($s$select reported.result from
+  lab.report_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'The person gave another patient''s details',
+  'order-notices-wrong-r8', %L) reported$s$, pg_temp.id('route_r8'), pg_temp.route_version(pg_temp.id('route_r8')),
+  encode(sha256('order-notices-wrong-r8'::bytea), 'hex'))), 'ended');
+reset role;
+set local role hid_identity_api_runtime;
+select pg_temp.as_platform(3);
+select closed.state from identity.admin_close_order_route(pg_temp.id('route_r9'),
+  pg_temp.route_version(pg_temp.id('route_r9')), 'The hospital asked support to close it') closed;
+reset role;
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7l LB1 corrects R9 late (0090)', pg_temp.value_of(format($s$select corrected.result from
+  lab.correct_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'patient',
+  (clock_timestamp() at time zone 'Africa/Lagos')::date, 'The patient says it was not them', 'order-notices-late-r9',
+  %L) corrected$s$, pg_temp.id('route_r9'), pg_temp.route_version(pg_temp.id('route_r9')),
+  encode(sha256('order-notices-late-r9'::bytea), 'hex'))), 'corrected');
+reset role;
+select pg_temp.same('7l 0088 and 0090 each invalidated v2 and marked v1 and v2 entered in error: one '
+    || 'lab_result_withdrawn event to DA, from v2''s report',
+  (select string_agg(pg_temp.notices(pg_temp.id('lr_r' || n)) || ' | '
+     || (select format('%s %s %s', notice ->> 'source_table', notice ->> 'result_version',
+           notice ->> 'source_row_id' = (select report.id::text from lab.order_route_result_reports report
+                                          where report.result_id = pg_temp.id('res_r' || n) and report.result_version = 2
+                                            and report.kind = 'entered_in_error'))
+           from pg_temp.notice(pg_temp.id('lr_r' || n), 'lab_result_withdrawn') notice) || ' | '
+     || (select string_agg(report.result_version::text, ',' order by report.result_version)
+           from lab.order_route_result_reports report
+          where report.result_id = pg_temp.id('res_r' || n) and report.kind = 'entered_in_error') || ' | invalidated '
+     || (select string_agg(invalidation.result_version::text, ',') from lab.result_invalidations invalidation
+          where invalidation.result_id = pg_temp.id('res_r' || n)), ' || ' order by n) from generate_series(8, 9) n),
+  'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed lab_result_withdrawn:1:1:routed | '
+  || 'lab.order_route_result_reports 2 t | 1,2 | invalidated 2 || '
+  || 'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed lab_result_withdrawn:1:1:routed | '
+  || 'lab.order_route_result_reports 2 t | 1,2 | invalidated 2');
+set local role hid_lab_api_runtime;
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7m LB2 reports R10 (0088) and R1 (0088)', pg_temp.value_of(format($s$select reported.result from
+  lab.report_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'The person gave another patient''s details',
+  'order-notices-wrong-r10', %L) reported$s$, pg_temp.id('route_r10'), pg_temp.route_version(pg_temp.id('route_r10')),
+  encode(sha256('order-notices-wrong-r10'::bytea), 'hex'))) || ' ' || pg_temp.value_of(format($s$select reported.result
+  from lab.report_wrong_patient_order_route(%L, %s, 'someone_elses_details', 'The person gave another patient''s '
+  || 'details', 'order-notices-wrong-r1', %L) reported$s$, pg_temp.id('route_r1'),
+  pg_temp.route_version(pg_temp.id('route_r1')), encode(sha256('order-notices-wrong-r1'::bytea), 'hex'))),
+  'ended ended');
+reset role;
+select pg_temp.same('7m R10: v3 invalidated, v1 and v2 marked by one INSERT, one event from v2''s report; R1: v1 '
+    || 'marked after v2''s withdrawal, no second event',
+  pg_temp.notices(pg_temp.id('lr_r10')) || ' | '
+  || (select format('%s %s', notice ->> 'source_table', notice ->> 'result_version')
+        from pg_temp.notice(pg_temp.id('lr_r10'), 'lab_result_withdrawn') notice) || ' | '
+  || (select string_agg(report.result_version::text, ',' order by report.result_version)
+        from lab.order_route_result_reports report
+       where report.result_id = pg_temp.id('res_r10') and report.kind = 'entered_in_error') || ' | invalidated '
+  || (select string_agg(invalidation.result_version::text, ',') from lab.result_invalidations invalidation
+       where invalidation.result_id = pg_temp.id('res_r10')) || ' || '
+  || pg_temp.notices(pg_temp.id('lr_r1')) || ' | '
+  || (select string_agg(report.result_version::text, ',' order by report.result_version)
+        from lab.order_route_result_reports report
+       where report.result_id = pg_temp.id('res_r1') and report.kind = 'entered_in_error'),
+  'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed lab_result_withdrawn:1:1:routed | '
+  || 'lab.order_route_result_reports 2 | 1,2 | invalidated 3 || '
+  || 'lab_result_ready:1:1:routed lab_result_corrected:1:1:routed lab_result_withdrawn:1:1:routed | 1,2');
+set local role hid_ehr_api_runtime;
+select pg_temp.as_member(11);
+select pg_temp.same('7n DA''s list: each withdrawn notice one event ("Result withdrawn: Haemoglobin. It was entered '
+    || 'in error.", not "2 results withdrawn")',
+  (select string_agg(format('%s %s', listing.display, listing.event_count), ', ' order by listing.order_id = pg_temp.id('lr_r1'),
+     listing.order_id::text)
+     from ehr.list_order_notices('all', null, null, null, 50) listing
+    where listing.kind = 'lab_result_withdrawn'
+      and listing.order_id in (pg_temp.id('lr_r8'), pg_temp.id('lr_r9'), pg_temp.id('lr_r10'), pg_temp.id('lr_r1'))),
+  'Haemoglobin 1, Haemoglobin 1, Haemoglobin 1, Haemoglobin 1');
+reset role;
+select pg_temp.same('7n no gap, and the count check balances with each withdrawn result counted once',
+  pg_temp.count_line(), 'sources 33 = events 33; unbalanced keys 0; gaps 0; own items by another prescriber 0');
+rollback to savepoint released_twice;
 
 -- 8. Every notice so far went to the order's creator (DA) at the ordering
 -- facility (GH), with the route on routed ones only.
@@ -2681,9 +2821,9 @@ select pg_temp.same('18h 0159 is back as it was, and lab.validate_work_item() as
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 142 then
+  if currval('pg_temp.order_notices_passed') is distinct from 152 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 142;
+      currval('pg_temp.order_notices_passed'), 152;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;

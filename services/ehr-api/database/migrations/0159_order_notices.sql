@@ -6,7 +6,8 @@
 -- 0001-0153) with 0154 (#331) merged in; after Rahman's database review of
 -- 28 November 2026 (#345, 7230720975) and the clinical owner's calls on it
 -- (#258, 7241746749), fixed on Release G (staging 75fbc62a: 0001-0154, with
--- 0154 as signed).
+-- 0154 as signed); after his re-check (#345, 7246717864), one withdrawn
+-- result counts once (N4).
 --
 -- The number is a booking. The final number is given at integration, in
 -- release order: after 0154, and below 0158's. 0158 (ORD-6, #350) replaces
@@ -101,7 +102,31 @@
 --      invalidation is of v2, never released, and the doctor is told from
 --      v1's entered_in_error report. The invalidation trigger leaves every
 --      result that has a route report to the reports trigger, so each
---      withdrawal is one event;
+--      withdrawal is one event. One withdrawn result counts once (Rahman's
+--      7246717864; the clinical owner's call): 0088 and 0090 write a report
+--      for every version released on the route, so with v1 and a correction
+--      v2 both released one command writes two for one test. A report is no
+--      event when the latest version of its result released on the route
+--      before it has another entered_in_error report: the result is
+--      withdrawn already since that release. So the event is the latest
+--      released version's report (0088 and 0090 write it through 0086's
+--      return when that version is current, else in the INSERT ... SELECT
+--      that writes the older ones, whose AFTER triggers all see it), and a
+--      version released after a withdrawal, then withdrawn, is a new event.
+--      Not "another entered_in_error report" alone: that INSERT writes
+--      every remaining version in one statement, so with v1 and v2 released
+--      and v3 entered each row would see the other and none would be told.
+--      Not a count of distinct results in the merge: a notice keeps only
+--      its last event, and starts again once read. The test reads only the
+--      reports, which nothing updates or deletes (0086's no-mutation
+--      trigger), so the count check below repeats it word for word. Every
+--      writer of a report locks the route row FOR UPDATE first and changes
+--      it before commit (the release and invalidation returns; 0088 and
+--      0090 through ehr.lock_receiving_route), so one route's reports are
+--      written one transaction at a time and the test sees every earlier
+--      one: a READ COMMITTED statement reads after the lock, and a
+--      REPEATABLE READ or SERIALIZABLE writer whose snapshot misses one
+--      fails at the lock with 40001;
 --    - own work (no route): no service invalidates an own result today, but
 --      hid_lab_runtime may insert into lab.result_invalidations for the
 --      current version of an own result (its grant, 0021's policies and
@@ -141,11 +166,12 @@
 --    notice it cannot place, writes a gap row in its own nested block, which
 --    only warns if it fails, and the WARNING "ORD-11: order notice not
 --    written (SQLSTATE x, kind y)" with no ids. Each firing that may write
---    a notice opens one subtransaction, and a gap one more. Two tests come
---    before the block and open none: the reports trigger returns at once
---    for a 'released' report (its notice comes from the release), and the
+--    a notice opens one subtransaction, and a gap one more. Three tests
+--    come before the block and open none: the reports trigger returns at
+--    once for a 'released' report (its notice comes from the release) and
+--    for a report of a result withdrawn already (above), and the
 --    invalidation trigger for a result that has a route report (the
---    reports trigger tells the doctor). Each is one plain read of a row the
+--    reports trigger tells the doctor). Each is a plain read of rows the
 --    command has just written or read.
 -- N5 The definers, for hid_ehr_runtime only, plpgsql, SECURITY DEFINER:
 --    ehr.order_notice_summary(), ehr.list_order_notices(state, cursor tier,
@@ -355,9 +381,9 @@
 -- The database suites on both owner kinds write no gap row but the
 -- order-notices suite's three deliberate ones (16a, 16d, 19g). The count
 -- check below is run word for word by the order-notices suite (case 14: 25
--- source rows, 25 events, no gap; 2g: 8 and 8; 7j: 28 and 28); the route
--- suites' release helpers write no lab.result.release audit row, so it is
--- not run on their data.
+-- source rows, 25 events, no gap; 2g: 8 and 8; 7j: 28 and 28; 7n: 33 and
+-- 33); the route suites' release helpers write no lab.result.release audit
+-- row, so it is not run on their data.
 --
 -- Other lanes.
 -- - Billing (#336, 0162-0167). The trigger preconditions and post-checks
@@ -436,9 +462,10 @@
 --   own: released_at is the workstation's); its kind as the release trigger
 --   decides it (critical, corrected, ready);
 -- - lab_result_withdrawn: every entered_in_error route report recorded
---   after applied_at (0086's, 0088's and 0090's alike), and every
---   invalidation after applied_at of an own result (no route report) that
---   has a release;
+--   after applied_at (0086's, 0088's and 0090's alike) but one whose result
+--   is withdrawn already, by the reports trigger's own test (one withdrawn
+--   result counts once, N4), and every invalidation after applied_at of an
+--   own result (no route report) that has a release;
 -- - prescription_dispensed: fill 1 dispensings created after applied_at;
 --   dispensing_reversed: every reversal created after applied_at;
 -- - every key's source rows equal the sum of event_count over its notices,
@@ -483,6 +510,13 @@
 --            from lab.order_route_result_reports report cross join applied
 --            join ehr.order_routes route on route.id = report.route_id
 --           where report.kind = 'entered_in_error' and report.recorded_at > applied.applied_at
+--             and not exists (select 1 from lab.order_route_result_reports marked
+--                              where marked.result_id = report.result_id and marked.route_id = report.route_id
+--                                and marked.kind = 'entered_in_error' and marked.id <> report.id
+--                                and marked.result_version = (select max(latest.result_version)
+--                                      from lab.order_route_result_reports latest
+--                                     where latest.result_id = report.result_id and latest.route_id = report.route_id
+--                                       and latest.kind = 'released' and latest.recorded_at < report.recorded_at))
 --          union all
 --          select 'lab_request', item.source_ehr_order_id, 'lab_result_withdrawn'
 --            from lab.result_invalidations invalidation cross join applied
@@ -619,7 +653,7 @@ begin
          ('ehr', 'order_routes', array['id uuid', 'kind text', 'patient_id uuid', 'ordering_facility_id uuid',
            'source_lab_request_id uuid', 'source_prescription_id uuid', 'orderer_account_id uuid']),
          ('lab', 'order_route_result_reports', array['id uuid', 'route_id uuid', 'result_id uuid',
-           'result_version bigint', 'kind text', 'abnormal_flag text']),
+           'result_version bigint', 'kind text', 'abnormal_flag text', 'recorded_at timestamp with time zone']),
          ('pharmacy', 'order_route_dispensing_reports', array['route_id uuid', 'dispensing_id uuid', 'kind text']),
          ('ehr', 'lab_requests', array['id uuid', 'patient_id uuid', 'facility_id uuid', 'encounter_id uuid',
            'test_display text']),
@@ -1262,7 +1296,11 @@ $$;
 -- N4: a withdrawn result on a route: every entered_in_error route report,
 -- whoever writes it (0086's invalidation return, 0088, 0090), is what the
 -- ordering side is told, so it is the notice. A 'released' report returns
--- before the block (its notice comes from the release).
+-- before the block (its notice comes from the release). One withdrawn
+-- result counts once: 0088 and 0090 write a report for every version
+-- released on the route, so a report whose result is withdrawn already
+-- (the latest version of it released on the route before this report has
+-- another entered_in_error report) returns before the block too.
 create function ehr.order_notice_from_report()
 returns trigger
 language plpgsql
@@ -1278,6 +1316,16 @@ declare
   failure_state text;
 begin
   if new.kind is distinct from 'entered_in_error' then
+    return null;
+  end if;
+  if exists (select 1 from lab.order_route_result_reports marked
+              where marked.result_id = new.result_id and marked.route_id = new.route_id
+                and marked.kind = 'entered_in_error' and marked.id <> new.id
+                and marked.result_version = (select max(latest.result_version)
+                                               from lab.order_route_result_reports latest
+                                              where latest.result_id = new.result_id and latest.route_id = new.route_id
+                                                and latest.kind = 'released' and latest.recorded_at < new.recorded_at))
+  then
     return null;
   end if;
   begin
@@ -2005,7 +2053,7 @@ begin
            'f7039e6262460366334a7683335120ba', 'v', 'void', 'none'),
          ('order_notice_from_release', '', '009826f998317873128e7c9c94c9bfa2', 'v', 'trigger', 'none'),
          ('order_notice_from_invalidation', '', '60339b62a134a7fe5706b6ea38b961c4', 'v', 'trigger', 'none'),
-         ('order_notice_from_report', '', '3d7311257baa78eed56e317e177d1761', 'v', 'trigger', 'none'),
+         ('order_notice_from_report', '', '611dd125529d0ff8f59d7f926c8be9a7', 'v', 'trigger', 'none'),
          ('order_notice_from_dispensing', '', 'd673b14a75b6bd23dc34e4c275c844e5', 'v', 'trigger', 'none'),
          ('order_notice_from_reversal', '', '6d8e625b7539a003915426ed928b912a', 'v', 'trigger', 'none'),
          ('order_notice_session', '', '0210fa4a467418f4b0ca3958b72a3629', 's',
