@@ -393,7 +393,8 @@ default. On Amazon RDS it also switches it on at the sealed demo's Demo Laborato
 of 3 November 2026); QA Hospital stays off until its QA Facility Admin switches it. It ships after 0155-0159, never in
 a release with them, at its final number; then lab-api, then identity-api, then the health website. Its number is a
 booking until the coordinator's map: the number is in its messages and in the demo's audit row, so it is fixed before
-the owner signs.
+the owner signs. The new lab-api answers `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a
+database without 0178, so a deploy of it before 0178 fails its health check and the running tasks stay.
 
 **Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
 own refusal test, which 0178's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.

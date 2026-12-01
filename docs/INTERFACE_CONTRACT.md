@@ -1732,7 +1732,9 @@ the rule. When the person who entered it tries, Lab answers
 `409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT` with the detail "You entered this
 result, so someone else at your lab must check it." Earlier backends
 answered `500`. A check of a version marked entered in error is refused by
-the same database rule and still answers `500`.
+the same database rule and still answers `500`. Since 0178 a facility may be a
+One-person lab, where the person who entered a version may check it with a
+typed reason; see "0178. One-person lab check" below.
 
 Each result revision Lab answers also carries `enteredByYou` (boolean): true
 when the member asking entered that version. That is every revision in the
@@ -13581,3 +13583,186 @@ both from the start (every step before ORD-12's unchanged; nothing of
 refills shown; `fillNumber` and `refillsAllowed` unknown fields). pharmacy-api
 booted from source against a database without 0154 answers `live` 200 and
 `ready` 503 `PHARMACY_SCHEMA_NOT_READY`, and `ready` 200 once 0154 is applied.
+
+## 0178. One-person lab check (owner decision 33.3; migration 0178, a booking; not live until signed)
+
+Owner decision 33.3: "two-person lab check default; a single-person facility
+may release with a typed, logged reason"; and the owner's decision of 3
+November 2026: "switch One-person lab ON at Demo Laboratory only". Built to
+the clinical owner's design note on hid-system#258 (Ola, 27 November 2026,
+7214807340), after Rahman's reviews (7168032363, 7168041037, 7223557280) and
+with Ola's addendum (7311399070); a port of #154's 0111 and its services
+(`ed20bc9f`). The number is a booking: the coordinator gives the final
+number at the release, after 0155-0159, and never in a release with them.
+Nothing here is live until the owner signs the declaration that names it.
+
+Before 0178 the person who entered a Lab result version can never check it
+(0077: 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`, "Lab results: check,
+release and correction" above), so a laboratory with one scientist can
+never release a result.
+
+Rules:
+
+- Every facility is two-person (One-person lab off) until its administrator
+  switches it on. Who may switch: a staff session at the facility holding
+  `organization.manage` (roles `admin` and `org_admin`); not an administrator
+  awaiting support's review (`org_admin_awaiting_review`), not lab staff.
+  Each switch takes the target state and a typed reason of 10 to 500
+  characters after trimming, and is recorded with who, when, which way and
+  why (`identity.facility_lab_check_settings`, append-only, and
+  `identity.facility_lab_check_current`); the database writes an audit row
+  `identity.facility.one-person-lab.on` or `.off` (`actor_type staff`, the
+  facility, the reason, `details {settingId, onePersonLab, previous}`). One
+  setter at a time per facility; a repeat of the state it already has writes
+  nothing.
+- While it is on, the person who entered a version may check it only by
+  asking for a self-check: `selfCheck: true` with a typed reason of 10 to 500
+  characters after trimming. The check records `self_check` and the setting
+  in force (`one_person_setting_id`, the database's, never the client's).
+  Release is unchanged: it needs the exact valid check, and in a one-person
+  lab the same person may release.
+- Without `selfCheck` a same-person check is refused in 0077's words, byte for
+  byte, whether the switch is on or off; with the switch on the refusal also
+  carries the DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED`. Today's Lab API
+  reads no DETAIL and never sends `self_check`, so every path it can reach
+  answers as it does today (409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`), switch
+  on or off, for good: there is no 500 window and no later migration.
+- The new codes come only with `selfCheck: true`, which only the new Lab API
+  sends. A different person's ordinary check is as before; a different
+  person's self-check is refused. A version marked entered in error keeps
+  0077's refusal, whoever checks it and whatever is asked.
+- A switch-off and a self-check exclude each other: a switch-off waits for an
+  open self-check to commit, and a self-check that started before a
+  committed switch-off is retried by the Lab API and then refused.
+- The sealed demo: on production (Amazon RDS) 0178 switches One-person lab ON
+  at Demo Laboratory only, with the reason "Demo Laboratory works as a
+  one-person lab for the demo (owner decision, 3 Nov 2026)." and an audit row
+  of the migration's own (`actor_type system`, `source_system
+  hid-sealed-demo`, correlation id `0178-sealed-demo-one-person-lab`). Demo
+  Hospital, Demo Pharmacy, Demo Outreach and every real facility stay off. QA
+  Hospital (0134's one QA Lab Scientist) is not switched on by 0178: its QA
+  Facility Admin switches it like any facility administrator (the clinical
+  owner's pick for the owner's question 1). The demo login may switch Demo
+  Laboratory off like any facility administrator.
+
+When the person checking entered the version:
+
+| Switch | `selfCheck` | The database says | Today's Lab API | The new Lab API |
+| --- | --- | --- | --- | --- |
+| off | absent or `false` | 23514, 0077's words | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | the same |
+| on | absent or `false` | 23514, 0077's words, DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` (it reads no DETAIL) | 409 `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` |
+| off | `true` | 23514 `LAB_RESULT_SECOND_CHECK_REQUIRED` | cannot send it | 409 `LAB_RESULT_SECOND_CHECK_REQUIRED` |
+| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` |
+
+Someone else's version with `selfCheck: true`: 23514
+`LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
+
+Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
+`healthcare-operations` whatever `X-Purpose-Of-Use` says):
+
+- `GET /api/v1/identity/facility-settings` (`organization.manage`) answers
+  200 `{ "onePersonLab": { "enabled": boolean, "changedAt": string|null,
+  "changedByName": string|null, "reason": string|null } }`. A 404 (an image
+  without this route) means the setting is not available yet: hide the
+  switch.
+- `POST /api/v1/identity/facility-settings/one-person-lab`
+  (`organization.manage`), body `{ "enabled": boolean, "reason": string }`
+  (the target state), answers 200 `{ "enabled": boolean, "changedAt":
+  string, "settingId": string }`. No `Idempotency-Key`: a repeat writes
+  nothing and is 409 `FACILITY_SETTING_UNCHANGED`. `If-Match` can come later,
+  on the current row's `row_version`, with no migration.
+
+| HTTP | `code` | Plain words |
+| --- | --- | --- |
+| 400 | `VALIDATION_FAILED` | Check the reason (10 to 500 characters) and try again. |
+| 400 | `FACILITY_SETTING_REASON_INVALID` | Enter a reason of 10 to 500 characters. |
+| 400 | `FACILITY_SETTING_INVALID` | The setting could not be read; try again. |
+| 403 | `PERMISSION_DENIED` or `FACILITY_SETTING_PERMISSION_DENIED` | Only the facility administrator can change this. |
+| 409 | `FACILITY_SETTING_UNCHANGED` | One-person lab is already set that way. |
+| 503 | `FACILITY_SETTINGS_UNAVAILABLE` | Facility settings are unavailable; try again later. |
+
+Lab API:
+
+- `POST /api/v1/lab/results/:resultId/verify` takes `{ "expectedResultVersion":
+  number, "occurredAt": string, "reason": string (3 to 500),
+  "selfCheck"?: boolean }`. Send `selfCheck: true` only for a self-check,
+  with exactly the reason the person typed (never an automatic default
+  reason); a self-check's reason must be 10 to 500 characters after trimming,
+  counted in characters, and a reason of only whitespace is refused.
+  `selfCheck` must be `true`, `false` or absent; `null`, a string or a number
+  is 400 `VALIDATION_FAILED`, and so is `selfCheck` on the release route. Both
+  routes answer 201, as before. An image before 0178's Lab API refuses the
+  field with 400 `VALIDATION_FAILED`; send it only when the result read
+  carries `onePersonLab: true`. An ordinary check (no `selfCheck`, or
+  `false`) is digested as before, so its replays match.
+- Lab staff reads (GET an execution, a specimen's executions, the full
+  history with `lab.execution.read`, and the answers to start, complete,
+  enter, correct, check and release) carry `onePersonLab: boolean` (the
+  caller's own facility, read once a request) on the result, and on the
+  execution itself in the execution answers (GET an execution, a specimen's
+  executions, start and complete), so a first entry can say before the
+  result exists whether a second person must check it; and, per revision,
+  `enteredByYou: boolean`,
+  `checkedBySamePerson: boolean|null` (null until checked) and
+  `selfCheckReason: string|null` (a self-check's typed reason).
+- The released views (`GET .../results/:resultId/history` without
+  `lab.execution.read`, and `GET .../ehr-orders/:id/released-results`) keep
+  `enteredByYou`, add `checkedBySamePerson`, and never carry
+  `selfCheckReason` or `onePersonLab`; they never read the switch.
+- A missing key (an older image) means off / not known: show today's screen.
+- `GET /api/v1/health/ready` answers 503 `LAB_SCHEMA_NOT_READY` (still live)
+  on a database without 0178's `lab.result_verifications.self_check` and
+  `lab.one_person_lab_enabled()`, so a deploy that reaches such a database
+  fails its health check and the running tasks stay.
+
+| HTTP | `code` | Plain words |
+| --- | --- | --- |
+| 409 | `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | You entered this result, so someone else at your lab must check it. |
+| 409 | `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | You entered this result. Type why you are checking it yourself. |
+| 409 | `LAB_RESULT_SECOND_CHECK_REQUIRED` | A second person must check this result. |
+| 400 | `LAB_RESULT_SELF_CHECK_REASON_INVALID` | The reason must be 10 to 500 characters. |
+| 409 | `LAB_RESULT_SELF_CHECK_NOT_YOURS` | Someone else entered this result; check it normally. |
+
+Screens: Admin Settings shows One-person lab on or off with who, when and why,
+and changes it with a typed reason. On the Lab screen, when
+`result.status === 'entered_unverified'` and the current revision has
+`enteredByYou`: with `onePersonLab`, a required reason box (10 to 500) and
+`selfCheck: true`; without it, "A second person must check this result." and
+no check button. Result history shows "Checked by the same person" (and the
+reason for Lab staff) where `checkedBySamePerson`.
+
+Audit: `identity.facility.one-person-lab.on` / `.off` (database),
+`api.identity.facility-settings.read` and
+`api.identity.facility.one-person-lab.change` (Identity API request rows),
+and `lab.result.verify` with `details.selfCheck` and, for a self-check,
+`details.onePersonSettingId`. No log carries the reason or patient data; the
+Lab API logs only the SQLSTATE of a mapped refusal. The outbox event
+`LabResultVerified` is unchanged.
+
+Order: 0178, then the Lab API (it sends `self_check` and calls
+`lab.one_person_lab_enabled()`, and it calls no function of 0179), then the
+Identity API, then the health website (health#157). Today's images run
+unchanged on 0178. Until the new Identity API is live nobody can switch
+(Demo Laboratory reads on, on Amazon RDS).
+
+Undo: switch One-person lab off with the setter (a facility administrator,
+through the new Identity API). The tables, rows and columns stay, and every
+image still reads self-checked versions; a Lab API rollback with the switch
+on answers today's 409, never a 500. The setter has no route until the new
+Identity API's image is live; in that window today's Lab API answers 409
+with the switch on, so no undo is needed. If one is, it is an owner-signed
+call. 0178 has no down migration.
+
+Proof: the suites `services/ehr-api/database/tests/lab-one-person-check.integration.sql`
+and `services/ehr-api/test/database/lab-one-person-demo.integration.sql`; the
+two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
+the services' specs (lab-api `lab-result-checks`, `lab-executions.service`,
+`lab-released-results`, `lab-verify-body.http`, `execution.dto`, `problem`,
+`health.controller`, `database.service`; identity-api
+`facility-settings.service`, `facility-settings.http`); and
+`services/ehr-api/scripts/verify-own-facility-work-runtime.mjs`, which runs
+the flow above through identity-api and lab-api booted from their own code as
+their runtime roles (two-person refusals, the switch on with its audit row, a
+repeat 409, the lab scientist 403, the DETAIL's 409, a short reason's 400,
+the self-check recorded and audited with the setting, the doctor's released
+view, the switch off) and checks lab-api's readiness.
