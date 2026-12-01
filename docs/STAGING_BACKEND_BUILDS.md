@@ -156,6 +156,26 @@ and production refuses a per-finding expiry later than the policy's. Findings
 without one are unchanged. All six libssl3t64 entries should be removed once a
 Debian 3.5.10 package is in the base rather than renewed past 2026-12-01.
 
+**1 December 2026: five libssl3t64 entries renewed to 2026-12-12 (Q297 A).** The
+per-finding `expires_at` of CVE-2026-84786, CVE-2026-107493, CVE-2026-124709,
+CVE-2026-107494 and CVE-2026-121482 passed at 00:00 UTC, so every Node and
+migration image build of PR #353 (production-backend-images run `46627259503`)
+failed with `Finding assessment expired`. Debian still lists all five as
+vulnerable and `<postponed>` for trixie (3.5.9-1~deb13u1 and, in
+trixie-security, 3.5.7-1~deb13u3) with no fixed version, so no
+`gcr.io/distroless/nodejs22-debian13` digest can retire them. Each was
+re-reviewed against how the services use OpenSSL: only node's static OpenSSL is
+loaded; the services use it only as TLS clients (pg to RDS with a configured CA,
+HTTPS to AWS and provider APIs) and listen only on plain HTTP behind the gateway;
+neither they nor the node-v22.23.5 source outside `deps/openssl` use DANE,
+`PEM_X509_INFO_read*`, OpenSSL QUIC (`OSSL_QUIC_*`, `SSL_new_listener`; Node 22
+has no public `node:quic`) or CMS/PKCS#7 verification. Replaying that run's twelve
+raw scans and native inventories against the renewed policy admits every image
+with no unassessed row. The five entries now carry a per-finding `expires_at` of
+2026-12-12T00:00:00+00:00, the policy's own expiry, which no finding may exceed.
+Before 2026-12-12 everything in the assessment must be fixed or re-assessed,
+because the assessment itself expires then.
+
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
 image (for example the ehr-api job of PR #280), all fixed in the Node 22.23.5
@@ -180,23 +200,26 @@ newer package, so those nine were covered by an OpenVEX (Q99 A, Q136 A). As of
 2026-11-25 Alpine v3.24/main serves libssl3 and libcrypto3 3.5.9-r1 (built
 2026-11-18, aports 0f4c7e8d0f5f), which patches CVE-2026-88822, CVE-2026-88823,
 CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496, and `gateway/Dockerfile` pins
-it (Q292 A). The other five are not fixed in 3.5.9-r1. The gateway serves plain
+it (Q292 A). The other five are not fixed in 3.5.9-r1; 3.5.9-r2 (2026-12-01, see
+below) also fixes CVE-2026-107493 and CVE-2026-124709. The gateway serves plain
 HTTP on port 3000 and proxies only to `http://` upstreams, so it never creates a
 TLS or QUIC session; nginx, its modules, njs, libapk and ssl_client import no
 QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
 the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
-names those five CVEs for the exact libssl3 and libcrypto3 3.5.9-r1 aarch64
-Alpine 3.24.2 purls, and `assertGatewayVex` in
-`scripts/production-backend-build.mjs` refuses it after `hid_expires_at`
-(2026-12-01), for any other package, version, CVE or Critical finding, or when the
+names the three CVEs that are still unfixed, CVE-2026-84786, CVE-2026-107494 and
+CVE-2026-121482, as `not_affected`, and CVE-2026-107493 and CVE-2026-124709 as
+`fixed` (see below), for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
+3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
+refuses it after `hid_expires_at` (2026-12-12), for any other package, version, CVE or Critical finding, or when the
 sha256 of `gateway/Dockerfile`, `gateway/nginx.conf.template` or
 `gateway/proxy-headers.conf` differs from its `hid_bound_files`, so any gateway
 change needs the VEX re-reviewed. The build scripts read the VEX only for a gateway
 scan with ignored High/Critical rows (a clean gateway scan needs no file), and
 `pack` copies it into the gateway build evidence as `gateway-runtime.vex.json`.
 Replace it with a pinned fixed Alpine 3.24 package when one is served (OpenSSL
-3.5.10 is due 2026-12-01), and do not renew it.
+3.5.10 was due 2026-12-01 and was not yet tagged at 10:30 UTC that day), and do
+not renew it past 2026-12-12.
 
 On 2026-11-19 Grype began reporting CVE-2026-113425, CVE-2026-121810,
 CVE-2026-123007, CVE-2026-123633, CVE-2026-123634 (Critical) and CVE-2026-118899
@@ -210,6 +233,67 @@ changed, `security/gateway-runtime.vex.json` was re-reviewed: nginx, its modules
 and njs at 1.30.7-r1 have the same OpenSSL imports as 1.30.6-r1, so only its
 `gateway/Dockerfile` hash and the nginx version in its statements changed; its
 CVEs, purls and 2026-12-01 expiry are unchanged.
+
+At 14:14 UTC on 2026-11-26 Alpine v3.24/main replaced libxml2 2.13.9-r3 with
+2.13.9-r5 (aports ec25eb188b4f) for both aarch64 and x86_64, so the exact
+`libxml2=2.13.9-r3` pin made every gateway build fail with `unable to select
+packages`. `gateway/Dockerfile` now pins 2.13.9-r5 (Q294 A). It keeps -r3's fix
+for CVE-2026-86144 and adds the -r4 fixes for CVE-2026-0990, CVE-2026-0992 and
+CVE-2026-86137 to CVE-2026-86143 and the -r5 fixes for CVE-2026-0989,
+CVE-2026-1757 and CVE-2026-11979. Every other pin is still served by the Alpine
+3.24 and nginx.org repositories. libxml2 links only musl, zlib and liblzma, not
+OpenSSL, so `security/gateway-runtime.vex.json` was re-reviewed with no change to
+its statements: only its `gateway/Dockerfile` hash, version and timestamp changed,
+and its CVEs, libssl3/libcrypto3 3.5.9-r1 purls and 2026-12-01 expiry are
+unchanged.
+
+At 00:00 UTC on 2026-12-01 the gateway OpenVEX expired, and at 06:11 UTC Alpine
+v3.24/main replaced libssl3, libcrypto3 and openssl 3.5.9-r1 with 3.5.9-r2
+(aports 451182c954b0) for both aarch64 and x86_64, so the exact 3.5.9-r1 pins no
+longer resolved either. The 3.5.9-r2 secfixes add CVE-2026-107493 and
+CVE-2026-124709 (its only new patches change `crypto/pem/pem_info.c` and
+`ssl/quic/quic_stream_map.c`). `gateway/Dockerfile` now pins
+`libssl3=3.5.9-r2` and `libcrypto3=3.5.9-r2` from the same signed repository, and
+their two `not_affected` statements were removed from
+`security/gateway-runtime.vex.json` (Q296 A). Later that day, after the first
+gateway build on 3.5.9-r2 failed, two `fixed` statements for the same two CVEs were
+added to the VEX (see below); they record Alpine's fix and do not restore the
+removed `not_affected` assessments.
+CVE-2026-84786 (DANE client), CVE-2026-107494 (QUIC RETIRE_CONNECTION_ID) and
+CVE-2026-121482 (CMS/PKCS#7 verify with CRLs) are still unfixed in Alpine 3.24.
+They were re-reviewed against the unchanged `gateway/nginx.conf.template` and
+`gateway/proxy-headers.conf` and the unchanged nginx, module, njs, apk-tools and
+ssl_client packages, moved to the 3.5.9-r2 purls and extended to 2026-12-12. The
+owner named 15 December; 2026-12-12 is the `expires_at` of
+`security/production-runtime-assessment.json`, which no finding may exceed. Every
+other gateway pin is still served by the Alpine 3.24 and nginx.org repositories.
+
+The first gateway build on 3.5.9-r2 (run `46627259503`) still failed: Grype 0.120.0
+reported CVE-2026-107493 and CVE-2026-124709 (High) on libssl3 and libcrypto3
+3.5.9-r2. The Grype database downloaded and validated normally (v6.1.10, built
+2026-12-01T06:28:10Z, still the latest published at 10:46 UTC); the job's
+`::error::` lines about the download are only the step's script text. The two
+matches come from NVD's CPE range for upstream openssl (`< 3.5.10`, namespace
+`nvd:cpe`, fix state unknown). That database's Alpine data was captured at
+00:28:59 UTC, before the 06:11 UTC aports commit, and has fixed records for these
+two CVEs only for Alpine 3.22 and edge, so no Alpine 3.24 record overrides the CPE
+match (Alpine 3.24 records such as CVE-2026-107496, fixed in 3.5.9-r1, do).
+Alpine's own data is already correct: the aports 3.24-stable commit
+451182c954b0df3bb2cfa3072612dddd3563dbe1 lists both under `secfixes: 3.5.9-r2`
+and adds their patches, and `https://secdb.alpinelinux.org/v3.24/main.json`
+(last modified 09:56:30 UTC) lists both fixed in 3.5.9-r2. The gateway VEX
+therefore records the distribution fix with two `fixed` statements on the exact
+3.5.9-r2 purls, citing that commit; this is not an applicability assessment and
+no risk is accepted. `assertGatewayVex` accepts a `fixed` statement only without a
+justification, only for a match that Grype itself applied as `fixed`, only on
+libssl3 or libcrypto3, and only for an NVD CPE match (namespace `nvd:cpe`, fix
+state not `not-fixed` or `wont-fix`), so it can never override Alpine's own data; a
+`not_affected` statement still needs `vulnerable_code_not_in_execute_path` and a
+`not_affected` match. The scan threshold (`--fail-on high`) is unchanged. A local
+Grype 0.120.0 scan of that run's gateway SBOM with the same database reproduces the
+ten High rows and, with the VEX, reports none unsuppressed; both build scripts
+admit the result. The fixed statements become unnecessary once Grype's Alpine 3.24
+data carries the 3.5.9-r2 secfixes, and lapse with the VEX on 2026-12-12.
 
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
@@ -372,6 +456,21 @@ or have the owner review the basis again and set new `approved_at` and
 `expires_at` dates. With no entries the gate behaves like the plain audit, so the
 workflows can keep it.
 
+**1 December 2026: entry removed by upgrading.** The entry expired at 00:00 UTC
+on 1 December, and because the gate fails on any expired entry, both the infra/aws
+audit and the apps/ehr audit (the "EHR release-bound offline cache" job) failed on
+every branch. It was not renewed. infra/aws moved to aws-cdk-lib 2.278.0
+(published 20 November), the first release that bundles minimatch ^11.0.9
+(installed 11.0.9, outside `>=7.0.0 <11.0.1`); 2.276.0 and 2.277.0 still bundled
+^10.2.6. aws-cdk-lib 2.278.0 writes cloud assembly schema 55, which the pinned CLI
+aws-cdk 2.1135.1 rejects ("Maximum schema version supported is 54.x.x"), so the CLI
+moved to aws-cdk 2.1149.0 with it. `npm --prefix infra/aws audit` now reports 0
+vulnerabilities, and the synthesized templates for development, staging
+sleep/economy/fidelity and production are identical to those from 2.273.0 apart
+from the `CDKMetadata` version string. `security/npm-audit-exceptions.json` now has
+no entries; both gated audits stay on the gate. The release tests keep the
+removed entry as a fixture (`WITHDRAWN_MINIMATCH_ENTRY`).
+
 ## npm audit exception: picomatch in apps/ehr build tooling (2026-11-17)
 
 The EHR release-bound offline cache job of `tuf-local-gates.yml` now
@@ -426,7 +525,7 @@ advisory was withdrawn or changed upstream rather than fixed:
 failed the entry as stale on every branch (`stale exception: GHSA-fc5q-39xc-vjpf
 picomatch <=4.0.7 (high) in apps/ehr no longer matches npm audit at
 node_modules/picomatch; correct or remove it`), so the entry was deleted, as
-the stale rule above requires; the infra/aws minimatch entry is the only one
+the stale rule above requires; the infra/aws minimatch entry was then the only one
 left. The apps/ehr audit stays on the gate (`EHR_AUDIT_GATE`, with apps/ehr
 still in `EXCEPTION_GATE_DIRECTORIES`), so a future exception needs no workflow
 change.
