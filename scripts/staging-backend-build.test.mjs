@@ -50,7 +50,7 @@ test('only verified not-affected VEX matches can pass; unknowns and changed pack
 test('gateway VEX edits rebuild only the staging gateway',()=>assert.deepEqual(selectComponents(['security/gateway-runtime.vex.json']),['gateway']));
 test('staging gateway scans accept only exact VEX-applied statements from the committed gateway VEX',()=>{
   const purl='pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl',now=Date.now();
-  const m={vulnerability:{id:'CVE-2026-84786',severity:'High'},artifact:{name:'libssl3',version:'3.5.9-r2',type:'apk',purl},
+  const m={vulnerability:{id:'CVE-2026-84786',severity:'High',namespace:'nvd:cpe',fix:{versions:[],state:'unknown'}},artifact:{name:'libssl3',version:'3.5.9-r2',type:'apk',purl},
     appliedIgnoreRules:[{namespace:'vex','vex-status':'not_affected'}]};
   const vex={'@context':'https://openvex.dev/ns/v0.2.0',timestamp:new Date(now-86400000).toISOString(),hid_expires_at:new Date(now+86400000).toISOString(),
     hid_bound_files:gatewayBoundFileHashes(),
@@ -68,6 +68,11 @@ test('staging gateway scans accept only exact VEX-applied statements from the co
   assertScan({...report,ignoredMatches:[fixed]},null,null,fixedVex);
   assert.throws(()=>assertScan(report,null,null,fixedVex),/Unassessed/);
   assert.throws(()=>assertScan({...report,ignoredMatches:[fixed]},null,null,vex),/Unassessed/);
+  // ... only for an nvd:cpe match on libssl3 or libcrypto3, never over Alpine's own data or for another package.
+  assert.throws(()=>assertScan({...report,ignoredMatches:[{...fixed,vulnerability:{...m.vulnerability,namespace:'alpine:distro:alpine:3.24',fix:{versions:[],state:'not-fixed'}}}]},null,null,fixedVex),/Unassessed/);
+  const musl=purl.replace('libssl3','musl');
+  assert.throws(()=>assertScan({...report,ignoredMatches:[{...fixed,artifact:{...m.artifact,name:'musl',purl:musl}}]},null,null,
+    {...fixedVex,statements:[{...fixedVex.statements[0],products:[{'@id':musl}]}]}),/Unassessed/);
 });
 test('staging enforces a per-finding expires_at and leaves findings without one unchanged',()=>{
   const m={vulnerability:{id:'CVE-2026-107493',severity:'High'},artifact:{name:'libssl3t64',version:'3.5.7-1~deb13u3',purl:'pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3'},

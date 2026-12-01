@@ -219,8 +219,9 @@ test('production applicability cannot transfer between images, sources, componen
 });
 
 const gatewayPurl=n=>`pkg:apk/alpine/${n}@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl`;
-const gatewayMatch=(id,n='libssl3',status='not_affected')=>({vulnerability:{id,severity:'High'},artifact:{name:n,version:'3.5.9-r2',type:'apk',purl:gatewayPurl(n)},
-  appliedIgnoreRules:[{namespace:'vex','vex-status':status}]});
+// As grype 0.120.0 reported them in run 46631453936: NVD CPE matches with fix state unknown.
+const gatewayMatch=(id,n='libssl3',status='not_affected')=>({vulnerability:{id,severity:'High',namespace:'nvd:cpe',fix:{versions:[],state:'unknown'}},
+  artifact:{name:n,version:'3.5.9-r2',type:'apk',purl:gatewayPurl(n)},appliedIgnoreRules:[{namespace:'vex','vex-status':status}]});
 // What grype reports for a committed statement: the statement's own status as the applied VEX rule.
 const gatewayMatches=vex=>vex.statements.flatMap(s=>['libssl3','libcrypto3'].map(n=>gatewayMatch(s.vulnerability.name,n,s.status)));
 const gatewayFixed=['CVE-2026-107493','CVE-2026-124709'];
@@ -282,6 +283,24 @@ test('gateway VEX suppresses only exact, High, VEX-applied Alpine package matche
   assert.throws(()=>assertScan(fixedReport,null,null,vex),/Unassessed/);
   assert.throws(()=>assertScan(fixedReport,null,null,{...vex,statements:[{...fixedStatement,justification:'vulnerable_code_not_in_execute_path'}]}),/Unassessed/);
   assert.throws(()=>assertScan({...fixedReport,ignoredMatches:[{...fixedReport.ignoredMatches[0],appliedIgnoreRules:[]}]},null,null,{...vex,statements:[fixedStatement]}),/Unassessed/);
+  // A 'fixed' statement never overrides Alpine's own data: only an nvd:cpe match whose fix state is not not-fixed/wont-fix.
+  for(const alter of [x=>{x.vulnerability.namespace='alpine:distro:alpine:3.24';x.vulnerability.fix={versions:[],state:'not-fixed'};},
+    x=>{x.vulnerability.namespace='alpine:distro:alpine:3.24';x.vulnerability.fix={versions:['3.5.9-r3'],state:'fixed'};},
+    x=>{delete x.vulnerability.namespace;},x=>{x.vulnerability.fix.state='not-fixed';},x=>{x.vulnerability.fix.state='wont-fix';}]){
+    const changed=structuredClone(fixedReport);alter(changed.ignoredMatches[0]);
+    assert.throws(()=>assertScan(changed,null,null,{...vex,statements:[fixedStatement]}),/Unassessed/);
+  }
+  // ... while not_affected statements are unchanged by the match's namespace.
+  const alpineNs=structuredClone(report);alpineNs.ignoredMatches[0].vulnerability.namespace='alpine:distro:alpine:3.24';
+  assertScan(alpineNs,null,null,vex);
+  // A 'fixed' statement suppresses only libssl3 or libcrypto3, even when it names another apk package's exact purl.
+  for(const n of ['openssl','musl','libxml2']){
+    const purl=gatewayPurl(n),other={...fixedStatement,products:[{'@id':purl}]};
+    const changed=structuredClone(fixedReport);Object.assign(changed.ignoredMatches[0].artifact,{name:n,purl});
+    assert.throws(()=>assertScan(changed,null,null,{...vex,statements:[other]}),/Unassessed/,n);
+  }
+  assertScan({...report,ignoredMatches:[gatewayMatch('CVE-2026-84786','libcrypto3','fixed')]},null,null,
+    {...vex,statements:[{...fixedStatement,products:[{'@id':gatewayPurl('libcrypto3')}]}]});
   assert.throws(()=>assertScan({...report,matches:[gatewayMatch('CVE-2026-84786')]},null,null,vex),/block publication/);
 });
 test('only the gateway scan applies the committed VEX, and it keeps --fail-on high',()=>{

@@ -38,12 +38,16 @@ export function assertGatewayVex(ignored, vex, now=Date.now(), root=repoRoot) {
     throw Error('Gateway changed since its OpenVEX was reviewed');
   // A statement is either a reviewed not_affected (vulnerable_code_not_in_execute_path) or
   // 'fixed' (no justification): the exact Alpine package's secfixes list the CVE but grype's
-  // Alpine data does not yet. Grype must have applied that same status to the match.
+  // Alpine data does not yet. Grype must have applied that same status to the match. A 'fixed'
+  // statement may only override an upstream NVD CPE match (namespace nvd:cpe, fix state not
+  // not-fixed/wont-fix), never a match from Alpine's own data, and only on libssl3 or libcrypto3.
   const applied=(m,status)=>m.appliedIgnoreRules?.some(r=>r.namespace==='vex'&&r['vex-status']===status);
+  const cpeOnly=m=>m.vulnerability.namespace==='nvd:cpe'&&!['not-fixed','wont-fix'].includes(m.vulnerability.fix?.state)
+    &&['libssl3','libcrypto3'].includes(m.artifact.name);
   for(const m of ignored){
     const covered=vex.statements.some(s=>s.vulnerability?.name===m.vulnerability.id&&s.products?.some(p=>p['@id']===m.artifact.purl)
       &&((s.status==='not_affected'&&s.justification==='vulnerable_code_not_in_execute_path'&&applied(m,'not_affected'))
-        ||(s.status==='fixed'&&!('justification' in s)&&applied(m,'fixed'))));
+        ||(s.status==='fixed'&&!('justification' in s)&&applied(m,'fixed')&&cpeOnly(m))));
     if(m.vulnerability.severity!=='High'||m.artifact.type!=='apk'||!covered)
       throw Error('Unassessed or incorrectly suppressed High/Critical finding');
   }

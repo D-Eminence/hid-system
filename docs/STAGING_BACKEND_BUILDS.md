@@ -254,7 +254,11 @@ longer resolved either. The 3.5.9-r2 secfixes add CVE-2026-107493 and
 CVE-2026-124709 (its only new patches change `crypto/pem/pem_info.c` and
 `ssl/quic/quic_stream_map.c`). `gateway/Dockerfile` now pins
 `libssl3=3.5.9-r2` and `libcrypto3=3.5.9-r2` from the same signed repository, and
-the two statements were removed from `security/gateway-runtime.vex.json` (Q296 A).
+their two `not_affected` statements were removed from
+`security/gateway-runtime.vex.json` (Q296 A). Later that day, after the first
+gateway build on 3.5.9-r2 failed, two `fixed` statements for the same two CVEs were
+added to the VEX (see below); they record Alpine's fix and do not restore the
+removed `not_affected` assessments.
 CVE-2026-84786 (DANE client), CVE-2026-107494 (QUIC RETIRE_CONNECTION_ID) and
 CVE-2026-121482 (CMS/PKCS#7 verify with CRLs) are still unfixed in Alpine 3.24.
 They were re-reviewed against the unchanged `gateway/nginx.conf.template` and
@@ -281,7 +285,9 @@ and adds their patches, and `https://secdb.alpinelinux.org/v3.24/main.json`
 therefore records the distribution fix with two `fixed` statements on the exact
 3.5.9-r2 purls, citing that commit; this is not an applicability assessment and
 no risk is accepted. `assertGatewayVex` accepts a `fixed` statement only without a
-justification and only for a match that Grype itself applied as `fixed`; a
+justification, only for a match that Grype itself applied as `fixed`, only on
+libssl3 or libcrypto3, and only for an NVD CPE match (namespace `nvd:cpe`, fix
+state not `not-fixed` or `wont-fix`), so it can never override Alpine's own data; a
 `not_affected` statement still needs `vulnerable_code_not_in_execute_path` and a
 `not_affected` match. The scan threshold (`--fail-on high`) is unchanged. A local
 Grype 0.120.0 scan of that run's gateway SBOM with the same database reproduces the
