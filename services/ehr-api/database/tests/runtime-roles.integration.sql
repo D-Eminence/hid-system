@@ -545,6 +545,76 @@ begin
 end
 $$;
 
+-- One-person lab check (0178, owner decision 33.3), once 0178 is applied:
+-- exactly the grants its block of runtime-grants.sql gives. The bootstrap
+-- revokes every runtime grant before it applies a file, so an older file
+-- (Release G's 57e06a12...) run after 0178 would drop the setter's and the
+-- state's EXECUTE from hid_identity_runtime and lab.one_person_lab_enabled()'s
+-- from hid_lab_runtime, and still report "provisioned and verified": the
+-- Identity API's facility settings and the Lab API's onePersonLab would then
+-- fail (42501). Here that bootstrap fails instead. Before 0178 (an older
+-- database) nothing is asked; a database with only part of 0178 fails (a
+-- missing function).
+do $$
+declare
+  role_name text;
+  identity_functions text[] := array['identity.set_facility_one_person_lab(boolean,text)',
+    'identity.facility_one_person_lab_state()'];
+  lab_read text := 'lab.one_person_lab_enabled()';
+  signature text;
+begin
+  if to_regprocedure(identity_functions[1]) is null and to_regprocedure(identity_functions[2]) is null
+     and to_regprocedure(lab_read) is null and to_regprocedure('identity.demo_one_person_lab_install()') is null then
+    return;
+  end if;
+  foreach signature in array identity_functions loop
+    if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+      raise exception '0178 one-person lab: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0178?)',
+        signature;
+    end if;
+  end loop;
+  if not has_function_privilege('hid_lab_runtime', lab_read, 'EXECUTE') then
+    raise exception '0178 one-person lab: hid_lab_runtime cannot execute % (an older runtime-grants.sql after 0178?)',
+      lab_read;
+  end if;
+  foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_ocr_runtime',
+      'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_schema_test_runtime'] loop
+    foreach signature in array identity_functions loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception '0178 one-person lab: % may execute %, which only the Identity runtime may', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  foreach role_name in array array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_ocr_runtime',
+      'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_schema_test_runtime'] loop
+    if has_function_privilege(role_name, lab_read, 'EXECUTE') then
+      raise exception '0178 one-person lab: % may execute %, which only the Lab runtime may', role_name, lab_read;
+    end if;
+  end loop;
+  -- The demo seed's install is the owner's alone; PUBLIC executes none of the four.
+  foreach signature in array identity_functions || lab_read || 'identity.demo_one_person_lab_install()'::text loop
+    if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+                where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
+      raise exception '0178 one-person lab: PUBLIC can execute %', signature;
+    end if;
+  end loop;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and (has_function_privilege(role_row.oid, 'identity.demo_one_person_lab_install()', 'EXECUTE')
+                     or has_table_privilege(role_row.oid, 'identity.facility_lab_check_settings',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                     or has_table_privilege(role_row.oid, 'identity.facility_lab_check_current',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))
+                and not pg_has_role(role_row.oid, (select relation.relowner from pg_class relation
+                                                    where relation.oid = 'identity.facility_lab_check_settings'::regclass),
+                                    'MEMBER')) then
+    raise exception '0178 one-person lab: a runtime role may run the demo install or use a one-person lab table';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,

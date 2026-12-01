@@ -2100,3 +2100,22 @@ grant execute on function ehr.prescription_refills_end_on(timestamptz, smallint,
 revoke all on function ehr.prescription_refills_end_on(timestamptz, smallint, integer, text, date) from public;
 revoke all on pharmacy.refill_scans from public;
 grant execute on function pharmacy.refill_scan_open() to public;
+
+-- One-person lab check (0178, owner decision 33.3; the clinical owner's
+-- design note on hid-system#258, 27 November 2026, porting #154's 0111),
+-- exactly as 0178 grants it: the facility administrator's switch and its
+-- read run as the Identity runtime, the Lab API's one-boolean read as the
+-- Lab runtime; nothing to any other runtime or to PUBLIC. The two new
+-- tables (identity.facility_lab_check_settings,
+-- identity.facility_lab_check_current) are granted to no role: only these
+-- owner functions and the governance trigger read or write them.
+-- lab.validate_result_governance keeps its ACL; hid_lab_runtime's INSERT on
+-- lab.result_verifications (above) covers the new self_check column.
+revoke all on identity.facility_lab_check_settings, identity.facility_lab_check_current from public;
+revoke all on function identity.set_facility_one_person_lab(boolean,text),
+  identity.facility_one_person_lab_state(), lab.one_person_lab_enabled() from public;
+grant execute on function identity.set_facility_one_person_lab(boolean,text),
+  identity.facility_one_person_lab_state() to hid_identity_runtime;
+grant execute on function lab.one_person_lab_enabled() to hid_lab_runtime;
+-- The sealed demo's switch at Demo Laboratory (0178) is the owner's alone.
+revoke all on function identity.demo_one_person_lab_install() from public;
