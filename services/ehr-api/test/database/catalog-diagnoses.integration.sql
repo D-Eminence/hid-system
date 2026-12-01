@@ -76,7 +76,17 @@
 --      release of their own): for the count only, "w/o", "w.o" and "w/out"
 --      (any case, spaces at the mark) are the word without, and "w/" the
 --      word with ("w/oedema" is with oedema); each fails on edd1adc5's body
---      and on 0152's, and 5z names a known effect.
+--      and on 0152's, and 5z names a known effect. Ola's fourth addendum
+--      (5ac-5af, a release of their own): the words of q's own "without
+--      ..." clauses count only in an entry's own clauses, and the word
+--      without not at all; q's other words count as before, and a q with no
+--      word without counts as before. 5i, 5y and 5z change with it (each has
+--      the word without), and fail on 9d770116's body, as 5ac does; 5ad-5af
+--      held there too and fail on 0152's (5ac too). Each of the addendum's
+--      mutants fails here: excluded words counted as the other words are, or
+--      in all of an entry's words (5i 5y 5z 5ac-5af), the word without
+--      counted (5ad 5af), the clause rule chosen by anything but q's word
+--      with (5m 5n 5p 5w, and 5ae when it applies to every q).
 -- Synthetic version ids: prefix c150. The codes and titles are ICD-11's
 -- (WHO, CC BY-ND 3.0 IGO), verbatim; the other names are ours.
 set plpgsql.variable_conflict = error;
@@ -548,15 +558,18 @@ select pg_temp.expect('5h the count reads no word of a "without ..." clause: a p
   pg_temp.found('hiv disease clinical stage 4 with tuberculosis and malaria', 10) || '|'
   || pg_temp.found('calculus of bile duct with cholangitis and cholecystitis', 10) || '|'
   || pg_temp.found('Laceration with foreign body of lower leg', 10));
--- When q has the word without, the clause counts: each entry names all of q's words, so the shorter title comes first,
--- the entry q names. Were the clause taken out here too, KB87.1 would name 1 word (meconium) and KB87.2 2, and DB94.3
--- 1 (liver) and DB95.11 2 (liver, hepatitis): the other entry first. The same holds when q also has the word with
--- (since the second addendum the only q whose clauses are taken out has with and not without): in "toxic liver
--- disease with chronic hepatitis without cirrhosis" DB95.11 names all 8 words, DB95.10 (with cirrhosis) 7, so the
--- entry q names comes first. Were the clauses taken out because q has with, DB95.11 would name 6 (not without nor
--- cirrhosis) and DB95.10 7: the entry with cirrhosis first. On 0152 the shorter titles came first, DB95.11 last.
+-- When q has the word without, the entry q names still comes first. Since Ola's fourth addendum the words of q's own
+-- clause (ileus, hepatitis, cirrhosis) count only in an entry's clause, and the word without not at all: KB87.1 names
+-- meconium and ileus (in its clause), KB87.2 only meconium (its clause is without perforation); DB94.3 names liver and
+-- hepatitis, DB95.11 only liver. Before (the second addendum), every word counted in every word, so each entry named
+-- all three and the shorter title came first: the same rows. When q also has the word with, its other words count
+-- outside the entries' clauses (as for any q with the word with): in "toxic liver disease with chronic hepatitis without
+-- cirrhosis" DB95.11 names its 6 other words and cirrhosis in its clause, 7, and DB95.10 (with cirrhosis), DB95.1 and
+-- DB95.1Z name the 6 other words: the entry q names first, then the shorter titles, and DB95.10 last. Before
+-- (9d770116), cirrhosis counted toward DB95.10 too, and it came second. On 0152 the shorter titles came first, DB95.11
+-- last.
 select pg_temp.expect('5i a q with the word without still finds its own entry first, with the word with too',
-  'KB87.1 KB87.2 more=false|DB94.3 DB95.11 more=false|DB95.11 DB95.10 DB95.1 DB95.1Z more=false',
+  'KB87.1 KB87.2 more=false|DB94.3 DB95.11 more=false|DB95.11 DB95.1 DB95.1Z DB95.10 more=false',
   pg_temp.found('meconium without ileus', 10) || '|' || pg_temp.found('liver without hepatitis', 10) || '|'
   || pg_temp.found('toxic liver disease with chronic hepatitis without cirrhosis', 10));
 -- A q shaped like a code counts nothing: its own subcodes keep rows 2-5, by their shorter titles. Before (7ad367c1),
@@ -714,8 +727,9 @@ select pg_temp.expect('5p "pelvic fracture" in 0152''s order',
   pg_temp.found('pelvic fracture', 10));
 -- "w/o" has no word with, so every word counts: JA00.09, the entry q names, keeps 0152's first row. On the first
 -- addendum's body its clause (complication) was out, and JA00.08, with complications, came first. Since Ola's third
--- addendum the count reads "w/o" as the word without (5y), and JA00.09 names it; the match still reads w and o, so
--- JA00.08 is still found (were q read so for the match too, it would not be).
+-- addendum the count reads "w/o" as the word without (5y); since her fourth, complication, after it, counts only in
+-- JA00.09's clause, and the word without not at all, so JA00.09 names 4 words and JA00.08 3. The match still reads w
+-- and o, so JA00.08 is still found (were q read so for the match too, it would not be).
 select pg_temp.expect('5q a q typed with "w/o" in 0152''s order', 'JA00.09 JA00.08 more=false',
   pg_temp.found('spontaneous abortion complete w/o complication', 10));
 -- A clause ends at the next word with: 6A02.2's "without disorder of intellectual development and" is out, and "with
@@ -849,26 +863,31 @@ insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter
    'Fetus or newborn affected by gestational oedema or proteinuria without hypertension', '', '19', false);
 update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
 update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000011';
--- "w/o" is the word without for the count, so q has both words and every word counts: DB95.11 names all 11 words of
--- q, DB95.10 (with cirrhosis) 10 (not without), the other two 9. Before (edd1adc5), w and o were two words and q had
--- only the word with, so DB95.11's clause was taken out and DB95.10 came first, DB95.11 last; 0152 put the shorter
--- titles first, DB95.11 last. The same in upper case, with spaces at the mark, as w.o and as w/out.
-select pg_temp.expect('5y "w/o", "W/O", "w / o", "w.o" and "w/out" read as without: DB95.11 before DB95.10',
-  'DB95.11 DB95.10 DB95.1 DB95.1Z more=false|DB95.11 DB95.10 DB95.1 DB95.1Z more=false|'
-  || 'DB95.11 DB95.10 DB95.1 DB95.1Z more=false|DB95.11 DB95.10 DB95.1 DB95.1Z more=false|'
-  || 'DB95.11 DB95.10 DB95.1 DB95.1Z more=false',
+-- "w/o" is the word without for the count, so its clause (cirrhosis) is q's own: since Ola's fourth addendum
+-- cirrhosis counts only in DB95.11's clause, and q's other 9 words, with the word with, outside the entries' clauses.
+-- DB95.11 names 10, the other three 9: DB95.11 first, then the shorter titles, DB95.10 (with cirrhosis) last. Before
+-- (9d770116) every word counted, and DB95.10 came second (10, not without); before that (edd1adc5), w and o were two
+-- words and q had only the word with, so DB95.11's clause was taken out and DB95.10 came first, DB95.11 last; 0152 put
+-- the shorter titles first, DB95.11 last. The same in upper case, with spaces at the mark, as w.o and as w/out.
+select pg_temp.expect('5y "w/o", "W/O", "w / o", "w.o" and "w/out" read as without: DB95.11 first, DB95.10 last',
+  'DB95.11 DB95.1 DB95.1Z DB95.10 more=false|DB95.11 DB95.1 DB95.1Z DB95.10 more=false|'
+  || 'DB95.11 DB95.1 DB95.1Z DB95.10 more=false|DB95.11 DB95.1 DB95.1Z DB95.10 more=false|'
+  || 'DB95.11 DB95.1 DB95.1Z DB95.10 more=false',
   pg_temp.found('drug-induced or toxic liver disease with chronic hepatitis w/o cirrhosis', 10) || '|'
   || pg_temp.found('Drug-induced or toxic liver disease with chronic hepatitis W/O cirrhosis', 10) || '|'
   || pg_temp.found('drug-induced or toxic liver disease with chronic hepatitis w / o cirrhosis', 10) || '|'
   || pg_temp.found('drug-induced or toxic liver disease with chronic hepatitis w.o cirrhosis', 10) || '|'
   || pg_temp.found('drug-induced or toxic liver disease with chronic hepatitis w/out cirrhosis', 10));
--- Known effect (open for Ola): a co-morbidity q with the word with and "w/o" now has both words, so the clause rule
--- does not apply (the second addendum) and every word counts: 1C62.3 names without and malaria in its clause (8 of the
--- 9 words), 1C61.3 and 1C61.3Y 7, and 1C60.3, the entry meant, 6 (tb starts no word). So 1C60.3 comes last here, 4th
--- (2nd on 0152, by its shorter title; 3rd on edd1adc5, where the stray o started Other and put 1C61.3Y first). The o
--- no longer counts: 1C61.3 now comes before 1C61.3Y.
-select pg_temp.expect('5z "with tb w/o malaria": q has both words, so 1C62.3 names without and malaria (known effect)',
-  '1C62.3 1C61.3 1C61.3Y 1C60.3 more=false', pg_temp.found('hiv disease clinical stage 4 with tb w/o malaria', 10));
+-- Known effect (Ola's fourth addendum): malaria, after "w/o", is excluded, and counts only in 1C62.3's clause; the
+-- word without does not count; the other 7 words count outside the entries' clauses (q has the word with). So 1C62.3
+-- names 6 (hiv, disease, clinical, stage, 4, and malaria in its clause), and 1C60.3, 1C61.3 and 1C61.3Y 6 too (the
+-- six words through with; tb starts no word, so 1C60.3, the entry meant, names no more): the shorter titles come first,
+-- 1C61.3 (associated with malaria) first and 1C60.3 second, as on 0152. An excluded word never counts against an
+-- entry; it only no longer counts for it. Typed with tuberculosis, 1C60.3 names 7 and comes first (5ac). Before
+-- (9d770116) every word counted: 1C62.3 named without and malaria (8 of 9) and came first, and 1C60.3 last (6); on
+-- edd1adc5 the stray o started Other and put 1C61.3Y first.
+select pg_temp.expect('5z "with tb w/o malaria": tb starts no word, so 1C60.3 ties with the malaria entries (known effect)',
+  '1C61.3 1C60.3 1C61.3Y 1C62.3 more=false', pg_temp.found('hiv disease clinical stage 4 with tb w/o malaria', 10));
 -- "w/" is the word with for the count, so a co-morbidity q typed with it takes 1C62.3's clause out, as 5h does with
 -- the word: the positive entries come first, by their shorter titles, and 1C62.3 last (as on 0152). Before
 -- (edd1adc5), q had no word with, w started without, and 1C62.3 named 8 of the 9 words and came first. "varicella w/
@@ -885,6 +904,98 @@ select pg_temp.expect('5aa "w/" reads as with: the clause rule applies to a q ty
 select pg_temp.expect('5ab "w/oedema" is with oedema, not without: JA22.2 first',
   'JA22.2 JA22 KA00.1 more=false|JA22.2 JA22 KA00.1 more=false',
   pg_temp.found('gestational proteinuria w/oedema', 10) || '|' || pg_temp.found('GESTATIONAL PROTEINURIA W/OEDEMA', 10));
+
+-- Ola's fourth addendum (#258): q's own "without ..." clauses (the word without, or "w/o", "w.o" or "w/out" as the
+-- count reads them, to the next comma or semicolon, the next word with, or the end) hold the words the clinician
+-- excludes. They count only when they start a word of one of the entry's own clauses; the word without itself never
+-- counts; every other word of q counts as before (outside the entries' clauses when q has the word with, else in all
+-- their words). A q with no word without counts as before (every case above but 5i, 5y and 5z, which have it). Which
+-- entries match, how many and more never change. A release of its own (2026-08), so the rows above keep their answers.
+-- WHO's titles verbatim.
+insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
+  values ('c1500000-0000-4000-8000-000000000012', 'diagnosis', '2026-08', repeat('3', 64),
+          'synthetic polarity sign-off', repeat('5', 64), now());
+insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+  -- HIV disease, stage 4, by co-morbidity: each entry with its "Other specified" and "unspecified" children.
+  ('c1500000-0000-4000-8000-000000000012', '1C60.3', 'HIV disease clinical stage 4 associated with tuberculosis', '',
+   '01', false),
+  ('c1500000-0000-4000-8000-000000000012', '1C60.3Y',
+   'Other specified HIV disease clinical stage 4 associated with tuberculosis', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000012', '1C60.3Z',
+   'HIV disease clinical stage 4 associated with tuberculosis, unspecified', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000012', '1C61.3', 'HIV disease clinical stage 4 associated with malaria', '', '01',
+   false),
+  ('c1500000-0000-4000-8000-000000000012', '1C61.3Y', 'Other specified HIV disease clinical stage 4 associated with malaria',
+   '', '01', true),
+  ('c1500000-0000-4000-8000-000000000012', '1C61.3Z', 'HIV disease clinical stage 4 associated with malaria, unspecified',
+   '', '01', true),
+  ('c1500000-0000-4000-8000-000000000012', '1C62.3',
+   'HIV disease clinical stage 4 without mention of tuberculosis or malaria', '', '01', false),
+  ('c1500000-0000-4000-8000-000000000012', '1C62.3Y',
+   'Other specified HIV disease clinical stage 4 without mention of tuberculosis or malaria', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000012', '1C62.3Z',
+   'HIV disease clinical stage 4 without mention of tuberculosis or malaria, unspecified', '', '01', true),
+  -- Meconium, with and without ileus.
+  ('c1500000-0000-4000-8000-000000000012', 'KB87.1', 'Meconium plug without ileus', '', '19', false),
+  ('c1500000-0000-4000-8000-000000000012', 'KB87.2', 'Meconium ileus without perforation', '', '19', false),
+  ('c1500000-0000-4000-8000-000000000012', 'KB87.4', 'Meconium ileus with perforation', '', '19', false),
+  -- Laceration of forearm, without and with foreign body.
+  ('c1500000-0000-4000-8000-000000000012', 'NC31.0', 'Laceration without foreign body of forearm', '', '22', false),
+  ('c1500000-0000-4000-8000-000000000012', 'NC31.1', 'Laceration with foreign body of forearm', '', '22', false),
+  -- Injury of heart, with and without haemopericardium.
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.0', 'Injury of heart with haemopericardium', '', '22', false),
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.0Y', 'Other specified injury of heart with haemopericardium', '', '22',
+   true),
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.0Z', 'Injury of heart with haemopericardium, unspecified', '', '22',
+   true),
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.1', 'Injury of heart without haemopericardium', '', '22', false),
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.1Y', 'Other specified injury of heart without haemopericardium', '',
+   '22', true),
+  ('c1500000-0000-4000-8000-000000000012', 'NB31.1Z', 'Injury of heart without haemopericardium, unspecified', '', '22',
+   true);
+update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
+update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000012';
+-- The co-morbidity q with the word with and an exclusion: malaria, after "w/o" or the word without, counts only in
+-- the 1C62.3 family's clause, and the other 7 words outside the entries' clauses. The 1C60.3 family names all 7 (hiv,
+-- disease, clinical, stage, 4, with, tuberculosis); the 1C61.3 family 6 (not tuberculosis); the 1C62.3 family 6 (5
+-- outside its clause, where tuberculosis is, and malaria in it). So the entry meant comes first, its family with it,
+-- then the malaria entries and the 1C62.3 family, each by its shorter titles. Before (9d770116) every word counted,
+-- malaria and without too, so the 1C62.3 family named 8 of 9 and came first, and 1C60.3 came 5th on the 2026-01
+-- release (2nd on 0152, by the shorter malaria title first). Were malaria counted as the other words are (outside the
+-- clauses), or in all the entry's words, the malaria entries would name 7 too, and 1C61.3 would come first.
+select pg_temp.expect('5ac "with tuberculosis w/o malaria": the excluded word counts only in a clause, so 1C60.3 comes first',
+  '1C60.3 1C60.3Z 1C60.3Y 1C61.3 1C61.3Z 1C61.3Y 1C62.3 1C62.3Z 1C62.3Y more=false|'
+  || '1C60.3 1C60.3Z 1C60.3Y 1C61.3 1C61.3Z 1C61.3Y 1C62.3 1C62.3Z 1C62.3Y more=false',
+  pg_temp.found('hiv disease clinical stage 4 with tuberculosis w/o malaria', 10) || '|'
+  || pg_temp.found('hiv disease clinical stage 4 with tuberculosis without malaria', 10));
+-- An "X without Y" q keeps its own entry first. "meconium without ileus": ileus counts only in a clause, so KB87.1
+-- (plug without ileus) names 2 and KB87.2 (ileus without perforation, where ileus is outside the clause) 1; KB87.4
+-- has no word starting with without and is not found. Before, both named all three words and the shorter title came
+-- first: the same answer, now by the count. A real title typed as written, "Injury of heart without
+-- haemopericardium", is q (NB31.1 first), and its unspecified child starts with q; typed with "w/o" and its comma,
+-- "Injury of heart w/o haemopericardium, unspecified" (the clause ends at the comma) puts its own entry NB31.1Z first
+-- by the count: it names injury, of, heart and unspecified, and haemopericardium in its clause (5), where NB31.0Z
+-- (with haemopericardium, unspecified) names 4.
+select pg_temp.expect('5ad "X without Y" queries keep their own entries first: "meconium without ileus", real titles',
+  'KB87.1 KB87.2 more=false|NB31.1 NB31.1Z NB31.1Y more=false|NB31.1Z NB31.1 NB31.0Z NB31.1Y NB31.0 NB31.0Y more=false',
+  pg_temp.found('meconium without ileus', 10) || '|' || pg_temp.found('Injury of heart without haemopericardium', 10)
+  || '|' || pg_temp.found('Injury of heart w/o haemopericardium, unspecified', 10));
+-- "laceration of forearm w/o foreign body" has no word with, so laceration, of and forearm count in all of each
+-- entry's words (3 each), and foreign and body only in a clause: NC31.0's (without foreign body of forearm), 2. So
+-- NC31.0 names 5 and NC31.1 3, and NC31.0 comes first by the count (by its longer title it would come second, as on
+-- 0152; on 9d770116 it came first too, naming all 6 words, without too). Were the excluded words counted as the other
+-- words are, NC31.1 would name 5 too and come first, by its shorter title; and were the other words read outside the
+-- entries' clauses for this q, NC31.0 would name 3 (laceration, and foreign and body), and NC31.1 first again.
+select pg_temp.expect('5ae "laceration of forearm w/o foreign body" puts NC31.0 before NC31.1',
+  'NC31.0 NC31.1 more=false', pg_temp.found('laceration of forearm w/o foreign body', 10));
+-- The word without of q never counts. In "Injury of heart w/o haemopericardium, unspecified" (5ad), NB31.1 (without
+-- haemopericardium) names 4 and NB31.0Z (with haemopericardium, unspecified) 4, so the shorter NB31.1 comes second and
+-- NB31.0Z third, and NB31.1Y (other specified ..., 4) fourth. Were the word without counted (as a word of q in the
+-- entries' words, or of q's clause in theirs), each entry without haemopericardium would name one more, and NB31.1Y
+-- would come before NB31.0Z.
+select pg_temp.expect('5af the word without itself does not count: NB31.0Z before NB31.1Y',
+  'NB31.1Z NB31.1 NB31.0Z NB31.1Y NB31.0 NB31.0Y more=false',
+  pg_temp.found('injury of heart w/o haemopericardium, unspecified', 10));
 
 do $$
 declare
