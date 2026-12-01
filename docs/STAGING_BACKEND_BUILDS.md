@@ -372,6 +372,21 @@ or have the owner review the basis again and set new `approved_at` and
 `expires_at` dates. With no entries the gate behaves like the plain audit, so the
 workflows can keep it.
 
+**1 December 2026: entry removed by upgrading.** The entry expired at 00:00 UTC
+on 1 December, and because the gate fails on any expired entry, both the infra/aws
+audit and the apps/ehr audit (the "EHR release-bound offline cache" job) failed on
+every branch. It was not renewed. infra/aws moved to aws-cdk-lib 2.278.0
+(published 20 November), the first release that bundles minimatch ^11.0.9
+(installed 11.0.9, outside `>=7.0.0 <11.0.1`); 2.276.0 and 2.277.0 still bundled
+^10.2.6. aws-cdk-lib 2.278.0 writes cloud assembly schema 55, which the pinned CLI
+aws-cdk 2.1135.1 rejects ("Maximum schema version supported is 54.x.x"), so the CLI
+moved to aws-cdk 2.1149.0 with it. `npm --prefix infra/aws audit` now reports 0
+vulnerabilities, and the synthesized templates for development, staging
+sleep/economy/fidelity and production are identical to those from 2.273.0 apart
+from the `CDKMetadata` version string. `security/npm-audit-exceptions.json` now has
+no entries; both gated audits stay on the gate. The release tests keep the
+removed entry as a fixture (`WITHDRAWN_MINIMATCH_ENTRY`).
+
 ## npm audit exception: picomatch in apps/ehr build tooling (2026-11-17)
 
 The EHR release-bound offline cache job of `tuf-local-gates.yml` now
@@ -426,7 +441,7 @@ advisory was withdrawn or changed upstream rather than fixed:
 failed the entry as stale on every branch (`stale exception: GHSA-fc5q-39xc-vjpf
 picomatch <=4.0.7 (high) in apps/ehr no longer matches npm audit at
 node_modules/picomatch; correct or remove it`), so the entry was deleted, as
-the stale rule above requires; the infra/aws minimatch entry is the only one
+the stale rule above requires; the infra/aws minimatch entry was then the only one
 left. The apps/ehr audit stays on the gate (`EHR_AUDIT_GATE`, with apps/ehr
 still in `EXCEPTION_GATE_DIRECTORIES`), so a future exception needs no workflow
 change.
