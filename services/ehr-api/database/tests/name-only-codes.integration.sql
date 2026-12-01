@@ -1652,6 +1652,10 @@ create function pg_temp.step_0a_as_owner() returns text language sql as $f$
 $f$;
 grant execute on function pg_temp.step_0a_as_owner() to public;
 savepoint ledger_check;
+-- A database built from this tree carries 0179's ledger row (0179 builds on 0156), and step 0a stops on it; the
+-- states here are those before it (0179's header takes 0179 out, its ledger row with it, before 0156's undo, and its
+-- suite, lab-result-discussions A2, runs that removal and then this step).
+delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';
 set local role :"q156_owner";
 select pg_temp.step_0a_as_owner() as q156_ledger_none \gset
 reset role;
