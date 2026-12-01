@@ -44,6 +44,7 @@ Rules that hold in every section:
 | [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-release-c-needs-a-migration-yes) | N-7 | C | yes | M |
 | [ORD-8: Order sets, favourites, and note and visit templates](#ord-8-order-sets-favourites-and-note-and-visit-templates-planned-release-c-needs-a-migration-yes) | P0-5, P1-13, P1-12 | C | yes | L |
 | [ORD-11: Result and dispensed notices to the ordering doctor](#ord-11-result-and-dispensed-notices-to-the-ordering-doctor-planned-release-c-needs-a-migration-yes) | P1-6 | C | yes | L |
+| [Q24 B: "Discussed with the patient" on sensitive and critical lab results](#q24-b-discussed-with-the-patient-on-sensitive-and-critical-lab-results-planned-after-release-c-needs-a-migration-yes) | owner question Q24 | after C | yes | M |
 | [ORD-13: No drug-interaction checks](#ord-13-no-drug-interaction-checks-not-planned-no-release-needs-a-migration-no) | P0-5, N-9 (interactions) | not planned | no | — |
 | [P2-1: National ID type per country and a neutral company number](#p2-1-national-id-type-per-country-and-a-neutral-company-number-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-1 | after C | yes, when designed | M |
 | [P2-2: Interface translations and language](#p2-2-interface-translations-and-language-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-2, P1-8 (language) | after C | yes, when designed | L |
@@ -4070,6 +4071,72 @@ Release C (lane D). Size **L**:
 - four routes;
 - audit;
 - a runtime check across Lab, Pharmacy and EHR.
+
+## Q24 B: "Discussed with the patient" on sensitive and critical lab results (planned, after Release C, needs a migration: yes)
+
+Akos items:
+- none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#158)
+
+Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after 0155-0159. The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
+
+Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. With 0179:
+- the patient chat reads a Lab result only from a finished visit (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
+- a sensitive test or a critical result (`critical_candidate`) reaches the patient chat only while a clinician's mark is active on its last released version; the answer then ends with "Talk to your doctor about what this result means.";
+- a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, diagnoses and medicines stay out, mark or not. The staff chat is unchanged.
+
+### Routes
+
+| Method | Path | Who | Permission |
+|---|---|---|---|
+| GET | `/api/v1/lab/patients/:patientId/result-discussions` | staff with a direct-care read grant for the patient | `lab.result.released.read` |
+| POST | `/api/v1/lab/patients/:patientId/results/:resultId/discussion` | doctors and clinicians with a direct-care write grant (never break-glass) | `lab.result.discuss` |
+| POST | `/api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal` | the same | `lab.result.discuss` |
+
+All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempotency-Key`. No Health ID appears in any path, body or answer.
+
+- The list gives the patient's sensitive and critical results this facility can see, newest first, at most 500, each at its last released version, with `gate`, `finishedVisit`, `visibleToPatient` and the latest `discussion`.
+- `discussion.actorKind` says who wrote the latest event. `staff`: a clinician, `byMembershipId` set. `system`: the owner-signed undo of 0179, which names no member; it is always a withdrawal with `reasonCode` `other`, and `bySystem` holds the words to show, "Withdrawn by the owner-signed undo of 0179".
+- Mark: body `{ "resultVersion": 2 }`. Withdraw: body `{ "resultVersion": 2, "reasonCode": "marked_in_error | not_yet_discussed | wrong_patient | other", "reason": "8-500 characters" }`. The reason is kept in Lab's record only and is never shown back.
+- The types are `@hid/api-client`'s `LabResultDiscussionList`, `LabResultDiscussionRecorded` and `LabResultDiscussionWithdrawn`.
+
+### Errors
+
+The live contract's table. The screen needs these:
+
+| HTTP | Code | Message |
+|---|---|---|
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing. (Only doctors and clinicians hold `lab.result.discuss`.) |
+| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized. |
+| 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it. |
+| 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed. |
+| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it. |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The laboratory service could not complete the request. (Every call before 0179 is applied.) |
+
+### Screen notes
+
+- **Before this ships:** no button. Sensitive results stay out of the patient chat as today.
+- **After:**
+  - On each result the list returns, show "Discussed with the patient" until marked, then "Discussed with the patient" with the date and "Withdraw".
+  - Withdraw asks for the reason code and a reason of 8-500 characters.
+  - When `finishedVisit` is false, say "The patient sees this result once the visit is finished."
+  - A `system` withdrawal shows `bySystem` and no clinician's name. Branch on `actorKind`, never on the text.
+  - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark.
+- The website's change is health#158 (after health#157); its "#177, migration 0107" text becomes 0179.
+
+### Depends on
+
+- 0156 (#346, names only): a name-only test is held back by its name.
+- 0155 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list.
+- ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
+- Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4); should the patient chat stay off in production until 0179 ships (6).
+
+### Target
+
+After Release C (lane D), in a release of its own: 0179, then lab-api, then ehr-api, then the website. Size **M**:
+- one append-only table, a patient gate and three commands in the database;
+- lab-api's patient query and three routes;
+- ehr-api's policy and the lines across the conversation;
+- audit.
 
 # Not planned yet
 

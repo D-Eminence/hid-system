@@ -13593,3 +13593,167 @@ both from the start (every step before ORD-12's unchanged; nothing of
 refills shown; `fillNumber` and `refillsAllowed` unknown fields). pharmacy-api
 booted from source against a database without 0154 answers `live` 200 and
 `ready` 503 `PHARMACY_SCHEMA_NOT_READY`, and `ready` 200 once 0154 is applied.
+
+## 0179. "Discussed with the patient" (migration 0179, a booking; not live until signed)
+
+Owner decisions Q24 (4 November 2026, "yes": Lab results reach the patient
+chat only from finished visits, and the server side of the "Discussed with
+the patient" mark), Q28 ("keep": the sensitive lists stay as decided) and
+Q31 (TB results stay visible and off the sensitive list). Built to the
+clinical owner's design note on hid-system#258 (Ola, 27 November 2026,
+comment 7214807340), Rahman's reviews of it, and the addendum of 1 December
+2026 (7311399070) that takes Rahman's should-fix (7223557280): a withdrawal
+the owner-signed undo writes names no member. A port of #177's 0107 and its
+services. The number is a booking; the coordinator gives the final number at
+the release. Nothing here is live until the owner signs the declaration that
+names the file. The database is 0179's header and `docs/MIGRATION_RUNBOOK.md`
+("Before 0179"); this section is the services.
+
+Release order: after 0155-0159, in a release of its own. 0179, then lab-api
+(its patient query joins 0179's gate: before 0179 is applied that query
+fails and the patient chat treats Lab as unavailable; its three routes call
+0179's commands), then ehr-api, then the health website (health#158, after
+health#157). An older lab-api never calls 0179's functions, and its patient
+query reads as before.
+
+### What the patient chat gets
+
+- A Lab result only from a finished visit: its encounter completed and not an
+  Imported paper records visit (0113; every one, signed or not), its lab
+  request active, on hold or completed, and the route it came through (if
+  any) not ended `wrong_patient` or `entered_in_error`. A result from an
+  open, cancelled or wrong-patient visit stays out. The staff chat keeps
+  every released result, as today.
+- A gated result only while a clinician's mark is active on its last
+  released version. Gated means a sensitive test (the services' list, by
+  name or by a listed LOINC code; ehr-api also reads the code against the
+  names) or a critical result (`recordedFlag` `critical_candidate`), both
+  judged on that version. A new released version needs a new mark. A mark
+  changes only whether a gated result is read, never which results are
+  gated: the lists are unchanged.
+- The answer that cites a result ends with "Talk to your doctor about what
+  this result means." (the server adds it, once). A later records answer in
+  the same conversation keeps the lines that earlier answers carried or
+  that their cited sources owe, each once, in the fixed order.
+- Sensitive test requests, diagnoses and medicines stay out of the patient
+  chat outright: a mark is on a Lab result version only.
+- lab-api tells ehr-api whether the result is marked in an internal field,
+  `_discussed`; ehr-api lets a gated result through only when it is `true`
+  and strips the field before the model, the search index, saved history or
+  the source viewer sees it. An older lab-api sends no `_discussed`, so a
+  gated result stays out. A lab-api rollback returns to today's exposure, not
+  0179's: no finished-visit rule, and critical results come back unless
+  0179's ehr-api is live.
+
+### Routes (lab-api; browser routes through the gateway)
+
+Staff only, at a facility (`X-Facility-Id`), with `X-Purpose-Of-Use:
+direct-care` (any other purpose, emergency included, answers 400
+`PURPOSE_OF_USE_REQUIRED`), never an internal caller. Each answer is sent
+with `Cache-Control: no-store`. The types are `@hid/api-client`'s
+(`LabResultDiscussionList`, `LabResultDiscussionRecorded`,
+`LabResultDiscussionWithdrawn`).
+
+`GET /api/v1/lab/patients/:patientId/result-discussions` needs
+`lab.result.released.read` and a direct-care read grant for the patient. It
+lists the patient's gated results this facility can see (its own, and those
+reported back through routes it ordered), each at its last released version
+that is not entered in error, newest first, at most 500 (`truncated` says
+when there were more):
+
+```json
+{ "results": [ {
+    "resultId": "uuid", "resultVersion": 2,
+    "test": { "codeSystem": "http://loinc.org", "code": "75622-1", "name": "HIV 1+2 Ab/Ag" },
+    "releasedAt": "2026-11-01T08:00:00.000Z",
+    "gate": { "sensitive": true, "critical": false },
+    "finishedVisit": true,
+    "discussion": { "state": "discussed", "eventNo": 1, "at": "2026-11-02T08:00:00.000Z",
+      "actorKind": "staff", "byMembershipId": "uuid", "bySystem": null, "reasonCode": null },
+    "visibleToPatient": true } ],
+  "truncated": false }
+```
+
+- `test`: a test ordered by its name only (0156) has both codes `null`, and
+  is gated by its name. A facility's own test (0155: code system
+  `HID-FACILITY` and the item's UUID) is gated by its name only; its UUID is
+  never read as a test name.
+- `discussion`: the latest event on that version, or `null` when there is
+  none. A clinician's (`actorKind` `staff`) names the member who wrote it in
+  `byMembershipId`. One written by 0179's owner-signed undo (`actorKind`
+  `system`) names no member (`byMembershipId` `null`), is always a
+  withdrawal with `reasonCode` `other`, and carries its own words in
+  `bySystem`: "Withdrawn by the owner-signed undo of 0179". The screen
+  branches on `actorKind` and shows `bySystem` as given. A clinician's
+  withdrawal reason text is never returned.
+- `visibleToPatient`: the visit is finished and a mark on this version is
+  active. A result from an unfinished visit may be marked, but it stays out
+  of the patient chat.
+
+`POST /api/v1/lab/patients/:patientId/results/:resultId/discussion` needs
+`lab.result.discuss` (roles doctor and clinician; 0179, D-A), a direct-care
+write grant for the patient (never break-glass) and an `Idempotency-Key`
+(16-128 URL-safe characters). Body `{ "resultVersion": 2 }`, the released
+version the clinician discussed. 201:
+
+```json
+{ "resultId": "uuid", "resultVersion": 2, "state": "discussed", "eventNo": 1,
+  "discussedAt": "2026-11-02T08:00:00.000Z", "visibleToPatient": true, "replayed": false }
+```
+
+The same key and body, or a mark of a version already marked, answers the
+existing mark with `replayed` true.
+
+`POST /api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal`
+needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
+"reason": "..." }`: `reasonCode` one of `marked_in_error`,
+`not_yet_discussed`, `wrong_patient`, `other`; `reason` 8-500 characters
+once trimmed. The reason is stored only in Lab's event table: it never goes
+into an audit row, a log, an error or an answer (its code does). 200:
+
+```json
+{ "resultId": "uuid", "resultVersion": 2, "state": "withdrawn", "eventNo": 2,
+  "withdrawnAt": "2026-11-04T10:00:00.000Z", "visibleToPatient": false, "replayed": false }
+```
+
+Withdrawing needs no currency check (the safe direction).
+
+### Errors
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `PURPOSE_OF_USE_REQUIRED` | the purpose is not `direct-care` |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | a mark or withdrawal without a valid key |
+| 400 | `VALIDATION_FAILED` | a body outside the shapes above, or an unknown field |
+| 400 | `RESULT_DISCUSSION_INVALID` | a reason outside 8-500 characters, or a request the database finds invalid |
+| 403 | `PERMISSION_DENIED` | a patient session, or no `lab.result.discuss` (`lab.result.released.read` to list) |
+| 403 | `PATIENT_ACCESS_DENIED` | no direct-care write grant (read grant to list) for the patient |
+| 404 | `RESULT_NOT_FOUND` | no such result for this patient that this facility can see |
+| 409 | `RESULT_VERSION_CHANGED` | an older released version: reload |
+| 409 | `RESULT_NOT_RELEASED` | the version is not released |
+| 409 | `RESULT_ENTERED_IN_ERROR` | the version was entered in error (mark) |
+| 409 | `RESULT_NOT_DISCUSSED` | nothing to withdraw on that version |
+| 409 | `RESULT_DISCUSSION_CHANGED` | a repeated request whose event is no longer the version's current state |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | the key was used for another request |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | anything else, the database's text never sent; before 0179 is applied, every call |
+
+### Audit
+
+Every call that reaches the database writes one ids-only row from lab-api
+(`lab.result.discussion.list`, `.record` or `.withdraw`; `sourceSystem`
+`lab-api`): in its transaction on success (the version, event number,
+replay, finished visit or reason code; the list's count and cut), and after
+the rollback on a refusal (`outcome` `denied` for a 403, else `failure`,
+with the code and status). Every call also gets the request interceptor's
+row (`lab.result.discussion.list.request`, `.record.request` or
+`.withdraw.request`), with no body; a refusal before the database (the
+permission, the purpose, the key, the body) is in that row only. The event
+table is the clinical record of every mark and withdrawal.
+
+### Undo
+
+Owner-signed, by hand (0179's header): every active mark is withdrawn first,
+each by a system row naming no member, with one system audit row per
+withdrawal; then the two role rows go. lab-api and ehr-api can stay: with no
+active mark, every gated result is hidden, and the finished-visit gate holds.
+The list then shows each such withdrawal by the undo's words.
