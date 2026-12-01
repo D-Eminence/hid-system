@@ -1,5 +1,5 @@
-import { IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
-import { MinTrimmedLength } from '../../common/validation';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsOptionalButNotNull, MinTrimmedLength } from '../../common/validation';
 
 /**
  * The fewest characters Lab keeps in a check, release or correction reason,
@@ -39,4 +39,19 @@ export class GovernResultDto {
  @IsInt() @Min(1) expectedResultVersion!:number;
  @IsDateString() occurredAt!:string;
  @IsString() @MinTrimmedLength(REASON_MIN) @MaxLength(500) reason!:string;
+}
+/**
+ * The fewest characters of a self-check's typed reason, not counting the whitespace at either end: 0178's
+ * result_verifications_self_check_ck keeps 10 to 500 for a self-check (owner decision 33.3).
+ */
+export const SELF_CHECK_REASON_MIN = 10;
+/**
+ * A check (verify). selfCheck true asks the One-person lab self-check (owner decision 33.3, migration 0178) of a
+ * version the member entered; the reason is then the reason the member typed, 10 to 500 characters after trimming
+ * (refused 400 LAB_RESULT_SELF_CHECK_REASON_INVALID by the service before the database). Absent or false is the
+ * ordinary check, as before 0178. null and anything not a boolean are refused 400 VALIDATION_FAILED. Release keeps
+ * GovernResultDto, so selfCheck there is refused as an unknown field.
+ */
+export class VerifyResultDto extends GovernResultDto {
+ @IsOptionalButNotNull() @IsBoolean() selfCheck?:boolean;
 }
