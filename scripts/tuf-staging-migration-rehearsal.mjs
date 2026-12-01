@@ -35,9 +35,10 @@ const baseEnvironment = {
   PGHOST: temporary, PGPORT: '5432', PGUSER: admin, PGSSLMODE: 'disable',
 };
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-// The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one. Each
-// dry run and each apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9;
+// The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one, and
+// BILL-1's 0162 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
+// QA tenant). Each dry run and each apply takes that many numbers from audit.events' identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -298,8 +299,9 @@ try {
   await artifact('pre-schema-upgrade.dump');
   migration('existing baseline schema upgrade dry run', 'apply-migrations.mjs', 'hid_upgrade', {}, 0, ['--dry-run']);
   // Migration 0150 (owner decision Q141 B) writes one audit row at any data,
-  // 0155 (APPT-1) seven (one per appointment role row) and 0156 one (the SMS
-  // control, seeded off), so the dry run takes nine numbers from
+  // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
+  // control, seeded off) and 0162 (BILL-1) 77, so the dry run takes
+  // AUDITED_MIGRATION_ROWS numbers from
   // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves that one number
   // unused (a gap, as any rolled-back audited request leaves; nothing reads
@@ -367,9 +369,9 @@ try {
   // the upgrade is unchanged. (0147 gives its two to nobody here: 0136's
   // counts are 0, 0 and 0 once the rehearsal has ended this baseline's one
   // synthetic admin membership above, so the auth.account_roles comparison
-  // below holds.)
-  const declaredRoles = ['org_admin_awaiting_review', 'outreach_organiser', 'outreach_volunteer',
-    'reading_starter', 'work_list_reader'];
+  // below holds.) BILL-1's 0162 adds exactly two, cashier and billing_officer (BILL-5).
+  const declaredRoles = ['billing_officer', 'cashier', 'org_admin_awaiting_review', 'outreach_organiser',
+    'outreach_volunteer', 'reading_starter', 'work_list_reader'];
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from auth.roles t
@@ -378,7 +380,7 @@ try {
       upgradeBefore['auth.roles'], 'Upgrade changed a historical auth.roles row');
     assert.deepEqual((await client.query(`select code, active from auth.roles where code = any($1::text[])
       order by code`, [declaredRoles])).rows, declaredRoles.map(code => ({ code, active: true })),
-    'Migrations 0086, 0115 and 0147 must add exactly their declared roles');
+    'Migrations 0086, 0115, 0147 and 0162 must add exactly their declared roles');
   });
   // Migrations 0105 (document scanning) and 0106 (the OCR worker) each seed
   // exactly one workload account and its platform role; every other row of
@@ -424,7 +426,7 @@ try {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
-        '0156-appointment-notices-appt1') order by to_jsonb(t)::text collate "C"`)).rows;
+        '0156-appointment-notices-appt1', '0162-billing-roles-and-codes') order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
     assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
@@ -446,9 +448,15 @@ try {
       resource_id: 'appointment_sms_reminders_enabled', provenance: 'migration', source_system: 'hid-0156',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migrations 0155 and 0156 must write exactly their eight audit rows');
+    // BILL-1's 0162: exactly its 77 rows, as the system actor, naming no person, facility or patient.
+    assert.deepEqual((await client.query(`select action, count(*)::int as n from audit.events
+      where correlation_id = '0162-billing-roles-and-codes' and actor_type = 'system' and actor_account_id is null
+        and facility_id is null and patient_id is null group by action order by action`)).rows,
+    [{ action: 'auth.permission.add', n: 17 }, { action: 'auth.role-permission.add', n: 58 },
+      { action: 'auth.role.add', n: 2 }], 'Migration 0162 must write exactly its 77 audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155 and 0156 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156 and 0162 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -547,6 +555,10 @@ try {
   // consent whatever 0133's check does, so only this proves the check answers).
   evidence.checks.own_facility_work_runtime = JSON.parse(command('exact-role own facility pharmacy and lab work',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-own-facility-work-runtime.mjs')], workflowEnvironment));
+  // BILL-1 (0162-0167): patient billing and pharmacy point-of-care stock, every command as hid_ehr_api_runtime or
+  // hid_pharmacy_api_runtime through the functions the routes call (totals agree after each; the stock ledger agrees).
+  evidence.checks.patient_billing_runtime = JSON.parse(command('exact-role patient billing and pharmacy stock',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-billing-runtime.mjs')], workflowEnvironment));
   await withClient(database, (client) => client.query(baselineSql));
   evidence.checks.schema = { dry_run_rolled_back: true, applied: files.length, rerun_pending: 0, schema_rls_suite: 'passed' };
   // Release A (coordinator, 19 November 2026, on #280): the runner applies the pending files one by one, each in
@@ -590,29 +602,47 @@ try {
       'services/ehr-api/scripts/verify-records-processing-runtime.mjs': [
         "assert.deepEqual([code?.active, listColumns], [true, 12], 'a database with 0104');",
         "assert.deepEqual([code?.active, listColumns], [true, 14], 'a database with 0104 and 0128');"],
+      // BILL-5 (0162): a hospital's invitable roles gain cashier and billing_officer (the database's
+      // identity.staff_invitable_roles, which the live staff page answers as it is).
+      // The governed administrator's codes are org_admin's nine and 0162's ten billing codes.
+      'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
+        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
+        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);"], [
+        'assert.equal(governedView.permissions.length, 9);',
+        'assert.equal(governedView.permissions.length, 19);']],
       'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs': [
         'assert.equal(registrationAudits, 3);',
         "const replays = (await pool.query(`select count(*)::integer as n from audit.events where action in ('identity.registration.without-nin', 'identity.registration.without-nin.review') and facility_id = $1 and outcome = 'success' and details ? 'replayed'`, [ids.facA])).rows[0].n; assert(replays <= 1, 'At most the one replay is audited as a replay'); assert.equal(registrationAudits - replays, 3);"],
     };
     const guardsChanged = [];
     const liveScript = async (verifier) => {
-      const guard = liveGuards[verifier];
-      if (!guard) return join(live, verifier);
+      const entry = liveGuards[verifier];
+      if (!entry) return join(live, verifier);
+      // One [before, after] pair, or a list of them (BILL-1's 0162 changes two lines of one verifier).
+      const guards = Array.isArray(entry[0]) ? entry : [entry];
       const original = await readFile(join(live, verifier), 'utf8');
       // A live tree with 0128 (Release A and later) reads the shape itself (`has0128 ? 14 : 12`): no old line, so
       // its verifier runs as it is. The old line, where present, must be there exactly once.
-      const occurrences = original.split(guard[0]).length - 1;
-      if (occurrences === 0) {
+      let changed = original;
+      const applied = [];
+      for (const guard of guards) {
+        const occurrences = changed.split(guard[0]).length - 1;
+        if (occurrences === 0) continue;
+        assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
+        changed = changed.replace(guard[0], guard[1]);
+        applied.push({ line_before: guard[0], line_after: guard[1] });
+      }
+      if (applied.length === 0) {
         if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
           guardsChanged.push({ verifier, live_sha256: sha256(original), unchanged: 'the live verifier has no pre-0128 line' });
         }
         return join(live, verifier);
       }
-      assert.equal(occurrences, 1, `the live ${basename(verifier)} guard is not as expected`);
       const copy = join(live, verifier.replace(/[^/]+$/, (name) => `rehearsal-copy-${name}`));
-      await writeFile(copy, original.replace(guard[0], guard[1]));
+      await writeFile(copy, changed);
       if (!guardsChanged.some((entry) => entry.verifier === verifier)) {
-        guardsChanged.push({ verifier, live_sha256: sha256(original), line_before: guard[0], line_after: guard[1] });
+        guardsChanged.push(applied.length === 1 ? { verifier, live_sha256: sha256(original), ...applied[0] }
+          : { verifier, live_sha256: sha256(original), lines: applied });
       }
       return copy;
     };

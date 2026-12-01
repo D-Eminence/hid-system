@@ -170,6 +170,12 @@ const acceptedMigrations = new Map([
   // APPT-1 (Release D; Backend release H after 0154), renumbered from 0160 and 0161 at integration (#258), unsigned.
   ['0155_appointments.sql', '6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d'],
   ['0156_appointment_notices_and_call_list.sql', 'dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb'],
+  ['0162_billing_roles_and_codes.sql', 'e0ed607d716b1f5d0369d24d3b1ccfbb9683bcd2a20e95082b73db6ee434faef'],
+  ['0163_billing_settings_and_price_list.sql', '1f9634f112d5265867509495cfd23afd960e9dc4569a74ccbddd03e2bbe72bde'],
+  ['0164_bills_payments_and_hmo_cover.sql', 'fd5afa5eac706bef924194fed6b031ee99d98852a12f13cc2845603273b0604b'],
+  ['0165_till_days_and_end_of_day.sql', 'bf0ce6d8e68dcb1c61a266e1a1e4061ee01bb78e1af5016b6a72a69b8d71919e'],
+  ['0166_pharmacy_point_of_care_stock.sql', '3441e248f685947a9ffa3477fbefe9132aef846cd4c33b100f5589f2848a369f'],
+  ['0167_billing_and_stock_hooks.sql', '13d953891fbf035d4ef767b718c38b1e490f8819506eacb02520202467980752'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
