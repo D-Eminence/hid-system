@@ -89,7 +89,11 @@ export interface PatientMergeItem {
   target: PatientMergeCard;
   targetPatientId: string;
   moves: PatientMergeMoves;
-  /** ID-8b (0208), approve's answer only: the source's grants (any facility) and pending access requests it ended. */
+  /**
+   * ID-8b (0208), approve's and undo's answers only: the source's grants (any facility) and pending access requests
+   * the command ended. Undo can only find ones made on the source in a race with approve (0 when nothing raced it).
+   * An answer without them (a 0208 that did not count them) is read as 0.
+   */
   grantsClosed?: number;
   requestsClosed?: number;
 }
@@ -337,9 +341,13 @@ export class PatientMergesService {
 
   /**
    * ID-8b (0208): any approver at this facility unlinks a merge within 30
-   * days, with a typed reason. 200 with the merge (`undone`) and `replayed`.
-   * Grants ended at the merge stay ended. While PATIENT_MERGE_APPROVE_ENABLED
-   * is off: 503 MERGE_UNAVAILABLE and one denied row, as in ID-8a.
+   * days, with a typed reason. 200 with the merge (`undone`), how many of the
+   * source's grants and pending access requests undo ended (only what raced
+   * approve can be left; 0 when the database does not answer them), and
+   * `replayed`. Grants ended at the merge stay ended. The database writes
+   * undo's rows, the counts in the source's row; Identity writes none for a
+   * success, as for approve. While PATIENT_MERGE_APPROVE_ENABLED is off: 503
+   * MERGE_UNAVAILABLE and one denied row, as in ID-8a.
    */
   async undo(mergeId: string, input: UndoPatientMergeDto, idempotencyKey: string, context: DataAccessContext) {
     if (!patientMergeApproveEnabled()) return this.unavailable('undo', mergeId, input, context);
@@ -354,7 +362,8 @@ export class PatientMergesService {
       throw await this.refusal(context, PATIENT_MERGE_ACTIONS.undo, error, { mergeId }, input.reason);
     }
     if (!row) throw unavailable();
-    return { ...patientMergeAnswer(row.merge), replayed: row.replayed === true };
+    return { ...patientMergeAnswer(row.merge), grantsClosed: count(row.merge.grantsClosed),
+      requestsClosed: count(row.merge.requestsClosed), replayed: row.replayed === true };
   }
 
   /**

@@ -72,6 +72,31 @@ describe('LabImportsService', () => {
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
 
+  it('ID-8b (F12): opening an import of a record merged into a chart by id authorizes its own patient and answers 403',
+    async () => {
+      // The chart's import list shows it through the link; by id, Identity is asked for the import's own patient, whose
+      // grants ended at the merge, and refuses. A known, tested answer: nothing of the import is read or answered.
+      const mergedRecordId = '50000000-0000-4000-8000-0000000000a1';
+      const queries: string[] = [];
+      const client = { query: jest.fn(async (sql: string) => {
+        queries.push(sql);
+        if (sql.includes('from lab.imported_evidence') && sql.includes('where id=$1')) {
+          return { rows: [{ id: 'b0000000-0000-4000-8000-000000000001', patient_id: mergedRecordId,
+            facility_id: context.facilityId }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }) } as unknown as PoolClient;
+      const database = { withTransaction: async <T>(_context: DataAccessContext,
+        operation: (db: PoolClient) => Promise<T>) => operation(client) } as unknown as DatabaseService;
+      const identity = { authorize: jest.fn().mockResolvedValue({ allowed: false, breakGlass: false }) } as unknown as IdentityService;
+      const audit = { recordWithClient: jest.fn() } as unknown as AuditService;
+      await expect(new LabImportsService(database, identity, audit).get(context, 'b0000000-0000-4000-8000-000000000001'))
+        .rejects.toMatchObject({ status: 403, code: 'LAB_IMPORT_ACCESS_DENIED' });
+      expect(identity.authorize).toHaveBeenCalledWith(mergedRecordId, 'read_records', 'direct-care', context);
+      expect(queries.some((sql) => sql.includes('lab.imported_observations'))).toBe(false);
+      expect(audit.recordWithClient).not.toHaveBeenCalled();
+    });
+
   it('replays the same OCR publication and rejects a mismatched idempotent request', async () => {
     const row = { id: 'b0000000-0000-4000-8000-000000000001', patient_id: command.patientId,
       facility_id: context.facilityId, source_type: 'IMPORTED_EXTERNAL', status: 'accepted',

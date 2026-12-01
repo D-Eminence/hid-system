@@ -4,14 +4,16 @@
 -- dblink extension below. On a migrated database 0208 has run already:
 --   1. busy refusals, first, before this transaction locks any table: each
 --      lock the header declares (SHARE on identity.patient_merges, ACCESS
---      SHARE on the six tables the consent gate's body names) is taken in the
+--      EXCLUSIVE on lab.work_items, ACCESS SHARE on the six tables the consent
+--      gate's body names and on identity.unknown_patients) is taken in the
 --      file's NOWAIT lock step at exactly that mode: a second session
 --      (dblink) holds one of them at a time, while this transaction holds an
 --      earlier file's lock so the file makes one attempt; in the weakest mode
---      that conflicts with it (ROW EXCLUSIVE for SHARE, ACCESS EXCLUSIVE for
---      ACCESS SHARE) the file refuses at once (busy), and in the strongest
---      mode compatible with it (SHARE, EXCLUSIVE) it goes past its lock step
---      and answers "already applied". Then the second session writes to
+--      that conflicts with it (ROW EXCLUSIVE for SHARE, ACCESS SHARE for
+--      ACCESS EXCLUSIVE, ACCESS EXCLUSIVE for ACCESS SHARE) the file refuses
+--      at once (busy), and in the strongest mode compatible with it (SHARE,
+--      EXCLUSIVE; none for ACCESS EXCLUSIVE) it goes past its lock step and
+--      answers "already applied". Then the second session writes to
 --      identity.patient_merges (ROW EXCLUSIVE, as a merge request does): the
 --      file tries for about 5 seconds and refuses with 55P03 "0208: ...
 --      stayed busy for 5 seconds; nothing applied; run the release again at a
@@ -21,29 +23,31 @@
 --      refusals are the messages the runner's dry run retries
 --      (hid-system#306); nothing is applied;
 --   2. a second run answers "already applied" (55000) and changes nothing; a
---      new function missing, the index missing, one replaced body put back,
+--      new function missing, the policy missing, one replaced body put back,
 --      or another identity function named like patient_merge is a half state;
---   3. 0208 taken away for this transaction (its five functions and its index
---      dropped, the five bodies it replaces put back as 0001-0154 left them,
---      each checked by its md5): a half state (the index alone), each pinned
+--   3. 0208 taken away for this transaction (its five functions, its index
+--      and its policy dropped, the five bodies it replaces put back as
+--      0001-0154 left them, each checked by its md5, without compiling them,
+--      so this backend's type cache never builds identity.unknown_patients'
+--      row type before 3g): a half state (the index alone, the policy alone), each pinned
 --      body changed alone (the five it replaces and the twenty-two it calls),
 --      each policy it reads through changed, a table it reads or writes
 --      under forced row-level security or another owner, a hid_ role a member
 --      of the owner, a column changed, the gate's attributes changed, 0207's
---      statuses changed, 0154 or 0207 missing, and an option-A object there
---      each refuse with 55000 and apply nothing; 0208 applies while a second
---      session holds every ehr., lab. and pharmacy. table, and every other
---      table its functions name (identity.patients, identity.unknown_patients,
---      identity.access_requests, identity.own_work_patients,
---      identity.patient_search_refs, identity.registration_cases,
---      identity.patient_identifiers, identity.outreach_health_id_claims,
---      platform.legal_holds, identity.patient_account_deletion_requests,
---      audit.events), in ACCESS EXCLUSIVE (so the file locks none of them,
---      not even for a moment); then 0208 applies: the index, the five functions
---      and the five bodies; it takes no lock beyond its header's, holds every
---      lock its header declares, holds no lock at all on any ehr., lab. or
---      pharmacy. table, and takes ACCESS EXCLUSIVE on nothing; the owners and
---      grants are as it says; a second run answers "already applied".
+--      statuses changed, lab.work_items not forced, 0154 or 0207 missing, and
+--      an option-A object there each refuse with 55000 and apply nothing;
+--      then 3g, in this backend with its type cache still cold (shown: a
+--      field of identity.unknown_patients' row type waits for a lock): with
+--      identity.unknown_patients held by a second session the file refuses
+--      busy at once; with every other table of every schema but the
+--      catalog's held in ACCESS EXCLUSIVE (all but the declared ones) it
+--      applies all the same, so it locks none of them, not even for a moment
+--      while plpgsql's validator builds a %rowtype; then 0208 applies: the
+--      index, the five functions, the five bodies and the policy; it takes no
+--      lock beyond its header's, holds every lock its header declares, holds
+--      no lock on any ehr., lab. or pharmacy. table but lab.work_items, and
+--      takes ACCESS EXCLUSIVE on nothing else; the owners and grants are as it
+--      says; a second run answers "already applied".
 -- The cases are counted in a temporary sequence made before the transaction,
 -- so a case inside a savepoint that is later rolled back still counts.
 -- Fictional values only.
@@ -94,7 +98,7 @@ create function pg_temp.replaced() returns table (signature text, body_md5 text,
     ('identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)', '5c90ad906fc73ddf25a8eef4d1f19129', 'plpgsql', 'stable', 'pg_catalog, pg_temp');
 $$;
 -- What the file makes, in one line: the index, the five new functions, the replaced bodies that are 0208's (not
--- 0001-0154's), and the grants of the helper and the two commands.
+-- 0001-0154's), the grants of the helper and the two commands, and the policy on lab.work_items.
 create function pg_temp.made() returns text language sql as $$
   select (select count(*) from pg_class where relname = 'patient_merges_one_live_link_per_source_ux') || ' index, '
       || (select count(*) from unnest(array['identity.patient_record_ids(uuid)', 'identity.approve_patient_merge(uuid,bigint,text,text)',
@@ -108,11 +112,28 @@ create function pg_temp.made() returns text language sql as $$
            where proc.oid in (to_regprocedure('identity.patient_record_ids(uuid)'),
                               to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)'),
                               to_regprocedure('identity.undo_patient_merge(uuid,bigint,text,text,text)'))
-             and acl.grantee <> proc.proowner) || ' granted';
+             and acl.grantee <> proc.proowner) || ' granted, '
+      || (select count(*) from pg_policy policy_row where policy_row.polrelid = 'lab.work_items'::regclass
+           and policy_row.polname = 'lab_work_items_cancel_check_read') || ' policy';
 $$;
 -- The locks the header declares (pg_locks' names).
 create function pg_temp.declared() returns table (table_name text, mode text) language sql immutable as $$
-  values ('identity.patient_merges', 'ShareLock'), ('identity.consent_grants', 'AccessShareLock'), ('auth.accounts', 'AccessShareLock'), ('identity.purpose_of_use_codes', 'AccessShareLock'), ('identity.consent_directives', 'AccessShareLock'), ('identity.consent_directive_versions', 'AccessShareLock'), ('identity.staff_facility_memberships', 'AccessShareLock');
+  values ('identity.patient_merges', 'ShareLock'), ('lab.work_items', 'AccessExclusiveLock'), ('identity.consent_grants', 'AccessShareLock'), ('auth.accounts', 'AccessShareLock'), ('identity.purpose_of_use_codes', 'AccessShareLock'), ('identity.consent_directives', 'AccessShareLock'), ('identity.consent_directive_versions', 'AccessShareLock'), ('identity.staff_facility_memberships', 'AccessShareLock'), ('identity.unknown_patients', 'AccessShareLock');
+$$;
+-- The declared locks taken first by this transaction, but for one table: so no other session (autovacuum's
+-- truncation, which takes ACCESS EXCLUSIVE for a moment, included) can make a case's run busy where the case expects
+-- it past the lock step while this transaction holds strong locks (one NOWAIT attempt, no retry).
+create function pg_temp.quiet(except_table text) returns void language plpgsql as $$
+declare
+  item record;
+begin
+  for item in select declared.table_name, declared.mode from pg_temp.declared() declared
+               where declared.table_name is distinct from except_table loop
+    execute format('lock table %s in %s mode', item.table_name,
+      case item.mode when 'ShareLock' then 'share' when 'AccessExclusiveLock' then 'access exclusive'
+                     else 'access share' end);
+  end loop;
+end
 $$;
 create function pg_temp.lock_hold(table_name text, hold text) returns void language plpgsql as $$
 begin
@@ -125,8 +146,9 @@ begin
   perform public.dblink_exec('m208_blocker', 'rollback');
 end
 $$;
--- A body changed (a comment added at its end), as a later file would change it.
-create function pg_temp.change_body(signature text) returns void language plpgsql as $$
+-- A body changed (a comment added at its end), as a later file would change it; not compiled, so this backend's type
+-- cache stays cold for 3g.
+create function pg_temp.change_body(signature text) returns void language plpgsql set check_function_bodies = off as $$
 begin
   execute regexp_replace(pg_get_functiondef(signature::regprocedure), '\$function\$\s*$',
     E'-- changed for the suite\n$function$');
@@ -146,10 +168,10 @@ select public.dblink_connect('m208_blocker',
 select public.dblink_exec('m208_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
 set local lock_timeout = '3s';
 select pg_temp.made() as made_before \gset
-select pg_temp.expect('1a1 0208 is applied here', '1 index, 5 functions, 5 replaced, 7 granted', :'made_before');
+select pg_temp.expect('1a1 0208 is applied here', '1 index, 5 functions, 5 replaced, 7 granted, 1 policy', :'made_before');
 -- 1a2. Each declared lock in the two modes its check needs: the other session holds the table; this transaction holds
 -- an earlier file's lock (ehr.catalog_versions in SHARE, as the runner's dry run would), so the file makes one attempt.
-\set hold 'select pg_temp.lock_hold(:''lc_table'', :''lc_hold''); savepoint holding; lock table ehr.catalog_versions in share mode;'
+\set hold 'select pg_temp.lock_hold(:''lc_table'', :''lc_hold''); savepoint holding; select pg_temp.quiet(:''lc_table''); lock table ehr.catalog_versions in share mode;'
 \set check 'rollback to savepoint holding; select pg_temp.lock_release(); select pg_temp.expect(:''lc_case'', :''lc_expected'', pg_temp.answer(:''LAST_ERROR_SQLSTATE'', :''LAST_ERROR_MESSAGE'') || '' | '' || pg_temp.made());'
 \pset tuples_only on
 \pset format unaligned
@@ -223,6 +245,21 @@ select '55000 0208: already applied | ' || :'made_before' as lc_expected \gset
 :hold
 :run0208
 :check
+\set lc_table identity.unknown_patients \set lc_hold 'access exclusive' \set lc_case '1a2 identity.unknown_patients (identify''s and decide''s %rowtype) held in ACCESS EXCLUSIVE: busy at once'
+select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \gset
+:hold
+:run0208
+:check
+\set lc_table identity.unknown_patients \set lc_hold 'exclusive' \set lc_case '1a2 identity.unknown_patients held in EXCLUSIVE: past the lock step'
+select '55000 0208: already applied | ' || :'made_before' as lc_expected \gset
+:hold
+:run0208
+:check
+\set lc_table lab.work_items \set lc_hold 'access share' \set lc_case '1a2 lab.work_items (its new policy) held in ACCESS SHARE (a read): busy at once'
+select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \gset
+:hold
+:run0208
+:check
 \pset format aligned
 \pset tuples_only off
 set local lock_timeout = default;
@@ -260,7 +297,7 @@ select public.dblink_disconnect('m208_blocker') as disconnected \gset
 
 -- 2. A second run.
 select pg_temp.made() as made_applied \gset
-select pg_temp.expect('2a 0208 is applied here', '1 index, 5 functions, 5 replaced, 7 granted', :'made_applied');
+select pg_temp.expect('2a 0208 is applied here', '1 index, 5 functions, 5 replaced, 7 granted, 1 policy', :'made_applied');
 :run0208
 select pg_temp.expect('2b 0208 again: already applied, nothing changed', '55000 0208: already applied | ' || :'made_applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
@@ -289,10 +326,17 @@ rollback to savepoint s2;
 select pg_temp.expect('2f one replaced body not 0208''s: a half state',
   '55000 0208: the schema is not in the reviewed state (part of 0208, or another merge design, is there); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+drop policy lab_work_items_cancel_check_read on lab.work_items;
+:run0208
+rollback to savepoint s2;
+select pg_temp.expect('2g the marker read of lab.work_items missing: a half state',
+  '55000 0208: the schema is not in the reviewed state (part of 0208, or another merge design, is there); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
--- 3. 0208 taken away for this transaction: its functions and index dropped, the five bodies put back as 0001-0154
--- left them (each rebuilt from 0208's text by the exact reverse edits, and checked by its md5).
-create function pg_temp.restore_bodies() returns text language plpgsql as $$
+-- 3. 0208 taken away for this transaction: its functions, index and policy dropped, the five bodies put back as
+-- 0001-0154 left them (each rebuilt from 0208's text by the exact reverse edits, and checked by its md5), without
+-- compiling them (0145's identify and decide declare identity.unknown_patients%rowtype, which 3g needs uncompiled).
+create function pg_temp.restore_bodies() returns text language plpgsql set check_function_bodies = off as $$
 declare
   item record;
   edit record;
@@ -324,16 +368,48 @@ $b$),
 $b$, $b$          select 1
           from identity.records_processing_direct_care_cover(request_patient_id, request_subject,
 $b$),
+    ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', $b$        -- 0208 (ID-8b): the cover tests the kept record's deny directives; the
+        -- source's apply too, read as the cover reads them.
+        and (
+          effective.patient_id = request_patient_id
+          or not exists (
+            select 1
+            from identity.consent_directives source_directive
+            join identity.consent_directive_versions source_version
+              on source_version.directive_id = source_directive.id
+             and source_version.version_no = source_directive.current_version
+            join identity.staff_facility_memberships source_membership
+              on source_membership.id = request_membership_id
+             and source_membership.facility_id = request_facility_id
+            where source_directive.patient_id = request_patient_id
+              and source_version.status = 'active'
+              and source_version.provision_type = 'deny'
+              and source_version.starts_at <= at_time
+              and (source_version.expires_at is null or source_version.expires_at > at_time)
+              and (source_version.facility_id is null or source_version.facility_id = request_facility_id)
+              and (cardinality(source_version.actions) = 0 or request_action = any(source_version.actions))
+              and (cardinality(source_version.purposes) = 0
+                   or source_version.purposes && array['healthcare-operations', 'direct-care']::text[])
+              and (
+                source_version.grantee_type = 'all'
+                or (source_version.grantee_type = 'facility' and source_version.grantee_id = request_facility_id)
+                or (source_version.grantee_type = 'organization'
+                    and source_version.grantee_id = source_membership.organization_id)
+                or (source_version.grantee_type = 'staff' and source_version.grantee_id = source_membership.staff_id)
+              )
+          )
+        )
+$b$, ''),
     ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', $b$    )
-  -- 0208 (ID-8b): the effective patient, looked up inline. For read_records, a record merged into another (a
-  -- live link: its identity.patient_merges row with status merged) is read on the kept record's grants,
-  -- break-glass and records-processing cover, and the deny directives of both records apply; for anything
-  -- else, and for a record with no live link, the requested patient itself. Always one row.
+  -- 0208 (ID-8b): the effective patient, looked up inline. A record merged into another (a live link: its
+  -- identity.patient_merges row with status merged) is read and written on the kept record's grants, break-glass
+  -- (read only, as above) and records-processing cover, and the deny directives of both records apply; a grant on
+  -- the merged record itself opens nothing. The gate answers no other action (its first test). A record with no
+  -- live link is the requested patient itself. Always one row.
   from (select coalesce(
           (select merge_row.target_patient_id
              from identity.patient_merges merge_row
-            where request_action = 'read_records'
-              and merge_row.source_patient_id = request_patient_id
+            where merge_row.source_patient_id = request_patient_id
               and merge_row.status = 'merged'),
           request_patient_id) as patient_id) effective
 $b$, $b$    )
@@ -425,14 +501,25 @@ drop function identity.patient_record_ids(uuid), identity.approve_patient_merge(
   identity.undo_patient_merge(uuid, bigint, text, text, text), identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid);
 drop index identity.patient_merges_one_live_link_per_source_ux;
+drop policy lab_work_items_cancel_check_read on lab.work_items;
 select pg_temp.made() as made_away \gset
-select pg_temp.expect('3b the state before 0208, for this transaction', '0 index, 0 functions, 0 replaced, 0 granted', :'made_away');
+select pg_temp.expect('3b the state before 0208, for this transaction', '0 index, 0 functions, 0 replaced, 0 granted, 0 policy', :'made_away');
+-- 3b2-3e run with this transaction holding strong locks (one attempt each): it holds every declared lock first, until
+-- 3g, which needs identity.unknown_patients free.
+savepoint quiet;
+select pg_temp.quiet(null);
 savepoint s3;
 create unique index patient_merges_one_live_link_per_source_ux on identity.patient_merges (source_patient_id)
   where status = 'merged';
 :run0208
 rollback to savepoint s3;
 select pg_temp.expect('3b2 a half state (the index alone) is refused, nothing applied',
+  '55000 0208: the schema is not in the reviewed state (part of 0208, or another merge design, is there); nothing applied | '
+  || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+create policy lab_work_items_cancel_check_read on lab.work_items for select using (false);
+:run0208
+rollback to savepoint s3;
+select pg_temp.expect('3b5 a half state (the policy alone) is refused, nothing applied',
   '55000 0208: the schema is not in the reviewed state (part of 0208, or another merge design, is there); nothing applied | '
   || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 create table identity.patient_merge_moves (id uuid);
@@ -683,6 +770,24 @@ rollback to savepoint s3;
 select pg_temp.expect('3e7 0207''s statuses changed: refused',
   '55000 0208: identity.patient_merges'' statuses are not as 0207 left them | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter table lab.work_items no force row level security;
+:run0208
+rollback to savepoint s3;
+select pg_temp.expect('3e10 lab.work_items not forced (the marker read relies on it): refused',
+  '55000 0208: these tables are not the consent gate owner''s as this file reads them: lab.work_items | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter table lab.work_items rename column source_ehr_order_id to source_order_id;
+:run0208
+rollback to savepoint s3;
+select pg_temp.expect('3e11 the column that ties a work item to its request renamed: refused',
+  '55000 0208: these columns are not as 0001-0154 and 0207 left them: lab.work_items.source_ehr_order_id | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+revoke execute on function ehr.unknown_patient_cancel_scan_open() from public;
+:run0208
+rollback to savepoint s3;
+select pg_temp.expect('3e12 0145''s marker test not executable by PUBLIC (every reader of lab.work_items plans it): refused',
+  '55000 0208: ehr.unknown_patient_cancel_scan_open() is not executable by PUBLIC as 0145 left it | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop table pharmacy.refill_scans;
 :run0208
 rollback to savepoint s3;
@@ -696,11 +801,17 @@ select pg_temp.expect('3e9 0207 not applied (its request missing): refused',
   '55000 0208: 0001-0154 and 0207 must be applied first | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
+rollback to savepoint quiet;
+savepoint s3;
+
 -- 3g. Not even for a moment: a lock taken and released inside the run is gone from pg_locks afterwards (3h-3l cannot
--- see it), so a second session holds the tables while the file runs. Every ehr., lab. and pharmacy. table and every
--- other table the file's functions name, in ACCESS EXCLUSIVE: the file applies, with lock_timeout set so a wait would
--- fail the case instead of hanging. (The declared tables' busy refusals are 1's: here this transaction holds them
--- already, having put the gate back and dropped the index.)
+-- see it), so a second session holds the tables while the file runs, in this backend, whose type cache has not built
+-- identity.unknown_patients' row type (nothing here compiled 0145's or 0208's identify or decide: 3a and 3c put
+-- bodies back without compiling them), as the runner's new connection has not. Shown first: a field of that row type
+-- waits for the second session's lock. Then, with identity.unknown_patients held, the file refuses busy at once (this
+-- transaction holds identity.patient_merges since it dropped the index); with every other table of every schema but
+-- the catalog's held in ACCESS EXCLUSIVE (all but the nine declared tables), it applies all the same, with
+-- lock_timeout set so a wait would fail the case instead of hanging.
 \if :m208_dblink_available
 select public.dblink_connect('m208_blocker',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
@@ -708,24 +819,40 @@ select public.dblink_connect('m208_blocker',
          current_setting('port'))) as connected \gset
 select public.dblink_exec('m208_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
 select blocker.pid as blocker_pid from public.dblink('m208_blocker', 'select pg_backend_pid()') as blocker(pid integer) \gset
+create function pg_temp.state_of(statement text) returns text language plpgsql as $$
+begin
+  execute statement;
+  return 'ok';
+exception when others then
+  return sqlstate;
+end
+$$;
+select pg_temp.lock_hold('identity.unknown_patients', 'access exclusive');
+savepoint cold;
+set local lock_timeout = '1s';
+select pg_temp.expect('3g0 this backend''s type cache is cold for identity.unknown_patients (a field of its row type waits)',
+  '55P03', pg_temp.state_of('select (null::identity.unknown_patients).patient_id'));
+rollback to savepoint cold;
 set local lock_timeout = '3s';
+select clock_timestamp() as cold_started \gset
+:run0208
+select pg_temp.expect('3g1 identity.unknown_patients held by another session: the file refuses busy at once, not a lock timeout',
+  'busy refusal: so it does not wait | ' || :'made_away' || ' | at once',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | '
+  || case when clock_timestamp() - :'cold_started'::timestamptz < interval '1 second' then 'at once' else 'waited' end);
+select pg_temp.lock_release();
 select string_agg(format('%I.%I', namespace.nspname, relation.relname), ', ' order by namespace.nspname, relation.relname)
          as held_tables,
        count(*) as held_count
   from pg_class relation join pg_namespace namespace on namespace.oid = relation.relnamespace
- where relation.relkind in ('r', 'p')
-   and (namespace.nspname in ('ehr', 'lab', 'pharmacy')
-        or relation.oid in ('identity.patients'::regclass, 'identity.unknown_patients'::regclass,
-                            'identity.access_requests'::regclass, 'identity.own_work_patients'::regclass,
-                            'identity.patient_search_refs'::regclass, 'identity.registration_cases'::regclass,
-                            'identity.patient_identifiers'::regclass, 'identity.outreach_health_id_claims'::regclass,
-                            'platform.legal_holds'::regclass, 'identity.patient_account_deletion_requests'::regclass,
-                            'audit.events'::regclass)) \gset
+ where relation.relkind in ('r', 'p') and relation.relpersistence <> 't'
+   and namespace.nspname not in ('pg_catalog', 'information_schema') and namespace.nspname !~ '^pg_'
+   and not exists (select 1 from pg_temp.declared() declared where declared.table_name = namespace.nspname || '.' || relation.relname) \gset
 select public.dblink_exec('m208_blocker', 'begin') as began \gset
 select public.dblink_exec('m208_blocker', 'lock table ' || :'held_tables' || ' in access exclusive mode nowait') as held \gset
 :run0208
-select pg_temp.expect('3g1 every ehr., lab. and pharmacy. table and every other table its functions name held in ACCESS EXCLUSIVE by another session: 0208 applies all the same',
-  'applied | 1 index, 5 functions, 5 replaced, 7 granted | held ' || :'held_count' || ' of ' || :'held_count',
+select pg_temp.expect('3g2 every table of every schema but the catalog''s, all but the declared ones, held in ACCESS EXCLUSIVE by another session: 0208 applies all the same',
+  'applied | 1 index, 5 functions, 5 replaced, 7 granted, 1 policy | held ' || :'held_count' || ' of ' || :'held_count',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | held '
   || (select count(*) from pg_locks held join pg_class relation on relation.oid = held.relation
        where held.pid = :blocker_pid and held.locktype = 'relation' and held.granted and held.mode = 'AccessExclusiveLock'
@@ -733,7 +860,7 @@ select pg_temp.expect('3g1 every ehr., lab. and pharmacy. table and every other 
   || ' of ' || :'held_count');
 rollback to savepoint s3;
 select pg_temp.lock_release();
-select pg_temp.expect('3g2 that run is rolled back with its savepoint', :'made_away', pg_temp.made());
+select pg_temp.expect('3g3 that run is rolled back with its savepoint', :'made_away', pg_temp.made());
 select public.dblink_disconnect('m208_blocker') as disconnected \gset
 set local lock_timeout = default;
 \else
@@ -761,7 +888,7 @@ select pg_temp.record_locks('before');
 :run0208
 select pg_temp.record_locks('after');
 select pg_temp.expect('3h 0208 applies: the index, the five functions, the five bodies, seven grants',
-  'applied | 1 index, 5 functions, 5 replaced, 7 granted', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+  'applied | 1 index, 5 functions, 5 replaced, 7 granted, 1 policy', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 select pg_temp.expect('3i 0208 takes no lock beyond its header''s (on the tables that were there before it)', '',
   coalesce((select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
               from (select after_run.table_name, after_run.mode from locks_seen after_run where after_run.label = 'after'
@@ -775,12 +902,13 @@ select pg_temp.expect('3j and holds every lock its header declares', '',
               from pg_temp.declared() declared
              where not exists (select 1 from locks_seen held where held.label = 'after'
                                 and held.table_name = declared.table_name and held.mode = declared.mode)), ''));
-select pg_temp.expect('3k no lock at all on any ehr., lab. or pharmacy. table after the run', '',
+select pg_temp.expect('3k no lock at all on any ehr., lab. or pharmacy. table after the run but lab.work_items (its policy)', '',
   coalesce((select string_agg(distinct held.table_name, ', ') from locks_seen held
-             where held.label = 'after' and split_part(held.table_name, '.', 1) in ('ehr', 'lab', 'pharmacy')), ''));
--- (This transaction holds identity.patient_merges in ACCESS EXCLUSIVE since it dropped the index above, so 3l sees the
--- run's locks on the other tables; on identity.patient_merges the run asks SHARE, which 3j shows held, and 3i shows it
--- asks nothing stronger anywhere else.)
+             where held.label = 'after' and split_part(held.table_name, '.', 1) in ('ehr', 'lab', 'pharmacy')
+               and held.table_name <> 'lab.work_items'), ''));
+-- (This transaction holds identity.patient_merges and lab.work_items in ACCESS EXCLUSIVE since it dropped the index
+-- and the policy above, so 3l sees the run's locks on the other tables; on identity.patient_merges the run asks SHARE
+-- and on lab.work_items ACCESS EXCLUSIVE, which 3j shows held, and 3i shows it asks nothing stronger anywhere else.)
 select pg_temp.expect('3l ACCESS EXCLUSIVE on no table by the run', '',
   coalesce((select string_agg(after_run.table_name, ', ') from locks_seen after_run
              where after_run.label = 'after' and after_run.mode = 'AccessExclusiveLock'

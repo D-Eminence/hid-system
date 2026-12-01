@@ -196,7 +196,8 @@ export class PatientChatService {
       details:{sourceCount:selection.sources.length,citationsValid:valid,complete:coverage.complete}}));
     const sources=valid?selection.sources.map((source,index)=>({...binding(source),number:index+1,title:source.title,
         recordedAt:source.recordedAt,effectiveAt:source.effectiveAt,provenance:source.provenance,quality:source.quality,
-        origin:source.origin,originLabel:originLabel(source.origin,audience)})):[];
+        origin:source.origin,originLabel:originLabel(source.origin,audience),
+        ...(source.fromMergedRecord?{fromMergedRecord:true as const}:{})})):[];
     if(audience==='staff'||!valid)return {reply:{status:'ready',answer:valid?generated:NO_GROUNDED_ANSWER,coverage,sources},selected:[]};
     const selected=selection.sources.map(binding);
     // Patient: the server, not the model, adds the follow-up lines for what the answer cites,

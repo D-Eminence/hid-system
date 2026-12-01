@@ -12,6 +12,7 @@ import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } 
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import { correctionRecordPatient, isChartPatient, mergedCorrectionDetails } from '../shared/merged-record-correction';
 import { lagosCalendarDate, lagosDaySql, VISIT_DAY_TIME_ZONE } from './lagos-day';
 
 export interface EncounterRow extends QueryResultRow {
@@ -104,6 +105,17 @@ function mayStartOrFinish(input: UpdateEncounterDto): boolean {
   if (input.chiefComplaint !== undefined) return false;
   return (input.status === EncounterStatus.InProgress && input.endedAt === undefined)
     || input.status === EncounterStatus.Completed;
+}
+
+/**
+ * ID-8b, Q1: whether an update is the named correction "end the visit" (to
+ * completed, or to cancelled, with at most its end time): the only update that
+ * may reach a visit of a record linked to the chart by a merge
+ * (shared/merged-record-correction.ts).
+ */
+export function isEncounterCorrection(input: UpdateEncounterDto): boolean {
+  return (input.status === EncounterStatus.Completed || input.status === EncounterStatus.Cancelled)
+    && input.chiefComplaint === undefined;
 }
 
 @Injectable()
@@ -306,14 +318,27 @@ export class EncountersService {
     if (!hasTypedReason(input.changeReason) && !mayStartOrFinish(input)) {
       return Promise.reject(changeReasonRequired());
     }
+    // ID-8b, Q1: only "end the visit" may reach a linked record's visit. Any other update looks on the chart
+    // patient alone, as before, so a linked record's visit answers 404 to it.
+    const correction = isEncounterCorrection(input);
     return this.repository.run(
       context,
       patientId,
       'write_records',
       { action: 'ehr.encounter.update', resourceType: 'encounter', resourceId: encounterId },
       async (client) => {
-        const current = await this.lockRow(client, patientId, context.facilityId, encounterId);
+        // The visit's own patient: the chart patient's, or for "end the visit" possibly a linked record's.
+        // Every statement below names it, as it names the chart patient for the chart's own visit.
+        const recordPatientId = correction
+          ? this.recordPatient(await correctionRecordPatient(client, 'encounters', encounterId, patientId,
+            context.facilityId))
+          : patientId;
+        const current = await this.lockRow(client, recordPatientId, context.facilityId, encounterId);
         if (input.status && input.status !== current.status && !TRANSITIONS[current.status].includes(input.status)) {
+          throw new DomainProblem(409, 'INVALID_ENCOUNTER_TRANSITION', 'Encounter status transition is not allowed');
+        }
+        // A linked record's visit takes the named change itself, never the same status again.
+        if (!isChartPatient(recordPatientId, patientId) && input.status === current.status) {
           throw new DomainProblem(409, 'INVALID_ENCOUNTER_TRANSITION', 'Encounter status transition is not allowed');
         }
         const completedInError = current.status === EncounterStatus.Completed
@@ -339,7 +364,7 @@ export class EncountersService {
             input.endedAt ?? null,
             input.chiefComplaint ?? null,
             encounterId,
-            patientId,
+            recordPatientId,
             context.facilityId,
             input.expectedRowVersion,
           ],
@@ -348,9 +373,12 @@ export class EncountersService {
         if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'Encounter changed since it was loaded');
         return { value: row, resourceId: encounterId,
           details: { rowVersion: row.rowVersion, ...reasonDetails,
-            ...(completedInError ? { completedVisitEnteredInError: true } : {}) } };
+            ...(completedInError ? { completedVisitEnteredInError: true } : {}),
+            ...mergedCorrectionDetails(recordPatientId, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => (correction
+        ? this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId)
+        : this.repository.encounterExists(client, encounterId, patientId, context.facilityId)),
     );
   }
 
@@ -503,6 +531,12 @@ export class EncountersService {
   private single(row: EncounterRow | undefined): EncounterRow {
     if (!row) throw new DomainProblem(404, 'ENCOUNTER_NOT_FOUND', 'Encounter was not found');
     return row;
+  }
+
+  /** The patient of the visit a named correction found (ID-8b, Q1); 404 as for any visit not found. */
+  private recordPatient(recordPatientId: string | undefined): string {
+    if (recordPatientId === undefined) throw new DomainProblem(404, 'ENCOUNTER_NOT_FOUND', 'Encounter was not found');
+    return recordPatientId;
   }
 
   /**

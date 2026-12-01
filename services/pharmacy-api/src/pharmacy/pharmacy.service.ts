@@ -1233,6 +1233,9 @@ export class PharmacyService {
         'select * from pharmacy.imported_medication_evidence where id=$1', [id])).rows[0];
       if (!row) throw new DomainProblem(404, 'PHARMACY_IMPORT_NOT_FOUND',
         'Imported medication evidence was not found');
+      // ID-8b (F12, a known answer): authorized as the import's own patient. An import of a record merged into a chart
+      // (which listImports shows through the link) answers 403 here: that record's grants ended at the merge, and
+      // Identity needs a grant on the exact patient asked for.
       await this.authorize(row.patient_id, context, 'read_records');
       await this.audit.recordWithClient(client, context, 'pharmacy.import.read', {
         patientId: row.patient_id, resourceType: 'pharmacy-imported-medication-evidence', resourceId: row.id,

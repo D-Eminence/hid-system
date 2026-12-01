@@ -2864,12 +2864,12 @@ Status: planned, not live.
 
 **Corrections, ID-8b (owner, 1 December 2026: "link with Ola's condition"; Rahman's design note on #258).** A merge is a **link**, not a move. Where the text below says rows move, a manifest is kept, or undo moves rows back, read it as corrected here; docs/INTERFACE_CONTRACT.md sections ID-8a and ID-8b are what is built:
 - **Nothing moves.** Every row stays on the source. Approve sets 0207's `identity.patient_merges` row to `merged` (a live link) and undo sets it to `undone`. There is no `identity.patient_merge_moves` table and no `identity.patients.merged_into_patient_id` column.
-- **Reads follow the link:** the consent gate maps a live source to its kept record for `read_records` only (the kept record's grants, break-glass and cover decide; both records' deny directives apply), and the EHR, Lab and Pharmacy reads take `identity.patient_record_ids`. Approve stays closed behind identity-api's `PATIENT_MERGE_APPROVE_ENABLED` (default off, 503 `MERGE_UNAVAILABLE`) until the reads of allergies, medicines, diagnoses, results, alerts and visits all follow the link, each pinned by a suite case (Ola's condition).
+- **Reads follow the link:** the consent gate maps a live source to its kept record for `read_records` and `write_records` (the kept record's grants, break-glass and cover decide; a grant that names the source opens nothing; both records' deny directives apply), and the EHR, Lab and Pharmacy reads take `identity.patient_record_ids`. Identity's authorize refuses the source itself for every scope and purpose. Approve stays closed behind identity-api's `PATIENT_MERGE_APPROVE_ENABLED` (default off, 503 `MERGE_UNAVAILABLE`) until the reads of allergies, medicines, diagnoses, results, alerts and visits all follow the link, each pinned by a suite case (Ola's condition).
 - **The chart says so:** the chart summary answers `mergedRecords: { included, count }` and each row `fromMergedRecord`; the patient lookup and the open-patient card answer `mergedRecords` too.
 - **Refusals:** `MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` is dropped (nothing moves under another facility's work). New: `MERGE_CHAIN` (the source is the kept record of a live link), `MERGE_SOURCE_HELD` (a legal hold on the source), `MERGE_TARGET_DELETION_PENDING`, `MERGE_SOURCE_IN_CARE` (with `open`: what is still open on the source; nothing is closed automatically), and for undo `MERGE_NOT_MERGED` besides `MERGE_UNDO_EXPIRED`.
-- **Undo** unlinks: the source is active again, its ended grants are not restored, and rows written on the kept record since stay there. Any approver at the facility may undo, with a typed reason.
+- **Undo** unlinks: the source is active again, its ended grants are not restored, and rows written on the kept record since stay there. Any approver at the facility may undo, with a typed reason. Undo also revokes any grant, and expires any access request, made on the source in a race with approve; its answer counts them (`grantsClosed`, `requestsClosed`).
 - **The counts** (`moves`) are the source's EHR rows in eight categories; lab results, dispensings and imported records are not counted.
-- **Answers to the note's questions as built:** writes are not mapped (Q1 open); the patient's own portal shows no linked rows, only `records_merged_in` and `records_merge_undone` in the access log (Q3); the source's pending access requests become `expired` (Q5); order routes do not follow the link (Q7); notices and bills keep the order's own patient (Q9).
+- **Answers to the note's questions as built (the owner accepted Q1 and Q4 to Q9):** the kept record's chart may correct the source's existing rows by five named state changes only: stop or hold a medicine, mark an allergy or a diagnosis entered in error, cancel an open lab request, end the source's visit (Q1); the patient's own portal shows no linked rows, only `records_merged_in` and `records_merge_undone` in the access log (Q3); approve refuses a source still in care and closes nothing (Q4); the source's pending access requests become `expired` (Q5); order routes do not follow the link (Q7); notices name the kept record, which is ORD-11's work, and until then keep the order's own patient; bills stay on the source (Q9).
 
 The work is in two parts, as in the plan:
 - **ID-8a:** merge requests and the review list.
@@ -2955,7 +2955,7 @@ What a merge does (ID-8b). **Superseded by the link (see Corrections above): the
 - **Refusals:** ~~a source with an order sent to another facility that is still open (contract sections 21-24) is refused~~ dropped under the link: nothing moves, so the other facility's work never changes patient under it. Approve refuses a source still in care instead (`MERGE_SOURCE_IN_CARE`).
 - **The target patient's access log:** when the target has a login, `GET /api/v1/identity/me/access-log` gains `records_merged_in` ("Records from <facility> were added to your Health ID") and, after an undo, `records_merge_undone`.
 
-What an undo does (corrected for ID-8b: it unlinks. Only these hold: rows added to the target since stay there, the source is active again, and ended grants are not restored. Nothing moves back, no manifest is kept, and the answer counts nothing):
+What an undo does (corrected for ID-8b: it unlinks. Only these hold: rows added to the target since stay there, the source is active again, and ended grants are not restored. Nothing moves back, and no manifest is kept. The answer counts only the grants and access requests undo ends that were made on the source in a race with approve, as `grantsClosed` and `requestsClosed`):
 - It moves every manifest row back. It also moves back any row added after the merge that hangs off a moved row (for example a result on a moved lab request), found through the same foreign-key list.
 - Other rows added to the target after the merge stay there. The answer counts them.
 - The source becomes active again, as it was.
@@ -3003,6 +3003,7 @@ Audit:
   - Show "Undo merge" until `undoUntil`.
   - (ID-8b) On `MERGE_SOURCE_IN_CARE`, list what `open` names (waiting list, emergency department, appointments, lab work, pharmacy work, consultation draft) so the desk can finish them first.
   - (ID-8b) In the kept record's chart header, when `mergedRecords.included`, say "Includes records from a merged record", and mark each row with `fromMergedRecord`.
+  - (ID-8b) On a merged record's row (`fromMergedRecord`, or a `patientId` that is not the chart's), offer only the five named corrections (Q1).
 - Under ID-6's `NIN_ON_ANOTHER_RECORD` and ID-7's `sent_for_review`, link to "Ask to merge".
 
 **Before this ships (Release B and earlier):**
@@ -3743,7 +3744,7 @@ Audit:
 ### Depends on
 
 - ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (no refill notices).
-- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record.
+- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. (Corrected for ID-8b: a merge links and moves nothing, so there is no foreign-key coverage. Under Q9 notices name the kept record; 0208 leaves notices as they are, so naming the kept record is this package's work. Its migration applies before 0208, or is re-pinned to 0208's consent gate.)
 - Q128 A (owner decision, 19 Nov 2026).
 
 ### Target
@@ -4095,7 +4096,7 @@ Rules for the screens:
 ### Depends on
 
 - EHR-C7 / 0135 (waiting list), 0131 (own facility), 0132 (search `matchRef`), SX-9 (names), 0037 (inbox), 0097 (web push), 0114 (department codes, facility contacts).
-- ID-8 (Release C): a merge must move or cancel the source record's booked appointments. Until then, check-in after a merge answers `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`.
+- ID-8 (Release C): a merge must move or cancel the source record's booked appointments. Until then, check-in after a merge answers `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`. (Corrected for ID-8b: approve refuses a source with an appointment booked for later, `MERGE_SOURCE_IN_CARE` with `appointments`, and moves or cancels nothing.)
 - Not blocking: point-of-care billing (deposits later), Telemedicine and Referrals (later bookings).
 
 ### Clinical lead checklist (before real patients)

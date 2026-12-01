@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
-import { chartRecordIds, chartRecordSql } from '../shared/patient-record-ids';
+import { chartRecordIds, chartRecordSql, type MergedReadDetails } from '../shared/patient-record-ids';
 import type { AllergyMatch } from './allergy-match';
 import { checkMedicineAgainstAllergies, lockPatientAllergies, patientReportedTerm, warningToken } from './allergy-reader';
 import { type AllergyAcknowledgementDto, isValidAcknowledgementReason, WARNING_TOKEN } from './allergies.dto';
@@ -107,6 +107,18 @@ export async function requireAllergyReadAccess(
 }
 
 /**
+ * What the prescribing allergy check answers: the matches the reason covers
+ * (empty: nothing to record), and the audit details of what it read (ID-8b:
+ * `viaMerge` and the linked records whose allergies it read; none when every
+ * allergy read is the chart patient's own), which the caller adds to its
+ * command's audit row.
+ */
+export interface PrescriptionAllergyCheck {
+  matches: AllergyMatch[];
+  mergedRead: MergedReadDetails;
+}
+
+/**
  * The allergy check before a prescription is written as, or becomes, active,
  * and before it leaves the prescriber (sent to another facility or handed to
  * this facility's pharmacy) (0117). Answers the matches the reason covers
@@ -127,18 +139,20 @@ export async function checkPrescriptionAllergies(
   medicine: { display: string; code?: string | null },
   acknowledgement: AllergyAcknowledgementDto | undefined,
   prescriptionId?: string,
-): Promise<AllergyMatch[]> {
+): Promise<PrescriptionAllergyCheck> {
   // Serialized with recording an allergy for this patient, in the transaction that writes the prescription.
   await lockPatientAllergies(client, patientId);
   // After the lock, right before the reads it guards: the check takes no lock (the lock order is
   // unchanged), and under READ COMMITTED no lock wait lies between it and the reads.
   await requireAllergyReadAccess(client, context, patientId);
-  const matches = await checkMedicineAgainstAllergies(client, patientId, context.facilityId, medicine);
-  if (matches.length === 0) return [];
-  if (prescriptionId && await allCovered(client, context, patientId, prescriptionId, matches)) return [];
+  const { matches, mergedRead } = await checkMedicineAgainstAllergies(client, patientId, context.facilityId, medicine);
+  if (matches.length === 0) return { matches: [], mergedRead };
+  if (prescriptionId && await allCovered(client, context, patientId, prescriptionId, matches)) {
+    return { matches: [], mergedRead };
+  }
   const failures = acknowledgementFailures(acknowledgement, warningToken(matches, medicine));
   if (failures.length > 0) throw allergyAcknowledgementRequired(matches, medicine, failures);
-  return matches;
+  return { matches, mergedRead };
 }
 
 async function allCovered(

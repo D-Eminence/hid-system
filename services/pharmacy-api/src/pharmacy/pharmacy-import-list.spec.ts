@@ -159,6 +159,20 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
  * with viaMerge and the linked ids. A schema without 0208 lists the chart
  * patient's alone.
  */
+describe('ID-8b (F12): opening an import of a record merged into a chart by id', () => {
+  it('authorizes the import\'s own patient and answers 403, auditing and answering nothing of it', async () => {
+    // The chart's list shows it through the link; by id, Identity is asked for the import's own patient, whose grants
+    // ended at the merge, and refuses. A known, tested answer.
+    const merged = row(1, { patient_id: ids.otherPatient });
+    const { service, identity, audit, query } = harness([], { allowed: false, breakGlass: false });
+    query.mockImplementation(async (sql: string) => (sql.includes('from pharmacy.imported_medication_evidence where id=$1')
+      ? { rows: [merged] } : { rows: [] }));
+    await expect(service.getImport(context, merged.id)).rejects.toMatchObject({ status: 403, code: 'PHARMACY_ACCESS_DENIED' });
+    expect(identity.authorize).toHaveBeenCalledWith(ids.otherPatient, 'read_records', context);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+});
+
 describe('ID-8b: imported medicines of a record linked to the chart', () => {
   const source = '123e4567-e89b-42d3-a456-42661417400d';
   const chart = [ids.patient, source];

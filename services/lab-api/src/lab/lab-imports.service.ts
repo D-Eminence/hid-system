@@ -71,6 +71,9 @@ export class LabImportsService {
   async get(context: DataAccessContext, importId: string) {
     return this.database.withTransaction(context, async (client) => {
       const row = await this.find(client, importId);
+      // ID-8b (F12, a known answer): authorized as the import's own patient. An import of a record merged into a chart
+      // (which the chart's import list shows through the link) answers 403 here: that record's grants ended at the
+      // merge, and Identity needs a grant on the exact patient asked for.
       await this.authorize(row.patient_id, context, 'read_records');
       const observations = await client.query(
         `select ${OBSERVATION_COLUMNS} from lab.imported_observations where import_id=$1 order by "ordinal"`, [row.id]);

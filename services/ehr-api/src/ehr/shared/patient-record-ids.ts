@@ -90,13 +90,40 @@ export function chartRecordSql(client: PoolClient, sql: string): string {
 }
 
 /**
+ * The records linked to the chart patient ($1) by a live merge whose rows the
+ * chart reads (the helper's answer less the chart patient), oldest link
+ * first. Chart-summary's MERGED_RECORDS_SQL.
+ */
+export const LINKED_RECORD_IDS_SQL = `select coalesce(ids[2:], '{}'::uuid[])::text[] as "sourcePatientIds"
+  from (select ${chartRecordIds(1)} as ids) chart`;
+
+/**
+ * The records linked to the chart (LINKED_RECORD_IDS_SQL), for a read whose
+ * rows do not say whose they are; none on a schema without 0208 (no
+ * statement is sent there).
+ */
+export async function linkedRecordIds(client: PoolClient, chartPatientId: string): Promise<string[]> {
+  if (!patientRecordLink(client)) return [];
+  const result = await client.query<{ sourcePatientIds: string[] | null }>(LINKED_RECORD_IDS_SQL, [chartPatientId]);
+  return result.rows[0]?.sourcePatientIds ?? [];
+}
+
+/** The audit details of a read that reached every linked record (linkedRecordIds): as mergedReadDetails. */
+export function linkedReadDetails(sourcePatientIds: readonly string[]): MergedReadDetails {
+  const sources = [...new Set(sourcePatientIds.map((id) => id.toLowerCase()))].sort();
+  return sources.length === 0 ? {} : { viaMerge: true, sourcePatientIds: sources };
+}
+
+/** What a read that reached linked records adds to its audit details (mergedReadDetails). */
+export type MergedReadDetails = { viaMerge?: true; sourcePatientIds?: string[] };
+
+/**
  * The audit details of a read that may have reached linked records: none when
  * every row is the chart patient's own; otherwise `viaMerge` and the linked
  * records read (ids only, sorted), as the design note's audit rule says.
  * Rows without a patient id count as the chart patient's.
  */
-export function mergedReadDetails(rows: readonly { patientId?: unknown }[], chartPatientId: string):
-  { viaMerge?: true; sourcePatientIds?: string[] } {
+export function mergedReadDetails(rows: readonly { patientId?: unknown }[], chartPatientId: string): MergedReadDetails {
   const chart = chartPatientId.toLowerCase();
   const sources = new Set<string>();
   for (const row of rows) {

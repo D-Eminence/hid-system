@@ -1742,7 +1742,7 @@ insert into d18_pins values
   -- live merge link inline (no new function reached): its body once 0208 is
   -- applied.
   ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
-   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '38da7d3bfc6c78d30a1f4ad5640ba07a'
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '803a2aba05d413eaffb69976babba7c0'
         else '732d11892dd4e27e1ff9093ae3b7de5a' end),
   ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
   ('identity.lock_self_service_application(uuid)', '4eeb309085494a7652c19e7d6365e131'),

@@ -46,7 +46,10 @@ function fakeClient(answers: [RegExp, unknown[]][]) {
   const calls: { sql: string; values: unknown[] }[] = [];
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     calls.push({ sql, values });
-    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]]]
+    // ID-8b, Q1: a named correction first finds its row's patient through the chart's record ids; here,
+    // always the chart patient's own row.
+    const answer = [...answers, [/ehr\.context_allows\(/, [{ allowed: true }]] as [RegExp, unknown[]],
+      [/^select patient_id::text as "patientId" from ehr\./, [{ patientId }]] as [RegExp, unknown[]]]
       .find(([pattern]) => pattern.test(sql));
     return { rows: answer ? answer[1] : [], rowCount: answer ? answer[1].length : 0 };
   });
@@ -559,7 +562,9 @@ describe('an allergy marked entered in error, across facilities and beside an ac
         return { rows: [{ ...row }], rowCount: 1 };
       }
       if (/from ehr\.recorded_allergies/.test(sql)) {
-        const byId = /where id = \$1 and patient_id = \$2/.test(sql);
+        // By id: on the row's own patient (the lock) or, ID-8b, through the chart's record ids (here the chart alone).
+        const byId = /where id = \$1 and patient_id = (\$2|any\(\(select identity\.patient_record_ids\(\$2::uuid\)\)::uuid\[\]\))/
+          .test(sql);
         const activeOnly = /status = 'active'/.test(sql);
         const found = rows.filter((row) => (byId ? row.id === values[0] && row.patientId === values[1]
           : row.patientId === values[0]) && (!activeOnly || row.status === 'active'));

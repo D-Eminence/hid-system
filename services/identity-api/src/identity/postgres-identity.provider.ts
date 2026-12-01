@@ -29,6 +29,31 @@ interface PatientRow {
 export const RECORD_KIND_PRESENT_SQL = `select to_regprocedure('identity.patient_record_kind(uuid)') is not null as present`;
 export const RECORD_KIND_SQL = 'select identity.patient_record_kind($1::uuid) as record_kind';
 
+/**
+ * The consent gate's answer and, in the same statement, whether the patient
+ * is a merged record.
+ *
+ * ID-8b (0208): approve sets the source of a merge to status 'merged'. Its
+ * chart is then reached only through the kept record: the link shows the
+ * source's rows on the kept record's chart, under the kept record's basis.
+ * So a merged record is never authorized itself, for any scope or purpose,
+ * whatever grant rows name it. Approve ends every grant on the source, but a
+ * grant made while approve runs (its maker read the source as active before
+ * approve wrote) can survive the merge; it must not reopen the source here.
+ * Undo makes the source active again and ends any such grant.
+ *
+ * The status is read under the session's row security, as the member at the
+ * facility: the merged row is visible to a member who may read the kept
+ * record (through the link) and to a member with a registration permission
+ * here. Where it is not visible, the gate alone decides, and 0208's gate
+ * answers a merged record on the kept record's basis, never on a grant that
+ * names the merged record. Other statuses are not read here: they decide as
+ * before.
+ */
+export const AUTHORIZATION_GATE_SQL = `select identity.has_active_consent_grant($1, $2, $3, $4, $5, $6, clock_timestamp()) as allowed,
+       exists (select 1 from identity.patients patient_row
+                where patient_row.id = $1 and patient_row.status = 'merged') as merged`;
+
 interface GrantRow {
   id: string;
   scope: 'read_records' | 'write_records' | 'break_glass';
@@ -96,8 +121,8 @@ export class PostgresIdentityProvider implements IdentityProvider {
 
   async authorize(request: AuthorizationRequest): Promise<AuthorizationDecision> {
     return this.database.withTransaction(request.context, async (client) => {
-      const policyResult = await client.query<{ allowed: boolean }>(
-        `select identity.has_active_consent_grant($1, $2, $3, $4, $5, $6, clock_timestamp()) as allowed`,
+      const policyResult = await client.query<{ allowed: boolean; merged: boolean | null }>(
+        AUTHORIZATION_GATE_SQL,
         [
           request.patientId,
           request.context.actor.subject,
@@ -107,6 +132,9 @@ export class PostgresIdentityProvider implements IdentityProvider {
           request.purpose,
         ],
       );
+      // ID-8b (0208): a merged record (the source of a live link) is refused
+      // here, with no grant read: see AUTHORIZATION_GATE_SQL.
+      if (policyResult.rows[0]?.merged === true) return this.refused(request);
       const allowed = policyResult.rows[0]?.allowed === true;
       const grants = await client.query<GrantRow>(
         `select grant_row.id::text, grant_row.scope, grant_row.expires_at, grant_row.break_glass
@@ -172,6 +200,19 @@ export class PostgresIdentityProvider implements IdentityProvider {
         breakGlass: grant?.break_glass ?? false,
       };
     }, { readOnly: true, isolationLevel: 'REPEATABLE READ' });
+  }
+
+  /** A refusal: the same answer authorize gives when the gate refuses (no grant, no expiry, not break-glass). */
+  private refused(request: AuthorizationRequest): AuthorizationDecision {
+    return {
+      allowed: false,
+      patientId: request.patientId,
+      facilityId: request.context.facilityId,
+      membershipId: request.context.membershipId,
+      scope: request.scope,
+      purpose: request.purpose,
+      breakGlass: false,
+    };
   }
 
   async consentStatus(patientId: string, purpose: PurposeOfUse, context: DataAccessContext): Promise<ConsentStatus> {

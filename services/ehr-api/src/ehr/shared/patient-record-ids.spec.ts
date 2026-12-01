@@ -1,19 +1,27 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import type { DataAccessContext } from '../../common/request-context';
+import { DOCUMENT_LIST_SQL } from '../../documents/document.service';
 import { DatabaseService } from '../../database/database.service';
-import { ALLERGY_LIST_SQL, AllergiesService } from '../allergies/allergies.service';
+import { ALLERGY_CORRECTION_READ_SQL, ALLERGY_LIST_SQL, AllergiesService } from '../allergies/allergies.service';
 import { ALLERGIES_FOR_CHECK_SQL, allergiesForCheck, EMERGENCY_ALLERGIES_SQL, patientReportedAllergies,
 } from '../allergies/allergy-reader';
 import { ALLERGY_ACKNOWLEDGEMENTS_SQL, checkPrescriptionAllergies } from '../allergies/prescription-allergy-gate';
 import { ACTIVE_PROBLEMS_SQL, CURRENT_MEDICATIONS_SQL, EMERGENCY_VISITS_SQL, MERGED_RECORDS_SQL, OPEN_LAB_REQUESTS_SQL,
   RECENT_VISITS_SQL } from '../chart-summary/chart-summary.service';
+import { NOTE_LIST_SQL, NOTE_READ_SQL, NOTE_REVISIONS_SQL } from '../clinical-notes/clinical-notes.service';
 import { DIAGNOSIS_LIST_SQL, DIAGNOSIS_READ_SQL, DiagnosesService } from '../diagnoses/diagnoses.service';
+import { LAB_REQUEST_LIST_SQL, LAB_REQUEST_READ_SQL } from '../lab-requests/lab-requests.service';
+import { STAFF_EVIDENCE_QUERY } from '../patient-records/patient-evidence.query';
+import { EMERGENCY_RECORD_NOTES_SQL, EMERGENCY_RECORD_VISITS_SQL } from '../patient-records/patient-records.service';
 import { ENCOUNTER_LIST_SQL, ENCOUNTER_READ_SQL, EncountersService } from '../encounters/encounters.service';
 import { summariesByRowPatient } from '../order-routes/order-route-reader';
 import { CURRENT_PRESCRIPTIONS_QUERY, DuplicateMedicineChecker } from '../prescriptions/duplicate-medicines';
 import { PrescriptionDispensingDetails } from '../prescriptions/prescription-dispensing-details';
 import { PrescriptionsService } from '../prescriptions/prescriptions.service';
-import { LATEST_VITALS_SQL, VITALS_LIST_SQL, VitalsService } from '../vitals/vitals.service';
+import { LATEST_VITALS_SQL, VITAL_CORRECTIONS_SQL, VITAL_READ_SQL, VITALS_LIST_SQL, VitalsService } from '../vitals/vitals.service';
+import { correctionRecordSql } from './merged-record-correction';
 import { EncounterStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
 import { chartRecordIds, chartRecordSql, forgetPatientRecordLink, linkedSql, mergedReadDetails, ownRecordOnly,
@@ -65,6 +73,26 @@ const LINKED_READS: [string, string, string][] = [
   ['vitals list', VITALS_LIST_SQL, '$2'],
   ['visit timeline (EncountersService.list)', ENCOUNTER_LIST_SQL, '$1'],
   ['visit get', ENCOUNTER_READ_SQL, '$2'],
+  // F9: the per-visit drill-downs under a linked record's visit.
+  ['lab requests list', LAB_REQUEST_LIST_SQL, '$2'],
+  ['lab request get', LAB_REQUEST_READ_SQL, '$3'],
+  ['vital get', VITAL_READ_SQL, '$3'],
+  ['vital corrections', VITAL_CORRECTIONS_SQL, '$2'],
+  ['notes list', NOTE_LIST_SQL, '$2'],
+  ['note get', NOTE_READ_SQL, '$3'],
+  ['note revisions', NOTE_REVISIONS_SQL, '$2'],
+  ['documents list (DocumentService.list)', DOCUMENT_LIST_SQL, '$1'],
+  // F10: GET emergency-records' visits and signed notes (the patient's own read stays on the patient alone, Q3).
+  ['emergency records: visits', EMERGENCY_RECORD_VISITS_SQL, '$1'],
+  ['emergency records: signed notes', EMERGENCY_RECORD_NOTES_SQL, '$1'],
+  // F8: the staff chat's evidence.
+  ['staff chat evidence', STAFF_EVIDENCE_QUERY, '$1'],
+  // Q1: the named corrections find their row (no lock) through the chart's record ids.
+  ['allergy entered in error: the allergy', ALLERGY_CORRECTION_READ_SQL, '$2'],
+  ['stop or hold: the prescription', correctionRecordSql('prescriptions', true), '$2'],
+  ['diagnosis entered in error: the diagnosis', correctionRecordSql('diagnoses', true), '$2'],
+  ['cancel: the lab request', correctionRecordSql('lab_requests', true), '$2'],
+  ['end the visit: the visit', correctionRecordSql('encounters', false), '$2'],
 ];
 
 interface Call { sql: string; values: unknown[] }
@@ -347,5 +375,73 @@ describe('ID-8b: Ola\'s condition in the EHR\'s own reads', () => {
     summaries.mockImplementationOnce(async () => new Map()).mockImplementationOnce(async () => undefined);
     await expect(summariesByRowPatient(reader, {} as PoolClient, context, 'prescription', T,
       [{ id: 'o1', patientId: T }, { id: 's1', patientId: S }])).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * ID-8b (catalogue): the ehr tables that hold patient rows (forced row-level
+ * security and a patient_id column), and the view over ehr.documents the
+ * document reads use.
+ */
+const PATIENT_TABLES = ['encounters', 'diagnoses', 'prescriptions', 'vitals', 'vital_corrections', 'recorded_allergies',
+  'prescription_allergy_acknowledgements', 'lab_requests', 'clinical_notes', 'clinical_note_revisions', 'documents',
+  'documents_effective', 'document_scan_events', 'imported_medical_records', 'imported_medical_record_versions',
+  'imported_medical_record_files', 'imported_attachment_bindings', 'imported_attachment_scan_events',
+  'imported_patient_health_profiles', 'staff_evidence_chunks', 'staff_attachment_extractions', 'staff_document_extractions',
+  'staff_chat_messages', 'staff_chat_state', 'patient_chat_messages', 'patient_chat_state', 'patient_evidence_chunks',
+  'patient_attachment_extractions', 'patient_document_extractions', 'patient_record_embeddings',
+  'patient_reported_health_profiles', 'consultation_drafts', 'idempotency_keys', 'record_versions', 'ocr_import_provenance',
+  'order_routes', 'order_route_correction_capabilities'];
+const READS_PATIENT_TABLE = new RegExp(`\\b(from|join)\\s+ehr\\.(${PATIENT_TABLES.join('|')})\\b`);
+
+/**
+ * Exported queries that read a patient table without the helper, each with
+ * why: not a chart read, or a chart read kept on the chart patient alone by a
+ * decision. A new query fails until someone classifies it here or sends it
+ * through the helper.
+ */
+const NOT_LINKED: Readonly<Record<string, string>> = {
+  PATIENT_EVIDENCE_QUERY: 'not a chart read: the patient\'s own portal chat, which shows no linked record (Q3)',
+  STAFF_ATTACHMENT_TEXT_QUERY: 'a chart read kept on the chart patient: the staff chat\'s documents and imported files; '
+    + 'with a linked record its coverage says they are not read (MERGED_DOCUMENTS_NOT_READ)',
+  REFILLS_COLLECTABLE_QUERY: 'not a chart read: one prescription by id, just written on the chart patient (ORD-12)',
+};
+
+/** Every string constant exported by an ehr-api module (not a spec, not main.ts), by name. */
+function exportedQueries(): Map<string, string> {
+  const root = join(__dirname, '../..');
+  const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return path.endsWith('.ts') && !path.endsWith('.spec.ts') && !path.endsWith('main.ts') ? [path] : [];
+  });
+  const found = new Map<string, string>();
+  for (const file of files(root)) {
+    for (const [name, value] of Object.entries(require(file) as Record<string, unknown>)) {
+      if (typeof value === 'string' && READS_PATIENT_TABLE.test(value)) found.set(name, value);
+    }
+  }
+  return found;
+}
+
+describe('ID-8b: every exported query that reads a patient table takes the helper or is listed with why', () => {
+  const queries = exportedQueries();
+
+  it('classifies each one', () => {
+    const unclassified = [...queries].filter(([name, sql]) => !sql.includes('identity.patient_record_ids(')
+      && !(name in NOT_LINKED)).map(([name]) => name);
+    expect(unclassified).toEqual([]);
+    // The scan finds the chart's reads (a scan that found nothing would pass the check above).
+    for (const name of ['ENCOUNTER_LIST_SQL', 'ALLERGIES_FOR_CHECK_SQL', 'LAB_REQUEST_LIST_SQL', 'NOTE_LIST_SQL',
+      'DOCUMENT_LIST_SQL', 'STAFF_EVIDENCE_QUERY', 'EMERGENCY_RECORD_NOTES_SQL']) {
+      expect(queries.get(name)).toContain('identity.patient_record_ids(');
+    }
+  });
+
+  it('lists only real queries that do not take the helper', () => {
+    for (const name of Object.keys(NOT_LINKED)) {
+      expect(queries.has(name)).toBe(true);
+      expect(queries.get(name)).not.toContain('patient_record_ids');
+    }
   });
 });

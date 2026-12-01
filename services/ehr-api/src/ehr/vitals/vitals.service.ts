@@ -112,6 +112,18 @@ export const VITALS_LIST_SQL = `select ${VITAL_COLUMNS}, ${timelineCursorSql('re
              and ($7 or ${recordedVitalSql('vitals')})
            order by recorded_at desc, id desc limit $6`;
 
+/** One reading as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+export const VITAL_READ_SQL = `select ${VITAL_COLUMNS} from ehr.vitals
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
+
+/**
+ * A reading's corrections, newest first ($1 the reading, $2 the chart
+ * patient, $3 facility). ID-8b: the reading may be one of a record linked to
+ * the chart by a merge; its corrections are its own.
+ */
+export const VITAL_CORRECTIONS_SQL = `select ${CORRECTION_COLUMNS} from ehr.vital_corrections
+           where vital_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3 order by correction_no desc`;
+
 /** EHR-C3: the measures `latest` answers, each the newest corrected value. */
 export const LATEST_VITAL_MEASURES = [
   'heightCm', 'weightKg', 'temperatureC', 'pulseBpm', 'respiratoryRate', 'bloodPressure', 'oxygenSaturationPercent',
@@ -147,6 +159,8 @@ interface LatestVitalRow extends QueryResultRow {
   encounterId: string;
   corrected: boolean;
   fromMergedRecord?: boolean | null;
+  /** ID-8b: the record the reading is in, for the audit row only (never answered). */
+  patientId?: string | null;
 }
 
 /**
@@ -177,7 +191,7 @@ export const LATEST_VITALS_SQL = `
   select distinct on (x.measure)
          x.measure, x.value, effective.recorded_at as "recordedAt", effective.id as "vitalId",
          effective.encounter_id as "encounterId", x.corrected,
-         effective.patient_id <> $1::uuid as "fromMergedRecord"
+         effective.patient_id <> $1::uuid as "fromMergedRecord", effective.patient_id::text as "patientId"
   from effective
   cross join lateral (values
     ('heightCm', effective.m->'height_cm', effective.r ? 'height_cm'),
@@ -200,14 +214,25 @@ export const LATEST_VITALS_SQL = `
  * patient at this facility. Also read by the chart summary (EHR-C4).
  */
 export async function readLatestVitals(client: PoolClient, patientId: string, facilityId: string): Promise<LatestVitals> {
+  return (await readLatestVitalsWithRecords(client, patientId, facilityId)).latest;
+}
+
+/**
+ * readLatestVitals with, for the audit row, the record of each reading the
+ * answer holds (ID-8b: the chart patient's or a linked record's).
+ */
+async function readLatestVitalsWithRecords(client: PoolClient, patientId: string, facilityId: string):
+  Promise<{ latest: LatestVitals; records: { patientId?: string | null }[] }> {
   const result = await client.query<LatestVitalRow>(chartRecordSql(client, LATEST_VITALS_SQL), [patientId, facilityId]);
   const measures: Partial<Record<LatestVitalMeasure, LatestVitalValue>> = {};
+  const records: { patientId?: string | null }[] = [];
   for (const row of result.rows) {
     if (!LATEST_VITAL_MEASURES.includes(row.measure)) continue;
     measures[row.measure] = { value: latestValue(row.value), recordedAt: row.recordedAt, vitalId: row.vitalId,
       encounterId: row.encounterId, corrected: row.corrected === true, fromMergedRecord: row.fromMergedRecord === true };
+    records.push({ patientId: row.patientId });
   }
-  return { facilityId, measures };
+  return { latest: { facilityId, measures }, records };
 }
 
 @Injectable()
@@ -225,8 +250,10 @@ export class VitalsService {
       context, patientId, 'read_records',
       { action: 'ehr.vital.latest', resourceType: 'vital' },
       async (client) => {
-        const value = await readLatestVitals(client, patientId, context.facilityId);
-        return { value, details: { measureCount: Object.keys(value.measures).length, ...mergedLatestDetails(value) } };
+        const { latest: value, records } = await readLatestVitalsWithRecords(client, patientId, context.facilityId);
+        // ID-8b: viaMerge and the linked records whose readings the answer holds.
+        return { value, details: { measureCount: Object.keys(value.measures).length,
+          ...mergedReadDetails(records, patientId) } };
       },
     );
     return latestWithWarnings(latest);
@@ -258,8 +285,13 @@ export class VitalsService {
     return this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.vital.read', resourceType: 'vital', resourceId: vitalId },
-      async (client) => ({ value: this.single(await this.findVital(client, context, patientId, encounterId, vitalId)) }),
-      (client) => this.repository.exists(client, 'vitals', vitalId, patientId, context.facilityId, encounterId),
+      async (client) => {
+        // ID-8b: the reading may be one of a record linked to the chart by a merge.
+        const row = this.single((await client.query<VitalRow>(chartRecordSql(client, VITAL_READ_SQL),
+          [vitalId, encounterId, patientId, context.facilityId])).rows[0]);
+        return { value: row, details: mergedReadDetails([row], patientId) };
+      },
+      (client) => this.repository.existsForRead(client, 'vitals', vitalId, patientId, context.facilityId, encounterId),
     );
   }
 
@@ -268,18 +300,15 @@ export class VitalsService {
       context, patientId, 'read_records',
       { action: 'ehr.vital-correction.list', resourceType: 'vital', resourceId: vitalId },
       async (client) => {
-        const result = await client.query<VitalCorrectionRow>(
-          `select ${CORRECTION_COLUMNS} from ehr.vital_corrections
-           where vital_id = $1 and patient_id = $2 and facility_id = $3 order by correction_no desc`,
-          [vitalId, patientId, context.facilityId],
-        );
+        const result = await client.query<VitalCorrectionRow>(chartRecordSql(client, VITAL_CORRECTIONS_SQL),
+          [vitalId, patientId, context.facilityId]);
         return {
           value: result.rows.map(vitalCorrectionFromStorage),
           resourceId: vitalId,
-          details: { resultCount: result.rows.length },
+          details: { resultCount: result.rows.length, ...mergedReadDetails(result.rows, patientId) },
         };
       },
-      (client) => this.repository.exists(client, 'vitals', vitalId, patientId, context.facilityId, encounterId),
+      (client) => this.repository.existsForRead(client, 'vitals', vitalId, patientId, context.facilityId, encounterId),
     );
   }
 
@@ -464,15 +493,6 @@ export class VitalsService {
     });
   }
 
-  private async findVital(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<VitalRow>(
-      `select ${VITAL_COLUMNS} from ehr.vitals
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
-    return result.rows[0];
-  }
-
   private async findVitalById(client: PoolClient, context: DataAccessContext, patientId: string, id: string) {
     const result = await client.query<VitalRow>(
       `select ${VITAL_COLUMNS} from ehr.vitals where id = $1 and patient_id = $2 and facility_id = $3`,
@@ -566,11 +586,6 @@ function correctionWithWarnings(vital: VitalRow, correction: VitalCorrectionRow)
     if (key in after) after[key as WarnedMeasure] = value === null ? null : Number(value);
   }
   return { ...correction, ...warningsOf(after) };
-}
-
-/** ID-8b: the audit details of `latest` when a measure's newest value came through a merge link (no ids: none are read). */
-function mergedLatestDetails(latest: LatestVitals): { viaMerge?: true } {
-  return Object.values(latest.measures).some((entry) => entry?.fromMergedRecord) ? { viaMerge: true } : {};
 }
 
 function latestWithWarnings(latest: LatestVitals): LatestVitalsWithWarnings {

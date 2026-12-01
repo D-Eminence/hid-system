@@ -298,6 +298,79 @@ describe('ID-8b (0208): the two commands against the migration', () => {
   });
 });
 
+describe('ID-8b (0208): every refusal approve and undo raise has its documented answer', () => {
+  /** One command's body in 0208, from its create to the end of its $fn$ quote. */
+  function body(name: string): string {
+    const start = LINK_MIGRATION.indexOf(`create function ${name}(`);
+    expect(start).toBeGreaterThan(-1);
+    const end = LINK_MIGRATION.indexOf('$fn$;', start);
+    expect(end).toBeGreaterThan(start);
+    return LINK_MIGRATION.slice(start, end);
+  }
+  /** Every (SQLSTATE, message) the body raises, directly or through 0207's identity.patient_merge_refusal. */
+  function raised(text: string): { pairs: string[]; raises: number } {
+    const direct = [...text.matchAll(/raise exception using errcode = '([0-9A-Z]{5})',\s*message = '([A-Z][A-Z0-9_]*)'/g)];
+    const refusals = [...text.matchAll(/identity\.patient_merge_refusal\('([0-9A-Z]{5})', '([A-Z][A-Z0-9_]*)'/g)];
+    // Each raise is one of the two forms (none with a computed code or no SQLSTATE).
+    expect(direct).toHaveLength((text.match(/raise exception/g) ?? []).length);
+    return { pairs: [...new Set([...direct, ...refusals].map((match) => `${match[1]} ${match[2]}`))].sort(),
+      raises: direct.length + refusals.length };
+  }
+  // The contract's tables (ID-8a for the shared codes, ID-8b for approve and undo): code -> HTTP status and code.
+  const ANSWERS: Readonly<Record<string, readonly [number, string]>> = {
+    MERGE_DENIED: [403, 'PERMISSION_DENIED'],
+    MERGE_INVALID: [400, 'VALIDATION_FAILED'],
+    MERGE_NOT_FOUND: [404, 'MERGE_NOT_FOUND'],
+    IDEMPOTENCY_KEY_REUSED: [409, 'IDEMPOTENCY_KEY_REUSED'],
+    MERGE_SECOND_PERSON_REQUIRED: [403, 'MERGE_SECOND_PERSON_REQUIRED'],
+    MERGE_ALREADY_DECIDED: [409, 'MERGE_ALREADY_DECIDED'],
+    VERSION_CONFLICT: [412, 'VERSION_CONFLICT'],
+    MERGE_SOURCE_NOT_ALLOWED: [409, 'MERGE_SOURCE_NOT_ALLOWED'],
+    MERGE_TARGET_NOT_ALLOWED: [409, 'MERGE_TARGET_NOT_ALLOWED'],
+    MERGE_CHAIN: [409, 'MERGE_CHAIN'],
+    MERGE_SOURCE_HELD: [409, 'MERGE_SOURCE_HELD'],
+    MERGE_TARGET_DELETION_PENDING: [409, 'MERGE_TARGET_DELETION_PENDING'],
+    MERGE_SOURCE_IN_CARE: [409, 'MERGE_SOURCE_IN_CARE'],
+    MERGE_NOT_MERGED: [409, 'MERGE_NOT_MERGED'],
+    MERGE_UNDO_EXPIRED: [409, 'MERGE_UNDO_EXPIRED'],
+    // The care check unable to read a table: the contract's 503 MERGE_UNAVAILABLE.
+    MERGE_CARE_CHECK_UNAVAILABLE: [503, 'MERGE_UNAVAILABLE'],
+  };
+  const ROUTES = {
+    approve: ['MERGE_DENIED', 'MERGE_INVALID', 'MERGE_NOT_FOUND', 'IDEMPOTENCY_KEY_REUSED', 'MERGE_SECOND_PERSON_REQUIRED',
+      'MERGE_ALREADY_DECIDED', 'VERSION_CONFLICT', 'MERGE_SOURCE_NOT_ALLOWED', 'MERGE_TARGET_NOT_ALLOWED', 'MERGE_CHAIN',
+      'MERGE_SOURCE_HELD', 'MERGE_TARGET_DELETION_PENDING', 'MERGE_SOURCE_IN_CARE', 'MERGE_CARE_CHECK_UNAVAILABLE'],
+    undo: ['MERGE_DENIED', 'MERGE_INVALID', 'MERGE_NOT_FOUND', 'IDEMPOTENCY_KEY_REUSED', 'MERGE_NOT_MERGED',
+      'MERGE_UNDO_EXPIRED', 'VERSION_CONFLICT'],
+  } as const;
+
+  it.each(['approve', 'undo'] as const)('%s: 0208 raises exactly the contract\'s codes, each with a SQLSTATE Identity maps',
+    (command) => {
+      const { pairs, raises } = raised(body(PATIENT_MERGE_ID8B_COMMANDS[command].name));
+      expect(raises).toBeGreaterThan(0);
+      expect([...new Set(pairs.map((pair) => pair.split(' ')[1]))].sort()).toEqual([...ROUTES[command]].sort());
+      for (const pair of pairs) {
+        const [state, code] = pair.split(' ') as [string, string];
+        const detail = JSON.stringify({ mergeId: '70000000-0000-4000-8000-000000000001',
+          sourcePatientId: '50000000-0000-4000-8000-000000000001', targetPatientId: '50000000-0000-4000-8000-000000000009',
+          ...(code === 'MERGE_SOURCE_IN_CARE' ? { open: ['waiting_list', 'lab_work'] } : {}) });
+        const problem = patientMergeProblem(databaseError(state, code, { detail })) as DomainProblem;
+        expect(problem).toBeInstanceOf(DomainProblem);
+        expect([pair, problem.getStatus(), problem.code]).toEqual([pair, ...ANSWERS[code]!]);
+        // Only MERGE_SOURCE_IN_CARE carries more than the code: what is open, passed through as kinds.
+        expect(problem.extensions).toEqual(code === 'MERGE_SOURCE_IN_CARE' ? { open: ['waiting_list', 'lab_work'] } : undefined);
+        expect(JSON.stringify([problem.getResponse(), problem.extensions ?? null])).not.toMatch(/50000000|70000000/);
+      }
+    });
+
+  it('approve and undo each answer grantsClosed and requestsClosed in the merge, which the service maps', () => {
+    for (const command of ['approve', 'undo'] as const) {
+      expect(body(PATIENT_MERGE_ID8B_COMMANDS[command].name))
+        .toMatch(/answer := answer \|\| jsonb_build_object\('grantsClosed', \w+, 'requestsClosed', \w+\)/);
+    }
+  });
+});
+
 describe('ID-8b (0208): the refusals of approve and undo', () => {
   const ids = { detail: JSON.stringify({ mergeId: '70000000-0000-4000-8000-000000000001',
     sourcePatientId: '50000000-0000-4000-8000-000000000001', targetPatientId: '50000000-0000-4000-8000-000000000009' }) };

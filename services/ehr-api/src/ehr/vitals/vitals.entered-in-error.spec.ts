@@ -61,7 +61,8 @@ function harness(options: { locked?: Record<string, unknown> | null; updated?: R
     }),
     exists: jest.fn(async () => options.exists ?? true),
     encounterExists: jest.fn(async () => true),
-    // ID-8b: the read routes' lookup (a linked record's visit too).
+    // ID-8b: the read routes' lookups (a linked record's visit and reading too).
+    existsForRead: jest.fn(async () => options.exists ?? true),
     encounterExistsForRead: jest.fn(async () => true),
     setChangeReason: jest.fn(async () => undefined),
     executeCreate: jest.fn(async (_client: unknown, _context: unknown, _patient: unknown, _key: unknown, _operation: unknown,

@@ -682,13 +682,13 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
     it('undo: 200 with the merge undone; the call with the typed reason; never the target\'s id', async () => {
       await boot('true', 'true');
       as(APPROVER);
-      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),
-        replayed: false }] });
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
+        grantsClosed: 0, requestsClosed: 0 }, replayed: false }] });
       const undone = await post(`/${mergeId}/undo`).send(undoBody);
       expect(undone.status).toBe(200);
       expect(undone.body).toMatchObject({ mergeId, status: 'undone', version: 3, mergedAt: '2026-12-01T10:00:00.000Z',
-        undoUntil: '2026-12-31T10:00:00.000Z', sourceStillAllowed: null, replayed: false });
-      expect(undone.body).not.toHaveProperty('grantsClosed');
+        undoUntil: '2026-12-31T10:00:00.000Z', sourceStillAllowed: null, grantsClosed: 0, requestsClosed: 0,
+        replayed: false });
       expect(undone.body.target).not.toHaveProperty('patientId');
       expect(JSON.stringify(undone.body)).not.toContain(targetId);
       const [call] = sqlCalls('identity.undo_patient_merge(');
@@ -702,6 +702,45 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
         replayed: true }] });
       const replay = await post(`/${mergeId}/undo`).send(undoBody);
       expect([replay.status, replay.body.replayed, replay.body.status]).toEqual([200, true, 'undone']);
+    });
+
+    it('undo: answers what it ended on the source (a grant or a request that raced approve), as approve does', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
+        grantsClosed: 2, requestsClosed: 1 }, replayed: false }] });
+      const undone = await post(`/${mergeId}/undo`).send(undoBody);
+      expect(undone.status).toBe(200);
+      expect(undone.body).toEqual({ mergeId, status: 'undone', version: 3, requestedAt: '2026-11-27T10:00:00.123Z',
+        reason: 'Identified by family at the bedside today', requestedByMe: false, sourceStillAllowed: null,
+        decidedAt: '2026-12-01T10:00:00.000Z', decisionReason: null, cancelledAt: null,
+        mergedAt: '2026-12-01T10:00:00.000Z', undoUntil: '2026-12-31T10:00:00.000Z',
+        source: { patientId: sourceId, fullName: 'Unknown patient U-0007', sex: 'male', dateOfBirth: '1991-07-01',
+          dateOfBirthEstimated: true, healthIdLast4: 'QX7P', ninStatus: 'not_verified', recordKind: 'unknown' },
+        target: { fullName: 'Musa Bello', sex: 'male', dateOfBirth: '1990-03-14', healthIdLast4: 'AB12',
+          ninStatus: 'verified', recordKind: 'standard' },
+        moves: { visits: 2, notes: 3, vitals: 5, diagnoses: 1, prescriptions: 2, labRequests: 1, documents: 0, allergies: 0 },
+        grantsClosed: 2, requestsClosed: 1, replayed: false });
+      expect(JSON.stringify(undone.body)).not.toContain(targetId);
+      // The database wrote undo's rows (source with the counts, target, each close); Identity writes none for a success.
+      expect(rows('identity.patient-merge.undo')).toEqual([]);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
+        grantsClosed: 2, requestsClosed: 1 }, replayed: true }] });
+      const replay = await post(`/${mergeId}/undo`).send(undoBody);
+      expect([replay.body.replayed, replay.body.grantsClosed, replay.body.requestsClosed]).toEqual([true, 2, 1]);
+    });
+
+    it('undo: an answer without counts (an older 0208) says 0, never undefined; a malformed count says 0', async () => {
+      await boot('true', 'true');
+      as(APPROVER);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),
+        replayed: false }] });
+      const older = await post(`/${mergeId}/undo`).send(undoBody);
+      expect([older.status, older.body.grantsClosed, older.body.requestsClosed]).toEqual([200, 0, 0]);
+      handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
+        grantsClosed: -1, requestsClosed: 'many' }, replayed: false }] });
+      const malformed = await post(`/${mergeId}/undo`).send(undoBody);
+      expect([malformed.body.grantsClosed, malformed.body.requestsClosed]).toEqual([0, 0]);
     });
 
     it('undo maps every refusal with one denied row carrying the typed reason; needs the approver, key and reason', async () => {

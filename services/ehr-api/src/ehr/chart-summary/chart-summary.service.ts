@@ -9,7 +9,8 @@ import { type LabOwnProgress, type PharmacyOwnProgress,
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
-import { chartRecordIds, linkedSql, mergedReadDetails, patientRecordLink } from '../shared/patient-record-ids';
+import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedSql, mergedReadDetails,
+  patientRecordLink } from '../shared/patient-record-ids';
 import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
 
 /*
@@ -218,8 +219,7 @@ export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterI
  * rows the chart reads (the helper's answer less the chart patient), oldest
  * link first.
  */
-export const MERGED_RECORDS_SQL = `select coalesce(ids[2:], '{}'::uuid[])::text[] as "sourcePatientIds"
-  from (select ${chartRecordIds(1)} as ids) chart`;
+export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'> & {
   medications?: ChartList<Medication>;

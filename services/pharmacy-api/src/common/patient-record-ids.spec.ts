@@ -1,3 +1,5 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { PATIENT_IMPORTS_QUERY, WORK_LIST_QUERY } from '../pharmacy/pharmacy.service';
 import { WORK_ITEM_PROGRESS_QUERY } from '../pharmacy/work-item-progress.service';
@@ -10,6 +12,61 @@ import { CHART_RECORDS_SAVEPOINT, chartRecordIds, mergedReadDetails, ownRecordOn
  * bound once; on a schema without 0208 each runs with the chart patient alone.
  */
 const CHART_READS = { WORK_ITEM_PROGRESS_QUERY, PATIENT_IMPORTS_QUERY };
+
+/**
+ * ID-8b (catalogue): every query constant a Pharmacy module exports that reads
+ * a pharmacy. relation is either a chart read through the helper (CHART_READS)
+ * or listed here as not a chart read, with why. A new constant fails until
+ * someone classifies it.
+ */
+const NOT_CHART_READS: Readonly<Record<string, string>> = {
+  WORK_LIST_QUERY: 'the Pharmacy work list at the session facility, by facility, never one patient\'s chart',
+  WORK_LIST_QUERY_0133: 'the same work list on a schema with 0133 (own withdrawn items), by facility',
+  WORK_ITEM_SELECT: 'the work item select the work list and the by-id reads and commands build on (by item or facility)',
+  CHANGES_AFTER_DISPENSING_QUERY: 'the changes after dispensing of the work items a work list page holds, by item',
+  OWN_WORK_STEPS_QUERY: 'the own-facility steps of the work items a page holds (0133, ORD-4), by item',
+  OWN_WORK_STATES_QUERY: 'the own-facility states of the work items a page holds (0133), by item',
+  DISPENSING_REPLAY_QUERY: 'the dispensing an idempotency key recorded for one work item (a command\'s replay)',
+  LATER_FILL_QUERY: 'whether one work item has a later fill (a reversal\'s check)',
+  ACCEPTANCE_BY_KEY_QUERY: 'the acceptance an idempotency key recorded (a command\'s replay)',
+  WORK_ITEM_REFILLS_QUERY: 'the refills of the work items a page holds (ORD-12), by item',
+  OPEN_REFILLS_QUERY: 'the work list\'s open refills (ORD-12), never one patient\'s chart',
+};
+
+/** Every string constant exported by a Pharmacy module (not a spec, not main.ts), by name. */
+function exportedQueries(): Map<string, string> {
+  const root = join(__dirname, '..');
+  const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return path.endsWith('.ts') && !path.endsWith('.spec.ts') && !path.endsWith('main.ts') ? [path] : [];
+  });
+  const found = new Map<string, string>();
+  for (const file of files(root)) {
+    for (const [name, value] of Object.entries(require(file) as Record<string, unknown>)) {
+      if (typeof value === 'string' && /\b(from|join)\s+pharmacy\.\w+/.test(value)) found.set(name, value);
+    }
+  }
+  return found;
+}
+
+describe('ID-8b: every exported Pharmacy query is a chart read through the helper or listed as not a chart read', () => {
+  const queries = exportedQueries();
+
+  it('classifies each one', () => {
+    const unclassified = [...queries].filter(([name, sql]) => !sql.includes('identity.patient_record_ids(')
+      && !(name in NOT_CHART_READS)).map(([name]) => name);
+    expect(unclassified).toEqual([]);
+    for (const [name, sql] of Object.entries(CHART_READS)) expect(queries.get(name)).toBe(sql);
+  });
+
+  it('lists only real queries that do not take the helper', () => {
+    for (const name of Object.keys(NOT_CHART_READS)) {
+      expect(queries.has(name)).toBe(true);
+      expect(queries.get(name)).not.toContain('patient_record_ids');
+    }
+  });
+});
 
 describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
   it.each(Object.entries(CHART_READS))('%s calls identity.patient_record_ids once, as one scalar subquery on $1',

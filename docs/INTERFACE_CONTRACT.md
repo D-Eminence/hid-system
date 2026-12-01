@@ -13832,7 +13832,8 @@ Answer `201` (`200` with `replayed: true` for a replay):
   rule; false once it has gained a verified NIN, a login or an open claim;
   `null` once decided), `decidedAt`, `decisionReason` (a refusal's reason),
   `cancelledAt`. `mergedAt` and `undoUntil` appear only once the request is
-  `merged` or `undone` (ID-8b).
+  `merged` or `undone` (ID-8b). `grantsClosed` and `requestsClosed` appear
+  only on approve's and undo's answers (ID-8b).
 
 **2. `GET /api/v1/identity/patient-merges?view=mine|facility&status=requested|merged|undone|refused|cancelled&limit=1..100&cursor=`**
 
@@ -13993,11 +13994,13 @@ design note on #258, part ID-8b). **Nothing moves.** Every row stays on the
 record it was written on (the source). Approve turns 0207's
 `identity.patient_merges` row into a live link (status `merged`); undo, within
 30 days, unlinks it (status `undone`). Staff reads of the kept record (the
-target) then include the source's rows, and say so. The note's recommended
-answers are what is built:
+target) then include the source's rows, and say so. The owner accepted the
+note's answers Q1 and Q4 to Q9, and they are what is built:
 
-- **Q1 (open):** the link opens reads only (`read_records`). Corrections of
-  the source's rows from the target's chart (`write_records`) are not mapped.
+- **Q1:** the kept record's chart may correct the source's existing rows by
+  five named state changes only: stop or hold a medicine, mark an allergy or
+  a diagnosis entered in error, cancel an open lab request, end the source's
+  visit (see "Corrections from the kept record").
 - **Q3:** the patient's own portal shows no linked rows; only the two
   access-log entries below.
 - **Q4:** approve refuses a source still in care (`MERGE_SOURCE_IN_CARE`,
@@ -14006,9 +14009,11 @@ answers are what is built:
 - **Q6:** any approver at the merge's facility may undo, with a typed reason;
   a legal hold does not block undo.
 - **Q7:** order routes do not follow the link.
-- **Q9:** notices are left as they are (0159 is not on this base): access to
-  a notice follows the gate, and its card still names the order's own patient
-  (the source). Bills stay on the source.
+- **Q8:** approve's answer counts the grants it ended; the source's treating
+  team gets a basis for the kept record as usual.
+- **Q9:** notices name the kept record; bills stay on the source. ORD-11's
+  order notices are not on this base, so 0208 leaves notices as they are
+  (see "Known limits").
 
 The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
 answer's shape, the list's audit rows and 0207's table.
@@ -14028,11 +14033,22 @@ In AWS it is synthesized from `HID_PATIENT_MERGE_APPROVE_ENABLED` (`true` or
 `false`, default `false`; any other value refuses to synthesize), passed to
 identity-api only.
 
-It is turned on **last** (release order in the note, section 4): 0207; 0159
-and 0168 (their pins); 0208, inert until a merge is approved; the EHR, Lab and
-Pharmacy reads and the chart line, inert while there are no merges; both
-suites green on the integrated build and on the live images, every Ola case
-included, and the gate's extra lookup measured under load; then this setting.
+It is turned on **last**. The release order (the note, section 4):
+
+1. 0207.
+2. The files that pin a body 0208 replaces, before 0208:
+   - Emergency's 0163 and 0164 (release I, the ED board; 0163 pins
+     `identity.decide_unknown_patient`) come before 0208 by number.
+   - ORD-11's order notices (#345, not released, to be numbered from 0165)
+     pin 0104's gate. They apply before 0208, or are re-pinned to 0208's
+     gate.
+   - Applied after 0208, either file refuses with 55000 and applies nothing.
+3. 0208, inert until a merge is approved.
+4. The EHR, Lab, Pharmacy and Identity images, inert while there are no
+   merges.
+5. Both suites green on the integrated build and on the live images, every
+   Ola case included, and the gate's extra lookup measured under load.
+6. This setting.
 
 ### Routes
 
@@ -14061,21 +14077,50 @@ same, with `replayed: true`):
   an answer or a problem body.
 - `grantsClosed`: the source's grants approve ended, at any facility
   (consent, own-facility, break-glass). `requestsClosed`: its pending access
-  requests approve expired. Both are counts only (Q8: the source's treating
-  team gets a basis for the kept record as usual).
+  requests approve expired. Both are counts only (Q8).
 - `undoUntil` is `mergedAt` + 30 days.
+- **Locks, in this order:** the source's unknown-record row (when it has
+  one); 0207's key for the source; both records' allergy keys (the keys
+  ehr-api's allergy check takes); last, both `identity.patients` rows in UUID
+  order, the source `FOR UPDATE` and the kept record `FOR NO KEY UPDATE`.
+  - A transaction that has already written a row naming the source (a
+    waiting-list entry, a grant, an access request, a clinical row) ends
+    before approve reads anything: approve waits for it, then sees its row.
+  - One that writes such a row later waits until approve commits.
+  - The kept record's own writes are not held up.
 - After the locks, the source and target rules are checked again (0207's
   source rule; the target active, standard and on the same side of the
   seals), then the refusals below. Nothing is written on a refusal.
+- Then, at one clock reading: the merge row `merged`; the source's status
+  `merged`; every active grant on the source at any facility revoked
+  ("Record merged"); every pending access request of the source `expired`.
+- **Known residual:** a writer that read the source as active before these
+  locks and writes after them, in one function call (a check-in, a grant
+  maker, an access request), waits for approve and then writes on the
+  merged source.
+  - Its grant opens nothing (see the gate below), and undo revokes it.
+  - Its access request can never be approved (a source has no login), and
+    undo expires it.
+  - Its waiting-list entry stays open on the merged source until the desk
+    closes it (Q4: nothing is closed automatically).
 
 **7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: any approver at
 the merge's facility (`identity.registration.approve`), within 30 days.
 Body `{ "expectedVersion": 2, "reason": "8-500 characters, trimmed",
 "purpose": "healthcare-operations" }`, `Idempotency-Key`. Answer 200: the
-merge with `status: "undone"`, the version plus one, `mergedAt` and
-`undoUntil`, and `replayed`. The source becomes `active` again; grants ended
-at the merge are **not** restored; rows written on the kept record since the
-merge stay there.
+merge with `status: "undone"`, the version plus one, `mergedAt`,
+`undoUntil`, `grantsClosed`, `requestsClosed` and `replayed`.
+
+- The same locks as approve, in the same order.
+- The source becomes `active` again. Grants ended at the merge are **not**
+  restored. Rows written on the kept record since the merge stay there.
+- **The sweep:** before the source is a record of its own again, undo
+  revokes every grant still active on the source and expires every pending
+  access request of the source, as approve does. Only the residual above
+  can leave one.
+- `grantsClosed` and `requestsClosed` count what the sweep ended: 0 when
+  nothing raced approve. Identity answers 0 when the database returns no
+  count.
 
 Replays (both): the same key and body answer the stored outcome again with
 `replayed: true`; the same key with another body, or on another merge, is 409
@@ -14103,40 +14148,128 @@ Replays (both): the same key and body answer the stored outcome again with
 | 412 | `VERSION_CONFLICT` | both | as ID-8a |
 | 503 | `MERGE_UNAVAILABLE` | both | the setting off; a database without 0208 or its grant; 0208's care check unable to read a table (`MERGE_CARE_CHECK_UNAVAILABLE` in the database); any other database failure |
 
-`MERGE_SOURCE_IN_CARE`'s `open` names each of, in this order, only what is
-open on the source: `waiting_list` (an open waiting-list entry, any
-facility), `emergency_department` (an ED attendance not closed, where 0168 is
-applied), `appointments` (an appointment booked for later, where
-Appointments is applied), `lab_work` (an open lab request in a facility's own
-lab work), `pharmacy_work` (an own prescription send pending, or an own
-pharmacy item claimed and not dispensed), `consultation_draft` (a draft not
-expired). Kinds only, never an id. Approve closes none of them: 0168's
-mirror would close an ED record.
+Identity maps each database refusal to the row above. A unit case reads
+0208's approve and undo bodies, so a new code there fails until this table
+lists it.
+
+`MERGE_SOURCE_IN_CARE`'s `open` names each of these, in this order, only
+when it is open on the source:
+
+- `waiting_list`: an open waiting-list entry, at any facility.
+- `emergency_department`: an ED attendance not closed, where Emergency's
+  0163 (release I) is applied.
+- `appointments`: an appointment booked for later, where Appointments (0155)
+  is applied.
+- `lab_work`: an open (`active` or `on_hold`) lab request of the source that
+  a facility's own lab has taken in: an own lab work item, with no order
+  route, for that same request.
+- `pharmacy_work`: an own prescription send still pending, or an own
+  pharmacy item claimed and neither released nor dispensed, each by its own
+  item.
+- `consultation_draft`: a draft not expired.
+
+Kinds only, never an id. Approve closes none of them: Emergency's mirror
+would close an ED record. Two things are not care in progress, and carry
+over to the kept record's chart:
+
+- A lab request no lab has taken in, or one sent to another facility's lab
+  (Q7). The kept record's chart may cancel it (Q1).
+- A source visit still `planned`, `in_progress` or `on_hold`. The kept
+  record's chart may finish or cancel it (Q1).
 
 ### What the link does
 
-- **The gate, `identity.has_active_consent_grant`, for `read_records` only:**
-  a source of a live link is read under its kept record's basis: the kept
-  record's grants, break-glass and records-processing cover decide, and the
-  deny directives of **both** records apply (never wider than either). Every
-  staff read that ends in the gate follows: the EHR, Lab and Pharmacy
-  policies, the imported-records reader, the definer card readers and "Ordered
-  by me". The facility test stays: a source row made at another facility is
-  hidden here, as the kept record's own row there would be.
+- **The gate, `identity.has_active_consent_grant`:** it answers only
+  `read_records` and `write_records` (as 0104; every other action is
+  false). For both, a source of a live link is judged on its kept record:
+  - the kept record's grants, break-glass (`read_records` under `emergency`
+    only, as 0104) and records-processing cover decide;
+  - a grant that names the source itself opens nothing, for any action, so a
+    grant made in a race with approve is inert;
+  - the deny directives of **both** records apply, never wider than either:
+    in the grant branch as one test, and in the cover branch as the cover's
+    own test of the kept record plus the same test of the source (purposes
+    records processing or direct care, as the cover reads them).
+
+  Every staff read and write that ends in the gate follows: the EHR, Lab and
+  Pharmacy policies, the imported-records reader, the definer card readers
+  and "Ordered by me". The facility test stays: a source row made at another
+  facility is hidden here, as the kept record's own row there would be.
+- **Writes:** the database admits a change to a source row, or a new one,
+  for anyone holding the kept record's `write_records` basis. It does not
+  limit which rows or changes. ehr-api is the limit: it changes a source row
+  only by the five named corrections, and writes every new row on the chart
+  patient.
 - **The source:** its `identity.patients.status` becomes `merged`. Search,
   emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
   access requests, the waiting list, appointments, ED arrival and the bill
   attach all require `active`, so the source cannot be found or selected, and
   its Health ID answers "not found", never "see the kept record". Every grant
-  on it ends at approve and its pending access requests expire, so
-  `POST /identity/authorization/check` (and every service that authorizes
-  through it) refuses the source itself. The open-patient card needs
-  `active`, so a stored source is `ended`. Writes naming the source are
-  refused; new rows always go to the kept record.
-- **Not opened:** `write_records` (Q1), the patient's own portal (Q3), order
-  routes at a receiving facility (Q7), and `identity.own_facility_basis` (a
-  source made here never makes the kept record "this facility's own").
+  on it ends at approve, and its pending access requests expire. The
+  open-patient card needs `active`, so a stored source is `ended`.
+- **Identity refuses the source itself:** `authorize` refuses a merged record
+  for every scope and purpose, whatever grant rows name it. This covers
+  `POST /identity/authorization/check`, `service/authorization/check`,
+  `service/authorization/precheck` and every service that authorizes through
+  them; `consent-status` answers `readAllowed` and `writeAllowed` false.
+  - Identity reads the status in the gate's own statement and answers the
+    gate's own refusal: `allowed: false`, `breakGlass: false`, no
+    `consentGrantId` or `expiresAt`. It reads no grant.
+  - The status is read under row security. A member who cannot see the
+    source's row (a lab or pharmacy member with no basis on the kept record)
+    is refused by the gate alone, which a source grant does not open.
+  - So an EHR route that names the source answers 403 `CONSENT_REQUIRED`.
+- **Not opened:** the patient's own portal (Q3), order routes at a receiving
+  facility (Q7), and `identity.own_facility_basis` (a source made here never
+  makes the kept record "this facility's own").
 - **Undo:** unlinks at once; the reads drop the source's rows.
+
+### Corrections from the kept record (Q1)
+
+From the kept record's chart (`:patientId` is the kept record), five
+commands may change a linked record's existing row, by the named change
+only. `:encounterId` is the row's own visit, the source's. The routes are
+under `/api/v1/ehr/patients/:patientId`:
+
+| Change | Route | The request must be exactly | The same status again |
+|---|---|---|---|
+| Stop or hold a medicine | `PATCH …/encounters/:encounterId/prescriptions/:prescriptionId` | `status` `on_hold` or `cancelled`; no `frequency`, `instructions` or `endsOn` | 409 `INVALID_PRESCRIPTION_TRANSITION` |
+| Mark an allergy entered in error | `POST …/allergies/:allergyId/entered-in-error` | the route's own body | 409 `ALLERGY_ALREADY_ENTERED_IN_ERROR` |
+| Mark a diagnosis entered in error | `PATCH …/encounters/:encounterId/diagnoses/:diagnosisId` | `verificationStatus` `entered_in_error`; no `clinicalStatus`, `abatementAt` or `notes` | 409 `DIAGNOSIS_ALREADY_ENTERED_IN_ERROR` (new): "This diagnosis is already marked as entered in error." |
+| Cancel an open lab request | `PATCH …/encounters/:encounterId/lab-requests/:requestId` | `status` `cancelled`; no `priority` or `clinicalInformation` | 409 `INVALID_LAB_REQUEST_TRANSITION` |
+| End the visit | `PATCH …/encounters/:encounterId` | `status` `completed` (from `in_progress`) or `cancelled` (from `planned`, `in_progress` or `on_hold`), with `endedAt` if sent; no `chiefComplaint` | 409 `INVALID_ENCOUNTER_TRANSITION` |
+
+- Each command keeps its own rules: `expectedRowVersion`, the reason rules,
+  the transition table and the facility test. Only this facility's rows can
+  be changed. An allergy recorded at another facility answers 409
+  `ALLERGY_RECORDED_ELSEWHERE`, as for the chart's own.
+- The command finds the row through the chart's record ids. It then locks
+  and changes the row under the row's own patient, with the same locks,
+  visit guard and statements as for the chart's own row. The row stays the
+  source's: its `patient_id` never changes, and its version row names the
+  source.
+- Identity authorizes the chart patient (`write_records`), as for any chart
+  write. The gate answers the source's row on the kept record's basis.
+- A lab cancel reads the request's order-route summary before and after
+  under the request's own patient, as today, and its routes close as for any
+  cancel.
+- `GET …/allergies` keeps `recordedHere` (recorded at this facility) for a
+  linked record's allergy too, so the list and the command agree.
+- **Still refused:**
+  - Any other change to a linked record's row (another field or another
+    status, for example activating or completing a prescription, or a
+    diagnosis's clinical status) answers 404 `CLINICAL_RESOURCE_NOT_FOUND`,
+    with a `not_found` audit row, as for a row not on this chart.
+  - Every create writes the chart patient. A create under a linked record's
+    visit answers the same 404.
+  - A route that names the source itself: 403 `CONSENT_REQUIRED` (Identity
+    refuses a merged record).
+- If undo commits while a correction runs, the correction changes nothing:
+  it answers the command's own 404 (`PRESCRIPTION_NOT_FOUND`,
+  `LAB_REQUEST_NOT_FOUND` and so on) or 412.
+- Audit: the command's own action, under the chart patient. For a linked
+  record's row only, details add `viaMerge: true` and `recordPatientId` (the
+  row's own patient).
 
 ### The chart line (Ola's condition)
 
@@ -14165,7 +14298,69 @@ flag, VIT-1, critical notices; Q2) and visits.
 - `GET /api/v1/auth/session`'s `openPatient.card` (SX-8) gains the same
   `mergedRecords`, read in the card's own transaction after the card; a
   failure answers `state: "unavailable"`.
-- Counts only: no answer carries a linked record's id.
+- The chart summary, the lookup and the card answer counts and flags only,
+  never a linked record's id.
+
+These reads follow the link too:
+
+- **The per-visit reads,** when `:encounterId` is a linked record's visit,
+  under `GET /api/v1/ehr/patients/:patientId/encounters/:encounterId/`:
+  - `lab-requests` and `lab-requests/:requestId` (each request's order route
+    is read under the request's own patient);
+  - `vitals/:vitalId` and `vitals/:vitalId/corrections`;
+  - `clinical-notes`, `clinical-notes/:noteId` and
+    `clinical-notes/:noteId/revisions`;
+  - and the documents list, `GET /api/v1/ehr/documents?patientId=&encounterId=`.
+
+  As in the visit, diagnosis, prescription and vitals lists, each row answers
+  its own `patientId`: the linked record's, for a linked row.
+- **The emergency read,** `GET /api/v1/ehr/patients/:patientId/emergency-records`:
+  - its completed visits and signed notes (both at this facility) and its
+    allergies are the chart patient's and its linked records', as in the
+    chart summary's emergency mode;
+  - `encounters[]` and `notes[]` items gain `fromMergedRecord`, and no
+    patient id is answered;
+  - its imported records and imported health profile stay the chart
+    patient's own;
+  - the patient's own read (`/ehr/me/records`) is unchanged (Q3).
+- **The staff chat,** `POST /api/v1/ehr/patients/:patientId/chat` and its
+  source reads:
+  - the evidence (notes, visits, diagnoses, prescriptions, investigations,
+    vitals, imported history and released lab results) is read through the
+    link;
+  - a source from a linked record carries `fromMergedRecord: true`. Like
+    `origin`, it is outside the source's content and hash;
+  - the model is told such a source is from a merged record, and to say so
+    when it uses it;
+  - documents and imported files are read for the chart patient alone. With
+    a linked record, and documents allowed, `coverage.unavailable` gains
+    "Documents and files of a record merged into this one are not read here,
+    so what they say is not included." and `coverage.complete` is false;
+  - a row of any other patient still refuses the read: 403
+    `CHAT_ACCESS_DENIED`;
+  - the patient's own chat (`/ehr/me/chat`) is unchanged (Q3).
+- **Guards:**
+  - the link suite classifies every ehr, lab and pharmacy table that has
+    `patient_id` as a helper read or not a chart read (cases 10a to 10c), so
+    a new table fails until someone classifies it;
+  - each service's jest catalogue requires every exported query constant
+    that reads a patient table to call `identity.patient_record_ids(`, or to
+    be listed with its reason.
+
+**By-id reads that answer 403 for a linked row (known and tested).** These
+authorize the row's own patient, which Identity refuses once it is merged.
+The answer is 403, and nothing of the row is answered:
+
+- Lab: `GET /api/v1/lab/results/:resultId/history` and
+  `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results` (403
+  `LAB_EXECUTION_ACCESS_DENIED`); `GET /api/v1/lab/imports/:importId` (403
+  `LAB_IMPORT_ACCESS_DENIED`).
+- Pharmacy: `GET /api/v1/pharmacy/imports/:importId` (403
+  `PHARMACY_ACCESS_DENIED`).
+- EHR: a linked document's download and OCR source (403).
+
+The chart's own reads show those rows: Lab's staff results, the work-item
+progress and the import lists.
 
 ### Counts
 
@@ -14176,38 +14371,84 @@ imported records are not counted, though the linked reads show them.
 
 ### Audit
 
-- 0208 writes, in the command's transaction (replays included), two rows
-  per approve or undo: `identity.patient-merge.approve` (or `.undo`) for the
-  source (details `record: "source"` and `targetPatientId`; approve's also
-  the counts, `undoUntil`, `grantsClosed` and `requestsClosed`; undo's the
-  source's status after it) and one for the kept record (`record: "target"`,
-  `sourcePatientId`); undo's typed reason is both rows' `reason`. Approve also
-  writes one `identity.consent-grant.close` row per
+- 0208 writes two rows per approve or undo, in the command's transaction
+  (replays included):
+  - `identity.patient-merge.approve` (or `.undo`) for the source, with
+    details `record: "source"` and `targetPatientId`. Approve's row adds the
+    counts, `undoUntil`, `grantsClosed` and `requestsClosed`. Undo's row adds
+    `sourceStatus` (the source's status after it), `grantsClosed` and
+    `requestsClosed`.
+  - One for the kept record: `record: "target"`, `sourcePatientId`.
+  - Undo's typed reason is both rows' `reason`.
+- Approve, and undo's sweep, write one `identity.consent-grant.close` row per
   grant ended and one `identity.access-request.close` row per request
   expired (patient the source, cause `record-merged`, the item's id and
   facility in details).
 - Identity writes one denied row per refusal (the code; the merge, the
   source as the row's patient and the target's id in details when the
   database named them; `open` for `MERGE_SOURCE_IN_CARE`; undo's typed
-  reason), and none for a 5xx.
-- Linked reads keep their actions under the chart's patient, with `viaMerge`
-  and the linked records' ids in details.
+  reason), and one with `MERGE_UNAVAILABLE` while the setting is off. It
+  writes none for a success (0208's rows are the record) and none for a
+  database failure.
+- Linked reads keep their actions under the chart's patient. When the answer
+  holds a linked record's row, details add `viaMerge: true` and
+  `sourcePatientIds` (the linked records read; nothing is added otherwise).
+  This holds for the chart, the per-visit reads, the emergency read and the
+  staff chat, and:
+  - `ehr.allergy.check` and the five prescribing gates (create, activate or
+    resume, pharmacy hand-off, own-pharmacy send, order-route send): the
+    check's rows do not say whose they are, so `sourcePatientIds` names
+    every live linked record;
+  - `ehr.emergency.records.read`: the linked records whose visits, notes or
+    allergies it read;
+  - `ehr.vital.latest`: the records whose readings are in the answer;
+  - `ehr.staff.chat.evidence.read`: the linked records whose evidence it
+    read.
+- Corrections (Q1): see that section (`viaMerge`, `recordPatientId`).
 - The kept record's own access log (`GET /api/v1/identity/me/access-log`)
   gains `records_merged_in` ("Records from <facility> were added to your
   Health ID") and `records_merge_undone`.
 - No row holds a name, date of birth, phone or Health ID.
+
+### Known limits
+
+- **Notices (Q9):** ORD-11's order notices are not on this base, so 0208
+  leaves notices as they are. Access to a notice follows the gate, and its
+  card still names the order's own patient (the source). Naming the kept
+  record is ORD-11's work.
+- **Patient notices of a route:** 0087's patient inbox
+  (`notification.enqueue_patient_inbox_item`) needs status `active`. So a
+  route notice for a merged source is not queued, for example when a source
+  lab request sent to another facility is cancelled from the kept record.
+- **Bills** stay on the source (Q9).
+- **A linked record's documents** are listed per visit, but their download
+  and OCR source answer 403, and the staff chat does not read them (its
+  coverage says so).
+- **The emergency read's** imported records and imported health profile
+  stay the chart patient's own.
+- **The database** does not limit a source's writes to the five named
+  corrections; ehr-api does.
+- **The race residual** under route 4.
 
 ### Database (0208)
 
 - One partial unique index, `patient_merges_one_live_link_per_source_ux`
   (`source_patient_id` where `status = 'merged'`); no ALTER TABLE (0207
   reserved every column).
-- `identity.has_active_consent_grant` replaced in place (the inline link
-  lookup, `read_records` only); owner, ACL and attributes kept. The md5
-  `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above is the body
-  before 0208; 0208's own post-check pins the new body, and the suites that
-  pin the gate (0159's, 0207's, `order-routes-cannot-complete` d18 and
-  `records-processing` 1g) restore or re-pin it.
+- `identity.has_active_consent_grant` replaced in place: the inline link
+  lookup for `read_records` and `write_records`, and the source's deny test
+  in the cover branch. Owner, ACL, attributes and search_path are kept.
+  - The md5 `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above
+    is the body before 0208. 0208 leaves `803a2aba05d413eaffb69976babba7c0`,
+    and its post-check pins it.
+  - The suites that pin the gate restore it or accept either md5: 0207's,
+    the link suites, `order-routes-cannot-complete` d18 and
+    `records-processing` 1g.
+  - Two lane suites re-apply their own file in a savepoint and must first
+    put the replaced body back there: release I's `ed-board-migrations`
+    (0145's `decide_unknown_patient`, md5 `d14aa8da8806da914c451ec3351d377c`)
+    and ORD-11's `order-notices` 18b (0104's gate, rebuilt by stripping
+    0208's cover clause, md5 `732d11892dd4e27e1ff9093ae3b7de5a`).
 - `identity.patient_record_ids(uuid) returns uuid[]`: the patient and, while
   the session's gate allows `read_records` on it, its live sources (oldest
   link first); else the patient alone. SECURITY DEFINER, STABLE, STRICT;
@@ -14217,8 +14458,23 @@ imported records are not counted, though the linked reads show them.
 - `identity.approve_patient_merge(merge, expected version, key, sha256)` and
   `identity.undo_patient_merge(merge, expected version, reason, key,
   sha256)`, EXECUTE to `hid_identity_runtime` only.
-- 0145's list, identify and decide skip or refuse a live source; the
-  patient's access log gains the two kinds above.
-- No ACCESS EXCLUSIVE on any table and no policy change: SHARE on
-  `identity.patient_merges` for the index and ACCESS SHARE on the tables the
-  gate's body names, each NOWAIT.
+- 0145's list, identify and decide skip or refuse a live source. Identify
+  and decide read it after their row lock on `identity.unknown_patients`,
+  which approve and undo take first. The patient's access log gains the two
+  kinds above.
+- One new policy, `lab_work_items_cancel_check_read` on `lab.work_items`
+  (for SELECT). It opens the table to its owner only while 0145's
+  cancel-scan marker is held in the transaction, so approve's `lab_work`
+  check can read own work items. Every other reader sees what it saw before.
+- Locks, taken first, each NOWAIT:
+  - SHARE on `identity.patient_merges` (the index);
+  - ACCESS EXCLUSIVE on `lab.work_items` (the policy): lab staff's reads of
+    their work lists wait for the rest of the migration's transaction;
+  - ACCESS SHARE on the tables the gate's body names, and on
+    `identity.unknown_patients` (whose row type identify and decide
+    declare).
+
+  No other ehr., lab. or pharmacy. table is locked. A busy table: 50
+  attempts 100 ms apart, then 55P03 "0208: … stayed busy for 5 seconds;
+  nothing applied; run the release again at a quieter time". In the
+  runner's dry run, which already holds earlier locks, one attempt.

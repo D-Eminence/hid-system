@@ -1,3 +1,5 @@
+import { readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { LAB_IMPORT_OBSERVATIONS_QUERY, LAB_PATIENT_IMPORTS_QUERY } from '../lab/lab-imports.service';
 import { PATIENT_SELF_LAB_QUERY, STAFF_LAB_QUERY } from '../lab/patient-results.service';
@@ -41,6 +43,53 @@ describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
     expect(() => chartRecordIds(1.5)).toThrow('A query parameter number is required');
     expect(ownRecordOnly(`a=any(${chartRecordIds(2)}) and b=any(${chartRecordIds(12)})`))
       .toBe('a=any((select array[$2::uuid])::uuid[]) and b=any((select array[$12::uuid])::uuid[])');
+  });
+});
+
+/**
+ * ID-8b (catalogue): every query constant a Lab module exports that reads a
+ * lab. relation is either a chart read through the helper (CHART_READS) or
+ * listed here as not a chart read, with why. A new constant fails until
+ * someone classifies it.
+ */
+const NOT_CHART_READS: Readonly<Record<string, string>> = {
+  LAB_IMPORT_OBSERVATIONS_QUERY: 'the observations of the imports a chart read already found, by their ids and own patients',
+  WORK_LIST_QUERY: 'the Lab work list at the session facility, by facility, never one patient\'s chart',
+  PATIENT_SELF_LAB_QUERY: 'the patient\'s own released results in the portal, which shows no linked record (Q3)',
+};
+
+/** Every string constant exported by a Lab module (not a spec, not main.ts), by name. */
+function exportedQueries(): Map<string, string> {
+  const root = join(__dirname, '..');
+  const files = (dir: string): string[] => readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return files(path);
+    return path.endsWith('.ts') && !path.endsWith('.spec.ts') && !path.endsWith('main.ts') ? [path] : [];
+  });
+  const found = new Map<string, string>();
+  for (const file of files(root)) {
+    for (const [name, value] of Object.entries(require(file) as Record<string, unknown>)) {
+      if (typeof value === 'string' && /\b(from|join)\s+lab\.\w+/.test(value)) found.set(name, value);
+    }
+  }
+  return found;
+}
+
+describe('ID-8b: every exported Lab query is a chart read through the helper or listed as not a chart read', () => {
+  const queries = exportedQueries();
+
+  it('classifies each one', () => {
+    const unclassified = [...queries].filter(([name, sql]) => !sql.includes('identity.patient_record_ids(')
+      && !(name in NOT_CHART_READS)).map(([name]) => name);
+    expect(unclassified).toEqual([]);
+    for (const [name, sql] of Object.entries(CHART_READS)) expect(queries.get(name)).toBe(sql);
+  });
+
+  it('lists only real queries that do not take the helper', () => {
+    for (const name of Object.keys(NOT_CHART_READS)) {
+      expect(queries.has(name)).toBe(true);
+      expect(queries.get(name)).not.toContain('patient_record_ids');
+    }
   });
 });
 

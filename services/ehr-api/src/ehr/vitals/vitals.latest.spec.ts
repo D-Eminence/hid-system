@@ -13,6 +13,7 @@ const accountId = '123e4567-e89b-42d3-a456-426614174003';
 const membershipId = '123e4567-e89b-42d3-a456-426614174004';
 const vitalA = '123e4567-e89b-42d3-a456-426614174031';
 const vitalB = '123e4567-e89b-42d3-a456-426614174032';
+const linkedPatientId = '123e4567-e89b-42d3-a456-426614174099';
 const encounterId = '123e4567-e89b-42d3-a456-426614174006';
 
 const context = { correlationId: 'correlation-123456', facilityId, membershipId, purposeOfUse: 'direct-care',
@@ -124,8 +125,9 @@ describe('EHR-C3 GET ehr/patients/:patientId/vitals/latest', () => {
     const recordedAt = new Date('2026-11-19T09:00:00Z');
     const { service, calls, audits } = setup([
       { measure: 'bloodPressure', value: { systolicMmhg: 190, diastolicMmhg: 100 }, recordedAt, vitalId: vitalA,
-        encounterId, corrected: false, fromMergedRecord: true },
-      { measure: 'pulseBpm', value: 76, recordedAt, vitalId: vitalB, encounterId, corrected: false, fromMergedRecord: false },
+        encounterId, corrected: false, fromMergedRecord: true, patientId: linkedPatientId },
+      { measure: 'pulseBpm', value: 76, recordedAt, vitalId: vitalB, encounterId, corrected: false, fromMergedRecord: false,
+        patientId },
     ]);
     const answer = await service.latest(context, patientId);
     expect(answer.measures.bloodPressure).toMatchObject({ value: { systolicMmhg: 190, diastolicMmhg: 100 },
@@ -135,8 +137,10 @@ describe('EHR-C3 GET ehr/patients/:patientId/vitals/latest', () => {
     // The chart patient is bound once; the helper finds the linked record in the database.
     expect(calls[0]?.values).toEqual([patientId, facilityId]);
     expect(calls[0]?.sql).toBe(LATEST_VITALS_SQL);
+    // F14: the audit names the linked record whose reading the answer holds; the answer names no patient.
     expect(audits).toEqual([{ access: 'read_records', action: 'ehr.vital.latest',
-      details: { measureCount: 2, viaMerge: true } }]);
+      details: { measureCount: 2, viaMerge: true, sourcePatientIds: [linkedPatientId] } }]);
+    expect(JSON.stringify(answer)).not.toContain(linkedPatientId);
   });
 
   it('answers no measures when there are none', async () => {
