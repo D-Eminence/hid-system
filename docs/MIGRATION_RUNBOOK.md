@@ -446,3 +446,56 @@ plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, 
 the tables' owner: only before any name-only row is saved, and only while 0156 is the newest applied file that needs it
 (with 0158 applied, 0158's undo comes first). After the undo, 0156's two lines leave `runtime-grants.sql` before the next
 role bootstrap, which otherwise fails (42883).
+
+## Before 0179: "Discussed with the patient" (pre-sign count, the hold, the undo)
+
+0179 (a port of #177's 0107, built on 0156) adds the clinician's "Discussed with the patient" mark for released Lab
+results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
+roles. It ships in a release of its own, after 0155-0159, then lab-api (its patient query needs 0179's gate; before
+0179 that query fails and the patient chat treats Lab as unavailable), then ehr-api, then the health website.
+
+**Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
+may do, so the owner signs that count. On production, as any role that may read the membership and role tables:
+
+```sql
+select assignment.role_code, count(distinct membership.id) as members
+  from identity.staff_facility_memberships membership
+  join auth.account_roles assignment on assignment.membership_id = membership.id
+   and assignment.revoked_at is null and assignment.scope_type = 'facility'
+ where membership.active and assignment.role_code in ('doctor', 'clinician')
+   and not identity.sealed_demo_facility(membership.facility_id)
+   and not identity.sealed_qa_facility(membership.facility_id)
+ group by rollup (assignment.role_code)
+ order by assignment.role_code nulls last;
+```
+
+The last row (no role code) counts each member once. Record the time and the counts in the schema declaration's
+evidence.
+
+**The hold.** From its lock step to commit 0179 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
+row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
+Lab queries), `lab.result_releases`, `identity.patients`, `identity.facilities` and
+`identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait), and `auth.role_permissions` at SHARE
+ROW EXCLUSIVE (role changes wait; permission checks go on). Measured at build (0179's header, "The hold"): p95 82 ms
+under load with a NOSUPERUSER NOBYPASSRLS applier (35 ms with a superuser applier), against a bound of 500 ms at
+p95. The release plan quotes the dry run's hold. 0179 takes its locks NOWAIT at the start: a busy
+table makes it try again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run
+tries again, the apply does not, so run the release again.
+
+0179 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
+plain `psql -f` it refuses before any lock.
+
+**The undo** (by hand, owner-signed, one transaction, as the tables' owner; exact SQL in 0179's header): every active
+mark is withdrawn first, each by a system row that names no member (`actor_kind` `system`, the three actor columns
+null, reason code `other`, the reason "Withdrawn by the owner-signed undo of 0179", which the clinician's list shows
+for the row; never the marking clinician's ids), with one system audit row each, then the two role rows go (with
+their audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a
+system row: the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all
+three actor ids and a system row that is a mark or has another reason code. Then the header's count of active marks
+once more, after commit: a mark sent while the undo ran is withdrawn by running the block again. A lab-api rollback is
+not this undo: it returns to today's exposure (no finished-visit rule, no critical gate), not 0179's.
+
+**With 0156's undo.** 0156's undo refuses while 0179's ledger row is there. Before 0156's undo, and only while no mark
+or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
+the ledger row; each change audited); then 0179's lines leave `runtime-grants.sql` before the next role bootstrap
+(which otherwise fails, 42883), and then 0156's undo runs. Once any event is recorded, 0179 stays and 0156 is not undone.
