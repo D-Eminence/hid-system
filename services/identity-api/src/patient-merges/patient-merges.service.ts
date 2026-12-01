@@ -51,6 +51,7 @@ export const PATIENT_MERGE_ACTIONS = Object.freeze({
   list: 'identity.patient-merge.list',
   listShown: 'identity.patient-merge.list.shown',
   read: 'identity.patient-merge.read',
+  readShown: 'identity.patient-merge.read.shown',
   refuse: 'identity.patient-merge.refuse',
   cancel: 'identity.patient-merge.cancel',
   approve: 'identity.patient-merge.approve',
@@ -262,8 +263,18 @@ export class PatientMergesService {
   async read(mergeId: string, context: DataAccessContext) {
     let row: MergeRow | undefined;
     try {
-      row = await this.database.withTransaction(context, async (client) => (await client.query<MergeRow>(
-        READ_PATIENT_MERGE_SQL, [mergeId])).rows[0]);
+      row = await this.database.withTransaction(context, async (client) => {
+        const found = (await client.query<MergeRow>(READ_PATIENT_MERGE_SQL, [mergeId])).rows[0];
+        // 0207's .read row names the source; the target's card is shown too, so the target gets its own row (as
+        // .list.shown names both patients), in the read's transaction.
+        if (found) {
+          await this.audit.recordWithClient(client, this.event(context, PATIENT_MERGE_ACTIONS.readShown, 'success',
+            { mergeId: found.merge.mergeId, patientId: found.merge.targetPatientId },
+            { mergeId: found.merge.mergeId, shownAs: 'target', sourcePatientId: found.merge.source.patientId,
+              status: found.merge.status }));
+        }
+        return found;
+      });
     } catch (error) {
       throw await this.refusal(context, PATIENT_MERGE_ACTIONS.read, error, { mergeId });
     }
