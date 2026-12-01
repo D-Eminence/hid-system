@@ -180,23 +180,25 @@ newer package, so those nine were covered by an OpenVEX (Q99 A, Q136 A). As of
 2026-11-25 Alpine v3.24/main serves libssl3 and libcrypto3 3.5.9-r1 (built
 2026-11-18, aports 0f4c7e8d0f5f), which patches CVE-2026-88822, CVE-2026-88823,
 CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496, and `gateway/Dockerfile` pins
-it (Q292 A). The other five are not fixed in 3.5.9-r1. The gateway serves plain
+it (Q292 A). The other five are not fixed in 3.5.9-r1; 3.5.9-r2 (2026-12-01, see
+below) also fixes CVE-2026-107493 and CVE-2026-124709. The gateway serves plain
 HTTP on port 3000 and proxies only to `http://` upstreams, so it never creates a
 TLS or QUIC session; nginx, its modules, njs, libapk and ssl_client import no
 QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
 the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
-names those five CVEs for the exact libssl3 and libcrypto3 3.5.9-r1 aarch64
-Alpine 3.24.2 purls, and `assertGatewayVex` in
-`scripts/production-backend-build.mjs` refuses it after `hid_expires_at`
-(2026-12-01), for any other package, version, CVE or Critical finding, or when the
+names the three CVEs that are still unfixed, CVE-2026-84786, CVE-2026-107494 and
+CVE-2026-121482, for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
+3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
+refuses it after `hid_expires_at` (2026-12-12), for any other package, version, CVE or Critical finding, or when the
 sha256 of `gateway/Dockerfile`, `gateway/nginx.conf.template` or
 `gateway/proxy-headers.conf` differs from its `hid_bound_files`, so any gateway
 change needs the VEX re-reviewed. The build scripts read the VEX only for a gateway
 scan with ignored High/Critical rows (a clean gateway scan needs no file), and
 `pack` copies it into the gateway build evidence as `gateway-runtime.vex.json`.
 Replace it with a pinned fixed Alpine 3.24 package when one is served (OpenSSL
-3.5.10 is due 2026-12-01), and do not renew it.
+3.5.10 was due 2026-12-01 and was not yet tagged at 10:30 UTC that day), and do
+not renew it past 2026-12-12.
 
 On 2026-11-19 Grype began reporting CVE-2026-113425, CVE-2026-121810,
 CVE-2026-123007, CVE-2026-123633, CVE-2026-123634 (Critical) and CVE-2026-118899
@@ -223,6 +225,23 @@ OpenSSL, so `security/gateway-runtime.vex.json` was re-reviewed with no change t
 its statements: only its `gateway/Dockerfile` hash, version and timestamp changed,
 and its CVEs, libssl3/libcrypto3 3.5.9-r1 purls and 2026-12-01 expiry are
 unchanged.
+
+At 00:00 UTC on 2026-12-01 the gateway OpenVEX expired, and at 06:11 UTC Alpine
+v3.24/main replaced libssl3, libcrypto3 and openssl 3.5.9-r1 with 3.5.9-r2
+(aports 451182c954b0) for both aarch64 and x86_64, so the exact 3.5.9-r1 pins no
+longer resolved either. The 3.5.9-r2 secfixes add CVE-2026-107493 and
+CVE-2026-124709 (its only new patches change `crypto/pem/pem_info.c` and
+`ssl/quic/quic_stream_map.c`). `gateway/Dockerfile` now pins
+`libssl3=3.5.9-r2` and `libcrypto3=3.5.9-r2` from the same signed repository, and
+the two statements were removed from `security/gateway-runtime.vex.json` (Q296 A).
+CVE-2026-84786 (DANE client), CVE-2026-107494 (QUIC RETIRE_CONNECTION_ID) and
+CVE-2026-121482 (CMS/PKCS#7 verify with CRLs) are still unfixed in Alpine 3.24.
+They were re-reviewed against the unchanged `gateway/nginx.conf.template` and
+`gateway/proxy-headers.conf` and the unchanged nginx, module, njs, apk-tools and
+ssl_client packages, moved to the 3.5.9-r2 purls and extended to 2026-12-12. The
+owner named 15 December; 2026-12-12 is the `expires_at` of
+`security/production-runtime-assessment.json`, which no finding may exceed. Every
+other gateway pin is still served by the Alpine 3.24 and nginx.org repositories.
 
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
