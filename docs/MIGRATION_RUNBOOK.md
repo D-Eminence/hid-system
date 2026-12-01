@@ -428,8 +428,9 @@ harmless, since a tag only delimits the block, and they are left so the signed h
   byte for byte except the numbers in the blocks' comments. Any role bootstrap after 0164 uses it. Release H's,
   0154's or Release E's file run after 0161 takes the Pharmacy and schema test runtimes' EXECUTE on the 8 stock and
   counter-sale functions away again, and after 0163 also `hid_ehr_runtime`'s on the board's 11 functions (27 grants
-  after 0164). The runtime-roles suite's Billing and Emergency blocks make such a bootstrap fail instead of reporting
-  "verified".
+  with release H's file; the older files lose more). The runtime-roles suite's Billing and Emergency blocks make such
+  a bootstrap fail instead of reporting "verified", but the grants file has already committed by then: re-run the
+  bootstrap with this release's `runtime-grants.sql` to restore them.
 - **The runner commits file by file, so a release can stop part-way** (as Release E's could). Read the apply task's
   log for the `Applied <file>` lines to see what committed. The release's declaration then no longer matches
   production's pending set and the controller refuses it (`UNREVIEWED_PENDING_MIGRATIONS`) before a dry run. Use
