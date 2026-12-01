@@ -37,19 +37,30 @@
 --      replay and key reuse, MERGE_ALREADY_DECIDED, the one live link per
 --      source, the source no longer requestable; approve and undo lock the
 --      source's row FOR UPDATE and the target's FOR NO KEY UPDATE, last;
---   5. the gate follows the link for read_records and write_records: the EHR tables (visits,
+--   5. the gate follows the link for read_records: the EHR tables (visits,
 --      allergies, prescriptions, diagnoses, vitals, lab requests), lab's and
 --      pharmacy's context, the imported-records reader; a source visit at
 --      another facility stays hidden there and shows at that facility to a
 --      member with the target's grant there; break-glass on the target; the
 --      records-processing cover on the target; write_records on the target's
---      grants: the kept record's chart may make the five named corrections of
---      the source's rows (Q1: a medicine held or stopped, an allergy or a
---      diagnosis entered in error, an open lab request cancelled, a visit
---      ended), never at another facility nor on a read grant; a member whose
---      only grant is on the source (one made while approve ran) reads and
---      writes nothing; no other action; the deny directives of both records
---      apply, under direct care and under the records-processing cover;
+--      grants only while app.merged_record_correction names the source (a
+--      transaction's setting, as ehr-api sets it inside the five named
+--      corrections): the kept record's chart may then make the five named
+--      corrections of the source's rows (Q1: a medicine held or stopped, an
+--      allergy or a diagnosis entered in error, an open lab request
+--      cancelled, a visit ended), never at another facility nor on a read
+--      grant; without the setting, or with it naming another patient, set
+--      in another transaction or in a subtransaction rolled back, a new row
+--      and an edit on the source are refused; inside it the database does
+--      not tell the five from another change (ehr-api does); a read does not
+--      read it; a member whose only grant is on the source (one made while
+--      approve ran) reads and writes nothing, with the setting too; no other
+--      action; work routed to another facility before the merge is written
+--      there on the route's basis (a lab result made, the pharmacy wrapper
+--      true; refused once the route's writes end), which does not go through
+--      the gate; own-facility work's basis ends for the merged source (0133
+--      needs the patient active); the deny directives of both records apply,
+--      under direct care and under the records-processing cover;
 --      identity.own_facility_basis does not follow the link; requested,
 --      refused, cancelled and undone links map nothing;
 --   6. the helper: the target and its live sources in merged order for a
@@ -74,6 +85,9 @@
 --      classified.
 -- The cases are counted in a temporary sequence, so a case inside a savepoint
 -- that is later rolled back still counts.
+-- 5p4: app.merged_record_correction made in a transaction of its own (this statement), which ends before the begin.
+select set_config('app.merged_record_correction', 'e2086000-0000-4000-8000-000000000001', true) is not null
+  as m208_marked_elsewhere \gset
 begin;
 create temporary sequence m208_link_passed;
 
@@ -90,14 +104,14 @@ create function pg_temp.id(kind integer, n integer) returns uuid language sql im
   select ('e208' || to_hex(kind) || '000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid;
 $f$;
 -- Members: 1 desk H, 2 admin H, 3 admin H, 4 doctor H, 5 doctor H, 6 doctor H, 7 doctor X, 8 admin X, 9 lab H,
--- 10 pharmacist H.
+-- 10 pharmacist H, 11 lab X, 12 pharmacist X.
 create function pg_temp.facility_of(member integer) returns uuid language sql immutable as $f$
-  select case when member in (7, 8) then 'e2081000-0000-4000-8000-000000000002'::uuid
+  select case when member in (7, 8, 11, 12) then 'e2081000-0000-4000-8000-000000000002'::uuid
               else 'e2081000-0000-4000-8000-000000000001'::uuid end;
 $f$;
 create temporary table link_members (n integer primary key, role_code text) on commit drop;
 insert into link_members values (1, 'receptionist'), (2, 'admin'), (3, 'admin'), (4, 'doctor'), (5, 'doctor'),
-  (6, 'doctor'), (7, 'doctor'), (8, 'admin'), (9, 'lab'), (10, 'pharmacist');
+  (6, 'doctor'), (7, 'doctor'), (8, 'admin'), (9, 'lab'), (10, 'pharmacist'), (11, 'lab'), (12, 'pharmacist');
 insert into auth.accounts (id, subject, email, display_name, status)
 select pg_temp.id(2, n), 'synthetic:merge-link:member-' || n, 'member' || n || '@merge-link.invalid',
   'Merge Link Member ' || n, 'active' from link_members;
@@ -107,7 +121,8 @@ select pg_temp.id(3, n), pg_temp.id(2, n), 'Merge Link Member ' || n, 'member' |
 insert into identity.staff_facility_memberships
   (id, staff_id, account_id, organization_id, facility_id, membership_role, app_role, is_primary, active)
 select pg_temp.id(4, n), pg_temp.id(3, n), pg_temp.id(2, n),
-  case when n in (7, 8) then 'e2080000-0000-4000-8000-000000000002'::uuid else 'e2080000-0000-4000-8000-000000000001'::uuid end,
+  case when n in (7, 8, 11, 12) then 'e2080000-0000-4000-8000-000000000002'::uuid
+       else 'e2080000-0000-4000-8000-000000000001'::uuid end,
   pg_temp.facility_of(n), role_code, role_code, true, true from link_members;
 insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
 select pg_temp.id(5, n), pg_temp.id(2, n), role_code, 'facility', pg_temp.id(4, n), pg_temp.facility_of(n),
@@ -374,8 +389,9 @@ create function pg_temp.audited(correlation text) returns text language sql as $
                              order by event.sequence_id), 'none')
     from audit.events event where event.correlation_id = correlation;
 $f$;
--- 0104's gate, rebuilt from 0208's text (the same text with the effective patient and the source's deny in the cover
--- branch) and checked by its md5, for the inert comparison.
+-- 0104's gate, rebuilt from 0208's text (the same text with the effective patient, the correction test for
+-- write_records on a live source, and the source's deny in the cover branch) and checked by its md5, for the inert
+-- comparison.
 do $$
 declare
   body text := (select proc.prosrc from pg_proc proc
@@ -383,6 +399,12 @@ declare
   clause_start integer;
   clause_end integer;
 begin
+  clause_start := strpos(body, E'\n    -- 0208 (ID-8b): write_records on a live source');
+  clause_end := strpos(body, E'\n    )\n    and exists (\n      select 1\n      from identity.purpose_of_use_codes purpose');
+  if clause_start = 0 or clause_end < clause_start then
+    raise exception '0208 merge link suite failed: the gate''s correction test is not where 0208 puts it';
+  end if;
+  body := left(body, clause_start - 1) || substr(body, clause_end + length(E'\n    )'));
   clause_start := strpos(body, E'\n        -- 0208 (ID-8b): the cover tests');
   clause_end := strpos(body, E'\n      )\n    )\n  -- 0208 (ID-8b): the effective patient');
   if clause_start = 0 or clause_end < clause_start then
@@ -410,7 +432,7 @@ select pg_temp.expect('1a the live-link index',
   'CREATE UNIQUE INDEX patient_merges_one_live_link_per_source_ux ON identity.patient_merges USING btree (source_patient_id) WHERE (status = ''merged''::text)',
   (select pg_get_indexdef('identity.patient_merges_one_live_link_per_source_ux'::regclass)));
 select pg_temp.expect('1b the gate keeps 0104''s attributes and owner; its body is 0208''s',
-  'sql/s/t/{"search_path=identity, auth, pg_temp"}/relb_migrator/803a2aba05d413eaffb69976babba7c0',
+  'sql/s/t/{"search_path=identity, auth, pg_temp"}/relb_migrator/2e5710f9308b70eebf20f9e0efb6bcc1',
   (select format('%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
                  pg_get_userbyid(proc.proowner), md5(proc.prosrc))
      from pg_proc proc join pg_language language on language.oid = proc.prolang
@@ -904,7 +926,23 @@ select pg_temp.expect('5d lab''s and pharmacy''s context and the imported-record
     format('select pharmacy.context_allows(%L, %L, ''read_records'')::text', pg_temp.patient(1), pg_temp.facility_of(4)))
   || ' ' || pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
     format('select ehr.imported_record_read_context(%L)::text', pg_temp.patient(1))));
-select pg_temp.expect('5e write_records follows the link too (Q1): T''s write grant writes S1''s rows here', 'true true true',
+-- write_records on S1 follows the link only inside a named correction: while this transaction's
+-- app.merged_record_correction names S1 (ehr-api sets it with set_config(..., true) inside the five commands, Q1, for
+-- the row's own patient). pg_temp.mark sets it (null: unset) for the cases below; each case puts it back.
+create function pg_temp.mark(marked text) returns text language sql as $f$
+  select set_config('app.merged_record_correction', coalesce(marked, ''), true);
+$f$;
+select pg_temp.expect('5e without app.merged_record_correction T''s write grant writes nothing of S1 (EHR''s context, the gate); '
+    || 'T''s own rows as before', 'false false true',
+  pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
+    format('select ehr.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(4)))
+  || ' ' || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
+       pg_temp.facility_of(4), 'write_records', 'direct-care')::text
+  || ' ' || identity.has_active_consent_grant(pg_temp.patient(2), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
+       pg_temp.facility_of(4), 'write_records', 'direct-care')::text);
+select pg_temp.mark(pg_temp.patient(1)::text);
+select pg_temp.expect('5e1 with it naming S1, write_records follows the link (Q1): T''s write grant writes S1''s rows here',
+  'true true true',
   pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
     format('select ehr.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(4)))
   || ' ' || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
@@ -920,49 +958,236 @@ select pg_temp.expect('5e2 ... never on a read grant (member 7 at X), nor for an
        pg_temp.facility_of(4), 'delete_records', 'direct-care')::text
   || ' | ' || identity.has_active_consent_grant(pg_temp.patient(2), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
        pg_temp.facility_of(4), 'delete_records', 'direct-care')::text);
--- Q1: the five named corrections of S1's rows from T's chart, as ehr-api's commands write them (the EHR runtime,
--- member 4, a typed reason); each changes one row, and its version row names S1.
-create function pg_temp.correct(member integer, statement text) returns text language plpgsql as $f$
+select pg_temp.mark(null);
+-- Q1: the five named corrections of S1's rows from T's chart, as ehr-api's commands write them (the EHR runtime, a
+-- typed reason): the number of rows each changes or makes. marked: the text app.merged_record_correction holds for
+-- the write ('' unset), put back after; null leaves it as it is.
+create function pg_temp.correct(member integer, statement text, marked text) returns text language plpgsql as $f$
+declare
+  before text := coalesce(current_setting('app.merged_record_correction', true), '');
+  answer text;
 begin
   perform set_config('app.change_reason', 'Corrected from the kept record''s chart', true);
-  return pg_temp.as_role('hid_ehr_api_runtime', member, 'direct-care',
+  if marked is not null then
+    perform set_config('app.merged_record_correction', marked, true);
+  end if;
+  answer := pg_temp.as_role('hid_ehr_api_runtime', member, 'direct-care',
     'with changed as (' || statement || ' returning 1) select count(*)::text from changed');
+  perform set_config('app.merged_record_correction', before, true);
+  return answer;
 end
 $f$;
-create function pg_temp.corrections(member integer) returns text language sql as $f$
+create function pg_temp.corrections(member integer, marked text) returns text language sql as $f$
   select concat_ws(' ',
-    pg_temp.correct(member, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3))),
-    pg_temp.correct(member, format('update ehr.prescriptions set status = ''cancelled'' where id = %L', pg_temp.id(12, 3))),
+    pg_temp.correct(member, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3)), marked),
+    pg_temp.correct(member, format('update ehr.prescriptions set status = ''cancelled'' where id = %L', pg_temp.id(12, 3)),
+      marked),
     pg_temp.correct(member, format('update ehr.recorded_allergies set status = ''entered_in_error'', entered_in_error_by = %L, '
-      || 'entered_in_error_reason = ''Recorded on the wrong record'' where id = %L', pg_temp.id(2, member), pg_temp.id(12, 1))),
+      || 'entered_in_error_reason = ''Recorded on the wrong record'' where id = %L', pg_temp.id(2, member), pg_temp.id(12, 1)),
+      marked),
     pg_temp.correct(member, format('update ehr.diagnoses set verification_status = ''entered_in_error'' where id = %L',
-      pg_temp.id(12, 4))),
-    pg_temp.correct(member, format('update ehr.lab_requests set status = ''cancelled'' where id = %L', pg_temp.id(12, 6))),
+      pg_temp.id(12, 4)), marked),
+    pg_temp.correct(member, format('update ehr.lab_requests set status = ''cancelled'' where id = %L', pg_temp.id(12, 6)),
+      marked),
     pg_temp.correct(member, format('update ehr.encounters set status = ''completed'', ended_at = clock_timestamp() where id = %L',
-      pg_temp.id(9, 1))));
+      pg_temp.id(9, 1)), marked));
+$f$;
+-- A new row naming S1 and an edit outside the five (a medicine's instructions), by member 4.
+create function pg_temp.stray_writes(marked text) returns text language sql as $f$
+  select left(pg_temp.correct(4, format('insert into ehr.recorded_allergies (patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, substance, severity) values (%L, %L, %L, %L, ''Fictional substance'', ''mild'')',
+      pg_temp.patient(1), pg_temp.facility_of(4), pg_temp.id(2, 4), pg_temp.id(4, 4)), marked), 9)
+    || ' | ' || pg_temp.correct(4, format('update ehr.prescriptions set instructions = ''With water'' where id = %L',
+      pg_temp.id(12, 3)), marked);
 $f$;
 savepoint corrections;
-select pg_temp.corrections(4) as corrected \gset
-select pg_temp.expect('5p the kept record''s chart corrects S1''s rows (Q1): a medicine held then stopped, the allergy and the '
-    || 'diagnosis entered in error, the open lab request cancelled (F16: it carried over), the visit ended; S1''s version rows',
+select pg_temp.corrections(4, pg_temp.patient(1)::text) as corrected \gset
+select pg_temp.expect('5p the kept record''s chart corrects S1''s rows (Q1), each with app.merged_record_correction naming S1: a '
+    || 'medicine held then stopped, the allergy and the diagnosis entered in error, the open lab request cancelled (F16: it '
+    || 'carried over), the visit ended; S1''s version rows',
   '1 1 1 1 1 1 | diagnoses,encounters,lab_requests,prescriptions,prescriptions,recorded_allergies',
   :'corrected' || ' | ' || (select string_agg(version_row.resource_type, ',' order by version_row.resource_type)
     from ehr.record_versions version_row
    where version_row.patient_id = pg_temp.patient(1) and version_row.operation = 'update'));
 rollback to savepoint corrections;
 select pg_temp.expect('5p2 ... not by member 7 (T''s read grant at X), nor by member 5 (S1''s grants, ended), nor S1''s visit at X '
-    || 'from H', '0 0 0 0 0 0 | 0 0 0 0 0 0 | 0',
-  pg_temp.corrections(7) || ' | ' || pg_temp.corrections(5) || ' | '
+    || 'from H, though the setting names S1', '0 0 0 0 0 0 | 0 0 0 0 0 0 | 0',
+  pg_temp.corrections(7, pg_temp.patient(1)::text) || ' | ' || pg_temp.corrections(5, pg_temp.patient(1)::text) || ' | '
   || pg_temp.correct(4, format('update ehr.encounters set status = ''completed'', ended_at = clock_timestamp() where id = %L',
-       pg_temp.id(9, 2))));
+       pg_temp.id(9, 2)), pg_temp.patient(1)::text));
 rollback to savepoint corrections;
-select pg_temp.expect('5q the database does not narrow the kept record''s write basis to those five (ehr-api does): a new row '
-    || 'naming S1 is admitted for member 4; ehr-api writes every new row on the chart patient',
-  '1', pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
-    format('with made as (insert into ehr.recorded_allergies (patient_id, facility_id, created_by, created_by_membership_id, '
-      || 'substance, severity) values (%L, %L, %L, %L, ''Fictional substance'', ''mild'') returning 1) '
-      || 'select count(*)::text from made', pg_temp.patient(1), pg_temp.facility_of(4), pg_temp.id(2, 4), pg_temp.id(4, 4))));
+select pg_temp.expect('5p3 the setting naming another patient opens nothing on S1: T (the chart patient), S4, S1''s id in capitals; '
+    || 'nor unset', '0 0 0 0 0 0 | 0 0 0 0 0 0 | 0 0 0 0 0 0 | 0 0 0 0 0 0',
+  pg_temp.corrections(4, pg_temp.patient(2)::text) || ' | ' || pg_temp.corrections(4, pg_temp.patient(4)::text) || ' | '
+  || pg_temp.corrections(4, upper(pg_temp.patient(1)::text)) || ' | ' || pg_temp.corrections(4, ''));
 rollback to savepoint corrections;
+-- Set in another transaction: this suite set it to S1 in its own transaction before its begin (top of the file).
+select pg_temp.expect('5p4 the setting made in another transaction opens nothing: the one this suite made before its begin ended '
+    || 'with that transaction (the gate, a correction)', '[] false 0',
+  '[' || coalesce(current_setting('app.merged_record_correction', true), 'unset') || '] '
+  || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
+       pg_temp.facility_of(4), 'write_records', 'direct-care')::text
+  || ' ' || pg_temp.correct(4, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3)),
+       null));
+savepoint marked_then_rolled_back;
+select pg_temp.mark(pg_temp.patient(1)::text);
+rollback to savepoint marked_then_rolled_back;
+select pg_temp.expect('5p5 ... nor one made in a subtransaction rolled back', '[] false 0',
+  '[' || coalesce(current_setting('app.merged_record_correction', true), 'unset') || '] '
+  || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
+       pg_temp.facility_of(4), 'write_records', 'direct-care')::text
+  || ' ' || pg_temp.correct(4, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3)),
+       null));
+rollback to savepoint corrections;
+-- A read does not read the setting.
+select pg_temp.chart(4) as chart_unmarked, pg_temp.chart(7) as chart7_unmarked \gset
+select pg_temp.mark(pg_temp.patient(1)::text);
+select pg_temp.chart(4) as chart_marked_s1, pg_temp.chart(5) as chart5_marked_s1, pg_temp.chart(7) as chart7_marked_s1,
+  identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
+    pg_temp.facility_of(4), 'read_records', 'direct-care')::text as read_marked_s1 \gset
+select pg_temp.mark(pg_temp.patient(2)::text);
+select pg_temp.chart(4) as chart_marked_t \gset
+select pg_temp.mark(null);
+select pg_temp.expect('5p6 a read does not read the setting: member 4''s and member 7''s charts of S1 are the same unset, naming S1 '
+    || 'and naming T; member 5 (S1''s grants ended) reads nothing of S1 with it naming S1',
+  'encounters=1 recorded_allergies=1 prescriptions=1 diagnoses=1 vitals=1 lab_requests=1 | true true true true | '
+  || 'encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0',
+  :'chart_unmarked' || ' | ' || (:'chart_marked_s1' = :'chart_unmarked')::text || ' '
+  || (:'chart_marked_t' = :'chart_unmarked')::text || ' ' || (:'chart7_marked_s1' = :'chart7_unmarked')::text || ' '
+  || :'read_marked_s1' || ' | ' || :'chart5_marked_s1');
+select pg_temp.expect('5q without the setting T''s write grant makes and changes nothing on S1: a new row naming S1 (42501) and an '
+    || 'edit outside the five (a medicine''s instructions: 0 rows); ehr-api writes every new row on the chart patient',
+  'ERR 42501 | 0', pg_temp.stray_writes(''));
+rollback to savepoint corrections;
+select pg_temp.expect('5q2 inside a correction (the setting names S1) the database answers T''s write basis for any row or field '
+    || 'of S1: the setting guards against a write path not meant to reach a source, not against the runtime, and ehr-api''s '
+    || 'command decides the change', '1 | 1', pg_temp.stray_writes(pg_temp.patient(1)::text));
+rollback to savepoint corrections;
+-- Work routed to another facility before the merge carries over (Q4, Q7): the receiving facility's lab and pharmacy
+-- write on the route's basis, which 0086's wrappers (lab.context_allows, pharmacy.context_allows, the work items'
+-- lab.work_item_allows) OR with the gate; ehr.order_route_access_allows reads the route of the row's own patient and
+-- never the gate, so neither the link nor the setting changes it. Owner SQL, triggers and keys off: S1's new lab
+-- request at H routed to X's lab and accepted there (its work item, an accession and a completed execution at X), and
+-- S1's prescription routed to X's pharmacy and accepted. Approve writes none of these rows (it writes identity tables
+-- only), so writing them now is the same as writing them before it.
+savepoint routed;
+-- The route access control on, and readable by its reader, platform.control_enabled (the owner's definer function,
+-- on a table whose forced row-level security admits platform readers only), as the order-route suites make it where
+-- the owner does not bypass row-level security.
+do $$
+begin
+  if not (select role_row.rolsuper or role_row.rolbypassrls from pg_proc proc
+            join pg_roles role_row on role_row.oid = proc.proowner
+           where proc.oid = 'platform.control_enabled(text)'::regprocedure) then
+    alter table platform.control_settings no force row level security;
+  end if;
+end $$;
+set local session_replication_role = replica;
+update platform.control_settings set enabled = true where control_key = 'cross_facility_route_access_enabled';
+insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  test_code_system, test_code, test_display, status)
+values (pg_temp.id(12, 9), pg_temp.id(9, 1), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'local', 'FBC', 'Fictional count', 'active');
+insert into ehr.order_routes (id, kind, patient_id, ordering_organization_id, ordering_facility_id, source_lab_request_id,
+  source_prescription_id, source_encounter_id, source_order_version, receiving_organization_id, receiving_facility_id,
+  state, sent_by_account_id, sent_by_membership_id, created_at, respond_by, patient_agreement, attestation_text_version,
+  attested_by_name, attested_receiving_facility_name, orderer_account_id, orderer_membership_id, orderer_name,
+  test_code_system, test_code, test_display, priority, requested_at, medication_display, frequency, instructions,
+  prescribed_at, accepted_at, accepted_by_account_id, accepted_by_membership_id, accept_idempotency_key,
+  accept_request_sha256, lab_work_item_id, pharmacy_work_item_id, writes_end_at, access_ends_at, idempotency_key,
+  request_sha256, correlation_id)
+select route.id, route.kind, pg_temp.patient(1), 'e2080000-0000-4000-8000-000000000001',
+  'e2081000-0000-4000-8000-000000000001', route.lab_request, route.prescription, pg_temp.id(9, 1), 1,
+  'e2080000-0000-4000-8000-000000000002', 'e2081000-0000-4000-8000-000000000002', 'accepted', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), reading.at - interval '1 day', reading.at - interval '1 day' + interval '168 hours', 'clinician_attested',
+  route.kind || '-attestation-v1', 'Merge Link Member 4', 'Merge Link Other', pg_temp.id(2, 4), pg_temp.id(4, 4),
+  'Merge Link Member 4', route.test_system, route.test_code, route.test_display, route.priority, route.requested_at,
+  route.medication, route.frequency, route.instructions, route.prescribed_at, reading.at - interval '1 hour',
+  pg_temp.id(2, route.receiver), pg_temp.id(4, route.receiver), 'merge-link-route-accept-' || route.label,
+  repeat('a', 64), route.lab_item, route.pharmacy_item, reading.at + interval '29 days', reading.at + interval '30 days',
+  'merge-link-route-send-' || route.label, repeat('a', 64), 'merge-link-route-' || route.label
+  from (select clock_timestamp() as at) reading,
+  lateral (values
+    (pg_temp.id(14, 7), 'lab_request', pg_temp.id(12, 9), null::uuid, 'local', 'FBC', 'Fictional count', 'routine',
+     reading.at - interval '1 day', null, null, null, null::timestamptz, 11, pg_temp.id(14, 8), null::uuid, 'lab0001'),
+    (pg_temp.id(14, 10), 'prescription', null::uuid, pg_temp.id(12, 3), null, null, null, null, null::timestamptz,
+     'Amoxicillin 500 mg capsule', 'three times daily', 'After food', reading.at - interval '1 day', 12, null::uuid,
+     pg_temp.id(14, 11), 'rx000001')
+  ) route(id, kind, lab_request, prescription, test_system, test_code, test_display, priority, requested_at, medication,
+          frequency, instructions, prescribed_at, receiver, lab_item, pharmacy_item, label);
+select pg_temp.lab_item(8, pg_temp.id(12, 9), pg_temp.id(14, 7));
+insert into lab.accessions (id, work_item_id, patient_id, facility_id, priority, created_by, created_by_membership_id,
+  idempotency_key, request_sha256, correlation_id)
+values (pg_temp.id(14, 12), pg_temp.id(14, 8), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000002', 'routine',
+  pg_temp.id(2, 11), pg_temp.id(4, 11), 'merge-link-accession-0012', repeat('a', 64), 'merge-link-accession');
+insert into lab.test_executions (id, accession_id, specimen_id, requested_test_id, patient_id, facility_id, status,
+  started_by, started_by_membership_id, started_at, completed_by, completed_by_membership_id, completed_at,
+  idempotency_key, request_sha256, correlation_id, row_version)
+values (pg_temp.id(14, 13), pg_temp.id(14, 12), pg_temp.id(14, 14), pg_temp.id(14, 15), pg_temp.patient(1),
+  'e2081000-0000-4000-8000-000000000002', 'completed', pg_temp.id(2, 11), pg_temp.id(4, 11), clock_timestamp(),
+  pg_temp.id(2, 11), pg_temp.id(4, 11), clock_timestamp(), 'merge-link-execution-0013', repeat('a', 64),
+  'merge-link-execution', 2);
+set local session_replication_role = origin;
+-- X's lab member's result for S1's routed request, as lab-api writes it (the Lab runtime, member 11 at X).
+create function pg_temp.routed_result(n integer) returns text language sql as $f$
+  select left(pg_temp.as_role('hid_lab_api_runtime', 11, 'direct-care',
+    format('with made as (insert into lab.results (id, execution_id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id) values (%L, %L, %L, %L, %L, %L) returning 1) select count(*)::text from made',
+      pg_temp.id(14, n), pg_temp.id(14, 13), pg_temp.patient(1), pg_temp.facility_of(11), pg_temp.id(2, 11),
+      pg_temp.id(4, 11))), 9);
+$f$;
+savepoint routed_result;
+select pg_temp.expect('5r X''s lab (member 11, no grant) writes its result for S1''s request routed before the merge, on the route: '
+    || 'the gate false, the lab wrapper and the work item''s true, the result made', 'false true true 1',
+  identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-11', pg_temp.id(4, 11),
+    pg_temp.facility_of(11), 'write_records', 'direct-care')::text
+  || ' ' || pg_temp.as_role('hid_lab_api_runtime', 11, 'direct-care',
+    format('select lab.context_allows(%L, %L, ''write_records'')::text || '' '' || '
+      || 'lab.work_item_allows(%L, %L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(11),
+      pg_temp.patient(1), pg_temp.facility_of(11), pg_temp.id(14, 7)))
+  || ' ' || pg_temp.routed_result(16));
+rollback to savepoint routed_result;
+select pg_temp.mark(pg_temp.patient(1)::text);
+select pg_temp.expect('5r1 ... the same with the setting naming S1 (it opens nothing for a member with no basis on T)',
+  'false 1',
+  identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-11', pg_temp.id(4, 11),
+    pg_temp.facility_of(11), 'write_records', 'direct-care')::text || ' ' || pg_temp.routed_result(16));
+rollback to savepoint routed_result;
+select pg_temp.expect('5r2 X''s pharmacy (member 12, no grant) on S1''s prescription routed there: the gate false, the pharmacy '
+    || 'wrapper (its dispensing''s insert policy) true', 'false true',
+  identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-12', pg_temp.id(4, 12),
+    pg_temp.facility_of(12), 'write_records', 'direct-care')::text
+  || ' ' || pg_temp.as_role('hid_pharmacy_api_runtime', 12, 'direct-care',
+    format('select pharmacy.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(12))));
+set local session_replication_role = replica;
+update ehr.order_routes set writes_end_at = clock_timestamp() - interval '1 minute' where id in (pg_temp.id(14, 7), pg_temp.id(14, 10));
+set local session_replication_role = origin;
+select pg_temp.expect('5r3 ... the route is what admits them: with its writes ended, the result is refused (42501) and the pharmacy '
+    || 'wrapper false', 'ERR 42501 | false',
+  pg_temp.routed_result(16)
+  || ' | ' || pg_temp.as_role('hid_pharmacy_api_runtime', 12, 'direct-care',
+    format('select pharmacy.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(12))));
+rollback to savepoint routed;
+-- Own-facility work (0133): its basis (the row's half of every staff_own_work_* policy,
+-- identity.lab_work_patient_allows and identity.pharmacy_work_patient_allows) needs the patient's status active, so it
+-- ends for a merged source whatever the link (0133's test, not the gate). Approve refuses while own work is open (Q4),
+-- so what it ends is work already finished. H's lab (member 9) with own work listed for S1 and for T.
+savepoint own_work;
+set local session_replication_role = replica;
+select pg_temp.lab_item(9, pg_temp.id(12, 6));
+insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+values ('lab', 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(2), pg_temp.id(14, 19));
+set local session_replication_role = origin;
+select set_config('app.own_facility_work', '0133', true);
+select pg_temp.expect('5s H''s own lab work for S1 is listed but its basis ends with the merge (0133: the patient active); T''s stays',
+  '1 | S1 false T true',
+  (select count(*) from identity.own_work_patients listed
+    where listed.kind = 'lab' and listed.facility_id = pg_temp.facility_of(9) and listed.patient_id = pg_temp.patient(1))
+  || ' | ' || pg_temp.as_role('hid_lab_api_runtime', 9, 'direct-care',
+    format('select ''S1 '' || identity.lab_work_patient_allows(identity.facility_work_session_membership(''lab''), %L, %L, '
+      || '''write_records'') || '' T '' || identity.lab_work_patient_allows(identity.facility_work_session_membership(''lab''), '
+      || '%L, %L, ''write_records'')', pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.patient(2), pg_temp.facility_of(9))));
+rollback to savepoint own_work;
 select pg_temp.expect('5f member 5 (only S1''s grants, now ended) reads nothing of S1', 'encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0',
   pg_temp.chart(5));
 savepoint source_grant;
@@ -972,8 +1197,9 @@ select pg_temp.expect('5g a grant on the source alone (made active again here) r
   pg_temp.chart(5));
 update identity.consent_grants set status = 'active', revoked_at = null, revoked_by = null, revoked_reason = null
  where id = pg_temp.id(10, 3);
-select pg_temp.expect('5g2 ... nor writes (F1: its own-facility write grant, as one made while approve ran): the gate, a new row, '
-    || 'a correction', 'false false | ERR 42501 | 0',
+select pg_temp.mark(pg_temp.patient(1)::text);
+select pg_temp.expect('5g2 ... nor writes (F1: its own-facility write grant, as one made while approve ran), with the setting naming '
+    || 'S1: the gate, a new row, a correction', 'false false | ERR 42501 | 0',
   identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-5', pg_temp.id(4, 5),
     pg_temp.facility_of(5), 'write_records', 'direct-care')::text
   || ' ' || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-5', pg_temp.id(4, 5),
@@ -982,7 +1208,8 @@ select pg_temp.expect('5g2 ... nor writes (F1: its own-facility write grant, as 
     format('insert into ehr.recorded_allergies (patient_id, facility_id, created_by, created_by_membership_id, substance, '
       || 'severity) values (%L, %L, %L, %L, ''Fictional substance'', ''mild'')', pg_temp.patient(1), pg_temp.facility_of(5),
       pg_temp.id(2, 5), pg_temp.id(4, 5))), 9)
-  || ' | ' || pg_temp.correct(5, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3))));
+  || ' | ' || pg_temp.correct(5, format('update ehr.prescriptions set status = ''on_hold'' where id = %L', pg_temp.id(12, 3)),
+       pg_temp.patient(1)::text));
 rollback to savepoint source_grant;
 select pg_temp.expect('5h member 6 (no grant on T, its break-glass on S1 ended) reads nothing of S1 under emergency',
   'encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0', pg_temp.chart(6, 'emergency'));
@@ -1016,7 +1243,9 @@ savepoint deny_source;
 select pg_temp.deny(pg_temp.patient(1), 1);
 select pg_temp.expect('5j a deny on the source hides S1''s rows from T''s grant; T''s own rows stay', 'encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0 | 1',
   pg_temp.chart(4) || ' | ' || pg_temp.seen(4, 'ehr.encounters', pg_temp.patient(2)));
-select pg_temp.expect('5j2 ... and from T''s records-processing cover (F3: healthcare operations); T''s own rows stay',
+select pg_temp.mark(pg_temp.patient(1)::text);
+select pg_temp.expect('5j2 ... and from T''s records-processing cover (F3: healthcare operations; the write with the setting naming '
+    || 'S1); T''s own rows stay',
   'false false | encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0 | true 1',
   identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-4', pg_temp.id(4, 4),
     pg_temp.facility_of(4), 'read_records', 'healthcare-operations')::text

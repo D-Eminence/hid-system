@@ -12,7 +12,9 @@ import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } 
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
-import { correctionRecordPatient, isChartPatient, mergedCorrectionDetails } from '../shared/merged-record-correction';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 import { lagosCalendarDate, lagosDaySql, VISIT_DAY_TIME_ZONE } from './lagos-day';
 
 export interface EncounterRow extends QueryResultRow {
@@ -333,6 +335,9 @@ export class EncountersService {
           ? this.recordPatient(await correctionRecordPatient(client, 'encounters', encounterId, patientId,
             context.facilityId))
           : patientId;
+        // "End the visit" of a linked record's visit: 0208's gate lets this transaction write that record
+        // (nothing for the chart patient's own visit). Before the lock, which applies the update policy.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         const current = await this.lockRow(client, recordPatientId, context.facilityId, encounterId);
         if (input.status && input.status !== current.status && !TRANSITIONS[current.status].includes(input.status)) {
           throw new DomainProblem(409, 'INVALID_ENCOUNTER_TRANSITION', 'Encounter status transition is not allowed');

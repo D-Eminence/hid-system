@@ -11,10 +11,11 @@
 -- and 0207's identity.patient_merges row, status 'merged', links the source to
 -- the kept record (the target); undo sets it to 'undone'. 0207 reserved every
 -- column this needs, so there is no ALTER TABLE. The owner's answers are
--- built: the gate maps read_records and write_records (Q1: the kept record's
--- chart may correct the source's existing rows; ehr-api allows the five named
--- state changes only, and every create names the chart patient); approve
--- refuses a source still in care and closes nothing (Q4); the source's pending
+-- built: the gate maps read_records, and write_records only inside a named
+-- correction (Q1: the kept record's chart may correct the source's existing
+-- rows; ehr-api allows the five named state changes only, marks each with
+-- app.merged_record_correction, and every create names the chart patient);
+-- approve refuses a source still in care and closes nothing (Q4); the source's pending
 -- access requests become 'expired' (Q5); any approver at the facility may
 -- undo, with a typed reason (Q6); the portal shows no linked rows (Q3:
 -- ehr.patient_self_context is unchanged); order routes do not follow the link
@@ -43,22 +44,42 @@
 --    records processing or direct care). So a grant on a live source itself,
 --    for example one made by a grant maker that read the source as active
 --    while approve ran, opens nothing for any action: only the kept record's
---    basis does. write_records on a live source is what lets the kept
---    record's chart correct the source's rows (Q1). The lookup is inline (one
+--    basis does. write_records on a live source is answered by the kept
+--    record's basis only while the transaction's setting
+--    app.merged_record_correction equals that source's id as a uuid prints
+--    (current_setting('app.merged_record_correction', true) =
+--    request_patient_id::text); otherwise false (unset, another patient, or
+--    set in another transaction). read_records does not read the setting.
+--    ehr-api sets it only inside the five named corrections (Q1: stop or
+--    hold a medicine, an allergy or a diagnosis entered in error, cancel an
+--    open lab request, end the visit), for the row's own patient, with
+--    set_config(..., true), so it ends with the transaction (as 0133's
+--    app.own_facility_work marks own work). This is a guard against a write
+--    path that was not meant to reach a source (a create, another field or
+--    status, a write by another service on the kept record's basis), not a
+--    privilege boundary against the runtime itself: any session can set the
+--    setting, and then the kept record's write basis decides as before,
+--    whatever the row or field. The lookup is inline (one
 --    scalar subquery on identity.patient_merges, no new function call), so
---    the set of functions the gate reaches is unchanged. Everything else is
---    0104's text. Owner, ACL, SECURITY DEFINER, STABLE, LANGUAGE sql and its
---    search_path (identity, auth, pg_temp) are kept. Every staff read and
---    write that ends in the gate follows the link: ehr.context_allows (0005),
---    0086's lab and pharmacy wrappers, the imported-records reader, the
---    definer card readers and 0143's my orders. What it does not open:
---    identity-api's authorize needs an exact active grant row on the
---    requested patient (approve revokes the source's); the patient card needs
---    status 'active'; the facility test in ehr.context_allows stays;
---    identity.own_facility_basis does not call the gate. The database does
---    not limit which rows of a live source the kept record's write basis may
---    change or add: ehr-api changes only the five named states (Q1) and
---    writes every new row on the chart patient.
+--    the set of functions the gate reaches is unchanged (current_setting is
+--    pg_catalog's). Everything else is 0104's text. Owner, ACL, SECURITY
+--    DEFINER, STABLE, LANGUAGE sql and its search_path (identity, auth,
+--    pg_temp) are kept. Every staff read that ends in the gate follows the
+--    link, and every staff write inside a correction: ehr.context_allows
+--    (0005), 0086's lab and pharmacy wrappers, the imported-records reader,
+--    the definer card readers and 0143's my orders. 0086's wrappers OR the
+--    gate with the order-route basis (ehr.order_route_access_allows, 0090;
+--    ehr.order_route_allows for work items), which reads the route of the
+--    row's own patient and never the gate, so a receiving facility's routed
+--    work on a source's order (Q7: it carries over, Q4) is written as before
+--    the link. 0133's own-work basis (identity.lab_work_patient_allows,
+--    identity.pharmacy_work_patient_allows) needs the patient's status
+--    'active', so it ends for a merged source; approve refuses while own
+--    work is open (Q4). What it does not open: identity-api's authorize
+--    needs an exact active grant row on the requested patient (approve
+--    revokes the source's); the patient card needs status 'active'; the
+--    facility test in ehr.context_allows stays; identity.own_facility_basis
+--    does not call the gate.
 -- L3 identity.patient_record_ids(requested_patient_id uuid) returns uuid[]
 --    (language sql, STABLE, STRICT, SECURITY DEFINER, search_path pg_catalog,
 --    pg_temp, every name qualified; the gate's owner): array[p] || the live
@@ -286,7 +307,7 @@ declare
   -- The five bodies replaced: signature, the body 0001-0154 left, the body this file leaves.
   v_replaced constant text[][] := array[
     ['identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
-     '732d11892dd4e27e1ff9093ae3b7de5a', '803a2aba05d413eaffb69976babba7c0'],
+     '732d11892dd4e27e1ff9093ae3b7de5a', '2e5710f9308b70eebf20f9e0efb6bcc1'],
     ['identity.list_unknown_patients(text,integer,timestamp with time zone,uuid)',
      '185f6979cc430e8ced7a5e26f8b0e8ee', '14127f07e29f2e1aefd19be1509afc9e'],
     ['identity.identify_unknown_patient(uuid,bigint,text,text,date,text,text,bytea,bytea,text,text,text)',
@@ -625,7 +646,8 @@ begin
   create unique index patient_merges_one_live_link_per_source_ux on identity.patient_merges (source_patient_id)
     where status = 'merged';
 
-  -- L2. The consent gate: 0104's body, with the effective patient for read_records and write_records.
+  -- L2. The consent gate: 0104's body, with the effective patient for read_records, and for write_records inside a
+  -- named correction.
   create or replace function identity.has_active_consent_grant(request_patient_id uuid, request_subject text,
     request_membership_id uuid, request_facility_id uuid, request_action text, request_purpose text,
     at_time timestamp with time zone default current_timestamp)
@@ -640,6 +662,13 @@ begin
     and request_purpose is not null
     and length(btrim(request_purpose)) > 0
     and coalesce(request_action in ('read_records', 'write_records'), false)
+    -- 0208 (ID-8b): write_records on a live source only inside a named
+    -- correction, while this transaction's setting names that source.
+    and (
+      effective.patient_id is not distinct from request_patient_id
+      or request_action = 'read_records'
+      or coalesce(current_setting('app.merged_record_correction', true) = request_patient_id::text, false)
+    )
     and exists (
       select 1
       from identity.purpose_of_use_codes purpose
@@ -761,10 +790,11 @@ begin
       )
     )
   -- 0208 (ID-8b): the effective patient, looked up inline. A record merged into another (a live link: its
-  -- identity.patient_merges row with status merged) is read and written on the kept record's grants, break-glass
-  -- (read only, as above) and records-processing cover, and the deny directives of both records apply; a grant on
-  -- the merged record itself opens nothing. The gate answers no other action (its first test). A record with no
-  -- live link is the requested patient itself. Always one row.
+  -- identity.patient_merges row with status merged) is read on the kept record's grants, break-glass (read only,
+  -- as above) and records-processing cover, and written on them only while app.merged_record_correction names it
+  -- (above); the deny directives of both records apply; a grant on the merged record itself opens nothing. The gate
+  -- answers no other action (its first test). A record with no live link is the requested patient itself. Always
+  -- one row.
   from (select coalesce(
           (select merge_row.target_patient_id
              from identity.patient_merges merge_row

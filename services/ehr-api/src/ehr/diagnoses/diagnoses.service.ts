@@ -6,7 +6,9 @@ import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } 
 import { CreateDiagnosisDto, DiagnosisVerificationStatus, TimelineQueryDto, UpdateDiagnosisDto } from '../shared/clinical.dto';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
-import { correctionRecordPatient, isChartPatient, mergedCorrectionDetails } from '../shared/merged-record-correction';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 
 export interface DiagnosisRow extends QueryResultRow {
   id: string;
@@ -207,6 +209,9 @@ export class DiagnosesService {
           ? this.recordPatient(await correctionRecordPatient(client, 'diagnoses', diagnosisId, patientId,
             context.facilityId, encounterId))
           : patientId;
+        // "Entered in error" on a linked record's diagnosis: 0208's gate lets this transaction write that record
+        // (nothing for the chart patient's own row). Before the lock, which applies the update policy.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         const current = await this.lock(client, context, recordPatientId, encounterId, diagnosisId);
         // A linked record's diagnosis takes the named change itself, never the same status again.
         if (!isChartPatient(recordPatientId, patientId)

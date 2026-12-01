@@ -12,7 +12,9 @@ import {
 } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
-import { correctionRecordPatient, isChartPatient, mergedCorrectionDetails } from '../shared/merged-record-correction';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 import { LabApiService } from '../../integrations/lab-api.service';
@@ -374,6 +376,9 @@ export class LabRequestsService {
           ? this.recordPatient(await correctionRecordPatient(client, 'lab_requests', requestId, patientId,
             context.facilityId, encounterId))
           : patientId;
+        // "Cancel" of a linked record's request: 0208's gate lets this transaction write that record (nothing
+        // for the chart patient's own row). Before the lock, which applies the update policy.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a lab request can only be put
         // on hold, cancelled or entered in error; anything else (activate,
         // resume, complete, edit) is 409 VISIT_ENTERED_IN_ERROR. The visit is

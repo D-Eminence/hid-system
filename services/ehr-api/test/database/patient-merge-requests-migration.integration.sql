@@ -215,9 +215,9 @@ select pg_temp.expect('2d another identity function named like patient_merge: a 
 
 -- 3. 0207 taken away for this transaction. On a build with 0208 (ID-8b), what 0207's run needs first, for this
 -- transaction only: 0104's consent gate (0207 pins that body; 0208's is the same text with the effective patient of a
--- live link and the merged record's own deny directives in the cover branch, so 0104's is rebuilt from it and checked
--- by its md5), and no approve or undo (ID-8b's objects, which 0207 refuses). 0208's other objects name nothing 0207
--- checks.
+-- live link, the correction test for write_records on a live source, and the merged record's own deny directives in
+-- the cover branch, so 0104's is rebuilt from it and checked by its md5), and no approve or undo (ID-8b's objects,
+-- which 0207 refuses). 0208's other objects name nothing 0207 checks.
 do $$
 declare
   gate constant regprocedure := 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)';
@@ -232,6 +232,11 @@ begin
   drop function if exists identity.approve_patient_merge(uuid, bigint, text, text),
     identity.undo_patient_merge(uuid, bigint, text, text, text);
   select proc.prosrc into body from pg_proc proc where proc.oid = gate;
+  clause_start := strpos(body, E'\n    -- 0208 (ID-8b): write_records on a live source');
+  clause_end := strpos(body, E'\n    )\n    and exists (\n      select 1\n      from identity.purpose_of_use_codes purpose');
+  if clause_start > 0 and clause_end > clause_start then
+    body := left(body, clause_start - 1) || substr(body, clause_end + length(E'\n    )'));
+  end if;
   clause_start := strpos(body, E'\n        -- 0208 (ID-8b): the cover tests');
   clause_end := strpos(body, E'\n      )\n    )\n  -- 0208 (ID-8b): the effective patient');
   if clause_start > 0 and clause_end > clause_start then

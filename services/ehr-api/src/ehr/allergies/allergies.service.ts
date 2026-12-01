@@ -5,7 +5,7 @@ import type { DataAccessContext } from '../../common/request-context';
 import { requestDigest } from '../shared/clinical-context';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
-import { mergedCorrectionDetails } from '../shared/merged-record-correction';
+import { beginMergedRecordCorrection, mergedCorrectionDetails } from '../shared/merged-record-correction';
 import { isNoKnownAllergy } from './allergy-match';
 import { checkMedicineAgainstAllergies, patientReportedAllergies, RECORDED_ALLERGY_COLUMNS,
   lockPatientAllergies, type RecordedAllergyRow, warningToken } from './allergy-reader';
@@ -124,6 +124,9 @@ export class AllergiesService {
         }
         // The allergy's own patient (the chart patient's, or a linked record's): the lock and the update name it.
         const ownPatientId = visible.patientId;
+        // A linked record's allergy: 0208's gate lets this transaction write that record (nothing for the
+        // chart patient's own allergy). Before the lock, which applies the update policy.
+        await beginMergedRecordCorrection(client, ownPatientId, patientId);
         const current = single(await find(client, ownPatientId, allergyId, true));
         if (current.status !== 'active') {
           throw new DomainProblem(409, 'ALLERGY_ALREADY_ENTERED_IN_ERROR', 'This allergy is already marked as entered in error.');

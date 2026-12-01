@@ -14195,11 +14195,30 @@ over to the kept record's chart:
   Pharmacy policies, the imported-records reader, the definer card readers
   and "Ordered by me". The facility test stays: a source row made at another
   facility is hidden here, as the kept record's own row there would be.
-- **Writes:** the database admits a change to a source row, or a new one,
-  for anyone holding the kept record's `write_records` basis. It does not
-  limit which rows or changes. ehr-api is the limit: it changes a source row
-  only by the five named corrections, and writes every new row on the chart
-  patient.
+- **Writes:** on a source of a live link, the gate answers `write_records`
+  on the kept record's basis only while the transaction's setting
+  `app.merged_record_correction` is that source's id, as PostgreSQL prints a
+  uuid. Otherwise it answers false. Reads never look at the setting.
+  - ehr-api sets it only inside the five named corrections, for the row's
+    own patient, with `set_config('app.merged_record_correction',
+    <the row's patient_id>::text, true)`, so it ends with the transaction.
+  - Without it, a new row naming the source is refused (42501) and a change
+    to a source row changes no row. A setting that names another patient,
+    or was made in another transaction, opens nothing. A grant on the source
+    itself stays inert with the setting made.
+  - The setting guards against a write path that was not meant to reach a
+    source: a create, another field or status, or another service writing
+    on the kept record's basis. It is not a privilege boundary against the
+    runtime, because any session can make it. Inside it, the database does
+    not tell the five changes from another one. ehr-api is that limit: it
+    changes a source row only by the five named corrections, and writes
+    every new row on the chart patient.
+  - Work sent to another facility on an order route before the merge is
+    written there on the route's basis, as before the link: the Lab and
+    Pharmacy policies accept the route's basis or the gate, and the route's
+    basis never calls the gate. The facility's own-work basis (0133) needs
+    the patient `active`, so it ends for a merged source. Approve refuses
+    while own work is open (route 4).
 - **The source:** its `identity.patients.status` becomes `merged`. Search,
   emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
   access requests, the waiting list, appointments, ED arrival and the bill
@@ -14426,8 +14445,10 @@ imported records are not counted, though the linked reads show them.
   coverage says so).
 - **The emergency read's** imported records and imported health profile
   stay the chart patient's own.
-- **The database** does not limit a source's writes to the five named
-  corrections; ehr-api does.
+- **The database** limits a source's writes to transactions whose
+  `app.merged_record_correction` names the source. Inside one it does not
+  tell the five named corrections from another change, and any session can
+  make the setting; ehr-api is the limit there.
 - **The race residual** under route 4.
 
 ### Database (0208)
@@ -14436,10 +14457,13 @@ imported records are not counted, though the linked reads show them.
   (`source_patient_id` where `status = 'merged'`); no ALTER TABLE (0207
   reserved every column).
 - `identity.has_active_consent_grant` replaced in place: the inline link
-  lookup for `read_records` and `write_records`, and the source's deny test
-  in the cover branch. Owner, ACL, attributes and search_path are kept.
+  lookup for `read_records` and `write_records`; the correction test, so
+  that `write_records` on a live source is true only while
+  `current_setting('app.merged_record_correction', true)` equals the
+  source's id; and the source's deny test in the cover branch. Owner, ACL,
+  attributes and search_path are kept.
   - The md5 `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above
-    is the body before 0208. 0208 leaves `803a2aba05d413eaffb69976babba7c0`,
+    is the body before 0208. 0208 leaves `2e5710f9308b70eebf20f9e0efb6bcc1`,
     and its post-check pins it.
   - The suites that pin the gate restore it or accept either md5: 0207's,
     the link suites, `order-routes-cannot-complete` d18 and
@@ -14448,7 +14472,8 @@ imported records are not counted, though the linked reads show them.
     put the replaced body back there: release I's `ed-board-migrations`
     (0145's `decide_unknown_patient`, md5 `d14aa8da8806da914c451ec3351d377c`)
     and ORD-11's `order-notices` 18b (0104's gate, rebuilt by stripping
-    0208's cover clause, md5 `732d11892dd4e27e1ff9093ae3b7de5a`).
+    0208's correction test and cover clause, md5
+    `732d11892dd4e27e1ff9093ae3b7de5a`).
 - `identity.patient_record_ids(uuid) returns uuid[]`: the patient and, while
   the session's gate allows `read_records` on it, its live sources (oldest
   link first); else the patient alone. SECURITY DEFINER, STABLE, STRICT;

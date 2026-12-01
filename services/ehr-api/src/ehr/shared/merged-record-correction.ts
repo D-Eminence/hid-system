@@ -21,10 +21,12 @@ import { chartRecordIds, chartRecordSql } from './patient-record-ids';
  * under the chart patient, with `viaMerge` and the row's own patient
  * (`recordPatientId`) in its details. Row-level security decides the write:
  * 0208's gate answers write_records on a live source by the kept record's
- * basis, and does not itself limit which rows or changes that opens. That
- * limit is here: every other request keeps its lookup on the chart patient
- * alone, so any other edit of a source row answers 404, as for a row that is
- * not on this chart, and every create writes the chart patient.
+ * basis, and only while the transaction's app.merged_record_correction
+ * names that source (beginMergedRecordCorrection, below); it does not itself
+ * limit which rows or changes that opens. That limit is here: every other
+ * request keeps its lookup on the chart patient alone, so any other edit of a
+ * source row answers 404, as for a row that is not on this chart, and every
+ * create writes the chart patient.
  */
 
 /** The tables whose rows a named correction changes, by the command that changes them (allergies read their own). */
@@ -66,4 +68,25 @@ export async function correctionRecordPatient(
   const result = await client.query<{ patientId: string }>(
     chartRecordSql(client, correctionRecordSql(table, encounterId !== undefined)), values);
   return result.rows[0]?.patientId;
+}
+
+/** The statement that opens a named correction of a linked record's row for this transaction only ($1 that record). */
+export const MERGED_RECORD_CORRECTION_SQL = "select set_config('app.merged_record_correction', $1, true)";
+
+/**
+ * Tells 0208's gate that this transaction now makes a named correction of a
+ * row of the linked record recordPatientId: the transaction-local setting
+ * app.merged_record_correction, set to that record's id. The gate answers
+ * write_records on a live source (by the kept record's basis) only while the
+ * setting names that source, so the row's lock, its update and the version
+ * row its trigger writes all need it. Each of the five commands calls this
+ * once, after its predicate found the request to be exactly the named change
+ * and the row to be a linked record's, and before the row's lock; nothing
+ * else sets it. For the chart patient's own row it sets nothing.
+ */
+export async function beginMergedRecordCorrection(
+  client: PoolClient, recordPatientId: string, chartPatientId: string,
+): Promise<void> {
+  if (isChartPatient(recordPatientId, chartPatientId)) return;
+  await client.query(MERGED_RECORD_CORRECTION_SQL, [recordPatientId.toLowerCase()]);
 }

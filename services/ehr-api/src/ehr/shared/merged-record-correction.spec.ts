@@ -8,7 +8,9 @@ import { PrescriptionsService } from '../prescriptions/prescriptions.service';
 import { DiagnosisVerificationStatus, EncounterStatus, OrderStatus } from './clinical.dto';
 import { ClinicalRepository } from './clinical.repository';
 import { VISIT_FINISH_REASON } from './change-reason';
-import { correctionRecordSql, isChartPatient, mergedCorrectionDetails } from './merged-record-correction';
+import {
+  correctionRecordSql, isChartPatient, MERGED_RECORD_CORRECTION_SQL, mergedCorrectionDetails,
+} from './merged-record-correction';
 
 /*
  * ID-8b, Q1: the chart of the record kept (T) corrects a linked source's (S)
@@ -63,24 +65,28 @@ const lastAudit = (audit: { recordWithClient: jest.Mock }) =>
 /**
  * The statements every correction sends for a row of table: the chart read
  * (existsForRead, and the named correction's read of the row's patient) finds
- * it as S's; a lookup on the chart patient alone finds nothing; the lock and
- * the update answer only when they name S.
+ * it as owner's (S's unless named); a lookup on the chart patient alone finds
+ * it only when owner is the chart patient; the lock and the update answer
+ * only when they name owner.
  */
 function linkedRow(table: string, row: Record<string, unknown>, lockPatientAt: number, updatePatientAt: number,
-  updated: (values: unknown[]) => Record<string, unknown>): Answer[] {
+  updated: (values: unknown[]) => Record<string, unknown>, owner = S): Answer[] {
   return [
     [new RegExp(`^select 1 from ehr\\.${table}\\s+where id = \\$1 and patient_id = any\\(\\(select identity\\.patient_record_ids`),
       () => [{ one: 1 }]],
-    [new RegExp(`^select 1 from ehr\\.${table} where id = \\$1 and patient_id = \\$2`), (values) => (values[1] === S ? [{ one: 1 }] : [])],
-    [new RegExp(`^select patient_id::text as "patientId" from ehr\\.${table}`), () => [{ patientId: S }]],
-    [/for (no key )?update$/, (values) => (values[lockPatientAt] === S ? [row] : [])],
-    [new RegExp(`^\\s*update ehr\\.${table}`), (values) => (values[updatePatientAt] === S ? [updated(values)] : [])],
+    [new RegExp(`^select 1 from ehr\\.${table} where id = \\$1 and patient_id = \\$2`),
+      (values) => (values[1] === owner ? [{ one: 1 }] : [])],
+    [new RegExp(`^select patient_id::text as "patientId" from ehr\\.${table}`), () => [{ patientId: owner }]],
+    [/for (no key )?update$/, (values) => (values[lockPatientAt] === owner ? [row] : [])],
+    [new RegExp(`^\\s*update ehr\\.${table}`), (values) => (values[updatePatientAt] === owner ? [updated(values)] : [])],
     [/from ehr\.record_versions/, () => [{ createdSeen: 1, reached: 0 }]],
   ];
 }
 
 const writes = (calls: Call[], table: string) => calls.filter((call) => new RegExp(`^\\s*update ehr\\.${table}`).test(call.sql));
 const inserts = (calls: Call[]) => calls.filter((call) => /insert into ehr\./.test(call.sql));
+/** The statements that opened a named correction for the transaction (0208's gate): app.merged_record_correction. */
+const correctionSettings = (calls: Call[]) => calls.filter((call) => /app\.merged_record_correction/.test(call.sql));
 
 describe('ID-8b, Q1: the helpers', () => {
   it('compares patients without letter case and adds viaMerge and the row\'s own patient only for a linked record', () => {
@@ -143,6 +149,7 @@ describe('ID-8b, Q1 (1): stop or hold a linked record\'s medicine from the kept 
     await expect(service.update(context, T, visitS, rowId, input as never))
       .rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
     expect(writes(calls, 'prescriptions')).toEqual([]);
+    expect(correctionSettings(calls)).toEqual([]);
     expect(lastAudit(audit)).toMatchObject({ outcome: 'failure', patientId: T, details: { reason: 'not_found' } });
   });
 
@@ -159,6 +166,7 @@ describe('ID-8b, Q1 (1): stop or hold a linked record\'s medicine from the kept 
       instructions: 'x', status: OrderStatus.Active } as never, 'key-q1-0001'))
       .rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
     expect(inserts(calls)).toEqual([]);
+    expect(correctionSettings(calls)).toEqual([]);
   });
 });
 
@@ -243,6 +251,7 @@ describe('ID-8b, Q1 (3): mark a linked record\'s diagnosis entered in error from
     await expect(service.update(context, T, visitS, rowId, input as never))
       .rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
     expect(writes(calls, 'diagnoses')).toEqual([]);
+    expect(correctionSettings(calls)).toEqual([]);
   });
 
   it('refuses one already entered in error (409), writing nothing', async () => {
@@ -292,6 +301,7 @@ describe('ID-8b, Q1 (4): cancel a linked record\'s open lab request from the kep
     await expect(service.update(context, T, visitS, rowId, input as never))
       .rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
     expect(writes(calls, 'lab_requests')).toEqual([]);
+    expect(correctionSettings(calls)).toEqual([]);
   });
 
   it('refuses one already cancelled (409) and keeps sending to Lab on the chart patient alone (404)', async () => {
@@ -355,6 +365,7 @@ describe('ID-8b, Q1 (5) and F15: end a linked record\'s visit from the kept reco
     await expect(service.update(context, T, visitS, { expectedRowVersion: 2, ...change } as never))
       .rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
     expect(writes(calls, 'encounters')).toEqual([]);
+    expect(correctionSettings(calls)).toEqual([]);
   });
 
   it('refuses to finish a linked record\'s visit that is not in progress (409), writing nothing', async () => {
@@ -362,5 +373,144 @@ describe('ID-8b, Q1 (5) and F15: end a linked record\'s visit from the kept reco
     await expect(service.update(context, T, visitS, { status: EncounterStatus.Completed, expectedRowVersion: 2,
       changeReason: 'Done' } as never)).rejects.toMatchObject({ status: 409, code: 'INVALID_ENCOUNTER_TRANSITION' });
     expect(writes(calls, 'encounters')).toEqual([]);
+  });
+});
+
+describe('ID-8b, Q1 and 0208: app.merged_record_correction, set only for a named correction of a linked record\'s row', () => {
+  const reason = 'Recorded on the wrong record before the merge';
+  const noRoutes = () => ({ summaries: jest.fn(async () => new Map()), summary: jest.fn(async () => null),
+    crossFacilityOrdersEnabled: async () => false });
+  /** Each of the five commands over a fake client whose row is owner's: its named correction and, where it has one, another edit. */
+  interface Command {
+    found: RegExp; lock: RegExp; update: RegExp; edits: boolean;
+    build: (owner: string) => { calls: Call[]; correct: () => Promise<unknown>; edit?: () => Promise<unknown> };
+  }
+  const commands: Record<string, Command> = {
+    'stop or hold a medicine': { found: /^select patient_id::text as "patientId" from ehr\.prescriptions/,
+      lock: /from ehr\.prescriptions[\s\S]*for update$/, update: /^\s*update ehr\.prescriptions/, edits: true,
+      build: (owner) => {
+        const row = { id: rowId, encounterId: visitS, patientId: owner, facilityId, status: OrderStatus.Active,
+          rowVersion: '3', medicationDisplay: 'Fictional amoxicillin 500 mg', medicationCode: null };
+        const { client, calls } = fakeClient(linkedRow('prescriptions', row, 2, 6,
+          (values) => ({ ...row, status: values[0] ?? row.status, rowVersion: '4' }), owner));
+        const service = new PrescriptionsService(repositoryOver(client).repository, {} as never, noRoutes() as never);
+        return { calls,
+          correct: () => service.update(context, T, visitS, rowId,
+            { status: OrderStatus.OnHold, expectedRowVersion: 3, changeReason: reason } as never),
+          edit: () => service.update(context, T, visitS, rowId,
+            { frequency: 'Twice daily', expectedRowVersion: 3, changeReason: reason } as never) };
+      } },
+    'mark an allergy entered in error': { found: /from ehr\.recorded_allergies\s+where id = \$1 and patient_id = any/,
+      lock: /from ehr\.recorded_allergies where id = \$1 and patient_id = \$2 for update$/,
+      update: /^\s*update ehr\.recorded_allergies/, edits: false,
+      build: (owner) => {
+        const row = { id: rowId, patientId: owner, facilityId, createdBy: accountId, createdByMembershipId: membershipId,
+          substance: 'Fictional penicillin', reaction: 'Rash', severity: 'moderate', status: 'active', enteredInErrorBy: null,
+          enteredInErrorAt: null, enteredInErrorReason: null, rowVersion: '1', createdAt: new Date('2026-11-01T08:00:00Z'),
+          updatedAt: new Date('2026-11-01T08:00:00Z') };
+        const { client, calls } = fakeClient([
+          [/patient_id = any\(\(select identity\.patient_record_ids/, () => [row]],
+          [/where id = \$1 and patient_id = \$2 for update$/, (values) => (values[1] === owner ? [row] : [])],
+          [/^\s*update ehr\.recorded_allergies/, (values) => (values[3] === owner
+            ? [{ ...row, status: 'entered_in_error', rowVersion: '2' }] : [])],
+        ]);
+        const service = new AllergiesService(repositoryOver(client).repository);
+        return { calls, correct: () => service.markEnteredInError(context, T, rowId, { expectedRowVersion: 1, reason }) };
+      } },
+    'mark a diagnosis entered in error': { found: /^select patient_id::text as "patientId" from ehr\.diagnoses/,
+      lock: /from ehr\.diagnoses[\s\S]*for update$/, update: /^\s*update ehr\.diagnoses/, edits: true,
+      build: (owner) => {
+        const row = { id: rowId, encounterId: visitS, patientId: owner, facilityId, codeSystem: 'ICD-10', code: 'B50.9',
+          display: 'Fictional malaria', clinicalStatus: 'active', verificationStatus: 'confirmed', rowVersion: '2' };
+        const { client, calls } = fakeClient(linkedRow('diagnoses', row, 2, 6,
+          (values) => ({ ...row, verificationStatus: values[1] ?? row.verificationStatus, rowVersion: '3' }), owner));
+        const service = new DiagnosesService(repositoryOver(client).repository);
+        return { calls,
+          correct: () => service.update(context, T, visitS, rowId, { verificationStatus:
+            DiagnosisVerificationStatus.EnteredInError, expectedRowVersion: 2, changeReason: reason } as never),
+          edit: () => service.update(context, T, visitS, rowId,
+            { notes: 'Changed', expectedRowVersion: 2, changeReason: reason } as never) };
+      } },
+    'cancel an open lab request': { found: /^select patient_id::text as "patientId" from ehr\.lab_requests/,
+      lock: /from ehr\.lab_requests[\s\S]*for no key update$/, update: /^\s*update ehr\.lab_requests/, edits: true,
+      build: (owner) => {
+        const row = { id: rowId, encounterId: visitS, patientId: owner, facilityId, status: OrderStatus.Active,
+          rowVersion: '1', testCodeSystem: 'HID-LAB', testCode: 'FBC', testDisplay: 'Fictional blood count',
+          priority: 'routine' };
+        const { client, calls } = fakeClient(linkedRow('lab_requests', row, 2, 5, (values) => ({ ...row,
+          priority: values[0] ?? row.priority, status: values[1] ?? row.status, rowVersion: '2',
+          createdAtExact: '2026-11-18T08:00:00.000001Z' }), owner));
+        const service = new LabRequestsService(repositoryOver(client).repository, { acceptEhrOrder: jest.fn() } as never,
+          noRoutes() as never);
+        return { calls,
+          correct: () => service.update(context, T, visitS, rowId,
+            { status: OrderStatus.Cancelled, expectedRowVersion: 1, changeReason: reason } as never),
+          edit: () => service.update(context, T, visitS, rowId,
+            { priority: 'stat', expectedRowVersion: 1, changeReason: reason } as never) };
+      } },
+    'end a visit': { found: /^select patient_id::text as "patientId" from ehr\.encounters/,
+      lock: /from ehr\.encounters[\s\S]*for update$/, update: /^\s*update ehr\.encounters/, edits: true,
+      build: (owner) => {
+        const row = { id: visitS, patientId: owner, facilityId, createdBy: accountId, createdByMembershipId: membershipId,
+          encounterNumber: null, encounterType: 'ambulatory', status: EncounterStatus.InProgress,
+          startedAt: new Date('2026-11-17T08:00:00Z'), endedAt: null, chiefComplaint: 'Fever', rowVersion: '2',
+          createdAt: new Date('2026-11-17T08:00:00Z'), updatedAt: new Date('2026-11-17T08:00:00Z'),
+          importedPaperRecords: false };
+        const { client, calls } = fakeClient(linkedRow('encounters', row, 1, 4, (values) => ({ ...row,
+          status: values[0] ?? row.status, chiefComplaint: values[2] ?? row.chiefComplaint, rowVersion: '3' }), owner));
+        const service = new EncountersService(repositoryOver(client).repository);
+        return { calls,
+          correct: () => service.update(context, T, visitS,
+            { status: EncounterStatus.Completed, endedAt: '2026-11-17T10:00:00Z', expectedRowVersion: 2 } as never),
+          edit: () => service.update(context, T, visitS,
+            { chiefComplaint: 'Cough', expectedRowVersion: 2, changeReason: reason } as never) };
+      } },
+  };
+  const table = Object.entries(commands);
+  const at = (calls: Call[], pattern: RegExp) => calls.findIndex((call) => pattern.test(call.sql));
+
+  it('is one transaction-local set_config naming the record', () => {
+    expect(MERGED_RECORD_CORRECTION_SQL).toBe("select set_config('app.merged_record_correction', $1, true)");
+  });
+
+  it.each(table)('%s on a linked record\'s row sets it once, to the source, after finding the row and before its lock',
+    async (_name, command) => {
+      const { calls, correct } = command.build(S);
+      await expect(correct()).resolves.toMatchObject({ patientId: S });
+      expect(correctionSettings(calls)).toEqual([{ sql: MERGED_RECORD_CORRECTION_SQL, values: [S] }]);
+      const set = at(calls, /app\.merged_record_correction/);
+      expect(at(calls, command.found)).toBeGreaterThanOrEqual(0);
+      expect(at(calls, command.found)).toBeLessThan(set);
+      expect(set).toBeLessThan(at(calls, command.lock));
+      expect(at(calls, command.lock)).toBeLessThan(at(calls, command.update));
+      // The change reason (read by the version row's trigger) comes after it, too.
+      expect(set).toBeLessThan(at(calls, /set_config\('app\.change_reason'/));
+    });
+
+  it.each(table)('%s on the chart patient\'s own row never sets it', async (_name, command) => {
+    const { calls, correct } = command.build(T);
+    await expect(correct()).resolves.toMatchObject({ patientId: T });
+    expect(at(calls, command.update)).toBeGreaterThanOrEqual(0);
+    expect(correctionSettings(calls)).toEqual([]);
+  });
+
+  it.each(table.filter(([, command]) => command.edits))(
+    'another edit (not %s) never sets it: on the chart patient\'s own row (written) or a linked record\'s (404)',
+    async (_name, command) => {
+      const own = command.build(T);
+      await expect(own.edit!()).resolves.toMatchObject({ patientId: T });
+      expect(at(own.calls, command.update)).toBeGreaterThanOrEqual(0);
+      expect(correctionSettings(own.calls)).toEqual([]);
+      const linked = command.build(S);
+      await expect(linked.edit!()).rejects.toMatchObject({ status: 404, code: 'CLINICAL_RESOURCE_NOT_FOUND' });
+      expect(correctionSettings(linked.calls)).toEqual([]);
+    });
+
+  it('a new allergy (a create, on the chart patient) never sets it', async () => {
+    const { client, calls } = fakeClient([[/insert into ehr\.idempotency_keys/, () => [{ id: 'key' }]],
+      [/insert into ehr\.recorded_allergies/, (values) => [{ id: rowId, patientId: values[0], facilityId, status: 'active' }]]]);
+    await new AllergiesService(repositoryOver(client).repository).create(context, T,
+      { substance: 'Fictional latex', severity: 'mild' } as never, 'key-q1-0003');
+    expect(correctionSettings(calls)).toEqual([]);
   });
 });

@@ -40,7 +40,9 @@
 // its audit row (the command's own, under the target) carries viaMerge and the source as recordPatientId. Any
 // other edit of a source row answers 404 CLINICAL_RESOURCE_NOT_FOUND (a reading entered in error, 404
 // VITAL_NOT_FOUND), a new row on a source visit through the target's chart answers 404, and a write naming the
-// source answers 403.
+// source answers 403, as does the hold itself sent naming the source, outside a correction (0208's gate writes a
+// live source only while app.merged_record_correction, which ehr-api sets inside the five corrections alone, names
+// it), leaving the medicine as it was.
 // Undo (the approver, with a reason): the target's reads drop every source row and mergedRecords, no later read is
 // a linked one, and the access log shows records_merge_undone; the source is active again with no grant restored
 // (its chart answers 403 until the doctor opens it again as this facility's own, and then answers its own rows,
@@ -801,6 +803,18 @@ try {
   'Q1: a source reading entered in error');
   await notFound(onTarget(doctor, 'POST', `${v2}/prescriptions`, { ...medicine, status: 'draft' },
     { key: freshKey('prescription') }), 'Q1: a new prescription on a source visit');
+  // Outside a correction (0208: the gate writes a live source only while the transaction's
+  // app.merged_record_correction names it, which ehr-api sets inside the five corrections alone): the very change
+  // the first correction below makes, sent naming the source rather than from the kept record's chart, is refused,
+  // and the medicine is left as it was.
+  const medicineBefore = await one(`select status, row_version::int as version from ehr.prescriptions where id = $1`,
+    [prescription.id]);
+  expectProblem(await onSource(doctor, 'PATCH', `${v1}/prescriptions/${prescription.id}`, { expectedRowVersion:
+    medicineBefore.version, status: 'on_hold', changeReason: reason }), 403, 'CONSENT_REQUIRED',
+  'Q1: holding the source\'s medicine on a route naming the source (outside a correction)');
+  assert.deepEqual(await one(`select status, row_version::int as version from ehr.prescriptions where id = $1`,
+    [prescription.id]), medicineBefore, 'the source\'s medicine is unchanged by a write naming the source');
+  assert.equal(medicineBefore.status, 'active', 'the source\'s medicine is still active before the corrections');
 
   const auditOf = async (action, resourceId) => one(`select patient_id::text as patient, details from audit.events
     where action = $1 and resource_id = $2 and outcome = 'success' order by sequence_id desc limit 1`, [action, resourceId]);
@@ -850,11 +864,13 @@ try {
   evidence.q1 = { corrected, auditDetails: ['viaMerge', 'recordPatientId'],
     refused: { otherEdits: '404 CLINICAL_RESOURCE_NOT_FOUND (8: frequency, completed, resumed, diagnosis notes, request '
       + 'priority, chief complaint, visit on hold, a new prescription on a source visit)',
-    readingEnteredInError: '404 VITAL_NOT_FOUND', writeNamingTheSource: '403 CONSENT_REQUIRED' } };
+    readingEnteredInError: '404 VITAL_NOT_FOUND', writeNamingTheSource: '403 CONSENT_REQUIRED',
+    holdNamingTheSource: '403 CONSENT_REQUIRED, the medicine unchanged' } };
   step('Q1: from the kept record\'s chart the doctor held, then stopped, the source\'s medicine, marked its allergy and '
     + 'its diagnosis entered in error, cancelled its open request and ended its open visit (200 each; the row stays the '
     + 'source\'s; its audit row is under the kept record with viaMerge and recordPatientId); every other edit of a source '
-    + 'row and a new row on a source visit answered 404, a write naming the source 403');
+    + 'row and a new row on a source visit answered 404; the hold sent naming the source (outside a correction) and a '
+    + 'write naming the source answered 403');
 
   // ── Undo ──
   const undone = expectStatus(await call(identity, doctor, 'POST', `/identity/patient-merges/${asked.mergeId}/undo`,

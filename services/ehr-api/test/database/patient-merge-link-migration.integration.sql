@@ -348,6 +348,16 @@ begin
     for edit in
       select edits.new_text, edits.old_text
         from (values
+    ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', $b$    and coalesce(request_action in ('read_records', 'write_records'), false)
+    -- 0208 (ID-8b): write_records on a live source only inside a named
+    -- correction, while this transaction's setting names that source.
+    and (
+      effective.patient_id is not distinct from request_patient_id
+      or request_action = 'read_records'
+      or coalesce(current_setting('app.merged_record_correction', true) = request_patient_id::text, false)
+    )
+$b$, $b$    and coalesce(request_action in ('read_records', 'write_records'), false)
+$b$),
     ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', $b$          join auth.accounts account_row on account_row.id = grant_row.account_id
           where grant_row.patient_id = effective.patient_id
 $b$, $b$          join auth.accounts account_row on account_row.id = grant_row.account_id
@@ -402,10 +412,11 @@ $b$),
 $b$, ''),
     ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', $b$    )
   -- 0208 (ID-8b): the effective patient, looked up inline. A record merged into another (a live link: its
-  -- identity.patient_merges row with status merged) is read and written on the kept record's grants, break-glass
-  -- (read only, as above) and records-processing cover, and the deny directives of both records apply; a grant on
-  -- the merged record itself opens nothing. The gate answers no other action (its first test). A record with no
-  -- live link is the requested patient itself. Always one row.
+  -- identity.patient_merges row with status merged) is read on the kept record's grants, break-glass (read only,
+  -- as above) and records-processing cover, and written on them only while app.merged_record_correction names it
+  -- (above); the deny directives of both records apply; a grant on the merged record itself opens nothing. The gate
+  -- answers no other action (its first test). A record with no live link is the requested patient itself. Always
+  -- one row.
   from (select coalesce(
           (select merge_row.target_patient_id
              from identity.patient_merges merge_row

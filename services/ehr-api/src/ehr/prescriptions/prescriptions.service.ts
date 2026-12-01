@@ -6,7 +6,9 @@ import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } 
 import { AcceptPrescriptionForPharmacyDto, OrderStatus, TimelineQueryDto, UpdatePrescriptionDto } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
 import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
-import { correctionRecordPatient, isChartPatient, mergedCorrectionDetails } from '../shared/merged-record-correction';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 import { hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 import { PharmacyApiService } from '../../integrations/pharmacy-api.service';
@@ -306,6 +308,9 @@ export class PrescriptionsService {
           ? this.recordPatient(await correctionRecordPatient(client, 'prescriptions', prescriptionId, patientId,
             context.facilityId, encounterId))
           : patientId;
+        // "Stop or hold" of a linked record's prescription: 0208's gate lets this transaction write that record
+        // (nothing for the chart patient's own row). Before the lock, which applies the update policy.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a prescription can only be put
         // on hold, cancelled or entered in error; anything else (activate,
         // resume, complete, edit) is 409 VISIT_ENTERED_IN_ERROR. The visit is
