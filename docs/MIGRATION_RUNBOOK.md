@@ -383,3 +383,40 @@ Fixed, not configurable: 3 codes a day per registration and per email, a 60-seco
 codes for one registration, and 30 code confirmations a day per volunteer and email. Raising a
 variable takes effect on the next identity-api deployment; lowering one never affects Health IDs
 already created.
+
+## Before 0178: One-person lab check (the owner's pre-sign check, the hold, the switch, the undo)
+
+0178 (a port of #154's 0111; the clinical owner's design note on hid-system#258, 7214807340) lets a facility
+administrator switch "One-person lab" on for their facility with a typed reason; while it is on, the person who
+entered a Lab result version may check it themselves, with `selfCheck` and a reason. Two-person checking stays the
+default. On Amazon RDS it also switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision
+of 3 November 2026); QA Hospital stays off until its QA Facility Admin switches it. It ships after 0155-0159, never in
+a release with them, at its final number; then lab-api, then identity-api, then the health website. Its number is a
+booking until the coordinator's map: the number is in its messages and in the demo's audit row, so it is fixed before
+the owner signs.
+
+**Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
+own refusal test, which 0178's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.
+False means 0178 would stop with `0178: SEALED_DEMO_LAB_CHECK_NOT_DEMO` (55000, nothing applied) and hold the release
+back. Record the time and the answer in the schema declaration's evidence.
+
+**Grants.** `runtime-grants.sql` ships with 0178's block (the setter and the state to `hid_identity_runtime`,
+`lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
+the file, so Release G's file alone after 0178 would drop them; the runtime-roles suite then fails that bootstrap.
+
+**The hold.** From its lock step to commit 0178 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
+releases, execution reads and history, released results for an order, both chats' Lab queries and the routed
+orders' wrong-patient report, correction and cannot-complete wait) and `identity.facilities` and
+`identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait); on Amazon RDS also the demo seed's
+locks (ROW EXCLUSIVE on `audit.events`, ROW SHARE on `identity.organizations`, `identity.patients` and
+`auth.accounts`, ACCESS SHARE on `identity.sealed_demo_members`). Measured at build with 20,000 checks on file and
+readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrator, against a bound of 500 ms at
+p95. The release plan quotes the dry run's hold. 0178 takes its locks NOWAIT at the start: a busy table makes it try
+again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the
+apply does not, so run the release again.
+
+**The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
+tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live
+there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
+(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window,
+it is an owner-signed call, by hand, not in the ledger.
