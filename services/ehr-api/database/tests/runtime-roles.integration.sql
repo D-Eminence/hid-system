@@ -545,6 +545,174 @@ begin
 end
 $$;
 
+-- Appointments (0155 and 0156, APPT-1), once each is applied: exactly the
+-- grants the Appointments block of runtime-grants.sql gives. The bootstrap
+-- revokes every runtime grant before it applies a file, so a grants file
+-- without that block (release G's 57e06a12..., or a later union that dropped
+-- it) run after 0155 or 0156 would take away the EHR runtime's EXECUTE on the
+-- appointment routes, the reminder sweep and the portal list, and the Identity
+-- runtime's on the call list and the email and SMS senders, would leave the
+-- schema-wide sequence grants on the history's sequence_no, and would still
+-- report "provisioned and verified" (Rahman's check of release H, 28 November
+-- 2026, #258 7244582494). Here that bootstrap fails instead. Each file is
+-- asked about once it is applied (the runner applies them one by one, so a
+-- release can stop between them); before 0155 nothing is asked, and a
+-- database with only part of a file fails (a missing function or table).
+do $$
+declare
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+  ehr_0155 text[] := array[
+    'ehr.appointment_book(text,uuid,text,uuid,uuid,timestamptz,integer,text,text,text,text)',
+    'ehr.appointment_list(date,uuid,uuid,text[],integer,timestamptz,timestamptz,uuid)',
+    'ehr.appointment_read(uuid)',
+    'ehr.appointment_patient_list(uuid)',
+    'ehr.appointment_reschedule(uuid,bigint,timestamptz,integer,uuid,boolean,text,text,text)',
+    'ehr.appointment_cancel(uuid,bigint,text,text,text)',
+    'ehr.appointment_mark_no_show(uuid,bigint,text,text)',
+    'ehr.appointment_check_in(uuid,bigint,boolean,text,text,text)',
+    'ehr.appointment_bookable_staff()',
+    'ehr.appointment_clinic_list(boolean)',
+    'ehr.appointment_clinic_save(uuid,bigint,text,text,integer,boolean,boolean,text,text)',
+    'ehr.appointment_settings_read()',
+    'ehr.appointment_settings_save(bigint,integer,text,text)'];
+  helpers_0155 text[] := array[
+    'ehr.appointment_cards(uuid[],uuid,uuid,uuid)',
+    'ehr.appointment_caller(text[],text[])',
+    'ehr.appointment_audit(text,uuid,uuid,uuid,uuid,text,text,uuid,text,text,text,text,jsonb)',
+    'ehr.appointment_idempotency(uuid,text,text)',
+    'ehr.appointment_events_immutable()'];
+  tables_0155 text[] := array['ehr.appointment_settings', 'ehr.appointment_clinics', 'ehr.appointments',
+    'ehr.appointment_events'];
+  ehr_0156 text[] := array[
+    'ehr.appointment_send_reminders(integer)',
+    'ehr.appointment_my_list(uuid,text,integer,timestamptz,uuid)'];
+  identity_0156 text[] := array[
+    'identity.appointment_call_list(date,uuid,uuid)',
+    'identity.appointment_sms_claim(text,integer)',
+    'identity.appointment_sms_record(uuid,text,text,text)',
+    'identity.appointment_email_claim(text,integer,integer)',
+    'identity.appointment_email_record(uuid,text,text,text)'];
+  helpers_0156 text[] := array[
+    'ehr.appointment_notice(uuid,text,timestamptz)',
+    'ehr.appointment_events_notify()'];
+  tables_0156 text[] := array['ehr.appointment_email_outbox', 'ehr.appointment_sms_outbox'];
+  applied_0155 boolean;
+  applied_0156 boolean;
+  functions text[];
+  tables text[];
+begin
+  applied_0155 := exists (select 1 from unnest(tables_0155) as name where to_regclass(name) is not null)
+    or exists (select 1 from unnest(ehr_0155 || helpers_0155) as name where to_regprocedure(name) is not null);
+  applied_0156 := exists (select 1 from unnest(tables_0156) as name where to_regclass(name) is not null)
+    or exists (select 1 from unnest(ehr_0156 || identity_0156 || helpers_0156) as name
+                where to_regprocedure(name) is not null);
+  if applied_0156 and not applied_0155 then
+    raise exception 'appointments: 0156''s objects without 0155''s';
+  end if;
+  if not applied_0155 then
+    return;
+  end if;
+  functions := ehr_0155 || helpers_0155;
+  tables := tables_0155;
+  if applied_0156 then
+    functions := functions || ehr_0156 || identity_0156 || helpers_0156;
+    tables := tables || tables_0156;
+  end if;
+  foreach signature in array functions loop
+    if to_regprocedure(signature) is null then
+      raise exception 'appointments: % is missing (only part of 0155 or 0156 applied?)', signature;
+    end if;
+  end loop;
+  foreach signature in array tables loop
+    if to_regclass(signature) is null then
+      raise exception 'appointments: table % is missing (only part of 0155 or 0156 applied?)', signature;
+    end if;
+  end loop;
+
+  -- The grants the block gives: the EHR runtime runs 0155's thirteen routes
+  -- and 0156's sweep and portal list; the Identity runtime 0156's call list
+  -- and its email and SMS senders' claim and record.
+  foreach signature in array ehr_0155 || case when applied_0156 then ehr_0156 else '{}'::text[] end loop
+    if not has_function_privilege('hid_ehr_runtime', signature, 'EXECUTE') then
+      raise exception 'appointments: hid_ehr_runtime cannot execute % (a runtime-grants.sql without the Appointments block?)',
+        signature;
+    end if;
+  end loop;
+  if applied_0156 then
+    foreach signature in array identity_0156 loop
+      if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
+        raise exception 'appointments: hid_identity_runtime cannot execute % (a runtime-grants.sql without the Appointments block?)',
+          signature;
+      end if;
+    end loop;
+  end if;
+
+  -- And no one else: the only direct EXECUTE grants (the owner's own aside)
+  -- are those, so none to PUBLIC and none on the card, caller, audit,
+  -- idempotency and notice helpers or the two trigger functions.
+  foreach signature in array functions loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(ehr_0155 || ehr_0156) then array['hid_ehr_runtime']
+                           when signature = any(identity_0156) then array['hid_identity_runtime']
+                           else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'appointments: EXECUTE on % is held by %, not by % as the Appointments block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+  end loop;
+  -- Nor through membership: no other runtime reaches them.
+  foreach role_name in array array['hid_identity_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime', 'hid_ocr_runtime',
+      'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+      'hid_schema_test_runtime'] loop
+    foreach signature in array ehr_0155 || case when applied_0156 then ehr_0156 else '{}'::text[] end loop
+      if has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'appointments: % may execute %, which only the EHR runtime may', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  if applied_0156 then
+    foreach role_name in array array['hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime', 'hid_ocr_runtime',
+        'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+        'hid_schema_test_runtime'] loop
+      foreach signature in array identity_0156 loop
+        if has_function_privilege(role_name, signature, 'EXECUTE') then
+          raise exception 'appointments: % may execute %, which only the Identity runtime may', role_name, signature;
+        end if;
+      end loop;
+    end loop;
+  end if;
+
+  -- The tables: only the functions read and write them, as their owner.
+  foreach signature in array tables loop
+    select relation.relowner into owner_oid from pg_class relation where relation.oid = signature::regclass;
+    if exists (select 1 from pg_roles role_row
+                where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                  and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                  and has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) then
+      raise exception 'appointments: a runtime role may read or write %', signature;
+    end if;
+  end loop;
+  -- The history's sequence_no: the block takes back what the schema-wide
+  -- sequence grants give the EHR and schema test runtimes.
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'ehr.appointment_events_sequence_no_seq'::regclass;
+  if exists (select 1 from pg_roles role_row
+              where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                and has_sequence_privilege(role_row.oid, 'ehr.appointment_events_sequence_no_seq', 'USAGE,SELECT,UPDATE')) then
+    raise exception 'appointments: a runtime role may use or read ehr.appointment_events_sequence_no_seq (a runtime-grants.sql without the Appointments block?)';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
