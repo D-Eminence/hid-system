@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {withPatientLines} from './patient-chat-safety';
+import {combineLines,withPatientLines} from './patient-chat-safety';
 import {Logger} from '@nestjs/common';
 import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
@@ -648,6 +648,11 @@ describe('Records answers after a result answer keep its line (0179: a discussed
  it('adds no line to an answer whose citations are invalid',async()=>{
   const reply=await afterResult('Your pulse was 80 [7].').service.answer(request,'And my pulse?');
   expect(reply.answer).toBe('I could not verify an answer from the available records.');
+ });
+ it('combineLines gives every owed line once, in the fixed order, and nothing else',()=>{
+  expect(combineLines([DIAGNOSIS_LINE,RESULT_LINE],[RESULT_LINE,CORRECTING_LINE])).toEqual([CORRECTING_LINE,RESULT_LINE,DIAGNOSIS_LINE]);
+  expect(combineLines([DIAGNOSIS_LINE],[],['Something the model wrote.'])).toEqual([DIAGNOSIS_LINE]);
+  expect(combineLines()).toEqual([]);expect(combineLines([],[])).toEqual([]);
  });
  it('adds no line to a staff answer after a staff result answer',async()=>{
   const s=setup();s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue('Pulse 80 [1].');
