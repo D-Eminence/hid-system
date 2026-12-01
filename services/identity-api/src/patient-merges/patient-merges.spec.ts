@@ -68,7 +68,7 @@ describe('ID-8a (0207): the routes', () => {
   it('names the contract\'s audit actions', () => {
     expect(PATIENT_MERGE_ACTIONS).toEqual({ request: 'identity.patient-merge.request', list: 'identity.patient-merge.list',
       listShown: 'identity.patient-merge.list.shown', read: 'identity.patient-merge.read',
-      refuse: 'identity.patient-merge.refuse', cancel: 'identity.patient-merge.cancel',
+      readShown: 'identity.patient-merge.read.shown', refuse: 'identity.patient-merge.refuse', cancel: 'identity.patient-merge.cancel',
       approve: 'identity.patient-merge.approve', undo: 'identity.patient-merge.undo' });
   });
 });

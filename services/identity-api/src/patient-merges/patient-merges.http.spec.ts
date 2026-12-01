@@ -347,6 +347,11 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
         expect(found.body.target).not.toHaveProperty('patientId');
         expect(JSON.stringify(found.body)).not.toContain(targetId);
         expect(sqlCalls('identity.read_patient_merge')[0]?.values).toEqual([mergeId]);
+        // The database's .read row names the source; Identity's .read.shown row names the target (contract, ID-8 Audit).
+        const shownRows = () => listRows().filter((row) => row.action === 'identity.patient-merge.read.shown');
+        expect(shownRows()).toEqual([expect.objectContaining({ outcome: 'success',
+          resourceId: mergeId, patientId: targetId,
+          details: { mergeId, shownAs: 'target', sourcePatientId: sourceId, status: 'requested' } })]);
         handlers['identity.read_patient_merge'] = () => { throw databaseError('P0001', 'MERGE_NOT_FOUND', { detail: '{}' }); };
         const missing = await get(`/${mergeId}`);
         expect([missing.status, missing.body.code, missing.body.detail]).toEqual([404, 'MERGE_NOT_FOUND',
@@ -354,6 +359,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
         expect(rows('identity.patient-merge.read')).toEqual([expect.objectContaining({ outcome: 'denied',
           resourceId: mergeId, details: { refusal: 'MERGE_NOT_FOUND', mergeId } })]);
         expect(rows('identity.patient-merge.read')[0]).not.toHaveProperty('patientId');
+        expect(shownRows()).toHaveLength(1);
         expect((await get('/not-a-uuid')).status).toBe(400);
         expect((await get(`/${mergeId}`, null)).body.code).toBe('PURPOSE_OF_USE_REQUIRED');
       });
@@ -367,6 +373,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
       expect(rows('identity.patient-merge.read')).toEqual([expect.objectContaining({ outcome: 'denied', resourceId: mergeId,
         details: { refusal: 'PERMISSION_DENIED', mergeId } })]);
       expect(rows('identity.patient-merge.read')[0]).not.toHaveProperty('patientId');
+      expect(listRows().filter((row) => row.action === 'identity.patient-merge.read.shown')).toEqual([]);
     });
   });
 

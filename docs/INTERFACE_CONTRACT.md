@@ -12612,6 +12612,10 @@ are not answered in this release.
   count, the merge ids) and one `identity.patient-merge.list.shown` per
   patient shown: one naming the source (the target's id in details) and one
   naming the target (the source's id in details), in the list's transaction.
+  A read of one request names both patients the same way: 0207's `.read` row
+  names the source, and Identity writes one `identity.patient-merge.read.shown`
+  naming the target (the source's id in details), in the read's transaction.
+  A refused read writes neither.
 - Every refusal the database answers, plus approve and undo, writes one
   denied row from Identity, with the refusal's code. A request Identity
   refuses before the database writes no `identity.patient-merge.*` row: a
