@@ -95,11 +95,14 @@ ed_board_enabled = true
 #     reader); then BILL-14 legal, DPO and owner approval.
 #   OFFLINE_ESCROW_ENABLED and OFFLINE_ESCROW_KEYS (ehr-api): Q280 B (DPO and
 #     legal approval, a named pilot facility); no escrow keys exist.
-# Built Terraform switches still off, awaiting the owner's decision:
-#   enable_backup_plan (below): AWS Backup vault and plan; a cost and
-#     retention decision.
-#   enable_cost_governance (not set, default false): AWS budgets; check the
-#     account's existing budgets first, and it needs cost_notification_email.
+# enable_backup_plan (below): on by the owner's decision of 2 December 2026
+#   (coordinator recommendation accepted). AWS Backup takes a nightly copy of
+#   the database into its own vault, kept backup_retention_days (30, the same
+#   as the database's automated backups), so a copy survives even if the
+#   instance and its automated backups are deleted.
+# enable_cost_governance (not set, default false): the account's budgets are
+#   managed in AWS Budgets directly (owner, 2 December 2026); the alert
+#   addresses stay out of this public repository.
 
 availability_zones       = ["eu-west-1a", "eu-west-1b"]
 public_subnet_cidrs      = ["10.30.0.0/24", "10.30.1.0/24"]
@@ -109,7 +112,7 @@ database_subnet_cidrs    = ["10.30.20.0/24", "10.30.21.0/24"]
 enable_database        = true
 enable_runtime         = true
 enable_ingress         = true
-enable_backup_plan     = false
+enable_backup_plan     = true
 enable_ai              = true
 ai_allow_eu_processing = true
 enable_support_bot     = true
