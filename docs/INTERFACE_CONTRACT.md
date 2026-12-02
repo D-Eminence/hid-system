@@ -14160,3 +14160,29 @@ the critical tone, as the waiting list does; no timer colours until the clinical
 board: "Do not show this board on a screen patients or visitors can see." Show "NIN Verified" / "NIN Not Verified"
 where a patient card shows NIN status. Before go-live keep the sample board at the demo facilities only, with its
 banner, and send nothing.
+
+## EARN-1. Partner Hub rebuilt in HID (own backend release, five migrations not yet numbered; planned, not live)
+
+Planned, not live: no environment serves these routes, and nothing here is built yet. The contract is
+`docs/PARTNER_HUB_CONTRACT.md` (frozen 2 December 2026): its schema, functions, routes, shapes, problem codes, emails
+and decisions are the contract, and this section only points to it. It moves into this file as a live section when
+its release is signed.
+
+**Decisions.** Owner Q301 A (native rebuild; host earn.healthidentitydirectory.com, staging
+earn.staging.healthidentitydirectory.com) and Q-O1 to Q-O13 at the recommended options, with Q-O10 answered as the
+sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field).
+The database and release reviewer's Q-R1 to Q-R7 and the DPO's Q-D1 to Q-D10 are not answered; they are built at the
+recommended options and marked PENDING in the contract.
+
+**What it adds.**
+- Schema `partner` (owner-only RLS, no runtime table privilege) with 66 SECURITY DEFINER functions granted to
+  `hid_identity_runtime` and `hid_schema_test_runtime`; refusals use SQLSTATE class `HP`.
+- Platform codes `platform.partner.read`, `platform.partner.manage`, `platform.partner.ledger`; grantable platform
+  roles `partner_admin` and `partner_finance_admin` (through a pinned replacement of
+  `auth.admin_change_platform_role`); partner codes `partner.*` fixed per member type in `partner.role_grants`.
+- identity-api routes `/api/v1/commercial/partner/*` (partners, on earn.; site product `partner`, kept out of the staff
+  products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change.
+- notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
+- Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
+  `PARTNER_UNAVAILABLE` except for sealed QA partners.
+- Migration numbers: five files that take the next free numbers on #258 at integration; nothing is booked yet.
