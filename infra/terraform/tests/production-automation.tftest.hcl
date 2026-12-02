@@ -119,6 +119,22 @@ run "production_automation_bootstrap" {
   }
 
 
+  override_resource {
+    target          = module.application.aws_ecr_repository.workload
+    override_during = plan
+    values          = { arn = "arn:aws:ecr:eu-west-1:659225405023:repository/staging/hid/workload" }
+  }
+  override_resource {
+    target          = module.application.aws_s3_bucket.deployment_releases
+    override_during = plan
+    values          = { arn = "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1" }
+  }
+  override_resource {
+    target          = module.application.aws_kms_key.deployment_releases
+    override_during = plan
+    values          = { arn = "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" }
+  }
+
   assert {
     condition     = length(output.deployment_automation_configuration.deploy_role_arns) == 2 && output.deployment_automation_configuration.environments.backend == "production-backend" && output.deployment_automation_configuration.environments.frontend == "production-frontend"
     error_message = "Separate protected deploy roles and read-only rollback admission are required."
@@ -130,6 +146,32 @@ run "production_automation_bootstrap" {
   assert {
     condition     = output.deployment_automation_configuration.lease_table == "hid-staging-deployment-leases" && output.deployment_automation_configuration.index_key == "production/current.json"
     error_message = "Physical table is retained while the production index is independently scoped."
+  }
+  assert {
+    condition = (
+      length(module.application.release_read_access.Statement) == 4 &&
+      module.application.release_read_access.Statement[0].Action == ["s3:GetObject", "s3:GetObjectVersion"] &&
+      module.application.release_read_access.Statement[0].Resource == [
+        "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/current.json",
+        "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/releases/*",
+      ] &&
+      module.application.release_read_access.Statement[1].Action == ["kms:Decrypt"] &&
+      module.application.release_read_access.Statement[1].Resource == "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" &&
+      module.application.release_read_access.Statement[1].Condition == { StringEquals = { "kms:ViaService" = "s3.eu-west-1.amazonaws.com" } }
+    )
+    error_message = "The release-read role reads only the production index and receipts, decrypting through S3 only."
+  }
+  assert {
+    condition = (
+      module.application.release_read_access.Statement[2] == { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = "*" } &&
+      module.application.release_read_access.Statement[3].Action == ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"] &&
+      length(module.application.release_read_access.Statement[3].Resource) == 12 &&
+      toset(module.application.release_read_access.Statement[3].Resource) == toset(["arn:aws:ecr:eu-west-1:659225405023:repository/staging/hid/workload"]) &&
+      alltrue([for statement in module.application.release_read_access.Statement : statement.Effect == "Allow" && !can(statement.NotAction) && !can(statement.NotResource)]) &&
+      length(setintersection(flatten([for statement in module.application.release_read_access.Statement : statement.Action]),
+      ["ecr:PutImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:BatchDeleteImage", "s3:PutObject"])) == 0
+    )
+    error_message = "The release-read role may only pull images, from the twelve workload repositories, and never push or write."
   }
   assert {
     condition     = output.deployment_automation_configuration.approval_mode == "automatic" && output.deployment_automation_configuration.github_subject_prefixes.frontend == "repo:D-Eminence@182018869/health@1428636965"

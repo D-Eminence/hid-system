@@ -1441,6 +1441,70 @@ USD 0.40 for the backfill (list prices, not checked against billing). Ten
 alarms cost USD 1.00 a month of that. The bytes are scanned by AWS inside
 eu-west-1, outside the account boundary; record this in the RoPA and DPIA.
 
+### Release-read role: image pulls for the daily rescan
+
+The daily rescan of the images live in production (hid-system #364, workflow
+`daily-image-rescan.yml` on `staging-novu-ci-20261005`) pulls each live image
+from ECR. Its only AWS role is the read-only `hid-staging-github-release-read`,
+the role rollback preparation already uses to read the release index. Branch
+`claude/release-read-ecr-pull` adds image pulls to that role's inline policy
+`staging-release-metadata-read`, and nothing else:
+
+- `ecr:GetAuthorizationToken` on `*`. AWS has no resource-level permission for
+  this action; the registry token it returns allows only what the role's own
+  ECR permissions allow.
+- `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` and
+  `ecr:BatchCheckLayerAvailability` on the twelve workload repositories
+  (`staging/hid/<service>` in 659225405023, eu-west-1): the same repository
+  list the backend deploy role's ECR statement uses. The migration image
+  (`staging/hid/ehr-api`) and the workload-token-agent sidecar
+  (`staging/hid/identity-api`) are in those repositories.
+
+Why: the first version of the rescan pulled with the build role
+`hid-staging-github-ecr-build`, narrowed by a session policy. A session policy
+limits only the session it is passed to: any step that reaches the job's OIDC
+token can assume the build role again without it and push images. With pulls
+on the release-read role, the rescan neither uses nor names a role that can
+push. The release-read role keeps its trust policy (the OIDC subjects of
+`staging-novu-ci-20261005` in hid-system and `main` in health) and its S3 and
+KMS reads; it gains no write, delete or push action. Workflows on those two
+branches can now pull the backend images as well as read the release metadata.
+`tests/production-automation.tftest.hcl` and
+`tests/test_production_release_read_role.py` pin the policy.
+
+This change alone does not take push rights out of the rescan job's reach.
+The build role (`infra/github-builds/main.tf`) trusts every workflow on
+`staging-novu-ci-20261005` and `staging`, and the rescan job's OIDC token
+carries that same branch subject, so a step taken over in the job can still
+assume the build role with the token. Closing that needs the build role's
+trust narrowed to its own workflows (for example by `job_workflow_ref`, so only
+`production-backend-images.yml` and `staging-backend-images.yml` can assume
+it), a separate change to the `infra/github-builds` root and its own state.
+
+Apply this before #364's rescan is relied on: until then the rescan's ECR
+login is refused, and the run reports itself incomplete (the tracking issue
+says the rescan gave no assurance).
+
+#### Expected plan
+
+Plan and apply as in section 4 above. From this branch the plan shows exactly
+one change: `module.application.aws_iam_role_policy.release_read[0]` updated
+in place (`~`), its `policy` gaining the two ECR statements above. No resource
+is added, replaced or destroyed by this branch; the role itself, its trust
+policy and every other role are unchanged. Anything else in the plan comes from
+dev commits not yet applied: review it as part of the same plan. Stop and
+report any other change to this role or policy.
+
+#### Post-apply check
+
+```powershell
+aws iam get-role-policy --role-name hid-staging-github-release-read --policy-name staging-release-metadata-read --query "PolicyDocument.Statement[].Action" --output json
+```
+
+The output lists the S3 reads, `kms:Decrypt`, `ecr:GetAuthorizationToken`
+and the three pull actions, and no other action. The next rescan run on
+`staging-novu-ci-20261005` then logs in to ECR and pulls.
+
 ## 5. Build flow and deployment controls
 
 ### What runs automatically
@@ -1488,7 +1552,9 @@ Release bucket: `hid-staging-releases-659225405023-eu-west-1`. Index: `productio
 Lease table: `hid-staging-deployment-leases`. Immutable receipts and versioned
 frontend archives are encrypted; physical staging names are retained deliberately.
 Separate deploy roles use the exact immutable repository/environment OIDC
-subjects. Rollback preparation uses a metadata read-only role. Cloudflare
+subjects. Rollback preparation uses a metadata read-only role, which can also
+pull the workload images for the daily rescan (section 4, "Release-read role:
+image pulls for the daily rescan"). Cloudflare
 credentials remain in AWS Secrets Manager.
 
 Terraform uses `enable_deployment_automation=true`,
