@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assertGatewayVex, gatewayBoundFiles } from '../../scripts/production-backend-build.mjs';
-import { ISSUE_LABEL, ISSUE_TITLE, assessmentGap, finalize, fingerprint, issueAction, judgeAssessed,
-  judgeGateway, overallStatus, reconcileIssue, renderReport } from './daily-image-rescan.mjs';
+import { GRYPE_VERSION, ISSUE_LABEL, ISSUE_TITLE, assertCompleteReport, assessmentGap, finalize, findingsMac, issueAction,
+  judgeAssessed, judgeGateway, marker, overallStatus, publicSummary, reconcileIssue, renderPublic, renderReport } from './daily-image-rescan.mjs';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const match = (id, name, version, severity = 'High', extra = {}) => ({
@@ -46,11 +46,30 @@ test('assessed images: only listed findings reach the assessment, and Grype must
 
 test('assessed images: an image-level refusal leaves every listed finding uncovered', () => {
   const covered = match('CVE-1', 'libc6', '2.41');
+  const refusal = Object.assign(Error('RuntimeError: Native binary inventory changed; new assessment required'), { refusal: true });
   const result = judgeAssessed({ raw: { matches: [covered] }, policy, now: NOW,
-    assess: () => { throw Error('Command failed: python3\nTraceback\nRuntimeError: Native binary inventory changed; new assessment required'); },
-    rescanWithVex: () => assert.fail('no VEX scan after a refusal') });
+    assess: () => { throw refusal; }, rescanWithVex: () => assert.fail('no VEX scan after a refusal') });
   assert.equal(result.length, 1);
   assert.match(result[0].reason, /refused this image: RuntimeError: Native binary inventory changed/);
+});
+
+test('assessed images: a failure that is not the policy refusing is an error, not a finding', () => {
+  const covered = match('CVE-1', 'libc6', '2.41');
+  const reviewed = { reviewed_not_affected: [{ id: 'CVE-1', package: 'libc6', version: '2.41', purl: covered.artifact.purl }] };
+  assert.throws(() => judgeAssessed({ raw: { matches: [covered] }, policy, now: NOW,
+    assess: () => { throw Error('subprocess.CalledProcessError: docker export returned 1'); }, rescanWithVex: () => assert.fail() }),
+  /CalledProcessError/);
+  assert.throws(() => judgeAssessed({ raw: { matches: [covered] }, policy, now: NOW, assess: () => reviewed,
+    rescanWithVex: () => { throw Error('grype: no space left on device'); } }), /no space left/);
+});
+
+test('a Grype report must be complete and from the pinned version, as the gate\'s assertScan requires', () => {
+  assert.equal(GRYPE_VERSION, '0.120.0');
+  const report = { matches: [], descriptor: { version: '0.120.0' }, distro: { name: 'debian', version: '13' } };
+  assert.equal(assertCompleteReport(report), report);
+  for (const broken of [{ ...report, matches: undefined }, { ...report, matches: {} }, { ...report, distro: { name: 'debian' } },
+    { ...report, distro: undefined }, { ...report, descriptor: undefined }, { ...report, descriptor: { version: '0.119.0' } }])
+    assert.throws(() => assertCompleteReport(broken), /Complete Grype report|Grype 0\.120\.0 report required/);
 });
 
 test('a clean scan needs no assessment or VEX', () => {
@@ -102,17 +121,25 @@ const image = (component, uncovered = [], error) => ({ component, digest: 'sha25
 const finding = { id: 'CVE-9', severity: 'High', package: 'zlib1g', version: '1.3', type: 'deb', fix_versions: ['1.3.1'],
   fix_state: 'fixed', url: 'https://example.invalid/CVE-9', reason: 'no approved assessment' };
 
-test('status, fingerprint and report', () => {
+test('status, keyed findings MAC and the private report', () => {
   assert.equal(overallStatus({ images: [image('gateway')] }), 'clean');
   assert.equal(overallStatus({ images: [image('gateway', [finding])] }), 'findings');
   assert.equal(overallStatus({ images: [image('gateway', [finding]), image('ehr-api', [], 'denied')] }), 'incomplete');
   assert.equal(overallStatus({ images: [], errors: ['no index'] }), 'incomplete');
   const results = { images: [image('ehr-api', [finding])], run_url: 'https://github.com/o/r/actions/runs/1' };
-  assert.equal(fingerprint(results), fingerprint({ ...results, run_url: 'other' }));
-  assert.notEqual(fingerprint(results), fingerprint({ images: [image('lab-api', [finding])] }));
-  const body = renderReport(results);
-  assert.match(body, /fingerprint:[a-f0-9]{16}/);
+  assert.equal(findingsMac(results, 'k'), findingsMac({ ...results, run_url: 'other' }, 'k'));
+  assert.notEqual(findingsMac(results, 'k'), findingsMac({ images: [image('lab-api', [finding])] }, 'k'));
+  assert.notEqual(findingsMac(results, 'k'), findingsMac(results, 'other key'));
+  assert.equal(findingsMac(results, ''), null);
+  const body = renderReport({ ...results, rules_revision: 'b'.repeat(40),
+    images: [{ ...image('ehr-api', [finding]), revision: 'c'.repeat(40) }, { ...image('workload-token-agent'), revision: 'd'.repeat(40), pinned_by: 'the pin' }] });
   assert.match(body, /\| ehr-api \| \[CVE-9\]\(https:\/\/example.invalid\/CVE-9\) \| High \| zlib1g \(deb\) \| 1.3 \| 1.3.1 \| no approved assessment \|/);
+  // The image's own revision beside the revision the rules were read from, so drift can be told from a new CVE.
+  assert.match(body, /release-branch revision b{40}/);
+  assert.match(body, /- ehr-api: a{12}, revision c{12}/);
+  assert.match(body, /- workload-token-agent: a{12}, revision d{12}, pinned by the pin/);
+  assert.match(body, /can mean drift/);
+  assert.match(renderReport({ images: [image('gateway')] }), /Every image checked passes[\s\S]*workload-token-agent sidecar/);
   assert.ok(!renderReport({ images: [image('ehr-api', [{ ...finding, package: 'a|b<script>' }])] }).includes('<script>'));
   assert.match(renderReport({ images: [], errors: ['no index'] }), /did not complete[\s\S]*Could not run: no index/);
   const many = { images: [image('ehr-api', Array.from({ length: 500 }, (_, i) => ({ ...finding, id: `CVE-${i}` })))] };
@@ -125,8 +152,24 @@ test('finalize explains a run that stopped before scanning', () => {
   const results = finalize(directory, { 'self-test': 'success', scanners: 'success', 'grype-db': 'success', 'read-role': 'success', targets: 'failure', scan: 'skipped' }, {});
   assert.equal(results.status, 'incomplete');
   assert.match(results.errors[0], /release index/);
+  assert.match(readFileSync(join(directory, 'report.md'), 'utf8'), /did not complete/);
   writeFileSync(join(directory, 'results.json'), JSON.stringify({ images: [image('gateway')] }));
   assert.equal(finalize(directory, {}, {}).status, 'clean');
+});
+
+test('the public summary and issue carry the status alone', () => {
+  const results = { run_url: 'run', images: [{ ...image('ehr-api', [finding]), revision: 'c'.repeat(40), image_uri: 'x@sha256:' + 'a'.repeat(64) },
+    image('lab-api', [], 'ECR refused the pull')], index: { version_id: 'v7' } };
+  const pub = publicSummary(results, { detail: 'encrypted', key: 'k', artifact: 'daily-image-rescan-report-1-1' });
+  assert.deepEqual(pub.scanned, ['ehr-api']);
+  const text = JSON.stringify(pub) + renderPublic(pub);
+  for (const secret of ['CVE-9', 'zlib1g', '1.3.1', 'a'.repeat(12), 'c'.repeat(12), 'v7', 'no approved assessment'])
+    assert.ok(!text.includes(secret), secret);
+  assert.match(renderPublic(pub), /^<!-- daily-image-rescan status:incomplete findings:[a-f0-9]{16} -->/);
+  assert.match(renderPublic(pub), /Not scanned: lab-api: ECR refused the pull/);
+  assert.match(renderPublic(pub), /artifact `daily-image-rescan-report-1-1`, encrypted/);
+  assert.match(renderPublic(publicSummary({ images: [image('ehr-api', [finding])] })), /findings:unkeyed[\s\S]*repository is public[\s\S]*DAILY_RESCAN_REPORT_CERT/);
+  assert.match(renderPublic(publicSummary({ images: [image('gateway')] })), /No uncovered High or Critical finding in the images checked/);
 });
 
 test('one issue: created on findings or an incomplete run, updated, closed only when clean', async () => {
@@ -143,26 +186,35 @@ test('one issue: created on findings or an incomplete run, updated, closed only 
     if (method === 'POST' && path === '/issues') return { number: 7 };
     return {};
   };
-  const findings = { images: [image('ehr-api', [finding])], run_url: 'run' };
+  const pub = (results, key = 'k') => publicSummary(results, { key, detail: 'encrypted', artifact: 'a' });
+  const findings = pub({ images: [image('ehr-api', [finding])], run_url: 'run' });
   assert.deepEqual(await reconcileIssue(findings, fake([], false)), { action: 'create', number: 7 });
   assert.ok(calls.some(([m, p, b]) => m === 'POST' && p === '/labels' && b.name === ISSUE_LABEL));
   const created = calls.find(([m, p]) => m === 'POST' && p === '/issues')[2];
   assert.deepEqual([created.title, created.labels], [ISSUE_TITLE, [ISSUE_LABEL]]);
   assert.match(calls[0][1], /state=open&labels=security&creator=github-actions%5Bbot%5D/);
 
-  const ours = { number: 3, title: ISSUE_TITLE, body: renderReport(findings) };
+  assert.ok(!created.body.includes('CVE-9'));
+  const ours = { number: 3, title: ISSUE_TITLE, body: renderPublic(findings) };
   const others = [{ number: 2, title: 'Something else' }, { number: 1, title: ISSUE_TITLE, pull_request: {} }];
   calls.length = 0;
   assert.deepEqual(await reconcileIssue(findings, fake([...others, ours])), { action: 'update', number: 3, changed: false });
   assert.ok(!calls.some(([, p]) => p.endsWith('/comments')));
   calls.length = 0;
-  const more = { images: [image('ehr-api', [finding, { ...finding, id: 'CVE-10' }])] };
+  const more = pub({ images: [image('ehr-api', [finding, { ...finding, id: 'CVE-10' }])] });
   assert.deepEqual(await reconcileIssue(more, fake([ours])), { action: 'update', number: 3, changed: true });
   assert.ok(calls.some(([m, p]) => m === 'POST' && p === '/issues/3/comments'));
   calls.length = 0;
-  assert.deepEqual(await reconcileIssue({ images: [image('ehr-api')] }, fake([ours])), { action: 'close', number: 3 });
+  // Without the key, only a change of status is noticed.
+  calls.length = 0;
+  const unkeyed = { ...ours, body: renderPublic(pub({ images: [image('ehr-api', [finding])] }, null)) };
+  assert.deepEqual(await reconcileIssue(pub({ images: [image('ehr-api', [finding, { ...finding, id: 'CVE-10' }])] }, null), fake([unkeyed])),
+    { action: 'update', number: 3, changed: false });
+  assert.ok(unkeyed.body.includes(marker({ status: 'findings', findings_mac: null })));
+  calls.length = 0;
+  assert.deepEqual(await reconcileIssue(pub({ images: [image('ehr-api')] }), fake([ours])), { action: 'close', number: 3 });
   assert.deepEqual(calls.at(-1), ['PATCH', '/issues/3', { state: 'closed', state_reason: 'completed' }]);
   calls.length = 0;
-  assert.deepEqual(await reconcileIssue({ images: [image('ehr-api')] }, fake([])), { action: 'none' });
+  assert.deepEqual(await reconcileIssue(pub({ images: [image('ehr-api')] }), fake([])), { action: 'none' });
   assert.equal(calls.length, 1);
 });

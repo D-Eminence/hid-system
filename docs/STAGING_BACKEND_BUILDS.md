@@ -547,22 +547,64 @@ Each day it:
 
 1. reads `production/current.json` from the release bucket with the release
    scripts' own `Store` and `validate_index` (`.github/scripts/live_production_images.py`),
-   so it scans the twelve service digests and the migration image digest that the
-   last verified deployment recorded after comparing them with the running ECS
-   services;
+   for the twelve service digests and the migration image digest that the last
+   verified deployment recorded after comparing them with the running ECS
+   services. The index has no field for the `workload-token-agent` sidecar, and
+   the deploy replaces only each service's own container, so the sidecar keeps
+   the digest Terraform pins: `production_workload_token_agent_image_uri` in
+   `infra/terraform/environments/production.tfvars` on `dev` (the branch
+   production is applied from), read from a sparse checkout of `dev`. It is
+   scanned under identity-api's rules, since it is an identity-api image;
 2. pulls each digest and scans it as the release gate does: the same
    checksum-verified Syft and Grype (`scripts/install-production-scanners.mjs`),
    the same SPDX SBOM and `--distro`, a freshly downloaded and validated Grype
    database, `security/gateway-runtime.vex.json` under `assertGatewayVex` for the
    gateway, and `security/production-runtime-assessment.json` through
    `scripts/assess-production-runtime.py` for every other image, with all their
-   expiry rules and exact package, purl and binary bindings;
+   expiry rules and exact package, purl and binary bindings. A Grype report that
+   is not complete (no `matches` array, no distribution) or not from the pinned
+   Grype version makes that image "not scanned", never clean, as `assertScan`
+   would refuse it. So does a Docker, disk or Grype failure during the runtime
+   assessment or the VEX rescan; only the assessment script's own refusal is
+   reported as a finding;
 3. fails the run and opens or updates one issue, labelled `security` and titled
-   `Daily image rescan: new findings`, listing every High or Critical match that
-   no approved statement covers and why (no assessment, expired, Critical, VEX
-   not applied, assessment refused the image). It also opens the issue when the
-   rescan could not complete, since that gives no assurance. It comments only
-   when the findings change, and closes the issue once a complete rescan is clean.
+   `Daily image rescan: new findings`. It also opens the issue when the rescan
+   could not complete, since that gives no assurance. It comments when the
+   result changes, and closes the issue once a complete rescan is clean.
+
+### What is published, and where the findings go
+
+The repository is public, so its issues, run summaries, logs and artifacts are
+too. The issue and the run summary therefore carry the status only (clean,
+findings or incomplete), the run link, the components scanned or not scanned and
+why, and the scanner version: never a component's findings, CVE, package,
+version or digest. The logs name the images, not their findings.
+
+The findings, with the reason each is not covered, are in `report.md`. It is
+kept only encrypted: the job puts the report, results, live digests, scans and
+SBOMs into a tar file and encrypts it with `openssl cms` for the certificate in
+the repository variable `DAILY_RESCAN_REPORT_CERT`, then uploads only the
+encrypted file as the artifact `daily-image-rescan-report-<run id>-<attempt>`
+(30 days). Without that variable nothing detailed is kept, and the issue says so.
+To set it up once, keep the key off GitHub:
+
+```sh
+openssl req -x509 -newkey rsa:4096 -nodes -days 730 -subj '/CN=hid daily image rescan' \
+  -keyout rescan-report.key -out rescan-report.crt
+gh variable set DAILY_RESCAN_REPORT_CERT < rescan-report.crt
+# To read a run's report: download its artifact, then
+openssl cms -decrypt -binary -inform DER -inkey rescan-report.key \
+  -in daily-image-rescan-report-<run id>-<attempt>.p7m -out report.tar.gz
+```
+
+The issue tells "status changed" from "findings changed" only with the optional
+repository secret `DAILY_RESCAN_FINDINGS_KEY` (any long random value): the issue
+then holds a keyed hash of the findings, which nobody without the key can match
+against a guessed list. Without it, the issue comments only when the status
+changes, and new findings in a run already failing for findings show only in
+that run's encrypted report.
+
+### How to read a finding
 
 The release gate stops at the first refusal; the rescan lists every uncovered
 match, but judges each one by the same rules, so a finding here is one the gate
@@ -571,27 +613,64 @@ assessment and gateway OpenVEX) therefore shows up here as well as in the next
 build. To clear a finding, release a fixed image or add a reviewed statement with
 owner approval, as for a build.
 
-Access uses only existing roles, and no Terraform changed. The release-read role
-(`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
+The rules (the gateway OpenVEX and the gateway files it is bound to, and the
+runtime assessment's binary inventory) are read from the release branch at the
+run's commit, not from the commit each image was built from. When the branch has
+moved ahead of production, a reason such as "Gateway changed since its OpenVEX was
+reviewed" or "Native binary inventory changed" can be that drift rather than a new
+vulnerability, and the issue stays open until the next deploy. The report gives
+each image's own revision next to the rules' revision so the two can be told apart.
+
+### Access
+
+The release-read role (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`) reads the index; it needs the repository
-variable `RELEASE_KMS_KEY_ARN`, which the rollback workflow also needs. The pulls
-use `hid-staging-github-ecr-build`, the only existing role with ECR read access,
-narrowed by an inline session policy to `ecr:GetAuthorizationToken`,
-`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` and
-`ecr:BatchCheckLayerAvailability`, so the session cannot push. Both roles trust
-only the `staging-novu-ci-20261005` branch's OIDC subject. Credentials are given
-only to the two steps that call AWS; the scanners run without them.
+variable `RELEASE_KMS_KEY_ARN`, which the rollback workflow also needs. It trusts
+the backend repository's `staging-novu-ci-20261005` branch and the frontend
+repository's `main` branch. The pulls use `hid-staging-github-ecr-build`, the only
+existing role with ECR read access, which trusts the `staging-novu-ci-20261005`
+and `staging` branches. Its session here is narrowed by an inline session policy
+to `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`
+and `ecr:BatchCheckLayerAvailability`, so that session cannot push.
+
+That does not stop the job from pushing. The rescan job has `id-token: write`
+for the two `configure-aws-credentials` steps, and any step in it that is taken
+over (a scanner, the Grype database, image content) can reach the job's OIDC
+token through the runner and assume `hid-staging-github-ecr-build` directly,
+without the session policy, with its full push rights on `staging/hid/*`. The
+gate's own scanners run in a job without `id-token`. The workflow starts every
+`run` step without the OIDC request variables, so no tool picks the token up from
+its environment, but that is a mitigation, not a boundary: a step runs as a user
+with passwordless sudo on the runner. Splitting the job does not help without a
+private way to hand the pulled images to a scanner job, and artifacts and caches
+of a public repository are not private. Closing it needs an IAM change on `dev`:
+give the pulls a role that can only pull (for example add the four ECR read
+actions above on `staging/hid/*` to the release-read role) and stop
+`hid-staging-github-ecr-build` from trusting every workflow on the release
+branch, for example by adding the workflow (`job_workflow_ref`) to the OIDC
+subject the role trusts, so only `production-backend-images.yml` can assume it.
+
+### Schedule and gaps
 
 GitHub runs schedules only from the default branch, `main`. The scheduled run
 there only starts the workflow on `staging-novu-ci-20261005`, where the roles
 are trusted, so the daily schedule starts once this workflow file is also on
-`main`. Until then it runs on a push that changes it and on a manual run.
+`main`. Until then it runs on a push that changes it and on a manual run. The
+scheduled run on `main` also opens or updates the issue when it cannot start the
+release-branch run, or when no release-branch run has reached its report job in
+the last 36 hours (a schedule that stopped, a run that never got a runner, or one
+that died first). A schedule that never fires at all (the file not on `main`, the
+workflow disabled) is not noticed by the workflow itself.
 
-Not covered: the `workload-token-agent` sidecar image in the identity-api task
-definition is not in the release index, and the index is what the last deployment
-verified, not a live ECS read. Reading task definitions directly would need
-`ecs:DescribeServices` on the twelve `hid-production-*` services and
-`ecs:DescribeTaskDefinition` added to the release-read role. Keep ECR
-scan-on-push enabled on the repositories: it is free basic scanning, and
-`scripts/production-backend-build.mjs` refuses to publish to a repository without
-it.
+Not covered: what the release index and the `dev` tfvars do not show. The index
+is what the last deployment verified, not a live ECS read, and the sidecar pin is
+the one on `dev`, so an image changed in production since then outside a release
+(a Terraform apply of a different pin, a manual change) is not seen, and a pin
+changed on `dev` but not yet applied is scanned in place of the running one. The
+sidecar runs in the identity-api, ehr-api, lab-api, pharmacy-api, ocr-api and
+outreach-api task definitions, and in support-api's when its workload caller is
+on. Reading the task definitions directly would need `ecs:DescribeServices` on
+the twelve `hid-production-*` services and `ecs:DescribeTaskDefinition` added to
+the release-read role. Keep ECR scan-on-push enabled on the repositories: it is
+free basic scanning, and `scripts/production-backend-build.mjs` refuses to publish
+to a repository without it.

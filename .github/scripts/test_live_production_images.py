@@ -17,11 +17,19 @@ c = sys.modules["production_deployment_core"]  # the release core the reader imp
 ACCOUNT, REGION = "659225405023", "eu-west-1"
 KEY = "arn:aws:kms:eu-west-1:659225405023:key/11111111-1111-1111-1111-111111111111"
 BUCKET = "hid-staging-releases-659225405023-eu-west-1"
+REVISION = "f" * 40
 
 
 def image(name, digest="a"):
     repo = "ehr-api" if name == "database-migration" else name
     return ACCOUNT + ".dkr.ecr." + REGION + ".amazonaws.com/staging/hid/" + repo + "@sha256:" + digest * 64
+
+
+SIDECAR, OLD = image("identity-api", "9"), image("identity-api", "8")
+# The shape of infra/terraform/environments/production.tfvars on dev.
+TFVARS = ('activate_production_runtime = true\n\n# Keep unchanged token agents independent.\n'
+          f'workload_token_agent_image_uri = "{OLD}"\n\nalert_email = "x"\n'
+          f'production_workload_token_agent_image_uri = "{SIDECAR}"\n')
 
 
 def index():
@@ -58,22 +66,52 @@ class FakeAWS:
 
 
 class LiveImagesTests(unittest.TestCase):
-    def run_main(self, aws):
+    def run_main(self, aws, tfvars=TFVARS):
         with tempfile.TemporaryDirectory() as folder, patch.object(live, "AWS", lambda: aws), \
                 patch.dict("os.environ", {"RELEASE_BUCKET": BUCKET, "RELEASE_KMS_KEY_ARN": KEY}):
             out = pathlib.Path(folder) / "live-images.json"
+            pin = pathlib.Path(folder) / "production.tfvars"
+            if tfvars is not None:
+                pin.write_text(tfvars)
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
-                code = live.main(str(out))
+                code = live.main(str(out), str(pin), REVISION)
             return code, (json.loads(out.read_text()) if out.exists() else None), printed.getvalue()
 
-    def test_every_service_and_the_migration_image_with_the_index_version(self):
-        code, result, _ = self.run_main(FakeAWS(index()))
+    def test_every_service_the_migration_image_and_the_pinned_sidecar(self):
+        code, result, printed = self.run_main(FakeAWS(index()))
         self.assertEqual(code, 0)
         self.assertEqual(result["index_version_id"], "v7")
-        self.assertEqual([r["component"] for r in result["images"]], [*c.COMPONENTS, "database-migration"])
-        self.assertTrue(result["images"][-1]["image_uri"].endswith("@sha256:" + "e" * 64))
+        self.assertEqual([r["component"] for r in result["images"]],
+                         [*c.COMPONENTS, "database-migration", "workload-token-agent"])
+        self.assertTrue(result["images"][-2]["image_uri"].endswith("@sha256:" + "e" * 64))
+        sidecar = result["images"][-1]
+        # The production pin, not the staging one, and assessed under identity-api's policy.
+        self.assertEqual((sidecar["image_uri"], sidecar["assess_as"]), (SIDECAR, "identity-api"))
+        self.assertIn("production_workload_token_agent_image_uri", sidecar["pinned_by"])
+        self.assertIn(REVISION, sidecar["pinned_by"])
         self.assertTrue(all("@sha256:" in r["image_uri"] for r in result["images"]))
+        self.assertNotIn("sha256:", printed)  # digests stay out of the public log
+
+    def test_sidecar_pin_follows_activate_production_runtime(self):
+        pin = live.sidecar_target(TFVARS.replace("activate_production_runtime = true",
+                                                 "activate_production_runtime = false"), REVISION)
+        self.assertEqual(pin["image_uri"], OLD)
+        empty = TFVARS.replace(f'production_workload_token_agent_image_uri = "{SIDECAR}"',
+                               'production_workload_token_agent_image_uri = ""')
+        self.assertIsNone(live.sidecar_target(empty, REVISION))
+
+    def test_unreadable_or_unpinned_sidecar_is_refused_before_any_aws_call(self):
+        for tfvars, code_name in ((None, "SIDECAR_PIN_UNREADABLE"),
+                                  (TFVARS.replace("activate_production_runtime = true\n", ""), "SIDECAR_PIN_UNREADABLE"),
+                                  (TFVARS + f'production_workload_token_agent_image_uri = "{OLD}"\n', "SIDECAR_PIN_UNREADABLE"),
+                                  (TFVARS.replace("@sha256:" + "9" * 64, ":latest"), "IMMUTABLE_STAGING_IMAGE_REQUIRED"),
+                                  (TFVARS.replace("staging/hid/identity-api@", "staging/hid/ehr-api@"),
+                                   "IMMUTABLE_STAGING_IMAGE_REQUIRED")):
+            aws = FakeAWS(index())
+            code, result, printed = self.run_main(aws, tfvars)
+            self.assertEqual((code, result, aws.calls), (1, None, []))
+            self.assertIn(code_name, printed)
 
     def test_only_reads(self):
         aws = FakeAWS(index())
