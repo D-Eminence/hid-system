@@ -2293,12 +2293,14 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                      or not case when wanted.signature = v_helper then pg_get_userbyid(acl.grantee) = any (v_helper_roles)
                                  when wanted.signature = any (v_commands) then pg_get_userbyid(acl.grantee) = 'hid_identity_runtime'
                                  else acl.grantee = v_owner_oid end))
+     -- The roles are joined to pg_roles and named by oid, so a role that does not exist (a cluster before the
+     -- bootstrap) is never asked about: a guard in the same WHERE may be evaluated after has_function_privilege.
      or exists (select 1 from unnest(v_helper_roles) wanted(role_name)
-                 where exists (select 1 from pg_roles role_row where role_row.rolname = wanted.role_name)
-                   and not has_function_privilege(wanted.role_name, v_helper, 'EXECUTE'))
-     or (exists (select 1 from pg_roles role_row where role_row.rolname = 'hid_identity_runtime')
-         and exists (select 1 from unnest(v_commands) wanted(signature)
-                      where not has_function_privilege('hid_identity_runtime', wanted.signature, 'EXECUTE')))
+                  join pg_roles role_row on role_row.rolname = wanted.role_name
+                 where not has_function_privilege(role_row.oid, v_helper, 'EXECUTE'))
+     or exists (select 1 from unnest(v_commands) wanted(signature)
+                  join pg_roles role_row on role_row.rolname = 'hid_identity_runtime'
+                 where not has_function_privilege(role_row.oid, wanted.signature, 'EXECUTE'))
      or not has_function_privilege(v_owner, v_held, 'EXECUTE')
      or not has_function_privilege(v_owner, v_deletion, 'EXECUTE') then
     raise exception using errcode = '55000', message = '0208: post-check failed (the functions'' grants)';
