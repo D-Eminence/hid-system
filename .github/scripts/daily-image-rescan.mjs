@@ -1,0 +1,356 @@
+// Daily rescan of the image digests live in production for newly published
+// vulnerabilities. Amazon Inspector ECR scanning is off by owner decision of
+// 2 December 2026; this is its replacement for images already released.
+//
+// Every image is judged by the release gate's own rules, so a result here is the
+// result the gate would give that image today: the same pinned Grype (installed by
+// scripts/install-production-scanners.mjs), the same SPDX SBOM and --distro, the
+// committed gateway OpenVEX checked by assertGatewayVex, and the committed
+// production runtime assessment applied by scripts/assess-production-runtime.py.
+// The gate stops at the first refusal; this lists every High or Critical match
+// that no approved statement covers, with the reason.
+//
+// Modes:
+//   scan <live-images.json> <dir>   pull, scan and judge each image (no AWS credentials)
+//   finalize <dir>                  record the outcome, including a run that failed early
+//   issue <dir>/results.json        open, update or close the one tracking issue
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { assertGatewayVex, gatewayVexPath, runtimePolicyPath } from '../../scripts/production-backend-build.mjs';
+
+export const ISSUE_TITLE = 'Daily image rescan: new findings';
+export const ISSUE_LABEL = 'security';
+const BOT = 'github-actions[bot]';
+const SEVERE = new Set(['High', 'Critical']);
+const IMAGE = /^659225405023\.dkr\.ecr\.eu-west-1\.amazonaws\.com\/staging\/hid\/[a-z0-9-]+@sha256:[a-f0-9]{64}$/;
+const severe = list => (list ?? []).filter(m => SEVERE.has(m?.vulnerability?.severity));
+const key = m => [m.vulnerability.id, m.artifact.name, m.artifact.version, m.artifact.purl].join('\n');
+
+export function finding(m, reason) {
+  return { id: m.vulnerability.id, severity: m.vulnerability.severity, package: m.artifact.name,
+    version: m.artifact.version, type: m.artifact.type, purl: m.artifact.purl,
+    fix_state: m.vulnerability.fix?.state ?? null, fix_versions: m.vulnerability.fix?.versions ?? [],
+    namespace: m.vulnerability.namespace ?? null, url: m.vulnerability.dataSource ?? null, reason };
+}
+
+// The per-finding half of scripts/assess-staging-runtime.py assess(), which the
+// production gate runs: exact CVE, package and version, never Critical, and a
+// per-finding expires_at that must be timezone-aware and still in the future.
+export function assessmentGap(m, policy, now = Date.now()) {
+  if (m.vulnerability.severity === 'Critical') return 'Critical: the release gate admits no Critical finding';
+  const entry = (policy?.findings ?? []).find(f => f.id === m.vulnerability.id
+    && f.packages?.includes(m.artifact.name) && f.versions?.[m.artifact.name] === m.artifact.version);
+  if (!entry) return 'no approved assessment for this CVE, package and version';
+  if ('expires_at' in entry && !(typeof entry.expires_at === 'string'
+    && /(Z|[+-]\d{2}:\d{2})$/.test(entry.expires_at) && now < Date.parse(entry.expires_at)))
+    return `its approved assessment expired at ${entry.expires_at}`;
+  return null;
+}
+
+// Gateway: the committed OpenVEX only, under assertGatewayVex (expiry, reviewed
+// gateway files unchanged, exact purls, status Grype itself applied).
+export function judgeGateway({ raw, vexed, vex, assertVex = assertGatewayVex, now = Date.now() }) {
+  const found = severe(raw.matches);
+  if (!found.length) return [];
+  if (!vex) return found.map(m => finding(m, 'no gateway OpenVEX is committed'));
+  try { assertVex([], vex, now); }
+  catch (error) { return found.map(m => finding(m, `the gateway OpenVEX is not usable: ${error.message}`)); }
+  const uncovered = severe(vexed.matches).map(m => finding(m, 'no approved OpenVEX statement'));
+  for (const m of severe(vexed.ignoredMatches)) {
+    try { assertVex([m], vex, now); }
+    catch (error) { uncovered.push(finding(m, `suppressed in a way the release gate refuses: ${error.message}`)); }
+  }
+  return uncovered;
+}
+
+// Every other image: security/production-runtime-assessment.json. The findings it
+// lists are assessed by the real assessment script (policy window, exact native
+// binary inventory, forbidden imports), then Grype must apply the generated VEX.
+export function judgeAssessed({ raw, policy, assess, rescanWithVex, now = Date.now() }) {
+  const uncovered = [], candidates = [];
+  for (const m of severe(raw.matches)) {
+    const gap = assessmentGap(m, policy, now);
+    if (gap) uncovered.push(finding(m, gap)); else candidates.push(m);
+  }
+  if (!candidates.length) return uncovered;
+  let assessment, vexed;
+  try {
+    assessment = assess({ ...raw, matches: candidates });
+    vexed = rescanWithVex();
+  } catch (error) {
+    const reason = `the runtime assessment refused this image: ${String(error.message ?? error).trim().split('\n').at(-1)}`;
+    return [...uncovered, ...candidates.map(m => finding(m, reason))];
+  }
+  const reviewed = new Set((assessment.reviewed_not_affected ?? []).map(r => [r.id, r.package, r.version, r.purl].join('\n')));
+  const suppressed = new Set(severe(vexed.ignoredMatches)
+    .filter(m => m.appliedIgnoreRules?.some(r => r.namespace === 'vex' && r['vex-status'] === 'not_affected')).map(key));
+  for (const m of candidates)
+    if (!reviewed.has(key(m)) || !suppressed.has(key(m))) uncovered.push(finding(m, 'the assessment VEX was not applied to this match'));
+  return uncovered;
+}
+
+export function overallStatus(results) {
+  if (results.errors?.length || results.images?.some(i => i.error)) return 'incomplete';
+  return results.images?.some(i => i.uncovered?.length) ? 'findings' : 'clean';
+}
+
+export function fingerprint(results) {
+  const rows = (results.images ?? []).flatMap(i => (i.uncovered ?? []).map(f => `${i.component} ${f.id} ${f.package} ${f.version}`));
+  if (overallStatus(results) === 'incomplete') rows.push('incomplete');
+  return createHash('sha256').update([...new Set(rows)].sort().join('\n')).digest('hex').slice(0, 16);
+}
+
+const cell = value => String(value ?? '').replace(/[|\r\n]+/g, ' ').replace(/[<>]/g, '').slice(0, 300);
+
+export function renderReport(results, { limit = 60000 } = {}) {
+  const status = overallStatus(results);
+  const lines = [`<!-- daily-image-rescan fingerprint:${fingerprint(results)} -->`,
+    status === 'clean' ? 'Every image live in production passes the release gate\'s High/Critical rules today.'
+      : status === 'findings' ? 'These High or Critical findings in images live in production are not covered by an approved OpenVEX statement or runtime assessment. The release gate would refuse these images today.'
+        : '**The rescan did not complete, so it gives no assurance for the images it could not check.**',
+    '', `Run: ${results.run_url ?? 'unknown'}  `,
+    `Checked: ${results.generated_at ?? 'unknown'}  `,
+    `Release index: ${results.index?.key ?? 'production/current.json'} version ${cell(results.index?.version_id ?? 'not read')}, release ${cell(results.index?.backend_release ?? 'unknown')}  `,
+    `Scanner: Grype ${cell(results.grype_version ?? 'unknown')}, database built ${cell(results.grype_db_built ?? 'unknown')}`, ''];
+  for (const error of results.errors ?? []) lines.push(`- Could not run: ${cell(error)}`);
+  const failed = (results.images ?? []).filter(i => i.error);
+  for (const image of failed) lines.push(`- Not scanned: ${cell(image.component)} ${cell(image.digest)}: ${cell(image.error)}`);
+  if ((results.errors ?? []).length || failed.length) lines.push('');
+  const rows = (results.images ?? []).flatMap(i => (i.uncovered ?? []).map(f => ({ ...f, component: i.component, digest: i.digest })));
+  if (rows.length) {
+    lines.push('| Component | Vulnerability | Severity | Package | Installed | Fixed in | Why not covered |', '| --- | --- | --- | --- | --- | --- | --- |');
+    let omitted = 0;
+    for (const f of rows) {
+      const line = `| ${cell(f.component)} | ${f.url ? `[${cell(f.id)}](${cell(f.url)})` : cell(f.id)} | ${cell(f.severity)} | ${cell(f.package)} (${cell(f.type)}) | ${cell(f.version)} | ${cell(f.fix_versions.join(', ') || f.fix_state)} | ${cell(f.reason)} |`;
+      if (lines.join('\n').length + line.length > limit) { omitted += 1; continue; }
+      lines.push(line);
+    }
+    if (omitted) lines.push('', `${omitted} more rows are in the run's daily-image-rescan artifact.`);
+    lines.push('');
+  }
+  const scanned = (results.images ?? []).filter(i => !i.error);
+  if (scanned.length) lines.push(`Scanned: ${scanned.map(i => `${cell(i.component)} (${cell(i.digest?.slice(7, 19))})`).join(', ')}.`, '');
+  lines.push('To clear a finding, ship a fixed image through Production backend candidates, or add a reviewed statement to `security/gateway-runtime.vex.json` or `security/production-runtime-assessment.json` with owner approval. This issue closes itself when a complete rescan is clean. See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".');
+  return lines.join('\n');
+}
+
+// --- Effects: Docker, Syft, Grype and the assessment script ---------------------
+
+const run = (command, args, options = {}) =>
+  (execFileSync(command, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'pipe'], ...options }) ?? '').trim();
+const failure = error => String(error?.stderr || error?.message || error).trim().split('\n').filter(Boolean).at(-1) ?? 'failed';
+
+function readDistro(local, directory) {
+  // As scripts/production-backend-build.mjs distro: the image's own os-release. -L and a
+  // file per location, because Alpine's /etc/os-release is a relative symlink.
+  const container = run('docker', ['create', local]);
+  try {
+    for (const [index, location] of ['/etc/os-release', '/usr/lib/os-release'].entries()) {
+      try {
+        const file = join(directory, `os-release.${index}`);
+        run('docker', ['cp', '--follow-link', `${container}:${location}`, file]);
+        const text = readFileSync(file, 'utf8');
+        const id = text.match(/^ID=["']?([a-z0-9_-]+)/m)?.[1], version = text.match(/^VERSION_ID=["']?([0-9.]+)/m)?.[1];
+        if (id && version) return `${id}:${version}`;
+      } catch {}
+    }
+    throw Error('Exact image distribution cannot be established');
+  } finally { run('docker', ['rm', container]); }
+}
+
+function grype(sbom, distro, output, vex) {
+  // As the release gate, but without --fail-on: exit code 0 is required and the
+  // High/Critical threshold is applied by judge*().
+  const report = run('grype', [`sbom:${sbom}`, '--distro', distro, ...(vex ? ['--vex', vex] : []), '--output', 'json']);
+  writeFileSync(output, report + '\n');
+  return JSON.parse(report);
+}
+
+// Scans an image already loaded under the gate's own local name, hid-ci/<component>:<revision>,
+// which the Syft source, the raw scan and the assessment script all record and check.
+export function scanLocal(component, local, revision, directory) {
+  mkdirSync(directory, { recursive: true });
+  const sbom = join(directory, 'sbom.spdx.json');
+  run('syft', [`docker:${local}`, '--output', `spdx-json=${sbom}`]);
+  const distro = readDistro(local, directory);
+  const raw = grype(sbom, distro, join(directory, 'grype.raw.json'));
+  let uncovered;
+  if (component === 'gateway') {
+    const vex = severe(raw.matches).length && existsSync(gatewayVexPath) ? JSON.parse(readFileSync(gatewayVexPath, 'utf8')) : null;
+    const vexed = vex ? grype(sbom, distro, join(directory, 'grype.json'), gatewayVexPath) : null;
+    uncovered = judgeGateway({ raw, vexed, vex });
+  } else {
+    const policy = JSON.parse(readFileSync(runtimePolicyPath(), 'utf8'));
+    const assessed = join(directory, 'assessment');
+    uncovered = judgeAssessed({ raw, policy,
+      assess: candidates => {
+        const file = join(directory, 'grype.assessed-input.json');
+        writeFileSync(file, JSON.stringify(candidates));
+        // The script binds the image to GITHUB_SHA; here that is the image's own source commit.
+        run('python3', ['scripts/assess-production-runtime.py', component, local, file, assessed],
+          { env: { ...process.env, GITHUB_SHA: revision } });
+        return JSON.parse(readFileSync(join(assessed, 'runtime-assessment.json'), 'utf8'));
+      },
+      rescanWithVex: () => grype(sbom, distro, join(directory, 'grype.json'), join(assessed, 'runtime.vex.json')) });
+  }
+  return { distro, grype_version: raw.descriptor?.version ?? null, raw_high_critical: severe(raw.matches).length, uncovered };
+}
+
+export function scanImage(target, root) {
+  const { component, image_uri: uri } = target;
+  if (!/^[a-z][a-z0-9-]+$/.test(component ?? '') || !IMAGE.test(uri ?? '')) throw Error('Not a digest-pinned production image');
+  run('docker', ['pull', '--quiet', '--platform', 'linux/arm64', uri]);
+  let local;
+  try {
+    const image = JSON.parse(run('docker', ['image', 'inspect', uri]))[0];
+    if (image.Os !== 'linux' || image.Architecture !== 'arm64') throw Error('Not the Linux ARM64 image the gate assessed');
+    const revision = image.Config?.Labels?.['org.opencontainers.image.revision'];
+    if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw Error('Image has no source revision label');
+    local = `hid-ci/${component}:${revision}`;
+    run('docker', ['tag', uri, local]);
+    return { component, image_uri: uri, digest: uri.split('@')[1], revision, ...scanLocal(component, local, revision, join(root, component)) };
+  } finally {
+    // Free the runner's disk before the next pull.
+    try { run('docker', ['image', 'rm', '--force', ...(local ? [local] : []), uri]); } catch {}
+  }
+}
+
+function summary(markdown) {
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Daily image rescan\n\n${markdown}\n`);
+}
+
+function runUrl(env = process.env) {
+  return env.GITHUB_SERVER_URL && env.GITHUB_REPOSITORY && env.GITHUB_RUN_ID
+    ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null;
+}
+
+function databaseBuilt(directory) {
+  try { const s = JSON.parse(readFileSync(join(directory, 'grype-db-status.json'), 'utf8')); return s.built ?? s.Built ?? null; }
+  catch { return null; }
+}
+
+function scan(targetsFile, directory) {
+  const targets = JSON.parse(readFileSync(targetsFile, 'utf8'));
+  const results = { schema: 'hid.daily-image-rescan/v1', generated_at: new Date().toISOString(), run_url: runUrl(),
+    index: { key: targets.index_key, version_id: targets.index_version_id, backend_release: targets.backend_release },
+    grype_db_built: databaseBuilt(directory), errors: [], images: [] };
+  if (!Array.isArray(targets.images) || !targets.images.length) results.errors.push('the release index listed no images');
+  for (const target of targets.images ?? []) {
+    try { results.images.push(scanImage(target, directory)); }
+    catch (error) {
+      const reason = failure(error);
+      const pull = /denied|not authorized|AccessDenied|no basic auth/i.test(reason)
+        ? 'ECR refused the pull (it needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on this repository): ' : '';
+      results.images.push({ component: target.component, image_uri: target.image_uri,
+        digest: String(target.image_uri ?? '').split('@')[1] ?? null, error: pull + reason });
+    }
+    console.log(`${target.component}: ${results.images.at(-1).error ? `not scanned: ${results.images.at(-1).error}`
+      : `${results.images.at(-1).uncovered.length} uncovered of ${results.images.at(-1).raw_high_critical} High/Critical`}`);
+  }
+  results.grype_version = results.images.find(i => i.grype_version)?.grype_version ?? null;
+  results.status = overallStatus(results);
+  writeFileSync(join(directory, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+}
+
+// Step outcomes from the workflow, in order; the first failure explains a missing result.
+const STEPS = {
+  'self-test': 'the rescan self-tests failed',
+  scanners: 'the checksum-verified Syft and Grype could not be installed',
+  'grype-db': 'the Grype vulnerability database could not be downloaded or validated',
+  'read-role': 'the release-read role could not be assumed (repository variable PRODUCTION_RELEASE_READ_ROLE_ARN)',
+  targets: 'the live production digests could not be read from the release index (see that step for the permission or variable)',
+  'pull-role': 'the ECR pull role could not be assumed',
+  'ecr-login': 'the ECR login for image pulls failed',
+  scan: 'the scan step failed before writing its results',
+};
+
+export function finalize(directory, outcomes, env = process.env) {
+  const file = join(directory, 'results.json');
+  let results;
+  try { results = JSON.parse(readFileSync(file, 'utf8')); } catch { results = null; }
+  if (!results) {
+    const failed = Object.keys(STEPS).filter(id => outcomes[id] && outcomes[id] !== 'success');
+    results = { schema: 'hid.daily-image-rescan/v1', generated_at: new Date().toISOString(), run_url: runUrl(env),
+      grype_db_built: databaseBuilt(directory), images: [],
+      errors: failed.length ? [STEPS[failed[0]]] : ['the rescan stopped before it produced results'] };
+  }
+  results.status = overallStatus(results);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(file, JSON.stringify(results, null, 2) + '\n');
+  return results;
+}
+
+// --- The one tracking issue -------------------------------------------------
+
+export function issueAction(status, open) {
+  if (status === 'clean') return open ? 'close' : 'none';
+  return open ? 'update' : 'create';
+}
+
+function github(env = process.env) {
+  const base = `${env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${env.GITHUB_REPOSITORY}`;
+  return async (method, path, body) => {
+    const response = await fetch(base + path, { method, body: body && JSON.stringify(body), headers: {
+      authorization: `Bearer ${env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json',
+      'x-github-api-version': '2022-11-28', 'user-agent': 'daily-image-rescan' } });
+    if (!response.ok) { const error = Error(`GitHub ${method} ${path} answered ${response.status}`); error.status = response.status; throw error; }
+    return response.status === 204 ? null : response.json();
+  };
+}
+
+export async function reconcileIssue(results, api) {
+  const status = overallStatus(results);
+  const open = (await api('GET', `/issues?state=open&labels=${ISSUE_LABEL}&creator=${encodeURIComponent(BOT)}&per_page=100`))
+    .filter(i => !i.pull_request && i.title === ISSUE_TITLE).sort((a, b) => a.number - b.number)[0] ?? null;
+  const action = issueAction(status, open);
+  const body = renderReport(results);
+  if (action === 'create') {
+    try { await api('GET', `/labels/${ISSUE_LABEL}`); }
+    catch (error) {
+      if (error.status !== 404) throw error;
+      await api('POST', '/labels', { name: ISSUE_LABEL, color: 'b60205', description: 'Security findings' });
+    }
+    const created = await api('POST', '/issues', { title: ISSUE_TITLE, body, labels: [ISSUE_LABEL] });
+    return { action, number: created.number };
+  }
+  if (action === 'update') {
+    const changed = !String(open.body ?? '').includes(`fingerprint:${fingerprint(results)}`);
+    await api('PATCH', `/issues/${open.number}`, { body });
+    // A comment only when the findings change, so watchers hear of new ones and not of every day.
+    if (changed) await api('POST', `/issues/${open.number}/comments`, { body: `The findings changed in ${results.run_url ?? 'the latest rescan'}; the description is current.` });
+    return { action, number: open.number, changed };
+  }
+  if (action === 'close') {
+    await api('POST', `/issues/${open.number}/comments`, { body: `A complete rescan is clean: ${results.run_url ?? 'latest run'}.` });
+    await api('PATCH', `/issues/${open.number}`, { state: 'closed', state_reason: 'completed' });
+    return { action, number: open.number };
+  }
+  return { action };
+}
+
+async function main() {
+  const [mode, ...args] = process.argv.slice(2);
+  if (mode === 'scan') return scan(args[0], args[1]);
+  if (mode === 'finalize') {
+    const results = finalize(args[0], JSON.parse(process.env.STEP_OUTCOMES ?? '{}'));
+    summary(renderReport(results));
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `status=${results.status}\n`);
+    console.log(`Rescan status: ${results.status}`);
+    return;
+  }
+  if (mode === 'issue') {
+    let results;
+    try { results = JSON.parse(readFileSync(args[0], 'utf8')); }
+    catch { results = { run_url: runUrl(), images: [], errors: ['the rescan job produced no results'] }; }
+    const outcome = await reconcileIssue(results, github());
+    console.log(`Issue: ${outcome.action}${outcome.number ? ` #${outcome.number}` : ''}`);
+    return;
+  }
+  throw Error('Unknown mode');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+  main().catch(error => { console.error(`::error::${error.message}`); process.exitCode = 1; });

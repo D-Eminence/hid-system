@@ -533,3 +533,65 @@ With no apps/ehr entry it behaves like the plain audit at moderate: if npm
 reports the advisory again, the job fails until it is reviewed again. The
 release tests keep the removed entry as a fixture, to go on covering
 `dependent_paths`, `ends_when_fix_published` and the registry lookup.
+
+## Daily rescan of live production images
+
+Amazon Inspector ECR scanning is off by owner decision of 2 December 2026. It
+cost about USD 63 a month (703 initial scans), and the release gate above
+already scans every image before publication; Inspector's one unique value was
+rescanning images already in production when a new vulnerability is published.
+`Daily image rescan` (`.github/workflows/daily-image-rescan.yml`) replaces that,
+at no AWS cost beyond a few S3 and ECR reads.
+
+Each day it:
+
+1. reads `production/current.json` from the release bucket with the release
+   scripts' own `Store` and `validate_index` (`.github/scripts/live_production_images.py`),
+   so it scans the twelve service digests and the migration image digest that the
+   last verified deployment recorded after comparing them with the running ECS
+   services;
+2. pulls each digest and scans it as the release gate does: the same
+   checksum-verified Syft and Grype (`scripts/install-production-scanners.mjs`),
+   the same SPDX SBOM and `--distro`, a freshly downloaded and validated Grype
+   database, `security/gateway-runtime.vex.json` under `assertGatewayVex` for the
+   gateway, and `security/production-runtime-assessment.json` through
+   `scripts/assess-production-runtime.py` for every other image, with all their
+   expiry rules and exact package, purl and binary bindings;
+3. fails the run and opens or updates one issue, labelled `security` and titled
+   `Daily image rescan: new findings`, listing every High or Critical match that
+   no approved statement covers and why (no assessment, expired, Critical, VEX
+   not applied, assessment refused the image). It also opens the issue when the
+   rescan could not complete, since that gives no assurance. It comments only
+   when the findings change, and closes the issue once a complete rescan is clean.
+
+The release gate stops at the first refusal; the rescan lists every uncovered
+match, but judges each one by the same rules, so a finding here is one the gate
+would refuse today. An approval that expires (for example the 2026-12-12
+assessment and gateway OpenVEX) therefore shows up here as well as in the next
+build. To clear a finding, release a fixed image or add a reviewed statement with
+owner approval, as for a build.
+
+Access uses only existing roles, and no Terraform changed. The release-read role
+(`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
+`hid-staging-github-release-read`) reads the index; it needs the repository
+variable `RELEASE_KMS_KEY_ARN`, which the rollback workflow also needs. The pulls
+use `hid-staging-github-ecr-build`, the only existing role with ECR read access,
+narrowed by an inline session policy to `ecr:GetAuthorizationToken`,
+`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer` and
+`ecr:BatchCheckLayerAvailability`, so the session cannot push. Both roles trust
+only the `staging-novu-ci-20261005` branch's OIDC subject. Credentials are given
+only to the two steps that call AWS; the scanners run without them.
+
+GitHub runs schedules only from the default branch, `main`. The scheduled run
+there only starts the workflow on `staging-novu-ci-20261005`, where the roles
+are trusted, so the daily schedule starts once this workflow file is also on
+`main`. Until then it runs on a push that changes it and on a manual run.
+
+Not covered: the `workload-token-agent` sidecar image in the identity-api task
+definition is not in the release index, and the index is what the last deployment
+verified, not a live ECS read. Reading task definitions directly would need
+`ecs:DescribeServices` on the twelve `hid-production-*` services and
+`ecs:DescribeTaskDefinition` added to the release-read role. Keep ECR
+scan-on-push enabled on the repositories: it is free basic scanning, and
+`scripts/production-backend-build.mjs` refuses to publish to a repository without
+it.
