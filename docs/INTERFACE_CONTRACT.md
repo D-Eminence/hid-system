@@ -14436,10 +14436,10 @@ note's answers Q1 and Q4 to Q9, and they are what is built:
   order notices are not on this base, so 0208 leaves notices as they are
   (see "Known limits").
 
-**Q10 is open** (owner and Ola, #258 7327690414): may the facility's own lab
-and pharmacy keep working on a merged record's existing own items? 0208 does
-not implement either answer; today they cannot (see "Known limits"), and
-approve stays off until Q10 is answered.
+**Q10 is decided, A** (owner, #258 7328240646): "ID-8b Q10 A: after approve,
+the facility's own lab and pharmacy keep working on their existing items for
+the merged record; no new items on it." 0208 builds it (see "Own lab and
+pharmacy work" under "What the link does").
 
 The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
 answer's shape, the list's audit rows and 0207's table.
@@ -14473,8 +14473,10 @@ It is turned on **last**. The release order (the note, section 4):
 4. The EHR, Lab, Pharmacy and Identity images, inert while there are no
    merges.
 5. Both suites green on the integrated build and on the live images, every
-   Ola case included, and the gate's extra lookup measured under load.
-6. This setting, and only once Q10 is answered (see "Known limits").
+   Ola case included (the Q10 A cases among them), and the gate's extra
+   lookup measured under load.
+6. This setting. It may be switched on once those cases pass; it stays
+   `false` by default.
 
 ### Routes
 
@@ -14685,10 +14687,38 @@ over to the kept record's chart:
     change it: the Lab and Pharmacy policies accept the route's basis or the
     gate, and the route's basis never calls the gate; the link suite keeps
     this as defence, on route rows its fixture makes.)
-  - The facility's own-work basis (0133) needs the patient `active`, so it
-    ends for a merged source. Approve refuses while own work is open
-    (route 4), but not for finished own work or for own lab work whose
-    request is already completed: see Q10 under "Known limits".
+  - The facility's own-work basis (0133) is not the gate and does not
+    follow the link: it stays on the merged record itself, for the items the
+    facility already holds (Q10 A, below).
+- **Own lab and pharmacy work (Q10 A):** after approve, the facility's own
+  lab and pharmacy keep working on their existing own items for the merged
+  record, as they did while it was active, without a grant (0133's
+  own-work basis, item by item).
+  - The lab keeps the item in its work list, with its card. It can receive a
+    collected sample (also one whose request a clinician completed early, so
+    approve's `lab_work` check passed it), start and complete the test,
+    enter, verify and release a result, and correct a released result.
+  - The pharmacy keeps the item in its list. It can dispense, reverse a
+    dispensing and dispense a remaining refill.
+  - The rows stay on the merged record. The kept record's chart reads them
+    through the link (a corrected result shows its corrected value), and the
+    audit rows of these commands name the merged record, with
+    `basis: 'own-work'`.
+  - 0133's deny test is kept as it is: it reads the directives of the
+    item's own patient. A deny on the merged record for this facility stops
+    the own work on its items; one made on the kept record stops the own
+    work on the kept record's items, not on the merged record's. (The
+    chart's reads through the link apply both records' directives.)
+  - **Nothing new is made on the merged record.** Lab intake and pharmacy
+    acceptance are refused, even for a member holding the kept record's
+    write grant: Identity refuses a merged record, and the work items'
+    insert policies use the gate, which refuses writes on a merged record
+    outside a correction. So no new claim or listing is made either. ehr-api
+    sends to its own pharmacy only prescriptions of the chart patient, so
+    never one of the merged record's.
+  - Another facility's lab or pharmacy gains nothing.
+  - After undo, the record is active again and the same work goes on, as for
+    any active patient.
 - **The source:** its `identity.patients.status` becomes `merged`. Search,
   emergency search, Health ID lookups, matchRefs, break-glass, the PIN,
   access requests, the waiting list, appointments, ED arrival and the bill
@@ -14936,27 +14966,17 @@ imported records are not counted, though the linked reads show them.
 - **The race residuals** under route 4: a writer that read the source as
   active before approve's locks, and the deadlock between approve and a
   create on the source (Identity retries approve).
-- **Q10, own lab and pharmacy work on a merged record (open with the owner
-  and Ola, #258 7327690414):** after approve, the facility's own lab and
-  pharmacy have no write basis on the merged record's existing own items,
-  and no read basis unless they hold a grant on the kept record (own lab and
-  pharmacy staff rarely do). 0133's own-work basis needs the patient
-  `active`, and the gate opens a source's writes only inside an ehr-api
-  correction. So they cannot correct, verify or release a result, reverse a
-  dispensing or dispense a remaining refill on those items. Without a grant
-  their lookups answer 404 (`LAB_EXECUTION_NOT_FOUND`,
-  `LAB_RESULT_NOT_FOUND`, `PHARMACY_DISPENSING_NOT_FOUND`), and the items
-  leave their work lists, while the kept record's chart keeps showing the
-  results through the link.
-  - Own lab work still in progress whose request a clinician completed early
-    is stranded until undo: Q4's `lab_work` reads the EHR request's status,
-    so approve is not refused, and a collected sample then cannot be
-    received or resulted.
-  - Only undo, within 30 days, reopens them; after that nothing in the
-    product can.
-  - Nothing in 0208 settles Q10, and approve stays off
-    (`PATIENT_MERGE_APPROVE_ENABLED` `false`) until it is answered and its
-    cases pass.
+- **0133's own-pharmacy send called directly:**
+  `ehr.send_prescription_to_own_pharmacy`, called on its own by the EHR
+  runtime (no ehr-api path calls it for a merged record) as the
+  prescriber holding the kept record's grant, makes no item and no claim on
+  a merged record, but leaves its send row pending, as for any patient the
+  prescriber may read and not write. In a build whose schema owner
+  bypasses row-level security (a superuser), it makes the item.
+- **The race residual for own work:** a lab intake or pharmacy acceptance
+  whose insert passed its policy before approve's locks waits for approve;
+  if it then commits, its item is on the merged record, and the facility
+  works on it like the others.
 
 ### Database (0208)
 
@@ -14998,13 +15018,32 @@ imported records are not counted, though the linked reads show them.
   (for SELECT). It opens the table to its owner only while 0145's
   cancel-scan marker is held in the transaction, so approve's `lab_work`
   check can read own work items. Every other reader sees what it saw before.
+- 0133's two own-work tests, `identity.lab_work_patient_allows` and
+  `identity.pharmacy_work_patient_allows`, replaced in place (Q10 A): a
+  patient `merged` by a live link is accepted where an active one is;
+  every other rule is 0133's text, its deny test included (the item's own
+  patient's directives). The link is looked up only for a patient that is
+  not active; the extra subplan costs about 3 us a call (measured as the
+  Lab runtime: 1.79 s against 0133's 1.63 s for 50,000 calls). Owner, ACL, attributes (SQL, STABLE, STRICT, SECURITY DEFINER) and
+  search_path are kept.
+  - 0133's md5s `ef568a87ef2d6d35004638e12796f969` (lab) and
+    `cfc636db0a3457b5661adde458d4d07a` (pharmacy) are the bodies before
+    0208; 0208 leaves `131ba722ed6c892eebe1526eb2199cde` and
+    `5f291303de2d1dab47c16f94d8de650f`, and its post-check pins them.
+  - 0144, 0148 and 0154 pin 0133's pharmacy body in their preconditions and
+    apply before 0208 by number. The suites that pin the bodies accept
+    either md5: `own-facility-pharmacy-lab-work` and
+    `order-routes-cannot-complete` d18.
 - Locks, taken first, each NOWAIT:
   - SHARE on `identity.patient_merges` (the index);
   - ACCESS EXCLUSIVE on `lab.work_items` (the policy): lab staff's reads of
     their work lists wait for the rest of the migration's transaction;
-  - ACCESS SHARE on the tables the gate's body names, and on
+  - ACCESS SHARE on the tables the gate's body names, on
     `identity.unknown_patients` (whose row type identify and decide
-    declare).
+    declare), and on `identity.own_work_patients` and `identity.patients`
+    (named by the own-work tests' bodies, which are parsed when replaced).
+    Replacing the two tests needs no stronger lock: their callers name them
+    by oid.
 
   No other ehr., lab. or pharmacy. table is locked. A busy table: 50
   attempts 100 ms apart, then 55P03 "0208: … stayed busy for 5 seconds;

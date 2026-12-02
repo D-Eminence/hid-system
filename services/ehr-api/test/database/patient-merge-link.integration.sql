@@ -8,7 +8,9 @@
 --      reached functions, the helper (SQL, STABLE, STRICT, SECURITY DEFINER,
 --      search_path, owner) and who may execute it, approve and undo for the
 --      Identity runtime alone, the two owner readers for the owner alone,
---      no new function named like patient_merge but approve and undo;
+--      no new function named like patient_merge but approve and undo; 0133's
+--      two own-work tests with 0133's attributes, owner and grants, 0208's
+--      bodies (L9) and the functions 0133's reach;
 --   2. inert by data: with no live link the gate answers as 0104's body over
 --      a matrix of patients, members, actions and purposes, and the helper
 --      answers the patient alone;
@@ -63,9 +65,23 @@
 --      has an order route: V12 needs the patient's app account and 0207
 --      refuses a source with one), a route's basis is not the gate's (a lab
 --      result made, the pharmacy wrapper true; refused once the route's
---      writes end); own-facility work's basis ends for the merged source (0133
---      needs the patient active); the deny directives of both records apply,
---      under direct care and under the records-processing cover;
+--      writes end); the deny directives of both records apply, under direct
+--      care and under the records-processing cover; Q10 A (0208 L9), as the
+--      real Lab and Pharmacy runtimes, H's own lab and pharmacy without a
+--      grant: the lab still lists the source's item and its collected sample
+--      (the request completed early), receives it, enters, checks and
+--      releases a result and corrects the released result, which the kept
+--      record's chart reads through the link; the pharmacy reverses a
+--      dispensing and gives a remaining refill; nothing new is made on the
+--      source (lab-api's intake and pharmacy-api's acceptance refused even
+--      with the target's write grant, so no claim and no listing; ehr-api's
+--      send never reaches it; 0133's D7 alone makes no item where the owner
+--      is held by row-level security); another facility's lab and pharmacy
+--      gain nothing; a deny on the source stops the own work on its items,
+--      a deny on the target only the target's (0133's deny test reads the
+--      row's own patient); 0133's text rebuilt from L9's, and L9's answers for the merged
+--      source equal 0133's for it active over a matrix; after undo they
+--      equal 0133's again;
 --      identity.own_facility_basis does not follow the link; requested,
 --      refused, cancelled and undone links map nothing;
 --   6. the helper: the target and its live sources in merged order for a
@@ -492,6 +508,25 @@ select pg_temp.expect('1g identity functions named like patient_merge: 0207''s e
 select pg_temp.expect('1h the portal''s context is not changed (Q3: 0096''s body, as d18 pins it)',
   '9878cfbd3dec68263d2e4bffc7cd9975',
   (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'ehr.patient_self_context(uuid)'::regprocedure));
+select pg_temp.expect('1i 0133''s two own-work tests keep 0133''s attributes, owner and grants (each to its own runtime and the '
+    || 'schema test runtime); their bodies are 0208''s (L9), reaching the same functions as 0133''s',
+  format('lab sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/hid_lab_runtime,hid_schema_test_runtime/'
+    || '131ba722ed6c892eebe1526eb2199cde | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
+    || 'hid_pharmacy_runtime,hid_schema_test_runtime/5f291303de2d1dab47c16f94d8de650f | reaches platform.current_actor_subject '
+    || 'platform.current_facility_id platform.current_membership_id platform.current_purpose_of_use', :'m208_owner'),
+  (select string_agg(kind || ' ' || format('%s/%s/%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.proisstrict,
+                       proc.prosecdef, proc.proconfig, pg_get_userbyid(proc.proowner),
+                       (select string_agg(pg_get_userbyid(acl.grantee), ',' order by pg_get_userbyid(acl.grantee))
+                          from aclexplode(proc.proacl) acl where acl.grantee <> proc.proowner), md5(proc.prosrc)), ' | '
+                     order by kind)
+     from unnest(array['lab', 'pharmacy']) kind
+     join pg_proc proc on proc.oid = format('identity.%s_work_patient_allows(uuid,uuid,uuid,text)', kind)::regprocedure
+     join pg_language language on language.oid = proc.prolang)
+  || ' | reaches ' || (select string_agg(distinct called[1] || '.' || called[2], ' ' order by called[1] || '.' || called[2])
+     from pg_proc proc cross join lateral regexp_matches(proc.prosrc, '([a-z_]+)\.([a-z_][a-z0-9_]*)\s*\(', 'g') called
+    where proc.oid in ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)'::regprocedure,
+                       'identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)'::regprocedure)
+      and exists (select 1 from pg_namespace namespace where namespace.nspname = called[1])));
 
 -- 2. Inert by data: no live link, so the gate answers as 0104's for every patient, member, action and purpose here,
 -- and the helper answers the patient alone.
@@ -1218,26 +1253,6 @@ select pg_temp.expect('5r3 ... the route is what admits them: with its writes en
   || ' | ' || pg_temp.as_role('hid_pharmacy_api_runtime', 12, 'direct-care',
     format('select pharmacy.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(12))));
 rollback to savepoint routed;
--- Own-facility work (0133): its basis (the row's half of every staff_own_work_* policy,
--- identity.lab_work_patient_allows and identity.pharmacy_work_patient_allows) needs the patient's status active, so it
--- ends for a merged source whatever the link (0133's test, not the gate). Approve refuses while own work is open (Q4),
--- so what it ends is work already finished. H's lab (member 9) with own work listed for S1 and for T.
-savepoint own_work;
-set local session_replication_role = replica;
-select pg_temp.lab_item(9, pg_temp.id(12, 6));
-insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
-values ('lab', 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(2), pg_temp.id(14, 19));
-set local session_replication_role = origin;
-select set_config('app.own_facility_work', '0133', true);
-select pg_temp.expect('5s H''s own lab work for S1 is listed but its basis ends with the merge (0133: the patient active); T''s stays',
-  '1 | S1 false T true',
-  (select count(*) from identity.own_work_patients listed
-    where listed.kind = 'lab' and listed.facility_id = pg_temp.facility_of(9) and listed.patient_id = pg_temp.patient(1))
-  || ' | ' || pg_temp.as_role('hid_lab_api_runtime', 9, 'direct-care',
-    format('select ''S1 '' || identity.lab_work_patient_allows(identity.facility_work_session_membership(''lab''), %L, %L, '
-      || '''write_records'') || '' T '' || identity.lab_work_patient_allows(identity.facility_work_session_membership(''lab''), '
-      || '%L, %L, ''write_records'')', pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.patient(2), pg_temp.facility_of(9))));
-rollback to savepoint own_work;
 select pg_temp.expect('5f member 5 (only S1''s grants, now ended) reads nothing of S1', 'encounters=0 recorded_allergies=0 prescriptions=0 diagnoses=0 vitals=0 lab_requests=0',
   pg_temp.chart(5));
 savepoint source_grant;
@@ -1329,6 +1344,483 @@ select pg_temp.expect('5n a cancelled link maps nothing', 'ok false',
   || ' ' || pg_temp.maps_s9());
 select pg_temp.merge_id(pg_temp.request(1, pg_temp.patient(9), pg_temp.patient(2), 'm9c')) as m9c \gset
 select pg_temp.expect('5o a requested link maps nothing', 'requested v1 false', pg_temp.merge_state(:'m9c') || ' ' || pg_temp.maps_s9());
+
+-- Q10 A (owner, 1 December 2026, hid-system#258 7328240646): "after approve, the facility's own lab and pharmacy keep
+-- working on their existing items for the merged record; no new items on it." 0208 L9: 0133's two own-work tests (the
+-- row's half of every staff_own_work_* policy: identity.lab_work_patient_allows, identity.pharmacy_work_patient_allows)
+-- accept a live merge source where they accept an active patient; every other rule is 0133's.
+-- The fixture, as lab-api and pharmacy-api wrote it before approve (owner SQL, replica mode; approve writes none of
+-- these rows, and its care check passes them: 3p, own lab work whose request is completed; 3s, own pharmacy items
+-- dispensed): H's lab (member 9; member 13, a second lab member, made here) took in S1's glucose request, accessioned
+-- it and collected the sample, and the doctor then completed the request before the sample was received (the
+-- stranded case: lab_work reads the request's status); H's pharmacy (member 10) holds S1's amoxicillin (12-3),
+-- dispensed two days ago, and a metformin prescription with two refills of 30 days each (12-11), first filled 40 days
+-- ago. None of them holds a grant. T has own lab and pharmacy work at H too (listed).
+savepoint q10;
+set local session_replication_role = replica;
+insert into auth.accounts (id, subject, email, display_name, status)
+values (pg_temp.id(2, 13), 'synthetic:merge-link:member-13', 'member13@merge-link.invalid', 'Merge Link Member 13', 'active');
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)
+values (pg_temp.id(3, 13), pg_temp.id(2, 13), 'Merge Link Member 13', 'member13@merge-link.invalid', 'verified', 'lab');
+insert into identity.staff_facility_memberships
+  (id, staff_id, account_id, organization_id, facility_id, membership_role, app_role, is_primary, active)
+values (pg_temp.id(4, 13), pg_temp.id(3, 13), pg_temp.id(2, 13), 'e2080000-0000-4000-8000-000000000001',
+  pg_temp.facility_of(13), 'lab', 'lab', true, true);
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
+values (pg_temp.id(5, 13), pg_temp.id(2, 13), 'lab', 'facility', pg_temp.id(4, 13), pg_temp.facility_of(13),
+  'Merge link suite member');
+insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  test_code_system, test_code, test_display, status)
+values (pg_temp.id(12, 10), pg_temp.id(9, 1), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'local', 'GLU', 'Fictional glucose', 'completed'),
+       (pg_temp.id(12, 13), pg_temp.id(9, 3), pg_temp.patient(2), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'local', 'FBC', 'Fictional count', 'active');
+select pg_temp.lab_item(20, pg_temp.id(12, 10));
+insert into lab.work_item_requested_tests (id, work_item_id, facility_id, patient_id, ordinal, code_system, code, name)
+values (pg_temp.id(14, 21), pg_temp.id(14, 20), 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(1), 1, 'local',
+  'GLU', 'Fictional glucose');
+insert into lab.accessions (id, work_item_id, patient_id, facility_id, priority, created_by, created_by_membership_id,
+  idempotency_key, request_sha256, correlation_id)
+values (pg_temp.id(14, 22), pg_temp.id(14, 20), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', 'routine',
+  pg_temp.id(2, 9), pg_temp.id(4, 9), 'merge-link-accession-0022', repeat('c', 64), 'merge-link-q10');
+insert into lab.specimen_requirements (id, accession_id, patient_id, facility_id, ordinal, specimen_type)
+values (pg_temp.id(14, 23), pg_temp.id(14, 22), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', 1, 'blood');
+insert into lab.specimens (id, requirement_id, accession_id, patient_id, facility_id, specimen_type, status, collected_at,
+  collected_by, collected_by_membership_id, row_version)
+values (pg_temp.id(14, 24), pg_temp.id(14, 23), pg_temp.id(14, 22), pg_temp.patient(1),
+  'e2081000-0000-4000-8000-000000000001', 'blood', 'collected', clock_timestamp() - interval '3 hours', pg_temp.id(2, 9),
+  pg_temp.id(4, 9), 2);
+insert into ehr.prescriptions (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  medication_display, frequency, instructions, status, refills_allowed, duration_value, duration_unit)
+values (pg_temp.id(12, 11), pg_temp.id(9, 1), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'Metformin 500 mg tablet', 'twice daily', 'With food', 'active', 2, 30, 'day'),
+       (pg_temp.id(12, 12), pg_temp.id(9, 1), pg_temp.patient(1), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'Paracetamol 500 mg tablet', 'when needed', 'Up to four a day', 'active', null, null, null),
+       (pg_temp.id(12, 14), pg_temp.id(9, 3), pg_temp.patient(2), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'Paracetamol 500 mg tablet', 'when needed', 'Up to four a day', 'active', null, null, null);
+-- An own pharmacy item as pharmacy-api's acceptance writes it (0133's ENABLE ALWAYS triggers claim the prescription and
+-- list the patient), and its first fill.
+insert into pharmacy.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_prescription_id,
+  source_ehr_prescription_version, source_encounter_id, source_status, medication_code_system, medication_code,
+  medication_display, dose_quantity, dose_unit, route_code, frequency, instructions, starts_on, ends_on, prescribed_by,
+  prescribed_at, accepted_by, accepted_by_membership_id, acceptance_reason, idempotency_key, request_sha256,
+  correlation_id)
+select pg_temp.id(14, item.n), source.patient_id, source.facility_id, source.facility_id, source.id, source.row_version,
+  source.encounter_id, 'active', source.medication_code_system, source.medication_code, source.medication_display,
+  source.dose_quantity, source.dose_unit, source.route_code, source.frequency, source.instructions, source.starts_on,
+  source.ends_on, source.created_by, source.created_at, pg_temp.id(2, 10), pg_temp.id(4, 10), 'Accepted by the pharmacist',
+  'merge-link-rx-item-' || lpad(item.n::text, 4, '0'), repeat('b', 64), 'merge-link-q10'
+  from (values (30, pg_temp.id(12, 3)), (32, pg_temp.id(12, 11))) item(n, prescription)
+  join ehr.prescriptions source on source.id = item.prescription;
+insert into pharmacy.dispensings (id, work_item_id, work_item_version, patient_id, facility_id, medication_code_system,
+  medication_code, medication_display, quantity_dispensed, quantity_unit, dispensed_by, dispensed_by_membership_id,
+  dispensed_at, reason, idempotency_key, request_sha256, correlation_id, fill_number)
+select pg_temp.id(14, fill.n), item.id, 1, item.patient_id, item.facility_id, item.medication_code_system,
+  item.medication_code, item.medication_display, 21, 'tablet', pg_temp.id(2, 10), pg_temp.id(4, 10),
+  clock_timestamp() - fill.ago, 'Dispensed to the patient', 'merge-link-dispense-' || lpad(fill.n::text, 4, '0'),
+  repeat('d', 64), 'merge-link-q10', 1
+  from (values (31, pg_temp.id(14, 30), interval '2 days'), (33, pg_temp.id(14, 32), interval '40 days')) fill(n, item_id, ago)
+  join pharmacy.work_items item on item.id = fill.item_id;
+insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+values ('lab', 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(2), pg_temp.id(14, 19)),
+       ('pharmacy', 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(2), pg_temp.id(14, 39));
+set local session_replication_role = origin;
+-- The new lab-api, pharmacy-api and ehr-api images set this in every staff transaction (0133 D13).
+select set_config('app.own_facility_work', '0133', true);
+-- One statement as the Lab or Pharmacy runtime in a member's context (direct care): its single text answer, or
+-- 'ERR <sqlstate> <message>'; a write's rows ('rows=N'), RETURNING 1 so the new row must pass the read policies too, as
+-- the services' RETURNING does.
+create function pg_temp.lab(member integer, statement text) returns text language sql as $f$
+  select pg_temp.as_role('hid_lab_api_runtime', member, 'direct-care', statement);
+$f$;
+create function pg_temp.rx(member integer, statement text) returns text language sql as $f$
+  select pg_temp.as_role('hid_pharmacy_api_runtime', member, 'direct-care', statement);
+$f$;
+create function pg_temp.wrote(role_name text, member integer, statement text) returns text language sql as $f$
+  select pg_temp.as_role(role_name, member, 'direct-care',
+    'with written as (' || statement || ' returning 1) select ''rows='' || count(*) from written');
+$f$;
+-- The two own-work tests for S1 and T at H as the member's session asks them (its session's half given).
+create function pg_temp.own_work_tests(member integer, action text default 'write_records') returns text language sql as $f$
+  select concat_ws(' ',
+    'lab S1', pg_temp.as_role('hid_lab_api_runtime', member, 'direct-care', format('select coalesce(identity.lab_work_patient_allows('
+      || 'identity.facility_work_session_membership(''lab''), %L, %L, %L), false)::text', pg_temp.patient(1),
+      pg_temp.facility_of(member), action)),
+    'T', pg_temp.as_role('hid_lab_api_runtime', member, 'direct-care', format('select coalesce(identity.lab_work_patient_allows('
+      || 'identity.facility_work_session_membership(''lab''), %L, %L, %L), false)::text', pg_temp.patient(2),
+      pg_temp.facility_of(member), action)),
+    '| pharmacy S1', pg_temp.as_role('hid_pharmacy_api_runtime', member, 'direct-care',
+      format('select coalesce(identity.pharmacy_work_patient_allows(identity.facility_work_session_membership(''pharmacy''), '
+      || '%L, %L, %L), false)::text', pg_temp.patient(1), pg_temp.facility_of(member), action)),
+    'T', pg_temp.as_role('hid_pharmacy_api_runtime', member, 'direct-care',
+      format('select coalesce(identity.pharmacy_work_patient_allows(identity.facility_work_session_membership(''pharmacy''), '
+      || '%L, %L, %L), false)::text', pg_temp.patient(2), pg_temp.facility_of(member), action)));
+$f$;
+select pg_temp.expect('5s S1 is merged (a live link); H''s own lab (member 9) and pharmacy (member 10), without a grant, keep '
+    || 'their own-work basis on S1 at H, as on T (0208 L9, Q10 A)',
+  'merged merged v2 | lab S1 true T true | pharmacy S1 false T false | lab S1 false T false | pharmacy S1 true T true',
+  (select patient.status || ' ' || pg_temp.merge_state(:'m1') from identity.patients patient where patient.id = pg_temp.patient(1))
+  || ' | ' || split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(9), ' | ', 2)
+  || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 2));
+select pg_temp.expect('5s1 H''s own lab still sees S1''s item in its work list, with its collected sample, its card, its basis '
+    || '(own-work) and what it may write (lab-api''s reads)',
+  'items 1 | accessions 1 | specimens collected:2 | card Kunle Afolabi | basis own-work | specimen write own-work',
+  pg_temp.lab(9, format('select concat_ws('' | '', ''items '' || (select count(*) from lab.work_items where patient_id = %1$L), '
+    || '''accessions '' || (select count(*) from lab.accessions where patient_id = %1$L), '
+    || '''specimens '' || (select string_agg(status || '':'' || row_version, '','') from lab.specimens where patient_id = %1$L), '
+    || '''card '' || (select string_agg(card.patient_full_name, '','') from lab.work_item_patient_cards(array[%2$L]::uuid[]) card), '
+    || '''basis '' || (select string_agg(item.basis, '','') from lab.own_work_item_bases(array[%2$L]::uuid[]) item), '
+    || '''specimen write '' || (select string_agg(access.basis, '','') from lab.own_work_access_for(''specimen'', %3$L, '
+    || '''write_records'') access))', pg_temp.patient(1), pg_temp.id(14, 20), pg_temp.id(14, 24))));
+-- lab-api's own statements (LabAccessionsService, LabExecutionsService) on the stranded sample: receive it, start and
+-- complete the test, enter a result (member 9), check it (member 13: a result is checked by another person) and release
+-- it (member 9); then correct the released result (lab.result.revise-released, which the lab role holds), check and
+-- release the correction.
+create function pg_temp.q10_lab(step text) returns text language sql as $f$
+  select case step
+    when 'receive' then format($i$update lab.specimens set status = 'received', received_at = clock_timestamp(),
+      received_by = %1$L, received_by_membership_id = %2$L, receipt_condition = null, row_version = row_version + 1
+      where id = %3$L and accession_id = %4$L and facility_id = %5$L and row_version = 2$i$, pg_temp.id(2, 9),
+      pg_temp.id(4, 9), pg_temp.id(14, 24), pg_temp.id(14, 22), pg_temp.facility_of(9))
+    when 'receive key' then format($i$insert into lab.specimen_command_idempotency (facility_id, patient_id, actor_id,
+      idempotency_key, operation, specimen_id, request_sha256, result_version) values (%1$L, %2$L, %3$L,
+      'merge-link-receive-0024', 'receive', %4$L, repeat('a', 64), 3)$i$, pg_temp.facility_of(9), pg_temp.patient(1),
+      pg_temp.id(2, 9), pg_temp.id(14, 24))
+    when 'receive event' then format($i$insert into lab.specimen_events (specimen_id, accession_id, patient_id,
+      facility_id, event_version, event_type, actor_id, actor_membership_id, reason, correlation_id) values (%1$L, %2$L,
+      %3$L, %4$L, 3, 'specimen_received', %5$L, %6$L, 'Received after the merge', current_setting('app.correlation_id'))$i$,
+      pg_temp.id(14, 24), pg_temp.id(14, 22), pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.id(2, 9), pg_temp.id(4, 9))
+    when 'start' then format($i$insert into lab.test_executions (id, accession_id, specimen_id, requested_test_id,
+      patient_id, facility_id, method, started_by, started_by_membership_id, started_at, idempotency_key, request_sha256,
+      correlation_id) values (%1$L, %2$L, %3$L, %4$L, %5$L, %6$L, null, %7$L, %8$L, clock_timestamp(),
+      'merge-link-start-0025', repeat('f', 64), current_setting('app.correlation_id'))$i$, pg_temp.id(14, 25),
+      pg_temp.id(14, 22), pg_temp.id(14, 24), pg_temp.id(14, 21), pg_temp.patient(1), pg_temp.facility_of(9),
+      pg_temp.id(2, 9), pg_temp.id(4, 9))
+    when 'complete' then format($i$update lab.test_executions set status = 'completed', completed_at = clock_timestamp(),
+      completed_by = %1$L, completed_by_membership_id = %2$L, completion_notes = null,
+      completed_idempotency_key = 'merge-link-complete-0025', completed_request_sha256 = repeat('f', 64),
+      row_version = row_version + 1 where id = %3$L and status = 'in_progress' and row_version = 1$i$, pg_temp.id(2, 9),
+      pg_temp.id(4, 9), pg_temp.id(14, 25))
+    when 'result' then format($i$insert into lab.results (id, execution_id, patient_id, facility_id, created_by,
+      created_by_membership_id) values (%1$L, %2$L, %3$L, %4$L, %5$L, %6$L)$i$, pg_temp.id(14, 26), pg_temp.id(14, 25),
+      pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.id(2, 9), pg_temp.id(4, 9))
+    when 'revision 1' then format($i$insert into lab.result_revisions (result_id, execution_id, patient_id, facility_id,
+      version, result_type, numeric_value, text_value, unit, reference_range, abnormal_flag, entered_by,
+      entered_by_membership_id, correction_reason, idempotency_key, request_sha256, correlation_id, revision_kind,
+      supersedes_version) values (%1$L, %2$L, %3$L, %4$L, 1, 'numeric', 11.2, null, 'mmol/L', '3.9-5.5', 'high', %5$L,
+      %6$L, null, 'merge-link-result-0026', repeat('9', 64), current_setting('app.correlation_id'), 'original', null)$i$,
+      pg_temp.id(14, 26), pg_temp.id(14, 25), pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.id(2, 9),
+      pg_temp.id(4, 9))
+    when 'correct' then format($i$update lab.results set current_version = current_version + 1
+      where id = %1$L and execution_id = %2$L and current_version = 1
+        and (not exists (select 1 from lab.result_releases where result_id = %1$L and result_version = 1) or true)$i$,
+      pg_temp.id(14, 26), pg_temp.id(14, 25))
+    when 'revision 2' then format($i$insert into lab.result_revisions (result_id, execution_id, patient_id, facility_id,
+      version, result_type, numeric_value, text_value, unit, reference_range, abnormal_flag, entered_by,
+      entered_by_membership_id, correction_reason, idempotency_key, request_sha256, correlation_id, revision_kind,
+      supersedes_version) values (%1$L, %2$L, %3$L, %4$L, 2, 'numeric', 6.1, null, 'mmol/L', '3.9-5.5', 'high', %5$L,
+      %6$L, 'Haemolysed sample, read again', 'merge-link-result-0027', repeat('9', 64),
+      current_setting('app.correlation_id'), 'correction', 1)$i$, pg_temp.id(14, 26), pg_temp.id(14, 25),
+      pg_temp.patient(1), pg_temp.facility_of(9), pg_temp.id(2, 9), pg_temp.id(4, 9))
+  end;
+$f$;
+create function pg_temp.q10_result_event(version integer, event_type text) returns text language sql as $f$
+  select format($i$insert into lab.result_events (result_id, execution_id, patient_id, facility_id, event_version,
+    event_type, actor_id, actor_membership_id, reason, correlation_id) values (%1$L, %2$L, %3$L, %4$L, %5$s, %6$L, %7$L,
+    %8$L, 'Own work after the merge', current_setting('app.correlation_id'))$i$, pg_temp.id(14, 26), pg_temp.id(14, 25),
+    pg_temp.patient(1), pg_temp.facility_of(9), version, event_type, pg_temp.id(2, 9), pg_temp.id(4, 9));
+$f$;
+create function pg_temp.q10_execution_event(version integer, event_type text) returns text language sql as $f$
+  select format($i$insert into lab.execution_events (execution_id, patient_id, facility_id, event_version, event_type,
+    actor_id, actor_membership_id, reason, correlation_id) values (%1$L, %2$L, %3$L, %4$s, %5$L, %6$L, %7$L,
+    'Own work after the merge', current_setting('app.correlation_id'))$i$, pg_temp.id(14, 25), pg_temp.patient(1),
+    pg_temp.facility_of(9), version, event_type, pg_temp.id(2, 9), pg_temp.id(4, 9));
+$f$;
+-- A check (member) or a release (member) of a result version, as LabExecutionsService.govern writes them.
+create function pg_temp.q10_govern(operation text, member integer, version integer) returns text language sql as $f$
+  select case operation
+    when 'verify' then format($i$insert into lab.result_verifications (result_id, execution_id, patient_id, facility_id,
+      result_version, verified_by, verified_by_membership_id, verified_at, reason, idempotency_key, request_sha256,
+      correlation_id) values (%1$L, %2$L, %3$L, %4$L, %5$s, %6$L, %7$L, clock_timestamp(), 'Checked after the merge',
+      'merge-link-verify-' || %5$s, repeat('8', 64), current_setting('app.correlation_id'))$i$, pg_temp.id(14, 26),
+      pg_temp.id(14, 25), pg_temp.patient(1), pg_temp.facility_of(9), version, pg_temp.id(2, member), pg_temp.id(4, member))
+    else format($i$insert into lab.result_releases (verification_id, result_id, execution_id, patient_id, facility_id,
+      result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key, request_sha256,
+      correlation_id) select verification.id, %1$L, %2$L, %3$L, %4$L, %5$s, %6$L, %7$L, clock_timestamp(),
+      'Released after the merge', 'merge-link-release-' || %5$s, repeat('7', 64), current_setting('app.correlation_id')
+      from lab.result_verifications verification where verification.result_id = %1$L and verification.result_version = %5$s$i$,
+      pg_temp.id(14, 26), pg_temp.id(14, 25), pg_temp.patient(1), pg_temp.facility_of(9), version, pg_temp.id(2, member),
+      pg_temp.id(4, member)) end;
+$f$;
+select pg_temp.expect('5s2 the stranded sample: H''s own lab receives it (the update, its command key, its event), starts '
+    || 'and completes the test, enters a result; another lab member checks it, and it is released',
+  'rows=1 rows=1 rows=1 | rows=1 rows=1 rows=1 rows=1 | rows=1 rows=1 rows=1 | rows=1 rows=1',
+  concat_ws(' ', pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('receive')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('receive key')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('receive event')), '|',
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('start')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_execution_event(1, 'execution_started')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('complete')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_execution_event(2, 'execution_completed')), '|',
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('result')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('revision 1')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_result_event(1, 'result_entered')), '|',
+    pg_temp.wrote('hid_lab_api_runtime', 13, pg_temp.q10_govern('verify', 13, 1)),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_govern('release', 9, 1))));
+select pg_temp.expect('5s3 ... and corrects the released result (a new version), which is checked and released in turn',
+  'rows=1 rows=1 rows=1 | rows=1 rows=1',
+  concat_ws(' ', pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('correct')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_lab('revision 2')),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_result_event(2, 'result_corrected')), '|',
+    pg_temp.wrote('hid_lab_api_runtime', 13, pg_temp.q10_govern('verify', 13, 2)),
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_govern('release', 9, 2))));
+select pg_temp.expect('5s4 the kept record''s chart (member 4, T''s grant, as the Lab runtime through identity.patient_record_ids) '
+    || 'reads the corrected result through the link: both releases, the current version and its value',
+  'releases 1,2 | current 2 6.1 correction',
+  pg_temp.lab(4, format('select ''releases '' || (select string_agg(release.result_version::text, '','' '
+    || 'order by release.result_version) from lab.result_releases release where release.patient_id = '
+    || 'any((select identity.patient_record_ids(%1$L::uuid))::uuid[])) || '' | current '' || (select result_row.current_version '
+    || '|| '' '' || revision.numeric_value || '' '' || revision.revision_kind from lab.results result_row join '
+    || 'lab.result_revisions revision on revision.result_id = result_row.id and revision.version = result_row.current_version '
+    || 'where result_row.patient_id = any((select identity.patient_record_ids(%1$L::uuid))::uuid[]))', pg_temp.patient(2))));
+select pg_temp.expect('5s5 H''s own pharmacy (member 10) still sees S1''s two items and their fills, their basis, and the '
+    || 'metformin''s refill open (pharmacy-api''s reads)',
+  'items 2 | fills 2 | states own-work,own-work | refill open 1 of 2, 1 recorded | dispensing write own-work',
+  pg_temp.rx(10, format('select concat_ws('' | '', ''items '' || (select count(*) from pharmacy.work_items where patient_id = %1$L), '
+    || '''fills '' || (select count(*) from pharmacy.dispensings where patient_id = %1$L), '
+    || '''states '' || (select string_agg(state.basis, '','' order by state.work_item_id) from '
+    || 'pharmacy.own_work_item_states(array[%2$L, %3$L]::uuid[]) state), '
+    || '''refill '' || (select case when refill.refill_open then ''open'' else ''closed '' || refill.closed_reason end '
+    || '|| '' '' || (refill.fills_recorded) || '' of '' || refill.refills_allowed || '', '' || refill.fills_recorded '
+    || '|| '' recorded'' from pharmacy.work_item_refills(array[%3$L]::uuid[]) refill), '
+    || '''dispensing write '' || (select string_agg(access.basis, '','') from pharmacy.own_work_access_for(''dispensing'', '
+    || '%4$L, ''write_records'') access))', pg_temp.patient(1), pg_temp.id(14, 30), pg_temp.id(14, 32), pg_temp.id(14, 31))));
+-- pharmacy-api's own statements: the reversal of the amoxicillin's dispensing, and the metformin's second fill.
+select concat_ws(' ', pg_temp.wrote('hid_pharmacy_api_runtime', 10, format($i$insert into pharmacy.dispensing_reversals (id,
+      dispensing_id, dispensing_version, work_item_id, patient_id, facility_id, reversed_by, reversed_by_membership_id,
+      reason, idempotency_key, request_sha256, correlation_id) values (gen_random_uuid(), %1$L, 1, %2$L, %3$L, %4$L, %5$L,
+      %6$L, 'Dispensed in error, returned', 'merge-link-reverse-0031', repeat('e', 64),
+      current_setting('app.correlation_id'))$i$, pg_temp.id(14, 31), pg_temp.id(14, 30), pg_temp.patient(1),
+      pg_temp.facility_of(10), pg_temp.id(2, 10), pg_temp.id(4, 10))),
+    pg_temp.wrote('hid_pharmacy_api_runtime', 10, format($i$insert into pharmacy.dispensings (id, work_item_id,
+      work_item_version, patient_id, facility_id, medication_code_system, medication_code, medication_display,
+      quantity_dispensed, quantity_unit, dispensed_by, dispensed_by_membership_id, reason, idempotency_key,
+      request_sha256, correlation_id, fill_number) select %4$L, item.id, 1, item.patient_id, item.facility_id,
+      item.medication_code_system, item.medication_code, item.medication_display, 21, 'tablet', %2$L, %3$L,
+      'Second fill', 'merge-link-dispense-0034', repeat('d', 64), current_setting('app.correlation_id'), 2
+      from pharmacy.work_items item where item.id = %1$L$i$, pg_temp.id(14, 32), pg_temp.id(2, 10), pg_temp.id(4, 10),
+      pg_temp.id(14, 34)))) as q10_dispensed \gset
+select pg_temp.expect('5s6 ... reverses the amoxicillin''s dispensing and dispenses the metformin''s remaining refill (fill 2), '
+    || 'with pharmacy-api''s statements; nothing else is claimed',
+  'rows=1 rows=1 | reversed 1 | fills 1,2 | claims 2 dispensed',
+  :'q10_dispensed'
+  || ' | reversed ' || (select count(*) from pharmacy.dispensing_reversals where dispensing_id = pg_temp.id(14, 31))
+  || ' | fills ' || (select string_agg(fill_number::text, ',' order by fill_number) from pharmacy.dispensings
+                      where work_item_id = pg_temp.id(14, 32))
+  || ' | claims ' || (select count(*) || ' ' || string_agg(distinct case when dispensed_at is null then 'live'
+                                                                          else 'dispensed' end, ',')
+                       from pharmacy.prescription_item_claims where work_item_id in (pg_temp.id(14, 30), pg_temp.id(14, 32))));
+-- Nothing new on S1 (Q10 A: "no new items on it"). An item is made under the work items' insert policy (0086's
+-- work_item_allows: the consent gate's write_records, or an order route), never the own-work tests; so even H's lab and
+-- pharmacy members holding T's write grant (made here) make none on S1, and a claim (made with an item) and a listing
+-- with it; on T they do. lab-api and pharmacy-api ask Identity first, which refuses a merged record.
+create function pg_temp.q10_intake(request uuid) returns text language sql as $f$
+  select format($i$insert into lab.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_order_id,
+    source_ehr_order_version, source_encounter_id, status, priority, test_code_system, test_code, test_name,
+    clinical_indication, requested_by, requested_at, accepted_by, accepted_by_membership_id, idempotency_key,
+    request_sha256, correlation_id) values (gen_random_uuid(), %1$L, %2$L, %2$L, %3$L, %4$s, %5$L, 'accepted', %6$L, %7$L,
+    %8$L, %9$L, %10$L, %11$L, %12$L, %13$L, %14$L, %15$L, repeat('a', 64), current_setting('app.correlation_id'))$i$,
+    source.patient_id, source.facility_id, source.id, source.row_version, source.encounter_id, source.priority,
+    source.test_code_system, source.test_code, source.test_display, source.clinical_information, source.created_by,
+    source.created_at, pg_temp.id(2, 9), pg_temp.id(4, 9), 'ehr-lab-order:' || source.id || ':v' || source.row_version)
+    from ehr.lab_requests source where source.id = request;
+$f$;
+create function pg_temp.q10_accept(prescription uuid) returns text language sql as $f$
+  select format($i$insert into pharmacy.work_items (id, patient_id, facility_id, ordering_facility_id,
+    source_ehr_prescription_id, source_ehr_prescription_version, source_encounter_id, source_status, medication_code_system,
+    medication_code, medication_display, dose_quantity, dose_unit, route_code, frequency, instructions, starts_on, ends_on,
+    prescribed_by, prescribed_at, accepted_by, accepted_by_membership_id, acceptance_reason, idempotency_key,
+    request_sha256, correlation_id) values (gen_random_uuid(), %1$L, %2$L, %2$L, %3$L, %4$s, %5$L, 'active', %6$L, %7$L,
+    %8$L, %9$L, %10$L, %11$L, %12$L, %13$L, %14$L, %15$L, %16$L, %17$L, %18$L, %19$L, 'Accepted by the pharmacist',
+    %20$L, repeat('b', 64), current_setting('app.correlation_id'))$i$,
+    source.patient_id, source.facility_id, source.id, source.row_version, source.encounter_id,
+    source.medication_code_system, source.medication_code, source.medication_display, source.dose_quantity,
+    source.dose_unit, source.route_code, source.frequency, source.instructions, source.starts_on, source.ends_on,
+    source.created_by, source.created_at, pg_temp.id(2, 10), pg_temp.id(4, 10), 'merge-link-accept-' || source.id)
+    from ehr.prescriptions source where source.id = prescription;
+$f$;
+-- A refusal, by the work items' insert policy (42501) or by their check (23514), which reads the source as the
+-- check's owner: an owner held by row-level security finds no prescription it may lock outside a correction.
+create function pg_temp.q10_refused(answer text) returns text language sql immutable as $f$
+  select case when answer ~ '^ERR (42501|23514) ' then 'refused' else answer end;
+$f$;
+create function pg_temp.q10_made() returns text language sql as $f$
+  select format('lab items %s, pharmacy items %s, claims %s, listed %s, sends %s',
+    (select count(*) from lab.work_items where patient_id = pg_temp.patient(1)),
+    (select count(*) from pharmacy.work_items where patient_id = pg_temp.patient(1)),
+    (select count(*) from pharmacy.prescription_item_claims claim join pharmacy.work_items item on item.id = claim.work_item_id
+      where item.patient_id = pg_temp.patient(1)),
+    (select count(*) from identity.own_work_patients where patient_id = pg_temp.patient(1)),
+    (select count(*) from pharmacy.own_prescription_sends where patient_id = pg_temp.patient(1)));
+$f$;
+savepoint q10_new;
+set local session_replication_role = replica;
+insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope, status, reason,
+  starts_at, expires_at, break_glass, purpose_of_use)
+select pg_temp.id(10, 20 + member), pg_temp.patient(2), pg_temp.id(3, member), pg_temp.id(2, member), pg_temp.id(4, member),
+  'e2081000-0000-4000-8000-000000000001', 'write_records', 'active', 'Ward round', clock_timestamp() - interval '1 minute',
+  clock_timestamp() + interval '1 day', false, 'direct-care'
+  from unnest(array[9, 10]) member;
+set local session_replication_role = origin;
+select pg_temp.q10_made() as q10_made_before \gset
+select pg_temp.expect('5s7 nothing new on S1: lab-api''s intake of S1''s open request (12-6, carried over) and pharmacy-api''s '
+    || 'acceptance of S1''s paracetamol (12-12) are refused for H''s lab and pharmacy members holding T''s write grant, and '
+    || 'nothing is claimed or listed; the same of T''s are made',
+  'S1 refused refused | T rows=1 rows=1 | ' || :'q10_made_before',
+  concat_ws(' ', 'S1', pg_temp.q10_refused(pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_intake(pg_temp.id(12, 6)))),
+    pg_temp.q10_refused(pg_temp.wrote('hid_pharmacy_api_runtime', 10, pg_temp.q10_accept(pg_temp.id(12, 12)))), '| T',
+    pg_temp.wrote('hid_lab_api_runtime', 9, pg_temp.q10_intake(pg_temp.id(12, 13))),
+    pg_temp.wrote('hid_pharmacy_api_runtime', 10, pg_temp.q10_accept(pg_temp.id(12, 14))), '|', pg_temp.q10_made()));
+rollback to savepoint q10_new;
+-- ehr-api's "Send to pharmacy" never reaches S1: naming S1 it is a write on S1, which the gate refuses outside a
+-- correction (as 5e; Identity refuses a merged record first), and from T's chart its lock names the chart patient, T,
+-- so it finds no row of S1's (the verifier answers 404). 0133's D7 called on its own by the EHR runtime (no ehr-api
+-- path does) as the prescriber, member 4, holding T's grant: the item's check (0100) reads the prescription FOR SHARE as
+-- its owner, which needs the write basis the gate refuses on S1 outside a correction, so no item and no claim are made
+-- and D7 keeps its send row pending (its attempt failed), as for any patient the prescriber may read and not write. An
+-- owner that bypasses row-level security (the acceptance run's superuser) is not held by the policies, so there D7
+-- makes the item, as every definer function of that build reads and writes past them.
+select pg_temp.expect('5s8 ehr-api''s send never reaches S1 (its write test false); D7 on its own makes no item on S1 where the '
+    || 'owner is held by row-level security',
+  'write false | ' || case when :'m208_owner_bypasses_rls'::boolean
+                           then 'sent | lab items 1, pharmacy items 3, claims 3, listed 4, sends 1'
+                           else 'pending | lab items 1, pharmacy items 2, claims 2, listed 3, sends 1' end,
+  'write ' || pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
+    format('select ehr.context_allows(%L, %L, ''write_records'')::text', pg_temp.patient(1), pg_temp.facility_of(4)))
+  || ' | ' || pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care',
+    format('select string_agg(outcome, '','') from ehr.send_prescription_to_own_pharmacy(%L, 1)', pg_temp.id(12, 12)))
+  || ' | ' || pg_temp.q10_made());
+rollback to savepoint q10_new;
+select pg_temp.expect('5s9 another facility''s lab (member 11) and pharmacy (member 12) gain nothing: none of S1''s items or '
+    || 'their rows, no basis on them, and no own-work basis on S1 at X',
+  'lab 0 0 0 none | pharmacy 0 0 none | lab S1 false T false | pharmacy S1 false T false',
+  'lab ' || pg_temp.lab(11, format('select (select count(*) from lab.work_items where patient_id = %1$L) || '' '' || (select '
+    || 'count(*) from lab.specimens where patient_id = %1$L) || '' '' || (select count(*) from lab.results where patient_id = '
+    || '%1$L) || '' '' || coalesce((select string_agg(access.basis, '','') from lab.own_work_access_for(''specimen'', %2$L, '
+    || '''read_records'') access), ''none'')', pg_temp.patient(1), pg_temp.id(14, 24)))
+  || ' | pharmacy ' || pg_temp.rx(12, format('select (select count(*) from pharmacy.work_items where patient_id = %1$L) || '' '' '
+    || '|| (select count(*) from pharmacy.dispensings where patient_id = %1$L) || '' '' || coalesce((select '
+    || 'string_agg(access.basis, '','') from pharmacy.own_work_access_for(''dispensing'', %2$L, ''read_records'') access), '
+    || '''none'')', pg_temp.patient(1), pg_temp.id(14, 33)))
+  || ' | ' || split_part(pg_temp.own_work_tests(11, 'read_records'), ' | ', 1)
+  || ' | ' || split_part(pg_temp.own_work_tests(12, 'read_records'), ' | ', 2));
+-- The deny directives, 0133's test unchanged: it reads the directives of the row's own patient. A deny on S1 for H
+-- stops H's own lab and pharmacy on S1's items; a deny on T (the kept record) for H stops them on T's, and not on S1's
+-- (unlike the gate's read through the link, which applies both records' directives: 0208 L9 keeps 0133's rule).
+savepoint q10_deny;
+select pg_temp.deny(pg_temp.patient(2), 3);
+select pg_temp.expect('5s10 a deny on T for H: none on T; S1''s items as before (0133''s deny test reads the row''s own patient)',
+  'lab S1 true T false | pharmacy S1 true T false | specimens 1',
+  split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 2)
+  || ' | specimens ' || pg_temp.lab(9, format('select count(*)::text from lab.specimens where patient_id = %L', pg_temp.patient(1))));
+rollback to savepoint q10_deny;
+select pg_temp.deny(pg_temp.patient(1), 4);
+select pg_temp.expect('5s11 a deny on S1 for H: none on S1, T''s as before (0133''s)',
+  'lab S1 false T true | pharmacy S1 false T true',
+  split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 2));
+rollback to savepoint q10_deny;
+-- 0133's text, rebuilt from L9's by its one hunk reversed (and checked by 0133's md5), so the rest of 0133's rules
+-- are shown unchanged; then L9's answers for S1 merged equal 0133's for S1 active (made active for that read, in a
+-- savepoint), over members, patients, facilities, actions and both kinds.
+do $$
+declare
+  kind text;
+  body text;
+  expected text;
+begin
+  foreach kind in array array['lab', 'pharmacy'] loop
+    body := (select proc.prosrc from pg_proc proc
+              where proc.oid = format('identity.%s_work_patient_allows(uuid,uuid,uuid,text)', kind)::regprocedure);
+    body := replace(body, $b$                 where patient.id = row_patient_id
+                   and (patient.status = 'active'
+                     -- 0208 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
+                     -- row 'merged'): the facility's own lab or pharmacy keeps working on the items it already holds
+                     -- for it.
+                     or (patient.status = 'merged'
+                         and exists (select 1 from identity.patient_merges merge_row
+                                      where merge_row.source_patient_id = patient.id
+                                        and merge_row.status = 'merged'))))
+$b$, $b$                 where patient.id = row_patient_id and patient.status = 'active')
+$b$);
+    expected := case kind when 'lab' then 'ef568a87ef2d6d35004638e12796f969' else 'cfc636db0a3457b5661adde458d4d07a' end;
+    if md5(body) <> expected then
+      raise exception '0208 merge link suite failed: 0133''s % test could not be rebuilt (md5 %)', kind, md5(body);
+    end if;
+    execute format('create function pg_temp.%I(session_membership_id uuid, row_patient_id uuid, row_facility_id uuid, '
+      || 'requested_action text) returns boolean language sql stable strict set search_path = pg_catalog, pg_temp as %L',
+      kind || '_work_0133', body);
+  end loop;
+end
+$$;
+create temporary table q10_answers (label text, kind text, member integer, patient integer, facility uuid, action text,
+  allowed boolean) on commit drop;
+-- Every combination, in each member's session (its session's half given, as the policies give it).
+create function pg_temp.q10_matrix(label text, use_0133 boolean) returns void language plpgsql as $f$
+declare
+  member_n integer;
+  kind text;
+begin
+  foreach member_n in array array[1, 4, 9, 10, 11, 12, 13] loop
+    perform pg_temp.context(member_n, 'direct-care', 'merge-link-q10-matrix');
+    foreach kind in array array['lab', 'pharmacy'] loop
+      execute format('insert into q10_answers select %L, %L, %s, patient_n, facility.id, action.name, coalesce(%s('
+        || 'identity.facility_work_session_membership(%L), pg_temp.patient(patient_n), facility.id, action.name), false) '
+        || 'from unnest(array[1, 2, 4]) patient_n, (values (%L::uuid), (%L::uuid)) facility(id), '
+        || '(values (''read_records''), (''write_records''), (''delete_records'')) action(name)',
+        label, kind, member_n,
+        case when use_0133 then format('pg_temp.%I', kind || '_work_0133')
+             else format('identity.%I', kind || '_work_patient_allows') end,
+        kind, 'e2081000-0000-4000-8000-000000000001', 'e2081000-0000-4000-8000-000000000002');
+    end loop;
+  end loop;
+end
+$f$;
+select pg_temp.q10_matrix('merged', false);
+create function pg_temp.q10_compare(first_label text, other_label text) returns text language sql as $f$
+  select count(*) filter (where one.allowed is distinct from two.allowed) || ' differences of ' || count(*) || ', '
+         || count(*) filter (where one.allowed) || ' allow'
+    from q10_answers one
+    join q10_answers two on two.label = other_label and (two.kind, two.member, two.patient, two.facility, two.action)
+                                                        = (one.kind, one.member, one.patient, one.facility, one.action)
+   where one.label = first_label;
+$f$;
+savepoint q10_active;
+update identity.patients set status = 'active' where id = pg_temp.patient(1);
+select pg_temp.q10_matrix('active by 0133', true);
+select pg_temp.q10_compare('merged', 'active by 0133') as q10_compared \gset
+rollback to savepoint q10_active;
+select pg_temp.expect('5s12 0133''s text is L9''s with its one hunk reversed; L9''s answers for S1 merged are 0133''s for S1 '
+    || 'active, over 7 members, 3 patients, 2 facilities, 3 actions and both kinds (some allow)',
+  '0 differences of 252, 12 allow', :'q10_compared');
+-- Undo (the status back to active) needs nothing new: S1 is an active record with no link, so L9 answers as 0133's;
+-- with a deny on T, H's pharmacy still reverses the refill it gave on S1 (its latest fill).
+select pg_temp.outcome(pg_temp.undo(3, :'m1', 2, 'q10')) as q10_undone \gset
+select :'q10_undone' || ' ' || status as q10_undone from identity.patients where id = pg_temp.patient(1) \gset
+select pg_temp.q10_matrix('undone', false), pg_temp.q10_matrix('undone by 0133', true);
+select pg_temp.deny(pg_temp.patient(2), 5);
+select pg_temp.expect('5s13 after undo S1 is active with no link: L9''s answers are 0133''s over the same matrix; with a deny on '
+    || 'T, H''s own work on S1 goes on and H''s pharmacy reverses the refill',
+  'ok active | 0 differences of 252, 12 allow | lab S1 true T false | pharmacy S1 true T false | rows=1',
+  :'q10_undone' || ' | ' || pg_temp.q10_compare('undone', 'undone by 0133')
+  || ' | ' || split_part(pg_temp.own_work_tests(9, 'read_records'), ' | ', 1)
+  || ' | ' || split_part(pg_temp.own_work_tests(10, 'read_records'), ' | ', 2)
+  || ' | ' || pg_temp.wrote('hid_pharmacy_api_runtime', 10, format($i$insert into pharmacy.dispensing_reversals (id,
+      dispensing_id, dispensing_version, work_item_id, patient_id, facility_id, reversed_by, reversed_by_membership_id,
+      reason, idempotency_key, request_sha256, correlation_id) values (gen_random_uuid(), %1$L, 1, %2$L, %3$L, %4$L, %5$L,
+      %6$L, 'Given in error, returned', 'merge-link-reverse-0034', repeat('e', 64),
+      current_setting('app.correlation_id'))$i$, pg_temp.id(14, 34), pg_temp.id(14, 32), pg_temp.patient(1),
+      pg_temp.facility_of(10), pg_temp.id(2, 10), pg_temp.id(4, 10))));
+rollback to savepoint q10;
 
 -- 6. The helper.
 select pg_temp.merge_id(pg_temp.approve(3, :'mu', 1, 'mu')) as mu_check \gset

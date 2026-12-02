@@ -1759,8 +1759,12 @@ insert into d18_pins values
   -- 0133 gave the Lab chain tables a second read policy, staff_own_work_read (the
   -- facility's own lab staff, item by item), which reaches the two halves of
   -- its member test (the row's half for lab work); 0086's lab.context_allows
-  -- is kept.
-  ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)', 'ef568a87ef2d6d35004638e12796f969'),
+  -- is kept. 0208 (ID-8b, Q10 A) replaced the row's half (L9: a live merge
+  -- source as an active patient, no new function reached): its body once
+  -- 0208 is applied.
+  ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '131ba722ed6c892eebe1526eb2199cde'
+        else 'ef568a87ef2d6d35004638e12796f969' end),
   ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f'),
   ('lab.context_allows(uuid,uuid,text)', '57e689661a6227e34d3bde9562468951'),
   ('lab.patient_self_context(uuid)', '39aeca12d2c59b69877800a9a3a7c50b'),

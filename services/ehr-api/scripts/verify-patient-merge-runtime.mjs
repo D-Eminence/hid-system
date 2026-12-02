@@ -37,6 +37,10 @@
 // audit row under the target with viaMerge and the source's id (F14), and the target's own access log shows
 // records_merged_in. The source itself is refused: its chart (403), its staff chat (403), its own-facility opening
 // (404), and Lab's released results of its order (F12, 403).
+// Q10 A (0208 L9): the hospital's own Lab and pharmacy keep working on their existing items for the merged record. The
+// lab scientist still lists the item and corrects the released result, which the second scientist verifies and
+// releases; the pharmacist reverses the dispensing (201 each, on the own-work basis; 404 before L9); the target's chart
+// then reads the corrected result through the link.
 // Q1 from the target's chart: hold, then stop, the source's medicine; mark its allergy and its diagnosis entered
 // in error; cancel its open lab request; end its open visit. Each answers 200, the row stays the source's, and
 // its audit row (the command's own, under the target) carries viaMerge and the source as recordPatientId. Any
@@ -565,7 +569,7 @@ try {
   const rxList = expectStatus(await pharmacyCall(pharmacist, 'GET', '/work-items'), 200, 'the pharmacist\'s list');
   const rxItem = rxList.items.find(item => item.sourceEhrPrescriptionId === prescription.id);
   assert(rxItem, `the own pharmacy's item: ${JSON.stringify(rxList.items.map(item => item.sourceEhrPrescriptionId))}`);
-  expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rxItem.id}/dispensings`,
+  const dispensing = expectStatus(await pharmacyCall(pharmacist, 'POST', `/work-items/${rxItem.id}/dispensings`,
     { expectedWorkItemVersion: Number(rxItem.version), quantityDispensed: 60, quantityUnit: 'tablet',
       reason: 'Synthetic own-work dispensing' }, { key: freshKey('dispense') }), 201, 'dispense');
   const completedRequest = expectStatus(await onSource(doctor, 'PATCH', `${v1}/lab-requests/${labRequest.id}`,
@@ -825,6 +829,51 @@ try {
     ownFacilityOpening: '404 PATIENT_NOT_FOUND', labReleasedResults: '403 LAB_EXECUTION_ACCESS_DENIED' };
   step('the source itself is refused: its chart and a write naming it (403 CONSENT_REQUIRED), its own-facility opening, '
     + 'and Lab\'s released results of its order (403, F12)');
+
+  // ── Q10 A: the facility's own lab and pharmacy keep working on their existing items for the merged record ──
+  // The owner's decision (#258 7328240646): "after approve, the facility's own lab and pharmacy keep working on their
+  // existing items for the merged record; no new items on it." 0208 L9: 0133's own-work tests accept a live merge
+  // source, so lab-api's and pharmacy-api's own-work basis holds on the source's items (before L9 each lookup below
+  // answered 404: the basis ended with the merge). The lab scientist, without a grant, still lists the item, corrects the
+  // released result (a new version), and the second scientist checks and releases the correction; the pharmacist reverses
+  // the dispensing. The kept record's chart then reads the corrected result through the link. A new item on the source is
+  // refused (the database suite's 5s7: the work items' insert policy is the consent gate's, which a merged record's
+  // writes do not pass, and Identity refuses a merged record first).
+  const ownLabList = expectStatus(await labCall(scientist, 'GET', '/work-items'), 200,
+    'the lab scientist\'s list after approve');
+  assert(ownLabList.items.some(item => item.id === labItem.id),
+    `the own Lab's item is still listed after approve: ${JSON.stringify(ownLabList.items.map(item => item.id))}`);
+  const correctedResult = expectStatus(await labCall(scientist, 'POST',
+    `/executions/${execution.id}/results/${result.id}/corrections`, { expectedExecutionVersion: execution.version,
+      expectedResultVersion: 1, resultType: 'numeric', numericValue: 8.9, unit: '%', referenceRange: '4.0-5.6',
+      abnormalFlag: 'high', reason: 'Synthetic: transcribed wrongly, read again', revisionKind: 'correction' },
+    { key: freshKey('correct') }), 201, 'Q10 A: the own Lab corrects the released result on the merged record');
+  assert.equal(correctedResult.currentVersion, 2, `the correction is version 2: ${JSON.stringify(correctedResult)}`);
+  expectStatus(await labCall(secondScientist, 'POST', `/results/${result.id}/verify`, { expectedResultVersion: 2,
+    occurredAt: now(), reason: 'Correction verified by a second laboratory member' }, { key: freshKey('verify') }), 201,
+  'Q10 A: the correction verified');
+  expectStatus(await labCall(secondScientist, 'POST', `/results/${result.id}/release`, { expectedResultVersion: 2,
+    occurredAt: now(), reason: 'Correction released to the ordering clinician' }, { key: freshKey('release') }), 201,
+  'Q10 A: the correction released');
+  const reversal = expectStatus(await pharmacyCall(pharmacist, 'POST', `/dispensings/${dispensing.id}/reversals`,
+    { expectedDispensingVersion: dispensing.version, reason: 'Synthetic: dispensed in error, returned' },
+    { key: freshKey('reverse') }), 201, 'Q10 A: the own pharmacy reverses the dispensing on the merged record');
+  assert.equal(reversal.dispensingId, dispensing.id, `the reversal: ${JSON.stringify(reversal)}`);
+  const ownWorkAudit = await all(`select action, patient_id::text as patient, details->>'basis' as basis from audit.events
+    where action in ('lab.result.correct', 'pharmacy.dispensing.reverse') and outcome = 'success'
+      and patient_id = $1 order by sequence_id`, [source.id]);
+  assert.deepEqual(ownWorkAudit.map(row => [row.action, row.basis]),
+    [['lab.result.correct', 'own-work'], ['pharmacy.dispensing.reverse', 'own-work']],
+    `Q10 A: the commands' audit rows (under the source, on the own-work basis): ${JSON.stringify(ownWorkAudit)}`);
+  const correctedChart = await summaryOf(doctor, target.id, 'the kept record\'s chart after the correction');
+  const correctedFromSource = (correctedChart.sections.recentResults?.items ?? []).find(item => item.fromMergedRecord === true);
+  assert.deepEqual([correctedFromSource?.fields?.numericValue, correctedFromSource?.fields?.recordedFlag], ['8.9', 'high'],
+    `Q10 A: the kept record's chart reads the corrected result through the link: ${JSON.stringify(correctedChart.sections.recentResults)}`);
+  evidence.q10 = { decision: 'A', labList: 'the item still listed', resultCorrected: '201 (version 2, verified and released)',
+    dispensingReversed: '201', basis: 'own-work', keptRecordChart: 'the corrected result, fromMergedRecord' };
+  step('Q10 A: after approve the own Lab, without a grant, still lists the merged record\'s item, corrects the released '
+    + 'result (201), and the correction is verified and released; the own pharmacy reverses the dispensing (201); both '
+    + 'on the own-work basis; the kept record\'s chart reads the corrected result through the link');
 
   // ── Q1: the named corrections from the kept record's chart, and nothing else ──
   const versionOf = async (table, id) => Number((await one(`select row_version from ehr.${table} where id = $1`, [id])).row_version);

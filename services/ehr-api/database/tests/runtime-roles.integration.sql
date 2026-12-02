@@ -1091,6 +1091,8 @@ begin
     if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                 where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
       raise exception '0208 merge link: PUBLIC can execute %', signature;
+    end if;
+  end loop;
 end
 $$;
 

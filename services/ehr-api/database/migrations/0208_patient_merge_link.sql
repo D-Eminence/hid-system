@@ -19,7 +19,9 @@
 -- access requests become 'expired' (Q5); any approver at the facility may
 -- undo, with a typed reason (Q6); the portal shows no linked rows (Q3:
 -- ehr.patient_self_context is unchanged); order routes do not follow the link
--- (Q7: no route function changes). Notices (Q9: they name the kept record;
+-- (Q7: no route function changes); the facility's own lab and pharmacy keep
+-- working on their existing items for the merged record, and nothing new is
+-- made on it (Q10 A, L9). Notices (Q9: they name the kept record;
 -- bills stay on the source): the order notices are ORD-11's (Ola's lane,
 -- #345, not released), which are not on this base, so this file leaves
 -- notices as they are (they follow the gate for access and still name the
@@ -82,11 +84,12 @@
 --    on a source exists to carry over, and nothing here would change one
 --    (the link suite's 5r cases keep this as defence, on route rows its
 --    fixture makes). 0133's own-work basis (identity.lab_work_patient_allows,
---    identity.pharmacy_work_patient_allows) needs the patient's status
---    'active', so it ends for a merged source; approve refuses while own
---    work is open (Q4). What it does not open: identity-api's authorize
---    needs an exact active grant row on the requested patient (approve
---    revokes the source's); the patient card needs status 'active'; the
+--    identity.pharmacy_work_patient_allows) is not the gate and does not
+--    follow the link: L9 keeps it on the merged record itself, for the
+--    facility's own existing items (Q10 A). What it does not open:
+--    identity-api's authorize needs an exact active grant row on the
+--    requested patient (approve revokes the source's); the patient card
+--    needs status 'active'; the
 --    facility test in ehr.context_allows stays; identity.own_facility_basis
 --    does not call the gate.
 -- L3 identity.patient_record_ids(requested_patient_id uuid) returns uuid[]
@@ -187,18 +190,14 @@
 --    0141). A lab request no lab has taken in is not care in progress: it
 --    carries over, and the kept record's chart may cancel it (Q1). (The
 --    no-route tests are defence: a source never has an order route, L2.)
---    Nothing open is closed. Known limit (Q10, open with the owner and Ola,
---    #258 7327690414; not built either way): after approve the facility's
---    own lab and pharmacy have no write basis on the merged source's
---    existing own work, and no read basis unless they hold a grant on the
---    kept record, which own lab and pharmacy staff rarely do (0133's basis
---    needs the patient active; the gate opens a source's writes only inside
---    an ehr-api correction), so they cannot correct, verify or release a
---    result, reverse a dispensing or dispense a remaining refill, and those
---    items leave their work lists (lookups answer 404); own lab work still
---    in progress whose request a clinician completed early (lab_work reads
---    the request's status) is stranded until undo. Approve stays off
---    (identity-api's setting) until Q10 is answered.
+--    Nothing open is closed. Own work a facility's lab or pharmacy already
+--    holds for the source goes on after approve (Q10 A, L9): a collected
+--    sample whose request a clinician completed early (lab_work reads the
+--    request's status, so approve passes it) is received, resulted, checked
+--    and released as before; a released result is corrected; a dispensing
+--    is reversed and a remaining refill dispensed; the items stay in the
+--    lab's and pharmacy's work lists. Their rows stay on the source and the
+--    kept record's chart reads them through the link.
 --    Then, with one clock_timestamp() t: the merge row 'merged' (the decision
 --    columns, merged_at t, undo_until t + 30 days, version + 1); the source's
 --    identity.patients.status 'merged', row_version + 1; every active grant on
@@ -246,6 +245,66 @@
 --    lab_work read (L6); 0145's cancel check, the other holder, does not read
 --    lab.work_items. Row-level security on lab.work_items is forced and no
 --    other policy admits the owner, which is why the care check needs it.
+-- L9 0133's two own-work tests, the row's half of each of 0133's
+--    staff_own_work_* policies (identity.lab_work_patient_allows, 0133's
+--    body md5 ef568a87ef2d6d35004638e12796f969, and
+--    identity.pharmacy_work_patient_allows, cfc636db0a3457b5661adde458d4d07a;
+--    one text with the kind as a literal), replaced in place from one text
+--    again. The owner's decision Q10 A (#258 7328240646): "ID-8b Q10 A:
+--    after approve, the facility's own lab and pharmacy keep working on
+--    their existing items for the merged record; no new items on it." A
+--    patient whose status is 'merged' and who is the source of a live link
+--    (its identity.patient_merges row 'merged') is accepted exactly where an
+--    active patient is. Every other rule is 0133's text: the session's
+--    membership, facility, actor and purpose read again, that membership
+--    and its account active, the patient's own work of the kind listed at
+--    the row's facility (0133 D15), and the deny test, which reads the row's
+--    own patient's directives (the merged record's, not its kept record's).
+--    The lookup is inline (one EXISTS on identity.patient_merges's live-link
+--    index, run only for a patient that is not active), so the functions
+--    each reaches are 0133's. Its cost is the plan's one more subplan, set
+--    up on every call: as the Lab runtime, with the owner of production,
+--    50,000 calls for an active, listed patient took 1.79 s against 0133's
+--    1.63 s (medians of nine, runs interleaved), about 3 us a call, so an
+--    estimated 0.3 s on the lab scientist's list at 0133's 4,012 items
+--    (93,314 calls; not measured here).
+--    Owner, ACL, LANGUAGE sql, STABLE, STRICT, SECURITY DEFINER and
+--    search_path (pg_catalog, pg_temp) are kept. Undo needs nothing more:
+--    the source is active again, with no link.
+--    What they open is what 0133 opens for an active patient, item by item:
+--    every caller decides a row of an own item that exists (each of the 46
+--    staff_own_work_* policies: an own item, no route, or a row of its
+--    chain; 0133 D5's read of an own item's source prescription for the
+--    dispensing check; 0124's cards; the work lists' bases, states, steps,
+--    changes after dispensing and refills; lab.own_work_access_for and
+--    pharmacy.own_work_access_for, which lab-api and pharmacy-api ask before
+--    Identity). So the lab lists, receives, results, checks, releases and
+--    corrects, and the pharmacy dispenses, reverses and refills, on an item
+--    it already holds; another facility gains nothing (its items are
+--    listed at its own facility only).
+--    Nothing new is made on a merged record, and none of it goes through
+--    these tests: an own item is made only under the work items' insert
+--    policies (0086's lab.work_item_allows and pharmacy.work_item_allows:
+--    the gate's write_records or an order route), and the gate answers a
+--    live source's write_records false outside an ehr-api correction (L2),
+--    so lab-api's intake and pharmacy-api's acceptance are refused even for
+--    a member holding the kept record's write grant (each asks Identity
+--    first, which refuses a merged record); a claim (0133 D14) and a listing
+--    (D15) are made only with an item. ehr-api sends to its pharmacy only a
+--    prescription it locks naming the chart patient, so from the kept
+--    record's chart never a source's, and naming the source it is a write
+--    the gate refuses. Called on its own by the EHR runtime (no ehr-api
+--    path does), 0133's D7 (ehr.send_prescription_to_own_pharmacy) makes no
+--    item and no claim on a source for its prescriber holding the kept
+--    record's grant (0100's check reads the prescription FOR SHARE as its
+--    owner, which needs the write basis the gate refuses), but leaves its
+--    send row pending, as it does for any patient the prescriber may read
+--    and not write; an owner that bypasses row-level security is not held
+--    by those policies (a superuser-owned build's definer functions never
+--    are). Known residual (L6's): an intake or an acceptance whose insert
+--    passed its policy before approve's locks waits for approve at its
+--    foreign key to identity.patients; if it then commits, its item is on
+--    the merged record, and the facility works on it like the others.
 --
 -- Locks (measured with pg_locks before commit and compared by the migrations
 -- suite), taken first, NOWAIT: SHARE on identity.patient_merges (the new
@@ -255,10 +314,15 @@
 -- which is parsed when it is replaced (identity.consent_grants, auth.accounts,
 -- identity.purpose_of_use_codes, identity.consent_directives,
 -- identity.consent_directive_versions, identity.staff_facility_memberships),
--- and on identity.unknown_patients, whose %rowtype identify and decide
+-- on the two more that L9's two SQL bodies name, parsed the same way
+-- (identity.own_work_patients, identity.patients; their other tables are the
+-- gate's, and identity.patient_merges, which the SHARE lock covers), and on
+-- identity.unknown_patients, whose %rowtype identify and decide
 -- declare: plpgsql's validator builds that type when they are replaced, and
 -- the type cache opens the table (in a new backend, as the runner's always
--- is), as 0139 declares auth.admin_command_idempotency. Nothing else: every
+-- is), as 0139 declares auth.admin_command_idempotency. Replacing a function
+-- locks none of its callers (the policies and functions that call L9's two
+-- name them by oid), so L9 needs nothing stronger. Nothing else: every
 -- other plpgsql body is not analysed when created, L3's body names only
 -- identity.patient_merges, and the preconditions and post-checks read the
 -- catalog (policies with pg_get_expr(expression, 0), which opens no table).
@@ -273,7 +337,12 @@
 -- refusals begin "0208: " and end "run the release again at a quieter time"
 -- (#306).
 --
--- Release order: 0207 first. Two later files pin bodies this file replaces:
+-- Release order: 0207 first. Three earlier files pin a body L9 replaces in
+-- their preconditions (0144, 0148 and 0154 pin 0133's
+-- identity.pharmacy_work_patient_allows): they apply before this file by
+-- their numbers, so they still find 0133's; any file after this one that
+-- pins either own-work test pins L9's. Two later files pin bodies this file
+-- replaces:
 -- Emergency's 0163 (release I, the ED board) pins decide_unknown_patient and
 -- applies before this file by its number; ORD-11's order notices (Ola's lane,
 -- #345, file 0159 at 57e24dc4, not released and to be renumbered from 0165)
@@ -294,9 +363,9 @@
 -- commands without their runtimes' EXECUTE.
 --
 -- Undo (not in the ledger; a migration only if the owner signs it, and only
--- while no row is 'merged'): restore 0104's gate, 0145's three and 0138's
--- access log bodies, drop the five new functions, the index and the policy
--- on lab.work_items.
+-- while no row is 'merged'): restore 0104's gate, 0145's three, 0138's
+-- access log and 0133's two own-work bodies, drop the five new functions,
+-- the index and the policy on lab.work_items.
 --
 -- The whole file is one statement (do $id8b$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -304,21 +373,23 @@
 -- 1. Preconditions (55000, nothing applied): 0001-0154 and 0207 applied
 --    (markers of 0154, 0207 and of 0096, 0104, 0133, 0135, 0138, 0141, 0145,
 --    whose objects the functions read); "0208: already applied" when the
---    index, the five functions, the five replaced bodies and the policy are
+--    index, the five functions, the seven replaced bodies and the policy are
 --    all as this file leaves them; "0208: the schema is not in the reviewed
 --    state" for any part of them, another identity function named like
 --    patient_merge, or an option-A object; the bodies it replaces or calls
 --    md5-pinned; the policies it reads through (0145's lab-request marker
 --    read, 0141's drafts owner read, 0096's two owner policies) exactly; the
 --    tables it reads or writes the owner's, with row-level security as it
---    relies on; the columns, by type.
--- 2. L1-L8, the owners and EXECUTE.
+--    relies on; the columns, by type; the gate's and the two own-work tests'
+--    attributes, and one owner for the seven bodies it replaces.
+-- 2. L1-L9, the owners and EXECUTE.
 -- 3. Post-checks: the index; the gate (owner, ACL, attributes, md5); the
 --    helper and the two commands (owner, SECURITY DEFINER, search_path,
 --    volatility, md5, EXECUTE to exactly their runtimes, none to PUBLIC); the
 --    two readers (their tables' owners, EXECUTE to this file's owner only,
---    each owner admitted by its table's policy); the four other replaced
---    bodies (owner and ACL kept, md5); the policy, exactly.
+--    each owner admitted by its table's policy); the six other replaced
+--    bodies (owner and ACL kept, md5; the own-work tests' attributes); the
+--    policy, exactly.
 
 do $id8b$
 declare
@@ -343,7 +414,7 @@ declare
   v_qual text;
   v_role text;
   v_acls jsonb;
-  -- The five bodies replaced: signature, the body 0001-0154 left, the body this file leaves.
+  -- The seven bodies replaced: signature, the body 0001-0154 left, the body this file leaves.
   v_replaced constant text[][] := array[
     ['identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
      '732d11892dd4e27e1ff9093ae3b7de5a', '2e5710f9308b70eebf20f9e0efb6bcc1'],
@@ -354,7 +425,14 @@ declare
     ['identity.decide_unknown_patient(uuid,text,bigint,text,text,text)',
      'd14aa8da8806da914c451ec3351d377c', 'f864751140c1436a9bbaeddffd044211'],
     ['identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)',
-     '5c90ad906fc73ddf25a8eef4d1f19129', 'c6acf060f85940d7e950ae1f183b63d7']];
+     '5c90ad906fc73ddf25a8eef4d1f19129', 'c6acf060f85940d7e950ae1f183b63d7'],
+    ['identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
+     'ef568a87ef2d6d35004638e12796f969', '131ba722ed6c892eebe1526eb2199cde'],
+    ['identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
+     'cfc636db0a3457b5661adde458d4d07a', '5f291303de2d1dab47c16f94d8de650f']];
+  -- L9: the two own-work tests (0133's row's halves, one text with the kind as a literal); items 6 and 7 above.
+  v_own_work_kinds constant text[] := array['lab', 'pharmacy'];
+  v_kind text;
   -- The five new functions.
   v_helper constant text := 'identity.patient_record_ids(uuid)';
   v_commands constant text[] := array[
@@ -378,6 +456,7 @@ begin
      or to_regclass('auth.accounts') is null or to_regclass('identity.purpose_of_use_codes') is null
      or to_regclass('identity.consent_directives') is null or to_regclass('identity.consent_directive_versions') is null
      or to_regclass('identity.staff_facility_memberships') is null or to_regclass('identity.unknown_patients') is null
+     or to_regclass('identity.own_work_patients') is null or to_regclass('identity.patients') is null
      or to_regclass('lab.work_items') is null then
     raise exception using errcode = '55000', message = '0208: 0001-0154 and 0207 must be applied first';
   end if;
@@ -387,26 +466,28 @@ begin
   lock table identity.patient_merges in share mode nowait;
   lock table lab.work_items in access exclusive mode nowait;
   lock table identity.consent_grants, auth.accounts, identity.purpose_of_use_codes, identity.consent_directives,
-    identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients
+    identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients,
+    identity.own_work_patients, identity.patients
     in access share mode nowait;
   exit;
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
         message = '0208: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
-          || 'consent gate''s body or a replaced %rowtype names (identity.consent_grants, auth.accounts, '
-          || 'identity.purpose_of_use_codes, identity.consent_directives, identity.consent_directive_versions, '
-          || 'identity.staff_facility_memberships, identity.unknown_patients), is busy, and this transaction already '
-          || 'holds an earlier migration''s locks, so it does not wait; nothing applied; run the release again at a '
-          || 'quieter time';
+          || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
+          || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
+          || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
+          || 'identity.own_work_patients, identity.patients), is busy, and this transaction already holds an earlier '
+          || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
         message = '0208: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
-          || 'consent gate''s body or a replaced %rowtype names (identity.consent_grants, auth.accounts, '
-          || 'identity.purpose_of_use_codes, identity.consent_directives, identity.consent_directive_versions, '
-          || 'identity.staff_facility_memberships, identity.unknown_patients), stayed busy for 5 seconds; nothing '
-          || 'applied; run the release again at a quieter time';
+          || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
+          || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
+          || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
+          || 'identity.own_work_patients, identity.patients), stayed busy for 5 seconds; nothing applied; run the '
+          || 'release again at a quieter time';
     end if;
     perform pg_sleep(0.1);
   end;
@@ -438,7 +519,7 @@ begin
        + (select count(*) from pg_policy policy_row
            where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = v_work_items_policy)
     into v_present;
-  if v_present = 12
+  if v_present = 14
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') = 13 then
     raise exception using errcode = '55000', message = '0208: already applied';
@@ -500,15 +581,22 @@ begin
   if v_mismatch is not null then
     raise exception using errcode = '55000', message = '0208: these bodies are not as 0001-0154 and 0207 left them: ' || v_mismatch;
   end if;
-  -- The gate's attributes (L2 keeps them), and one owner for the five replaced bodies (CREATE OR REPLACE keeps it).
+  -- The gate's attributes (L2 keeps them), the two own-work tests' (L9 keeps 0133's: SQL, STABLE, STRICT, SECURITY
+  -- DEFINER, search_path pg_catalog, pg_temp), and one owner for the seven replaced bodies (CREATE OR REPLACE keeps it).
   if not exists (select 1 from pg_proc proc
                   where proc.oid = to_regprocedure(v_replaced[1][1]) and proc.prosecdef and proc.provolatile = 's'
                     and proc.prolang = (select language.oid from pg_language language where language.lanname = 'sql')
                     and proc.proconfig = array['search_path=identity, auth, pg_temp'])
+     or (select count(*) from generate_subscripts(v_replaced, 1) item
+           join pg_proc proc on proc.oid = to_regprocedure(v_replaced[item][1])
+          where item in (6, 7) and proc.prosecdef and proc.provolatile = 's' and proc.proisstrict
+            and proc.prolang = (select language.oid from pg_language language where language.lanname = 'sql')
+            and proc.proconfig = array['search_path=pg_catalog, pg_temp']) <> 2
      or (select count(distinct proc.proowner) from generate_subscripts(v_replaced, 1) item
            join pg_proc proc on proc.oid = to_regprocedure(v_replaced[item][1])) <> 1 then
     raise exception using errcode = '55000',
-      message = '0208: the consent gate''s attributes, or the owner of the bodies this file replaces, are not as 0001-0154 left them';
+      message = '0208: the consent gate''s or the own-work tests'' attributes, or the owner of the bodies this file '
+        || 'replaces, are not as 0001-0154 left them';
   end if;
 
   -- The owner: the consent gate's, which owns 0207's table and functions (0207 D1-D6) and the tables below.
@@ -1983,6 +2071,83 @@ $fn$;
                                           where relation.oid = 'lab.work_items'::regclass), 'USAGE')
                         then ehr.unknown_patient_cancel_scan_open() else false end));
 
+  -- L9. 0133's two own-work tests (the row's halves), from one text with the kind as a literal, as 0133 made them:
+  -- 0133's text with a live merge source accepted where an active patient is (owner's decision Q10 A).
+  foreach v_kind in array v_own_work_kinds loop
+    execute format($create$create or replace function identity.%1$I(session_membership_id uuid, row_patient_id uuid,
+  row_facility_id uuid, requested_action text)
+returns boolean
+language sql
+stable
+strict
+security definer
+set search_path = pg_catalog, pg_temp
+as $body$
+  select coalesce(requested_action in ('read_records', 'write_records')
+    and session_membership_id = platform.current_membership_id()
+    and row_facility_id = platform.current_facility_id()
+    and platform.current_purpose_of_use() = 'direct-care'
+    and exists (
+      select 1
+        from identity.staff_facility_memberships membership
+        join auth.accounts account_row on account_row.id = membership.account_id
+       where membership.id = session_membership_id
+         and membership.facility_id = row_facility_id
+         and membership.active
+         and membership.migration_hold_reason is null
+         and account_row.subject = platform.current_actor_subject()
+         and account_row.status = 'active'
+         and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp))
+    and exists (select 1 from identity.own_work_patients listed
+                 where listed.kind = %2$L and listed.facility_id = row_facility_id
+                   and listed.patient_id = row_patient_id)
+    and exists (select 1 from identity.patients patient
+                 where patient.id = row_patient_id
+                   and (patient.status = 'active'
+                     -- 0208 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
+                     -- row 'merged'): the facility's own lab or pharmacy keeps working on the items it already holds
+                     -- for it.
+                     or (patient.status = 'merged'
+                         and exists (select 1 from identity.patient_merges merge_row
+                                      where merge_row.source_patient_id = patient.id
+                                        and merge_row.status = 'merged'))))
+    and not exists (
+      select 1
+        from identity.consent_directives directive
+        join identity.consent_directive_versions directive_version
+          on directive_version.directive_id = directive.id
+         and directive_version.version_no = directive.current_version
+        join identity.staff_facility_memberships membership
+          on membership.id = session_membership_id
+         and membership.facility_id = row_facility_id
+       where directive.patient_id = row_patient_id
+         and directive_version.status = 'active'
+         and directive_version.provision_type = 'deny'
+         and directive_version.starts_at <= clock_timestamp()
+         and (directive_version.expires_at is null or directive_version.expires_at > clock_timestamp())
+         and (directive_version.facility_id is null or directive_version.facility_id = row_facility_id)
+         and (cardinality(directive_version.actions) = 0 or requested_action = any(directive_version.actions))
+         and (cardinality(directive_version.purposes) = 0 or 'direct-care' = any(directive_version.purposes))
+         and (directive_version.grantee_type = 'all'
+           or (directive_version.grantee_type = 'facility' and directive_version.grantee_id = row_facility_id)
+           or (directive_version.grantee_type = 'organization' and directive_version.grantee_id = membership.organization_id)
+           or (directive_version.grantee_type = 'staff' and directive_version.grantee_id = membership.staff_id))), false)
+$body$
+$create$, v_kind || '_work_patient_allows', v_kind);
+    execute format('comment on function identity.%I(uuid, uuid, uuid, text) is %L', v_kind || '_work_patient_allows',
+      format('0133 D1, the row''s half for %1$s work, given the session''s half''s answer (STRICT): false unless that '
+        || 'membership is still the session''s, at the row''s facility, active and not on hold, of an active account '
+        || 'whose subject is the session''s actor; then the patient has own %1$s work at the row''s facility (D15''s list), '
+        || 'is active or (0208 L9, owner''s decision Q10 A) merged into another record by a live link, so the facility '
+        || 'keeps working on the items it already holds for it, and no deny directive of it covers that member for the '
+        || 'action. Read again on every row, so a statement that changes its settings after '
+        || 'the session''s half ran sees nothing more. It does not ask the member''s roles, staff record, facility or '
+        || 'organization: the session''s half asks those, once a statement (see 0133 D11 for what a direct call therefore '
+        || 'answers). The %2$s runtime''s; identity.%3$s_work_patient_allows is the same text for %3$s work.',
+        v_kind, case v_kind when 'lab' then 'Lab' else 'Pharmacy' end,
+        case v_kind when 'lab' then 'pharmacy' else 'lab' end));
+  end loop;
+
   comment on index identity.patient_merges_one_live_link_per_source_ux is
     '0208 (ID-8b): at most one live link (status merged) per source record.';
   comment on function identity.patient_record_ids(uuid) is
@@ -2043,7 +2208,8 @@ $fn$;
             and index_row.indpred is not null) <> 5 then
     raise exception using errcode = '55000', message = '0208: post-check failed (the live-link index)';
   end if;
-  -- The replaced bodies: as written here, their owners and ACLs kept; the gate's attributes kept.
+  -- The replaced bodies: as written here, their owners and ACLs kept; the gate's and the own-work tests' attributes
+  -- kept (SQL and STABLE; the own-work tests STRICT, as 0133 made them, and the gate not).
   select string_agg(v_replaced[item][1], ', ' order by v_replaced[item][1]) into v_mismatch
     from generate_subscripts(v_replaced, 1) item
    where not exists (select 1 from pg_proc proc
@@ -2051,13 +2217,14 @@ $fn$;
                         and proc.prosecdef and md5(proc.prosrc) = v_replaced[item][3]
                         and proc.proacl::text is not distinct from v_acls ->> v_replaced[item][1]
                         and proc.proconfig = case when item = 1 then array['search_path=identity, auth, pg_temp']
-                                                  else array['search_path=pg_catalog, pg_temp'] end);
-  if v_mismatch is not null
-     or not exists (select 1 from pg_proc proc
-                     where proc.oid = to_regprocedure(v_replaced[1][1]) and proc.provolatile = 's'
-                       and proc.prolang = (select language.oid from pg_language language where language.lanname = 'sql')) then
+                                                  else array['search_path=pg_catalog, pg_temp'] end
+                        and (item not in (1, 6, 7)
+                             or (proc.provolatile = 's' and proc.proisstrict = (item <> 1)
+                                 and proc.prolang = (select language.oid from pg_language language
+                                                      where language.lanname = 'sql'))));
+  if v_mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0208: post-check failed (a replaced body, its owner, ACL or attributes): ' || coalesce(v_mismatch, 'the gate');
+      message = '0208: post-check failed (a replaced body, its owner, ACL or attributes): ' || v_mismatch;
   end if;
   -- The new functions: owner, SECURITY DEFINER, the fixed search_path, volatility, strictness, md5.
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
@@ -2132,6 +2299,6 @@ $fn$;
     raise exception using errcode = '55000', message = '0208: post-check failed (the marker read of lab.work_items)';
   end if;
 
-  raise notice '0208: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker read of lab.work_items); inert until a merge is approved.';
+  raise notice '0208: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker read of lab.work_items, the own-work tests); inert until a merge is approved.';
 end
 $id8b$;

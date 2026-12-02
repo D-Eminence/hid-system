@@ -2301,8 +2301,10 @@ revoke all on identity.patient_merges from public;
 -- and identity.record_merge_target_deletion_pending, owned by
 -- identity.patient_account_deletion_requests' owner) are executed by 0208's
 -- functions' owner alone, which 0208 grants; no runtime holds them. The
--- replaced consent gate, 0145's three unknown-record functions and 0138's
--- access log keep their grants above.
+-- replaced consent gate, 0145's three unknown-record functions, 0138's
+-- access log and 0133's two own-work tests (identity.lab_work_patient_allows
+-- and identity.pharmacy_work_patient_allows, which 0208 replaces for Q10 A)
+-- keep their grants above.
 grant execute on function identity.patient_record_ids(uuid)
   to hid_ehr_runtime, hid_lab_runtime, hid_pharmacy_runtime, hid_identity_runtime, hid_schema_test_runtime;
 grant execute on function identity.approve_patient_merge(uuid, bigint, text, text),
