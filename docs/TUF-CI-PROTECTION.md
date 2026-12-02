@@ -223,7 +223,7 @@ gateway runtime check (`gateway-runtime`), which pulls the digest-pinned
 against loopback stubs with no credential. The
 isolated historical upstream job retains reference-client evidence only; it
 has no release output or cloud authority. Production tooling and the broker
-use the independently pinned Go 1.26.10 profile and a symbol-level vulnerability
+use the independently pinned Go 1.26.11 profile and a symbol-level vulnerability
 gate; Go 1.25.0 remains only in that historical job.
 
 The publisher's credential-free tooling job uploads
@@ -331,7 +331,7 @@ than implemented cloud controls.
 [reusable workflow identity](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows),
 [AWS condition keys](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html).
 
-## npm audit exception: minimatch in aws-cdk-lib (2026-11-01)
+## npm audit exceptions: minimatch in aws-cdk-lib (2026-11-01, renewed 2026-12-02)
 
 Since 31 October every backend run has failed the infra/aws dependency audit
 (`npm --prefix infra/aws audit --audit-level=moderate`, in the AWS release-trust
@@ -348,8 +348,9 @@ npm overrides cannot replace a bundled dependency.
 The owner (D-Eminence) approved an exception in chat on 2026-11-01, first on
 `staging-novu-ci-20261005`, then the same day on main
 (D-Eminence/hid-system#143, which ports it unchanged with its three follow-up
-fixes). It is recorded in `security/npm-audit-exceptions.json`, approved
-2026-11-01 and expiring 2026-12-01 at 00:00 UTC. The basis:
+fixes). It was recorded in `security/npm-audit-exceptions.json`, approved
+2026-11-01 and expiring 2026-12-01 at 00:00 UTC; it was renewed on 2026-12-02
+(see below). The basis:
 
 - minimatch runs only while CDK synthesizes infra/aws: asset exclude patterns,
   the bundling-stacks context patterns and construct-id selectors. The patterns
@@ -468,14 +469,42 @@ the exceptions file's SHA-256. The gate compares real paths when it decides
 whether it was run directly, so running it through a symlink still runs the
 audit instead of exiting 0 without output.
 
-This exception covers the infra/aws npm audit only. It changes nothing in the
-image scans. It is also the
+These exceptions cover the infra/aws npm audit only. They change nothing in the
+image scans. The first was also the
 first npm audit exception: RF-005 in `docs/RELEASE_FINDINGS.md` declined one
-for a High in the same bundled tree. This one is a moderate, approved by the
+for a High in the same bundled tree. Both are moderates, approved by the
 owner, limited to one installed path and expiring.
 
-Before 1 December, either move infra/aws to an aws-cdk-lib release that bundles
-minimatch 11.0.1 or later and delete the entry (left in place it fails as stale),
-or have the owner review the basis again and set new `approved_at` and
-`expires_at` dates. With no entries the gate behaves like the plain audit, so the
-workflows can keep it.
+### Renewal on main (2026-12-02)
+
+The 2026-11-01 entry expired on 2026-12-01, and the infra/aws audit on main now
+reports two moderate advisories against the same bundled copy
+(`node_modules/aws-cdk-lib/node_modules/minimatch`, minimatch 10.2.5 in
+aws-cdk-lib 2.273.0):
+
+- [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249),
+  the globparts denial of service above, which npm now reports with the range
+  `>=7.0.0 <11.0.1`;
+- [GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4),
+  improper escaping in `minimatch.escape()` (CWE-116), range `>=7.4.0 <=11.0.7`.
+  aws-cdk-lib never calls `escape()`; it calls `minimatch()` only in the three
+  places listed above, on patterns from this repository's source and CDK
+  context, and main is not deployed.
+
+The owner (D-Eminence) approved renewing main's exception for 30 days in chat
+on 2026-12-02. `security/npm-audit-exceptions.json` on main now holds two
+entries, one per advisory, each for infra/aws, package minimatch, severity
+moderate and that one installed path, approved 2026-12-02 and expiring
+2027-01-01 at 00:00 UTC. The gate passes with `2 covered`.
+
+This is a stopgap, not the fix. The real fix is aws-cdk-lib 2.278.0, which
+bundles minimatch 11.0.9 (outside both vulnerable ranges); the release branch
+(`staging-novu-ci-20261005`) already uses it and needs no exception. main stays
+on aws-cdk-lib 2.273.0 for now because the owner chose on 2026-12-02 to renew
+the exception for 30 days rather than upgrade main now.
+
+Before 1 January 2027, either move main's infra/aws to aws-cdk-lib 2.278.0 or
+later and delete both entries (left in place they fail as stale), or have the
+owner review the basis again and set new `approved_at` and `expires_at` dates.
+With no entries the gate behaves like the plain audit, so the workflows can keep
+it.
