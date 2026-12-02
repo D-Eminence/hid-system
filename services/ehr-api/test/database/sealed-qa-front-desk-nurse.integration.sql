@@ -55,6 +55,13 @@ create extension dblink with schema public;
 \endif
 
 begin;
+-- BILL-1 (0157) adds the billing and pharmacy-stock codes to these roles. This
+-- suite checks its file against the role table as Release C leaves it, so its
+-- rolled-back transaction first takes 0157's rows out where 0157 is applied
+-- (the patient-billing suite checks 0157's own rows).
+delete from auth.role_permissions
+ where permission_code like 'billing.%'
+    or permission_code in ('pharmacy.walk-in.create', 'pharmacy.stock.read', 'pharmacy.stock.manage');
 
 -- Runs 0151 as written and keeps what it answered (SQLSTATE and message, or
 -- 'applied'). 0151 is one statement, so when it raises, ON_ERROR_ROLLBACK
@@ -184,6 +191,13 @@ create function pg_temp.added_locks() returns table (table_name text, mode text)
                         and pg_temp.lock_rank(locks_before.mode) >= pg_temp.lock_rank(locks_after.mode))
    group by namespace.nspname, class.relname;
 $$;
+
+-- A later file's role rows (0155, APPT-1: the seven appointment rows) are
+-- taken away for this transaction, so the role table is as 0151 found it.
+delete from auth.role_permissions where permission_code in ('ehr.appointment.read', 'ehr.appointment.write');
+-- A later file's role rows (0164, ED-1: the thirteen emergency board rows) are
+-- taken away for this transaction, so the role table is as 0151 found it.
+delete from auth.role_permissions where permission_code like 'ehr.ed.%';
 
 -- 2. Without the QA tenant.
 select pg_temp.expect('2a no QA tenant here', 'false',
