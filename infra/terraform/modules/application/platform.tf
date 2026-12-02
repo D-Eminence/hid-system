@@ -197,14 +197,52 @@ resource "aws_vpc_security_group_egress_rule" "provider_https" {
   to_port           = 443
 }
 
-# ocr-worker calls the Claude API (api.anthropic.com) over HTTPS through the
-# NAT gateway. Security groups cannot name a host, so this is 443 to any
-# address, the same rule the API callers above have. A workload that receives
-# the Claude key and has no such rule yet (today only ocr-worker) gets it.
+locals {
+  # Backend workers that report errors to Sentry but are not internal load
+  # balancer callers, so provider_https above does not cover them. Without a
+  # rule of their own their Sentry events are dropped at the security group.
+  sentry_https_workloads = {
+    for name, workload in local.runtime_workloads : name => workload
+    if contains(["event-dispatcher", "ocr-worker"], name) && !contains(keys(local.internal_lb_callers), name)
+  }
+}
+
+# event-dispatcher and ocr-worker send error events to Sentry
+# (o<org>.ingest.de.sentry.io) over HTTPS through the NAT gateway. Sentry
+# publishes no fixed or stable IP ranges for ingest, and security groups cannot
+# name a host, so this is 443 to any address, the same as provider_https. The
+# rule does not depend on the AI switches: ocr-worker keeps it when the Claude
+# API is off. What leaves is limited by the services' allow-list reporters
+# (fixed codes, status numbers, route templates and correlation ids only).
+resource "aws_vpc_security_group_egress_rule" "sentry_https" {
+  for_each = local.sentry_https_workloads
+
+  security_group_id = aws_security_group.workload[each.key].id
+  description       = "${each.key} to Sentry error reporting (no fixed IPs)"
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+}
+
+# ocr-worker's Claude API rule became its Sentry rule: the same 443 permission,
+# kept in state instead of destroyed and recreated. AWS refuses a second
+# identical rule in one security group, so the two cannot both exist, and
+# turning the Claude API on or off no longer changes ocr-worker's network.
+moved {
+  from = aws_vpc_security_group_egress_rule.ocr_worker_anthropic_https["ocr-worker"]
+  to   = aws_vpc_security_group_egress_rule.sentry_https["ocr-worker"]
+}
+
+# A workload that receives the Claude key calls the Claude API
+# (api.anthropic.com) over HTTPS through the NAT gateway. Security groups
+# cannot name a host, so this is 443 to any address. A key workload that has no
+# 443 rule yet gets one. Today no key workload needs it: ehr-api has
+# provider_https and ocr-worker has sentry_https.
 resource "aws_vpc_security_group_egress_rule" "ocr_worker_anthropic_https" {
   for_each = local.anthropic_enabled ? {
     for name, workload in local.runtime_workloads : name => workload
-    if contains(local.anthropic_key_workloads, name) && !contains(keys(local.internal_lb_callers), name)
+    if contains(local.anthropic_key_workloads, name) && !contains(keys(local.internal_lb_callers), name) && !contains(keys(local.sentry_https_workloads), name)
   } : {}
 
   security_group_id = aws_security_group.workload[each.key].id

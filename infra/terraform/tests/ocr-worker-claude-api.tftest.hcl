@@ -47,7 +47,8 @@ mock_provider "aws" {
 mock_provider "awscc" {}
 
 # ocr-worker reads paper records with the Claude API: it gets the Claude key
-# through its execution role, and HTTPS out through NAT. Nothing else changes.
+# through its execution role, and HTTPS out through NAT on its Sentry rule
+# (sentry-egress.tftest.hcl). Nothing else changes.
 variables {
   expected_account_id      = "123456789012"
   environment              = "production"
@@ -109,7 +110,7 @@ run "ocr_worker_can_reach_and_unlock_the_claude_key" {
       contains(module.application.anthropic_runtime_access.general_https_workloads, "ehr-api") &&
       !contains(module.application.anthropic_runtime_access.general_https_workloads, "ocr-worker")
     )
-    error_message = "ocr-worker needs its own HTTPS rule to reach the Claude API; ehr-api keeps its existing one."
+    error_message = "ocr-worker reaches the Claude API on its own HTTPS rule (the Sentry rule); ehr-api keeps its existing one."
   }
 }
 
@@ -149,7 +150,7 @@ run "without_ocr_approval_only_ehr_keeps_the_key" {
       module.application.anthropic_runtime_access.ocr_worker_ai_environment.OCR_AI_US_PROCESSING_APPROVED == "false" &&
       module.application.anthropic_runtime_access.ocr_api_ai_mode == "off"
     )
-    error_message = "Without the OCR approval, ocr-worker gets no Claude key, no internet rule and AI mode off; ehr-api is unchanged."
+    error_message = "Without the OCR approval, ocr-worker gets no Claude key and AI mode off (it keeps only its Sentry rule); ehr-api is unchanged."
   }
 }
 
@@ -168,6 +169,6 @@ run "bedrock_keeps_ocr_worker_closed" {
       length(module.application.ai_generation_configuration.ocr_secret_fields) == 0 &&
       length(module.application.anthropic_runtime_access.https_egress_workloads) == 0
     )
-    error_message = "Without the direct Claude API, ocr-worker gets no key and no HTTPS rule to the internet."
+    error_message = "Without the direct Claude API, ocr-worker gets no key and no Claude HTTPS access (it keeps only its Sentry rule)."
   }
 }
