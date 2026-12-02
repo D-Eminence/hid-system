@@ -433,10 +433,18 @@ existing budgets first; needs `cost_notification_email`).
 
 #### Expected plan
 
+Before planning, confirm the workload issuer's caller limit raise (six to
+eight, hid-system #171, on `dev` since 4 November) is already applied: it is
+applied on its own (section 3 and "Support chat Health ID check"). If this
+plan shows `module.application.aws_lambda_function.workload_issuer[0]` with a
+new code hash, #171 is not applied: stop, do not apply this plan, and apply
+#171 on its own first.
+
 Plan and apply as in section 4. With this branch's changes (staff features,
-ocr-api reading mode and department go-live), the plan replaces the task
-definitions of five services and updates those services in place, with no
-image change:
+ocr-api reading mode and department go-live), the plan replaces two task
+definitions per service for five services (the `hid-staging-<service>` and
+`hid-production-<service>` families, both built from the same container
+environment) and updates those five services in place, with no image change:
 
 | Service | New environment names |
 | --- | --- |
@@ -450,7 +458,20 @@ Nothing else comes from this branch: no database, network, IAM, secret or
 image change. Other changes in the same plan come from dev commits not yet
 applied (for example the target-group health-check interval, the OCR source
 deletion permission and alarm, and the error alerts); review them as part of
-the same plan rather than rejecting the plan for them. Before planning, an
+the same plan rather than rejecting the plan for them.
+
+The support chat Health ID check (hid-system #210, on `dev` since 11
+November) has no apply record, and production has `enable_support_bot =
+true`. If it is not applied yet, this plan also shows exactly what step 2 of
+that section's apply order lists: the issuer Lambda's caller policy with
+support-api added, a `request-workload-tokens` policy on the support-api task
+role, new revisions of both support-api task definitions (sidecar, volume and
+three `IDENTITY_*` keys), and `IDENTITY_SUPPORT_CALLER_SUBJECT` as one more
+name on identity-api's task definitions. Review those against that section;
+with #171 confirmed applied they may go in this apply (the running images
+ignore the new keys), and the support-api backend release (its step 3) follows
+afterwards as that section says. Any other support-api, issuer or IAM change
+is not expected: stop and report it. Before planning, an
 optional drift check reads the live environment names of the five services
 (names only):
 
@@ -485,13 +506,20 @@ apply:
    the drift-check loop above: each service lists the names in the expected
    plan table.
 3. Live probes, signed in as a staff member at a real facility (not a sealed
-   QA or demo facility, where billing was already on):
-   - an appointment route, for example `GET /api/v1/ehr/appointments` on the
-     EHR API, no longer answers `503 APPOINTMENTS_NOT_AVAILABLE` (and the
-     identity call list `GET /api/v1/identity/appointment-call-list` neither);
-   - the billing settings route `GET /api/v1/commercial/payment-settings` no
-     longer answers `404 BILLING_NOT_AVAILABLE` (a refusal for a missing
-     billing role is fine: it means billing is on);
+   QA or demo facility, where billing was already on). Send each route its
+   required query, or validation answers `400` before the switch is checked
+   and the probe proves nothing:
+   - the appointment day list `GET /api/v1/ehr/appointments?day=<today,
+     YYYY-MM-DD>` on the EHR API, and the identity call list
+     `GET /api/v1/identity/appointment-call-list?day=<today, YYYY-MM-DD>`,
+     no longer answer `503 APPOINTMENTS_NOT_AVAILABLE` (both check the switch
+     before purpose of use or the member's role). A `400` saying `day must be
+     a date` means the query was missing or wrong, not that the switch is on;
+   - the billing settings route `GET /api/v1/commercial/payment-settings`,
+     signed in as a member who holds `billing.bill.read` at that facility,
+     no longer answers `404 BILLING_NOT_AVAILABLE`. ehr-api checks the
+     billing role before the switch, so `403 BILLING_NOT_ALLOWED` proves
+     nothing about the switch: repeat the probe as a member with the role;
    - the ED board `GET /api/v1/ehr/ed-board` no longer answers
      `503 ED_BOARD_NOT_AVAILABLE`;
    - `GET /api/v1/auth/session` for a staff sign-in carries
@@ -510,7 +538,8 @@ There is no runtime kill switch for these: off is a Terraform change.
    `tests/staff-features.tftest.hcl` (the tests pin the production values, so
    CI fails until they agree).
 2. Plan and apply as in section 4; the plan replaces only the task
-   definitions that lose the setting.
+   definitions that lose the setting (both families, `hid-staging-<service>`
+   and `hid-production-<service>`, of each such service).
 3. Check as above; the probe now answers the "not available" code.
 
 Later backend releases keep whatever Terraform last registered, because a
