@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import { reportServerProblem, routeTemplateOfRequest } from '@hid/server-telemetry';
 import type { Response } from 'express';
 import type { HidRequest } from './request-context';
 
@@ -75,6 +76,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       : this.safeMessage(exception);
     const code = domainProblem?.code ?? this.defaultCode(status);
     const refusedBy = domainProblem ? this.databaseCause(domainProblem) : undefined;
+    // 5xx (except a deliberate "switched off" 503) to error reporting, once: fixed code, status, route template
+    // and UUID-shaped correlation id only (@hid/server-telemetry). Covers guards and middleware too.
+    reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request),
+      correlationId: request.correlationId }, request);
 
     if (refusedBy) {
       this.logger.warn({

@@ -1,4 +1,5 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus, Logger } from '@nestjs/common';
+import { reportServerProblem, routeTemplateOfRequest } from '@hid/server-telemetry';
 import type { Response } from 'express';
 import type { HidRequest } from './request-context';
 
@@ -47,6 +48,10 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const detail = status >= 500 && !domain?.problemOptions.exposeDetail
       ? 'The service could not complete the request.' : this.safeMessage(exception);
     const code = domain?.code ?? this.defaultCode(status);
+    // 5xx (except a deliberate "switched off" 503) to error reporting, once: fixed code, status, route template
+    // and UUID-shaped correlation id only (@hid/server-telemetry). Covers guards and middleware too.
+    reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request),
+      correlationId: request.correlationId }, request);
     if (status >= 500) this.logger.error({ message: 'Outreach request failed',
       correlationId: request.correlationId, status, code,
       exceptionType: exception instanceof Error ? exception.constructor.name : 'UnknownException' });

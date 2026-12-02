@@ -1,4 +1,5 @@
-import { captureServerError } from './reporting';
+import { captureServerError, isDeliberateUnavailable, markReported } from './reporting';
+import { CODE_PATTERN } from './tags';
 
 /*
  * NestJS interceptor, structurally typed so this package needs neither
@@ -9,6 +10,7 @@ import { captureServerError } from './reporting';
 interface HttpRequestLike {
   baseUrl?: unknown;
   route?: { path?: unknown } | null;
+  correlationId?: unknown;
 }
 
 export interface ExecutionContextLike {
@@ -47,10 +49,19 @@ export function isClientError(error: unknown): boolean {
 export function routeTemplateOf(context: ExecutionContextLike): string | undefined {
   try {
     if (context.getType() !== 'http') return undefined;
-    const request = context.switchToHttp().getRequest() as HttpRequestLike | undefined;
-    const path = request?.route?.path;
+    return routeTemplateOfRequest(context.switchToHttp().getRequest());
+  } catch {
+    return undefined;
+  }
+}
+
+/** The matched route pattern of an Express request, never its URL; for exception filters. */
+export function routeTemplateOfRequest(request: unknown): string | undefined {
+  try {
+    const candidate = request as HttpRequestLike | undefined;
+    const path = candidate?.route?.path;
     if (typeof path !== 'string' || path.length === 0) return undefined;
-    const baseUrl = typeof request?.baseUrl === 'string' ? request.baseUrl : '';
+    const baseUrl = typeof candidate?.baseUrl === 'string' ? candidate.baseUrl : '';
     // baseUrl is the matched mount path of a router; Nest mounts at the root.
     return `${baseUrl}${path}`;
   } catch {
@@ -58,10 +69,42 @@ export function routeTemplateOf(context: ExecutionContextLike): string | undefin
   }
 }
 
+/** The status and fixed problem code of an HttpException-like error (500 and none otherwise). */
+export function problemOf(error: unknown): { status: number; code?: string } {
+  let status = 500;
+  let code: string | undefined;
+  try {
+    if (error && typeof error === 'object') {
+      const getStatus = (error as { getStatus?: unknown }).getStatus;
+      if (typeof getStatus === 'function') {
+        const value = getStatus.call(error) as unknown;
+        if (typeof value === 'number') status = value;
+        // Only an HttpException's own code (a DomainProblem's): never a driver's `code`.
+        const own = (error as { code?: unknown }).code;
+        if (typeof own === 'string' && CODE_PATTERN.test(own)) code = own;
+      }
+    }
+  } catch {
+    // Keep 500 and no code.
+  }
+  return code === undefined ? { status } : { status, code };
+}
+
+function requestOf(context: ExecutionContextLike): HttpRequestLike | undefined {
+  try {
+    return context.getType() === 'http' ? context.switchToHttp().getRequest() as HttpRequestLike : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Reports unexpected handler errors (non-HTTP exceptions and 5xx) with the
- * route template, then rethrows the identical error so existing exception
- * filters produce exactly the same response.
+ * Reports unexpected handler errors (non-HTTP exceptions and 5xx, except a
+ * deliberate "switched off" 503) with the route template, status, problem
+ * code and UUID-shaped correlation id, marks the error and the request as
+ * reported so the service's ProblemDetailsFilter does not send it again, then
+ * rethrows the identical error so existing exception filters produce exactly
+ * the same response.
  */
 export class ErrorReportingInterceptor {
   intercept<T extends ObservableLike>(context: ExecutionContextLike, next: { handle(): T }): T {
@@ -75,7 +118,13 @@ export class ErrorReportingInterceptor {
       const subscription = upstream.subscribe({
         next: (value) => subscriber.next(value),
         error: (error) => {
-          if (!isClientError(error)) captureServerError(error, routeTemplateOf(context));
+          const problem = problemOf(error);
+          if (!isClientError(error) && !isDeliberateUnavailable(problem.status, problem.code)) {
+            const request = requestOf(context);
+            const correlationId = typeof request?.correlationId === 'string' ? request.correlationId : undefined;
+            captureServerError(error, routeTemplateOf(context), { ...problem, correlationId });
+            markReported(request);
+          }
           subscriber.error(error);
         },
         complete: () => subscriber.complete(),

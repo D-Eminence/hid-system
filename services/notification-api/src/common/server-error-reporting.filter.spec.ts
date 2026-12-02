@@ -1,0 +1,69 @@
+import { CanActivate, Controller, Get, Injectable, NotFoundException, ServiceUnavailableException, UseGuards,
+  type INestApplication } from '@nestjs/common';
+import { HttpAdapterHost } from '@nestjs/core';
+import { Test } from '@nestjs/testing';
+import * as telemetry from '@hid/server-telemetry';
+import { ServerErrorReportingFilter } from './server-error-reporting.filter';
+
+@Injectable()
+class Unconfigured implements CanActivate {
+  canActivate(): boolean {
+    throw new ServiceUnavailableException('Workload authentication is not configured');
+  }
+}
+
+@Controller('notifications')
+class Probe {
+  @Get(':id/guarded') @UseGuards(Unconfigured) guarded(): string { return 'never'; }
+  @Get(':id/missing') missing(): never { throw new NotFoundException('missing'); }
+  @Get(':id/broken') broken(): never { throw new Error('provider said +2348000000000'); }
+}
+
+describe('ServerErrorReportingFilter', () => {
+  let app: INestApplication;
+  let report: jest.SpyInstance;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ controllers: [Probe] }).compile();
+    app = moduleRef.createNestApplication({ logger: false });
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalFilters(new ServerErrorReportingFilter(app.get(HttpAdapterHost).httpAdapter));
+    await app.init();
+  });
+  afterAll(async () => app.close());
+  beforeEach(() => { report = jest.spyOn(telemetry, 'reportServerProblem').mockImplementation(() => undefined); });
+  afterEach(() => report.mockRestore());
+
+  async function get(path: string): Promise<{ status: number; body: unknown }> {
+    const server = app.getHttpServer();
+    const address = await new Promise<{ port: number }>((resolve) => {
+      const listening = server.listen(0, () => resolve(listening.address() as { port: number }));
+    });
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}${path}`);
+      return { status: response.status, body: await response.json() };
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it('reports a 503 thrown in a guard with its route template, and answers as Nest does', async () => {
+    const response = await get('/api/v1/notifications/8f14e45f/guarded');
+    expect(response).toEqual({ status: 503, body: { statusCode: 503, message: 'Workload authentication is not configured',
+      error: 'Service Unavailable' } });
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]![1]).toEqual({ status: 503, route: '/api/v1/notifications/:id/guarded' });
+  });
+
+  it('answers a client error as Nest does (the reporter skips anything below 500)', async () => {
+    const response = await get('/api/v1/notifications/8f14e45f/missing');
+    expect(response).toEqual({ status: 404, body: { statusCode: 404, message: 'missing', error: 'Not Found' } });
+    expect(report.mock.calls[0]![1]).toEqual({ status: 404, route: '/api/v1/notifications/:id/missing' });
+  });
+
+  it('answers an unknown error with Nest\'s generic 500', async () => {
+    const response = await get('/api/v1/notifications/8f14e45f/broken');
+    expect(response).toEqual({ status: 500, body: { statusCode: 500, message: 'Internal server error' } });
+    expect(report.mock.calls[0]![1]).toEqual({ status: 500, route: '/api/v1/notifications/:id/broken' });
+  });
+});

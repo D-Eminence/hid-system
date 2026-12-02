@@ -1,6 +1,7 @@
 import type * as SentryModule from '@sentry/node';
 import type { NodeOptions } from '@sentry/node';
 import { scrubEvent } from './scrub';
+import { checkedTags, CODE_PATTERN, MONITOR_SLUG_PATTERN, type ReportTags, sqlStateOf } from './tags';
 
 type Sentry = typeof SentryModule;
 
@@ -118,29 +119,241 @@ export async function resolveImageReleaseId(
 }
 
 /**
- * Reports a server-side failure. No-op when reporting is disabled. Non-Error
- * throwables are replaced by a generic `NonErrorThrown` error so their content
- * is never serialized.
+ * Errors (and requests) already reported, so that the interceptor, a
+ * ProblemDetailsFilter and a worker's own catch never send one failure twice.
  */
-export function captureServerError(error: unknown, routeTemplate?: string): void {
-  capture(error, routeTemplate, { type: 'generic', handled: true });
+const reported = new WeakSet<object>();
+
+/** Marks an error or a request as reported (no-op for primitives). */
+export function markReported(target: unknown): void {
+  if (typeof target === 'object' && target !== null) reported.add(target);
 }
 
-function capture(error: unknown, routeTemplate: string | undefined,
-  mechanism: { type: string; handled: boolean }): void {
+/** True when markReported (or a capture) has already seen this error or request. */
+export function wasReported(target: unknown): boolean {
+  return typeof target === 'object' && target !== null && reported.has(target);
+}
+
+/**
+ * Reports a server-side failure. No-op when reporting is disabled. Non-Error
+ * throwables are replaced by a generic `NonErrorThrown` error so their content
+ * is never serialized. An error already reported is not sent again. `tags`
+ * are checked against the tag allow-list (tags.ts) and dropped when they do
+ * not match; the SQLSTATE of a node-postgres error is added by itself.
+ */
+export function captureServerError(error: unknown, routeTemplate?: string, tags?: Omit<ReportTags, 'route'>): void {
+  if (!enabled || wasReported(error)) return;
+  markReported(error);
+  capture(error, { type: 'generic', handled: true }, { sqlstate: sqlStateOf(error), ...tags, route: routeTemplate });
+}
+
+function capture(error: unknown, mechanism: { type: string; handled: boolean }, tags?: ReportTags): void {
   if (!enabled) return;
   try {
     const reportable = error instanceof Error ? error : nonErrorThrown();
-    // The route goes in the per-event capture context, never on a scope: with
+    const eventTags = checkedTags(tags);
+    // Tags go in the per-event capture context, never on a scope: with
     // skipOpenTelemetrySetup there is no async context strategy, so
     // withScope() would not fork and a tag could leak into later events.
     loadSentry().captureException(reportable, {
       mechanism,
-      ...(routeTemplate ? { captureContext: { tags: { route: routeTemplate } } } : {}),
+      ...(Object.keys(eventTags).length > 0 ? { captureContext: { tags: eventTags } } : {}),
     });
   } catch {
     // Reporting must never affect the caller.
   }
+}
+
+/*
+ * Abnormalities: something went wrong that no exception reached a reporter
+ * for (a sweep failed, an after-response email was not sent, a provider gave
+ * a definitive failure). Each is a synthetic AbnormalityError whose type is
+ * the fixed code itself, so Sentry titles and groups the issue by the code;
+ * it is thrown and caught so it carries the caller's stack frames, which the
+ * scrub rule "an event must have an exception" also needs. There is never a
+ * message: only the code and the allow-listed tags.
+ */
+export class AbnormalityError extends Error {
+  constructor(code: string) {
+    super('');
+    this.name = code;
+  }
+}
+
+/** Codes that are not CODE_PATTERN-shaped are reported as this, never as given. */
+export const INVALID_ABNORMALITY_CODE = 'INVALID_ABNORMALITY_CODE';
+
+/**
+ * The same abnormality (code and tags) is sent at most once per this many
+ * milliseconds per process, so a fault that repeats every few seconds (a sweep
+ * on every replica, a renewal retried every 10 s) is one stream of events, not
+ * a flood. The first is always sent.
+ */
+export const ABNORMALITY_INTERVAL_MS = 60_000;
+const MAX_TRACKED_ABNORMALITIES = 500;
+const lastSent = new Map<string, number>();
+
+/**
+ * Reports an abnormality under a fixed code (CODE_PATTERN, e.g.
+ * SWEEP_FAILED) with allow-listed tags only. No-op when reporting is disabled.
+ * Never throws.
+ */
+export function reportAbnormality(code: string, tags: Omit<ReportTags, 'code'> = {}, now: number = Date.now()): void {
+  if (!enabled) return;
+  try {
+    const safeCode = CODE_PATTERN.test(code) ? code : INVALID_ABNORMALITY_CODE;
+    const eventTags = checkedTags({ ...tags, code: safeCode });
+    const key = JSON.stringify([safeCode, eventTags.route, eventTags.status, eventTags.sqlstate]);
+    const previous = lastSent.get(key);
+    if (previous !== undefined && now - previous < ABNORMALITY_INTERVAL_MS) return;
+    if (lastSent.size >= MAX_TRACKED_ABNORMALITIES) lastSent.clear();
+    lastSent.set(key, now);
+    let error: AbnormalityError;
+    try {
+      throw new AbnormalityError(safeCode);
+    } catch (thrown) {
+      error = thrown as AbnormalityError;
+    }
+    capture(error, { type: 'abnormality', handled: true }, { ...tags, code: safeCode });
+  } catch {
+    // Reporting must never affect the caller.
+  }
+}
+
+/*
+ * Server problems (the 5xx a ProblemDetailsFilter answers). A 503 the
+ * platform answers on purpose, because something is switched off rather than
+ * broken, is not an abnormality and is never reported:
+ * PLATFORM_MAINTENANCE, INTEGRATION_PAUSED, and any *_DISABLED or
+ * *_NOT_AVAILABLE code (QOREID_DISABLED, APPOINTMENTS_NOT_AVAILABLE, ...).
+ */
+const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE', 'INTEGRATION_PAUSED']);
+const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE)$/;
+
+/** True for a deliberate "switched off" 503 that must not be reported. */
+export function isDeliberateUnavailable(status: number, code: unknown): boolean {
+  return status === 503 && typeof code === 'string'
+    && (DELIBERATE_UNAVAILABLE_CODES.has(code) || DELIBERATE_UNAVAILABLE_SUFFIX.test(code));
+}
+
+export interface ServerProblem {
+  /** The HTTP status the filter answers. */
+  status: number;
+  /** The problem code the filter answers. */
+  code?: string;
+  /** The Express route template, never the URL. */
+  route?: string;
+  /** The request's correlation id (sent only when UUID-shaped). */
+  correlationId?: string;
+}
+
+/**
+ * For every ProblemDetailsFilter: reports a 5xx answer once, unless it is a
+ * deliberate 503 or the interceptor already reported this error or request.
+ * Catches the 5xx thrown where the interceptor never sees it (guards,
+ * middleware, body parsing). Never throws.
+ */
+export function reportServerProblem(exception: unknown, problem: ServerProblem, request?: unknown): void {
+  if (!enabled) return;
+  try {
+    if (!(problem.status >= 500) || isDeliberateUnavailable(problem.status, problem.code)) return;
+    if (wasReported(exception) || wasReported(request)) return;
+    markReported(request);
+    captureServerError(exception, problem.route, {
+      status: problem.status, code: problem.code, correlationId: problem.correlationId,
+    });
+  } catch {
+    // Reporting must never affect the caller.
+  }
+}
+
+/*
+ * Cron monitors. A check-in carries only the monitor slug, its status, a
+ * random check-in id, the duration and the monitor's schedule: Sentry sends
+ * it as a check_in envelope item, with no tags, user, request or message.
+ */
+export type CheckInStatus = 'in_progress' | 'ok' | 'error';
+
+export type MonitorSchedule = (
+  | { /** Runs every this many minutes. */ intervalMinutes: number }
+  | { /** A crontab expression (UTC). */ crontab: string }
+) & {
+  /** Minutes after the expected time before a check-in counts as missed (default 5). */
+  checkinMarginMinutes?: number;
+  /** Minutes a run may stay in progress before it counts as failed (default 30). */
+  maxRuntimeMinutes?: number;
+};
+
+function monitorConfig(schedule: MonitorSchedule) {
+  return {
+    schedule: 'crontab' in schedule
+      ? { type: 'crontab' as const, value: schedule.crontab }
+      : { type: 'interval' as const, value: Math.max(1, Math.ceil(schedule.intervalMinutes)), unit: 'minute' as const },
+    checkinMargin: schedule.checkinMarginMinutes ?? 5,
+    maxRuntime: schedule.maxRuntimeMinutes ?? 30,
+    timezone: 'UTC',
+    failureIssueThreshold: 1,
+    recoveryThreshold: 1,
+  };
+}
+
+/**
+ * Sends one cron check-in. `in_progress` returns the check-in id to finish it
+ * with (`ok` or `error`); without an id an `ok` or `error` is a heartbeat.
+ * No-op (undefined) when reporting is disabled or the slug is not
+ * MONITOR_SLUG_PATTERN-shaped. Never throws.
+ */
+export function captureCheckIn(slug: string, status: CheckInStatus, schedule?: MonitorSchedule,
+  checkInId?: string, durationSeconds?: number): string | undefined {
+  if (!enabled || !MONITOR_SLUG_PATTERN.test(slug)) return undefined;
+  try {
+    const checkIn = status === 'in_progress'
+      ? { monitorSlug: slug, status }
+      : checkInId
+        ? { monitorSlug: slug, status, checkInId, ...(durationSeconds !== undefined ? { duration: durationSeconds } : {}) }
+        : { monitorSlug: slug, status };
+    return loadSentry().captureCheckIn(checkIn, schedule ? monitorConfig(schedule) : undefined);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A monitored run: finish it once with whether it succeeded. */
+export interface MonitoredRun {
+  finish(ok: boolean): void;
+}
+
+const NOT_MONITORED: MonitoredRun = { finish: () => undefined };
+const lastMonitoredStart = new Map<string, number>();
+/** A run is monitored when the last monitored one started at least this much less than an interval ago. */
+const MONITOR_SLACK_MS = 30_000;
+
+/**
+ * Starts a monitored run of a periodic job: an `in_progress` check-in now and
+ * `ok` or `error` from `finish`. A job that runs more often than its monitor's
+ * interval (a 60 s sweep on several replicas against a 5-minute monitor) is
+ * monitored at most once per interval per process, so it stays well inside
+ * Sentry's check-in rate limit; the other runs return a handle that sends
+ * nothing (their failures are still reported with reportAbnormality). A job
+ * that stops running then shows as "missed". Never throws.
+ */
+export function beginMonitoredRun(slug: string, schedule: MonitorSchedule, now: number = Date.now()): MonitoredRun {
+  if (!enabled || !MONITOR_SLUG_PATTERN.test(slug)) return NOT_MONITORED;
+  if ('intervalMinutes' in schedule) {
+    const previous = lastMonitoredStart.get(slug);
+    if (previous !== undefined && now - previous < schedule.intervalMinutes * 60_000 - MONITOR_SLACK_MS) return NOT_MONITORED;
+  }
+  lastMonitoredStart.set(slug, now);
+  const checkInId = captureCheckIn(slug, 'in_progress', schedule);
+  if (!checkInId) return NOT_MONITORED;
+  let finished = false;
+  return {
+    finish(ok: boolean): void {
+      if (finished) return;
+      finished = true;
+      captureCheckIn(slug, ok ? 'ok' : 'error', schedule, checkInId, Math.max(0, (Date.now() - now) / 1000));
+    },
+  };
 }
 
 let exitingOnRejection = false;
@@ -153,7 +366,7 @@ let exitingOnRejection = false;
  * with code 1 exactly like Node's default `--unhandled-rejections=throw`.
  */
 export async function handleUnhandledRejection(reason: unknown): Promise<void> {
-  capture(reason, undefined, { type: 'auto.node.onunhandledrejection', handled: false });
+  capture(reason, { type: 'auto.node.onunhandledrejection', handled: false }, { sqlstate: sqlStateOf(reason) });
   if (exitingOnRejection) return;
   exitingOnRejection = true;
   await flushErrorReporting(2_000);
@@ -186,5 +399,7 @@ export async function resetErrorReportingForTests(): Promise<void> {
   if (enabled) await loadSentry().close(0).catch(() => false);
   process.removeListener('unhandledRejection', handleUnhandledRejection);
   exitingOnRejection = false;
+  lastSent.clear();
+  lastMonitoredStart.clear();
   enabled = false;
 }

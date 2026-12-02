@@ -19,7 +19,10 @@ import type { Response } from 'express';
 import { lastValueFrom, of, throwError } from 'rxjs';
 import request from 'supertest';
 import * as reporting from '../src/reporting';
-import { ErrorReportingInterceptor, isClientError, routeTemplateOf, type ExecutionContextLike } from '../src';
+import {
+  ErrorReportingInterceptor, isClientError, problemOf, routeTemplateOf, routeTemplateOfRequest,
+  type ExecutionContextLike,
+} from '../src';
 
 // Compile-time check: assignable to Nest's own interceptor contract.
 const asNest: NestInterceptor = new ErrorReportingInterceptor();
@@ -29,7 +32,16 @@ function httpContext(req: unknown): ExecutionContextLike {
   return { getType: () => 'http', switchToHttp: () => ({ getRequest: () => req }) };
 }
 
-const req = { baseUrl: '', route: { path: '/api/v1/patients/:pid' }, url: '/api/v1/patients/8f14e45f?nin=12345678901' };
+const CORRELATION = '0b4f2f6e-3d0a-4a43-9c1e-6a1f0c1f9a10';
+const req = { baseUrl: '', route: { path: '/api/v1/patients/:pid' }, url: '/api/v1/patients/8f14e45f?nin=12345678901',
+  correlationId: CORRELATION };
+
+/** A service DomainProblem stand-in: an HttpException with a fixed `code`. */
+class DomainProblem extends HttpException {
+  constructor(status: number, public readonly code: string, detail: string) {
+    super(detail, status);
+  }
+}
 
 describe('ErrorReportingInterceptor (unit)', () => {
   let capture: jest.SpyInstance;
@@ -45,13 +57,35 @@ describe('ErrorReportingInterceptor (unit)', () => {
     const error = new Error('Adaeze Okonkwo');
     await expect(run(error)).rejects.toBe(error);
     expect(capture).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid');
+    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid', { status: 500, correlationId: CORRELATION });
   });
 
   it('reports 5xx HttpExceptions', async () => {
     const error = new InternalServerErrorException();
     await expect(run(error)).rejects.toBe(error);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid');
+    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid', { status: 500, correlationId: CORRELATION });
+  });
+
+  it('reports a domain problem with its status and fixed code', async () => {
+    const error = new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE', 'Identity is unavailable');
+    await expect(run(error)).rejects.toBe(error);
+    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid',
+      { status: 503, code: 'IDENTITY_SERVICE_UNAVAILABLE', correlationId: CORRELATION });
+  });
+
+  it.each(['PLATFORM_MAINTENANCE', 'INTEGRATION_PAUSED', 'QOREID_DISABLED', 'APPOINTMENTS_NOT_AVAILABLE'])(
+    'does not report the deliberate 503 %s but rethrows it',
+    async (code) => {
+      const error = new DomainProblem(503, code, 'switched off');
+      await expect(run(error)).rejects.toBe(error);
+      expect(capture).not.toHaveBeenCalled();
+    },
+  );
+
+  it('never takes a driver code as the problem code', () => {
+    expect(problemOf(Object.assign(new Error('x'), { code: '23505', severity: 'ERROR' }))).toEqual({ status: 500 });
+    expect(problemOf(new DomainProblem(502, 'patient adaeze', 'x'))).toEqual({ status: 502 });
+    expect(problemOf({ getStatus: () => { throw new Error('bad'); } })).toEqual({ status: 500 });
   });
 
   it.each([new BadRequestException(), new NotFoundException(), new HttpException('x', HttpStatus.CONFLICT)])(
@@ -75,6 +109,9 @@ describe('ErrorReportingInterceptor (unit)', () => {
     expect(routeTemplateOf(httpContext({ route: { path: /regex/ } }))).toBeUndefined();
     expect(routeTemplateOf(httpContext({}))).toBeUndefined();
     expect(routeTemplateOf({ getType: () => 'rpc', switchToHttp: () => ({ getRequest: () => req }) })).toBeUndefined();
+    expect(routeTemplateOfRequest({ baseUrl: '/api/v1', route: { path: '/labs/:id' }, url: '/api/v1/labs/42' }))
+      .toBe('/api/v1/labs/:id');
+    expect(routeTemplateOfRequest(undefined)).toBeUndefined();
   });
 
   it('treats only HttpException-like statuses below 500 as client errors', () => {
