@@ -3,8 +3,9 @@
 Neither worker calls the internal load balancer, so the general provider_https
 rule does not cover them, and without a rule of their own their Sentry events
 are dropped at the security group. tests/sentry-egress.tftest.hcl checks the
-planned rules; this checks the source, so the rule stays 443 only, does not
-depend on the AI switches, and ocr-worker's existing Claude API rule is moved
+planned rules; this checks the source, so the rule stays 443 only, is created
+only for a worker with a Sentry DSN (or ocr-worker holding the Claude key), and
+ocr-worker's existing Claude API rule is moved
 into it (kept in state) instead of being destroyed and created again beside an
 identical rule, which AWS refuses.
 """
@@ -34,15 +35,24 @@ class SentryEgressTests(unittest.TestCase):
         self.rule = block(self.text, 'resource "aws_vpc_security_group_egress_rule" "sentry_https" {')
         self.claude = block(self.text, 'resource "aws_vpc_security_group_egress_rule" "ocr_worker_anthropic_https" {')
 
+    def local_block(self):
+        return one_line(block(self.text, "locals {\n  # Backend workers that are not internal load balancer callers"))
+
     def test_only_the_two_workers_get_the_rule(self):
-        local = one_line(block(self.text, "locals {\n  # Backend workers that report errors to Sentry"))
-        self.assertIn('contains(["event-dispatcher", "ocr-worker"], name)', local)
+        local = self.local_block()
+        self.assertIn('for name in ["event-dispatcher", "ocr-worker"] : name', local)
         self.assertIn("!contains(keys(local.internal_lb_callers), name)", local)
         self.assertIn("for name, workload in local.runtime_workloads : name => workload", local)
+        self.assertIn("for_each = local.worker_https_workloads\n", self.rule)
 
-    def test_rule_does_not_follow_the_ai_switches(self):
-        self.assertIn("for_each = local.sentry_https_workloads\n", self.rule)
-        for switch in ("anthropic", "enable_ai", "ocr_ai", "sentry_dsns"):
+    def test_no_rule_without_a_dsn_or_the_claude_key(self):
+        # No DSN means no Sentry destination, so no new internet egress
+        # (staging has no DSNs). ocr-worker keeps 443 only for the Claude key.
+        local = self.local_block()
+        self.assertIn('contains(local.worker_https_candidates, name) && lookup(var.sentry_dsns, name, "") != ""', local)
+        self.assertIn("contains(keys(local.sentry_https_workloads), name) || "
+                      "(local.anthropic_enabled && contains(local.anthropic_key_workloads, name))", local)
+        for switch in ("enable_ai", "ocr_ai"):
             self.assertNotIn(switch, self.rule)
 
     def test_rule_is_https_only(self):
@@ -56,7 +66,7 @@ class SentryEgressTests(unittest.TestCase):
 
     def test_why_any_address_is_documented(self):
         above = self.text[:self.text.index('resource "aws_vpc_security_group_egress_rule" "sentry_https"')]
-        comment = one_line(" ".join(line.lstrip("# ") for line in above.splitlines()[-8:] if line.startswith("#")))
+        comment = one_line(" ".join(line.lstrip("# ") for line in above.splitlines()[-10:] if line.startswith("#")))
         self.assertIn("Sentry publishes no fixed or stable IP ranges", comment)
         self.assertIn("security groups cannot name a host", comment)
 
@@ -66,8 +76,9 @@ class SentryEgressTests(unittest.TestCase):
         self.assertIn('to = aws_vpc_security_group_egress_rule.sentry_https["ocr-worker"]', moved)
 
     def test_claude_rule_never_duplicates_the_sentry_rule(self):
-        # Two identical rules in one security group are refused by AWS.
-        self.assertIn("!contains(keys(local.sentry_https_workloads), name)", one_line(self.claude))
+        # Two identical rules in one security group are refused by AWS, and the
+        # moved block's source must never be declared again.
+        self.assertIn("!contains(local.worker_https_candidates, name)", one_line(self.claude))
         self.assertIn("!contains(keys(local.internal_lb_callers), name)", one_line(self.claude))
 
     def test_handover_states_the_expected_plan(self):
@@ -76,6 +87,7 @@ class SentryEgressTests(unittest.TestCase):
         self.assertIn('module.application.aws_vpc_security_group_egress_rule.sentry_https["event-dispatcher"]', handover)
         self.assertIn('has moved to module.application.aws_vpc_security_group_egress_rule.sentry_https["ocr-worker"]',
                       handover)
+        self.assertIn("Staging, which has no Sentry DSNs, plans no change", handover)
 
 
 if __name__ == "__main__":

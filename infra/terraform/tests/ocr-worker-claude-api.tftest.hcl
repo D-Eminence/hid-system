@@ -110,7 +110,14 @@ run "ocr_worker_can_reach_and_unlock_the_claude_key" {
       contains(module.application.anthropic_runtime_access.general_https_workloads, "ehr-api") &&
       !contains(module.application.anthropic_runtime_access.general_https_workloads, "ocr-worker")
     )
-    error_message = "ocr-worker reaches the Claude API on its own HTTPS rule (the Sentry rule); ehr-api keeps its existing one."
+    error_message = "ocr-worker reaches the Claude API on its own HTTPS rule (its sentry_https entry); ehr-api keeps its existing one."
+  }
+
+  assert {
+    condition = jsonencode(module.application.worker_https_egress) == jsonencode({
+      ocr-worker = "ocr-worker to the Claude API (api.anthropic.com)"
+    })
+    error_message = "With no Sentry DSN, ocr-worker's 443 rule is its Claude API rule, unchanged, and event-dispatcher gets none."
   }
 }
 
@@ -150,7 +157,12 @@ run "without_ocr_approval_only_ehr_keeps_the_key" {
       module.application.anthropic_runtime_access.ocr_worker_ai_environment.OCR_AI_US_PROCESSING_APPROVED == "false" &&
       module.application.anthropic_runtime_access.ocr_api_ai_mode == "off"
     )
-    error_message = "Without the OCR approval, ocr-worker gets no Claude key and AI mode off (it keeps only its Sentry rule); ehr-api is unchanged."
+    error_message = "Without the OCR approval, ocr-worker gets no Claude key and AI mode off; ehr-api is unchanged."
+  }
+
+  assert {
+    condition     = length(module.application.worker_https_egress) == 0
+    error_message = "Without the OCR approval and with no Sentry DSN, ocr-worker has no internet rule at all."
   }
 }
 
@@ -169,6 +181,11 @@ run "bedrock_keeps_ocr_worker_closed" {
       length(module.application.ai_generation_configuration.ocr_secret_fields) == 0 &&
       length(module.application.anthropic_runtime_access.https_egress_workloads) == 0
     )
-    error_message = "Without the direct Claude API, ocr-worker gets no key and no Claude HTTPS access (it keeps only its Sentry rule)."
+    error_message = "Without the direct Claude API, ocr-worker gets no key and no Claude HTTPS access."
+  }
+
+  assert {
+    condition     = length(module.application.worker_https_egress) == 0
+    error_message = "Without the direct Claude API and with no Sentry DSN, ocr-worker has no internet rule at all."
   }
 }

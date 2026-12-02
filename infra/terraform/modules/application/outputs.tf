@@ -32,8 +32,8 @@ output "ai_generation_configuration" {
 output "anthropic_runtime_access" {
   description = "Which workloads can reach and unlock the Claude key at runtime; names and key ARNs only, no credential values."
   value = {
-    # Key workloads with a 443 rule of their own: the Claude API rule, or the
-    # Sentry rule that ocr-worker keeps whether or not the Claude API is on.
+    # Key workloads with a 443 rule of their own: the Claude API rule, or
+    # ocr-worker's entry in sentry_https, which serves Sentry and the Claude API.
     https_egress_workloads = sort([
       for name in setunion(keys(aws_vpc_security_group_egress_rule.ocr_worker_anthropic_https), keys(aws_vpc_security_group_egress_rule.sentry_https)) :
       name if local.anthropic_enabled && contains(local.anthropic_key_workloads, name)
@@ -213,11 +213,19 @@ output "error_reporting_settings_match" {
   }
 }
 
+output "worker_https_egress" {
+  description = "Rule description per worker (event-dispatcher, ocr-worker) with its own 443 rule; fixed text only."
+  value = {
+    for name, rule in aws_vpc_security_group_egress_rule.sentry_https : name => rule.description
+  }
+}
+
 output "error_reporting_https_egress" {
-  description = "Per workload with a Sentry 443 rule: protocol/port and destination CIDR; names and ports only."
+  description = "Per worker with a Sentry DSN and its own 443 rule: protocol/port and destination CIDR; names and ports only."
   value = {
     for name, rule in aws_vpc_security_group_egress_rule.sentry_https :
     name => "${rule.ip_protocol}/${rule.from_port}-${rule.to_port} ${rule.cidr_ipv4}"
+    if contains(keys(local.sentry_https_workloads), name)
   }
 }
 

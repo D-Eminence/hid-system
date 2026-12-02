@@ -48,7 +48,9 @@ mock_provider "awscc" {}
 
 # event-dispatcher and ocr-worker report errors to Sentry but call no internal
 # load balancer, so the general provider_https rule does not cover them. Each
-# gets its own 443 rule (Sentry has no fixed IPs), whatever the AI switches say.
+# gets its own 443 rule (Sentry has no fixed IPs) when it has a Sentry DSN,
+# whatever the AI switches say. Without a DSN it gets none, unless ocr-worker
+# holds the Claude key, and then the one rule is its Claude API rule.
 variables {
   expected_account_id      = "123456789012"
   environment              = "production"
@@ -83,6 +85,10 @@ variables {
   anthropic_secret_arn             = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:/hid/production/anthropic-ABCDEF"
   anthropic_secret_kms_key_arn     = "arn:aws:kms:eu-west-1:123456789012:key/33333333-3333-3333-3333-333333333333"
   ocr_ai_us_processing_approved    = true
+  sentry_dsns = {
+    event-dispatcher = "https://0123456789abcdef@o1.ingest.de.sentry.io/11"
+    ocr-worker       = "https://fedcba9876543210@o1.ingest.de.sentry.io/12"
+  }
 }
 
 run "both_workers_can_reach_sentry_with_the_claude_api_on" {
@@ -94,6 +100,14 @@ run "both_workers_can_reach_sentry_with_the_claude_api_on" {
       ocr-worker       = "tcp/443-443 0.0.0.0/0"
     })
     error_message = "event-dispatcher and ocr-worker, and only they, need a Sentry rule: HTTPS out on 443 only."
+  }
+
+  assert {
+    condition = jsonencode(module.application.worker_https_egress) == jsonencode({
+      event-dispatcher = "event-dispatcher to Sentry error reporting (no fixed IPs)"
+      ocr-worker       = "ocr-worker to Sentry error reporting (no fixed IPs)"
+    })
+    error_message = "With a DSN, the one 443 rule of each worker is described as its Sentry rule."
   }
 
   assert {
@@ -155,6 +169,44 @@ run "ocr_worker_keeps_sentry_with_ai_off" {
       length(module.application.ai_generation_configuration.ocr_secret_fields) == 0
     )
     error_message = "With AI off no workload holds the Claude key."
+  }
+}
+
+run "no_new_egress_without_a_dsn" {
+  command = plan
+
+  # Staging today: no DSNs and no OCR approval.
+  variables {
+    sentry_dsns                   = {}
+    ocr_ai_us_processing_approved = false
+  }
+
+  assert {
+    condition     = length(module.application.error_reporting_https_egress) == 0 && length(module.application.worker_https_egress) == 0
+    error_message = "A worker with no Sentry DSN and no Claude key must get no internet rule."
+  }
+}
+
+run "only_the_worker_with_a_dsn_gets_a_sentry_rule" {
+  command = plan
+
+  variables {
+    sentry_dsns = {
+      event-dispatcher = "https://0123456789abcdef@o1.ingest.de.sentry.io/11"
+    }
+  }
+
+  assert {
+    condition = jsonencode(module.application.worker_https_egress) == jsonencode({
+      event-dispatcher = "event-dispatcher to Sentry error reporting (no fixed IPs)"
+      ocr-worker       = "ocr-worker to the Claude API (api.anthropic.com)"
+    })
+    error_message = "event-dispatcher gets its Sentry rule; ocr-worker, with no DSN, keeps only its Claude API rule, unchanged."
+  }
+
+  assert {
+    condition     = jsonencode(keys(module.application.error_reporting_https_egress)) == jsonencode(["event-dispatcher"])
+    error_message = "Only a worker with a DSN counts as having a Sentry rule."
   }
 }
 

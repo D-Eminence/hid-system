@@ -1518,8 +1518,11 @@ switch (`ocr_ai_us_processing_approved` with the direct Claude API) was off.
 Branch `claude/sentry-egress` adds `sentry_https` in
 `modules/application/platform.tf`: TCP 443 to `0.0.0.0/0` (IPv4 only, no other
 port) from the security groups of event-dispatcher and ocr-worker, through the
-NAT gateway. It does not depend on `enable_ai`, the Claude API switch or the
-DSN map. Why any address: Sentry publishes no fixed or stable IP ranges for
+NAT gateway. A worker gets the rule only when it has a DSN in `sentry_dsns`
+(or, for ocr-worker, when it holds the Claude key); it does not depend on
+`enable_ai` or the Claude API switch otherwise. With no DSN there is no Sentry
+destination, so no new internet egress: staging, which sets no DSNs, gets
+nothing. Why any address: Sentry publishes no fixed or stable IP ranges for
 event ingest, and security groups cannot name a host, so a narrower rule would
 break without notice. This is the same rule the API callers already have.
 What can leave is limited by the services' in-house allow-list reporters: fixed
@@ -1529,12 +1532,15 @@ correlation ids, never messages, request data or patient details.
 ocr-worker already had the same permission as `ocr_worker_anthropic_https`
 while the Claude API is on. AWS refuses two identical rules in one security
 group, so a `moved` block turns that rule into ocr-worker's `sentry_https`
-rule in state, and the Claude API rule now skips any workload with a Sentry
-rule (today it covers no workload). Turning the Claude API on or off therefore
-no longer changes ocr-worker's network. With the Claude API off, what keeps
-ocr-worker from Claude is that it gets no `ANTHROPIC_API_KEY`, no decrypt
-right on the key and `OCR_AI_MODE=off`; the security group no longer adds a
-second barrier. `tests/sentry-egress.tftest.hcl`,
+entry in state, and the Claude API rule never covers event-dispatcher or
+ocr-worker (today it covers no workload). One `sentry_https` rule serves both
+needs: where ocr-worker has a DSN it is described as its Sentry rule; where it
+has only the Claude key it keeps its old Claude API description; with neither
+it has no rule. Where ocr-worker has a DSN, turning the Claude API on or off
+no longer changes its network, so what keeps it from Claude is that it gets no
+`ANTHROPIC_API_KEY`, no decrypt right on the key and `OCR_AI_MODE=off`; the
+security group no longer adds a second barrier there. Without a DSN the
+security group still keeps it off the internet until the OCR approval. `tests/sentry-egress.tftest.hcl`,
 `tests/ocr-worker-claude-api.tftest.hcl` and
 `tests/test_production_sentry_egress.py` pin this.
 
@@ -1553,8 +1559,11 @@ shows exactly:
   `ocr-worker to Sentry error reporting (no fixed IPs)`. The rule id stays.
 
 Nothing is destroyed or replaced. If ocr-worker has no Claude API rule in the
-state being planned (staging, or production before the OCR approval was
-applied), its `sentry_https["ocr-worker"]` is created (`+`) instead of moved.
+state being planned (production before the OCR approval was applied), its
+`sentry_https["ocr-worker"]` is created (`+`) instead of moved. Staging, which
+has no Sentry DSNs, plans no change to these rules (if it later gets the OCR
+approval without a DSN, ocr-worker's 443 rule is created as
+`sentry_https["ocr-worker"]` with the Claude API description).
 Anything else in the plan comes from dev commits not yet applied: review it as
 part of the same plan. Stop and report any destroy or replace of a security
 group rule, or a `sentry_https` rule on any other workload or port.
