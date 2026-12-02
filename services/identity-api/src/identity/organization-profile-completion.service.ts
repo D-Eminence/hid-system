@@ -114,7 +114,7 @@ export class OrganizationProfileCompletionService implements BeforeApplicationSh
   private readonly key = this.environment.OTP_HMAC_KEY_B64
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64') : localCompletionKey;
   private readonly deliveries = new AfterResponseTasks(new Logger(OrganizationProfileCompletionService.name),
-    'Organization completion code delivery or its invalidation failed');
+    'Organization completion code delivery or its invalidation failed', 'ORGANIZATION_COMPLETION_CODE_SEND_FAILED');
 
   private readonly fieldProtector = new CollectedFieldProtector();
 

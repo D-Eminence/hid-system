@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { beginMonitoredRun, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../common/problem';
@@ -22,6 +23,8 @@ export interface OtpDeliveryPlan {
   configuration: Record<string, Record<string, string>>;
 }
 
+/** The Sentry cron monitor of the hourly quota-row prune. */
+export const VERIFICATION_QUOTA_PRUNE_MONITOR = 'verification-quota-prune';
 const otpProviders = new Set(['ses', 'termii', 'meta-whatsapp', 'brevo']);
 export type QoreIdQuotaOperation = 'patient_nin' | 'existing_cac' | 'application_cac' | 'connection_test';
 
@@ -44,16 +47,26 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
     if (this.pruneTimer) clearInterval(this.pruneTimer);
   }
 
+  /**
+   * Hourly (and at start). A failure is reported as
+   * VERIFICATION_QUOTA_PRUNE_FAILED with its SQLSTATE only, and each run sends
+   * check-ins to the verification-quota-prune cron monitor.
+   */
   private async pruneExpiredQuotaRows(): Promise<void> {
     if (this.pruning) return;
     this.pruning = true;
+    const runId = randomUUID();
+    const monitored = beginMonitoredRun(VERIFICATION_QUOTA_PRUNE_MONITOR, { intervalMinutes: 60, checkinMarginMinutes: 10 });
     try {
-      await this.database.withSystemTransaction(`quota-prune-${randomUUID()}`, async (client) => {
+      await this.database.withSystemTransaction(`quota-prune-${runId}`, async (client) => {
         await client.query('select platform.prune_verification_quotas()');
       });
-    } catch {
+      monitored.finish(true);
+    } catch (error) {
       // No SQL diagnostics or identifiers may enter service logs.
       this.logger.warn('Verification quota retention cleanup is unavailable');
+      reportAbnormality('VERIFICATION_QUOTA_PRUNE_FAILED', { sqlstate: sqlStateOf(error), correlationId: runId });
+      monitored.finish(false);
     } finally {
       this.pruning = false;
     }

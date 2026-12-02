@@ -121,7 +121,8 @@ export function contactChangeHint(email: string): string {
 export class PatientContactChangeService implements BeforeApplicationShutdown {
   private readonly environment = getEnvironment();
   private readonly logger = new Logger(PatientContactChangeService.name);
-  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent');
+  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent',
+    'CONTACT_CHANGE_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService, private readonly crypto: PatientProfileCrypto,
     private readonly notification: NotificationOtpClient, private readonly reader: PatientContactReader) {}

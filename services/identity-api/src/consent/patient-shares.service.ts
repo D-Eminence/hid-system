@@ -96,7 +96,8 @@ export function normalizeShareEmail(value: string): string | null {
 export class PatientSharesService implements BeforeApplicationShutdown {
   private readonly environment = getEnvironment();
   private readonly logger = new Logger(PatientSharesService.name);
-  private readonly emails = new AfterResponseTasks(this.logger, 'Sharing email could not be sent');
+  private readonly emails = new AfterResponseTasks(this.logger, 'Sharing email could not be sent',
+    'SHARING_EMAIL_SEND_FAILED');
   private readonly key: Buffer | null = this.environment.OTP_HMAC_KEY_B64
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64')
     : this.environment.NODE_ENV === 'production' ? null : localSearchKey;

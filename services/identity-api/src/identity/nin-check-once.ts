@@ -197,7 +197,8 @@ export function unusableAnswer(): DomainProblem {
 export class NinCheckOnce implements BeforeApplicationShutdown {
   private readonly logger = new Logger(NinCheckOnce.name);
   /** Checks still reading QoreID's answer, so shutdown can let them finish. */
-  private readonly running = new AfterResponseTasks(this.logger, 'A NIN check could not be completed');
+  private readonly running = new AfterResponseTasks(this.logger, 'A NIN check could not be completed',
+    'NIN_CHECK_FAILED');
 
   constructor(private readonly database: DatabaseService,
     private readonly ninProtector: NinIdentifierProtector,

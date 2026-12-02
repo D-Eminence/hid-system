@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { beginMonitoredRun, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
 import {
   type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown, Optional,
 } from '@nestjs/common';
@@ -25,6 +26,16 @@ export const SHARE_INVITATION_EXPIRY_BATCH = 100;
 export const ACCOUNT_DELETION_FINALIZE_BATCH = 10;
 /** Expired or erased QoreID NIN checks removed per tick (0137). */
 export const NIN_CHECK_PRUNE_BATCH = 500;
+/** The Sentry cron monitor of the sweep. */
+export const PATIENT_LIFECYCLE_MONITOR = 'patient-lifecycle-sweep';
+/**
+ * The monitor's interval: the sweep's own, but at least 5 minutes, so a 60 s
+ * sweep on several replicas stays inside Sentry's check-in rate limit
+ * (beginMonitoredRun monitors one run per interval per process).
+ */
+export function patientLifecycleMonitorMinutes(sweepSeconds: number): number {
+  return Math.max(5, Math.ceil(sweepSeconds / 60));
+}
 
 /**
  * The patient lifecycle's periodic work, every PATIENT_LIFECYCLE_SWEEP_SECONDS
@@ -52,6 +63,10 @@ export const NIN_CHECK_PRUNE_BATCH = 500;
  *      (APPT-1, 0156), while APPOINTMENTS_ENABLED is on.
  * The timer no longer depends on the emergency-contact switch. Multiple
  * replicas are safe: claims use row locks with SKIP LOCKED and leases.
+ * A failed step is also reported as PATIENT_LIFECYCLE_<STEP>_FAILED (with its
+ * SQLSTATE only), and ticks send check-ins to the patient-lifecycle-sweep
+ * cron monitor (error when any step failed), so a sweep that stops running
+ * shows as missed.
  */
 @Injectable()
 export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeApplicationShutdown, OnApplicationShutdown {
@@ -60,6 +75,8 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
   private timer?: NodeJS.Timeout;
   private inFlight?: Promise<void>;
   private stopped = false;
+  /** Whether a step of the tick in flight failed (ticks never overlap). */
+  private stepFailed = false;
 
   constructor(
     private readonly dispatcher: EmergencyContactNotificationDispatcher,
@@ -123,6 +140,17 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
   }
 
   private async tick(): Promise<void> {
+    const monitored = beginMonitoredRun(PATIENT_LIFECYCLE_MONITOR,
+      { intervalMinutes: patientLifecycleMonitorMinutes(this.environment.PATIENT_LIFECYCLE_SWEEP_SECONDS) });
+    this.stepFailed = false;
+    try {
+      await this.steps();
+    } finally {
+      monitored.finish(!this.stepFailed);
+    }
+  }
+
+  private async steps(): Promise<void> {
     const correlationId = `patient-lifecycle-${randomUUID()}`;
     if (this.environment.EMERGENCY_CONTACT_DELIVERY_ENABLED) {
       await this.step('emergency_contact_alerts', correlationId, () => this.dispatcher.dispatch(correlationId));
@@ -172,6 +200,10 @@ export class PatientLifecycleSweeper implements OnApplicationBootstrap, BeforeAp
       // Never log driver or provider messages: they can contain identifiers.
       const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'unknown';
       this.logger.error(`Patient lifecycle sweep failed (step=${name}, code=${code}, correlation=${correlationId})`);
+      this.stepFailed = true;
+      reportAbnormality(`PATIENT_LIFECYCLE_${name.toUpperCase()}_FAILED`, {
+        sqlstate: sqlStateOf(error), correlationId: correlationId.replace(/^patient-lifecycle-/, ''),
+      });
     }
   }
 }

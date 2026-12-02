@@ -87,7 +87,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(PatientEnrollmentService.name);
   /** The welcome email: sent after the activation answers, never waited for. */
   private readonly welcomes = new AfterResponseTasks(this.logger,
-    'Health ID welcome email could not be sent');
+    'Health ID welcome email could not be sent', 'WELCOME_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService,
     private readonly ninProtector: NinIdentifierProtector,

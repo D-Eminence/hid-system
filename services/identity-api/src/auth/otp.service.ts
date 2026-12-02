@@ -76,10 +76,10 @@ export class OtpService implements BeforeApplicationShutdown {
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64') : undefined;
   private readonly logger = new Logger(OtpService.name);
   private readonly deliveries = new AfterResponseTasks(this.logger,
-    'Recovery code delivery or its bookkeeping failed');
+    'Recovery code delivery or its bookkeeping failed', 'OTP_SEND_FAILED');
   /** "Your Health ID password was updated": sent after a completed reset answers, never waited for. */
   private readonly confirmations = new AfterResponseTasks(this.logger,
-    'Password-updated email could not be sent');
+    'Password-updated email could not be sent', 'PASSWORD_UPDATED_EMAIL_SEND_FAILED');
 
   constructor(
     private readonly database: DatabaseService,
