@@ -44,6 +44,9 @@ PRODUCTION = {
     'own_work_patient_card_enabled': ('true', ('true', 'false')),
     'prescription_dispensing_details_enabled': ('true', ('true', 'false')),
     'staff_open_patient_enabled': ('true', ('true', 'false')),
+    'appointments_enabled': ('true', ('true', 'false')),
+    'commercial_billing_enabled': ('true', ('true', 'false')),
+    'ed_board_enabled': ('true', ('true', 'false')),
 }
 
 # Terraform variable -> (container setting, the services that read it).
@@ -119,7 +122,7 @@ class ProductionStaffFeatures(unittest.TestCase):
 
     def test_root_module_passes_each_variable_on(self):
         main = (ROOT / 'main.tf').read_text()
-        for name in WIRING:
+        for name in PRODUCTION:
             with self.subTest(name=name):
                 self.assertRegex(main, rf'(?m)^\s*{name}\s*=\s*var\.{name}\s*$')
 
@@ -175,6 +178,11 @@ class ProductionStaffFeatures(unittest.TestCase):
             for setting in HELD_SETTINGS + tuple(held_variables):
                 with self.subTest(file=path, setting=setting):
                     self.assertNotIn(setting, code)
+        # production.tfvars still lists each held setting, with its gate, in comments.
+        production = (ENVIRONMENTS / 'production.tfvars').read_text()
+        for setting in HELD_SETTINGS:
+            with self.subTest(listed=setting):
+                self.assertRegex(production, rf'(?m)^#.*\b{setting}\b')
 
 
 if __name__ == '__main__':

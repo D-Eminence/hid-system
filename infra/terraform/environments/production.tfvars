@@ -48,9 +48,11 @@ qoreid_secret_arn                  = "arn:aws:secretsmanager:eu-west-1:659225405
 qoreid_nin_only_enrollment_enabled = true
 
 # Staff features built and off by default, turned on once their migrations are
-# on live (Release A: 0128-0137 applied; 0124 and 0125 before it). Live images:
-# identity-api from hid-system 4c843270; ehr-api, lab-api and pharmacy-api from
-# 06f98040. See DEVOPS_HANDOVER.md "Staff features".
+# on live (Release A: 0128-0137 applied; 0124 and 0125 before it). The live
+# images carry them: backend Release I (hid-system e822557e) and the gateway
+# from d669dc7e at the time of writing. The release helper resolves the live
+# images from the release index, so these settings never change an image. See
+# DEVOPS_HANDOVER.md "Staff features".
 # identity-api: a reload, new tab or refresh keeps the facility the staff member chose (0129).
 staff_facility_selection_mode = "keep"
 # lab-api and pharmacy-api: the patient's name, sex, date of birth and Health ID
@@ -61,9 +63,43 @@ own_work_patient_card_enabled = true
 prescription_dispensing_details_enabled = true
 # identity-api (SX-8, 0140, on live since Release B): the patient a staff sign-in
 # has open is kept across a reload, for at most 8 hours, at one facility,
-# granting nothing. Live identity-api is built from staging 95fa1e52, which
-# carries it.
+# granting nothing. Every identity-api image since Release B carries it.
 staff_open_patient_enabled = true
+
+# Department go-live: the owner's go-live decision of 2 December 2026 puts
+# Appointments, Billing and the Emergency department board on in production,
+# with Q-APPT-1 to Q-APPT-7 and Q-ED-1 to Q-ED-7 confirmed as A. The clinical
+# go-live checklists follow after go-live. The same decision is the standing
+# rule: what is built and safe is switched on in production. The migrations
+# are on live (0155 and 0156 in Release H; 0157-0164 in Release I). See
+# DEVOPS_HANDOVER.md "Department go-live".
+# identity-api and ehr-api: appointments, the call list and reminders by inbox,
+# push and email. SMS reminders stay off (Q-APPT-3 A; the
+# appointment_sms_reminders_enabled control and the email-brevo profile).
+appointments_enabled = true
+# ehr-api and pharmacy-api: patient billing and pharmacy stock billing. A
+# facility bills only once it has saved payment settings and a price list.
+commercial_billing_enabled = true
+# ehr-api: the emergency department board, triage and disposition, for every
+# facility at once.
+ed_board_enabled = true
+#
+# Held, with no Terraform variable on purpose (a tfvars line cannot turn them
+# on), each until its gate is met:
+#   PRESCRIPTION_REFILLS_ENABLED (ehr-api, pharmacy-api): Q158 clinical
+#     countersign, a refills screen in the staff sites and written acceptance
+#     of the work-list cost.
+#   COMMERCIAL_PAY_BEFORE_ENABLED (ehr-api): the clinical lead's BILL-3
+#     signature.
+#   COMMERCIAL_ONLINE_PAYMENT_ENABLED (ehr-api): not built (no Paystack secret
+#     reader); then BILL-14 legal, DPO and owner approval.
+#   OFFLINE_ESCROW_ENABLED and OFFLINE_ESCROW_KEYS (ehr-api): Q280 B (DPO and
+#     legal approval, a named pilot facility); no escrow keys exist.
+# Built Terraform switches still off, awaiting the owner's decision:
+#   enable_backup_plan (below): AWS Backup vault and plan; a cost and
+#     retention decision.
+#   enable_cost_governance (not set, default false): AWS budgets; check the
+#     account's existing budgets first, and it needs cost_notification_email.
 
 availability_zones       = ["eu-west-1a", "eu-west-1b"]
 public_subnet_cidrs      = ["10.30.0.0/24", "10.30.1.0/24"]

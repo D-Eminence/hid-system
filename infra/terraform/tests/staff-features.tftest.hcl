@@ -217,6 +217,60 @@ run "go_live_features_off_by_default" {
   }
 }
 
+run "go_live_features_production_values" {
+  command = plan
+
+  # Everything production.tfvars turns on in this file's scope, read from the
+  # file itself, so the held check below runs with the production switches on.
+  variables {
+    appointments_enabled                    = regex("(?m)^appointments_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+    commercial_billing_enabled              = regex("(?m)^commercial_billing_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+    ed_board_enabled                        = regex("(?m)^ed_board_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+    staff_facility_selection_mode           = regex("(?m)^staff_facility_selection_mode\\s*=\\s*\"([a-z]+)\"\\s*$", file("environments/production.tfvars"))[0]
+    own_work_patient_card_enabled           = regex("(?m)^own_work_patient_card_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+    prescription_dispensing_details_enabled = regex("(?m)^prescription_dispensing_details_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+    staff_open_patient_enabled              = regex("(?m)^staff_open_patient_enabled\\s*=\\s*(true|false)\\s*$", file("environments/production.tfvars"))[0] == "true"
+  }
+
+  assert {
+    condition = alltrue([for key in ["appointments_enabled", "commercial_billing_enabled", "ed_board_enabled"] :
+      length(regexall("(?m)^${key}\\s*=", file("environments/production.tfvars"))) == 1
+    ]) && var.appointments_enabled && var.commercial_billing_enabled && var.ed_board_enabled
+    error_message = "environments/production.tfvars must set each go-live switch exactly once: appointments_enabled = true, commercial_billing_enabled = true, ed_board_enabled = true."
+  }
+
+  assert {
+    condition     = module.application.go_live_feature_environment["identity-api"] == { APPOINTMENTS_ENABLED = "true" }
+    error_message = "identity-api must receive APPOINTMENTS_ENABLED=true and no other go-live setting."
+  }
+
+  assert {
+    condition = module.application.go_live_feature_environment["ehr-api"] == {
+      APPOINTMENTS_ENABLED       = "true"
+      COMMERCIAL_BILLING_ENABLED = "true"
+      ED_BOARD_ENABLED           = "true"
+    }
+    error_message = "ehr-api must receive APPOINTMENTS_ENABLED, COMMERCIAL_BILLING_ENABLED and ED_BOARD_ENABLED, each exactly \"true\"."
+  }
+
+  assert {
+    condition     = module.application.go_live_feature_environment["pharmacy-api"] == { COMMERCIAL_BILLING_ENABLED = "true" }
+    error_message = "pharmacy-api must receive COMMERCIAL_BILLING_ENABLED=true and no other go-live setting."
+  }
+
+  assert {
+    condition = alltrue([for name, environment in module.application.go_live_feature_environment :
+      length(environment) == 0 if !contains(["identity-api", "ehr-api", "pharmacy-api"], name)
+    ])
+    error_message = "No other container may receive a go-live setting."
+  }
+
+  assert {
+    condition     = alltrue([for name, keys in module.application.held_feature_names : length(keys) == 0])
+    error_message = "With production's switches on, no container may receive a held setting (refills, pay-before, online payment, offline escrow)."
+  }
+}
+
 run "appointments_alone" {
   command = plan
 
