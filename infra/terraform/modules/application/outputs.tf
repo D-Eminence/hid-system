@@ -43,6 +43,7 @@ output "anthropic_runtime_access" {
       for key, value in local.workload_environment["ocr-worker"] : key => value
       if contains(["OCR_AI_MODE", "OCR_AI_US_PROCESSING_APPROVED", "OCR_TEXTRACT_FEATURES"], key)
     }
+    ocr_api_ai_mode = lookup(lookup(local.production_task_environment, "ocr-api", local.container_environment["ocr-api"]), "OCR_AI_MODE", "")
   }
 }
 
@@ -80,6 +81,31 @@ output "emergency_contact_environment" {
       for key, value in environment : key => value
       if startswith(key, "EMERGENCY_CONTACT_") || key == "PATIENT_LIFECYCLE_SWEEP_SECONDS"
     }
+  }
+}
+
+output "staff_feature_environment" {
+  description = "STAFF_FACILITY_SELECTION_MODE, OWN_WORK_PATIENT_CARD_ENABLED, PRESCRIPTION_DISPENSING_DETAILS_ENABLED and STAFF_OPEN_PATIENT_ENABLED in each workload's container environment, for tests; not exported by the root module."
+  value = {
+    for name, environment in local.workload_environment : name => {
+      for key, value in environment : key => value if contains(local.staff_feature_keys, key)
+    }
+  }
+}
+
+output "go_live_feature_environment" {
+  description = "APPOINTMENTS_ENABLED, COMMERCIAL_BILLING_ENABLED and ED_BOARD_ENABLED in each workload's container environment (the map each production task definition is built from), for tests; not exported by the root module."
+  value = {
+    for name, environment in local.container_environment : name => {
+      for key, value in environment : key => value if contains(local.go_live_feature_keys, key)
+    }
+  }
+}
+
+output "held_feature_names" {
+  description = "Held service settings (refills, pay-before, online payment, offline escrow) found in any workload's container environment; names only, expected empty everywhere. For tests; not exported by the root module."
+  value = {
+    for name, environment in local.container_environment : name => sort([for key in keys(environment) : key if contains(local.held_feature_keys, key)])
   }
 }
 

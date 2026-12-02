@@ -424,6 +424,59 @@ variable "qoreid_nin_only_enrollment_enabled" {
   default     = false
 }
 
+# Staff features built behind service settings, off by default. Off writes
+# nothing into the container environment, so no task definition changes.
+variable "staff_facility_selection_mode" {
+  description = "identity-api STAFF_FACILITY_SELECTION_MODE (0129): off, keep (a reload opens at the facility the staff member chose) or ask (as keep, and the website asks at sign-in). Needs migration 0129."
+  type        = string
+  default     = "off"
+  validation {
+    condition     = contains(["off", "keep", "ask"], var.staff_facility_selection_mode)
+    error_message = "staff_facility_selection_mode must be off, keep or ask."
+  }
+}
+
+variable "own_work_patient_card_enabled" {
+  description = "lab-api and pharmacy-api OWN_WORK_PATIENT_CARD_ENABLED (0124, 0133 D4): the patient's name, sex, date of birth and Health ID ending on this facility's own work. Needs migrations 0124 and 0133."
+  type        = bool
+  default     = false
+}
+
+variable "prescription_dispensing_details_enabled" {
+  description = "ehr-api and pharmacy-api PRESCRIPTION_DISPENSING_DETAILS_ENABLED (0125): strength, form, duration, quantity to dispense and priority on new prescriptions and on the pharmacy's own work. Needs migration 0125."
+  type        = bool
+  default     = false
+}
+
+variable "staff_open_patient_enabled" {
+  description = "identity-api STAFF_OPEN_PATIENT_ENABLED (SX-8, 0140): the patient a staff sign-in has open is kept across a reload, for at most 8 hours, at one facility, granting nothing. Needs migration 0140; with it on, identity-api refuses to start while auth.session_open_patient or its grants are missing."
+  type        = bool
+  default     = false
+}
+
+# Department go-live switches, off by default. Off writes nothing into the
+# container environment, so no task definition changes. Held switches
+# (prescription refills, commercial pay-before, commercial online payment,
+# offline escrow) deliberately have no variable here: a tfvars line cannot
+# turn them on.
+variable "appointments_enabled" {
+  description = "identity-api and ehr-api APPOINTMENTS_ENABLED (migrations 0155 and 0156): appointment booking, the call list and reminders by inbox, push and email. The two services go on together. SMS reminders stay behind the appointment_sms_reminders_enabled platform control and the delivery profile, not this switch."
+  type        = bool
+  default     = false
+}
+
+variable "commercial_billing_enabled" {
+  description = "ehr-api and pharmacy-api COMMERCIAL_BILLING_ENABLED (migrations 0157-0162): patient billing, price lists, payments, receipts and pharmacy stock billing (pharmacy-api derives STOCK_BILLING_ENABLED from it). The two services go on together. A facility bills only once it has saved payment settings and a price list. Pay-before and online payment are separate service settings that this Terraform never writes."
+  type        = bool
+  default     = false
+}
+
+variable "ed_board_enabled" {
+  description = "ehr-api ED_BOARD_ENABLED (migrations 0163 and 0164, five-level triage since 0135): the emergency department board, triage and disposition, for every facility at once."
+  type        = bool
+  default     = false
+}
+
 variable "qoreid_secret_arn" {
   description = "Existing secret containing clientId and secret. Terraform never stores their values."
   type        = string
