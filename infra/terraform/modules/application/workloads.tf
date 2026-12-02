@@ -258,6 +258,26 @@ locals {
   } : {}
   staff_feature_keys = ["STAFF_FACILITY_SELECTION_MODE", "OWN_WORK_PATIENT_CARD_ENABLED", "PRESCRIPTION_DISPENSING_DETAILS_ENABLED", "STAFF_OPEN_PATIENT_ENABLED"]
 
+  # Department go-live switches, the same pattern: off writes nothing, on
+  # writes exactly "true" (each service parses true|false and defaults to
+  # false).
+  #   APPOINTMENTS_ENABLED        identity-api and ehr-api (0155, 0156)
+  #   COMMERCIAL_BILLING_ENABLED  ehr-api and pharmacy-api (0157-0162)
+  #   ED_BOARD_ENABLED            ehr-api (0163, 0164)
+  appointments_environment = var.appointments_enabled ? {
+    APPOINTMENTS_ENABLED = "true"
+  } : {}
+  commercial_billing_environment = var.commercial_billing_enabled ? {
+    COMMERCIAL_BILLING_ENABLED = "true"
+  } : {}
+  ed_board_environment = var.ed_board_enabled ? {
+    ED_BOARD_ENABLED = "true"
+  } : {}
+  go_live_feature_keys = ["APPOINTMENTS_ENABLED", "COMMERCIAL_BILLING_ENABLED", "ED_BOARD_ENABLED"]
+  # Held service settings this Terraform must never write; tests check that no
+  # container gets one.
+  held_feature_keys = ["PRESCRIPTION_REFILLS_ENABLED", "COMMERCIAL_PAY_BEFORE_ENABLED", "COMMERCIAL_ONLINE_PAYMENT_ENABLED", "OFFLINE_ESCROW_ENABLED", "OFFLINE_ESCROW_KEYS"]
+
   workload_environment = {
     identity-api = merge(local.common_api_environment, local.workload_token_files.identity-api, {
       # The separate staging public website calls only Identity's public APIs.
@@ -301,7 +321,7 @@ locals {
       }, local.support_workload_caller ? {
       # The one caller allowed on the support Health ID match route.
       IDENTITY_SUPPORT_CALLER_SUBJECT = lookup(local.identity_subjects, "support", "")
-    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment)
+    } : {}, local.emergency_contact_identity_environment, local.web_push_environment, local.staff_facility_selection_environment, local.staff_open_patient_environment, local.appointments_environment)
 
     ehr-api = merge(local.common_api_environment, local.workload_token_files.ehr-api, {
       PORT                                    = "3002"
@@ -330,7 +350,7 @@ locals {
       AI_GENERATION_MODEL_ID                  = var.ai_generation_provider == "anthropic" ? var.anthropic_model_id : "eu.anthropic.claude-sonnet-4-6"
       ANTHROPIC_PROCESSING_APPROVED           = tostring(var.ai_allow_anthropic_us_processing)
       AI_EMBEDDING_MODEL_ID                   = "amazon.titan-embed-text-v2:0"
-    }, local.prescription_dispensing_details_environment)
+    }, local.prescription_dispensing_details_environment, local.appointments_environment, local.commercial_billing_environment, local.ed_board_environment)
     lab-api = merge(local.common_api_environment, local.workload_token_files.lab-api, {
       PORT                           = "3003"
       DATABASE_POOL_MAX              = "5"
@@ -355,7 +375,7 @@ locals {
       PHARMACY_WORKLOAD_AUDIENCE     = "hid-pharmacy-api"
       PHARMACY_EHR_CALLER_SUBJECT    = lookup(local.identity_subjects, "ehr", "")
       PHARMACY_OCR_CALLER_SUBJECT    = lookup(local.identity_subjects, "ocr", "")
-    }, local.own_work_patient_card_environment, local.prescription_dispensing_details_environment)
+    }, local.own_work_patient_card_environment, local.prescription_dispensing_details_environment, local.commercial_billing_environment)
 
     ocr-api = merge(local.common_api_environment, local.workload_token_files.ocr-api, {
       PORT                           = "3005"

@@ -454,6 +454,29 @@ variable "staff_open_patient_enabled" {
   default     = false
 }
 
+# Department go-live switches, off by default. Off writes nothing into the
+# container environment, so no task definition changes. Held switches
+# (prescription refills, commercial pay-before, commercial online payment,
+# offline escrow) deliberately have no variable here: a tfvars line cannot
+# turn them on.
+variable "appointments_enabled" {
+  description = "identity-api and ehr-api APPOINTMENTS_ENABLED (migrations 0155 and 0156): appointment booking, the call list and reminders by inbox, push and email. The two services go on together. SMS reminders stay behind the appointment_sms_reminders_enabled platform control and the delivery profile, not this switch."
+  type        = bool
+  default     = false
+}
+
+variable "commercial_billing_enabled" {
+  description = "ehr-api and pharmacy-api COMMERCIAL_BILLING_ENABLED (migrations 0157-0162): patient billing, price lists, payments, receipts and pharmacy stock billing (pharmacy-api derives STOCK_BILLING_ENABLED from it). The two services go on together. A facility bills only once it has saved payment settings and a price list. Pay-before and online payment are separate service settings that this Terraform never writes."
+  type        = bool
+  default     = false
+}
+
+variable "ed_board_enabled" {
+  description = "ehr-api ED_BOARD_ENABLED (migrations 0163 and 0164, five-level triage since 0135): the emergency department board, triage and disposition, for every facility at once."
+  type        = bool
+  default     = false
+}
+
 variable "qoreid_secret_arn" {
   description = "Existing secret containing clientId and secret. Terraform never stores their values."
   type        = string

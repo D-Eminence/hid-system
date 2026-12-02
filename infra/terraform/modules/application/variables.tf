@@ -34,6 +34,21 @@ variable "staff_open_patient_enabled" {
   default = false
 }
 
+variable "appointments_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "commercial_billing_enabled" {
+  type    = bool
+  default = false
+}
+
+variable "ed_board_enabled" {
+  type    = bool
+  default = false
+}
+
 variable "qoreid_secret_arn" {
   type    = string
   default = ""

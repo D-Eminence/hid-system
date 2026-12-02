@@ -93,6 +93,22 @@ output "staff_feature_environment" {
   }
 }
 
+output "go_live_feature_environment" {
+  description = "APPOINTMENTS_ENABLED, COMMERCIAL_BILLING_ENABLED and ED_BOARD_ENABLED in each workload's container environment (the map each production task definition is built from), for tests; not exported by the root module."
+  value = {
+    for name, environment in local.container_environment : name => {
+      for key, value in environment : key => value if contains(local.go_live_feature_keys, key)
+    }
+  }
+}
+
+output "held_feature_names" {
+  description = "Held service settings (refills, pay-before, online payment, offline escrow) found in any workload's container environment; names only, expected empty everywhere. For tests; not exported by the root module."
+  value = {
+    for name, environment in local.container_environment : name => sort([for key in keys(environment) : key if contains(local.held_feature_keys, key)])
+  }
+}
+
 output "web_push_bindings" {
   description = "WEB_PUSH_ environment and secret names in each workload's container definition, for tests; names only, not exported by the root module."
   value = {

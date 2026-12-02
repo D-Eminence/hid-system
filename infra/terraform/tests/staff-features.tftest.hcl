@@ -48,6 +48,15 @@ mock_provider "awscc" {}
 #   ehr-api       PRESCRIPTION_DISPENSING_DETAILS_ENABLED true | false (0125)
 #   pharmacy-api  PRESCRIPTION_DISPENSING_DETAILS_ENABLED true | false (0125)
 #   identity-api  STAFF_OPEN_PATIENT_ENABLED              true | false (SX-8, 0140)
+# Department go-live switches, the same pattern (true | false, default false):
+#   identity-api  APPOINTMENTS_ENABLED        (0155, 0156)
+#   ehr-api       APPOINTMENTS_ENABLED
+#   ehr-api       COMMERCIAL_BILLING_ENABLED  (0157-0162)
+#   pharmacy-api  COMMERCIAL_BILLING_ENABLED
+#   ehr-api       ED_BOARD_ENABLED            (0163, 0164)
+# Held settings (PRESCRIPTION_REFILLS_ENABLED, COMMERCIAL_PAY_BEFORE_ENABLED,
+# COMMERCIAL_ONLINE_PAYMENT_ENABLED, OFFLINE_ESCROW_ENABLED,
+# OFFLINE_ESCROW_KEYS) are never written, whatever the inputs.
 # Off writes nothing, so the default plan changes no task definition.
 variables {
   expected_account_id      = "123456789012"
@@ -189,5 +198,74 @@ run "other_environments_keep_staff_features_off" {
       ] if name != "production.tfvars"
     ]))
     error_message = "Only production turns these staff features on; no other environment's inputs may set them, and their defaults are off."
+  }
+}
+
+run "go_live_features_off_by_default" {
+  command = plan
+
+  assert {
+    condition = alltrue([for name, environment in module.application.go_live_feature_environment :
+      length(environment) == 0
+    ])
+    error_message = "With every go-live switch off no container may receive APPOINTMENTS_ENABLED, COMMERCIAL_BILLING_ENABLED or ED_BOARD_ENABLED."
+  }
+
+  assert {
+    condition     = alltrue([for name, keys in module.application.held_feature_names : length(keys) == 0])
+    error_message = "No container may receive a held setting (refills, pay-before, online payment, offline escrow)."
+  }
+}
+
+run "appointments_alone" {
+  command = plan
+
+  variables { appointments_enabled = true }
+
+  assert {
+    condition = alltrue([for name, environment in module.application.go_live_feature_environment :
+      contains(["identity-api", "ehr-api"], name) ? environment == { APPOINTMENTS_ENABLED = "true" } : length(environment) == 0
+    ])
+    error_message = "APPOINTMENTS_ENABLED=true must reach identity-api and ehr-api, and nothing else may change."
+  }
+}
+
+run "commercial_billing_alone" {
+  command = plan
+
+  variables { commercial_billing_enabled = true }
+
+  assert {
+    condition = alltrue([for name, environment in module.application.go_live_feature_environment :
+      contains(["ehr-api", "pharmacy-api"], name) ? environment == { COMMERCIAL_BILLING_ENABLED = "true" } : length(environment) == 0
+    ])
+    error_message = "COMMERCIAL_BILLING_ENABLED=true must reach ehr-api and pharmacy-api, and nothing else may change."
+  }
+}
+
+run "ed_board_alone" {
+  command = plan
+
+  variables { ed_board_enabled = true }
+
+  assert {
+    condition = alltrue([for name, environment in module.application.go_live_feature_environment :
+      name == "ehr-api" ? environment == { ED_BOARD_ENABLED = "true" } : length(environment) == 0
+    ])
+    error_message = "ED_BOARD_ENABLED=true must reach ehr-api only."
+  }
+}
+
+run "other_environments_keep_go_live_off" {
+  command = plan
+
+  assert {
+    condition = !var.appointments_enabled && !var.commercial_billing_enabled && !var.ed_board_enabled && length(fileset("environments", "*.tfvars")) >= 3 && alltrue(flatten([
+      for name in fileset("environments", "*.tfvars") : [
+        for key in ["appointments_enabled", "commercial_billing_enabled", "ed_board_enabled"] :
+        length(regexall("(?m)^\\s*${key}\\s*=", file("environments/${name}"))) == 0
+      ] if name != "production.tfvars"
+    ]))
+    error_message = "Only production turns the go-live switches on; no other environment's inputs may set them, and their defaults are off."
   }
 }
