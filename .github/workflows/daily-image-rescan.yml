@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   hand-off:
-    # The AWS roles this uses trust the release branch's OIDC subject, not
+    # The AWS role the rescan uses trusts the release branch's OIDC subject, not
     # main's, so a run on any other branch (the schedule on main, or a manual run
     # there) starts the release-branch run, checks that one reported recently, and
     # does nothing else. It runs main's copy of this file and needs nothing else
@@ -156,7 +156,8 @@ jobs:
       # Credentials go to step outputs (masked), not the job environment, so only
       # the two steps that call AWS hold them; the scanners never do. The pulls
       # need the ECR permission that branch claude/release-read-ecr-pull adds to
-      # this role on dev; until that is applied the ECR login is refused.
+      # this role (merged to dev, then applied to production); until then the
+      # ECR login is refused.
       - id: read-role
         name: Assume the read-only release-read role (release index read and ECR pull only)
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a

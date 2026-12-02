@@ -626,9 +626,10 @@ each image's own revision next to the rules' revision so the two can be told apa
 The job's only AWS role is the read-only release-read role
 (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`), assumed once for both of its AWS calls: it
-reads the release index (`s3:GetObject` on `production/current.json` and
-`kms:Decrypt` through S3; the repository variable `RELEASE_KMS_KEY_ARN`, which
-the rollback workflow also needs, names the key) and pulls the images
+reads the release index (`s3:GetObject` and `s3:GetObjectVersion` on
+`production/current.json` and `production/releases/*`, and `kms:Decrypt`
+through S3; the repository variable `RELEASE_KMS_KEY_ARN`, which the rollback
+workflow also needs, names the key) and pulls the images
 (`ecr:GetAuthorizationToken`, and `ecr:BatchGetImage`,
 `ecr:GetDownloadUrlForLayer` and `ecr:BatchCheckLayerAvailability` on the
 `staging/hid/*` workload repositories). It cannot push an image, write the
@@ -667,14 +668,15 @@ it).
 ### Schedule and gaps
 
 GitHub runs schedules only from the default branch, `main`. The scheduled run
-there only starts the workflow on `staging-novu-ci-20261005`, where the roles
-are trusted, so the daily schedule starts once this workflow file is also on
-`main`. Until then it runs on a push that changes it and on a manual run. The
-scheduled run on `main` also opens or updates the issue when it cannot start the
-release-branch run, or when no release-branch run has reached its report job in
-the last 36 hours (a schedule that stopped, a run that never got a runner, or one
-that died first). A schedule that never fires at all (the file not on `main`, the
-workflow disabled) is not noticed by the workflow itself.
+there only starts the workflow on `staging-novu-ci-20261005`, where the
+release-read role is trusted, so the daily schedule starts once this workflow
+file is also on `main`. Until then it runs on a push that changes it and on a
+manual run. The scheduled run on `main` also opens or updates the issue when it
+cannot start the release-branch run, or when no release-branch run has reached
+its report job in the last 36 hours (a schedule that stopped, a run that never
+got a runner, or one that died first). A schedule that never fires at all (the
+file not on `main`, the workflow disabled) is not noticed by the workflow
+itself.
 
 Not covered: what the release index and the `dev` tfvars do not show. The index
 is what the last deployment verified, not a live ECS read, and the sidecar pin is
