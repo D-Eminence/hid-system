@@ -14185,8 +14185,8 @@ they are built at the recommended options and marked PENDING in the contract.
   codes `partner.*` fixed per member type in `partner.role_grants`.
 - identity-api routes `/api/v1/commercial/partner/*` (partners, on earn.; site product `partner`, kept out of the staff
   products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change. Every partner and invitation
-  request is audited by the interceptor as an `audit.events` row with `actor_type 'system'` (no `@NoAudit()`); no audit
-  constraint changes.
+  request is audited as an `audit.events` row with `actor_type 'system'` and no subject, by the interceptor or, for a
+  request the guard refuses, by the guard (no `@NoAudit()`); no audit constraint changes.
 - notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
 - Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
   `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
