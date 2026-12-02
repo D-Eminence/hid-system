@@ -49,7 +49,9 @@ export function buildSentryOptions(dsn: string, transport?: NodeOptions['transpo
     // Sentry's integration ignores AbortError and would suppress the crash.
     defaultIntegrations: false,
     integrations: [
-      Sentry.onUncaughtExceptionIntegration(),
+      // Its default fatal handler prints the whole error (message included)
+      // to stderr; ours prints only the type, code and SQLSTATE.
+      Sentry.onUncaughtExceptionIntegration({ onFatalError: exitOnUncaughtException }),
     ],
     includeLocalVariables: false,
     // Explicit 0 (rather than undefined) also overrides SENTRY_TRACES_SAMPLE_RATE.
@@ -362,20 +364,73 @@ let exitingOnRejection = false;
  * Replaces Sentry's onUnhandledRejection integration, which silently ignores
  * AbortError (and, by registering a listener, would also disable Node's
  * default crash). Every unhandled rejection is reported through the scrubbed
- * path, flushed for at most 2s, printed to stderr and then the process exits
- * with code 1 exactly like Node's default `--unhandled-rejections=throw`.
+ * path, flushed for at most 2s, summarized on stderr (type, code and SQLSTATE
+ * only: safeErrorSummary) and then the process exits with code 1 like Node's
+ * default `--unhandled-rejections=throw`.
  */
 export async function handleUnhandledRejection(reason: unknown): Promise<void> {
   capture(reason, { type: 'auto.node.onunhandledrejection', handled: false }, { sqlstate: sqlStateOf(reason) });
   if (exitingOnRejection) return;
   exitingOnRejection = true;
   await flushErrorReporting(2_000);
+  writeSafeErrorLine('Unhandled rejection', reason);
+  process.exit(1);
+}
+
+let exitingOnException = false;
+
+/**
+ * Sentry's onFatalError for an uncaught exception (it has already captured
+ * the event): prints the safe summary, flushes for at most 2s and exits 1,
+ * as Node would.
+ */
+export function exitOnUncaughtException(error: unknown): void {
+  if (exitingOnException) return;
+  exitingOnException = true;
+  writeSafeErrorLine('Uncaught exception', error);
+  void flushErrorReporting(2_000).finally(() => process.exit(1));
+}
+
+const SAFE_TYPE = /^[A-Z][A-Za-z0-9_$]{0,99}$/;
+
+/**
+ * What may be logged about an error: its type, its code when CODE_PATTERN
+ * shaped and the SQLSTATE of a node-postgres error, never its message or
+ * stack. A message (Postgres echoes the offending values, a provider echoes a
+ * phone number) or a stack (it starts with the message) can carry patient
+ * data into CloudWatch. E.g. "QueryFailedError code=23505 sqlstate=23505".
+ */
+export function safeErrorSummary(error: unknown): string {
+  // Error-like covers errors from another realm (a DOMException in a VM context).
+  if (!(error instanceof Error) && !(typeof error === 'object' && error !== null
+    && typeof (error as Error).name === 'string' && typeof (error as Error).message === 'string')) return 'NonErrorThrown';
+  let type = 'Error';
   try {
-    process.stderr.write(`${reason instanceof Error ? reason.stack ?? String(reason) : String(reason)}\n`);
+    const { name } = error as Error;
+    const constructorName = (error as Error).constructor?.name ?? '';
+    if (SAFE_TYPE.test(name) && name !== 'Error') type = name;
+    else if (SAFE_TYPE.test(constructorName)) type = constructorName;
+  } catch {
+    // Keep "Error".
+  }
+  const parts = [type];
+  try {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string' && CODE_PATTERN.test(code)) parts.push(`code=${code}`);
+  } catch {
+    // No code.
+  }
+  const sqlstate = sqlStateOf(error);
+  if (sqlstate) parts.push(`sqlstate=${sqlstate}`);
+  return parts.join(' ');
+}
+
+function writeSafeErrorLine(what: string, error: unknown): void {
+  try {
+    process.stderr.write(`${what}: ${safeErrorSummary(error)}\n`);
   } catch {
     // stderr unavailable: still exit.
   }
-  process.exit(1);
 }
 
 function nonErrorThrown(): Error {
@@ -399,6 +454,7 @@ export async function resetErrorReportingForTests(): Promise<void> {
   if (enabled) await loadSentry().close(0).catch(() => false);
   process.removeListener('unhandledRejection', handleUnhandledRejection);
   exitingOnRejection = false;
+  exitingOnException = false;
   lastSent.clear();
   lastMonitoredStart.clear();
   enabled = false;

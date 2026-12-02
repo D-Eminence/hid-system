@@ -9,6 +9,7 @@ import {
   releaseIdFromImage,
   resetErrorReportingForTests,
   resolveImageReleaseId,
+  safeErrorSummary,
 } from '../src';
 
 jest.mock('@sentry/node', () => {
@@ -268,7 +269,7 @@ describe('unhandled rejections', () => {
     const json = JSON.stringify(envelopes[0]);
     expect(json).toContain('"type":"auto.node.onunhandledrejection"');
     expect(json).toContain('"handled":false');
-    expect(stderr).toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith('Unhandled rejection: AbortError\n');
     expect(exit).toHaveBeenCalledWith(1);
     exit.mockRestore();
     stderr.mockRestore();
@@ -277,6 +278,22 @@ describe('unhandled rejections', () => {
   it('is not registered when reporting is disabled', () => {
     expect(initErrorReporting({ service: 'ocr-worker' })).toBe(false);
     expect(process.listeners('unhandledRejection')).not.toContain(handleUnhandledRejection);
+  });
+});
+
+describe('safeErrorSummary', () => {
+  it('keeps the type, a fixed code and a SQLSTATE, never the message', () => {
+    class QueryFailedError extends Error {}
+    expect(safeErrorSummary(new QueryFailedError('Adaeze Okonkwo'))).toBe('QueryFailedError');
+    expect(safeErrorSummary(Object.assign(new Error('duplicate (nin)=(12345678901)'), { code: '23505', severity: 'ERROR' })))
+      .toBe('Error code=23505 sqlstate=23505');
+    expect(safeErrorSummary(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: 'ECONNREFUSED' })))
+      .toBe('Error code=ECONNREFUSED');
+    const named = new Error('x');
+    named.name = 'Adaeze Okonkwo';
+    expect(safeErrorSummary(named)).toBe('Error');
+    expect(safeErrorSummary(Object.assign(new Error('x'), { code: 'patient 12345678901' }))).toBe('Error');
+    expect(safeErrorSummary('Adaeze Okonkwo')).toBe('NonErrorThrown');
   });
 });
 

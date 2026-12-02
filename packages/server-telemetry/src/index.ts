@@ -21,6 +21,8 @@ export {
   resolveImageReleaseId,
   resetErrorReportingForTests,
   handleUnhandledRejection,
+  exitOnUncaughtException,
+  safeErrorSummary,
 } from './reporting';
 export type { ErrorReportingOptions, ServerProblem, CheckInStatus, MonitorSchedule, MonitoredRun } from './reporting';
 export { ErrorReportingInterceptor, isClientError, routeTemplateOf, routeTemplateOfRequest, problemOf } from './interceptor';

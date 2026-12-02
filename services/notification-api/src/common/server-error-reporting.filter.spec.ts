@@ -1,4 +1,4 @@
-import { CanActivate, Controller, Get, Injectable, NotFoundException, ServiceUnavailableException, UseGuards,
+import { CanActivate, Controller, Get, Injectable, Logger, NotFoundException, ServiceUnavailableException, UseGuards,
   type INestApplication } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -61,9 +61,12 @@ describe('ServerErrorReportingFilter', () => {
     expect(report.mock.calls[0]![1]).toEqual({ status: 404, route: '/api/v1/notifications/:id/missing' });
   });
 
-  it('answers an unknown error with Nest\'s generic 500', async () => {
+  it('answers an unknown error with Nest\'s generic 500 and logs its type only', async () => {
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const response = await get('/api/v1/notifications/8f14e45f/broken');
     expect(response).toEqual({ status: 500, body: { statusCode: 500, message: 'Internal server error' } });
     expect(report.mock.calls[0]![1]).toEqual({ status: 500, route: '/api/v1/notifications/:id/broken' });
+    expect(log.mock.calls).toEqual([['Request failed (Error)']]);
+    log.mockRestore();
   });
 });

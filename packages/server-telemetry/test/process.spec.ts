@@ -28,19 +28,28 @@ describe('process crash semantics with reporting enabled', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('EVENT [["TypeError"');
     expect(result.stdout).not.toContain('Adaeze');
-    expect(result.stderr).toContain('TypeError');
+    // Only the type reaches stderr (CloudWatch), never the message.
+    expect(result.stderr).toContain('Uncaught exception: TypeError');
+    expect(result.stderr).not.toContain('Adaeze');
+  });
+
+  it('an uncaught database error prints its type and SQLSTATE, never its message', () => {
+    const result = run(`setTimeout(() => { throw Object.assign(new Error('Key (nin)=(12345678901) already exists'), { name: 'DatabaseError', code: '23505', severity: 'ERROR' }); }, 10);`);
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('Uncaught exception: DatabaseError code=23505 sqlstate=23505');
   });
 
   it('an unhandled AbortError rejection is reported and still crashes with exit code 1', () => {
     const result = run(`Promise.reject(new DOMException('aborted', 'AbortError')); setTimeout(() => {}, 5000);`);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('auto.node.onunhandledrejection');
-    expect(result.stderr).toContain('AbortError');
+    expect(result.stderr).toContain('Unhandled rejection: AbortError');
   });
 
   it('an unhandled plain rejection is reported and still crashes with exit code 1', () => {
-    const result = run(`Promise.reject(new RangeError('x')); setTimeout(() => {}, 5000);`);
+    const result = run(`Promise.reject(new RangeError('Adaeze Okonkwo')); setTimeout(() => {}, 5000);`);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('EVENT [["RangeError"');
+    expect(result.stderr.trim()).toBe('Unhandled rejection: RangeError');
   });
 });
