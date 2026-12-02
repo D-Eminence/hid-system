@@ -352,8 +352,8 @@ const STEPS = {
   'grype-db': 'the Grype vulnerability database could not be downloaded or validated',
   'read-role': 'the release-read role could not be assumed (repository variable PRODUCTION_RELEASE_READ_ROLE_ARN)',
   targets: 'the live production digests could not be read from the release index (see that step for the permission or variable)',
-  'pull-role': 'the ECR pull role could not be assumed',
-  'ecr-login': 'the ECR login for image pulls failed',
+  'ecr-login': 'the ECR login for image pulls failed (the release-read role needs the ECR pull permission '
+    + 'from branch claude/release-read-ecr-pull applied on dev)',
   scan: 'the scan step failed before writing its results',
 };
 

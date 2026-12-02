@@ -157,6 +157,36 @@ test('finalize explains a run that stopped before scanning', () => {
   assert.equal(finalize(directory, {}, {}).status, 'clean');
 });
 
+test('a refused ECR login names the IAM change the release-read role needs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'rescan-'));
+  const results = finalize(directory, { 'self-test': 'success', scanners: 'success', 'grype-db': 'success', 'read-role': 'success',
+    targets: 'success', 'ecr-login': 'failure', scan: 'skipped' }, {});
+  assert.equal(results.status, 'incomplete');
+  assert.match(results.errors[0], /ECR login[\s\S]*release-read role[\s\S]*claude\/release-read-ecr-pull/);
+});
+
+test('the rescan job assumes only the read-only release-read role', () => {
+  const workflow = readFileSync(new URL('../workflows/daily-image-rescan.yml', import.meta.url), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  rescan:\n'), workflow.indexOf('\n  report:\n'));
+  // One configure-aws-credentials step, for the release-read role, with no session policy.
+  assert.equal(workflow.match(/aws-actions\/configure-aws-credentials@/g).length, 1);
+  assert.equal(job.match(/aws-actions\/configure-aws-credentials@/g).length, 1);
+  const roles = [...workflow.matchAll(/role-to-assume:\s*(.+)/g)].map(m => m[1].trim());
+  assert.deepEqual(roles, ["${{ vars.PRODUCTION_RELEASE_READ_ROLE_ARN || 'arn:aws:iam::659225405023:role/hid-staging-github-release-read' }}"]);
+  const code = job.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+  assert.ok(!/inline-session-policy|managed-session-policies|ecr-build|pull-role/.test(code));
+  // Both AWS calls take the release-read session's credentials, and nothing else does.
+  const uses = [...job.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]);
+  assert.deepEqual(uses, ['read-role', 'read-role']);
+  assert.match(job, /- id: ecr-login[\s\S]*AWS_SESSION_TOKEN: \$\{\{ steps\.read-role\.outputs\.aws-session-token \}\}/);
+  assert.match(job, /output-env-credentials: false/);
+  // Run steps still start without the OIDC request variables, and only this job may request a token.
+  assert.match(job, /shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash/);
+  assert.equal(workflow.match(/id-token: write/g).length, 1);
+  assert.ok(job.includes('id-token: write'));
+  assert.ok(!/"pull-role"/.test(workflow));
+});
+
 test('the public summary and issue carry the status alone', () => {
   const results = { run_url: 'run', images: [{ ...image('ehr-api', [finding]), revision: 'c'.repeat(40), image_uri: 'x@sha256:' + 'a'.repeat(64) },
     image('lab-api', [], 'ECR refused the pull')], index: { version_id: 'v7' } };

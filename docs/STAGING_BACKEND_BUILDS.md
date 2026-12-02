@@ -623,32 +623,46 @@ each image's own revision next to the rules' revision so the two can be told apa
 
 ### Access
 
-The release-read role (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
-`hid-staging-github-release-read`) reads the index; it needs the repository
-variable `RELEASE_KMS_KEY_ARN`, which the rollback workflow also needs. It trusts
-the backend repository's `staging-novu-ci-20261005` branch and the frontend
-repository's `main` branch. The pulls use `hid-staging-github-ecr-build`, the only
-existing role with ECR read access, which trusts the `staging-novu-ci-20261005`
-and `staging` branches. Its session here is narrowed by an inline session policy
-to `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`
-and `ecr:BatchCheckLayerAvailability`, so that session cannot push.
+The job's only AWS role is the read-only release-read role
+(`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
+`hid-staging-github-release-read`), assumed once for both of its AWS calls: it
+reads the release index (`s3:GetObject` on `production/current.json` and
+`kms:Decrypt` through S3; the repository variable `RELEASE_KMS_KEY_ARN`, which
+the rollback workflow also needs, names the key) and pulls the images
+(`ecr:GetAuthorizationToken`, and `ecr:BatchGetImage`,
+`ecr:GetDownloadUrlForLayer` and `ecr:BatchCheckLayerAvailability` on the
+`staging/hid/*` workload repositories). It cannot push an image, write the
+release state or deploy. It trusts the backend repository's
+`staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
+No build or deploy role is used, and no session policy is involved.
 
-That does not stop the job from pushing. The rescan job has `id-token: write`
-for the two `configure-aws-credentials` steps, and any step in it that is taken
-over (a scanner, the Grype database, image content) can reach the job's OIDC
-token through the runner and assume `hid-staging-github-ecr-build` directly,
-without the session policy, with its full push rights on `staging/hid/*`. The
-gate's own scanners run in a job without `id-token`. The workflow starts every
-`run` step without the OIDC request variables, so no tool picks the token up from
-its environment, but that is a mitigation, not a boundary: a step runs as a user
-with passwordless sudo on the runner. Splitting the job does not help without a
-private way to hand the pulled images to a scanner job, and artifacts and caches
-of a public repository are not private. Closing it needs an IAM change on `dev`:
-give the pulls a role that can only pull (for example add the four ECR read
-actions above on `staging/hid/*` to the release-read role) and stop
-`hid-staging-github-ecr-build` from trusting every workflow on the release
-branch, for example by adding the workflow (`job_workflow_ref`) to the OIDC
-subject the role trusts, so only `production-backend-images.yml` can assume it.
+The ECR pull permission is an IAM change on `dev`, branch
+`claude/release-read-ecr-pull`, which adds those four ECR actions to the
+release-read role's existing inline policy (one policy updated in place; see
+infra/DEVOPS_HANDOVER.md there, "Release-read role: image pulls for the daily
+rescan"). It must be applied to production before the rescan can pull: until
+then the ECR login step is refused, and the run reports itself incomplete,
+with the tracking issue saying no assurance was given.
+
+The rescan job has `id-token: write` for its one `configure-aws-credentials`
+step. The workflow starts every `run` step without the OIDC request variables,
+so no tool picks the token up from its environment, but that is a mitigation,
+not a boundary: a step that is taken over (a scanner, the Grype database, image
+content) runs as a user with passwordless sudo on the runner and can reach the
+token through it. The gate's own scanners run in a job without `id-token`.
+
+What such a step can do with the token is set by the roles that trust it, not
+by the workflow. The release-read role gives it only what the job already
+does. But the build role `hid-staging-github-ecr-build` (`infra/github-builds`
+on `dev`) trusts every workflow on `staging-novu-ci-20261005` and `staging`,
+and this job's token carries that branch subject, so a taken-over step can
+still assume the build role and push to `staging/hid/*`. Using only the
+release-read role here removes the build role from this workflow; it does not
+close that path. Closing it needs a second IAM change on `dev`: narrow the
+build role's trust to its own workflows (for example by adding
+`job_workflow_ref` to the OIDC subject it trusts, so only
+`production-backend-images.yml` and `staging-backend-images.yml` can assume
+it).
 
 ### Schedule and gaps
 

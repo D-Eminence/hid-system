@@ -93,12 +93,17 @@ jobs:
     # The release gate's scanners and the production images are ARM64.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
-    # id-token is needed by the two configure-aws-credentials steps only. Every
-    # run step, the scanners included, starts without the OIDC request variables
-    # (the default shell below), so a tool cannot pick up the job's token from
-    # its environment. That is not a boundary: code that takes over a step can
-    # still reach the token through the runner, and with it assume the build role
-    # with its push rights. See the docs for the IAM change that closes this.
+    # id-token is needed by the one configure-aws-credentials step only. The
+    # job's only AWS role is the read-only release-read role: the release index
+    # read (S3 and KMS through S3) and image pulls from ECR, no push, write or
+    # deploy. Every run step, the scanners included, starts without the OIDC
+    # request variables (the default shell below), so a tool cannot pick up the
+    # job's token from its environment. That is a mitigation, not a boundary:
+    # code that takes over a step can still reach the token through the runner.
+    # The release-read role then gives it only what the job does, but the build
+    # role hid-staging-github-ecr-build still trusts every workflow on this
+    # branch, so the token can assume it and push until its trust is narrowed
+    # on dev. See the docs, "Access".
     permissions:
       contents: read
       id-token: write
@@ -149,13 +154,15 @@ jobs:
           GRYPE_DB_AUTO_UPDATE=false GRYPE_DB_VALIDATE_AGE=true grype db status --output json > "$RESCAN_DIR/grype-db-status.json"
           cat "$RESCAN_DIR/grype-db-status.json"
       # Credentials go to step outputs (masked), not the job environment, so only
-      # the two steps that call AWS hold them; the scanners never do.
+      # the two steps that call AWS hold them; the scanners never do. The pulls
+      # need the ECR permission that branch claude/release-read-ecr-pull adds to
+      # this role on dev; until that is applied the ECR login is refused.
       - id: read-role
-        name: Assume the existing release-read role (release index metadata only)
+        name: Assume the read-only release-read role (release index read and ECR pull only)
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
         with:
           role-to-assume: ${{ vars.PRODUCTION_RELEASE_READ_ROLE_ARN || 'arn:aws:iam::659225405023:role/hid-staging-github-release-read' }}
-          role-session-name: daily-image-rescan-index
+          role-session-name: daily-image-rescan
           aws-region: eu-west-1
           role-duration-seconds: 900
           output-credentials: true
@@ -171,29 +178,12 @@ jobs:
         run: |
           python3 .github/scripts/live_production_images.py "$RESCAN_DIR/live-images.json" \
             terraform-dev/infra/terraform/environments/production.tfvars "$(git -C terraform-dev rev-parse HEAD)"
-      - id: pull-role
-        name: Assume the existing ECR role, narrowed to image pulls by a session policy
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
-        with:
-          role-to-assume: arn:aws:iam::659225405023:role/hid-staging-github-ecr-build
-          role-session-name: daily-image-rescan-pull
-          aws-region: eu-west-1
-          role-duration-seconds: 900
-          output-credentials: true
-          output-env-credentials: false
-          # This session can do only what both this policy and the role allow:
-          # pull, never push. The role itself can push; see the job comment.
-          inline-session-policy: >-
-            {"Version":"2012-10-17","Statement":[
-            {"Effect":"Allow","Action":"ecr:GetAuthorizationToken","Resource":"*"},
-            {"Effect":"Allow","Action":["ecr:BatchGetImage","ecr:GetDownloadUrlForLayer","ecr:BatchCheckLayerAvailability"],
-            "Resource":"arn:aws:ecr:eu-west-1:659225405023:repository/staging/hid/*"}]}
       - id: ecr-login
-        name: Log Docker in to ECR for pulls
+        name: Log Docker in to ECR for pulls (release-read role)
         env:
-          AWS_ACCESS_KEY_ID: ${{ steps.pull-role.outputs.aws-access-key-id }}
-          AWS_SECRET_ACCESS_KEY: ${{ steps.pull-role.outputs.aws-secret-access-key }}
-          AWS_SESSION_TOKEN: ${{ steps.pull-role.outputs.aws-session-token }}
+          AWS_ACCESS_KEY_ID: ${{ steps.read-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.read-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.read-role.outputs.aws-session-token }}
         run: |
           test "$(aws sts get-caller-identity --region eu-west-1 --query Account --output text)" = '659225405023'
           aws ecr get-login-password --region eu-west-1 \
@@ -214,7 +204,7 @@ jobs:
             {"sidecar-pin":"${{ steps.sidecar-pin.outcome }}",
             "self-test":"${{ steps.self-test.outcome }}","scanners":"${{ steps.scanners.outcome }}",
             "grype-db":"${{ steps.grype-db.outcome }}","read-role":"${{ steps.read-role.outcome }}",
-            "targets":"${{ steps.targets.outcome }}","pull-role":"${{ steps.pull-role.outcome }}",
+            "targets":"${{ steps.targets.outcome }}",
             "ecr-login":"${{ steps.ecr-login.outcome }}","scan":"${{ steps.scan.outcome }}"}
         run: |
           docker logout 659225405023.dkr.ecr.eu-west-1.amazonaws.com || true
