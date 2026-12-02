@@ -15,25 +15,29 @@ const reviewed = JSON.parse(reviewedText)
 const NOW = new Date('2026-12-02T12:00:00Z')
 const MINIMATCH_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch'
 
-// Shaped like `npm --prefix infra/aws audit --json` on the lockfile as of 2026-12-02.
-const minimatchAdvisory = (changes = {}) => ({ source: 1244012, name: 'minimatch', dependency: 'minimatch',
+// Copied from `npm --prefix infra/aws audit --json` on the lockfile as of
+// 2026-12-02 (aws-cdk-lib 2.273.0, bundled minimatch 10.2.5).
+const FIX = { name: 'aws-cdk-lib', version: '2.278.0', isSemVerMajor: false }
+const minimatchAdvisory = (changes = {}) => ({ source: 1244623, name: 'minimatch', dependency: 'minimatch',
   title: 'minimatch has potential denial of service via globparts amplification', url: 'https://github.com/advisories/GHSA-g3hv-75wg-m249',
   severity: 'moderate', cwe: ['CWE-405'], cvss: { score: 0, vectorString: null }, range: '>=7.0.0 <11.0.1', ...changes })
 const escapeAdvisory = () => ({ source: 1251034, name: 'minimatch', dependency: 'minimatch',
-  title: 'minimatch escape() does not escape all glob metacharacters', url: 'https://github.com/advisories/GHSA-c859-jr93-m5j4',
-  severity: 'moderate', cwe: ['CWE-116'], cvss: { score: 0, vectorString: null }, range: '>=7.4.0 <=11.0.7' })
+  title: 'minimatch: minimatch.escape() output matches more or less than the literal input', url: 'https://github.com/advisories/GHSA-c859-jr93-m5j4',
+  severity: 'moderate', cwe: ['CWE-116'], cvss: { score: 5.4, vectorString: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N' }, range: '>=7.4.0 <=11.0.7' })
 function report(vulnerabilities) {
   const counts = Object.fromEntries(SEVERITIES.map(severity => [severity, 0]))
   for (const vulnerability of Object.values(vulnerabilities)) counts[vulnerability.severity] += 1
   return { auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: { ...counts, total: Object.keys(vulnerabilities).length },
     dependencies: { prod: 26, dev: 33, optional: 27, peer: 0, peerOptional: 0, total: 58 } } }
 }
-const cdk = () => ({ name: 'aws-cdk-lib', severity: 'moderate', isDirect: true, via: ['minimatch'], effects: [], range: '*', nodes: ['node_modules/aws-cdk-lib'], fixAvailable: false })
+const cdk = () => ({ name: 'aws-cdk-lib', severity: 'moderate', isDirect: true, via: ['minimatch'], effects: [], range: '2.240.0 - 2.277.0',
+  nodes: ['node_modules/aws-cdk-lib'], fixAvailable: { ...FIX } })
 const minimatch = (advisory = minimatchAdvisory(), nodes = [MINIMATCH_PATH]) => ({ name: 'minimatch', severity: advisory.severity, isDirect: false,
   via: [advisory], effects: ['aws-cdk-lib'], range: advisory.range, nodes, fixAvailable: false })
 // The real minimatch entry carries both advisories; awsMinimatch varies the
 // first one (and the installed paths) and keeps the second as npm reports it.
-const awsMinimatch = (advisory = minimatchAdvisory(), nodes = [MINIMATCH_PATH]) => ({ ...minimatch(advisory, nodes), via: [advisory, escapeAdvisory()] })
+const awsMinimatch = (advisory = minimatchAdvisory(), nodes = [MINIMATCH_PATH]) => ({ ...minimatch(advisory, nodes), via: [advisory, escapeAdvisory()],
+  range: '7.0.0 - 11.0.7', fixAvailable: { ...FIX } })
 const awsReport = () => report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch() })
 const lowAdvisory = (severity = 'low') => ({ name: 'tiny-glob', severity, isDirect: false, via: [{ source: 1, name: 'tiny-glob', dependency: 'tiny-glob',
   title: 'Lower-severity advisory', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', severity, cwe: [], cvss: { score: 0, vectorString: null }, range: '<2.0.0' }],
@@ -95,12 +99,15 @@ test('an expired exception fails from 00:00 UTC on expires_at, whichever directo
     assert.equal(result.ok, false)
     assert.match(failuresOf(result), /expired exception: GHSA-g3hv-75wg-m249 minimatch .* expired on 2027-01-01/)
     assert.match(failuresOf(result), /expired exception: GHSA-c859-jr93-m5j4 minimatch .* expired on 2027-01-01/)
+    // An expired entry no longer counts as covering anything.
+    assert.deepEqual(result.covered, [])
   }
   const other = entry({ directory: 'infra/cloudflare', id: 'GHSA-2222-3333-4444', approved_at: '2026-10-01', expires_at: '2026-11-10' })
   const result = evaluate(awsReport(), withEntries(...reviewedEntries(), other))
   assert.equal(result.ok, false)
   assert.match(failuresOf(result), /expired exception: GHSA-2222-3333-4444 .* in infra\/cloudflare/)
   assert.equal(result.failures.length, 1, failuresOf(result))
+  assert.deepEqual(result.covered.map(({ finding }) => finding.id), ['GHSA-g3hv-75wg-m249', 'GHSA-c859-jr93-m5j4'])
 })
 
 test('a stale exception fails rather than warns', () => {
@@ -211,6 +218,7 @@ test('main audits the named directory with npm audit --json and fails closed', (
   const expired = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) }, reviewedText, new Date('2027-01-01T00:00:00Z'))
   assert.equal(expired.code, 1)
   assert.match(expired.err, /expired exception/)
+  assert.doesNotMatch(expired.out, /covered:/)
   const npmFailed = run(['infra/aws'], { status: 1, stdout: '{"error":{"code":"E503","summary":"registry unavailable"}}' })
   assert.equal(npmFailed.code, 1)
   assert.match(npmFailed.err, /npm audit failed: E503: registry unavailable\nnpm audit gate failed for infra\/aws/)

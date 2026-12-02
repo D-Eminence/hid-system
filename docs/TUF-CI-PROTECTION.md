@@ -499,9 +499,9 @@ moderate and that one installed path, approved 2026-12-02 and expiring
 
 This is a stopgap, not the fix. The real fix is aws-cdk-lib 2.278.0, which
 bundles minimatch 11.0.9 (outside both vulnerable ranges); the release branch
-(`staging-novu-ci-20261005`) already uses it and needs no exception. main keeps
-aws-cdk-lib 2.273.0 for now only because its audit tests are built around these
-entries.
+(`staging-novu-ci-20261005`) already uses it and needs no exception. main stays
+on aws-cdk-lib 2.273.0 for now because the owner chose on 2026-12-02 to renew
+the exception for 30 days rather than upgrade main now.
 
 Before 1 January 2027, either move main's infra/aws to aws-cdk-lib 2.278.0 or
 later and delete both entries (left in place they fail as stale), or have the
