@@ -12,7 +12,9 @@ own PR, and records the change in section 17.
 
 Lines marked **PENDING Q-Rn (recommended option assumed)** or **PENDING Q-Dn (recommended option assumed)** rest on a
 question that the database and release reviewer (Q-R) or the data protection officer (Q-D) has not answered yet. They
-are built at the recommended option. When the answer comes, only the lines carrying that marker change.
+are built at the recommended option. When the answer comes, only the lines carrying that marker change. A marker on a
+heading, or on the line that introduces a table or code block, covers everything under it up to the next heading of
+the same or a higher level.
 
 Contents:
 1. Scope
@@ -101,11 +103,28 @@ the recommended options. Q010: earn@ & earn2@". "Q010" is read as Q-O10.
 **Hosts.** Production `earn.healthidentitydirectory.com`, staging `earn.staging.healthidentitydirectory.com`. Admin
 screens stay on the admin. hosts.
 
-**Site product.** identity-api adds `SiteProduct = StaffProduct | 'partner'` in `src/auth/product-gate.ts`, used only
-by `PRODUCT_HOSTS` (both earn hosts), the refresh-token product segment and the JWT `product` claim. `'partner'` is not
-in `StaffProduct`, `STAFF_PRODUCTS`, `administratorProducts()`, `productsForFacilities()` or
-`facilityAdmittedOnProduct`. earn. is not an SSO client host. `session_kind` stays `staff`; the JWT shape and token
-lifetimes do not change.
+**Site product.** identity-api adds `SiteProduct = StaffProduct | 'partner'` and `isSiteProduct()` in
+`src/auth/product-gate.ts`. `PRODUCT_HOSTS` maps both earn hosts to `'partner'`, and `productForOrigin()` returns
+`SiteProduct | undefined`. `'partner'` is not in `StaffProduct`, `STAFF_PRODUCTS`, `administratorProducts()`,
+`productsForFacilities()` or `facilityAdmittedOnProduct`. earn. is not an SSO client host. `session_kind` stays
+`staff`; the JWT shape and token lifetimes do not change.
+
+Code that carries a product today as `StaffProduct` and must take `SiteProduct` (L2), or every earn. session dies on its
+first request or refresh:
+- `src/auth/token.service.ts`: the access-token check (`isStaffProduct(payload.product)` refuses "Invalid product",
+  and the returned claims keep the product only through `isStaffProduct`) uses `isSiteProduct`; `refreshProduct()`
+  reads the refresh-token segment through `isSiteProduct`; the `product` of `SessionEventMetadata`, `eventProduct()`,
+  `newRefreshToken()`, the access-token signer and `resolveActor()` widen to `SiteProduct`.
+- `src/common/request-context.ts`: `ActorContext.products` becomes `readonly SiteProduct[]` (the partner actor has
+  `products: ['partner']`).
+- `src/auth/current-staff-context.service.ts`: `StaffResolution.product` becomes `SiteProduct`; the partner branch
+  (4.5) runs first, so `'partner'` never reaches `facilityAdmittedOnProduct` or `ProductNotAuthorisedProblem`.
+- Every `productForOrigin()` caller handles `'partner'`: `auth.controller.ts` `selectFacility` passes a product to
+  `facilityAdmittedOnProduct` only when `isStaffProduct(product)` (on earn. the guard has already refused it: the
+  handler is not `@PartnerAllowed()`); the login-failure audit details and `session-success-audit.ts` may record
+  `partner`; `sso/sso-config.ts` `staffSiteProblem` keeps refusing a staff SSO client on an earn origin ("is the
+  partner product's site"), and no SSO client id is `partner`; `sso/sso.service.ts` never sees an earn origin, as no
+  staff client has one.
 
 **Turnstile actions.** `partner-login`, `partner-reset`, `partner-invitation`, admitted on both earn hosts
 (`ACTIONS_BY_DEPLOYMENT`), in the `LoginDto` and `StartOtpDto` action enums. `otp.controller.ts` maps `partner-reset`
@@ -120,11 +139,25 @@ environment; recorded in the release declaration like `COMMERCIAL_BILLING_ENABLE
     invitation and raises HP503 `PARTNER_UNAVAILABLE` for any other, before anything is written.
 - Off: the admin routes of section 10 are served to holders of the platform codes (so the QA network can be set up),
   except that `POST /members` and `POST /members/:memberId/invitation` pass `requested_qa_only = true` (a non-QA member
-  is refused 503 `PARTNER_UNAVAILABLE`) and `POST /imports` answers 503 `PARTNER_UNAVAILABLE`.
+  is refused 503 `PARTNER_UNAVAILABLE`; PENDING Q-R6 (recommended option assumed)) and `POST /imports` answers 503
+  `PARTNER_UNAVAILABLE`.
 - On: every route is served to everyone the route admits.
 - A database without the EARN files: every route in sections 8 to 10 answers 503 `PARTNER_UNAVAILABLE`. identity-api
   checks `to_regprocedure('partner.session_member(uuid)')` once at start-up and per request while the flag is on or a
   QA member is signing in.
+
+**Through the gateway (Q-O1 A: no gateway change).** `gateway/nginx.conf.template` sends `/api/v1/commercial/partner/`
+and `/api/v1/admin/partners/` to identity-api through the `^~ /api/v1/commercial/` and `^~ /api/v1/admin/` locations,
+which keep the server-level `error_page 502 503 504 = @upstream_unavailable` with `proxy_intercept_errors on`
+(`proxy-headers.conf`); only the ehr-api locations pass their own 503 through (Q299 A). So every 503 identity-api sends
+on these paths (flag off, schema missing, database failure, HP503) reaches a browser as the gateway's 503
+`UPSTREAM_UNAVAILABLE` ("A required platform service is temporarily unavailable."), never as `PARTNER_UNAVAILABLE`.
+- partner-web and the admin screens branch on HTTP 503, whatever its `code`: one "The Partner Hub is not available
+  right now. Try again later." state. They never need to tell "not open yet" from an outage.
+- identity-api still answers `PARTNER_UNAVAILABLE`; its specs, direct callers inside the VPC and the logs see that
+  code, and every row of this contract that names it stays true at identity-api.
+- Passing the code through needs gateway locations for the two prefixes with `error_page 502 504` (as Q299 A did for
+  ehr-api), a gateway byte change and an OpenVEX re-binding: a new owner question, not part of EARN-1.
 
 **`PARTNER_OPS_EMAIL`** (notification-api, CDK task environment): the ops mailbox of section 11
 (`partners@healthidentitydirectory.com`, Q-O7 A).
@@ -154,7 +187,14 @@ admits earn. as an origin for ehr-api, lab-api and pharmacy-api; their guards st
 - New roles (`auth.roles (code, description)`): `partner_admin` "Partner administrator: manages the partner network
   and its configuration; records no money" and `partner_finance_admin` "Partner finance administrator: records
   partner transactions, adjustments and payments; changes no configuration".
-- Seven role rows: platform_super_admin 3, partner_admin 2, partner_finance_admin 2.
+- Nine role rows (`auth.role_permissions`): platform_super_admin the 3 partner codes; partner_admin
+  `platform.admin.access`, `platform.partner.read`, `platform.partner.manage`; partner_finance_admin
+  `platform.admin.access`, `platform.partner.read`, `platform.partner.ledger`. The existing
+  `platform_super_admin → platform.admin.access` row (0027) is not touched. Every grantable platform role holds
+  `platform.admin.access` (0027), and every admin route, `partner.admin_caller`, the admin session in
+  `current-staff-context.service.ts` and 0064's `audit.authorize_platform_event` trigger
+  (`PLATFORM_AUDIT_AUTHORITY_REQUIRED`) require it, so without it an account holding only a new role is refused
+  everywhere.
 - `auth.admin_change_platform_role` (0064) is replaced, md5-pinned, by a version whose allowed list is the six roles
   plus `partner_admin` and `partner_finance_admin`. `platform_admin` stays refused. The admin-web role picker lists the
   two new roles.
@@ -168,11 +208,11 @@ admits earn. as an origin for ehr-api, lab-api and pharmacy-api; their guards st
 | `partner.self.read` | yes | yes | own member, services, categories, overview, activity |
 | `partner.self.write` | yes | yes | own name, phone, state, city, address |
 | `partner.agreement.accept` | yes | yes | read the current agreement and accept it |
-| `partner.lead.read` | yes | yes | own leads (a master: also the direct team's); transactions on them |
+| `partner.lead.read` | yes | yes | own leads (a master: also the direct team's, with their contact fields: PENDING Q-D5 (recommended option assumed)); transactions on them |
 | `partner.lead.write` | yes | yes | create and edit those leads |
 | `partner.earnings.read` | yes | yes | own commissions, adjustments, payments, allocations |
 | `partner.report.read` | yes | yes | the seven report kinds (finance kinds own only) |
-| `partner.team.read` | yes | no | direct agents: details, leads, earned totals, invitation status, agreement state; team transactions without notes or recorder |
+| `partner.team.read` | yes | no | direct agents: details (email and phone included), leads (contact fields included), earned totals, invitation status, agreement state; team transactions without notes or recorder. PENDING Q-D5 (recommended option assumed) |
 | `partner.team.invite` | yes | no | create and invite a field agent under self; resend its invitation |
 | `partner.team.write` | yes | no | agents' name, phone, state, city, address |
 
@@ -193,7 +233,8 @@ On an earn. host, `current-staff-context.service.ts` takes the partner branch be
 verified-staff check. PENDING Q-R4 (recommended option assumed).
 - `partner.session_member(account)` returns a row: the actor is `accountOnly: true`, `products: ['partner']`,
   `platformRoles: []`, `platformPermissions: []`, and
-  `partner: { memberId, memberType, permissions, agreementAccepted, isQa }`.
+  `partner: { memberId, memberType, permissions, agreementAccepted, isQa }` (`isQa`: PENDING Q-R6 (recommended
+  option assumed)).
 - It returns no row and `partner.account_is_partner(account)` is true: 401 `PARTNER_NOT_ACTIVE` ("Your partner access
   is not active. Contact Health ID.").
 - It returns no row and the account is not a partner: the generic staff 401 ("Staff account or facility membership is
@@ -214,7 +255,12 @@ object above. Guard: `@PartnerAllowed()` (deny by default) and `@RequirePartnerP
 
 ### 5.1 Conventions
 
-- `create schema partner`, owned by the applier; `revoke all on schema partner from public`.
+- `create schema partner`, owned by the applier; `revoke all on schema partner from public`; `grant usage on schema
+  partner to hid_identity_runtime, hid_schema_test_runtime` (and no other role). Calling a function in a schema needs
+  USAGE on it even when the function is SECURITY DEFINER, and without it identity-api's start-up probe
+  `to_regprocedure('partner.session_member(uuid)')` reads null and every route answers 503. The grant sits beside the
+  EXECUTE grants (section 6), as `grant usage on schema commercial` does in `runtime-grants.sql` and in 0158 and
+  0159's `do $grants$`.
 - Every table: `enable` and `force row level security`, one policy `partner_owner_rows for all using (current_user =
   <migrator>) with check (current_user = <migrator>)`, `revoke all ... from public`, no privilege for any runtime role.
   PENDING Q-R2 (recommended option assumed).
@@ -268,22 +314,25 @@ Seeded with its one row.
 | `notes` | text | not null, default '', ≤ 2000; admin only |
 | `status` | text | not null, default 'active', `in ('active','inactive')` |
 | `joined_on` | date | not null, default Lagos today |
-| `is_qa` | boolean | not null, default false, immutable |
+| `is_qa` | boolean | not null, default false, immutable. PENDING Q-R6 (recommended option assumed) |
 | `created_by_account_id` | uuid | null (null for imports and the QA seed) |
 | `row_version` | bigint | not null, default 1 |
 | `created_at`, `updated_at` | timestamptz | not null |
 
 - CHECK `members_parent_ck`: `parent_member_id is null or (member_type = 'field' and parent_member_id <> id)`.
-- Trigger `partner.members_guard()` (pinned): `id`, `member_type`, `email`, `is_qa` and `created_at` never change;
-  `account_id` changes only from null to a value.
+- Trigger `partner.members_guard()` (pinned): `id`, `member_type`, `is_qa` and `created_at` never change; `account_id`
+  changes only from null to a value; `email` changes only while `account_id` is null before and after the update (the
+  admin correction of a mistyped invitation address, section 6.4 `admin_member_update`).
 - Trigger `partner.members_hierarchy()` (pinned), fired only when `parent_member_id`, `member_type` or `status`
-  changes (insert included): a parent must be an active master with the same `is_qa` (HP422 `PARENT_NOT_ACTIVE_MASTER`);
+  changes (insert included): a parent must be an active master (HP422 `PARENT_NOT_ACTIVE_MASTER`) with the same
+  `is_qa` (PENDING Q-R6 (recommended option assumed));
   setting a master inactive while it has active agents is refused (HP409 `MASTER_HAS_AGENTS`) unless the same command
   has already moved them (section 6.4, `agentDisposition`).
 - Index on `parent_member_id`.
 - Once `account_id` is set, the account's email is authoritative everywhere (display, notifications, duplicate
   checks); `members.email` stays the invitation address.
-- An `is_qa` member's `email` must pass `identity.sealed_qa_recipient(text)` (HP422 `QA_ADDRESS_REQUIRED`).
+- An `is_qa` member's `email` must pass `identity.sealed_qa_recipient(text)` (HP422 `QA_ADDRESS_REQUIRED`). PENDING
+  Q-R6 (recommended option assumed)
 
 **`partner.member_parent_history`** (append-only)
 
@@ -329,8 +378,16 @@ parent on day d is the row with the greatest `valid_from <= d`, ties broken by t
   An invitation past `expires_at` is set `expired` by the next function that reads it.
 - A pending invitation with `failed_attempts = 5` is locked until it is resent.
 - No plaintext token or code and no plain sha256 is stored. HMAC-SHA-256 with the `OTP_HMAC_KEY_B64` key over
-  `'partner-invitation\0' || label || ('\0' || part)...`, hex: label `link` with parts invitation id, token, email;
-  label `email-code` with parts email, code.
+  `'partner-invitation\0' || label || ('\0' || part)...`, hex, as `staff-invitations.service.ts` `hmac()` does: label
+  `link` with parts invitation id, token; label `email-code` with parts email, code, where email is the invitation
+  address as stored (`lower(btrim(...))`, normalised by identity-api the same way before hashing). The link is bound
+  to the email through its invitation row, which holds it.
+- identity-api generates the invitation id (`randomUUID()`, as staff invitations do) with the token and code, so it
+  can compute both HMACs before the write, and passes the id to the write function (`requested_invitation_id`). On a
+  resend it reads the invitation address first, in the same transaction, from the route's read function
+  (`partner.member_get` or `partner.admin_member_get`: `email` of an unlinked member is the invitation address) and
+  passes it as `requested_email`; the write refuses HP412 `VERSION_CONFLICT` (field `email`) when it is no longer the
+  member's address. On `POST /invitations/open` the link pair needs no email, and the code pair carries its own.
 
 **`partner.role_grants`** (append-only): `member_type text not null in ('master','field')`, `code text not null`,
 primary key `(member_type, code)`. The 17 rows of 4.3.
@@ -570,23 +627,52 @@ earnedKobo − sum of its non-reversed allocations. `facilities` = count of its 
 
 All are `security definer`, `set search_path = pg_catalog, pg_temp`, owned by the applier. Helpers (6.1) are revoked
 from public and granted to no one. The 66 functions of 6.2 to 6.4 are granted EXECUTE to `hid_identity_runtime` and
-`hid_schema_test_runtime` only, in `services/ehr-api/database/runtime-grants.sql` (unguarded block, PENDING Q-R5
-(recommended option assumed)) and in each EARN file's `do $grants$`. `runtime-roles.integration.sql` lists every
-signature.
+`hid_schema_test_runtime` only, beside `grant usage on schema partner` to the same two roles (5.1), in
+`services/ehr-api/database/runtime-grants.sql` (unguarded block, PENDING Q-R5 (recommended option assumed)) and in
+each EARN file's `do $grants$`. `runtime-roles.integration.sql` lists every signature and the schema USAGE.
 
 **Errors.** SQLSTATE class `HP`. The message is the problem code; `detail` is null or JSON such as
 `{"field": "reason"}` or `{"reason": "NO_ACTIVE_AGREEMENT"}`. Codes used: HP400, HP403, HP404, HP409, HP410, HP412,
 HP422, HP428, HP429, HP503. (HP410, HP429 and HP503 are added to the design's list for the invitation routes and the
 QA bypass.) identity-api maps HPnnn to HTTP nnn with the message as `code` (section 7).
 
-**Writes.** Every write function takes `requested_key text, requested_sha256 text` (the request's `Idempotency-Key`
-and identity-api's request hash) as its last two arguments. A replay with the same key and hash returns the first
-result with `"replayed": true`; the same key with another hash is HP409 `IDEMPOTENCY_KEY_REUSED`. A function that
-updates a row takes `requested_row_version bigint` (the If-Match value); a mismatch is HP412 `VERSION_CONFLICT`.
+**Writes.** Every write function of 6.3 and 6.4 takes `requested_key text, requested_sha256 text` (the request's
+`Idempotency-Key` and identity-api's request hash) as its last two arguments. The writes of 6.2 (`invitation_open`,
+`invitation_accept`, `invitation_send_result`, `audit_refusal`) take no key: they serve routes without one (section 8)
+or run after another command. A function that updates a row takes `requested_row_version bigint` (the If-Match
+value); a mismatch is HP412 `VERSION_CONFLICT`.
 
-**Returns.** Every function of 6.3 and 6.4 returns `jsonb` whose value is exactly the response body of its route
-(sections 9 and 10), camelCase, so the service passes it through unchanged. Page arguments: `requested_page integer`
-(≥ 1), `requested_page_size integer` (1–200); out of range is HP400 `VALIDATION_FAILED`.
+**Replays.** `partner.commands` stores the resource id only, as `commercial.commands` does. A replay (same key, same
+hash) writes nothing and answers the first call's status with the resource's **current** representation and
+`"replayed": true`, built the same way as a first answer. Ids in it are the first call's; state fields (`rowVersion`,
+`earnedKobo`, `outstandingKobo`, `allocations`, `isActive`, a row body after a PATCH) are as of the replay, not of the
+first call. Clients treat a replay as the first call's success and re-read the resource for current figures. The same
+key with another hash is HP409 `IDEMPOTENCY_KEY_REUSED`.
+
+**Returns.** Every function of 6.3 and 6.4 returns `jsonb`, camelCase. All but six return exactly the response body
+of their route (sections 9 and 10), which the service passes through unchanged. Page arguments: `requested_page
+integer` (≥ 1), `requested_page_size integer` (1–200); out of range is HP400 `VALIDATION_FAILED`.
+
+The six functions whose route sends email (`member_invite`, `invitation_resend`, `admin_member_create`,
+`admin_invitation_resend`, `agreement_accept`, `admin_record_payment`) return an internal envelope
+`{"body": {...}, "notify": {...} | null}`. identity-api commits, sends what `notify` describes (sections 8 and 11),
+completes `body` where stated, and answers `body`; `notify` never reaches a client and is never logged.
+
+| Function | `body` | `notify` |
+|---|---|---|
+| `member_invite`, `admin_member_create` | `{id, invitationId, invitationSent, replayed}` | first call: `{invitationId, recipient, memberType, expiresAt, sendCount}` (`recipient` the invitation address); replay: null |
+| `invitation_resend`, `admin_invitation_resend` | `{invitationId, invitationSent, replayed}` | as above |
+| `agreement_accept` | `{acceptanceId, version, acceptedAt, replayed}` | first call and replay: `{partner: {recipient, acceptanceId, version, title, effectiveOn, bodySha256, acceptedAt}, ops: {acceptanceId, memberId, version, acceptedAt}}` (`recipient` the account's email) |
+| `admin_record_payment` | `{id, allocations, replayed}` | first call and replay: `{paymentId, recipient}` (`recipient` the payee's account email, or null when the member has no account: nothing is sent) |
+
+- `invitationSent` in `body` is set by the function to `last_sent_at is not null` for that invitation (so false on a
+  first call). When `notify` is present identity-api replaces it with the send's outcome (true only when
+  notification-api accepted the email), after recording that outcome with `partner.invitation_send_result`.
+- A replay of an invitation write never sends: the first call's plaintext token and code exist only in that call, so
+  `notify` is null and `invitationSent` reports whether the first send was delivered. When it is false the screens
+  offer "Resend", which issues fresh secrets.
+- The agreement and payment notifications are rebuilt on a replay and sent again with the same notification keys
+  (section 11), so a send that failed the first time is completed and a delivered one is not repeated.
 
 ### 6.1 Internal helpers (no grant)
 
@@ -602,7 +688,7 @@ updates a row takes `requested_row_version bigint` (the If-Match value); a misma
 | `partner.record_event(actor_kind text, actor_account_id uuid, actor_member_id uuid, scope_member_id uuid, scope_kind text, action text, entity_type text, entity_id uuid, details jsonb)` | uuid | refuses a `Kobo` key on a team event |
 | `partner.command_replay(requested_key text, requested_sha256 text, requested_command text)` | uuid (resource id) or null | HP409 `IDEMPOTENCY_KEY_REUSED` |
 | `partner.command_record(requested_key text, requested_sha256 text, requested_command text, resource_id uuid)` | void | |
-| `partner.invitation_issue(member uuid, created_by_account uuid, created_by_member uuid, token_hmac text, code_hmac text, key_version text)` | partner.invitations | cancels the member's pending invitation; HP409 `ALREADY_ACCEPTED` when the member has an account; caps of 8.4: HP429 `INVITE_LIMIT` |
+| `partner.invitation_issue(member uuid, invitation uuid, created_by_account uuid, created_by_member uuid, token_hmac text, code_hmac text, key_version text)` | partner.invitations | inserts the invitation with the id identity-api generated (5.2) and `email` = the member's invitation address; cancels the member's pending invitation; HP409 `ALREADY_ACCEPTED` when the member has an account; caps of 8.4: HP429 `INVITE_LIMIT` |
 | `partner.resolve_rate(member uuid, service uuid, on_day date, scope text)` | table (commission_type text, commission_value bigint, rule_id uuid) | the active rule with the greatest `effective_from <= on_day`; for `direct` only, else the service default (rule_id null); overrides never fall back |
 | `partner.override_beneficiary(member uuid, on_day date)` | uuid | the parent on that day from `member_parent_history` (Q-O9 A) |
 | `partner.compute_commissions(lead uuid, service uuid, amount_kobo bigint, on_day date)` | jsonb | the preview rows and their hash (6.4, `admin_preview`); shared by preview and record |
@@ -621,14 +707,15 @@ updates a row takes `requested_row_version bigint` (the If-Match value); a misma
 | 1 | `partner.session_member(requested_account_id uuid)` | table (member_id uuid, member_type text, permissions text[], agreement_accepted boolean, reporting_master_name text, is_qa boolean): one row only when the account is active and the member and its parent (if any) are active; else no row | none |
 | 2 | `partner.account_is_partner(requested_account_id uuid)` | boolean: a member row has this `account_id`, whatever its status | none |
 | 3 | `partner.invitation_pending_for(requested_invitation_id uuid, requested_account_id uuid)` | boolean: the invitation is pending, unexpired, unlocked, its member has no account, and its email equals the account's email | none |
-| 4 | `partner.invitation_open(requested_invitation_id uuid, requested_token_hmac text, requested_email text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean)` | table (outcome text, invitation_id uuid, member_type text, member_name text, inviter_name text, email text, link_required boolean, expires_at timestamptz) | see below |
+| 4 | `partner.invitation_open(requested_invitation_id uuid, requested_token_hmac text, requested_email text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean)` (`requested_qa_only`: PENDING Q-R6 (recommended option assumed), here and in #5, #33, #35) | table (outcome text, invitation_id uuid, member_type text, member_name text, inviter_name text, email text, link_required boolean, expires_at timestamptz) | see below |
 | 5 | `partner.invitation_accept(requested_invitation_id uuid, requested_account_id uuid, requested_mode text, requested_qa_only boolean)` | table (member_id uuid, member_type text) | see below |
 | 6 | `partner.invitation_send_result(requested_invitation_id uuid, requested_delivered boolean)` | void: sets `last_sent_at` when delivered, else adds 1 to `undeliverable_count` | HP404 `INVITATION_NOT_FOUND` |
 | 7 | `partner.audit_refusal(requested_action text, requested_code text, requested_resource_id uuid)` | void: one refusal row (section 12) after a rolled-back command; runs with the refused request's actor, not `system:auth` | none |
 
 `invitation_open`:
-- Exactly one pair is given: `(requested_invitation_id, requested_token_hmac)` or `(requested_email,
-  requested_code_hmac)`; otherwise HP400 `VALIDATION_FAILED`.
+- Exactly one pair is given: `(requested_invitation_id, requested_token_hmac)` (the `link` HMAC over id and token,
+  computable from the fragment alone) or `(requested_email, requested_code_hmac)`; otherwise HP400
+  `VALIDATION_FAILED`.
 - With `requested_qa_only` true and an invitation whose member is not QA: HP503 `PARTNER_UNAVAILABLE`, nothing written.
 - It does not raise for the outcomes below, so the attempt counter commits. `outcome` is one of `opened`,
   `not_found`, `expired`, `used`, `locked`; only `opened` fills the other columns.
@@ -661,9 +748,9 @@ updates a row takes `requested_row_version bigint` (the If-Match value); a misma
 | 11 | `partner.overview()` | `partner.self.read` | GET `/overview` |
 | 12 | `partner.members_list(requested_filters jsonb, requested_page integer, requested_page_size integer)` | `partner.self.read` | GET `/members` |
 | 13 | `partner.member_get(requested_member_id uuid)` | `partner.self.read` | GET `/members/:memberId` |
-| 14 | `partner.member_invite(requested_member jsonb, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text, requested_sha256 text)` | `partner.team.invite` | POST `/members` |
+| 14 | `partner.member_invite(requested_member jsonb, requested_invitation_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text, requested_sha256 text)` | `partner.team.invite` | POST `/members` |
 | 15 | `partner.member_update(requested_member_id uuid, requested_changes jsonb, requested_row_version bigint, requested_key text, requested_sha256 text)` | `partner.self.write` (own) or `partner.team.write` (agent) | PATCH `/members/:memberId` |
-| 16 | `partner.invitation_resend(requested_member_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text, requested_sha256 text)` | `partner.team.invite` | POST `/members/:memberId/invitation` |
+| 16 | `partner.invitation_resend(requested_member_id uuid, requested_email text, requested_invitation_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text, requested_sha256 text)` | `partner.team.invite` | POST `/members/:memberId/invitation` |
 | 17 | `partner.leads_list(requested_filters jsonb, requested_page integer, requested_page_size integer)` | `partner.lead.read` | GET `/leads` |
 | 18 | `partner.lead_get(requested_lead_id uuid)` | `partner.lead.read` | GET `/leads/:leadId` |
 | 19 | `partner.lead_create(requested_lead jsonb, requested_service_ids uuid[], requested_key text, requested_sha256 text)` | `partner.lead.write` | POST `/leads` |
@@ -679,8 +766,13 @@ updates a row takes `requested_row_version bigint` (the If-Match value); a misma
 | 29 | `partner.report(requested_kind text, requested_filters jsonb)` | `partner.report.read` | GET `/reports/:kind` |
 
 Rules beyond the route tables:
-- `member_invite` forces `member_type='field'`, `parent_member_id` = the caller and `is_qa` = the caller's `is_qa`;
-  writes the member, its first `member_parent_history` row and the invitation (`invitation_issue`).
+- `member_invite` forces `member_type='field'`, `parent_member_id` = the caller and `is_qa` = the caller's `is_qa`
+  (PENDING Q-R6 (recommended option assumed)); writes the member, its first `member_parent_history` row and the
+  invitation (`invitation_issue` with `requested_invitation_id`). The code HMAC is over the body's `email`, normalised.
+- `invitation_resend`: the member must be one of the caller's direct agents (else HP404 `MEMBER_NOT_FOUND`) with no
+  account (HP409 `ALREADY_ACCEPTED`); `requested_email` must equal its invitation address (HP412 `VERSION_CONFLICT`,
+  field `email`). identity-api reads that address first with `partner.member_get` (5.2).
+- `member_invite`, `invitation_resend` and `agreement_accept` return the internal envelope of section 6 ("Returns").
 - `member_update` on the caller's own member takes only `fullName`, `phone`, `state`, `city`, `address`; on an agent the
   same (needs `partner.team.write`). Any other key is HP400 `VALIDATION_FAILED`.
 - `lead_create` / `lead_update`: `memberId` must be in `visible_members()` and active (HP422 `MEMBER_INACTIVE`); for a
@@ -704,9 +796,9 @@ Rules beyond the route tables:
 | 30 | `partner.admin_overview(requested_filters jsonb)` | read | GET `/overview` |
 | 31 | `partner.admin_members_list(requested_filters jsonb, requested_page integer, requested_page_size integer)` | read | GET `/members` |
 | 32 | `partner.admin_member_get(requested_member_id uuid)` | read | GET `/members/:memberId` |
-| 33 | `partner.admin_member_create(requested_member jsonb, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean, requested_key text, requested_sha256 text)` | manage | POST `/members` |
+| 33 | `partner.admin_member_create(requested_member jsonb, requested_invitation_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean, requested_key text, requested_sha256 text)` | manage | POST `/members` |
 | 34 | `partner.admin_member_update(requested_member_id uuid, requested_changes jsonb, requested_row_version bigint, requested_key text, requested_sha256 text)` | manage | PATCH `/members/:memberId` |
-| 35 | `partner.admin_invitation_resend(requested_member_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean, requested_key text, requested_sha256 text)` | manage | POST `/members/:memberId/invitation` |
+| 35 | `partner.admin_invitation_resend(requested_member_id uuid, requested_email text, requested_invitation_id uuid, requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_qa_only boolean, requested_key text, requested_sha256 text)` | manage | POST `/members/:memberId/invitation` |
 | 36 | `partner.admin_services_list()` | read | GET `/services` |
 | 37 | `partner.admin_services_save(requested_service_id uuid, requested_service jsonb, requested_row_version bigint, requested_key text, requested_sha256 text)` | manage | POST `/services` (id and version null), PATCH `/services/:serviceId` |
 | 38 | `partner.admin_categories_list()` | read | GET `/categories` |
@@ -742,14 +834,29 @@ Rules beyond the route tables:
 "read", "manage" and "ledger" are `platform.partner.read`, `platform.partner.manage` and `platform.partner.ledger`.
 
 Rules beyond the route tables:
-- `admin_member_create`: a `field` member may have a parent (an active master with the same `is_qa`); a master never.
-  `isQa` true needs a QA address (HP422 `QA_ADDRESS_REQUIRED`). With `requested_qa_only` true a non-QA member is HP503
+- `admin_member_create`: a `field` member may have a parent (an active master); a master never. PENDING Q-R6
+  (recommended option assumed) for the rest of this item's QA rules: the parent has the same `is_qa`; `isQa` true
+  needs a QA address (HP422 `QA_ADDRESS_REQUIRED`); with `requested_qa_only` true a non-QA member is HP503
   `PARTNER_UNAVAILABLE`. An `initialRule` writes a `direct` percentage rule effective Lagos today and a revision.
-  Ends with `validate_rates()` under the ledger lock.
+  Ends with `validate_rates()` under the ledger lock. The invitation is issued with `requested_invitation_id`; the code
+  HMAC is over the body's `email`, normalised.
+- `admin_invitation_resend`: HP404 `MEMBER_NOT_FOUND`; HP409 `ALREADY_ACCEPTED` when the member has an account;
+  `requested_email` must equal the member's invitation address (HP412 `VERSION_CONFLICT`, field `email`). identity-api
+  reads that address first with `partner.admin_member_get` (5.2).
+- `admin_member_create`, `admin_invitation_resend` and `admin_record_payment` return the internal envelope of section
+  6 ("Returns").
 - `admin_member_update`: a parent or status change writes `member_parent_history` (parent) and runs
   `validate_rates()` under the ledger lock. Setting a master `inactive` while it has active agents needs
   `agentDisposition` (`{"action": "reassign", "masterId": uuid}` or `{"action": "independent"}`), applied to every
   active agent in the same transaction with their history rows; without it HP409 `MASTER_HAS_AGENTS`.
+- `admin_member_update` with `email` (correcting a mistyped invitation address; admin only, partners cannot): refused
+  HP409 `ALREADY_ACCEPTED` once the member has an account (the account's email is then authoritative and changes
+  through Identity's email-change flow); HP409 `EMAIL_IN_USE` when another member has the address; the QA address
+  rule above for an `is_qa` member (PENDING Q-R6 (recommended option assumed)). The new address is stored
+  `lower(btrim)`. The member's pending invitation, if any, is set `cancelled` in the same transaction (event
+  `invitation.cancelled`; its secrets were bound to the old address), and the admin then resends to the new address.
+  The per-address cap of 8.4 counts the new address afresh; the per-inviter caps still count the cancelled
+  invitation. Event `member.updated` carries `{"emailChanged": true}`, never either address.
 - `admin_services_save` and `admin_rules_save` end with `validate_rates()`. `admin_rules_save` writes a revision every
   time. A duplicate `(member, service, scope, effectiveFrom)` is HP409 `RULE_EXISTS`; a duplicate service or category
   name is HP409 `NAME_IN_USE`.
@@ -772,14 +879,19 @@ Rules beyond the route tables:
 - `admin_record_transaction` takes the ledger lock, recomputes, and refuses a different hash with HP409
   `PREVIEW_STALE` (nothing written); `reference` in use is HP409 `REFERENCE_IN_USE`. It writes the transaction, its
   commissions, a team event `transaction.recorded` (no amount) and finance events `commission.created`.
-- `admin_adjust`: the new earned must not fall below allocated (HP422 `ADJUSTMENT_BELOW_ALLOCATED`); reason under 5
-  characters is HP400 `VALIDATION_FAILED` field `reason`.
+- `admin_adjust`: the new earned must not fall below allocated (HP422 `ADJUSTMENT_BELOW_ALLOCATED`); a reason whose
+  `btrim` is under 5 characters is HP422 `REASON_TOO_SHORT` with detail `{"field": "reason", "minLength": 5}`, which
+  identity-api answers as 422 with `errors: [{field: "reason", messages: ["Give a reason of at least 5
+  characters."]}]` (design defect 15: "returned as an HP422 field error"). The DTO checks only that `reason` is a
+  string of at most 500 characters, so the minimum is never a 400.
 - `admin_record_payment`: member exists; `paymentDate` not after Lagos today (HP422 `DATE_IN_FUTURE`); eligible
   commissions are the member's with outstanding > 0, all of them (FIFO by `commissions.created_at, id`) or the given
   ids in that same order; a given id that is not the member's or has nothing outstanding is HP422
   `COMMISSION_NOT_ELIGIBLE`; an amount above the eligible outstanding is HP422 `PAYMENT_EXCEEDS_OUTSTANDING`; the
   amount is allocated in full. `reference` in use is HP409 `REFERENCE_IN_USE`.
-- `admin_reverse_payment`: HP409 `PAYMENT_ALREADY_REVERSED`; reason under 10 characters HP400 `VALIDATION_FAILED`.
+- `admin_reverse_payment`: HP409 `PAYMENT_ALREADY_REVERSED`; a reason whose `btrim` is under 10 characters is HP422
+  `REASON_TOO_SHORT` with detail `{"field": "reason", "minLength": 10}`, answered as for `admin_adjust` (the DTO
+  checks a string of at most 1000 characters).
 - `admin_agreement_publish`: version taken HP409 `AGREEMENT_VERSION_EXISTS`; `sequence` = the greatest + 1; inactive.
 - `admin_agreement_activate`: HP404 `AGREEMENT_NOT_FOUND`; HP409 `AGREEMENT_ALREADY_ACTIVE`; HP409
   `AGREEMENT_SEQUENCE` when an active version has a higher sequence.
@@ -787,14 +899,16 @@ Rules beyond the route tables:
 
 ## 7. API conventions and problems
 
-- Module `services/identity-api/src/partner/`: `partner-invitations.controller.ts` (`@NoAudit()`),
-  `partner.controller.ts` (`@NoAudit()`), `partner-admin.controller.ts` (`@AuditAction('admin.partner.…')` on every
-  handler), services, DTOs, `partner-invitation-secrets.ts`, `partner-session.ts`, `partner-notifications.ts`.
+- Module `services/identity-api/src/partner/`: `partner-invitations.controller.ts` (`@NoAudit()`, PENDING Q-R1
+  (recommended option assumed)), `partner.controller.ts` (`@NoAudit()`, PENDING Q-R1 (recommended option assumed)),
+  `partner-admin.controller.ts` (`@AuditAction('admin.partner.…')` on every handler), services, DTOs,
+  `partner-invitation-secrets.ts`, `partner-session.ts`, `partner-notifications.ts`.
 - Partner routes run with `accountOnlyContext(request)` (no facility; purpose `healthcare-operations`). Admin routes run
   in `withPlatformTransaction`.
-- Writes need the CSRF check and `Idempotency-Key` (`^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$`). `POST
-  /commission-previews` writes nothing and needs no key. PATCH, PUT and DELETE need `If-Match: <rowVersion>`. A
-  replayed write answers its first status with `"replayed": true` in the body.
+- Writes in sections 9 and 10 need the CSRF check and `Idempotency-Key` (`^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$`).
+  `POST /commission-previews` writes nothing and needs no key. PATCH, PUT and DELETE need `If-Match: <rowVersion>`. A
+  replayed write answers its first status with the resource's current representation and `"replayed": true` (section
+  6, "Replays"). The invitation routes of section 8 take no `Idempotency-Key` (8.2 to 8.4 say why).
 - Problems are `application/problem+json`: `{type, title, status, detail, instance, correlationId, code, errors?}`
   plus extension members where named (`reason`). Screens branch on `code`.
 - Money is integer kobo in JSON numbers (`...Kobo`). Rates are `{commissionType, commissionValue}`: basis points for
@@ -815,10 +929,10 @@ Common problems (every route that can raise them):
 | 403 | `PERMISSION_DENIED` | admin route: missing platform code |
 | 404 | `<THING>_NOT_FOUND` | not found or outside the caller's scope |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | same key, other request |
-| 412 | `VERSION_CONFLICT` | If-Match is not the current `rowVersion` |
+| 412 | `VERSION_CONFLICT` | If-Match is not the current `rowVersion`; on a resend, the invitation address changed since it was read (field `email`) |
 | 428 | `IF_MATCH_REQUIRED` | PATCH, PUT or DELETE without If-Match |
 | 428 | `PARTNER_AGREEMENT_REQUIRED` | the agreement gate; extension `reason`: `NO_ACTIVE_AGREEMENT` or `NOT_ACCEPTED` |
-| 503 | `PARTNER_UNAVAILABLE` | flag off for a non-QA caller, schema missing, or database failure |
+| 503 | `PARTNER_UNAVAILABLE` | flag off for a non-QA caller, schema missing, or database failure. Browsers receive the gateway's 503 `UPSTREAM_UNAVAILABLE` instead (section 3, "Through the gateway"); screens branch on the status |
 
 Domain problems:
 
@@ -838,9 +952,9 @@ Domain problems:
 | 404 | `REPORT_NOT_FOUND` | unknown report kind |
 | 409 | `INVITATION_USED` | `invitation_open` (`used`), `invitation_accept` |
 | 409 | `LINK_REQUIRED` | POST `invitations/accept` when an account already uses the email |
-| 409 | `ALREADY_ACCEPTED` | resend for a member with an account |
+| 409 | `ALREADY_ACCEPTED` | resend for a member with an account; admin `email` change once the member has an account |
 | 409 | `ACCOUNT_ALREADY_PARTNER` | `invitation_accept` |
-| 409 | `EMAIL_IN_USE` | member create or invite: a member already has the email |
+| 409 | `EMAIL_IN_USE` | member create or invite, admin `email` change: another member already has the email |
 | 409 | `POTENTIAL_DUPLICATE` | lead create or update |
 | 409 | `MASTER_HAS_AGENTS` | `admin_member_update` |
 | 409 | `NAME_IN_USE` | service or category save |
@@ -856,7 +970,8 @@ Domain problems:
 | 410 | `INVITATION_EXPIRED` | `invitation_open` (`expired`), `invitation_accept` |
 | 422 | `AGREEMENT_HASH_MISMATCH` | `agreement_accept`: `bodySha256` is not the version's |
 | 422 | `PARENT_NOT_ACTIVE_MASTER` | member create or update |
-| 422 | `QA_ADDRESS_REQUIRED` | QA member without a QA address |
+| 422 | `QA_ADDRESS_REQUIRED` | QA member without a QA address (PENDING Q-R6 (recommended option assumed)) |
+| 422 | `REASON_TOO_SHORT` | `admin_adjust` (under 5), `admin_reverse_payment` (under 10); `errors` names `reason` |
 | 422 | `MEMBER_INACTIVE` | lead attribution, preview, transaction |
 | 422 | `CATEGORY_INACTIVE`, `SERVICE_INACTIVE` | lead save |
 | 422 | `DATE_IN_FUTURE` | lead `registeredOn`, transaction or payment date |
@@ -871,13 +986,15 @@ Domain problems:
 | 422 | `LINK_MISMATCH`, `APPLICATION_NOT_APPROVED` | `admin_lead_link` |
 | 422 | `REPORT_TOO_LARGE` | a report above 10 000 rows (narrow the filters) |
 | 422 | `IMPORT_INVALID` | `admin_import`; `errors` names the first failing path |
-| 422 | `IMPORT_SHA_MISMATCH` | `admin_import`: the document's hash is not `documentSha256` |
+| 422 | `IMPORT_SHA_MISMATCH` | identity-api, before `admin_import`: the JCS hash of `document` is not `documentSha256` (15.2) |
 | 429 | `INVITATION_LOCKED` | `invitation_open` (`locked`), `invitation_accept` |
 | 429 | `INVITE_LIMIT` | invite, create or resend over a cap of 8.4 |
 
 ## 8. Routes: invitations
 
-`@Controller('commercial/partner/invitations') @NoAudit()`. The Origin is checked against `CORS_ORIGINS`.
+`@Controller('commercial/partner/invitations') @NoAudit()` (`@NoAudit()`: PENDING Q-R1 (recommended option assumed)).
+The Origin is checked against `CORS_ORIGINS`. None of these routes takes an `Idempotency-Key`; each says why a retry is
+safe without one.
 
 ### 8.1 The link and the secrets
 
@@ -903,19 +1020,22 @@ Domain problems:
 ```
 `needsPassword` is `!linkRequired`. Problems: 404 `INVITATION_NOT_FOUND` (also every email+code mismatch, counted), 410
 `INVITATION_EXPIRED`, 409 `INVITATION_USED`, 429 `INVITATION_LOCKED`, 503 `PARTNER_UNAVAILABLE`, the Turnstile
-problems. Function 4.
+problems. Function 4. No `Idempotency-Key`: it creates nothing; a retry is another attempt, counted like the first.
 
 ### 8.3 `POST /api/v1/commercial/partner/invitations/accept`
 
 `@Public()`, new address only. Body `{ "password": "string" }` (at least 12 characters, and Identity's password policy)
 plus the cookie. identity-api creates the account and calls function 5 with `new_account` in one transaction. 200
 `{ "accepted": true }`; the cookie is cleared; no session is issued. Problems: 409 `LINK_REQUIRED`, 400
-`VALIDATION_FAILED` (`password`), and function 5's.
+`VALIDATION_FAILED` (`password`), and function 5's. No `Idempotency-Key`: the invitation is single use, so a retry
+after a success answers 409 `INVITATION_USED`, which the screen shows as "Already accepted: sign in".
 
 ### 8.4 `POST /api/v1/commercial/partner/invitations/accept-signed-in`
 
-`@AccountOnlyAllowed() @PartnerAllowed()`, the pending-invitation actor. Body `{}` plus the cookie and CSRF. Function 5
-with `signed_in`. 200 `{ "accepted": true }`; the cookie is cleared; the next `GET /auth/session` carries the member.
+`@AccountOnlyAllowed() @PartnerAllowed()`, the pending-invitation actor (PENDING Q-R4 (recommended option assumed)).
+Body `{}` plus the cookie and CSRF; no `Idempotency-Key` (single use, as 8.3: a retry after a success answers 409
+`INVITATION_USED`, and the next `GET /auth/session` already carries the member). Function 5 with `signed_in`. 200
+`{ "accepted": true }`; the cookie is cleared; the next `GET /auth/session` carries the member.
 Problems: 403 `INVITATION_EMAIL_MISMATCH`, 403 `ACCOUNT_NOT_ELIGIBLE` (PENDING Q-D9 (recommended option assumed)), and
 function 5's.
 
@@ -924,9 +1044,12 @@ function 5's.
 pauses after 10 undeliverable results (the sum of `undeliverable_count` over its invitations of the last 30 days).
 Over any cap: 429 `INVITE_LIMIT`.
 
-**Send.** After the command commits, identity-api calls notification-api `partner-invitation` (section 11) with key
-`partner-invitation:<invitationId>:<sendCount>` and then `partner.invitation_send_result`. A failed send leaves the
-invitation pending; the response says `invitationSent: false` and the screens offer "Resend".
+**Send.** After the command commits, identity-api calls notification-api `partner-invitation` (section 11) with the
+function's `notify` (section 6, "Returns": `recipient`, `memberType`, `invitationId`, `expiresAt`) plus the plaintext
+token and code it generated for this call, under key `partner-invitation:<invitationId>:<sendCount>`, then records
+the outcome with `partner.invitation_send_result` in a second transaction, and answers `invitationSent` with that
+outcome. A failed send leaves the invitation pending; the response says `invitationSent: false` and the screens offer
+"Resend". A replay sends nothing (section 6).
 
 **Sign-in and recovery** use the existing routes: `POST /api/v1/auth/login` (`turnstileAction: "partner-login"`),
 `GET /api/v1/auth/session`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `POST /api/v1/auth/otp/start`,
@@ -935,9 +1058,10 @@ MFA route (Q-O3 A).
 
 ## 9. Routes: partner
 
-`@Controller('commercial/partner') @FacilityOptional() @AccountOnlyAllowed() @PartnerAllowed() @NoAudit()`. Base path
-`/api/v1/commercial/partner`. Every route needs a partner session with the code named; every route except `/me`,
-`/agreement` and `/agreement/acceptances` also passes the agreement gate (428 `PARTNER_AGREEMENT_REQUIRED`).
+`@Controller('commercial/partner') @FacilityOptional() @AccountOnlyAllowed() @PartnerAllowed() @NoAudit()` (`@NoAudit()`:
+PENDING Q-R1 (recommended option assumed)). Base path `/api/v1/commercial/partner`. Every route needs a partner session
+with the code named; every route except `/me`, `/agreement` and `/agreement/acceptances` also passes the agreement
+gate (428 `PARTNER_AGREEMENT_REQUIRED`).
 
 Shared shapes:
 ```ts
@@ -968,7 +1092,8 @@ type PaymentRow = { id: string; paymentDate: Day; amountKobo: Kobo; paymentMetho
   serviceName: string; earningKind: 'direct' | 'override'; amountKobo: Kobo }[] };
 ```
 `email` is the linked account's email once linked. `invitationStatus` `locked` is a pending invitation with 5 failed
-attempts; `none` is a member never invited (an import). `earnedKobo` of an agent is visible to its master (PENDING Q-D5
+attempts; `none` is a member never invited (an import). A master sees its agents' `MemberRow` with `email`, `phone`
+and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail` and `contactPhone` (PENDING Q-D5
 (recommended option assumed)); payments, allocations and commission rows of others never are.
 
 | Method and path | Code | Request | 2xx response | Function |
@@ -1004,7 +1129,7 @@ day), inclusive. Problems: section 7.
 
 | Kind | Scope | Filters | Row |
 |---|---|---|---|
-| `aggregator-list` | visible | from/to on `joinedOn`, memberId | `{memberId, fullName, email, phone, memberType, manager: string ("Independent" when none), status, joinedOn}` |
+| `aggregator-list` | visible | from/to on `joinedOn`, memberId | `{memberId, fullName, email, phone, memberType, manager: string ("Independent" when none), status, joinedOn}` (a master's agents' `email` and `phone`: PENDING Q-D5 (recommended option assumed)) |
 | `aggregator-performance` | visible | from/to on `joinedOn`, memberId | `{memberId, fullName, facilities, onboarded, earnedKobo}` |
 | `facility-registrations` | visible | from/to on `registeredOn`, memberId, categoryId, serviceId, onboardingStatus | `{leadId, name, categoryName, memberName, onboardingStatus, registeredOn, linkedToCustomer}` |
 | `onboarding-conversions` | visible | as above | the row above plus `converted: boolean` |
@@ -1037,8 +1162,9 @@ type AdminPaymentRow = PaymentRow & { memberId: string; memberName: string; note
 type PreviewRow = { memberId: string; memberName: string; earningKind: 'direct' | 'override';
   commissionType: 'percentage' | 'fixed'; commissionValue: number; commissionAmountKobo: Kobo };
 ```
-List filters common to admin lists: `includeQa` (default `false`: QA members and their rows are left out), `memberId`,
-`status`, `q`, `from`, `to`, `page`, `pageSize`.
+List filters common to admin lists: `includeQa` (default `false`: QA members and their rows are left out; PENDING Q-R6
+(recommended option assumed), as are `isQa` in `AdminMemberRow` and in the `POST /members` body), `memberId`, `status`,
+`q`, `from`, `to`, `page`, `pageSize`.
 
 | Method and path | Code | `@AuditAction` | Request | 2xx response | Function |
 |---|---|---|---|---|---|
@@ -1046,7 +1172,7 @@ List filters common to admin lists: `includeQa` (default `false`: QA members and
 | GET `/members` | read | `admin.partner.member.list` | | 200 `Page<AdminMemberRow>` | 31 |
 | GET `/members/:memberId` | read | `admin.partner.member.read` | | 200 `AdminMemberRow & {parentHistory: [{parentMemberId, validFrom}], acceptances: [{version, acceptedAt}]}` | 32 |
 | POST `/members` | manage | `admin.partner.member.create` | `{fullName, email, phone, memberType, parentMemberId?, state, city, address, notes?, isQa?, initialRule?: {serviceId, directPercentBasisPoints}}` | 201 `{id, invitationId, invitationSent, replayed}` | 33 |
-| PATCH `/members/:memberId` | manage; If-Match | `admin.partner.member.update` | `{fullName?, phone?, state?, city?, address?, notes?, parentMemberId?: string \| null, status?, agentDisposition?}` | 200 `AdminMemberRow` | 34 |
+| PATCH `/members/:memberId` | manage; If-Match | `admin.partner.member.update` | `{fullName?, email?, phone?, state?, city?, address?, notes?, parentMemberId?: string \| null, status?, agentDisposition?}` (`email` only while the member has no account; 6.4) | 200 `AdminMemberRow` | 34 |
 | POST `/members/:memberId/invitation` | manage | `admin.partner.invitation.resend` | `{}` | 202 `{invitationId, invitationSent, replayed}` | 35 |
 | GET `/services` | read | `admin.partner.service.list` | | 200 `{items: [{id, name, description, productCode, commissionType, defaultCommissionValue, status, rowVersion}]}` | 36 |
 | POST `/services` | manage | `admin.partner.service.create` | `{name, description, productCode, commissionType, defaultCommissionValue, status}` | 201 the service | 37 |
@@ -1068,11 +1194,11 @@ List filters common to admin lists: `includeQa` (default `false`: QA members and
 | GET `/transactions` | read | `admin.partner.transaction.list` | | 200 `Page<AdminTransactionRow>` | 50 |
 | POST `/transactions` | ledger | `admin.partner.transaction.record` | `{leadId, serviceId, description, amountKobo, transactionDate, reference?, notes?, expectedPreviewSha256}` | 201 `{id, commissions: [{id, memberId, earningKind, commissionAmountKobo}], replayed}` | 51 |
 | GET `/commissions?memberId&paymentStatus&from&to` | read | `admin.partner.commission.list` | | 200 `Page<EarningRow & {memberId, memberName}>` | 52 |
-| POST `/commissions/:commissionId/adjustments` | ledger | `admin.partner.adjustment.record` | `{amountKobo, reason}` | 201 `{id, commissionId, earnedKobo, outstandingKobo, replayed}` | 53 |
+| POST `/commissions/:commissionId/adjustments` | ledger | `admin.partner.adjustment.record` | `{amountKobo, reason}` (`reason` ≥ 5, else 422 `REASON_TOO_SHORT`) | 201 `{id, commissionId, earnedKobo, outstandingKobo, replayed}` | 53 |
 | GET `/payments` | read | `admin.partner.payment.list` | | 200 `Page<AdminPaymentRow>` | 54 |
 | GET `/payments/:paymentId` | read | `admin.partner.payment.read` | | 200 `AdminPaymentRow` | 55 |
 | POST `/payments` | ledger | `admin.partner.payment.record` | `{memberId, amountKobo, paymentDate, paymentMethod, reference?, notes?, commissionIds?}` | 201 `{id, allocations: [{commissionId, amountKobo}], replayed}` | 56 |
-| POST `/payments/:paymentId/reversal` | ledger | `admin.partner.payment.reverse` | `{reason}` (≥ 10) | 201 `{paymentId, reversedAt, replayed}` | 57 |
+| POST `/payments/:paymentId/reversal` | ledger | `admin.partner.payment.reverse` | `{reason}` (≥ 10, else 422 `REASON_TOO_SHORT`) | 201 `{paymentId, reversedAt, replayed}` | 57 |
 | GET `/agreements` | read | `admin.partner.agreement.list` | | 200 `{items: [{version, sequence, title, effectiveOn, bodySha256, requiresReacceptance, isActive, publishedAt}], currentVersion}` | 58 |
 | POST `/agreements` | manage | `admin.partner.agreement.publish` | `{version, title, effectiveOn, bodyMarkdown, requiresReacceptance}` | 201 `{version, sequence, bodySha256, isActive: false, replayed}` | 59 |
 | POST `/agreements/:version/activate` | manage | `admin.partner.agreement.activate` | `{}` | 200 `{version, sequence, isActive: true, replayed}` | 60 |
@@ -1081,7 +1207,7 @@ List filters common to admin lists: `includeQa` (default `false`: QA members and
 | PUT `/settings` | manage; If-Match | `admin.partner.settings.update` | `{organizationName, supportEmail, agreementRequired}` | 200 the settings | 63 |
 | GET `/activity?memberId&action&from&to` | read | `admin.partner.event.list` | | 200 `Page<Event & {actorAccountId, scopeMemberId}>` | 64 |
 | GET `/reports/:kind?…&includeQa` | read | `admin.partner.report.read` | | 200 `{kind, rows}`: the kinds of 9.1 over every member, finance kinds included | 65 |
-| POST `/imports` | ledger and manage | `admin.partner.import.load` | `{documentSha256, document}` (route body limit 16 MiB) | 201 section 15.2 | 66 |
+| POST `/imports` | ledger and manage | `admin.partner.import.load` | `{documentSha256, document}` (whole body at most 1 MiB; 15.2) | 201 section 15.2 | 66 |
 
 `agentDisposition` is `{"action": "reassign", "masterId": "uuid"}` or `{"action": "independent"}`. `parentMemberId:
 null` makes a field agent independent. Problems: section 7.
@@ -1090,11 +1216,19 @@ null` makes a field agent independent. Problems: section 7.
 
 Only identity-api calls these, through `WorkloadAuthService` (headers `x-hid-internal-caller`,
 `x-hid-service-authorization`, `x-hid-service-token`). Each route is built as `appointment-notice` / `staff-invitation`:
-a DTO, a fixed template in `src/providers/partner-emails.ts` using `email-layout.ts`, `@Post(...) @HttpCode(202)`, an
+a DTO, a fixed plain-text template in `src/providers/partner-emails.ts`, `@Post(...) @HttpCode(202)`, an
 `Idempotency-Key` header (`^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$`), `validateRecipient('email', ...)`, an optional
 `plan`, a service method, and a client method in identity-api's `notification-otp.client.ts`. Answer: 202 `{requestId,
 outcome, primary: {provider, outcome, safeCode}, fallback?}`. An older notification-api answers 404; identity-api
 records it as not sent.
+
+The three templates are **plain text** (`MessageContent` with `subject` and `text`, no HTML part), as
+`staffInvitationContent` in `provider.types.ts` is for the staff invitation, the precedent for a link plus a code.
+They do not use `email-layout.ts`: its header rules out links ("Inline styles only, no images and no links") and
+`HidEmail` has no link element, while every partner email carries one (the invitation link, the sign-in origin, the
+admin-console link). Changing the shared layout is not part of EARN-1. Every link is written out in full on its own
+line. identity-api fills each DTO from the function's `notify` (section 6, "Returns"), plus the plaintext token and
+code for an invitation.
 
 `StaffSite` gains `partner`: production `https://earn.healthidentitydirectory.com`, staging
 `https://earn.staging.healthidentitydirectory.com`, development `http://localhost:5173`. The ops email's admin link
@@ -1104,7 +1238,7 @@ uses a fixed admin origin beside it: production `https://admin.healthidentitydir
 | Route | DTO | Key | Template (subject; content) |
 |---|---|---|---|
 | POST `/api/v1/notifications/partner-invitation` | `{channel: 'email', recipient, memberType: 'master' \| 'field', invitationId (uuid), token (^[A-Za-z0-9_-]{43}$), code (^\d{8}$), expiresAt (instant), plan?}` | `partner-invitation:<invitationId>:<sendCount>` | "Your Health ID Partner Hub invitation"; the role ("master partner" or "field partner"), the link `<partner origin>/invitation#<invitationId>.<token>`, the code, valid 24 hours, single use, "you will be asked to accept the partner agreement", the privacy notice link (PENDING Q-D1 (recommended option assumed)) |
-| POST `/api/v1/notifications/partner-agreement-accepted` | `{channel: 'email', audience: 'partner' \| 'ops', recipient? (partner only; ops goes to PARTNER_OPS_EMAIL), acceptanceId, memberId (ops only), version, title (partner only), effectiveOn (partner only), bodySha256 (partner only), acceptedAt, plan?}` | `partner-agreement:<acceptanceId>:partner` and `partner-agreement:<acceptanceId>:ops` | partner: "You accepted the Health ID partner agreement"; title, version, effective date, `bodySha256`, acceptance id, accepted-at in Africa/Lagos. ops: "Partner agreement accepted"; acceptance id, member id, version, accepted-at, and the admin console link `<admin origin>/partners/members/<memberId>` |
+| POST `/api/v1/notifications/partner-agreement-accepted` | `{channel: 'email', audience: 'partner' \| 'ops', recipient? (partner only; ops goes to PARTNER_OPS_EMAIL), acceptanceId, memberId (ops only), version, title (partner only), effectiveOn (partner only), bodySha256 (partner only), acceptedAt, plan?}` | `partner-agreement:<acceptanceId>:partner` and `partner-agreement:<acceptanceId>:ops` | partner: "You accepted the Health ID partner agreement"; title, version, effective date, `bodySha256`, acceptance id, accepted-at in Africa/Lagos. ops: "Partner agreement accepted"; acceptance id, member id, version, accepted-at, and the admin console link `<admin origin>/admin/partners/members/<memberId>` (the admin console serves every page under `/admin/*`) |
 | POST `/api/v1/notifications/partner-payment-recorded` | `{channel: 'email', recipient, plan?}` | `partner-payment:<paymentId>` | "A payment was recorded on your Partner Hub account"; "Sign in to see it." with the partner origin. No amount. PENDING Q-D6 (recommended option assumed) |
 
 - No email carries an amount, a person's name, a third party's contact or free text.
@@ -1167,6 +1301,9 @@ Imported hub activity becomes events with `actor_kind 'system'` and `details.imp
 
 ## 14. Sealed QA logins (Q-O10)
 
+The whole of this section is PENDING Q-R6 (recommended option assumed): the addresses are the owner's (Q-O10), but how
+the QA members are marked and sealed is Q-R6's.
+
 E5's QA step, only where 0123 installed the sealed QA tenant (as 0157 B8); on every other database it writes nothing
 and raises a NOTICE:
 
@@ -1198,8 +1335,8 @@ and raises a NOTICE:
 1. Freeze: announce on Vercel; revoke EXECUTE on the hub's write RPCs from `authenticated` (or turn off sign-in).
 2. Export: the owner exports each table as CSV; files are encrypted at rest, never in git, deleted after
    reconciliation (PENDING Q-D4 (recommended option assumed)).
-3. Transform: `services/identity-api/scripts/import-partner-hub.mjs` builds the document of 15.2. It runs against
-   Identity, never in a migration.
+3. Transform: `services/identity-api/scripts/import-partner-hub.mjs` builds the request of 15.2, computes
+   `documentSha256` and checks the size limit of 15.2. It runs against Identity, never in a migration.
 4. Load: `POST /api/v1/admin/partners/imports` (flag on; ledger and manage).
 5. Reconcile: the response's per-member totals equal the hub's `domain.ts` totals in kobo, to the kobo. The owner signs
    the reconciliation; it goes into the release evidence.
@@ -1214,7 +1351,7 @@ and raises a NOTICE:
 
 ```json
 {
-  "documentSha256": "hex sha256 of the UTF-8 JSON text of document as sent",
+  "documentSha256": "lower-case hex sha256 of the RFC 8785 (JCS) form of document, UTF-8",
   "document": {
     "format": "hid-partner-hub-import/1",
     "exportedAt": "instant",
@@ -1241,19 +1378,69 @@ and raises a NOTICE:
 }
 ```
 - The script: hub ids kept; the admin profile dropped; percentages × 100 to basis points; naira × 100 to kobo, refusing
-  any value with more than 2 decimals; onboarding labels mapped (5.3); categories and services matched by name.
-- `admin_import` (one transaction, ledger lock): refuses HP409 `IMPORT_NOT_ALLOWED` once any non-QA member exists; HP422
-  `IMPORT_SHA_MISMATCH`; HP422 `IMPORT_INVALID` on any unknown name, CHECK, uniqueness or reference failure;
-  `source='import'`, null recorders, frozen rates; re-derives every balance; writes `import.loaded`.
+  any value with more than 2 decimals; onboarding labels mapped (5.3); the hub's categories and services (with their
+  status and default rates) copied into `categories` and `services`; one `parentHistory` row per member at its
+  `joinedOn` (the hub keeps no parent history).
+
+**The hash.** `documentSha256` is the lower-case hex SHA-256 of the UTF-8 bytes of the RFC 8785 (JCS) serialisation of
+`document`. The document holds only strings, booleans, null, arrays, objects and integers, so JCS is `JSON.stringify`
+with every object's keys sorted by UTF-16 code units and no whitespace. The script computes it over the object it
+sends. identity-api computes it over the parsed `document` before it calls the database and answers 422
+`IMPORT_SHA_MISMATCH` when they differ; a number that is not an integer of absolute value below 2^53 is 422
+`IMPORT_INVALID` there. The database cannot recompute a hash of the text as sent (jsonb keeps no key order or
+whitespace), so `admin_import` takes the verified hash as `requested_document_sha256`, records it in the
+`import.loaded` event and its audit row, and does not check it again.
+
+**The size.** The whole request body (`{documentSha256, document}` as sent) is at most 1 MiB (1 048 576 bytes):
+- the gateway's `^~ /api/v1/admin/` location sets no `client_max_body_size`, so nginx's default 1m answers 413 above
+  it before identity-api sees the request, and Q-O1 A keeps the gateway unchanged;
+- identity-api registers a JSON parser for `/api/v1/admin/partners/imports` with a 1 MiB limit ahead of the global
+  256 KiB one, as `main.ts` does for `/api/v1/identity/me/photo` (413 `PAYLOAD_TOO_LARGE` above it);
+- the script refuses to write a body over 1 MiB. If the Step 0 counts or the transform show more, the import stops and
+  goes back to the owner: a gateway location with a larger limit (a gateway and OpenVEX change, a new owner question
+  beyond Q-O1 A) or a chunked import designed then. Nothing is ever loaded in part.
+
+**What `admin_import` does** (one transaction, ledger lock), in this order. It refuses HP409 `IMPORT_NOT_ALLOWED` once
+any non-QA member exists, and HP422 `IMPORT_INVALID` (with `errors` naming the first failing path) on any unknown
+name, CHECK, uniqueness or reference failure; nothing is written then.
+1. `categories`: each is matched to an existing row by `lower(name)`. A match takes the document's `status`; no match
+   inserts a new category.
+2. `services`: matched the same way. A match takes the document's `status`, `commissionType` and
+   `defaultCommissionValue` (both null or both set, the `services_rate_ck`): this is where the default rates come
+   from, as E3 seeds the services with none. No match inserts a new service with `description` '' and `product_code`
+   null.
+3. Names used elsewhere (`categoryName` and `serviceNames` on leads, `serviceName` on rules and transactions) resolve
+   by `lower(name)` against the tables after steps 1 and 2. A name that resolves to nothing is an unknown name.
+4. `members`: inserted with `account_id` null, `is_qa` false, `created_by_account_id` null; no invitation (their
+   `invitationStatus` is `none` until an admin resends). `parentHistory`: inserted as given; each member needs a row
+   with `validFrom` = its `joinedOn`, and its latest row's parent must equal its `parentMemberId`.
+5. `leads`: inserted with `created_by_account_id` null and `created_at` = `createdAt`; `lead_services` from
+   `serviceNames`; one `lead_status_history` row each (`from_status` null, `to_status` the imported status,
+   `changed_by_account_id` null, `changed_at` = `createdAt`), as the hub kept no status history.
+6. `rules`: inserted with `created_by_account_id` null, each with one `commission_rule_revisions` row (revision 1,
+   `before` null, `after` the imported rule, `changed_by_account_id` null), so every rule has a revision 1 and the
+   next `admin_rules_save` writes revision 2.
+7. `transactions`, `commissions`, `adjustments`, `payments`, `allocations`: inserted as given with `source='import'`,
+   null recorders, `preview_sha256` null and `created_at` = `createdAt` (allocations: the payment's). Commissions keep
+   their frozen type, value and amount; nothing is recomputed from rules.
+8. `events`: inserted with `actor_kind 'system'` and `details.imported = true`, scoped by 12.3.
+9. Checks over the result: `validate_rates()` (HP422 `RATE_TOTAL_EXCEEDS_100`); every commission's earned is ≥ 0 and ≥
+   its allocated, and no payment's allocations exceed its amount (else `IMPORT_INVALID`). Then the event
+   `import.loaded`.
+No agreement acceptances and no invitations are imported.
+
 - 201 answer: `{imported: {categories, services, members, leads, rules, transactions, commissions, adjustments,
   payments, allocations, events}, totals: [{memberId, earnedKobo, paidKobo, outstandingKobo, facilities, onboarded}],
-  replayed}`.
+  replayed}`. `categories` and `services` count the rows inserted or updated; the others count rows inserted.
 
 ## 16. Numbering, files and release
 
 - Nothing is booked here. EARN-1 is registered on #258 as five files that take the next free numbers at integration
-  (#258 is the authority; production's last applied file is 0164). PENDING Q-R3 (recommended option assumed).
-- Labels and tables: E1 `NNNN_partner_codes_and_schema.sql` (schema, 3 codes, 2 roles, 7 role rows, pinned
+  (#258 is the authority; production's last applied file is 0164). PENDING Q-R3 (recommended option assumed). Five,
+  not six, because the audit actor needs no constraint change: PENDING Q-R1 (recommended option assumed); under Q-R1 A
+  an E6 (`NNNN_audit_partner_actor.sql`) and a later separate VALIDATE file would be added, and the interceptor's
+  `actorType()` would change.
+- Labels and tables: E1 `NNNN_partner_codes_and_schema.sql` (schema, 3 codes, 2 roles, 9 role rows (4.2), pinned
   `admin_change_platform_role`; audit as the system actor, correlation `earn1-partner-codes`, source `hid-earn1`); E2
   `NNNN_partner_members_and_agreements.sql` (settings, members, member_parent_history, invitations, role_grants,
   agreement_versions, agreement_acceptances, events, commands; SHARE ROW EXCLUSIVE NOWAIT on `auth.accounts`, quiet
@@ -1301,3 +1488,4 @@ auth grants staffLogin, session, refresh, logout, otpStart, otpVerify, otpComple
 | Date | Change |
 |---|---|
 | 2 Dec 2026 | Frozen from the approved EARN-1 design (owner Q301 A; Q-O1 to Q-O13 at the recommended options, Q-O10 earn@ and earn2@). Q-R1 to Q-R7 and Q-D1 to Q-D10 built at their recommended options, marked PENDING. Made exact here, beyond the design: `role_grants` holds 17 rows (not 13); HP410, HP429 and HP503 added; `invitation_open` returns an outcome instead of raising so attempts commit; `invitation_send_result`, `audit_refusal`, `gate_open`, `compute_commissions`, `member_totals`, `duplicate_matches` and `identity_name_match` named; every write takes the idempotency pair and every update the row version; `admin_import` takes the document hash; agreement activation is one-way and in sequence order; `partner.commands` stores the key as `commercial.commands` does; admin `rule.save` split into create and update; payment body field `paymentMethod`. |
+| 2 Dec 2026 | After review, before any lane built on it. (1) Invitation secrets: identity-api generates the invitation id and passes it in (`requested_invitation_id` on #14, #16, #33, #35 and `invitation_issue`); the `link` HMAC covers invitation id and token only (as staff invitations), the `email-code` HMAC email and code; a resend reads the address first through `member_get` / `admin_member_get` and passes it as `requested_email` (HP412 `VERSION_CONFLICT` if it changed). (2) The six functions whose route sends email return an internal `{body, notify}` envelope; `invitationSent` comes from the send, or on a replay from `last_sent_at`; an invitation replay never sends. (3) The import hash is RFC 8785 (JCS) over `document`, checked by identity-api, not by the database (jsonb keeps no text); `admin_import` records the verified hash. (4) Adjustment and reversal reasons that are too short are HP422 `REASON_TOO_SHORT` with a field error, as design defect 15 says (was HP400). (5) An admin may correct an unlinked member's invitation `email` (`members_guard` relaxed; the pending invitation is cancelled). (6) Import semantics made exact: categories and services upserted by name (the source of the default rates), unknown names, revision 1 per imported rule, one status-history row per imported lead, final checks. (7) PENDING markers added for Q-R1 (`@NoAudit()`, five files), Q-R4 (accept-signed-in), Q-R6 (`is_qa`, the same-`is_qa` parent, `QA_ADDRESS_REQUIRED`, `requested_qa_only`, `includeQa`, section 14) and Q-D5 (`partner.team.read`, master views of agents' contact fields); a marker on a heading covers its section. (8) Replays answer the resource's current representation (`partner.commands` stores the resource id only); the 6.2 writes and the section 8 routes take no idempotency key, and each says why. (9) 4.2: the two new roles also hold `platform.admin.access`: nine role rows, not seven. (10) Section 3: through the unchanged gateway every identity-api 503 reaches browsers as `UPSTREAM_UNAVAILABLE`; screens branch on the status. (11) The import body is at most 1 MiB (the gateway's default; not 16 MiB), with a route parser of 1 MiB in identity-api. (12) `grant usage on schema partner` to the two runtime roles. (13) The identity-api code that must take `SiteProduct` is named. (14) The ops email's admin link is `/admin/partners/members/<memberId>`. (15) The partner emails are plain text, like the staff invitation, not `email-layout.ts`. |

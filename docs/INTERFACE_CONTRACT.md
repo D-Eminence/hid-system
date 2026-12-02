@@ -14184,5 +14184,7 @@ recommended options and marked PENDING in the contract.
   products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change.
 - notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
 - Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
-  `PARTNER_UNAVAILABLE` except for sealed QA partners.
-- Migration numbers: five files that take the next free numbers on #258 at integration; nothing is booked yet.
+  `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
+  identity-api's 503s as the gateway's 503 `UPSTREAM_UNAVAILABLE`, so the screens branch on the status.
+- Migration numbers: five files (six and a later VALIDATE file if the reviewer chooses Q-R1 A) that take the next free
+  numbers on #258 at integration; nothing is booked yet.
