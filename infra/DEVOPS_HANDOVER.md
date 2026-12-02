@@ -370,10 +370,12 @@ which is in neither repository.
 
 ### Staff features
 
-Three staff features are built into the live images (hid-system
-staging-novu-ci-20261005: identity-api at 4c843270; ehr-api, lab-api and
-pharmacy-api at 06f98040) and are off unless their setting is written. Their
-migrations are on live (0124 and 0125, then Release A 0128-0137).
+Four staff features are built into the live images (hid-system
+staging-novu-ci-20261005; backend Release I at e822557e and the gateway at
+d669dc7e at the time of writing; the release helper resolves the live images
+from the release index) and are off unless their setting is written. Their
+migrations are on live (0124 and 0125, then Release A 0128-0137 and Release B
+0140).
 `environments/production.tfvars` turns them on; no other environment does.
 Off writes nothing into the container, so turning one off again is the same as
 never having turned it on.
@@ -383,18 +385,139 @@ never having turned it on.
 | `staff_facility_selection_mode = "keep"` (off, keep or ask) | `STAFF_FACILITY_SELECTION_MODE` | identity-api | A staff member with more than one facility keeps the one they chose after a reload, a new tab or a refresh, instead of being moved back to their primary facility (0129). `ask` also asks at sign-in; not used yet. |
 | `own_work_patient_card_enabled = true` | `OWN_WORK_PATIENT_CARD_ENABLED` | lab-api, pharmacy-api | The patient's name, sex, date of birth and Health ID ending on this facility's own lab requests and prescriptions, each shown in the patient's access history (0124, 0133 D4). |
 | `prescription_dispensing_details_enabled = true` | `PRESCRIPTION_DISPENSING_DETAILS_ENABLED` | ehr-api, pharmacy-api | Prescribers can add strength, form, duration, quantity to dispense and priority to a new prescription; the pharmacy sees them on its own work (0125). |
-| `staff_open_patient_enabled = true` | `STAFF_OPEN_PATIENT_ENABLED` | identity-api | SX-8: the patient a staff sign-in has open is kept across a reload, for at most 8 hours, at one facility, granting nothing (0140, on live since Release B; live identity-api from staging 95fa1e52 carries it). With it on, identity-api refuses to start while `auth.session_open_patient` or its grants are missing. |
+| `staff_open_patient_enabled = true` | `STAFF_OPEN_PATIENT_ENABLED` | identity-api | SX-8: the patient a staff sign-in has open is kept across a reload, for at most 8 hours, at one facility, granting nothing (0140, on live since Release B). With it on, identity-api refuses to start while `auth.session_open_patient` or its grants are missing. |
+| none (follows `ocr_ai_us_processing_approved` and the AI settings) | `OCR_AI_MODE` | ocr-api | ocr-api gets the same reading mode as ocr-worker (`claude` in production, from the shared `local.ocr_ai_mode`), so it can tell an AI reading that failed and may be reused. It never calls Claude and gets no key, egress or permission. |
 
 Plan and apply exactly as in section 4 (`production_release_infrastructure.py
-plan`, review, then `apply --accepted-review-sha256`). The plan should only
-replace the task definitions of identity-api, ehr-api, lab-api and
-pharmacy-api (one or two new environment names each, as in the table) and
-update those four services in place, with no image change. With the mode or
+plan`, review, then `apply --accepted-review-sha256`), together with the
+department go-live below: one plan covers both. See "Department go-live" for
+the expected plan. With the mode or
 SX-8 on, identity-api refuses to start if `auth.session_facility_selection`,
 `auth.session_open_patient` or their grants are missing; ECS then rolls the service back by itself (circuit
 breaker), so read `/hid/staging/identity-api` and follow "If a helper apply
-stops part-way". Off switch: commit the default (`"off"` or `false`) on dev,
-then plan and apply the same way.
+stops part-way". Off switch: as for the department go-live below (commit the
+default, `"off"` or `false`, with the pinned test, then plan and apply).
+
+### Department go-live
+
+The owner's go-live decision of 2 December 2026 puts Appointments, Billing and
+the Emergency department board on in production, with Q-APPT-1 to Q-APPT-7
+and Q-ED-1 to Q-ED-7 confirmed as A; the clinical go-live checklists follow
+after go-live. The same decision is the standing rule: what is built and safe
+is switched on in production once built. The migrations are on live (0155 and
+0156 in Release H; 0157-0164 in Release I). Each switch is a Terraform input,
+off by default; off writes nothing into the container (the service then
+answers as before go-live), on writes exactly `"true"`.
+`environments/production.tfvars` turns them on; no other environment does.
+
+| Terraform input | Container setting | Services | What changes |
+| --- | --- | --- | --- |
+| `appointments_enabled = true` | `APPOINTMENTS_ENABLED` | identity-api, ehr-api (together) | Appointment booking, clinics, check-in and the call list; reminders by inbox, push and email (0155, 0156). SMS reminders stay off (Q-APPT-3 A): before the apply, read the platform control `appointment_sms_reminders_enabled` in the admin console and turn it off if it is on, because the `email-brevo` profile cannot send SMS. A booking grants no chart access. |
+| `commercial_billing_enabled = true` | `COMMERCIAL_BILLING_ENABLED` | ehr-api, pharmacy-api (together) | Patient billing: payment settings, price lists, bills, payments, receipts and end of day, and pharmacy stock billing (pharmacy-api derives stock billing from it) (0157-0162). A real facility bills only once it has saved payment settings and a price list; emergency and unknown patients are always served. The sealed QA and demo facilities were already on. |
+| `ed_board_enabled = true` | `ED_BOARD_ENABLED` | ehr-api | The emergency department board, attendances, five-level triage and disposition (0163, 0164; triage scale since 0135), for every facility at once. |
+
+Held, with no Terraform variable on purpose, so no tfvars line can turn them
+on (tests check that no container gets them):
+
+| Service setting | Services | Gate |
+| --- | --- | --- |
+| `PRESCRIPTION_REFILLS_ENABLED` | ehr-api, pharmacy-api | Q158: the clinical lead's countersign of the ORD-12 sign-off, a refills screen in the staff sites, and written acceptance of the work-list cost. Once a refill is recorded pharmacy-api cannot go back below the refills-aware image. |
+| `COMMERCIAL_PAY_BEFORE_ENABLED` | ehr-api | BILL-3: the clinical lead's signature (payment could hold back medicines or lab work). |
+| `COMMERCIAL_ONLINE_PAYMENT_ENABLED` | ehr-api | Not built: no Paystack secret reader (links answer 404 even when on). Then BILL-14 legal, DPO and owner approval and each facility's Paystack account. |
+| `OFFLINE_ESCROW_ENABLED`, `OFFLINE_ESCROW_KEYS` | ehr-api | Q280 B: DPO and legal approval of the offline drafts and a pilot facility named by the owner. No escrow key secret exists, and ehr-api refuses to start with the switch on and no valid keys. |
+
+Built Terraform switches still off, awaiting the owner's decision:
+`enable_backup_plan` (AWS Backup vault and plan: a cost and retention
+decision) and `enable_cost_governance` (AWS budgets: check the account's
+existing budgets first; needs `cost_notification_email`).
+
+#### Expected plan
+
+Plan and apply as in section 4. With this branch's changes (staff features,
+ocr-api reading mode and department go-live), the plan replaces the task
+definitions of five services and updates those services in place, with no
+image change:
+
+| Service | New environment names |
+| --- | --- |
+| identity-api | `STAFF_FACILITY_SELECTION_MODE`, `STAFF_OPEN_PATIENT_ENABLED`, `APPOINTMENTS_ENABLED` |
+| ehr-api | `PRESCRIPTION_DISPENSING_DETAILS_ENABLED`, `APPOINTMENTS_ENABLED`, `COMMERCIAL_BILLING_ENABLED`, `ED_BOARD_ENABLED` |
+| lab-api | `OWN_WORK_PATIENT_CARD_ENABLED` |
+| pharmacy-api | `OWN_WORK_PATIENT_CARD_ENABLED`, `PRESCRIPTION_DISPENSING_DETAILS_ENABLED`, `COMMERCIAL_BILLING_ENABLED` |
+| ocr-api | `OCR_AI_MODE` |
+
+Nothing else comes from this branch: no database, network, IAM, secret or
+image change. Other changes in the same plan come from dev commits not yet
+applied (for example the target-group health-check interval, the OCR source
+deletion permission and alarm, and the error alerts); review them as part of
+the same plan rather than rejecting the plan for them. Before planning, an
+optional drift check reads the live environment names of the five services
+(names only):
+
+```powershell
+foreach ($s in 'identity-api','ehr-api','lab-api','pharmacy-api','ocr-api') {
+  $td = aws ecs describe-services --cluster hid-production --services "hid-production-$s" --region eu-west-1 --query "services[0].taskDefinition" --output text
+  "$s $td"
+  aws ecs describe-task-definition --task-definition $td --region eu-west-1 --output text --query "taskDefinition.containerDefinitions[?name=='$s'].environment[].name"
+}
+```
+
+#### Post-apply check
+
+An ECS circuit-breaker rollback can make an apply look successful, so check
+each of identity-api, ehr-api, lab-api, pharmacy-api and ocr-api after the
+apply:
+
+1. The rollout finished on the new revision: `rolloutState` is `COMPLETED`
+   and the running task definition is the revision the apply registered.
+
+   ```powershell
+   foreach ($s in 'identity-api','ehr-api','lab-api','pharmacy-api','ocr-api') {
+     aws ecs describe-services --cluster hid-production --services "hid-production-$s" --region eu-west-1 --output text `
+       --query "services[0].[serviceName, taskDefinition, deployments[?status=='PRIMARY'] | [0].rolloutState, runningCount, desiredCount]"
+   }
+   ```
+
+   `FAILED`, or a task definition older than the apply's, means ECS rolled
+   back: read the service's log group (`/hid/staging/<service>`), follow "If
+   a helper apply stops part-way" and report it.
+2. The running revision carries the new environment names (names only), with
+   the drift-check loop above: each service lists the names in the expected
+   plan table.
+3. Live probes, signed in as a staff member at a real facility (not a sealed
+   QA or demo facility, where billing was already on):
+   - an appointment route, for example `GET /api/v1/ehr/appointments` on the
+     EHR API, no longer answers `503 APPOINTMENTS_NOT_AVAILABLE` (and the
+     identity call list `GET /api/v1/identity/appointment-call-list` neither);
+   - the billing settings route `GET /api/v1/commercial/payment-settings` no
+     longer answers `404 BILLING_NOT_AVAILABLE` (a refusal for a missing
+     billing role is fine: it means billing is on);
+   - the ED board `GET /api/v1/ehr/ed-board` no longer answers
+     `503 ED_BOARD_NOT_AVAILABLE`;
+   - `GET /api/v1/auth/session` for a staff sign-in carries
+     `facilitySelection`.
+
+   The staff websites detect each of these at run time, so no website
+   release is needed.
+
+#### Turning a switch off
+
+There is no runtime kill switch for these: off is a Terraform change.
+
+1. On dev, commit `false` for the input in `environments/production.tfvars`
+   and, in the same commit, change its entry in `PRODUCTION` in
+   `tests/test_production_staff_features.py` and the matching assertions in
+   `tests/staff-features.tftest.hcl` (the tests pin the production values, so
+   CI fails until they agree).
+2. Plan and apply as in section 4; the plan replaces only the task
+   definitions that lose the setting.
+3. Check as above; the probe now answers the "not available" code.
+
+Later backend releases keep whatever Terraform last registered, because a
+release copies the live task definition and changes only the image. Turning
+billing off after real bills exist keeps the data; the routes answer
+`404 BILLING_NOT_AVAILABLE`, and the 0162 hooks keep acting at facilities
+that have payment settings.
 
 ### Support chat Health ID check
 
