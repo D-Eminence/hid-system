@@ -387,6 +387,7 @@ export class PatientSharesService implements BeforeApplicationShutdown {
     this.emails.run(correlationId, async () => {
       const delivery = await this.notification.deliverShareReceived({ consentGrantId: row.consent_grant_id, recipient,
         ...(facilityName ? { facilityName } : {}), correlationId });
+      this.emails.reportDelivery(correlationId, delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Share-received email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

@@ -36,7 +36,33 @@ describe('process crash semantics with reporting enabled', () => {
   it('an uncaught database error prints its type and SQLSTATE, never its message', () => {
     const result = run(`setTimeout(() => { throw Object.assign(new Error('Key (nin)=(12345678901) already exists'), { name: 'DatabaseError', code: '23505', severity: 'ERROR' }); }, 10);`);
     expect(result.status).toBe(1);
-    expect(result.stderr.trim()).toBe('Uncaught exception: DatabaseError code=23505 sqlstate=23505');
+    expect(result.stderr.trim()).toBe('Uncaught exception: DatabaseError sqlstate=23505');
+  });
+
+  it('a second uncaught exception while the first is flushed is reported but never printed', () => {
+    // The transport takes 300 ms, so the flush is still waiting when the second error is thrown.
+    const script = `
+      const t = require(${JSON.stringify(dist)});
+      const pending = new Set();
+      const transport = () => ({
+        send: (env) => { const p = new Promise((r) => setTimeout(r, 300)).then(() => { process.stdout.write('EVENT ' + JSON.stringify(env[1][0][1].exception.values.map(v => v.type)) + '\\n'); return {}; }); pending.add(p); p.then(() => pending.delete(p)); return p; },
+        flush: async () => { while (pending.size > 0) await Promise.all([...pending]); return true; },
+      });
+      if (!t.initErrorReporting({ service: 'child', transport })) throw new Error('not enabled');
+      setTimeout(() => { throw new TypeError('Adaeze Okonkwo'); }, 10);
+      setTimeout(() => { throw Object.assign(new Error('Key (phone)=(08031234567) already exists'), { name: 'DatabaseError', code: '23505', severity: 'ERROR' }); }, 60);
+    `;
+    const result = spawnSync(process.execPath, ['-e', script], {
+      env: { PATH: process.env.PATH, SENTRY_DSN: 'https://public@example.invalid/1' }, encoding: 'utf8', timeout: 20_000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr.trim()).toBe('Uncaught exception: TypeError');
+    for (const secret of ['Adaeze', '08031234567', 'Key (phone)']) {
+      expect(result.stderr).not.toContain(secret);
+      expect(result.stdout).not.toContain(secret);
+    }
+    expect(result.stdout).toContain('EVENT ["TypeError"]');
+    expect(result.stdout).toContain('EVENT ["DatabaseError"]');
   });
 
   it('an unhandled AbortError rejection is reported and still crashes with exit code 1', () => {

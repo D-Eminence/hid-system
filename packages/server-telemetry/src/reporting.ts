@@ -37,22 +37,20 @@ export function isErrorReportingEnabled(): boolean {
 
 /** Exact Sentry options used by every backend service (exported for review and tests). */
 export function buildSentryOptions(dsn: string, transport?: NodeOptions['transport']): NodeOptions {
-  const Sentry = loadSentry();
   return {
     dsn,
     environment: process.env.SENTRY_ENVIRONMENT || 'production',
     sendDefaultPii: false,
-    // No automatic integrations (http/express/console/context lines/local
-    // variables/modules/request data are all off). Only the uncaught-exception
-    // handler is re-added (it reports, then exits 1 as Node would). Unhandled
-    // rejections use our own handler (handleUnhandledRejection) because
-    // Sentry's integration ignores AbortError and would suppress the crash.
+    // No automatic integrations at all (http/express/console/context lines/
+    // local variables/modules/request data, and the uncaught-exception and
+    // unhandled-rejection handlers). Uncaught exceptions and unhandled
+    // rejections use our own process handlers (handleUncaughtException,
+    // handleUnhandledRejection): Sentry's uncaught-exception integration
+    // prints any second error during its flush in full (message and stack)
+    // to stderr, and its rejection integration ignores AbortError and would
+    // suppress the crash.
     defaultIntegrations: false,
-    integrations: [
-      // Its default fatal handler prints the whole error (message included)
-      // to stderr; ours prints only the type, code and SQLSTATE.
-      Sentry.onUncaughtExceptionIntegration({ onFatalError: exitOnUncaughtException }),
-    ],
+    integrations: [],
     includeLocalVariables: false,
     // Explicit 0 (rather than undefined) also overrides SENTRY_TRACES_SAMPLE_RATE.
     tracesSampleRate: 0,
@@ -82,6 +80,7 @@ export function initErrorReporting(options: ErrorReportingOptions): boolean {
   scope.setTag('service', options.service);
   scope.setTag('release_id', fallbackReleaseId());
   enabled = true;
+  process.on('uncaughtException', handleUncaughtException);
   process.on('unhandledRejection', handleUnhandledRejection);
   void resolveImageReleaseId().then((releaseId) => {
     if (releaseId) scope.setTag('release_id', releaseId);
@@ -224,13 +223,16 @@ export function reportAbnormality(code: string, tags: Omit<ReportTags, 'code'> =
 
 /*
  * Server problems (the 5xx a ProblemDetailsFilter answers). A 503 the
- * platform answers on purpose, because something is switched off rather than
- * broken, is not an abnormality and is never reported:
- * PLATFORM_MAINTENANCE, INTEGRATION_PAUSED, and any *_DISABLED or
- * *_NOT_AVAILABLE code (QOREID_DISABLED, APPOINTMENTS_NOT_AVAILABLE, ...).
+ * platform answers on purpose, because something is switched off, paused or
+ * deferred rather than broken, is not an abnormality and is never reported:
+ * PLATFORM_MAINTENANCE, and any *_DISABLED, *_NOT_AVAILABLE, *_PAUSED or
+ * *_DEFERRED code (QOREID_DISABLED, EMERGENCY_CONTACT_DELIVERY_DISABLED,
+ * APPOINTMENTS_NOT_AVAILABLE, INTEGRATION_PAUSED, OCR_PUBLICATION_PAUSED,
+ * NIN_PROVIDER_DEFERRED, ...). A service that adds a deliberate 503 names its
+ * code with one of these suffixes; any other 503 code is reported.
  */
-const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE', 'INTEGRATION_PAUSED']);
-const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE)$/;
+const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE']);
+const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
 
 /** True for a deliberate "switched off" 503 that must not be reported. */
 export function isDeliberateUnavailable(status: number, code: unknown): boolean {
@@ -280,18 +282,25 @@ export type MonitorSchedule = (
   | { /** Runs every this many minutes. */ intervalMinutes: number }
   | { /** A crontab expression (UTC). */ crontab: string }
 ) & {
-  /** Minutes after the expected time before a check-in counts as missed (default 5). */
+  /**
+   * Minutes after the expected time before a check-in counts as missed.
+   * Default: 5 for a crontab, and the interval plus 5 for an interval
+   * schedule, because a job run from setInterval first checks in one whole
+   * interval after its process starts: across a deploy the gap between the
+   * old task's last check-in and the new task's first is up to two intervals.
+   */
   checkinMarginMinutes?: number;
   /** Minutes a run may stay in progress before it counts as failed (default 30). */
   maxRuntimeMinutes?: number;
 };
 
-function monitorConfig(schedule: MonitorSchedule) {
+export function monitorConfig(schedule: MonitorSchedule) {
+  const interval = 'crontab' in schedule ? undefined : Math.max(1, Math.ceil(schedule.intervalMinutes));
   return {
-    schedule: 'crontab' in schedule
-      ? { type: 'crontab' as const, value: schedule.crontab }
-      : { type: 'interval' as const, value: Math.max(1, Math.ceil(schedule.intervalMinutes)), unit: 'minute' as const },
-    checkinMargin: schedule.checkinMarginMinutes ?? 5,
+    schedule: interval === undefined
+      ? { type: 'crontab' as const, value: (schedule as { crontab: string }).crontab }
+      : { type: 'interval' as const, value: interval, unit: 'minute' as const },
+    checkinMargin: schedule.checkinMarginMinutes ?? (interval === undefined ? 5 : interval + 5),
     maxRuntime: schedule.maxRuntimeMinutes ?? 30,
     timezone: 'UTC',
     failureIssueThreshold: 1,
@@ -380,11 +389,16 @@ export async function handleUnhandledRejection(reason: unknown): Promise<void> {
 let exitingOnException = false;
 
 /**
- * Sentry's onFatalError for an uncaught exception (it has already captured
- * the event): prints the safe summary, flushes for at most 2s and exits 1,
- * as Node would.
+ * Replaces Sentry's onUncaughtException integration. The first uncaught
+ * exception is reported through the scrubbed path, summarized on stderr (type,
+ * code and SQLSTATE only: safeErrorSummary), flushed for at most 2s, and the
+ * process exits with code 1 as Node would. Any further uncaught exception
+ * while it flushes (a cascade from in-flight requests) is reported too but
+ * never printed: Sentry's own handler printed such an error in full (message
+ * and stack) to stderr.
  */
-export function exitOnUncaughtException(error: unknown): void {
+export function handleUncaughtException(error: unknown): void {
+  capture(error, { type: 'auto.node.onuncaughtexception', handled: false }, { sqlstate: sqlStateOf(error) });
   if (exitingOnException) return;
   exitingOnException = true;
   writeSafeErrorLine('Uncaught exception', error);
@@ -398,7 +412,10 @@ const SAFE_TYPE = /^[A-Z][A-Za-z0-9_$]{0,99}$/;
  * shaped and the SQLSTATE of a node-postgres error, never its message or
  * stack. A message (Postgres echoes the offending values, a provider echoes a
  * phone number) or a stack (it starts with the message) can carry patient
- * data into CloudWatch. E.g. "QueryFailedError code=23505 sqlstate=23505".
+ * data into CloudWatch. E.g. "QueryFailedError sqlstate=23505" or
+ * "Error code=ECONNREFUSED". A code must start with a letter
+ * (CODE_PATTERN), so a numeric value (a NIN, a phone number, an OTP) on an
+ * error's `code` is never logged; a SQLSTATE goes only in `sqlstate=`.
  */
 export function safeErrorSummary(error: unknown): string {
   // Error-like covers errors from another realm (a DOMException in a VM context).
@@ -449,10 +466,26 @@ export async function flushErrorReporting(timeoutMs = 2_000): Promise<boolean> {
   }
 }
 
+/**
+ * A Nest provider (structurally typed: no decorator is needed, it has no
+ * constructor dependencies) for the APIs: at shutdown it waits, at most 2s,
+ * for queued events and check-ins to be sent. Nest calls every
+ * `onApplicationShutdown` hook after every `beforeApplicationShutdown` hook,
+ * so the check-in that finishes a sweep the shutdown waited for, or the
+ * report of an after-response task it let finish, is sent before Nest's
+ * enableShutdownHooks re-raises the signal and the process ends.
+ */
+export class ErrorReportingShutdown {
+  async onApplicationShutdown(): Promise<void> {
+    await flushErrorReporting(2_000);
+  }
+}
+
 /** Test helper: shuts the client down and resets module state. */
 export async function resetErrorReportingForTests(): Promise<void> {
   if (enabled) await loadSentry().close(0).catch(() => false);
   process.removeListener('unhandledRejection', handleUnhandledRejection);
+  process.removeListener('uncaughtException', handleUncaughtException);
   exitingOnRejection = false;
   exitingOnException = false;
   lastSent.clear();

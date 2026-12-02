@@ -7,6 +7,7 @@ import {
   HttpStatus,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
   Param,
   Post,
   type ArgumentsHost,
@@ -81,6 +82,16 @@ describe('ErrorReportingInterceptor (unit)', () => {
       expect(capture).not.toHaveBeenCalled();
     },
   );
+
+  it('takes the code of a plain HttpException from its response body', async () => {
+    const error = new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',
+      code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', message: 'Emergency-contact delivery is disabled' });
+    expect(problemOf(error)).toEqual({ status: 503, code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED' });
+    await expect(run(error)).rejects.toBe(error);
+    expect(capture).not.toHaveBeenCalled();
+    expect(problemOf(new ServiceUnavailableException({ code: '08031234567' }))).toEqual({ status: 503 });
+    expect(problemOf(new ServiceUnavailableException('Document storage is disabled'))).toEqual({ status: 503 });
+  });
 
   it('never takes a driver code as the problem code', () => {
     expect(problemOf(Object.assign(new Error('x'), { code: '23505', severity: 'ERROR' }))).toEqual({ status: 500 });

@@ -20,7 +20,10 @@ export const AFTER_RESPONSE_SHUTDOWN_GRACE_MS = 6_000;
  * A failed task is reported to error reporting under its owner's fixed
  * `code` (OTP_SEND_FAILED, NIN_CHECK_FAILED, ...) with the SQLSTATE of a
  * database error and the request's UUID-shaped correlation id only
- * (@hid/server-telemetry), never the error itself.
+ * (@hid/server-telemetry), never the error itself. Most work does not throw
+ * when it fails (NotificationOtpClient answers an outcome, a NIN check
+ * records QoreID's failure), so the owner also reports such an outcome
+ * itself, under the same code: `reportDelivery` and `reportFailure`.
  *
  * Nest calls every `beforeApplicationShutdown` hook before any
  * `onApplicationShutdown` hook, so an owner that waits here from
@@ -32,7 +35,7 @@ export class AfterResponseTasks {
 
   /**
    * `failure` is a fixed sentence: errors are never logged, they can carry a code, a recipient or SQL.
-   * `code` is the fixed abnormality code a failed task is reported under (/^[A-Z0-9_]{2,64}$/).
+   * `code` is the fixed abnormality code a failed task is reported under (@hid/server-telemetry's CODE_PATTERN).
    */
   constructor(private readonly logger: Logger, private readonly failure: string, private readonly code: string) {}
 
@@ -50,6 +53,28 @@ export class AfterResponseTasks {
       })
       .finally(() => { this.pending.delete(task); });
     this.pending.add(task);
+  }
+
+  /**
+   * Reports, under this owner's code, work that finished without throwing but
+   * did not do its job (a QoreID check that got no answer). Only the HTTP
+   * status number and the correlation id are sent; the caller logs its own
+   * fixed line.
+   */
+  reportFailure(correlationId: string, status?: number): void {
+    reportAbnormality(this.code, { correlationId, ...(status !== undefined ? { status } : {}) });
+  }
+
+  /**
+   * Reports a Notification delivery that was not accepted (refused, failed at
+   * the provider, timed out, no workload token), with the HTTP status of
+   * Notification's answer when there was one (`http_503` -> 503). Nothing
+   * for an accepted one.
+   */
+  reportDelivery(correlationId: string, delivery: { outcome: string; safeCode?: string }): void {
+    if (delivery.outcome === 'accepted') return;
+    const status = /^http_([1-5][0-9]{2})$/.exec(delivery.safeCode ?? '')?.[1];
+    this.reportFailure(correlationId, status ? Number(status) : undefined);
   }
 
   /**

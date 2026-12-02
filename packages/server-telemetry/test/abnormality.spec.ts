@@ -20,8 +20,10 @@ import {
   captureServerError,
   ErrorReportingInterceptor,
   flushErrorReporting,
+  ErrorReportingShutdown,
   initErrorReporting,
   isDeliberateUnavailable,
+  monitorConfig,
   reportAbnormality,
   reportServerProblem,
   resetErrorReportingForTests,
@@ -101,6 +103,20 @@ describe('reportAbnormality', () => {
       route: '/api/v1/patients/:pid' });
   });
 
+  it('never takes an all-digit value (a NIN, a phone number, an OTP) for a code', async () => {
+    start();
+    for (const value of ['12345678901', '08031234567', '482913', '23505']) {
+      reportAbnormality(value);
+      reportServerProblem(new Error('x'), { status: 500, code: value });
+    }
+    const events = await sent();
+    const json = JSON.stringify(events);
+    for (const value of ['12345678901', '08031234567', '482913']) expect(json).not.toContain(value);
+    expect(events.filter((event) => event.tags.code === 'INVALID_ABNORMALITY_CODE')).toHaveLength(1);
+    expect(events.every((event) => event.tags.code === undefined || event.tags.code === 'INVALID_ABNORMALITY_CODE'))
+      .toBe(true);
+  });
+
   it('sends the same abnormality at most once per interval, and different ones separately', async () => {
     start();
     reportAbnormality('SWEEP_FAILED', {}, 1_000);
@@ -140,7 +156,8 @@ describe('reportServerProblem', () => {
 
   it.each([
     [400, 'BAD_REQUEST'], [404, 'NOT_FOUND'], [503, 'PLATFORM_MAINTENANCE'], [503, 'INTEGRATION_PAUSED'],
-    [503, 'QOREID_DISABLED'], [503, 'ED_BOARD_NOT_AVAILABLE'],
+    [503, 'QOREID_DISABLED'], [503, 'ED_BOARD_NOT_AVAILABLE'], [503, 'EMERGENCY_CONTACT_DELIVERY_DISABLED'],
+    [503, 'NIN_PROVIDER_DEFERRED'], [503, 'OCR_PUBLICATION_PAUSED'],
   ])('does not report %p %s', async (status, code) => {
     start();
     reportServerProblem(new Error('x'), { status, code });
@@ -150,6 +167,8 @@ describe('reportServerProblem', () => {
   it('reports other 503s', () => {
     expect(isDeliberateUnavailable(503, 'DEPENDENCY_UNAVAILABLE')).toBe(false);
     expect(isDeliberateUnavailable(503, 'IDENTITY_SERVICE_UNAVAILABLE')).toBe(false);
+    expect(isDeliberateUnavailable(503, 'METAMAP_NOT_CONFIGURED')).toBe(false);
+    expect(isDeliberateUnavailable(503, 'QOREID_PROVIDER_UNAVAILABLE')).toBe(false);
     expect(isDeliberateUnavailable(500, 'PLATFORM_MAINTENANCE')).toBe(false);
     expect(isDeliberateUnavailable(503, undefined)).toBe(false);
   });
@@ -284,7 +303,8 @@ describe('cron check-ins', () => {
           .toContain(key);
       }
       expect(checkIn.monitor_slug).toBe('outreach-retention-sweep');
-      expect(checkIn.monitor_config).toEqual({ schedule: { type: 'interval', value: 60, unit: 'minute' }, checkin_margin: 5,
+      // An interval monitor's margin is the interval plus 5: a new process first checks in one interval after it starts.
+      expect(checkIn.monitor_config).toEqual({ schedule: { type: 'interval', value: 60, unit: 'minute' }, checkin_margin: 65,
         max_runtime: 30, timezone: 'UTC', failure_issue_threshold: 1, recovery_threshold: 1 });
       for (const key of Object.keys(checkIn.contexts ?? {})) expect(key).toBe('trace');
     }
@@ -304,6 +324,42 @@ describe('cron check-ins', () => {
   });
 });
 
+describe('monitorConfig', () => {
+  it('tolerates the deploy gap of a job run from setInterval, and keeps an explicit margin', () => {
+    expect(monitorConfig({ intervalMinutes: 10 }).checkinMargin).toBe(15);
+    expect(monitorConfig({ intervalMinutes: 5 }).checkinMargin).toBe(10);
+    expect(monitorConfig({ intervalMinutes: 60, checkinMarginMinutes: 10 }).checkinMargin).toBe(10);
+    expect(monitorConfig({ crontab: '0 3 * * *' }).checkinMargin).toBe(5);
+  });
+
+  it.each([1, 5, 10, 60])('never counts the first run of a new %p-minute process as missed', (interval) => {
+    // The old task checked in last at most one interval before the new one started (rolling deploy: the old task
+    // stops after the new one is up); the new task's first run comes one interval after it starts.
+    const intervalMs = interval * 60_000;
+    const newStart = 1_000_000_000;
+    const lastOld = newStart - intervalMs;
+    const firstNew = newStart + intervalMs;
+    const deadline = lastOld + intervalMs + monitorConfig({ intervalMinutes: interval }).checkinMargin * 60_000;
+    expect(firstNew).toBeLessThan(deadline);
+  });
+});
+
+describe('ErrorReportingShutdown', () => {
+  it('sends queued check-ins and events at application shutdown', async () => {
+    start();
+    beginMonitoredRun('outreach-retention-sweep', { intervalMinutes: 60 }).finish(true);
+    reportAbnormality('SWEEP_FAILED');
+    await new ErrorReportingShutdown().onApplicationShutdown();
+    const items = envelopes.flatMap(([, items]) => items).map(([header]) => header.type);
+    expect(items.filter((type) => type === 'check_in')).toHaveLength(2);
+    expect(items.filter((type) => type === 'event')).toHaveLength(1);
+  });
+
+  it('is a no-op while reporting is disabled', async () => {
+    await expect(new ErrorReportingShutdown().onApplicationShutdown()).resolves.toBeUndefined();
+  });
+});
+
 describe('scrubEvent tag rules', () => {
   it('keeps the new tags only in their fixed shapes', () => {
     const event = { exception: { values: [{ type: 'Error' }] }, tags: {
@@ -311,7 +367,7 @@ describe('scrubEvent tag rules', () => {
     } };
     expect(scrubEvent(event)!.tags).toEqual(event.tags);
     const hostile = { exception: { values: [{ type: 'Error' }] }, tags: {
-      code: 'Adaeze Okonkwo', sqlstate: '12345678901', status: 'HID-1234', correlation_id: 'patient-12345678901',
+      code: '12345678901', sqlstate: '12345678901', status: 'HID-1234', correlation_id: 'patient-12345678901',
       nin: '12345678901',
     } };
     expect(scrubEvent(hostile)!.tags).toBeUndefined();

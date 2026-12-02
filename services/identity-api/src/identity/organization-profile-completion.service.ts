@@ -219,6 +219,7 @@ export class OrganizationProfileCompletionService implements BeforeApplicationSh
         const delivered = await this.notification.deliver({
           challengeId, recipient, code, purpose: 'EMAIL_VERIFY', channel: 'email', correlationId,
         }).catch(() => ({ outcome: 'unknown' as const }));
+        this.deliveries.reportDelivery(correlationId, delivered);
         if (delivered.outcome === 'definitive_failure') {
           await this.database.withSystemTransaction(correlationId, (client) =>
             client.query('select identity.invalidate_organization_profile_completion_challenge($1)',

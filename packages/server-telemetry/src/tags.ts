@@ -4,8 +4,13 @@
  * cannot send a name, an identifier or free text as a tag.
  */
 
-/** A fixed problem or abnormality code: OTP_SEND_FAILED, INTERNAL_ERROR, 23505. */
-export const CODE_PATTERN = /^[A-Z0-9_]{2,64}$/;
+/**
+ * A fixed problem or abnormality code: OTP_SEND_FAILED, INTERNAL_ERROR,
+ * ECONNREFUSED. It starts with a letter, so an all-digit value (an 11-digit
+ * NIN, a phone number, a 6-digit OTP) is never taken for a code; a numeric
+ * SQLSTATE travels only in the `sqlstate` tag.
+ */
+export const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 /** A PostgreSQL SQLSTATE: five digits or upper-case letters. */
 export const SQLSTATE_PATTERN = /^[0-9A-Z]{5}$/;
 /** A correlation id is sent only when it is UUID-shaped (a caller may supply its own). */

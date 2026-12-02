@@ -69,7 +69,13 @@ export function routeTemplateOfRequest(request: unknown): string | undefined {
   }
 }
 
-/** The status and fixed problem code of an HttpException-like error (500 and none otherwise). */
+/**
+ * The status and fixed problem code of an HttpException-like error (500 and
+ * none otherwise). The code is the exception's own (a DomainProblem's) or, for
+ * a plain HttpException built with a body (`new ServiceUnavailableException({
+ * code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', ... })`), its response body's;
+ * never a driver's `code`, which is only on errors without getStatus.
+ */
 export function problemOf(error: unknown): { status: number; code?: string } {
   let status = 500;
   let code: string | undefined;
@@ -79,15 +85,27 @@ export function problemOf(error: unknown): { status: number; code?: string } {
       if (typeof getStatus === 'function') {
         const value = getStatus.call(error) as unknown;
         if (typeof value === 'number') status = value;
-        // Only an HttpException's own code (a DomainProblem's): never a driver's `code`.
         const own = (error as { code?: unknown }).code;
         if (typeof own === 'string' && CODE_PATTERN.test(own)) code = own;
+        else code = responseCodeOf(error);
       }
     }
   } catch {
     // Keep 500 and no code.
   }
   return code === undefined ? { status } : { status, code };
+}
+
+function responseCodeOf(error: object): string | undefined {
+  try {
+    const getResponse = (error as { getResponse?: unknown }).getResponse;
+    if (typeof getResponse !== 'function') return undefined;
+    const body = getResponse.call(error) as unknown;
+    const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
+    return typeof code === 'string' && CODE_PATTERN.test(code) ? code : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function requestOf(context: ExecutionContextLike): HttpRequestLike | undefined {

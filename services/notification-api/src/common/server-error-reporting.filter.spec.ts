@@ -17,6 +17,11 @@ class Probe {
   @Get(':id/guarded') @UseGuards(Unconfigured) guarded(): string { return 'never'; }
   @Get(':id/missing') missing(): never { throw new NotFoundException('missing'); }
   @Get(':id/broken') broken(): never { throw new Error('provider said +2348000000000'); }
+  // As NotificationController answers while emergency-contact delivery is switched off.
+  @Get(':id/off') off(): never {
+    throw new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',
+      code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', message: 'Emergency-contact delivery is disabled' });
+  }
 }
 
 describe('ServerErrorReportingFilter', () => {
@@ -53,6 +58,14 @@ describe('ServerErrorReportingFilter', () => {
       error: 'Service Unavailable' } });
     expect(report).toHaveBeenCalledTimes(1);
     expect(report.mock.calls[0]![1]).toEqual({ status: 503, route: '/api/v1/notifications/:id/guarded' });
+  });
+
+  it('passes the code of a switched-off 503 from its body, so the reporter does not send it', async () => {
+    const response = await get('/api/v1/notifications/8f14e45f/off');
+    expect(response.status).toBe(503);
+    expect(report.mock.calls[0]![1]).toEqual({ status: 503, code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED',
+      route: '/api/v1/notifications/:id/off' });
+    expect(telemetry.isDeliberateUnavailable(503, 'EMERGENCY_CONTACT_DELIVERY_DISABLED')).toBe(true);
   });
 
   it('answers a client error as Nest does (the reporter skips anything below 500)', async () => {

@@ -336,6 +336,7 @@ export class PatientContactChangeService implements BeforeApplicationShutdown {
         ...(naming.firstName ? { firstName: naming.firstName } : {}),
         ...(naming.healthId ? { healthId: naming.healthId } : {}), correlationId,
       });
+      this.notices.reportDelivery(correlationId, delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Contact-change notice was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

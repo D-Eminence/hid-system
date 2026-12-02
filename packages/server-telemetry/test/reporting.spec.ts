@@ -83,8 +83,8 @@ describe('initErrorReporting', () => {
       sendDefaultPii: false,
       skipOpenTelemetrySetup: true,
     });
-    expect((options.integrations as Array<{ name: string }>).map((i) => i.name).sort())
-      .toEqual(['OnUncaughtException']);
+    // None of Sentry's: our own process handlers take uncaught exceptions and unhandled rejections.
+    expect(options.integrations).toEqual([]);
     expect(options.beforeBreadcrumb?.({ message: 'x' }, {})).toBeNull();
     expect(options.beforeSendTransaction?.({ type: 'transaction' }, {})).toBeNull();
     expect(Sentry.getGlobalScope().getScopeData().tags).toEqual({ service: 'ehr-api', release_id: 'unknown' });
@@ -286,7 +286,11 @@ describe('safeErrorSummary', () => {
     class QueryFailedError extends Error {}
     expect(safeErrorSummary(new QueryFailedError('Adaeze Okonkwo'))).toBe('QueryFailedError');
     expect(safeErrorSummary(Object.assign(new Error('duplicate (nin)=(12345678901)'), { code: '23505', severity: 'ERROR' })))
-      .toBe('Error code=23505 sqlstate=23505');
+      .toBe('Error sqlstate=23505');
+    // A numeric `code` (a NIN, a phone number, an OTP) is never taken for a fixed code.
+    for (const code of ['12345678901', '08031234567', '482913']) {
+      expect(safeErrorSummary(Object.assign(new Error('x'), { code }))).toBe('Error');
+    }
     expect(safeErrorSummary(Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:5432'), { code: 'ECONNREFUSED' })))
       .toBe('Error code=ECONNREFUSED');
     const named = new Error('x');

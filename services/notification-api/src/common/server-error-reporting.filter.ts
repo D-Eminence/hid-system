@@ -1,10 +1,10 @@
 import { type ArgumentsHost, Catch, HttpException, HttpStatus, IntrinsicException, Logger } from '@nestjs/common';
 import { type AbstractHttpAdapter, BaseExceptionFilter } from '@nestjs/core';
-import { reportServerProblem, routeTemplateOfRequest, safeErrorSummary } from '@hid/server-telemetry';
+import { problemOf, reportServerProblem, routeTemplateOfRequest, safeErrorSummary } from '@hid/server-telemetry';
 
 /**
- * Reports a 5xx answer to error reporting (status and route template only:
- * notification-api's problems carry no code) and then answers exactly as
+ * Reports a 5xx answer to error reporting (status, route template and the
+ * fixed code an HttpException's body carries, if any) and then answers exactly as
  * Nest's default filter does, so callers see the same response. Covers what
  * the ErrorReportingInterceptor never sees (guards, middleware, body
  * parsing); a failure the interceptor already reported is not sent again. A
@@ -21,7 +21,9 @@ export class ServerErrorReportingFilter extends BaseExceptionFilter {
   override catch(exception: unknown, host: ArgumentsHost): void {
     if (host.getType() === 'http') {
       const request = host.switchToHttp().getRequest<unknown>();
-      reportServerProblem(exception, { status: statusOf(exception), route: routeTemplateOfRequest(request) }, request);
+      // The code lets a deliberate 503 (EMERGENCY_CONTACT_DELIVERY_DISABLED) go unreported.
+      reportServerProblem(exception, { status: statusOf(exception), code: problemOf(exception).code,
+        route: routeTemplateOfRequest(request) }, request);
     }
     super.catch(exception, host);
   }

@@ -185,24 +185,3 @@ export class TokenAgent {
     await atomicToken(this.configuration.directory, 'ready.json', JSON.stringify({ expiresAt }));
   }
 }
-
-// Error reporting (B5): the shared, privacy-scrubbed reporter the Identity image carries at
-// /app/packages/server-telemetry, loaded only when SENTRY_DSN is set. It sends fixed codes only: never token
-// material, credentials, response bodies or SDK errors. Reporting never stops the agent.
-const TELEMETRY_URL = new URL('../../../packages/server-telemetry/dist/index.js', import.meta.url).href;
-const NO_REPORTING = Object.freeze({ report: () => undefined, flush: async () => true });
-
-export async function startReporting(environment = process.env, load = (url) => import(url)) {
-  if (!(environment.SENTRY_DSN ?? '').trim()) return NO_REPORTING;
-  try {
-    const loaded = await load(TELEMETRY_URL);
-    const telemetry = typeof loaded.initErrorReporting === 'function' ? loaded : loaded.default;
-    if (!telemetry?.initErrorReporting({ service: 'workload-token-agent' })) return NO_REPORTING;
-    return {
-      report: (code) => { try { telemetry.reportAbnormality(code); } catch { /* never affects the agent */ } },
-      flush: async (timeoutMs = 2_000) => { try { return await telemetry.flushErrorReporting(timeoutMs); } catch { return false; } },
-    };
-  } catch {
-    return NO_REPORTING;
-  }
-}

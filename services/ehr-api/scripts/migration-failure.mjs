@@ -8,7 +8,8 @@
 // - anything else as its type, a fixed code and its SQLSTATE only ("DatabaseError SQLSTATE 23505").
 
 const SQLSTATE = /^[0-9A-Z]{5}$/;
-const CODE = /^[A-Z0-9_]{2,64}$/;
+// Starts with a letter, so an all-digit value (a NIN, a phone number) on an error's `code` is never printed.
+const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const SAFE_TYPE = /^[A-Z][A-Za-z0-9_$]{0,99}$/;
 const OWN_REFUSAL = /^\d{4}: /;
 

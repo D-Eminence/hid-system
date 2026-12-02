@@ -9,7 +9,10 @@ import type { PatientAccountDeletionService } from '../patient-safety/patient-ac
 import {
   PATIENT_LIFECYCLE_MONITOR, PatientLifecycleSweeper, patientLifecycleMonitorMinutes,
 } from '../patient-safety/patient-lifecycle.sweeper';
+import { ninCheckFailed } from '../identity/nin-check-once';
+import { markQoreIdDelivery } from '../identity/qoreid-delivery';
 import { AfterResponseTasks } from './after-response-tasks';
+import { DomainProblem } from './problem';
 
 // Fictional data only. Background failures reach error reporting as a fixed code with a SQLSTATE and a
 // UUID-shaped correlation id at most: never the error, its message or anything it names.
@@ -47,6 +50,42 @@ describe('AfterResponseTasks', () => {
     tasks.run(CORRELATION, () => { throw new Error('Ada'); });
     await tasks.settle();
     expect(report.mock.calls).toEqual([['EMAIL_SEND_FAILED', { sqlstate: undefined, correlationId: CORRELATION }]]);
+  });
+});
+
+describe('AfterResponseTasks delivery outcomes (a send that fails does not throw)', () => {
+  const tasks = () => new AfterResponseTasks({ warn: jest.fn() } as unknown as Logger, 'x', 'WELCOME_EMAIL_SEND_FAILED');
+
+  it('reports every delivery Notification did not accept, with the HTTP status only', () => {
+    const owner = tasks();
+    owner.reportDelivery(CORRELATION, { outcome: 'accepted' });
+    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure', safeCode: 'http_422' });
+    owner.reportDelivery(CORRELATION, { outcome: 'unknown', safeCode: 'http_503' });
+    owner.reportDelivery(CORRELATION, { outcome: 'unknown', safeCode: 'transport_error' });
+    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure', safeCode: 'workload_token_unavailable' });
+    // Notification answered 200 with the provider's definitive failure: no status, still reported.
+    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure' });
+    expect(report.mock.calls).toEqual([
+      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION, status: 422 }],
+      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION, status: 503 }],
+      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
+      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
+      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
+    ]);
+  });
+});
+
+describe('ninCheckFailed', () => {
+  it('reports a check QoreID did not answer, never an answer or a refusal', () => {
+    const timeout = new DomainProblem(504, 'QOREID_TIMEOUT', 'x');
+    expect(ninCheckFailed('no_answer', timeout)).toBe(true);
+    expect(ninCheckFailed('not_answered', new Error('socket hang up'))).toBe(true);
+    expect(ninCheckFailed('not_sent', markQoreIdDelivery(new DomainProblem(502, 'QOREID_AUTHENTICATION_FAILED', 'x'),
+      { delivery: 'not_sent' }))).toBe(true);
+    expect(ninCheckFailed('not_sent', new Error('token endpoint unreachable'))).toBe(true);
+    for (const answer of ['rejected', 'record_incomplete', 'unusable']) expect(ninCheckFailed(answer, timeout)).toBe(false);
+    expect(ninCheckFailed('not_sent', new DomainProblem(400, 'NIN_INVALID', 'x'))).toBe(false);
+    expect(ninCheckFailed('not_sent', new DomainProblem(503, 'QOREID_NIN_ONLY_DISABLED', 'x'))).toBe(false);
   });
 });
 

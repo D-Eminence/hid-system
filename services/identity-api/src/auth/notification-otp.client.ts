@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { Injectable, Logger } from '@nestjs/common';
+import { reportAbnormality } from '@hid/server-telemetry';
 import { getEnvironment } from '../config/environment';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { WEB_PUSH_DELIVERY_TIMEOUT_MS } from '../web-push/web-push-endpoint';
@@ -567,7 +568,22 @@ export class NotificationOtpClient {
     }
   }
 
+  /**
+   * The headers that prove this caller to Notification. In JWT mode a missing,
+   * invalid or expired token means the workload token agent (the sidecar)
+   * failed to start or to renew; that is reported here, as
+   * NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE with no tags (at most once a
+   * minute per process), instead of from the agent: the agent holds the task
+   * credentials and the tokens, so it loads no third-party code and opens no
+   * connection to error reporting.
+   */
   private async credentials(): Promise<WorkloadCredential> {
+    const credential = await this.readCredentials();
+    if ('unavailable' in credential) reportAbnormality('NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE');
+    return credential;
+  }
+
+  private async readCredentials(): Promise<WorkloadCredential> {
     if (this.environment.NOTIFICATION_SERVICE_IDENTITY_MODE === 'local-secret') {
       return { headers: this.environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN
         ? { 'x-hid-service-token': this.environment.NOTIFICATION_IDENTITY_INTERNAL_SERVICE_TOKEN }

@@ -15,13 +15,15 @@ export {
   captureCheckIn,
   beginMonitoredRun,
   flushErrorReporting,
+  ErrorReportingShutdown,
+  monitorConfig,
   isErrorReportingEnabled,
   buildSentryOptions,
   releaseIdFromImage,
   resolveImageReleaseId,
   resetErrorReportingForTests,
   handleUnhandledRejection,
-  exitOnUncaughtException,
+  handleUncaughtException,
   safeErrorSummary,
 } from './reporting';
 export type { ErrorReportingOptions, ServerProblem, CheckInStatus, MonitorSchedule, MonitoredRun } from './reporting';

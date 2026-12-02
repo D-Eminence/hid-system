@@ -291,6 +291,7 @@ export class OtpService implements BeforeApplicationShutdown {
             channel: recipient.channel,
             correlationId: input.correlationId,
           });
+        this.deliveries.reportDelivery(input.correlationId, delivery);
         await this.recordDelivery(id, delivery);
       });
     }
@@ -460,6 +461,7 @@ export class OtpService implements BeforeApplicationShutdown {
         ...(patient ? { healthId: patient.healthId } : {}),
         correlationId,
       });
+      this.confirmations.reportDelivery(correlationId, delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Password-updated email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { type BeforeApplicationShutdown, Injectable, Logger } from '@nestjs/common';
+import { isDeliberateUnavailable, problemOf } from '@hid/server-telemetry';
 import { AuditService } from '../audit/audit.service';
 import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/after-response-tasks';
 import { DomainProblem } from '../common/problem';
@@ -193,6 +194,21 @@ export function unusableAnswer(): DomainProblem {
  * The existing per-IP limit, Turnstile and the 0049 per-session quota stay as
  * they are, in front of this; nothing here limits staff, facilities or volume.
  */
+/**
+ * Whether a failed check is reported as NIN_CHECK_FAILED: QoreID gave no
+ * usable answer (no answer by the ceiling, or a failure after the NIN may
+ * have been sent), or the call failed before sending for a server reason. A
+ * "not found", an incomplete or unusable record, a refused input (4xx) and a
+ * deliberately switched-off check (QOREID_NIN_ONLY_DISABLED) are answers, not
+ * failures. Only the status number is sent, never the error.
+ */
+export function ninCheckFailed(result: string, error: unknown): boolean {
+  if (result === 'rejected' || result === 'record_incomplete' || result === 'unusable') return false;
+  if (result !== 'not_sent') return true;
+  const { status, code } = problemOf(error);
+  return status >= 500 && !isDeliberateUnavailable(status, code);
+}
+
 @Injectable()
 export class NinCheckOnce implements BeforeApplicationShutdown {
   private readonly logger = new Logger(NinCheckOnce.name);
@@ -303,6 +319,7 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
       },
       async (error: unknown) => {
         const result = await this.finishFailure(request, lookup, question, attempt, error);
+        if (ninCheckFailed(result, error)) this.running.reportFailure(request.correlationId, problemOf(error).status);
         await this.record(request, state.late ? 'late' : 'qoreid', result, Date.now() - startedAt);
         return { ok: false as const, error };
       });
