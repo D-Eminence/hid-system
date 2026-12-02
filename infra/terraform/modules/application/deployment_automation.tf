@@ -161,7 +161,13 @@ resource "aws_iam_role_policy" "release_read" {
         Resource = ["${aws_s3_bucket.deployment_releases[0].arn}/${local.release_environment}/current.json",
       "${aws_s3_bucket.deployment_releases[0].arn}/${local.release_environment}/releases/*"] },
       { Effect = "Allow", Action = ["kms:Decrypt"], Resource = aws_kms_key.deployment_releases[0].arn,
-      Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } } }
+      Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } } },
+      # Image pulls for the daily rescan of the live images, so that job needs no
+      # role that can push. GetAuthorizationToken has no resource-level
+      # permission; the pulls are limited to the workload repositories.
+      { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = "*" },
+      { Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"],
+      Resource = local.automation_repository_arns }
     ]
   })
 }

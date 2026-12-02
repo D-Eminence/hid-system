@@ -177,6 +177,11 @@ output "migration_customer_input_access" {
   value       = try(jsondecode(aws_iam_role_policy.migration_customer_inputs[0].policy), null)
 }
 
+output "release_read_access" {
+  description = "Rendered policy of the read-only GitHub release-read role, for tests; not exported by the root module."
+  value       = try(jsondecode(aws_iam_role_policy.release_read[0].policy), null)
+}
+
 output "runtime_environment_configuration" {
   description = "Public/non-secret runtime identity, origin and provider endpoint settings for release review."
   value = {
