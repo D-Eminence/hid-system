@@ -309,7 +309,7 @@ export class PrescriptionsService {
             context.facilityId, encounterId))
           : patientId;
         // "Stop or hold" of a linked record's prescription: 0208's gate lets this transaction write that record
-        // (nothing for the chart patient's own row). Before the lock, which applies the update policy.
+        // (nothing for the chart patient's own row). Before the lock, where the row policy for updates applies.
         if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a prescription can only be put
         // on hold, cancelled or entered in error; anything else (activate,

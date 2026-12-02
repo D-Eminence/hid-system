@@ -336,7 +336,7 @@ export class EncountersService {
             context.facilityId))
           : patientId;
         // "End the visit" of a linked record's visit: 0208's gate lets this transaction write that record
-        // (nothing for the chart patient's own visit). Before the lock, which applies the update policy.
+        // (nothing for the chart patient's own visit). Before the lock, where the row policy for updates applies.
         if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         const current = await this.lockRow(client, recordPatientId, context.facilityId, encounterId);
         if (input.status && input.status !== current.status && !TRANSITIONS[current.status].includes(input.status)) {
