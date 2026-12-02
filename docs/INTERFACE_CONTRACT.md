@@ -14186,5 +14186,7 @@ recommended options and marked PENDING in the contract.
 - Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
   `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
   identity-api's 503s as the gateway's 503 `UPSTREAM_UNAVAILABLE`, so the screens branch on the status.
+- CORS: `earn` (production), `earn.staging` and `earn.development` join `browserSubdomains`, so earn. becomes an
+  allowed origin for every API workload (identity-api, ehr-api, lab-api, pharmacy-api, ocr-api, outreach-api).
 - Migration numbers: five files (six and a later VALIDATE file if the reviewer chooses Q-R1 A) that take the next free
   numbers on #258 at integration; nothing is booked yet.
