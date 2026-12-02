@@ -14439,7 +14439,8 @@ note's answers Q1 and Q4 to Q9, and they are what is built:
 **Q10 is decided, A** (owner, #258 7328240646): "ID-8b Q10 A: after approve,
 the facility's own lab and pharmacy keep working on their existing items for
 the merged record; no new items on it." 0208 builds it (see "Own lab and
-pharmacy work" under "What the link does").
+pharmacy work" under "What the link does"), with the deny directives of both
+records applying to that work, as they apply to the chart's reads.
 
 The ID-8a section above still holds for routes 1, 2, 3, 5 and 6, the
 answer's shape, the list's audit rows and 0207's table.
@@ -14689,7 +14690,8 @@ over to the kept record's chart:
     this as defence, on route rows its fixture makes.)
   - The facility's own-work basis (0133) is not the gate and does not
     follow the link: it stays on the merged record itself, for the items the
-    facility already holds (Q10 A, below).
+    facility already holds (Q10 A, below). Its deny test also reads the kept
+    record's directives while the link is live.
 - **Own lab and pharmacy work (Q10 A):** after approve, the facility's own
   lab and pharmacy keep working on their existing own items for the merged
   record, as they did while it was active, without a grant (0133's
@@ -14698,24 +14700,37 @@ over to the kept record's chart:
     collected sample (also one whose request a clinician completed early, so
     approve's `lab_work` check passed it), start and complete the test,
     enter, verify and release a result, and correct a released result.
-  - The pharmacy keeps the item in its list. It can dispense, reverse a
-    dispensing and dispense a remaining refill.
+  - The pharmacy keeps the item in its list, with its reversals and
+    remaining refills: it can reverse a dispensing and dispense a remaining
+    refill. Approve refuses while an own claim is undispensed or an own send
+    is pending, so after approve a first dispensing is reachable only on an
+    item from the race residual (see "Known limits").
   - The rows stay on the merged record. The kept record's chart reads them
     through the link (a corrected result shows its corrected value), and the
     audit rows of these commands name the merged record, with
     `basis: 'own-work'`.
-  - 0133's deny test is kept as it is: it reads the directives of the
-    item's own patient. A deny on the merged record for this facility stops
-    the own work on its items; one made on the kept record stops the own
-    work on the kept record's items, not on the merged record's. (The
-    chart's reads through the link apply both records' directives.)
-  - **Nothing new is made on the merged record.** Lab intake and pharmacy
-    acceptance are refused, even for a member holding the kept record's
-    write grant: Identity refuses a merged record, and the work items'
-    insert policies use the gate, which refuses writes on a merged record
-    outside a correction. So no new claim or listing is made either. ehr-api
-    sends to its own pharmacy only prescriptions of the chart patient, so
-    never one of the merged record's.
+  - The deny directives of both records apply, as they do to the chart's
+    reads through the link (the rule the owner accepted for the gate): while
+    the link is live, a directive on the kept record counts as one on the
+    merged record. A deny for this facility on either record stops the own
+    work on the merged record's items, as it hides the chart's reads of
+    them; one on the kept record also stops the own work on the kept
+    record's own items, as before. After undo only the item's own patient's
+    directives count.
+  - **Nothing new is made on the merged record, as lab-api, pharmacy-api
+    and ehr-api behave.** Lab intake and pharmacy acceptance are refused,
+    even for a member holding the kept record's write grant: Identity
+    refuses a merged record, and the work items' insert policies use the
+    gate, which refuses writes on a merged record outside a correction. None
+    of the three services sets `app.merged_record_correction` around a
+    create (ehr-api sets it only inside the five named corrections). So no
+    new claim or listing is made either. ehr-api sends to its own pharmacy
+    only prescriptions of the chart patient, so never one of the merged
+    record's, and a route naming the merged record answers 403
+    `CONSENT_REQUIRED`. A runtime that made the setting itself, for the
+    merged record, with a member holding the kept record's write grant,
+    could make a new item: the setting is not a privilege boundary against
+    the runtime (see Writes).
   - Another facility's lab or pharmacy gains nothing.
   - After undo, the record is active again and the same work goes on, as for
     any active patient.
@@ -14962,17 +14977,18 @@ imported records are not counted, though the linked reads show them.
 - **The database** limits a source's writes to transactions whose
   `app.merged_record_correction` names the source. Inside one it does not
   tell the five named corrections from another change, and any session can
-  make the setting; ehr-api is the limit there.
+  make the setting; ehr-api is the limit there. (A runtime that made it,
+  with a member holding the kept record's write grant, could also make a
+  new own lab or pharmacy item on the source.)
 - **The race residuals** under route 4: a writer that read the source as
   active before approve's locks, and the deadlock between approve and a
   create on the source (Identity retries approve).
-- **0133's own-pharmacy send called directly:**
-  `ehr.send_prescription_to_own_pharmacy`, called on its own by the EHR
-  runtime (no ehr-api path calls it for a merged record) as the
-  prescriber holding the kept record's grant, makes no item and no claim on
-  a merged record, but leaves its send row pending, as for any patient the
-  prescriber may read and not write. In a build whose schema owner
-  bypasses row-level security (a superuser), it makes the item.
+- **0133's own-pharmacy send called directly:** the EHR runtime calling
+  `ehr.send_prescription_to_own_pharmacy` itself for a merged record's
+  prescription (no ehr-api path does) leaves a pending send row (no item or
+  claim) where the schema owner does not bypass row-level security, as in
+  production; in a build whose owner does (a superuser, as in CI and the
+  rehearsal), it makes the item and the claim.
 - **The race residual for own work:** a lab intake or pharmacy acceptance
   whose insert passed its policy before approve's locks waits for approve;
   if it then commits, its item is on the merged record, and the facility
@@ -15020,16 +15036,19 @@ imported records are not counted, though the linked reads show them.
   check can read own work items. Every other reader sees what it saw before.
 - 0133's two own-work tests, `identity.lab_work_patient_allows` and
   `identity.pharmacy_work_patient_allows`, replaced in place (Q10 A): a
-  patient `merged` by a live link is accepted where an active one is;
-  every other rule is 0133's text, its deny test included (the item's own
-  patient's directives). The link is looked up only for a patient that is
-  not active; the extra subplan costs about 3 us a call (measured as the
-  Lab runtime: 1.79 s against 0133's 1.63 s for 50,000 calls). Owner, ACL, attributes (SQL, STABLE, STRICT, SECURITY DEFINER) and
-  search_path are kept.
+  patient `merged` by a live link is accepted where an active one is (any
+  other status, or `merged` with no live link, is not); and the deny test
+  reads the directives of the item's own patient and, while its link is
+  live, of the kept record (both records' denies, as the gate). Every other
+  rule is 0133's text. The link is looked up for a patient that is not
+  active and once in the deny test; the two subplans and the probe cost
+  about 4 us a call (measured as the Lab runtime: 1.96 s against 0133's
+  1.75 s for 50,000 calls, medians of nine). Owner, ACL, attributes (SQL,
+  STABLE, STRICT, SECURITY DEFINER) and search_path are kept.
   - 0133's md5s `ef568a87ef2d6d35004638e12796f969` (lab) and
     `cfc636db0a3457b5661adde458d4d07a` (pharmacy) are the bodies before
-    0208; 0208 leaves `131ba722ed6c892eebe1526eb2199cde` and
-    `5f291303de2d1dab47c16f94d8de650f`, and its post-check pins them.
+    0208; 0208 leaves `70dea723a784207f6d66451bd223708b` and
+    `4e37b8bb62577b7dfc7c44ec4a31ec2f`, and its post-check pins them.
   - 0144, 0148 and 0154 pin 0133's pharmacy body in their preconditions and
     apply before 0208 by number. The suites that pin the bodies accept
     either md5: `own-facility-pharmacy-lab-work` and

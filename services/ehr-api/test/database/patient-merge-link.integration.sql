@@ -77,11 +77,15 @@
 --      with the target's write grant, so no claim and no listing; ehr-api's
 --      send never reaches it; 0133's D7 alone makes no item where the owner
 --      is held by row-level security); another facility's lab and pharmacy
---      gain nothing; a deny on the source stops the own work on its items,
---      a deny on the target only the target's (0133's deny test reads the
---      row's own patient); 0133's text rebuilt from L9's, and L9's answers for the merged
---      source equal 0133's for it active over a matrix; after undo they
---      equal 0133's again;
+--      gain nothing; the deny directives of both records apply (L9, as the
+--      gate): a deny on the target, as on the source, stops the own work on
+--      the source's items, as it hides the chart's reads, and after undo only
+--      the item's own patient's directives count; 0133's text rebuilt from
+--      L9's, and L9's answers for the merged source equal 0133's for it
+--      active over a matrix; after undo they equal 0133's again; a patient
+--      listed for own work at H that is inactive, deceased or deleted,
+--      merged with no link, or merged with only requested, refused and
+--      cancelled links, gets nothing from either test, as from 0133's;
 --      identity.own_facility_basis does not follow the link; requested,
 --      refused, cancelled and undone links map nothing;
 --   6. the helper: the target and its live sources in merged order for a
@@ -511,8 +515,8 @@ select pg_temp.expect('1h the portal''s context is not changed (Q3: 0096''s body
 select pg_temp.expect('1i 0133''s two own-work tests keep 0133''s attributes, owner and grants (each to its own runtime and the '
     || 'schema test runtime); their bodies are 0208''s (L9), reaching the same functions as 0133''s',
   format('lab sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/hid_lab_runtime,hid_schema_test_runtime/'
-    || '131ba722ed6c892eebe1526eb2199cde | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
-    || 'hid_pharmacy_runtime,hid_schema_test_runtime/5f291303de2d1dab47c16f94d8de650f | reaches platform.current_actor_subject '
+    || '70dea723a784207f6d66451bd223708b | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
+    || 'hid_pharmacy_runtime,hid_schema_test_runtime/4e37b8bb62577b7dfc7c44ec4a31ec2f | reaches platform.current_actor_subject '
     || 'platform.current_facility_id platform.current_membership_id platform.current_purpose_of_use', :'m208_owner'),
   (select string_agg(kind || ' ' || format('%s/%s/%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.proisstrict,
                        proc.prosecdef, proc.proconfig, pg_get_userbyid(proc.proowner),
@@ -1714,24 +1718,62 @@ select pg_temp.expect('5s9 another facility''s lab (member 11) and pharmacy (mem
     || '''none'')', pg_temp.patient(1), pg_temp.id(14, 33)))
   || ' | ' || split_part(pg_temp.own_work_tests(11, 'read_records'), ' | ', 1)
   || ' | ' || split_part(pg_temp.own_work_tests(12, 'read_records'), ' | ', 2));
--- The deny directives, 0133's test unchanged: it reads the directives of the row's own patient. A deny on S1 for H
--- stops H's own lab and pharmacy on S1's items; a deny on T (the kept record) for H stops them on T's, and not on S1's
--- (unlike the gate's read through the link, which applies both records' directives: 0208 L9 keeps 0133's rule).
+-- The deny directives of both records apply (0208 L9, as the gate's read through the link): a directive on the kept
+-- record of a live link counts as one on its source. A deny on T (the kept record) for H stops H's own lab and pharmacy
+-- on T's items and on S1's, as it hides the chart's reads of S1's rows; a deny on S1 for H stops them on S1's items
+-- only. After undo only the item's own patient's directives count (5s13).
+-- One own-work test, as a member's runtime role (5s10b, 5s10c, 5s14b).
+create function pg_temp.q10_allows(member integer, kind text, patient uuid) returns text language sql as $f$
+  select pg_temp.as_role(case kind when 'lab' then 'hid_lab_api_runtime' else 'hid_pharmacy_api_runtime' end, member,
+    'direct-care', format('select coalesce(identity.%1$s_work_patient_allows(identity.facility_work_session_membership(%1$L), '
+    || '%2$L, %3$L, ''write_records''), false)::text', kind, patient, pg_temp.facility_of(member)));
+$f$;
 savepoint q10_deny;
 select pg_temp.deny(pg_temp.patient(2), 3);
-select pg_temp.expect('5s10 a deny on T for H: none on T; S1''s items as before (0133''s deny test reads the row''s own patient)',
-  'lab S1 true T false | pharmacy S1 true T false | specimens 1',
+select pg_temp.expect('5s10 a deny on T for H: none on T, and none on S1''s items (both records'' directives apply, as the '
+    || 'chart''s reads through the link)',
+  'lab S1 false T false | pharmacy S1 false T false | specimens 0',
   split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 2)
   || ' | specimens ' || pg_temp.lab(9, format('select count(*)::text from lab.specimens where patient_id = %L', pg_temp.patient(1))));
+-- Nothing wider: with the deny on T in place, an active patient listed at H with no link, and one whose only link to T
+-- is requested (not live), keep their own-work basis; and the deny on T counts for S1 whatever T's status.
+set local session_replication_role = replica;
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
+select pg_temp.patient(item.n), 'HID-MLKZ' || item.code, 'Deny', 'Case ' || item.n, 'Deny Case ' || item.n,
+  date '1990-01-01', 'female', 'active', 'hid-desk-registration'
+  from (values (17, '7F'), (18, '8G')) item(n, code);
+insert into identity.patient_merges (id, facility_id, source_patient_id, target_patient_id, requested_by_account_id,
+  requested_by_membership_id, reason, status, request_idempotency_key, request_sha256)
+values (pg_temp.id(8, 18), 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(18), pg_temp.patient(2),
+  pg_temp.id(2, 1), pg_temp.id(4, 1), 'Same person, confirmed at the desk', 'requested', 'merge-link-deny-case-18',
+  repeat('a', 64));
+insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+select kind, 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(n), pg_temp.id(14, 80 + n)
+  from unnest(array['lab', 'pharmacy']) kind, generate_series(17, 18) n;
+set local session_replication_role = origin;
+select pg_temp.expect('5s10b ... nothing wider: with the deny on T, an active patient with no link and one with only a requested '
+    || 'link to T keep the own-work basis at H',
+  'no link: lab true pharmacy true | requested link: lab true pharmacy true',
+  'no link: lab ' || pg_temp.q10_allows(9, 'lab', pg_temp.patient(17)) || ' pharmacy '
+    || pg_temp.q10_allows(10, 'pharmacy', pg_temp.patient(17))
+  || ' | requested link: lab ' || pg_temp.q10_allows(9, 'lab', pg_temp.patient(18)) || ' pharmacy '
+    || pg_temp.q10_allows(10, 'pharmacy', pg_temp.patient(18)));
+set local session_replication_role = replica;
+update identity.patients set status = 'inactive' where id = pg_temp.patient(2);
+set local session_replication_role = origin;
+select pg_temp.expect('5s10c ... and the deny on T counts for S1''s items whatever T''s status (T made inactive)',
+  'lab S1 false | pharmacy S1 false',
+  'lab S1 ' || pg_temp.q10_allows(9, 'lab', pg_temp.patient(1)) || ' | pharmacy S1 '
+    || pg_temp.q10_allows(10, 'pharmacy', pg_temp.patient(1)));
 rollback to savepoint q10_deny;
 select pg_temp.deny(pg_temp.patient(1), 4);
 select pg_temp.expect('5s11 a deny on S1 for H: none on S1, T''s as before (0133''s)',
   'lab S1 false T true | pharmacy S1 false T true',
   split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(10), ' | ', 2));
 rollback to savepoint q10_deny;
--- 0133's text, rebuilt from L9's by its one hunk reversed (and checked by 0133's md5), so the rest of 0133's rules
--- are shown unchanged; then L9's answers for S1 merged equal 0133's for S1 active (made active for that read, in a
--- savepoint), over members, patients, facilities, actions and both kinds.
+-- 0133's text, rebuilt from L9's by its two hunks reversed (the status test and the deny test; checked by 0133's md5),
+-- so the rest of 0133's rules are shown unchanged; then L9's answers for S1 merged equal 0133's for S1 active (made
+-- active for that read, in a savepoint), over members, patients, facilities, actions and both kinds.
 do $$
 declare
   kind text;
@@ -1752,6 +1794,13 @@ begin
                                         and merge_row.status = 'merged'))))
 $b$, $b$                 where patient.id = row_patient_id and patient.status = 'active')
 $b$);
+    body := replace(body, $b$       where directive.patient_id in (row_patient_id,
+               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- directives of both records apply, as in the gate).
+               (select merge_row.target_patient_id from identity.patient_merges merge_row
+                 where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
+$b$, $b$       where directive.patient_id = row_patient_id
+$b$);
     expected := case kind when 'lab' then 'ef568a87ef2d6d35004638e12796f969' else 'cfc636db0a3457b5661adde458d4d07a' end;
     if md5(body) <> expected then
       raise exception '0208 merge link suite failed: 0133''s % test could not be rebuilt (md5 %)', kind, md5(body);
@@ -1765,7 +1814,8 @@ $$;
 create temporary table q10_answers (label text, kind text, member integer, patient integer, facility uuid, action text,
   allowed boolean) on commit drop;
 -- Every combination, in each member's session (its session's half given, as the policies give it).
-create function pg_temp.q10_matrix(label text, use_0133 boolean) returns void language plpgsql as $f$
+create function pg_temp.q10_matrix(label text, use_0133 boolean, patients integer[] default array[1, 2, 4]) returns void
+language plpgsql as $f$
 declare
   member_n integer;
   kind text;
@@ -1775,12 +1825,12 @@ begin
     foreach kind in array array['lab', 'pharmacy'] loop
       execute format('insert into q10_answers select %L, %L, %s, patient_n, facility.id, action.name, coalesce(%s('
         || 'identity.facility_work_session_membership(%L), pg_temp.patient(patient_n), facility.id, action.name), false) '
-        || 'from unnest(array[1, 2, 4]) patient_n, (values (%L::uuid), (%L::uuid)) facility(id), '
+        || 'from unnest(%L::integer[]) patient_n, (values (%L::uuid), (%L::uuid)) facility(id), '
         || '(values (''read_records''), (''write_records''), (''delete_records'')) action(name)',
         label, kind, member_n,
         case when use_0133 then format('pg_temp.%I', kind || '_work_0133')
              else format('identity.%I', kind || '_work_patient_allows') end,
-        kind, 'e2081000-0000-4000-8000-000000000001', 'e2081000-0000-4000-8000-000000000002');
+        kind, patients, 'e2081000-0000-4000-8000-000000000001', 'e2081000-0000-4000-8000-000000000002');
     end loop;
   end loop;
 end
@@ -1799,17 +1849,19 @@ update identity.patients set status = 'active' where id = pg_temp.patient(1);
 select pg_temp.q10_matrix('active by 0133', true);
 select pg_temp.q10_compare('merged', 'active by 0133') as q10_compared \gset
 rollback to savepoint q10_active;
-select pg_temp.expect('5s12 0133''s text is L9''s with its one hunk reversed; L9''s answers for S1 merged are 0133''s for S1 '
+select pg_temp.expect('5s12 0133''s text is L9''s with its two hunks reversed (the status test and the deny test); L9''s answers for S1 merged are 0133''s for S1 '
     || 'active, over 7 members, 3 patients, 2 facilities, 3 actions and both kinds (some allow)',
   '0 differences of 252, 12 allow', :'q10_compared');
--- Undo (the status back to active) needs nothing new: S1 is an active record with no link, so L9 answers as 0133's;
--- with a deny on T, H's pharmacy still reverses the refill it gave on S1 (its latest fill).
+-- Undo (the status back to active) needs nothing new: S1 is an active record with no link, so L9 answers as 0133's,
+-- and only the item's own patient's directives count: with a deny on T, H's own work on S1 goes on and H's pharmacy
+-- still reverses the refill it gave on S1 (its latest fill).
+savepoint q10_undo;
 select pg_temp.outcome(pg_temp.undo(3, :'m1', 2, 'q10')) as q10_undone \gset
 select :'q10_undone' || ' ' || status as q10_undone from identity.patients where id = pg_temp.patient(1) \gset
 select pg_temp.q10_matrix('undone', false), pg_temp.q10_matrix('undone by 0133', true);
 select pg_temp.deny(pg_temp.patient(2), 5);
-select pg_temp.expect('5s13 after undo S1 is active with no link: L9''s answers are 0133''s over the same matrix; with a deny on '
-    || 'T, H''s own work on S1 goes on and H''s pharmacy reverses the refill',
+select pg_temp.expect('5s13 after undo S1 is active with no link: L9''s answers are 0133''s over the same matrix; a deny on T '
+    || 'no longer counts for S1''s items: H''s own work on S1 goes on and H''s pharmacy reverses the refill',
   'ok active | 0 differences of 252, 12 allow | lab S1 true T false | pharmacy S1 true T false | rows=1',
   :'q10_undone' || ' | ' || pg_temp.q10_compare('undone', 'undone by 0133')
   || ' | ' || split_part(pg_temp.own_work_tests(9, 'read_records'), ' | ', 1)
@@ -1820,6 +1872,75 @@ select pg_temp.expect('5s13 after undo S1 is active with no link: L9''s answers 
       %6$L, 'Given in error, returned', 'merge-link-reverse-0034', repeat('e', 64),
       current_setting('app.correlation_id'))$i$, pg_temp.id(14, 34), pg_temp.id(14, 32), pg_temp.patient(1),
       pg_temp.facility_of(10), pg_temp.id(2, 10), pg_temp.id(4, 10))));
+-- L9 accepts a patient that is not active only when it is merged and the source of a live link; every other status
+-- (0002's CHECK: inactive, deceased, deleted), a merged record with no link, and one whose links are only requested,
+-- refused or cancelled get nothing, as from 0133's. Back to S1 merged (its live link M1), five more patients listed for
+-- own lab and pharmacy work at H (owner SQL, replica mode): 12 inactive, 13 deceased, 14 deleted, 15 merged with no
+-- identity.patient_merges row, 16 merged whose rows are one requested, one refused and one cancelled.
+rollback to savepoint q10_undo;
+set local session_replication_role = replica;
+insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, gender, status, source_system)
+select pg_temp.patient(item.n), 'HID-MLKZ' || item.code, 'Status', 'Case ' || item.n, 'Status Case ' || item.n,
+  date '1990-01-01', 'female', item.status, 'hid-desk-registration'
+  from (values (12, '2A', 'inactive'), (13, '3B', 'deceased'), (14, '4C', 'deleted'), (15, '5D', 'merged'),
+               (16, '6E', 'merged')) item(n, code, status);
+insert into identity.patient_merges (id, facility_id, source_patient_id, target_patient_id, requested_by_account_id,
+  requested_by_membership_id, reason, status, request_idempotency_key, request_sha256, decided_by_account_id,
+  decided_by_membership_id, decided_at, decision_reason, decision_idempotency_key, decision_request_sha256, cancelled_at,
+  cancel_idempotency_key, cancel_request_sha256)
+select pg_temp.id(8, item.n), 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(16), pg_temp.patient(2),
+  pg_temp.id(2, 1), pg_temp.id(4, 1), 'Same person, confirmed at the desk', item.status,
+  'merge-link-status-case-' || item.n, repeat('a', 64),
+  case when item.status = 'refused' then pg_temp.id(2, 2) end, case when item.status = 'refused' then pg_temp.id(4, 2) end,
+  case when item.status = 'refused' then clock_timestamp() end,
+  case when item.status = 'refused' then 'Not the same person after all' end,
+  case when item.status = 'refused' then 'merge-link-status-refuse-' || item.n end,
+  case when item.status = 'refused' then repeat('b', 64) end,
+  case when item.status = 'cancelled' then clock_timestamp() end,
+  case when item.status = 'cancelled' then 'merge-link-status-cancel-' || item.n end,
+  case when item.status = 'cancelled' then repeat('c', 64) end
+  from (values (1, 'requested'), (2, 'refused'), (3, 'cancelled')) item(n, status);
+insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+select kind, 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(n), pg_temp.id(14, 60 + n)
+  from unnest(array['lab', 'pharmacy']) kind, generate_series(12, 16) n;
+set local session_replication_role = origin;
+select pg_temp.q10_matrix('statuses', false, array[12, 13, 14, 15, 16]),
+       pg_temp.q10_matrix('statuses by 0133', true, array[12, 13, 14, 15, 16]);
+-- The same five made active (in a savepoint): each is then allowed, so only its status refused it above.
+savepoint q10_statuses;
+update identity.patients set status = 'active' where id in (select pg_temp.patient(n) from generate_series(12, 16) n);
+select pg_temp.q10_matrix('statuses made active', false, array[12, 13, 14, 15, 16]),
+       pg_temp.q10_matrix('statuses made active by 0133', true, array[12, 13, 14, 15, 16]);
+select pg_temp.q10_compare('statuses made active', 'statuses made active by 0133') as q10_made_active \gset
+rollback to savepoint q10_statuses;
+select pg_temp.expect('5s14 listed at H, inactive, deceased, deleted, merged with no link, and merged with only requested, '
+    || 'refused and cancelled links (S1''s live link there): no allow from either test, as 0133''s, over 7 members, 2 '
+    || 'facilities, 3 actions and both kinds; each made active is allowed',
+  'inactive deceased deleted merged merged | 16: cancelled,refused,requested | S1 merged v2 | 0 differences of 420, 0 allow '
+    || '| made active: 0 differences of 420, 30 allow',
+  (select string_agg(patient.status, ' ' order by patient.id) from identity.patients patient
+    where patient.id in (select pg_temp.patient(n) from generate_series(12, 16) n))
+  || ' | 16: ' || (select string_agg(merge_row.status, ',' order by merge_row.status) from identity.patient_merges merge_row
+                    where merge_row.source_patient_id in (select pg_temp.patient(n) from generate_series(12, 16) n))
+  || ' | S1 ' || pg_temp.merge_state(:'m1')
+  || ' | ' || pg_temp.q10_compare('statuses', 'statuses by 0133')
+  || ' | made active: ' || :'q10_made_active');
+-- The status test is a conjunct: a live link whose source is not 'merged' (owner SQL: the deceased case 13 made the
+-- source of a merged row, a copy of M1's with its own keys) opens nothing.
+savepoint q10_live_not_merged;
+set local session_replication_role = replica;
+create temporary table q10_link on commit drop as select * from identity.patient_merges where id = :'m1';
+update q10_link set id = pg_temp.id(8, 13), source_patient_id = pg_temp.patient(13),
+  request_idempotency_key = 'merge-link-live-not-merged-13', decision_idempotency_key = 'merge-link-live-not-merged-d13';
+insert into identity.patient_merges select * from q10_link;
+set local session_replication_role = origin;
+select pg_temp.expect('5s14b a live link whose source is deceased, not merged, opens nothing for either test',
+  'deceased merged | lab false | pharmacy false',
+  (select patient.status from identity.patients patient where patient.id = pg_temp.patient(13))
+  || ' ' || (select merge_row.status from identity.patient_merges merge_row where merge_row.id = pg_temp.id(8, 13))
+  || ' | lab ' || pg_temp.q10_allows(9, 'lab', pg_temp.patient(13)) || ' | pharmacy '
+  || pg_temp.q10_allows(10, 'pharmacy', pg_temp.patient(13)));
+rollback to savepoint q10_live_not_merged;
 rollback to savepoint q10;
 
 -- 6. The helper.

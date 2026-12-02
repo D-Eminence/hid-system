@@ -357,12 +357,12 @@ begin
       ('identity.facility_work_member_allows(text,uuid,uuid,text)', '941d81ffe593640b321875ed329f65bb', 's'),
       ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f', 's'),
       -- The two row's halves: 0133's bodies, or once 0208 (ID-8b, Q10 A) is applied its L9 bodies (a live merge source
-      -- accepted as an active patient is; every other rule 0133's).
+      -- accepted as an active patient is, and its kept record's deny directives applied too; every other rule 0133's).
       ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
-       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '5f291303de2d1dab47c16f94d8de650f'
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '4e37b8bb62577b7dfc7c44ec4a31ec2f'
             else 'cfc636db0a3457b5661adde458d4d07a' end, 's'),
       ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
-       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '131ba722ed6c892eebe1526eb2199cde'
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '70dea723a784207f6d66451bd223708b'
             else 'ef568a87ef2d6d35004638e12796f969' end, 's'),
       -- 0086's, unchanged: D2 is a policy of its own next to theirs.
       ('lab.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 's'),

@@ -40,7 +40,10 @@
 // Q10 A (0208 L9): the hospital's own Lab and pharmacy keep working on their existing items for the merged record. The
 // lab scientist still lists the item and corrects the released result, which the second scientist verifies and
 // releases; the pharmacist reverses the dispensing (201 each, on the own-work basis; 404 before L9); the target's chart
-// then reads the corrected result through the link.
+// then reads the corrected result through the link. Nothing new is made on the merged record: a new lab request or
+// prescription naming it, its open request sent to the own Lab and its prescription sent to the own pharmacy answer 403
+// CONSENT_REQUIRED, and lab-api's intake of its open request, called as ehr-api calls it, 403
+// LAB_WORK_ITEM_ACCESS_DENIED; no item, send, request or prescription is made.
 // Q1 from the target's chart: hold, then stop, the source's medicine; mark its allergy and its diagnosis entered
 // in error; cancel its open lab request; end its open visit. Each answers 200, the row stays the source's, and
 // its audit row (the command's own, under the target) carries viaMerge and the source as recordPatientId. Any
@@ -829,6 +832,51 @@ try {
     ownFacilityOpening: '404 PATIENT_NOT_FOUND', labReleasedResults: '403 LAB_EXECUTION_ACCESS_DENIED' };
   step('the source itself is refused: its chart and a write naming it (403 CONSENT_REQUIRED), its own-facility opening, '
     + 'and Lab\'s released results of its order (403, F12)');
+
+  // ── Q10 A: nothing new on the merged record, as the services behave ──
+  // ehr-api refuses every route naming the source that would send new work to the own Lab or pharmacy (403
+  // CONSENT_REQUIRED: Identity refuses a merged record), and lab-api's intake of the source's open request (no Lab took
+  // it in), called as ehr-api calls it (its internal-caller identity and the doctor's session), is refused too (403
+  // LAB_WORK_ITEM_ACCESS_DENIED: Identity again). Nothing is written on the source.
+  const madeOnSource = () => one(`select (select count(*)::int from lab.work_items where patient_id = $1) as "labItems",
+      (select count(*)::int from pharmacy.work_items where patient_id = $1) as "pharmacyItems",
+      (select count(*)::int from pharmacy.own_prescription_sends where patient_id = $1) as "pharmacySends",
+      (select count(*)::int from ehr.lab_requests where patient_id = $1) as "labRequests",
+      (select count(*)::int from ehr.prescriptions where patient_id = $1) as prescriptions`, [source.id]);
+  const madeBefore = await madeOnSource();
+  expectProblem(await onSource(doctor, 'POST', `${v2}/lab-requests`, { ...labTest, testCode: '2093-3',
+    testDisplay: 'Synthetic cholesterol panel', status: 'active' }, { key: freshKey('lab-request') }), 403,
+  'CONSENT_REQUIRED', 'Q10 A: a new lab request naming the source');
+  expectProblem(await onSource(doctor, 'POST', `${v2}/lab-requests/${openRequest.id}/lab-work-item`,
+    { expectedRowVersion: Number(openRequest.rowVersion) }, { key: freshKey('send-to-lab') }), 403, 'CONSENT_REQUIRED',
+  'Q10 A: the source\'s open request sent to the own Lab');
+  expectProblem(await onSource(doctor, 'POST', `${v2}/prescriptions`, { ...medicine, medicationCode: '386864001',
+    medicationDisplay: 'Synthetic amlodipine 5 mg tablet', status: 'active' }, { key: freshKey('prescription') }), 403,
+  'CONSENT_REQUIRED', 'Q10 A: a new prescription naming the source');
+  const prescriptionVersion = Number((await one('select row_version from ehr.prescriptions where id = $1',
+    [prescription.id])).row_version);
+  expectProblem(await onSource(doctor, 'POST', `${v1}/prescriptions/${prescription.id}/own-pharmacy-send`,
+    { expectedRowVersion: prescriptionVersion }), 403, 'CONSENT_REQUIRED',
+  'Q10 A: the source\'s prescription sent to the own pharmacy');
+  const openRow = await one(`select row_version::int as version, created_by::text as "createdBy",
+      to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as "createdAt"
+    from ehr.lab_requests where id = $1`, [openRequest.id]);
+  expectProblem(await http(lab, 'POST', '/lab/work-items/accept-ehr-order', { cookie: doctor.cookie,
+    origin: doctor.origin, csrf: doctor.csrf, facility: doctor.facilityId, purpose: 'direct-care',
+    key: `ehr-order:${openRequest.id}:${openRow.version}`,
+    headers: { 'x-hid-internal-caller': 'ehr-api', 'x-hid-service-token': tokens.lab },
+    body: { sourceEhrOrderId: openRequest.id, sourceEhrOrderVersion: openRow.version, sourceEncounterId: visit2.id,
+      patientId: source.id, orderingFacilityId: doctor.facilityId, testCodeSystem: labTest.testCodeSystem,
+      testCode: '2345-7', testName: 'Synthetic fasting glucose', priority: labTest.priority,
+      clinicalIndication: labTest.clinicalInformation, requestedBy: openRow.createdBy, requestedAt: openRow.createdAt } }),
+  403, 'LAB_WORK_ITEM_ACCESS_DENIED', 'Q10 A: lab-api\'s intake of the source\'s open request, as ehr-api calls it');
+  assert.deepEqual(await madeOnSource(), madeBefore, `Q10 A: nothing new on the source: ${JSON.stringify(madeBefore)}`);
+  evidence.q10New = { newLabRequest: '403 CONSENT_REQUIRED', openRequestSentToLab: '403 CONSENT_REQUIRED',
+    newPrescription: '403 CONSENT_REQUIRED', prescriptionSentToPharmacy: '403 CONSENT_REQUIRED',
+    labIntake: '403 LAB_WORK_ITEM_ACCESS_DENIED', madeOnSource: madeBefore };
+  step('Q10 A: nothing new on the merged record: a new lab request or prescription naming it, its open request sent to '
+    + 'the own Lab and its prescription sent to the own pharmacy (403 CONSENT_REQUIRED), and lab-api\'s intake of its open '
+    + 'request as ehr-api calls it (403 LAB_WORK_ITEM_ACCESS_DENIED); no item, send, request or prescription made');
 
   // ── Q10 A: the facility's own lab and pharmacy keep working on their existing items for the merged record ──
   // The owner's decision (#258 7328240646): "after approve, the facility's own lab and pharmacy keep working on their

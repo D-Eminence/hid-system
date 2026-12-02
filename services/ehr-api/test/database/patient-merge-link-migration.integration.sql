@@ -541,6 +541,20 @@ $b$),
                                         and merge_row.status = 'merged'))))
 $b$, $b$                 where patient.id = row_patient_id and patient.status = 'active')
 $b$),
+    ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)', $b$       where directive.patient_id in (row_patient_id,
+               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- directives of both records apply, as in the gate).
+               (select merge_row.target_patient_id from identity.patient_merges merge_row
+                 where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
+$b$, $b$       where directive.patient_id = row_patient_id
+$b$),
+    ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)', $b$       where directive.patient_id in (row_patient_id,
+               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- directives of both records apply, as in the gate).
+               (select merge_row.target_patient_id from identity.patient_merges merge_row
+                 where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
+$b$, $b$       where directive.patient_id = row_patient_id
+$b$),
     ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)', $b$                 where patient.id = row_patient_id
                    and (patient.status = 'active'
                      -- 0208 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges

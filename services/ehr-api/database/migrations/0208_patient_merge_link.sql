@@ -20,8 +20,9 @@
 -- undo, with a typed reason (Q6); the portal shows no linked rows (Q3:
 -- ehr.patient_self_context is unchanged); order routes do not follow the link
 -- (Q7: no route function changes); the facility's own lab and pharmacy keep
--- working on their existing items for the merged record, and nothing new is
--- made on it (Q10 A, L9). Notices (Q9: they name the kept record;
+-- working on their existing items for the merged record, under both records'
+-- deny directives, and nothing new is made on it as the services behave (Q10
+-- A, L9). Notices (Q9: they name the kept record;
 -- bills stay on the source): the order notices are ORD-11's (Ola's lane,
 -- #345, not released), which are not on this base, so this file leaves
 -- notices as they are (they follow the gate for access and still name the
@@ -86,7 +87,8 @@
 --    fixture makes). 0133's own-work basis (identity.lab_work_patient_allows,
 --    identity.pharmacy_work_patient_allows) is not the gate and does not
 --    follow the link: L9 keeps it on the merged record itself, for the
---    facility's own existing items (Q10 A). What it does not open:
+--    facility's own existing items (Q10 A), and applies the kept record's
+--    deny directives there too. What it does not open:
 --    identity-api's authorize needs an exact active grant row on the
 --    requested patient (approve revokes the source's); the patient card
 --    needs status 'active'; the
@@ -252,22 +254,36 @@
 --    one text with the kind as a literal), replaced in place from one text
 --    again. The owner's decision Q10 A (#258 7328240646): "ID-8b Q10 A:
 --    after approve, the facility's own lab and pharmacy keep working on
---    their existing items for the merged record; no new items on it." A
---    patient whose status is 'merged' and who is the source of a live link
---    (its identity.patient_merges row 'merged') is accepted exactly where an
---    active patient is. Every other rule is 0133's text: the session's
---    membership, facility, actor and purpose read again, that membership
---    and its account active, the patient's own work of the kind listed at
---    the row's facility (0133 D15), and the deny test, which reads the row's
---    own patient's directives (the merged record's, not its kept record's).
---    The lookup is inline (one EXISTS on identity.patient_merges's live-link
---    index, run only for a patient that is not active), so the functions
---    each reaches are 0133's. Its cost is the plan's one more subplan, set
---    up on every call: as the Lab runtime, with the owner of production,
---    50,000 calls for an active, listed patient took 1.79 s against 0133's
---    1.63 s (medians of nine, runs interleaved), about 3 us a call, so an
---    estimated 0.3 s on the lab scientist's list at 0133's 4,012 items
---    (93,314 calls; not measured here).
+--    their existing items for the merged record; no new items on it." Two
+--    changes to 0133's text:
+--    (1) a patient whose status is 'merged' and who is the source of a live
+--    link (its identity.patient_merges row 'merged') is accepted exactly
+--    where an active patient is; any other status, a merged record with no
+--    link, and one with no live link (5s14: only requested, refused and
+--    cancelled rows) are not, as in 0133;
+--    (2) the deny directives of both records apply, as the gate applies
+--    them (L2; the owner accepted that rule): in the deny test a directive
+--    on the kept record of a live link whose source is the row's patient
+--    counts as one on the row's patient (directive.patient_id in
+--    (row_patient_id, that link's target)), whatever the kept record's
+--    status. So a deny on the kept record stops the facility's own work on
+--    the merged record's items, as it hides the chart's reads of them; a
+--    deny on the merged record stops it, as in 0133; after undo (no live
+--    link) only the item's own patient's directives count, as in 0133.
+--    Every other rule is 0133's text: the session's membership, facility,
+--    actor and purpose read again, that membership and its account active,
+--    the patient's own work of the kind listed at the row's facility (0133
+--    D15), and the rest of the deny test. Both lookups are inline, on
+--    identity.patient_merges's live-link index (an EXISTS run only for a
+--    patient that is not active; a scalar subquery in the deny test, run
+--    for every patient that reaches it), so the functions each reaches are
+--    0133's. Their cost is the plan's two more subplans, set up on every
+--    call, and the deny test's index probe: as the Lab runtime, with the
+--    owner of production, 50,000 calls for an active, listed patient took
+--    1.96 s against 0133's 1.75 s (medians of nine, runs interleaved; 1.90 s
+--    with (1) alone; a second set 1.89 s against 1.68 s), about 4 us a call,
+--    so an estimated 0.4 s on the lab scientist's list at 0133's 4,012
+--    items (93,314 calls; not measured here).
 --    Owner, ACL, LANGUAGE sql, STABLE, STRICT, SECURITY DEFINER and
 --    search_path (pg_catalog, pg_temp) are kept. Undo needs nothing more:
 --    the source is active again, with no link.
@@ -279,32 +295,41 @@
 --    changes after dispensing and refills; lab.own_work_access_for and
 --    pharmacy.own_work_access_for, which lab-api and pharmacy-api ask before
 --    Identity). So the lab lists, receives, results, checks, releases and
---    corrects, and the pharmacy dispenses, reverses and refills, on an item
---    it already holds; another facility gains nothing (its items are
---    listed at its own facility only).
---    Nothing new is made on a merged record, and none of it goes through
---    these tests: an own item is made only under the work items' insert
---    policies (0086's lab.work_item_allows and pharmacy.work_item_allows:
---    the gate's write_records or an order route), and the gate answers a
---    live source's write_records false outside an ehr-api correction (L2),
---    so lab-api's intake and pharmacy-api's acceptance are refused even for
---    a member holding the kept record's write grant (each asks Identity
---    first, which refuses a merged record); a claim (0133 D14) and a listing
---    (D15) are made only with an item. ehr-api sends to its pharmacy only a
---    prescription it locks naming the chart patient, so from the kept
---    record's chart never a source's, and naming the source it is a write
---    the gate refuses. Called on its own by the EHR runtime (no ehr-api
---    path does), 0133's D7 (ehr.send_prescription_to_own_pharmacy) makes no
---    item and no claim on a source for its prescriber holding the kept
---    record's grant (0100's check reads the prescription FOR SHARE as its
---    owner, which needs the write basis the gate refuses), but leaves its
---    send row pending, as it does for any patient the prescriber may read
---    and not write; an owner that bypasses row-level security is not held
---    by those policies (a superuser-owned build's definer functions never
---    are). Known residual (L6's): an intake or an acceptance whose insert
---    passed its policy before approve's locks waits for approve at its
---    foreign key to identity.patients; if it then commits, its item is on
---    the merged record, and the facility works on it like the others.
+--    corrects on an item it already holds, and the pharmacy keeps its
+--    reversals and remaining refills: approve refuses while an own claim is
+--    undispensed or an own send pending (L6), so after approve a first
+--    dispensing is reachable only on an item from the race residual below.
+--    Another facility gains nothing (its items are listed at its own
+--    facility only).
+--    Nothing new is made on a merged record as lab-api, pharmacy-api and
+--    ehr-api behave, and none of it goes through these tests: an own item
+--    is made only under the work items' insert policies (0086's
+--    lab.work_item_allows and pharmacy.work_item_allows: the gate's
+--    write_records or an order route), and the gate answers a live
+--    source's write_records false unless app.merged_record_correction names
+--    it (L2). lab-api's intake and pharmacy-api's acceptance ask Identity
+--    first, which refuses a merged record even for a member holding the
+--    kept record's write grant; none of the three sets the setting around a
+--    create (ehr-api sets it only inside the five named corrections, L2). A
+--    runtime that sets the setting itself, for the source, and whose member
+--    holds a write grant on the kept record could make a new item there: the
+--    setting is not a privilege boundary against the runtime (L2). A claim
+--    (0133 D14) and a listing (D15) are made only with an item. ehr-api
+--    sends to its pharmacy only a prescription it locks naming the chart
+--    patient, so from the kept record's chart never a source's, and naming
+--    the source it is a write the gate refuses. Called on its own by the
+--    EHR runtime (no ehr-api path does), 0133's D7
+--    (ehr.send_prescription_to_own_pharmacy) makes no item and no claim on
+--    a source for its prescriber holding the kept record's grant (0100's
+--    check reads the prescription FOR SHARE as its owner, which needs the
+--    write basis the gate refuses), but leaves its send row pending, as it
+--    does for any patient the prescriber may read and not write; an owner
+--    that bypasses row-level security is not held by those policies (a
+--    superuser-owned build's definer functions never are). Known residual
+--    (L6's): an intake or an acceptance whose insert passed its policy
+--    before approve's locks waits for approve at its foreign key to
+--    identity.patients; if it then commits, its item is on the merged
+--    record, and the facility works on it like the others.
 --
 -- Locks (measured with pg_locks before commit and compared by the migrations
 -- suite), taken first, NOWAIT: SHARE on identity.patient_merges (the new
@@ -427,9 +452,9 @@ declare
     ['identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)',
      '5c90ad906fc73ddf25a8eef4d1f19129', 'c6acf060f85940d7e950ae1f183b63d7'],
     ['identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
-     'ef568a87ef2d6d35004638e12796f969', '131ba722ed6c892eebe1526eb2199cde'],
+     'ef568a87ef2d6d35004638e12796f969', '70dea723a784207f6d66451bd223708b'],
     ['identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
-     'cfc636db0a3457b5661adde458d4d07a', '5f291303de2d1dab47c16f94d8de650f']];
+     'cfc636db0a3457b5661adde458d4d07a', '4e37b8bb62577b7dfc7c44ec4a31ec2f']];
   -- L9: the two own-work tests (0133's row's halves, one text with the kind as a literal); items 6 and 7 above.
   v_own_work_kinds constant text[] := array['lab', 'pharmacy'];
   v_kind text;
@@ -2072,7 +2097,8 @@ $fn$;
                         then ehr.unknown_patient_cancel_scan_open() else false end));
 
   -- L9. 0133's two own-work tests (the row's halves), from one text with the kind as a literal, as 0133 made them:
-  -- 0133's text with a live merge source accepted where an active patient is (owner's decision Q10 A).
+  -- 0133's text with a live merge source accepted where an active patient is (owner's decision Q10 A), and the deny
+  -- directives of the kept record of the row's patient's live link applied too (both records', as the gate).
   foreach v_kind in array v_own_work_kinds loop
     execute format($create$create or replace function identity.%1$I(session_membership_id uuid, row_patient_id uuid,
   row_facility_id uuid, requested_action text)
@@ -2120,7 +2146,11 @@ as $body$
         join identity.staff_facility_memberships membership
           on membership.id = session_membership_id
          and membership.facility_id = row_facility_id
-       where directive.patient_id = row_patient_id
+       where directive.patient_id in (row_patient_id,
+               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- directives of both records apply, as in the gate).
+               (select merge_row.target_patient_id from identity.patient_merges merge_row
+                 where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
          and directive_version.status = 'active'
          and directive_version.provision_type = 'deny'
          and directive_version.starts_at <= clock_timestamp()
@@ -2139,8 +2169,9 @@ $create$, v_kind || '_work_patient_allows', v_kind);
         || 'membership is still the session''s, at the row''s facility, active and not on hold, of an active account '
         || 'whose subject is the session''s actor; then the patient has own %1$s work at the row''s facility (D15''s list), '
         || 'is active or (0208 L9, owner''s decision Q10 A) merged into another record by a live link, so the facility '
-        || 'keeps working on the items it already holds for it, and no deny directive of it covers that member for the '
-        || 'action. Read again on every row, so a statement that changes its settings after '
+        || 'keeps working on the items it already holds for it, and no deny directive of it, or (0208 L9) of the kept '
+        || 'record of its live link, covers that member for the action. Read again on every row, so a statement that '
+        || 'changes its settings after '
         || 'the session''s half ran sees nothing more. It does not ask the member''s roles, staff record, facility or '
         || 'organization: the session''s half asks those, once a statement (see 0133 D11 for what a direct call therefore '
         || 'answers). The %2$s runtime''s; identity.%3$s_work_patient_allows is the same text for %3$s work.',
