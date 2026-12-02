@@ -295,6 +295,19 @@ ten High rows and, with the VEX, reports none unsuppressed; both build scripts
 admit the result. The fixed statements become unnecessary once Grype's Alpine 3.24
 data carries the 3.5.9-r2 secfixes, and lapse with the VEX on 2026-12-12.
 
+On 2026-12-02 Grype's vulnerability database (v6.1.10, built 2026-12-02T06:27:14Z)
+began reporting CVE-2026-140044 (High, Alpine 3.24 data) against the base's
+busybox, busybox-binsh and ssl_client 1.37.0-r31, fixed in 1.37.0-r32, so every
+gateway build failed the scan (#356 run `46917032130`). busybox is in the execute
+path (`/bin/sh` and the health check's `wget`), so it is not a VEX case:
+`gateway/Dockerfile` pins all three at 1.37.0-r32 from the same signed Alpine 3.24
+repository, and `security/gateway-runtime.vex.json` was re-bound to the new
+`gateway/Dockerfile` hash (version 9) with no change to its statements, purls or
+expiry; that re-binding awaits the owner's approval. The current
+nginx-unprivileged images still ship 1.37.0-r31. If Alpine replaces -r32, the
+build fails with `unable to select packages` and the pin must move, as for
+libxml2 above.
+
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
 twelve assessed components. Editing it rebuilds every staging image.
