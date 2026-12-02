@@ -12,13 +12,16 @@ import { AWS_AUDIT_GATE } from '../scripts/verify-publication-workflow.mjs'
 const SCRIPT = fileURLToPath(new URL('../scripts/npm-audit-with-exceptions.mjs', import.meta.url))
 const reviewedText = await readFile(new URL('../../security/npm-audit-exceptions.json', import.meta.url), 'utf8')
 const reviewed = JSON.parse(reviewedText)
-const NOW = new Date('2026-11-15T12:00:00Z')
+const NOW = new Date('2026-12-02T12:00:00Z')
 const MINIMATCH_PATH = 'node_modules/aws-cdk-lib/node_modules/minimatch'
 
-// Shaped like `npm --prefix infra/aws audit --json` on the 2026-11-01 lockfile.
+// Shaped like `npm --prefix infra/aws audit --json` on the lockfile as of 2026-12-02.
 const minimatchAdvisory = (changes = {}) => ({ source: 1244012, name: 'minimatch', dependency: 'minimatch',
   title: 'minimatch has potential denial of service via globparts amplification', url: 'https://github.com/advisories/GHSA-g3hv-75wg-m249',
-  severity: 'moderate', cwe: ['CWE-405'], cvss: { score: 0, vectorString: null }, range: '<11.0.1', ...changes })
+  severity: 'moderate', cwe: ['CWE-405'], cvss: { score: 0, vectorString: null }, range: '>=7.0.0 <11.0.1', ...changes })
+const escapeAdvisory = () => ({ source: 1251034, name: 'minimatch', dependency: 'minimatch',
+  title: 'minimatch escape() does not escape all glob metacharacters', url: 'https://github.com/advisories/GHSA-c859-jr93-m5j4',
+  severity: 'moderate', cwe: ['CWE-116'], cvss: { score: 0, vectorString: null }, range: '>=7.4.0 <=11.0.7' })
 function report(vulnerabilities) {
   const counts = Object.fromEntries(SEVERITIES.map(severity => [severity, 0]))
   for (const vulnerability of Object.values(vulnerabilities)) counts[vulnerability.severity] += 1
@@ -28,12 +31,16 @@ function report(vulnerabilities) {
 const cdk = () => ({ name: 'aws-cdk-lib', severity: 'moderate', isDirect: true, via: ['minimatch'], effects: [], range: '*', nodes: ['node_modules/aws-cdk-lib'], fixAvailable: false })
 const minimatch = (advisory = minimatchAdvisory(), nodes = [MINIMATCH_PATH]) => ({ name: 'minimatch', severity: advisory.severity, isDirect: false,
   via: [advisory], effects: ['aws-cdk-lib'], range: advisory.range, nodes, fixAvailable: false })
-const awsReport = () => report({ 'aws-cdk-lib': cdk(), minimatch: minimatch() })
+// The real minimatch entry carries both advisories; awsMinimatch varies the
+// first one (and the installed paths) and keeps the second as npm reports it.
+const awsMinimatch = (advisory = minimatchAdvisory(), nodes = [MINIMATCH_PATH]) => ({ ...minimatch(advisory, nodes), via: [advisory, escapeAdvisory()] })
+const awsReport = () => report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch() })
 const lowAdvisory = (severity = 'low') => ({ name: 'tiny-glob', severity, isDirect: false, via: [{ source: 1, name: 'tiny-glob', dependency: 'tiny-glob',
   title: 'Lower-severity advisory', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', severity, cwe: [], cvss: { score: 0, vectorString: null }, range: '<2.0.0' }],
   effects: [], range: '<2.0.0', nodes: ['node_modules/tiny-glob'], fixAvailable: true })
 const withEntries = (...entries) => ({ ...reviewed, exceptions: entries })
 const entry = (changes = {}) => ({ ...structuredClone(reviewed.exceptions[0]), ...changes })
+const reviewedEntries = (changes = {}) => reviewed.exceptions.map(item => ({ ...structuredClone(item), ...changes }))
 function evaluate(auditReport, file = reviewed, now = NOW, directory = 'infra/aws') {
   const status = Object.keys(auditReport.vulnerabilities).length > 0 ? 1 : 0
   return evaluateAudit({ report: parseAuditResult({ status, stdout: JSON.stringify(auditReport) }),
@@ -42,30 +49,33 @@ function evaluate(auditReport, file = reviewed, now = NOW, directory = 'infra/aw
 const failuresOf = result => result.failures.join('\n')
 const json = value => `${JSON.stringify(value, null, 2)}\n`
 
-test('the reviewed exception covers the real infra/aws minimatch advisory', () => {
+test('the reviewed exceptions cover the real infra/aws minimatch advisories', () => {
   const result = evaluate(awsReport())
   assert.equal(result.ok, true, failuresOf(result))
-  assert.deepEqual(result.covered.map(({ finding, path }) => [finding.id, finding.package, path]), [['GHSA-g3hv-75wg-m249', 'minimatch', MINIMATCH_PATH]])
-  const [only] = reviewed.exceptions
-  assert.equal(reviewed.exceptions.length, 1)
-  assert.deepEqual({ directory: only.directory, id: only.id, package: only.package, vulnerable_range: only.vulnerable_range, severity: only.severity,
-    paths: only.paths, approved_by: only.approved_by, approved_at: only.approved_at, expires_at: only.expires_at },
-  { directory: 'infra/aws', id: 'GHSA-g3hv-75wg-m249', package: 'minimatch', vulnerable_range: '<11.0.1', severity: 'moderate',
-    paths: [MINIMATCH_PATH], approved_by: 'D-Eminence (in chat, 2026-11-01)', approved_at: '2026-11-01', expires_at: '2026-12-01' })
+  assert.deepEqual(result.covered.map(({ finding, path }) => [finding.id, finding.package, path]),
+    [['GHSA-g3hv-75wg-m249', 'minimatch', MINIMATCH_PATH], ['GHSA-c859-jr93-m5j4', 'minimatch', MINIMATCH_PATH]])
+  assert.equal(reviewed.exceptions.length, 2)
+  const approval = { severity: 'moderate', paths: [MINIMATCH_PATH], approved_by: 'D-Eminence (in chat, 2026-12-02)', approved_at: '2026-12-02',
+    expires_at: '2027-01-01' }
+  assert.deepEqual(reviewed.exceptions.map(item => ({ directory: item.directory, id: item.id, package: item.package, vulnerable_range: item.vulnerable_range,
+    severity: item.severity, paths: item.paths, approved_by: item.approved_by, approved_at: item.approved_at, expires_at: item.expires_at })), [
+    { directory: 'infra/aws', id: 'GHSA-g3hv-75wg-m249', package: 'minimatch', vulnerable_range: '>=7.0.0 <11.0.1', ...approval },
+    { directory: 'infra/aws', id: 'GHSA-c859-jr93-m5j4', package: 'minimatch', vulnerable_range: '>=7.4.0 <=11.0.7', ...approval },
+  ])
   // The only audited directory using the gate is the only one exceptions may name.
   assert.ok(reviewed.exceptions.every(item => AWS_AUDIT_GATE.endsWith(` ${item.directory}`)))
 })
 
 test('advisories without a matching exception fail: new advisory, new path, changed range, raised severity, other directory', () => {
   const cases = {
-    'new advisory': report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(), other: { ...lowAdvisory('moderate'), name: 'other',
+    'new advisory': report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(), other: { ...lowAdvisory('moderate'), name: 'other',
       via: [{ ...lowAdvisory('moderate').via[0], name: 'other', url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff' }] } }),
-    'new advisory for the same package': report({ 'aws-cdk-lib': cdk(), minimatch: { ...minimatch(), via: [minimatchAdvisory(),
+    'new advisory for the same package': report({ 'aws-cdk-lib': cdk(), minimatch: { ...awsMinimatch(), via: [minimatchAdvisory(), escapeAdvisory(),
       minimatchAdvisory({ source: 2, url: 'https://github.com/advisories/GHSA-2222-3333-4444' })] } }),
-    'new installed path': report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(minimatchAdvisory(), [MINIMATCH_PATH, 'node_modules/minimatch']) }),
-    'changed range': report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(minimatchAdvisory({ range: '<11.0.2' })) }),
-    'raised severity': report({ 'aws-cdk-lib': { ...cdk(), severity: 'high' }, minimatch: minimatch(minimatchAdvisory({ severity: 'high' })) }),
-    'advisory without a GHSA id': report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(minimatchAdvisory({ url: 'https://example.invalid/advisory/1' })) }),
+    'new installed path': report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(minimatchAdvisory(), [MINIMATCH_PATH, 'node_modules/minimatch']) }),
+    'changed range': report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(minimatchAdvisory({ range: '>=7.0.0 <11.0.2' })) }),
+    'raised severity': report({ 'aws-cdk-lib': { ...cdk(), severity: 'high' }, minimatch: awsMinimatch(minimatchAdvisory({ severity: 'high' })) }),
+    'advisory without a GHSA id': report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(minimatchAdvisory({ url: 'https://example.invalid/advisory/1' })) }),
   }
   for (const [name, auditReport] of Object.entries(cases)) {
     const result = evaluate(auditReport)
@@ -74,27 +84,30 @@ test('advisories without a matching exception fail: new advisory, new path, chan
   }
   const elsewhere = evaluate(awsReport(), reviewed, NOW, 'infra/cloudflare')
   assert.equal(elsewhere.ok, false)
-  assert.match(failuresOf(elsewhere), /no reviewed exception: GHSA-g3hv-75wg-m249 minimatch <11\.0\.1 \(moderate\) at .* in infra\/cloudflare/)
+  assert.match(failuresOf(elsewhere), /no reviewed exception: GHSA-g3hv-75wg-m249 minimatch >=7\.0\.0 <11\.0\.1 \(moderate\) at .* in infra\/cloudflare/)
+  assert.match(failuresOf(elsewhere), /no reviewed exception: GHSA-c859-jr93-m5j4 minimatch >=7\.4\.0 <=11\.0\.7 \(moderate\) at .* in infra\/cloudflare/)
 })
 
 test('an expired exception fails from 00:00 UTC on expires_at, whichever directory it names', () => {
-  assert.equal(evaluate(awsReport(), reviewed, new Date('2026-11-30T23:59:59Z')).ok, true)
-  for (const now of [new Date('2026-12-01T00:00:00Z'), new Date('2027-03-01T00:00:00Z')]) {
+  assert.equal(evaluate(awsReport(), reviewed, new Date('2026-12-31T23:59:59Z')).ok, true)
+  for (const now of [new Date('2027-01-01T00:00:00Z'), new Date('2027-03-01T00:00:00Z')]) {
     const result = evaluate(awsReport(), reviewed, now)
     assert.equal(result.ok, false)
-    assert.match(failuresOf(result), /expired exception: GHSA-g3hv-75wg-m249 minimatch .* expired on 2026-12-01/)
+    assert.match(failuresOf(result), /expired exception: GHSA-g3hv-75wg-m249 minimatch .* expired on 2027-01-01/)
+    assert.match(failuresOf(result), /expired exception: GHSA-c859-jr93-m5j4 minimatch .* expired on 2027-01-01/)
   }
   const other = entry({ directory: 'infra/cloudflare', id: 'GHSA-2222-3333-4444', approved_at: '2026-10-01', expires_at: '2026-11-10' })
-  const result = evaluate(awsReport(), withEntries(entry(), other))
+  const result = evaluate(awsReport(), withEntries(...reviewedEntries(), other))
   assert.equal(result.ok, false)
   assert.match(failuresOf(result), /expired exception: GHSA-2222-3333-4444 .* in infra\/cloudflare/)
+  assert.equal(result.failures.length, 1, failuresOf(result))
 })
 
 test('a stale exception fails rather than warns', () => {
   const cases = {
     'advisory fixed': [report({}), withEntries(entry())],
-    'path no longer installed': [awsReport(), withEntries(entry({ paths: [MINIMATCH_PATH, 'node_modules/minimatch'] }))],
-    'advisory range changed': [report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(minimatchAdvisory({ range: '<11.0.2' })) }), withEntries(entry())],
+    'path no longer installed': [awsReport(), withEntries(entry({ paths: [MINIMATCH_PATH, 'node_modules/minimatch'] }), reviewed.exceptions[1])],
+    'advisory range changed': [report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(minimatchAdvisory({ range: '>=7.0.0 <11.0.2' })) }), withEntries(entry())],
   }
   for (const [name, [auditReport, file]] of Object.entries(cases)) {
     const result = evaluate(auditReport, file)
@@ -103,7 +116,7 @@ test('a stale exception fails rather than warns', () => {
   }
   // An unused exception for an unaudited directory is not stale here; it is
   // checked when that directory is audited.
-  assert.equal(evaluate(awsReport(), withEntries(entry(), entry({ directory: 'infra/cloudflare' }))).ok, true)
+  assert.equal(evaluate(awsReport(), withEntries(...reviewedEntries(), entry({ directory: 'infra/cloudflare' }))).ok, true)
 })
 
 test('advisories below moderate still pass without an exception, as with --audit-level=moderate', () => {
@@ -111,9 +124,9 @@ test('advisories below moderate still pass without an exception, as with --audit
     const alone = evaluate(report({ 'tiny-glob': lowAdvisory(severity) }), withEntries())
     assert.equal(alone.ok, true, severity)
     assert.deepEqual(alone.belowLevel.map(finding => [finding.id, finding.severity]), [['GHSA-aaaa-bbbb-cccc', severity]])
-    const mixed = evaluate(report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(), 'tiny-glob': lowAdvisory(severity) }))
+    const mixed = evaluate(report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(), 'tiny-glob': lowAdvisory(severity) }))
     assert.equal(mixed.ok, true, failuresOf(mixed))
-    assert.equal(mixed.covered.length, 1)
+    assert.equal(mixed.covered.length, 2)
   }
   assert.equal(evaluate(report({}), withEntries()).ok, true)
 })
@@ -140,16 +153,16 @@ test('malformed exception files fail closed', () => {
     'absolute directory': json(withEntries(entry({ directory: '/infra/aws' }))),
     'impossible date': json(withEntries(entry({ expires_at: '2026-11-31' }))),
     'timestamp not date': json(withEntries(entry({ expires_at: '2026-12-01T00:00:00Z' }))),
-    'expires before approval': json(withEntries(entry({ expires_at: '2026-10-31' }))),
-    'longer than the limit': json(withEntries(entry({ expires_at: '2027-02-02' }))),
-    'approved in the future': json(withEntries(entry({ approved_at: '2026-11-20', expires_at: '2026-12-20' }))),
+    'expires before approval': json(withEntries(entry({ expires_at: '2026-12-01' }))),
+    'longer than the limit': json(withEntries(entry({ expires_at: '2027-03-05' }))),
+    'approved in the future': json(withEntries(entry({ approved_at: '2026-12-07', expires_at: '2027-01-07' }))),
     'duplicate exception': json(withEntries(entry(), entry({ paths: ['node_modules/minimatch'] }))),
-    'duplicate key': json(reviewed).replace('"expires_at": "2026-12-01"', '"expires_at": "2026-11-20",\n      "expires_at": "2026-12-01"'),
+    'duplicate key': json(reviewed).replace('"expires_at": "2027-01-01"', '"expires_at": "2026-12-20",\n      "expires_at": "2027-01-01"'),
     'not canonical': json(reviewed).replace('\n  "exceptions"', '\n  "exceptions" '),
     'no trailing newline': json(reviewed).trimEnd(),
   }
   for (const [name, text] of Object.entries(bad)) assert.throws(() => parseExceptions(text, NOW), AuditGateError, name)
-  assert.doesNotThrow(() => parseExceptions(json(withEntries(entry({ expires_at: '2027-02-01' }))), NOW))
+  assert.doesNotThrow(() => parseExceptions(json(withEntries(entry({ expires_at: '2027-03-04' }))), NOW))
   assert.doesNotThrow(() => parseExceptions(reviewedText, NOW))
 })
 
@@ -192,9 +205,10 @@ test('main audits the named directory with npm audit --json and fails closed', (
   const passed = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) })
   assert.equal(passed.code, 0, passed.err)
   assert.deepEqual(passed.calls, [['npm', '--prefix', resolve(REPOSITORY_ROOT, 'infra/aws'), 'audit', '--json']])
-  assert.match(passed.out, /covered: GHSA-g3hv-75wg-m249 minimatch <11\.0\.1 \(moderate\) at node_modules\/aws-cdk-lib\/node_modules\/minimatch; approved by D-Eminence/)
+  assert.match(passed.out, /covered: GHSA-g3hv-75wg-m249 minimatch >=7\.0\.0 <11\.0\.1 \(moderate\) at node_modules\/aws-cdk-lib\/node_modules\/minimatch; approved by D-Eminence/)
+  assert.match(passed.out, /covered: GHSA-c859-jr93-m5j4 minimatch >=7\.4\.0 <=11\.0\.7 \(moderate\) at node_modules\/aws-cdk-lib\/node_modules\/minimatch; approved by D-Eminence/)
   assert.match(passed.out, /npm audit gate passed for infra\/aws/)
-  const expired = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) }, reviewedText, new Date('2026-12-01T00:00:00Z'))
+  const expired = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) }, reviewedText, new Date('2027-01-01T00:00:00Z'))
   assert.equal(expired.code, 1)
   assert.match(expired.err, /expired exception/)
   const npmFailed = run(['infra/aws'], { status: 1, stdout: '{"error":{"code":"E503","summary":"registry unavailable"}}' })
@@ -230,14 +244,14 @@ exit 1
     const today = new Date(), day = 86_400_000
     const date = time => new Date(time).toISOString().slice(0, 10)
     const exceptionsPath = join(directory, 'exceptions.json')
-    await writeFile(exceptionsPath, json(withEntries(entry({ approved_at: date(today.getTime() - day), expires_at: date(today.getTime() + 10 * day) }))))
+    await writeFile(exceptionsPath, json(withEntries(...reviewedEntries({ approved_at: date(today.getTime() - day), expires_at: date(today.getTime() + 10 * day) }))))
     await writeFile(join(directory, 'report.json'), JSON.stringify(awsReport()))
     const cli = (mode, path = `${bin}:/usr/bin:/bin`) => spawnSync(process.execPath, [SCRIPT, 'infra/aws', '--exceptions', exceptionsPath], {
       cwd: REPOSITORY_ROOT, encoding: 'utf8', timeout: 20000,
       env: { PATH: path, FAKE_NPM_MODE: mode, FAKE_NPM_REPORT: join(directory, 'report.json'), FAKE_NPM_ARGS: join(directory, `args-${mode}`) } })
     const passed = cli('report')
     assert.equal(passed.status, 0, passed.stderr)
-    assert.match(passed.stdout, /npm audit gate passed for infra\/aws: 1 covered/)
+    assert.match(passed.stdout, /npm audit gate passed for infra\/aws: 2 covered/)
     assert.equal(await readFile(join(directory, 'args-report'), 'utf8'), `--prefix\n${resolve(REPOSITORY_ROOT, 'infra/aws')}\naudit\n--json\n`)
     for (const [mode, message] of [['status', /exited with status 3/], ['error', /npm audit failed: ENOLOCK/], ['text', /did not print a JSON report/],
       ['killed', /stopped by SIGKILL/]]) {
@@ -262,11 +276,11 @@ test('the CLI still runs the gate when reached through a symlink, so it cannot p
     const today = new Date(), day = 86_400_000
     const date = time => new Date(time).toISOString().slice(0, 10)
     const exceptionsPath = join(directory, 'exceptions.json')
-    await writeFile(exceptionsPath, json(withEntries(entry({ approved_at: date(today.getTime() - day), expires_at: date(today.getTime() + 10 * day) }))))
+    await writeFile(exceptionsPath, json(withEntries(...reviewedEntries({ approved_at: date(today.getTime() - day), expires_at: date(today.getTime() + 10 * day) }))))
     const critical = { ...lowAdvisory('critical'), name: 'evil-glob', via: [{ ...lowAdvisory('critical').via[0], name: 'evil-glob', dependency: 'evil-glob',
       url: 'https://github.com/advisories/GHSA-9999-8888-7777' }], nodes: ['node_modules/evil-glob'] }
     await writeFile(join(directory, 'covered.json'), JSON.stringify(awsReport()))
-    await writeFile(join(directory, 'uncovered.json'), JSON.stringify(report({ 'aws-cdk-lib': cdk(), minimatch: minimatch(), 'evil-glob': critical })))
+    await writeFile(join(directory, 'uncovered.json'), JSON.stringify(report({ 'aws-cdk-lib': cdk(), minimatch: awsMinimatch(), 'evil-glob': critical })))
     await symlink(REPOSITORY_ROOT, join(directory, 'checkout'), 'dir')
     await symlink(SCRIPT, join(directory, 'gate.mjs'), 'file')
     const linked = { 'symlinked checkout': join(directory, 'checkout', 'release', 'scripts', 'npm-audit-with-exceptions.mjs'),
@@ -280,7 +294,7 @@ test('the CLI still runs the gate when reached through a symlink, so it cannot p
       assert.match(refused.stderr, /npm audit gate failed for infra\/aws/, name)
       const passed = cli('covered.json')
       assert.equal(passed.status, 0, `${name}: ${passed.stderr}`)
-      assert.match(passed.stdout, /npm audit gate passed for infra\/aws: 1 covered/, name)
+      assert.match(passed.stdout, /npm audit gate passed for infra\/aws: 2 covered/, name)
     }
   } finally { await rm(directory, { recursive: true, force: true }) }
 })

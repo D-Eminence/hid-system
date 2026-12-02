@@ -6,16 +6,31 @@
       "directory": "infra/aws",
       "id": "GHSA-g3hv-75wg-m249",
       "package": "minimatch",
-      "vulnerable_range": "<11.0.1",
+      "vulnerable_range": ">=7.0.0 <11.0.1",
       "severity": "moderate",
       "paths": [
         "node_modules/aws-cdk-lib/node_modules/minimatch"
       ],
       "justification": "Denial of service through crafted glob patterns (globparts amplification, CWE-405). This minimatch (10.2.5) is bundled inside aws-cdk-lib 2.273.0 and runs only while CDK synthesizes infra/aws, in three places: asset exclude patterns (IgnoreStrategy), the bundling-stacks context patterns (Stack.bundlingRequired) and construct-id selectors. The patterns come from this repository's source and CDK context, and the strings matched are this repository's construct paths and asset file paths, so no outside input reaches minimatch. infra/aws is not copied into any runtime image, its node_modules are not in the TUF publication tooling archive, and its one Lambda asset (runtime/workload-issuer) is two source files with no CDK code. The worst case is a slow synth on a developer or CI machine.",
-      "fix_status": "No fix available. aws-cdk-lib 2.273.0 (pinned), 2.274.0 and 2.275.0 (latest on 2026-11-01) bundle minimatch ^10.2.5 or ^10.2.6, below the fixed 11.0.1, and npm overrides cannot replace a bundled dependency. Remove this entry when infra/aws moves to an aws-cdk-lib release that bundles minimatch 11.0.1 or later.",
-      "approved_by": "D-Eminence (in chat, 2026-11-01)",
-      "approved_at": "2026-11-01",
-      "expires_at": "2026-12-01"
+      "fix_status": "A fix exists upstream: aws-cdk-lib 2.278.0 bundles minimatch 11.0.9, and the release branch (staging-novu-ci-20261005) already uses it. main keeps aws-cdk-lib 2.273.0 for now because its audit tests are built around this exception; remove this entry when main moves to aws-cdk-lib 2.278.0 or later.",
+      "approved_by": "D-Eminence (in chat, 2026-12-02)",
+      "approved_at": "2026-12-02",
+      "expires_at": "2027-01-01"
+    },
+    {
+      "directory": "infra/aws",
+      "id": "GHSA-c859-jr93-m5j4",
+      "package": "minimatch",
+      "vulnerable_range": ">=7.4.0 <=11.0.7",
+      "severity": "moderate",
+      "paths": [
+        "node_modules/aws-cdk-lib/node_modules/minimatch"
+      ],
+      "justification": "Improper escaping in minimatch.escape() (CWE-116). This minimatch (10.2.5) is bundled inside aws-cdk-lib 2.273.0 and runs only while CDK synthesizes infra/aws. aws-cdk-lib never calls minimatch.escape(); it calls minimatch() only in IgnoreStrategy, Stack.bundlingRequired and the construct-id selectors, on patterns from this repository's source and CDK context. infra/aws is not copied into any runtime image and main is not deployed.",
+      "fix_status": "A fix exists upstream: aws-cdk-lib 2.278.0 bundles minimatch 11.0.9, and the release branch (staging-novu-ci-20261005) already uses it. main keeps aws-cdk-lib 2.273.0 for now because its audit tests are built around this exception; remove this entry when main moves to aws-cdk-lib 2.278.0 or later.",
+      "approved_by": "D-Eminence (in chat, 2026-12-02)",
+      "approved_at": "2026-12-02",
+      "expires_at": "2027-01-01"
     }
   ]
 }
