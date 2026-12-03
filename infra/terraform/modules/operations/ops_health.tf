@@ -318,6 +318,62 @@ resource "aws_cloudwatch_metric_alarm" "ocr_internal_errors" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
+# 5b. OCR worker crashes that Sentry reports today, as alarms, so ocr-worker
+# can leave Sentry later (an owner decision) without losing them:
+# - startup: main.ts writes {"event":"ocr.worker.startup_failed","code":...}
+#   to stderr when the worker cannot start (STARTUP_FAILED, the Sentry
+#   capture, or INVALID_CONFIGURATION). ECS restarts the task, so this
+#   repeats until fixed.
+# - claim loop: worker.ts writes {"event":"ocr.worker.loop_error",...} for
+#   every failed claim (each one a Sentry capture). error_alerts.tf already
+#   counts these (metric WorkerLoopErrors) and alarms on 5 in 5 minutes; this
+#   alarm on the same metric catches a low rate (3 in 15 minutes), as Sentry
+#   would. No second filter.
+resource "aws_cloudwatch_log_metric_filter" "ocr_startup_failures" {
+  count          = local.ocr_alarms_enabled ? 1 : 0
+  name           = "${var.name_prefix}-ocr-worker-startup-failures"
+  log_group_name = var.ocr_worker_log_group
+  pattern        = "{ $.event = \"ocr.worker.startup_failed\" }"
+  metric_transformation {
+    name          = "WorkerStartupFailures"
+    namespace     = local.ocr_metric_namespace
+    value         = "1"
+    default_value = 0
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "ocr_startup_failures" {
+  count               = local.ocr_alarms_enabled ? 1 : 0
+  alarm_name          = "${var.name_prefix}-ocr-worker-startup-failed"
+  alarm_description   = "An OCR worker could not start (STARTUP_FAILED: a defect or a dependency at boot; INVALID_CONFIGURATION: a setting). Migrate documents are not being read. Check the ocr-worker log group for ocr.worker.startup_failed."
+  namespace           = local.ocr_metric_namespace
+  metric_name         = aws_cloudwatch_log_metric_filter.ocr_startup_failures[0].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "ocr_loop_errors_low_rate" {
+  count               = local.ocr_alarms_enabled ? 1 : 0
+  alarm_name          = "${var.name_prefix}-ocr-worker-loop-errors"
+  alarm_description   = "The OCR worker failed to pick up jobs 3 or more times in 15 minutes (ocr.worker.loop_error). A steady trickle; ${var.name_prefix}-ocr-worker-errors covers a burst of 5 in 5 minutes."
+  namespace           = local.ocr_metric_namespace
+  metric_name         = aws_cloudwatch_log_metric_filter.ocr_worker_errors[0].metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 # 6. The workload token issuer: every service-to-service call needs a token
 # from it, so an error or a throttle is an outage in the making.
 resource "aws_cloudwatch_metric_alarm" "workload_issuer" {
@@ -465,6 +521,8 @@ output "operations_health" {
       aws_cloudwatch_metric_alarm.event_loop_errors[*].alarm_name,
       aws_cloudwatch_metric_alarm.event_persistence_failures[*].alarm_name,
       aws_cloudwatch_metric_alarm.ocr_internal_errors[*].alarm_name,
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[*].alarm_name,
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[*].alarm_name,
       [for alarm in values(aws_cloudwatch_metric_alarm.workload_issuer) : alarm.alarm_name],
       aws_cloudwatch_metric_alarm.gateway_response_time[*].alarm_name,
       aws_cloudwatch_metric_alarm.rescan_missed[*].alarm_name,

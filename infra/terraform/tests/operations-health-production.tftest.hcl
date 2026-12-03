@@ -329,10 +329,12 @@ run "production_alarms_and_publishers" {
       contains(module.operations.operations_health.alarms, "hid-staging-workload-issuer-errors") &&
       contains(module.operations.operations_health.alarms, "hid-staging-event-delivery-failed-terminal") &&
       contains(module.operations.operations_health.alarms, "hid-staging-ocr-worker-internal-errors") &&
+      contains(module.operations.operations_health.alarms, "hid-staging-ocr-worker-startup-failed") &&
+      contains(module.operations.operations_health.alarms, "hid-staging-ocr-worker-loop-errors") &&
       contains(module.operations.operations_health.alarms, "hid-staging-gateway-response-time-p95") &&
       length([for name in module.operations.operations_health.alarms : name if endswith(name, "-server-problems")]) == 7 &&
       contains(module.operations.operations_health.alarms, "hid-staging-notification-api-server-problems") &&
-      length(module.operations.operations_health.alarms) == 26 &&
+      length(module.operations.operations_health.alarms) == 28 &&
       alltrue([for name in module.operations.operations_health.alarms : startswith(name, "hid-staging-")])
     )
     error_message = "Production keeps the hid-staging- alarm prefix and gets every operations-health alarm."

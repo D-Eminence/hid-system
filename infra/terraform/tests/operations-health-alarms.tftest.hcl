@@ -202,6 +202,28 @@ run "event_delivery_ocr_issuer_latency_and_rescan" {
     error_message = "One unexpected OCR job failure (WORKER_INTERNAL_ERROR) must alarm."
   }
 
+  # ocr-worker's other Sentry captures, as alarms: a failed start, and a low
+  # rate of claim-loop errors on error_alerts.tf's WorkerLoopErrors metric.
+  assert {
+    condition = (
+      aws_cloudwatch_log_metric_filter.ocr_startup_failures[0].log_group_name == "/hid/staging/ocr-worker" &&
+      aws_cloudwatch_log_metric_filter.ocr_startup_failures[0].pattern == "{ $.event = \"ocr.worker.startup_failed\" }" &&
+      aws_cloudwatch_log_metric_filter.ocr_startup_failures[0].metric_transformation[0].namespace == "HID/staging/OCR" &&
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[0].alarm_name == "hid-staging-ocr-worker-startup-failed" &&
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[0].metric_name == "WorkerStartupFailures" &&
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[0].threshold == 1 &&
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[0].period == 300 &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].alarm_name == "hid-staging-ocr-worker-loop-errors" &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].namespace == "HID/staging/OCR" &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].metric_name == aws_cloudwatch_log_metric_filter.ocr_worker_errors[0].metric_transformation[0].name &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].threshold == 3 &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].period == 900 &&
+      aws_cloudwatch_metric_alarm.ocr_loop_errors_low_rate[0].alarm_actions == toset(["arn:aws:sns:eu-west-1:123456789012:hid-staging-operations-alerts"]) &&
+      aws_cloudwatch_metric_alarm.ocr_startup_failures[0].ok_actions == toset(["arn:aws:sns:eu-west-1:123456789012:hid-staging-operations-alerts"])
+    )
+    error_message = "One failed OCR worker start, or 3 claim-loop errors in 15 minutes, must alarm on the alerts topic before ocr-worker can leave Sentry."
+  }
+
   assert {
     condition = (
       toset(keys(aws_cloudwatch_metric_alarm.workload_issuer)) == toset(["errors", "throttles"]) &&
@@ -292,7 +314,7 @@ run "aws_publishers_have_their_own_scoped_statements" {
         can(regex("^${replace(statement.Condition.ArnLike["aws:SourceArn"], "*", ".*")}$", "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:${name}"))
         if try(statement.Principal.Service, "") == "cloudwatch.amazonaws.com"
       ])
-    ]])) && length(output.operations_health.alarms) == 23
+    ]])) && length(output.operations_health.alarms) == 25
     error_message = "Every operations-health alarm must be allowed to publish to the alerts topic and use its key."
   }
 }

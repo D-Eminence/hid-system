@@ -1525,6 +1525,8 @@ What Terraform adds (`modules/operations/ops_health.tf`,
 | `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach and notification APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
 | `hid-staging-event-delivery-failed-terminal`, `-event-dispatcher-loop-errors`, `-event-dispatcher-persistence-failures` | event-dispatcher's existing lines | 1, 3 and 1 in 5 minutes |
 | `hid-staging-ocr-worker-internal-errors` | `ocr.job.failed` with `WORKER_INTERNAL_ERROR` | 1 in 5 minutes |
+| `hid-staging-ocr-worker-startup-failed` | `ocr.worker.startup_failed` (code `STARTUP_FAILED` or `INVALID_CONFIGURATION`, on stderr); metric `WorkerStartupFailures` | 1 in 5 minutes |
+| `hid-staging-ocr-worker-loop-errors` | `ocr.worker.loop_error`, the existing `WorkerLoopErrors` metric (no new filter) | 3 or more in 15 minutes; `hid-staging-ocr-worker-errors` keeps the 5-in-5-minutes burst |
 | `hid-staging-workload-issuer-errors`, `-workload-issuer-throttles` | Lambda `hid-staging-workload-issuer` | 1 in 5 minutes |
 | `hid-staging-gateway-response-time-p95` | gateway target group `TargetResponseTime` p95 | over 3 s for 15 minutes |
 | `hid-staging-daily-image-rescan-missed` | `HID/Ops` `DailyImageRescanCompleted`, put by the rescan job | no report for 36 hours |
@@ -1645,7 +1647,7 @@ its DSN never sent anything.
 
 Plan through the production release helper as in section 4. From this branch:
 
-- `module.operations`: 26 log metric filters, 26 metric alarms, the RDS
+- `module.operations`: 27 log metric filters, 28 metric alarms, the RDS
   event subscription, 2 EventBridge rules and 2 targets added;
   `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
   (three statements added at the end).
@@ -1697,11 +1699,17 @@ same plan; stop and report any other change to these resources.
    alarms: the commit "Production: event-dispatcher leaves Sentry". Expected
    plan: one new event-dispatcher task definition revision without
    `SENTRY_DSN` and `SENTRY_ENVIRONMENT`, its service moved to it, and nothing
-   else. ocr-worker stays in `sentry_dsns`. Removing it needs a later, explicit
-   owner decision, after `hid-staging-ocr-worker-internal-errors` and
-   `hid-staging-ocr-worker-errors` have been applied and proven by step 2's
-   method, and after a `STARTUP_FAILED` alarm exists for ocr-worker (none does
-   today).
+   else. ocr-worker stays in `sentry_dsns`. It leaves Sentry only after an
+   alarm exists for each of its three Sentry captures, and only by a later,
+   explicit owner decision. Apply 1 adds the missing two:
+   `hid-staging-ocr-worker-startup-failed` (`STARTUP_FAILED` at boot) and
+   `hid-staging-ocr-worker-loop-errors` (claim-loop errors at a low rate),
+   next to `hid-staging-ocr-worker-internal-errors` (`WORKER_INTERNAL_ERROR`)
+   and the existing `hid-staging-ocr-worker-errors`. All four must have been
+   applied and proven by step 2's method (`set-alarm-state`, then
+   "Successfully executed action" for the ALARM and the OK) before that
+   decision; the change is then one more entry removed from `sentry_dsns` and
+   one ocr-worker task definition revision.
 5. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
    writes the parameter (`aws ssm get-parameter --name
    /hid/production/ops/daily-image-rescan`) and the 36-hour alarm goes to OK.

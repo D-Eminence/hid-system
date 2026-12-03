@@ -8,7 +8,8 @@ test/ops-log.spec.ts (hid.abnormality, hid.sweep.*, hid.server_problem) and
 notification-api server-error-reporting.filter.spec.ts. They are written with
 process.stdout.write, one JSON object per log event, not through the Nest
 logger. event-dispatcher and ocr-worker write
-{"timestamp":...,"level":...,"event":...,...} with JSON.stringify.
+{"timestamp":...,"level":...,"event":...,...} with JSON.stringify (ocr-worker's
+startup failure and errors go to stderr, which awslogs also ships).
 
 The evaluator handles only the CloudWatch JSON filter syntax these patterns
 use: `$.field = "string"`, `$.field = number`, `$.field >= number` and the
@@ -22,13 +23,14 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OPS_HEALTH = ROOT / "modules" / "operations" / "ops_health.tf"
+ERROR_ALERTS = ROOT / "modules" / "operations" / "error_alerts.tf"
 
 CONDITION = re.compile(r'^\$\.([A-Za-z_][A-Za-z0-9_.]*)\s*(=|!=|>=|<=|>|<)\s*(?:"([^"]*)"|(-?\d+(?:\.\d+)?))$')
 
 
-def filter_pattern(resource):
+def filter_pattern(resource, source=OPS_HEALTH):
     """The decoded pattern of aws_cloudwatch_log_metric_filter.<resource>."""
-    text = OPS_HEALTH.read_text()
+    text = source.read_text()
     match = re.search(
         r'resource "aws_cloudwatch_log_metric_filter" "' + re.escape(resource) + r'" \{.*?\n  pattern\s*=\s*"((?:[^"\\]|\\.)*)"',
         text, re.S)
@@ -155,6 +157,29 @@ class WorkerFilters(unittest.TestCase):
         prefix = '{"timestamp":"2026-12-03T10:00:00.000Z","level":"warn","event":"ocr.job.failed",'
         self.assertTrue(matches(pattern, prefix + '"code":"WORKER_INTERNAL_ERROR"}'))
         self.assertFalse(matches(pattern, prefix + '"code":"DOCUMENT_UNREADABLE"}'))
+
+    def test_ocr_startup_failed(self):
+        # ocr-worker src/main.ts: process.stderr.write(JSON.stringify({ timestamp,
+        # level: 'error', event: 'ocr.worker.startup_failed', code, acceptingClaims: false })).
+        pattern = filter_pattern("ocr_startup_failures")
+        prefix = '{"timestamp":"2026-12-03T10:00:00.000Z","level":"error","event":"ocr.worker.startup_failed",'
+        self.assertTrue(matches(pattern, prefix + '"code":"STARTUP_FAILED","acceptingClaims":false}'))
+        self.assertTrue(matches(pattern, prefix + '"code":"INVALID_CONFIGURATION","acceptingClaims":false}'))
+        self.assertFalse(matches(pattern, '{"timestamp":"2026-12-03T10:00:00.000Z","level":"info",'
+                                          '"event":"ocr.worker.ready","provider":"textract"}'))
+
+    def test_ocr_loop_error(self):
+        # ocr-worker src/worker.ts: this.log('error', 'ocr.worker.loop_error',
+        # { workerIndex, code, consecutiveErrors }). The filter is error_alerts.tf's;
+        # ops_health.tf adds a low-rate alarm on its metric.
+        pattern = filter_pattern("ocr_worker_errors", ERROR_ALERTS)
+        prefix = '{"timestamp":"2026-12-03T10:00:00.000Z","level":"error",'
+        self.assertTrue(matches(pattern, prefix + '"event":"ocr.worker.loop_error","workerIndex":0,"code":"UNKNOWN","consecutiveErrors":1}'))
+        self.assertFalse(matches(pattern, prefix + '"event":"ocr.source_deletion.failed","stage":"round","code":"UNKNOWN"}'))
+        alarms = OPS_HEALTH.read_text()
+        low_rate = alarms[alarms.index('resource "aws_cloudwatch_metric_alarm" "ocr_loop_errors_low_rate"'):]
+        self.assertIn("aws_cloudwatch_log_metric_filter.ocr_worker_errors[0].metric_transformation[0].name",
+                      low_rate[:low_rate.index("\n}\n")])
 
 
 if __name__ == "__main__":
