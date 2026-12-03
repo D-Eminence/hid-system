@@ -436,7 +436,18 @@ function dockerStages(file){
   for(const raw of text.split(/\r?\n/)){
     const line=raw.trim();
     const from=line.match(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i);
-    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[]});continue;}
+    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[],mounts:[]});continue;}
+    // RUN --mount=...,from=<stage or image>: that stage is an input of this one (Q304 A's node-runtime
+    // mounts the pinned busybox read-only); its own context COPY sources count like a FROM base.
+    const mount=line.match(/^RUN\s+((?:--\S+\s+)*)/i);
+    if(mount){
+      assert.ok(stages.length,`${file}: RUN before FROM`);
+      for(const flag of mount[1].split(/\s+/).filter(f=>f.startsWith('--mount='))){
+        const from=flag.slice(8).split(',').find(o=>o.startsWith('from='));
+        if(from) stages.at(-1).mounts.push(from.slice(5));
+      }
+      continue;
+    }
     const copy=line.match(/^(COPY|ADD)\s+(.*)$/i);
     if(!copy) continue;
     assert.ok(stages.length,`${file}: COPY before FROM`);
@@ -460,6 +471,7 @@ function imageInputs(file,target){
   while(queue.length){
     const stage=byName.get(queue.shift());
     reach(stage.base,'all');
+    for(const m of stage.mounts) reach(m,'all');
     for(const c of stage.copies) if(c.fromStage!==null)
       reach(c.fromStage,c.sources.every(s=>s.startsWith('/app/packages/'))?'packages':'all');
   }
@@ -502,6 +514,14 @@ test('the image input parser sees the inputs that the selector map relies on',()
   assert.ok(imageInputs('services/ehr-api/Dockerfile','runtime').has('services/ehr-api/src'));
   assert.ok(imageInputs('services/identity-api/Dockerfile','runtime').has('services/workload-token-agent/src'));
   assert.ok(imageInputs('gateway/Dockerfile','runtime').has('gateway/nginx.conf.template'));
+  // Q304 A: the runtime and migration targets reach node-runtime, and node-runtime mounts the busybox stage.
+  for(const c of components.filter(c=>c!=='gateway')){
+    const {dockerfile,target}=componentConfig(c), stages=dockerStages(dockerfile), byName=new Map(stages.map(s=>[s.name,s]));
+    assert.equal(byName.get(target).base,'node-runtime',c);
+    assert.deepEqual(byName.get('node-runtime').mounts,['distroless-busybox'],c);
+    assert.match(byName.get('distroless-busybox').base,/^gcr\.io\/distroless\/static-debian13@sha256:[a-f0-9]{64}$/,c);
+    assert.deepEqual(stages.flatMap(s=>s.mounts),['distroless-busybox'],c);
+  }
 });
 
 // Every scripts/ path the production workflows run, with the modules those scripts
