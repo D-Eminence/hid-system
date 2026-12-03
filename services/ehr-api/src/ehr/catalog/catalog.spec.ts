@@ -32,7 +32,7 @@ const callerA: CatalogCaller = { subject: 'staff:test', facilityId: catalogFacil
 const callerB: CatalogCaller = { ...callerA, membershipId: membershipB };
 
 /**
- * The pool (the diagnosis search) and a staff transaction (the status, the medicine and lab-test searches, 0155)
+ * The pool (the diagnosis search) and a staff transaction (the status, the medicine and lab-test searches, 0165)
  * answer from the same rows; the facility search answers `facilityRows`, under its savepoint (which answers no rows).
  * Each statement is recorded, and so is each transaction's session and options.
  */
@@ -59,7 +59,7 @@ function fakeDatabase(answer: readonly Record<string, unknown>[] | Error,
   return { database, calls, transactions };
 }
 
-/** The national list's statements only (each medicine or lab-test search also asks the facility's, 0155). */
+/** The national list's statements only (each medicine or lab-test search also asks the facility's, 0165). */
 const nationalCalls = (calls: readonly { sql: string; values: unknown[] }[]) =>
   calls.filter((call) => call.sql !== FACILITY_ITEMS_SEARCH_SQL && !call.sql.endsWith(FACILITY_ITEMS_SEARCH_SAVEPOINT));
 /** The facility search's statements as the service sends them: its savepoint, the search, the savepoint released. */
@@ -138,7 +138,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
       expect(setHeader).toHaveBeenCalledWith('Cache-Control', CATALOG_CACHE_CONTROL);
     });
 
-    it('searches and reads the status as the guards\' actor at this facility (0155: the session sets the facility)',
+    it('searches and reads the status as the guards\' actor at this facility (0165: the session sets the facility)',
       async () => {
         const service = { searchMedicines: jest.fn(async () => ({})), searchLabTests: jest.fn(async () => ({})),
           status: jest.fn(async () => ({})) };
@@ -277,7 +277,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
       ]);
       const answer = await new CatalogService(database).searchMedicines(callerA,
         medicines({ q: 'amox', limit: 2, doseForm: 'capsule', route: 'Oral' }));
-      // 0155: with a filter, up to 25 of the facility's own matches are read and filtered here.
+      // 0165: with a filter, up to 25 of the facility's own matches are read and filtered here.
       expect(calls).toEqual([{ sql: MEDICINES_SQL, values: ['amox', 2, 'capsule', 'oral'] },
         ...facilityCalls(['medicine', 'amox', 25])]);
       expect(MEDICINES_SQL).not.toContain('atc_code');
@@ -696,9 +696,9 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
   });
 });
 
-// 0155 (ORD-7, third slice): the status and the medicine and lab-test searches run in a read-only staff transaction
+// 0165 (ORD-7, third slice): the status and the medicine and lab-test searches run in a read-only staff transaction
 // with the session's facility, and add this facility's own items. Fictional items only.
-describe('ORD-7 catalogue with facility items (0155)', () => {
+describe('ORD-7 catalogue with facility items (0165)', () => {
   const ownMedicine = (overrides: Record<string, unknown> = {}) => ({ item_id: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     display: 'Amoxicillin 250 mg dispersible tablet', generic_name: 'amoxicillin', strength: '250 mg', dose_form: 'tablet',
     routes: ['oral'], specimen: null, category: null, more: false, ...overrides });
@@ -706,7 +706,7 @@ describe('ORD-7 catalogue with facility items (0155)', () => {
     display: 'Full blood count (own analyser)', generic_name: null, strength: null, dose_form: null, routes: [],
     specimen: 'Blood (EDTA)', category: 'haematology', more: false, ...overrides });
 
-  it('reads the status in a read-only transaction as the caller, so 0155 counts this facility\'s items', async () => {
+  it('reads the status in a read-only transaction as the caller, so 0165 counts this facility\'s items', async () => {
     const { database, transactions, calls } = fakeDatabase([]);
     await new CatalogService(database).status(callerA);
     expect(transactions).toEqual([{ staff: callerA, options: { readOnly: true } }]);
@@ -797,9 +797,9 @@ describe('ORD-7 catalogue with facility items (0155)', () => {
       .toEqual([['medicine', 'amox', 25], ['medicine', 'amox', 25], ['medicine', 'amox', 5]]);
   });
 
-  // Rahman's review of #347: one transaction held both searches, so a schema without 0155 took the national pickers
+  // Rahman's review of #347: one transaction held both searches, so a schema without 0165 took the national pickers
   // out too. The facility search now runs under a savepoint, and each side works without the other.
-  it.each(['42883', '42P01'])('on a schema without 0155 (%s) the national answer stands: the facility search, under its '
+  it.each(['42883', '42P01'])('on a schema without 0165 (%s) the national answer stands: the facility search, under its '
     + 'savepoint, has no rows; not logged', async (code) => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { database, calls } = fakeDatabase([medicineRow()], databaseError(code));
@@ -812,7 +812,7 @@ describe('ORD-7 catalogue with facility items (0155)', () => {
     warn.mockRestore();
   });
 
-  it('with no EXECUTE on the facility search (42501: a grants file without 0155\'s block), the national answer stands, '
+  it('with no EXECUTE on the facility search (42501: a grants file without 0165\'s block), the national answer stands, '
     + 'logged with the SQLSTATE only, never q', async () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { database, calls } = fakeDatabase([

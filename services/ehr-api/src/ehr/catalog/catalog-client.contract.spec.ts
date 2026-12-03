@@ -1,7 +1,7 @@
 import { EhrApiClient, EhrApiProblem, type EhrStaffRequestContext } from '@hid/api-client';
 import { facilityItem } from './facility-items.service';
 
-// ORD-7 (0155): @hid/api-client's catalogue calls against the answers ehr-api's services build. Fictional values only.
+// ORD-7 (0165): @hid/api-client's catalogue calls against the answers ehr-api's services build. Fictional values only.
 const context: EhrStaffRequestContext = {
   correlationId: 'catalog-client-contract-1234',
   facilityId: '123e4567-e89b-42d3-a456-426614174001',
@@ -20,7 +20,7 @@ const labTest = facilityItem({ id: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c02', kind:
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status,
   headers: { 'content-type': status < 400 ? 'application/json' : 'application/problem+json' } });
 
-describe('EhrApiClient catalogue calls (ORD-7, 0155)', () => {
+describe('EhrApiClient catalogue calls (ORD-7, 0165)', () => {
   const originalFetch = global.fetch;
   afterEach(() => { global.fetch = originalFetch; });
 

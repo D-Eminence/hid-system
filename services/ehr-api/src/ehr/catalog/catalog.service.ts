@@ -8,12 +8,12 @@ import type { CATALOG_LAB_CATEGORIES, CatalogDoseForm, SearchCatalogLabTestsQuer
 
 /**
  * ORD-7, first slice (0149): the national medicine and lab-test lists'
- * status and search; third slice (0155): this facility's own items in both.
+ * status and search; third slice (0165): this facility's own items in both.
  * The lists hold no patient: no X-Purpose-Of-Use, no patient audit row, and
  * q is never written to an audit row or a log. The database functions are
  * SECURITY DEFINER. The status and the medicine and lab-test searches run in
  * a read-only staff transaction that sets the session's facility
- * (app.facility_id), because 0155's status counts, and its search returns,
+ * (app.facility_id), because 0165's status counts, and its search returns,
  * that facility's own items only; with none, the answers are 0149's. The
  * diagnosis search (0152) reads no facility item and stays on the pool.
  */
@@ -24,7 +24,7 @@ export interface CatalogCaller extends StaffTransactionContext {
   organizationId?: string;
 }
 
-/** 0155: the code system of a facility's own items; the code is the item's id (Billing's option 2 matches the pair). */
+/** 0165: the code system of a facility's own items; the code is the item's id (Billing's option 2 matches the pair). */
 export const FACILITY_CODE_SYSTEM = 'HID-FACILITY';
 
 /** 300 searches per 5 minutes per membership, in each ehr-api instance (planned contract, 429). */
@@ -58,7 +58,7 @@ export interface CatalogStatus {
 }
 
 /**
- * A medicine of the national list (HID-MED, scope national) or, since 0155,
+ * A medicine of the national list (HID-MED, scope national) or, since 0165,
  * of this facility's own (HID-FACILITY with the item's id as the code, scope
  * and source facility, its own display; doseForm may be null, doseFormText,
  * commonAdultDose and matchedName are).
@@ -80,7 +80,7 @@ export interface CatalogMedicine {
   source: string;
 }
 
-/** A lab test of the national list, or (0155) of this facility's own: HID-FACILITY, no other names, category may be null. */
+/** A lab test of the national list, or (0165) of this facility's own: HID-FACILITY, no other names, category may be null. */
 export interface CatalogLabTest {
   codeSystem: 'LOINC' | 'HID-LAB' | typeof FACILITY_CODE_SYSTEM;
   code: string;
@@ -173,15 +173,15 @@ export const DIAGNOSES_SQL = `select code, title, matched_name, list_version, mo
 export const LAB_TESTS_SQL = `select list_id, code_system, code, display, other_names, specimen, category, matched_name,
   list_version, more
   from ehr.search_catalog_lab_tests($1, $2)`;
-/** 0155: the session facility's active items of a kind (none without a session facility), in 0149's order. */
+/** 0165: the session facility's active items of a kind (none without a session facility), in 0149's order. */
 export const FACILITY_ITEMS_SEARCH_SQL = `select item_id, display, generic_name, strength, dose_form, routes, specimen,
   category, more
   from ehr.search_catalog_facility_items($1, $2, $3)`;
 /** The savepoint the facility search runs under, inside the search's read-only transaction. */
 export const FACILITY_ITEMS_SEARCH_SAVEPOINT = 'catalog_facility_items_search';
 /**
- * What the facility search may fail with and still leave the national answer: a schema without 0155 (42883, 42P01),
- * and a role bootstrap with a runtime-grants.sql that lacks 0155's block (42501: no EXECUTE on the search).
+ * What the facility search may fail with and still leave the national answer: a schema without 0165 (42883, 42P01),
+ * and a role bootstrap with a runtime-grants.sql that lacks 0165's block (42501: no EXECUTE on the search).
  */
 const FACILITY_SEARCH_ABSENT = new Set(['42883', '42P01', '42501']);
 
@@ -361,12 +361,12 @@ export class CatalogService {
 
   /**
    * What the screens may use. A list is available when its active, signed
-   * version, or (0155) this facility's own items, offer at least one row;
+   * version, or (0165) this facility's own items, offer at least one row;
    * the version, sign-off day, seed file and notices stay the national
-   * list's. Read in a read-only staff transaction, so 0155's status counts
+   * list's. Read in a read-only staff transaction, so 0165's status counts
    * this facility's items. On a schema without 0149 this answers 404
    * CATALOG_NOT_AVAILABLE, as the contract says it does before ORD-7 ships,
-   * so the screens keep their built-in lists; on one without 0155, 0152's
+   * so the screens keep their built-in lists; on one without 0165, 0152's
    * status answers without facility items.
    */
   async status(caller: CatalogCaller): Promise<CatalogStatus> {
@@ -408,7 +408,7 @@ export class CatalogService {
   }
 
   /**
-   * The national list's medicines and (0155) this facility's own, merged in
+   * The national list's medicines and (0165) this facility's own, merged in
    * 0149's order. A facility item is filtered by doseForm and route here (its
    * search takes no filter): with a filter, up to 25 of its matches are read
    * and filtered, and `more` is true when it had more than 25.
@@ -463,7 +463,7 @@ export class CatalogService {
     };
   }
 
-  /** The national list's lab tests and (0155) this facility's own, merged in 0149's order. */
+  /** The national list's lab tests and (0165) this facility's own, merged in 0149's order. */
   async searchLabTests(caller: CatalogCaller, query: SearchCatalogLabTestsQueryDto):
   Promise<CatalogSearchAnswer<CatalogLabTest>> {
     const q = this.admit(searchKey(caller), query.q);
@@ -563,11 +563,11 @@ export class CatalogService {
   }
 
   /**
-   * The national search and (0155) the facility's, in one read-only staff
+   * The national search and (0165) the facility's, in one read-only staff
    * transaction with the session's facility. The facility search runs under
    * a savepoint, so each side works without the other (Rahman's review of
-   * #347): on a schema without 0155 (42883, 42P01), or after a role
-   * bootstrap whose runtime-grants.sql lacks 0155's block (42501), the
+   * #347): on a schema without 0165 (42883, 42P01), or after a role
+   * bootstrap whose runtime-grants.sql lacks 0165's block (42501), the
    * facility has no rows here and the national answer stands. Any other
    * failure of either search is 503 CATALOG_UNAVAILABLE.
    */
@@ -585,7 +585,7 @@ export class CatalogService {
     }
   }
 
-  /** 0155's facility search under its savepoint: no rows when the search or its grant is not there (logged if 42501). */
+  /** 0165's facility search under its savepoint: no rows when the search or its grant is not there (logged if 42501). */
   private async facilitySearch(client: PoolClient, kind: 'medicine' | 'lab_test', q: string, limit: number):
   Promise<FacilitySearchRow[]> {
     await client.query(`savepoint ${FACILITY_ITEMS_SEARCH_SAVEPOINT}`);

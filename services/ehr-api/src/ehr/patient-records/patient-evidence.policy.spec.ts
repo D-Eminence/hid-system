@@ -644,10 +644,10 @@ describe('Sensitive diagnoses by ICD-10 code: unchanged by the ICD-11 split (S4)
   });
 });
 
-// 0155 (ORD-7): a facility's own lab test is ordered by its name only (its code is a UUID), so its name is all that can
+// 0165 (ORD-7): a facility's own lab test is ordered by its name only (its code is a UUID), so its name is all that can
 // hide it. Ola's call as clinical owner (design note on #258, 26 Nov 2026): the HIV rapid-test kit names, and a dotted
 // form of each initialism, made the same way in lab-api's copy.
-describe('0155: HIV rapid-test kits and dotted initialisms (S4)', () => {
+describe('0165: HIV rapid-test kits and dotted initialisms (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -711,7 +711,7 @@ describe('0155: HIV rapid-test kits and dotted initialisms (S4)', () => {
 // (dot, hyphen, space, en dash), then digits may follow (since 27 Nov, digits only: see the next block). BRCA joins the
 // initialisms. GAD counts only with its number. The kit names take any marks between their parts, and "Determine" may
 // run on ("DetermineHIV"). lab-api builds the same pattern string (its spec compares the two).
-describe('0155: any marks between the letters of an initialism, BRCA, numbered GAD and kit names (S4)', () => {
+describe('0165: any marks between the letters of an initialism, BRCA, numbered GAD and kit names (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -760,7 +760,7 @@ describe('0155: any marks between the letters of an initialism, BRCA, numbered G
 // Ola's decision as clinical owner (#258, 27 Nov 2026), made the same way in lab-api: fewer false positives, and the
 // names and spellings that were missed. A set-apart initialism takes digits only ("H.I.V1"), so "Hb value" is no longer
 // read as H-B-V; GAD counts only as GAD-2 or GAD-7. lab-api builds the same pattern string (its spec compares the two).
-describe('0155: fewer false positives, and the missing names and spellings (S4)', () => {
+describe('0165: fewer false positives, and the missing names and spellings (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -851,7 +851,7 @@ describe('0155: fewer false positives, and the missing names and spellings (S4)'
 // national lab test that the list hides by one of its names is hidden too (the walk below); then more names, the
 // genotype and pregnancy tests by their test names only, and fewer false positives ("Chlamydophila", "TP & PA",
 // "Pregnenolone"). Diagnoses: the multi-word condition words take any marks between their words.
-describe('0155: every name of the sensitive national tests, more names, fewer false positives (S4)', () => {
+describe('0165: every name of the sensitive national tests, more names, fewer false positives (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -996,7 +996,7 @@ describe('0155: every name of the sensitive national tests, more names, fewer fa
 // cytometry, and the diagnoses "Low Ca, renal failure" and "Grade C. Section 2". And the remaining clear misses are
 // hidden: Pap, advanced HIV disease tests, hepatitis A, STI syndromes, HIV programme tests, tumour markers, psychiatric
 // drug levels, relationship and assault tests, and the antiretrovirals and hepatitis antivirals the medicine list missed.
-describe('0155: no routine tests hidden, the remaining clear misses (S4)', () => {
+describe('0165: no routine tests hidden, the remaining clear misses (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -1186,7 +1186,7 @@ describe('0155: no routine tests hidden, the remaining clear misses (S4)', () =>
 // are shown; the obstetric spellings are back ("C/Section", "Ca/Cx", "Previous CS"); and the last clear misses are
 // hidden: assault, advanced HIV disease, STI syndromes and tests, pregnancy shorthand, tumour markers and lithium
 // levels by more names, and more antiretrovirals and hepatitis antivirals.
-describe('0155: PID and PAPS shown, obstetric spellings back, the last clear misses (S4)', () => {
+describe('0165: PID and PAPS shown, obstetric spellings back, the last clear misses (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -1392,7 +1392,7 @@ describe('0155: PID and PAPS shown, obstetric spellings back, the last clear mis
 // Ola's fifth decision as clinical owner (#258, 27 Nov 2026), made the same way in lab-api: round 5's false positives
 // are shown again (PrEP and peginterferon alone, PROM, the -parous words, ectopic alone, pregnancy and HIV initialisms
 // with their letters set apart, the lithium heparin tube, "Ca" before a calcium word), and the likely misses are hidden.
-describe("0155: round 5's false positives out, the likely misses in (S4)", () => {
+describe("0165: round 5's false positives out, the likely misses in (S4)", () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
@@ -1663,7 +1663,7 @@ describe("0155: round 5's false positives out, the likely misses in (S4)", () =>
 // Ola's call as clinical owner on Rahman's review of #347 (#258, 7241746749, 28 Nov 2026): the CD4 forms stop where a
 // digit follows, so CD40, CD44 and CD45 (flow-cytometry markers, not HIV tests) are shown in every form; "CD4 count",
 // "CD4%" and "CD4/CD8" stay hidden. lab-api builds the same pattern string (its spec compares the two).
-describe('0155: the CD4 forms stop where a digit follows (S4)', () => {
+describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
     specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },

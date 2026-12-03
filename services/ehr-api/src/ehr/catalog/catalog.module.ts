@@ -5,7 +5,7 @@ import { FacilityItemsService } from './facility-items.service';
 import { RecentDiagnosesService } from './recent-diagnoses.service';
 
 /**
- * ORD-7 (0149): the medicine and lab-test lists, and (0155) each facility's
+ * ORD-7 (0149): the medicine and lab-test lists, and (0165) each facility's
  * own items; ORD-9: the ICD-11 diagnosis search (0152) and each member's
  * recent diagnoses (0153).
  */

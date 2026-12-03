@@ -104,7 +104,7 @@ describe('EHR DatabaseService staff session (0133 D13 and D14, owner\'s Q120 B a
     expect(mentionsSwitch(calls)).toBe(false);
   });
 
-  it('makes a staff transaction READ ONLY when asked, right after BEGIN (ORD-7\'s catalogue status and searches, 0155)',
+  it('makes a staff transaction READ ONLY when asked, right after BEGIN (ORD-7\'s catalogue status and searches, 0165)',
     async () => {
       const { database, connections } = service();
       const staff = { subject: 'synthetic:doctor', facilityId: 'facility', membershipId: 'membership', correlationId: 'c' };

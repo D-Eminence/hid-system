@@ -1954,17 +1954,20 @@ file.
     COMMIT, the loader still ends with exit 1 and "nothing loaded" and
     leaves nothing, and the same load then loads.
 
-### Third slice: facility items (0155, draft, not live)
+### Third slice: facility items (0165, draft, not live)
 
 Built on 26 Nov 2026 (lane D) as Ola's design note on hid-system#258
 (7192389223) sets out. It takes Rahman's reviews 7167521757 and
 7167526411 and the coordinator's Billing decision 7177222281 (option 2).
-The number 0155 is a booking, given in release order at integration. It
+Numbers are given in release order at integration: booked as 0155, it
+is 0165 after release H's Appointments (0155-0156) and release I's
+Billing (0157-0162) and Emergency (0163-0164) (#258, 7376330388). It
 was written on staging `0cfddcc9` (Release E) and uses only 0149's and
 0152's objects; the branch has Release G (`75fbc62a`, 0154) merged since
-28 Nov 2026, so it holds 0001-0155 with no gap. Rahman's review of #347
+28 Nov 2026 and staging `f1c068f9` (releases H and I, 0001-0164) since
+3 Dec 2026, so it holds 0001-0165 with no gap. Rahman's review of #347
 (7229814968) and Ola's calls on it (#258, 7241746749) are in. Lab tests
-and diagnoses by name only are 0156, a later file released alone.
+and diagnoses by name only are 0166, a later file released alone.
 
 - **Built:** `ehr.catalog_facility_items`, its guard, the write check
   `ehr.facility_item_write_allowed()`, the search
@@ -1998,7 +2001,7 @@ and diagnoses by name only are 0156, a later file released alone.
   - A refusal the database makes after the guards let the call in (the
     code removed since the session was read) is 403 `PERMISSION_DENIED`.
 - **The status and the searches** now run in a read-only transaction that
-  sets the session's facility, because 0155's status counts, and its
+  sets the session's facility, because 0165's status counts, and its
   search returns, only that facility's items.
   - A list is `available` when its national version or this facility's
     items offer an item. `version`, `approvedAt`, `fileSha256` and the
@@ -2017,8 +2020,8 @@ and diagnoses by name only are 0156, a later file released alone.
     filter, up to 25 of its matches are read and filtered, and `more` is
     `true` when it had more.
   - The facility search runs under a savepoint in that transaction, so each
-    side works without the other: on a schema without 0155, or after a role
-    bootstrap whose `runtime-grants.sql` lacks 0155's block, the medicine
+    side works without the other: on a schema without 0165, or after a role
+    bootstrap whose `runtime-grants.sql` lacks 0165's block, the medicine
     and lab-test searches answer the national list alone (the latter is
     logged by its SQLSTATE).
   - The diagnosis search reads no facility item and stays as it was.
@@ -2072,9 +2075,9 @@ and diagnoses by name only are 0156, a later file released alone.
   marks it discussed: the safe side. Until these images are live,
   `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
 - **Billing: option 2** (the coordinator's decision, 7177222281). Billing's
-  0163 accepts `HID-FACILITY` codes for both kinds, and 0166's stock and
-  0167's hooks match a facility item by its code pair, as they match a
-  national code. 0155 does not change for it. What 0155 guarantees:
+  0158 accepts `HID-FACILITY` codes for both kinds, and 0161's stock and
+  0162's hooks match a facility item by its code pair, as they match a
+  national code. 0165 does not change for it. What 0165 guarantees:
   - the pair: code system `HID-FACILITY`, and the code is the item's id as
     PostgreSQL writes it (36 characters, lower case); lab-api and
     pharmacy-api copy the order's pair into the work item unchanged;
@@ -2088,31 +2091,31 @@ and diagnoses by name only are 0156, a later file released alone.
     matches a price only if one was set for that code.
   Billing answered both open questions (#336, 26 Nov 2026: `6b92cc15`,
   `bf8c995d`, `4ebcd57c`):
-  - 0163 reads `ehr.catalog_facility_items` dynamically, and only when it
+  - 0158 reads `ehr.catalog_facility_items` dynamically, and only when it
     exists, so neither file waits for the other;
-  - 0167 skips another facility's `HID-FACILITY` code (Rahman checked it
-    against 0155's table: facility B's item is refused).
+  - 0162 skips another facility's `HID-FACILITY` code (Rahman checked it
+    against 0165's table: facility B's item is refused).
   Kept stable for those reads: the name `ehr.catalog_facility_items`, an
   ordinary table owned by the schema owner (the owner of
   `ehr.catalog_versions`); the columns `id`, `facility_id`, `kind`
   (`medicine` for Billing's `drug`, and `lab_test`) and `active`; `kind`'s
-  values `medicine` and `lab_test` (otherwise 0163 refuses every facility
+  values `medicine` and `lab_test` (otherwise 0158 refuses every facility
   price, silently); and the owner read policy, which shows every facility,
   so such a read must match `facility_id` as well as `id`.
-- **Release and rollback:** 0155, then ehr-api, lab-api (the sensitive
+- **Release and rollback:** 0165, then ehr-api, lab-api (the sensitive
   list) and identity-api, then the website. Release G's (and E's) images
   never read the table and get the same status answer while a facility has
   no items, so they can be rolled back to, until the floor binds:
   - **The floor:** once a facility lab test has been ordered **or a
     facility medicine prescribed**, no rollback may restore images from
-    before 0155's. Their sensitive lists hide neither a dotted or kit test
+    before 0165's. Their sensitive lists hide neither a dotted or kit test
     name nor most facility medicines' names, and a facility item's code is
     a UUID, so only its name can hide it (Release E's ehr-api shows
     "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP").
   - **It binds the whole receipt, not one component.** A rollback restores
     every component's image from one receipt
     (`COMPLETE_ROLLBACK_TARGET_REQUIRED`), so once the floor binds no
-    receipt from before 0155's images may be restored, identity-api's
+    receipt from before 0165's images may be restored, identity-api's
     included.
   - **Whether it binds** is this query, recorded in the release
     declaration and run before any rollback candidate is approved, as a
@@ -2129,10 +2132,10 @@ and diagnoses by name only are 0156, a later file released alone.
     ```
 
   Withdrawing items stops new orders only; recorded requests and results
-  keep their names. 0155's undo (owner-signed) removes admin's row, puts
+  keep their names. 0165's undo (owner-signed) removes admin's row, puts
   back 0152's status and may withdraw every item, then checks that no
   item is active and FORCE is back; the table stays.
-- **Not in this slice:** lab tests and diagnoses by name only (0156),
+- **Not in this slice:** lab tests and diagnoses by name only (0166),
   `ehr.duplicate_class_rules` (ORD-10 phase 2, waiting on the WHOCC
   terms), and the screens (the admin screen, "Added by this facility" in
   the pickers).
@@ -2140,7 +2143,7 @@ and diagnoses by name only are 0156, a later file released alone.
   kinds; ehr-api's catalogue, facility-item and client contract specs;
   the sensitive-list cases in both services; identity-api's role-matrix
   and product-gate specs; and ehr-api's services run against throwaway
-  0001-0155 builds as `hid_ehr_api_runtime` (27 checks on each cluster
+  0001-0165 builds as `hid_ehr_api_runtime` (27 checks on each cluster
   kind).
 
 ### Target

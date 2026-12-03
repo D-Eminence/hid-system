@@ -11,13 +11,13 @@ import type {
 import { FACILITY_CODE_SYSTEM, catalogUnavailable, type CatalogCaller } from './catalog.service';
 
 /**
- * ORD-7, third slice (0155): a facility's own medicines and lab tests, kept
+ * ORD-7, third slice (0165): a facility's own medicines and lab tests, kept
  * by its hospital administrator (ehr.catalog.facility-item.write, admin only).
  * An item is ordered under the code system HID-FACILITY with its id as the
  * code; it holds no patient, so there is no X-Purpose-Of-Use and no patient
  * audit row. Every call runs in a staff transaction with the session's
  * facility, account and membership (app.facility_id, app.actor_subject,
- * app.membership_id), which 0155's row security checks again: a session
+ * app.membership_id), which 0165's row security checks again: a session
  * reads and writes only its own facility's items, and writes only with the
  * permission. The list, each add and each change (even one that changes
  * nothing) write their audit row in the same transaction, so an answer is
@@ -108,7 +108,7 @@ export const FACILITY_ITEM_BY_KEY_SQL = `select ${ITEM_COLUMNS}, request_sha256
  where facility_id = $1 and created_by = platform.current_account_id() and idempotency_key = $2`;
 
 /**
- * The account and membership come from the session readers, as 0155's
+ * The account and membership come from the session readers, as 0165's
  * insert policy compares them. A second request with the same key, sent
  * while the first is still open, waits for it and inserts nothing.
  */
@@ -119,7 +119,7 @@ values ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, platform.current_a
 on conflict on constraint catalog_facility_items_key_uq do nothing
 returning ${ITEM_COLUMNS}`;
 
-/** Locks the item; 0155's update policy shows it only to a session that may write it. */
+/** Locks the item; 0165's update policy shows it only to a session that may write it. */
 export const FACILITY_ITEM_LOCK_SQL = `select ${ITEM_COLUMNS}
   from ehr.catalog_facility_items
  where id = $1 and facility_id = $2
@@ -130,7 +130,7 @@ export const FACILITY_ITEM_MISSING_SQL = `select exists (select 1 from ehr.catal
    where id = $1 and facility_id = $2) as found,
   coalesce((select ehr.facility_item_write_allowed()), false) as allowed`;
 
-/** Only active, row_version and the three "changed" columns change (0155's guard refuses anything else). */
+/** Only active, row_version and the three "changed" columns change (0165's guard refuses anything else). */
 export const FACILITY_ITEM_UPDATE_SQL = `update ehr.catalog_facility_items
    set active = $3, row_version = row_version + 1, changed_by = platform.current_account_id(),
        changed_by_membership_id = platform.current_membership_id(), changed_at = clock_timestamp()
@@ -185,13 +185,13 @@ function databaseError(error: unknown): DatabaseErrorFields {
 }
 
 /**
- * 0155's refusals in the contract's words. The name index (23505 on
+ * 0165's refusals in the contract's words. The name index (23505 on
  * catalog_facility_items_active_name_uq) is FACILITY_ITEM_EXISTS; the guard's
  * 501st active item (P0001) is FACILITY_ITEM_LIMIT; row security refusing a
  * write (42501: the database no longer finds the permission the session
  * named) is the guards' PERMISSION_DENIED; a check of ehr.catalog_facility_items
  * or the guard's route check (23514), which the request's validation should
- * have caught, is VALIDATION_FAILED. A schema without 0155 (42P01, 42883) and
+ * have caught, is VALIDATION_FAILED. A schema without 0165 (42P01, 42883) and
  * any other failure, another table's check included (an audit row's), is 503
  * CATALOG_UNAVAILABLE, logged with its SQLSTATE only (never a name).
  */
@@ -212,7 +212,7 @@ export function facilityItemProblem(error: unknown, logger: Logger): DomainProbl
 }
 
 /**
- * The answer an add gave, from its row: every field the add wrote never changes (0155's guard), and an add is active
+ * The answer an add gave, from its row: every field the add wrote never changes (0165's guard), and an add is active
  * at row version 1 with no change yet, so a replay answers as the add did, even after the item was withdrawn.
  */
 function asAdded(row: FacilityItemRow): FacilityItemRow {
@@ -251,7 +251,7 @@ export class FacilityItemsService {
    * request's sha256 stay on the row: the same key with the same body gives
    * the same answer (the item as that key added it, even if it has changed
    * since), and with another body 409 IDEMPOTENCY_KEY_REUSED. The name and
-   * the 500-item limit are 0155's checks.
+   * the 500-item limit are 0165's checks.
    */
   async create(caller: CatalogCaller, input: CreateFacilityItemDto, idempotencyKey: string): Promise<FacilityItem> {
     const digest = requestDigest(FACILITY_ITEM_CREATE_OPERATION, input);

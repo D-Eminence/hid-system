@@ -165,7 +165,7 @@ export class DatabaseService implements OnApplicationShutdown {
   /**
    * A staff member's own work that reads no patient (ORD-9's recent
    * diagnoses, 0153; ORD-7's catalogue status, searches and facility items,
-   * 0155): the actor, facility and membership the guards established, and no
+   * 0165): the actor, facility and membership the guards established, and no
    * purpose of use, as there is no patient. It sets neither
    * app.own_facility_work nor app.vitals_status: this work reads no order
    * route and no vitals. `readOnly` makes the transaction READ ONLY (the

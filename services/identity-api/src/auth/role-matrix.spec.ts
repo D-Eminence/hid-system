@@ -76,7 +76,7 @@ describe('Akos\'s role table against today\'s role rows (SX-1)', () => {
     expect(permissionsOf('reading_starter')).toEqual(['ocr.job.start']);
   });
 
-  // 0155 (ORD-7) gives admin alone ehr.catalog.facility-item.write, part of the area's full use (the facility's own
+  // 0165 (ORD-7) gives admin alone ehr.catalog.facility-item.write, part of the area's full use (the facility's own
   // medicines and lab tests); whether org_admin also holds it is the owner's question 5 on #258, so org_admin is shown
   // the area without it until then.
   it('records P1-5 today: no clinical role sees the facility profile and staff, and a facility admin does', () => {

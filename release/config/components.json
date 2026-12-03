@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0164",
+    "last": "0165",
     "count": 166,
     "files": [
       {
@@ -723,10 +723,6 @@
         "sha256": "6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d"
       },
       {
-        "name": "0155_catalog_facility_items.sql",
-        "sha256": "750fa2e8e4b95ffa270b8d6070ab0bb0ff39d81c8797a9769ebf3874004cd3f2"
-      },
-      {
         "name": "0156_appointment_notices_and_call_list.sql",
         "sha256": "dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb"
       },
@@ -761,6 +757,10 @@
       {
         "name": "0164_emergency_department_board_access.sql",
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0165_catalog_facility_items.sql",
+        "sha256": "05bc1f9b737c22012ae0581603b8f5c3ae66180b4515fb128b726712480d2bcb"
       }
     ]
   },

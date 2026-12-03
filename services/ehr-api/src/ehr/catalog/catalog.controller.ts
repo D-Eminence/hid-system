@@ -26,7 +26,7 @@ export async function keptAMinute<Answer>(request: HidRequest, answer: Promise<A
 
 /**
  * ORD-7, first slice (0149): the national medicine and lab-test lists; third
- * slice (0155): this facility's own items, in the status and the searches
+ * slice (0165): this facility's own items, in the status and the searches
  * and kept by the hospital administrator. Any staff member of the facility
  * (X-Facility-Id) reads the status; the searches and the facility items need
  * the permissions below. No X-Purpose-Of-Use: the lists hold no patient. The
@@ -60,7 +60,7 @@ export class CatalogController {
   }
 
   /**
-   * 0155: this facility's items, active and withdrawn, at most 1,000. Not
+   * 0165: this facility's items, active and withdrawn, at most 1,000. Not
    * kept: the list changes with each add and withdrawal, so the global
    * 'private, no-store' stays.
    */
@@ -71,7 +71,7 @@ export class CatalogController {
     return this.facilityItems.list(staffCaller(request), query.kind);
   }
 
-  /** 0155: adds one of this facility's items. Idempotency-Key required; a replay gives the same answer. */
+  /** 0165: adds one of this facility's items. Idempotency-Key required; a replay gives the same answer. */
   @Post('facility-items')
   @HttpCode(201)
   @RequirePermissions('ehr.catalog.facility-item.write')
@@ -81,7 +81,7 @@ export class CatalogController {
     return this.facilityItems.create(staffCaller(request), input, requireIdempotencyKey(key));
   }
 
-  /** 0155: withdraws an item or brings it back, at the row version the screen loaded. */
+  /** 0165: withdraws an item or brings it back, at the row version the screen loaded. */
   @Patch('facility-items/:itemId')
   @RequirePermissions('ehr.catalog.facility-item.write')
   @AuditFailuresOnly()

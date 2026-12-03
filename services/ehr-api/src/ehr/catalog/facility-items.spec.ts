@@ -19,7 +19,7 @@ import {
   FACILITY_ITEM_LOCK_SQL, FACILITY_ITEM_MISSING_SQL, FACILITY_ITEM_UPDATE_SQL, FacilityItemsService,
 } from './facility-items.service';
 
-// ORD-7, third slice (0155): a facility's own medicines and lab tests. Fictional identifiers and items only.
+// ORD-7, third slice (0165): a facility's own medicines and lab tests. Fictional identifiers and items only.
 const facilityId = '123e4567-e89b-42d3-a456-426614174001';
 const accountId = '123e4567-e89b-42d3-a456-426614174002';
 const organizationId = '123e4567-e89b-42d3-a456-426614174003';
@@ -28,7 +28,7 @@ const itemId = '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01';
 const testId = '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c02';
 const key = 'facility-item-key-0001';
 const caller: CatalogCaller = { subject: 'staff:test-admin', accountId, organizationId, facilityId, membershipId,
-  correlationId: 'correlation-0155' };
+  correlationId: 'correlation-0165' };
 const PERMISSION = 'ehr.catalog.facility-item.write';
 const addedAt = new Date('2026-11-26T09:00:00.000Z');
 
@@ -105,7 +105,7 @@ function fakeStaff(answers: Partial<Record<string, Answer | InTurn>>, auditFailu
 }
 
 const auditEvent = (action: string, details: Record<string, unknown>, resourceId?: string) => ({
-  correlationId: 'correlation-0155', actorType: 'staff', actorSubject: 'staff:test-admin', actorAccountId: accountId,
+  correlationId: 'correlation-0165', actorType: 'staff', actorSubject: 'staff:test-admin', actorAccountId: accountId,
   actorMembershipId: membershipId, organizationId, facilityId, action,
   resourceType: resourceId === undefined ? 'catalog-facility-items' : 'catalog-facility-item',
   ...(resourceId === undefined ? {} : { resourceId }), outcome: 'success', details });
@@ -118,7 +118,7 @@ const medicineAnswer = {
   addedAt: '2026-11-26T09:00:00.000Z', changedAt: null,
 };
 
-describe('ORD-7 facility items (0155): routes', () => {
+describe('ORD-7 facility items (0165): routes', () => {
   const handlers = CatalogController.prototype as unknown as Record<string, object>;
 
   it.each([
@@ -142,7 +142,7 @@ describe('ORD-7 facility items (0155): routes', () => {
       update: jest.fn(async () => ({})) };
     const controller = new CatalogController({} as CatalogService, service as unknown as FacilityItemsService);
     const setHeader = jest.fn();
-    const request = { correlationId: 'correlation-0155', facilityId, res: { setHeader },
+    const request = { correlationId: 'correlation-0165', facilityId, res: { setHeader },
       actor: { subject: 'staff:test-admin', accountId, facility: { membershipId, organizationId } } } as unknown as HidRequest;
     const input = Object.assign(new CreateFacilityItemDto(), medicineBody());
     await controller.listFacilityItems(request, Object.assign(new ListFacilityItemsQueryDto(), { kind: 'lab_test' }));
@@ -167,7 +167,7 @@ describe('ORD-7 facility items (0155): routes', () => {
   });
 });
 
-describe('ORD-7 facility items (0155): what a request may carry', () => {
+describe('ORD-7 facility items (0165): what a request may carry', () => {
   it('takes a medicine, trimmed, with its routes in lower case', async () => {
     await expect(validate(CreateFacilityItemDto, medicineBody({ display: '  Artemether + lumefantrine 20/120 mg dispersible tablet ',
       genericName: ' Artemether + lumefantrine ', routes: [' Oral ', 'nasogastric tube'] }))).resolves.toEqual(
@@ -243,7 +243,7 @@ describe('ORD-7 facility items (0155): what a request may carry', () => {
   });
 });
 
-describe('ORD-7 facility items (0155): the list', () => {
+describe('ORD-7 facility items (0165): the list', () => {
   it('reads this facility\'s items of a kind in a staff transaction, and audits the read with the count only', async () => {
     const { service, calls, audits, transactions, client } = fakeStaff({ [FACILITY_ITEMS_LIST_SQL]: [testRow(),
       testRow({ id: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c03', display: 'Old sickling test', active: false, row_version: '2',
@@ -273,7 +273,7 @@ describe('ORD-7 facility items (0155): the list', () => {
   });
 });
 
-describe('ORD-7 facility items (0155): adding an item', () => {
+describe('ORD-7 facility items (0165): adding an item', () => {
   const input = () => Object.assign(new CreateFacilityItemDto(), medicineBody());
   const digest = () => requestDigest(FACILITY_ITEM_CREATE_OPERATION, input());
 
@@ -354,7 +354,7 @@ describe('ORD-7 facility items (0155): adding an item', () => {
     warn.mockRestore();
   });
 
-  it.each(['42P01', '42883', '57014', '23503', '23514'])('%s is 503 CATALOG_UNAVAILABLE; only a failure other than a missing 0155 '
+  it.each(['42P01', '42883', '57014', '23503', '23514'])('%s is 503 CATALOG_UNAVAILABLE; only a failure other than a missing 0165 '
     + 'is logged, by its SQLSTATE, never the name', async (code) => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const { service } = fakeStaff({ [FACILITY_ITEM_BY_KEY_SQL]: databaseError(code) });
@@ -385,7 +385,7 @@ describe('ORD-7 facility items (0155): adding an item', () => {
   });
 });
 
-describe('ORD-7 facility items (0155): withdrawing an item or bringing it back', () => {
+describe('ORD-7 facility items (0165): withdrawing an item or bringing it back', () => {
   const change = (expectedRowVersion: number, active: boolean) =>
     Object.assign(new UpdateFacilityItemDto(), { expectedRowVersion, active });
 
@@ -463,14 +463,14 @@ describe('ORD-7 facility items (0155): withdrawing an item or bringing it back',
     expect(audits).toEqual([]);
   });
 
-  it('a schema without 0155 is 503 CATALOG_UNAVAILABLE', async () => {
+  it('a schema without 0165 is 503 CATALOG_UNAVAILABLE', async () => {
     const { service } = fakeStaff({ [FACILITY_ITEM_LOCK_SQL]: databaseError('42P01') });
     expect((await problemOf(service.update(caller, itemId, change(1, false)))).code).toBe('CATALOG_UNAVAILABLE');
   });
 });
 
 // What is sent, through the app's validation pipe and ProblemDetailsFilter.
-describe('ORD-7 facility items (0155) over HTTP', () => {
+describe('ORD-7 facility items (0165) over HTTP', () => {
   let app: INestApplication | undefined;
   afterEach(async () => {
     await app?.close();
@@ -487,7 +487,7 @@ describe('ORD-7 facility items (0155) over HTTP', () => {
     app.use((request: Request & Record<string, unknown>, _response: Response, next: NextFunction) => {
       request.actor = { subject: 'staff:test-admin', accountId, facility: { membershipId, organizationId } };
       request.facilityId = facilityId;
-      request.correlationId = 'correlation-0155';
+      request.correlationId = 'correlation-0165';
       next();
     });
     app.useGlobalPipes(createValidationPipe());

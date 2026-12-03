@@ -102,10 +102,10 @@ describe('Second review: more spellings and codes, and LOINC by its OID (S4)', (
   });
 });
 
-// 0155 (ORD-7): a facility's own lab test is ordered by its name only, so its name is all that can hide it from the
+// 0165 (ORD-7): a facility's own lab test is ordered by its name only, so its name is all that can hide it from the
 // patient. Ola's call as clinical owner (design note on #258, 26 Nov 2026): the HIV rapid-test kit names, and a dotted
 // form of each initialism, made as ehr-api makes them (the same sha256 is pinned above and in ehr-api).
-describe('0155: HIV rapid-test kits and dotted initialisms (S4)', () => {
+describe('0165: HIV rapid-test kits and dotted initialisms (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const DOTTED = SENSITIVE_TEST_INITIALISMS.map(letters => `${[...letters.toUpperCase()].join('.')}.`);
   const KITS = ['Determine', 'Determine HIV-1/2 Ag/Ab Combo', 'Uni-Gold', 'Unigold', 'Uni Gold Recombigen', 'Stat-Pak', 'StatPak',
@@ -140,7 +140,7 @@ describe('0155: HIV rapid-test kits and dotted initialisms (S4)', () => {
 // apart by any marks or none, then digits may follow (since 27 Nov, digits only: see the next block); BRCA joins the
 // initialisms; GAD counts only with its number; the kit names take any marks between their parts, and "Determine" may
 // run on ("DetermineHIV").
-describe('0155: any marks between the letters of an initialism, BRCA, numbered GAD and kit names (S4)', () => {
+describe('0165: any marks between the letters of an initialism, BRCA, numbered GAD and kit names (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const HIDDEN = ['H-I-V', 'h.i.v', 'H.I.V1', 'HIV1', 'C.D4', 'CD.4', 'C-D-4', 'C D 4', 'cd4 count', 'V-D-R-L', 'V.D.R.L.', 'R.V.S', 'R-V-S',
     'H.C.V', 'H-B-V', 'B.R.C.A.', 'BRCA1', 'G.A.D.-7', 'GAD-7', 'Uni.Gold', 'Uni  Gold', 'Uni\u2013Gold', 'UniGold', 'Stat.Pak', 'Stat-Pak',
@@ -177,7 +177,7 @@ describe('0155: any marks between the letters of an initialism, BRCA, numbered G
 // Ola's decision as clinical owner (#258, 27 Nov 2026), made the same way in ehr-api: fewer false positives, and the
 // names and spellings that were missed. A set-apart initialism takes digits only ("H.I.V1"), so "Hb value" is no longer
 // read as H-B-V; GAD counts only as GAD-2 or GAD-7. The pattern string is ehr-api's (checked above).
-describe('0155: fewer false positives, and the missing names and spellings (S4)', () => {
+describe('0165: fewer false positives, and the missing names and spellings (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   // Each name is written with a space, a dot, a hyphen, an en dash, a slash and nothing between its parts.
   const SEPARATORS = [' ', '.', '-', '–', '/', ''];
@@ -238,7 +238,7 @@ describe('0155: fewer false positives, and the missing names and spellings (S4)'
 // Ola's second decision as clinical owner (#258, 27 Nov 2026), made the same way in ehr-api: every name of a national
 // lab test that the list hides by one of its names is hidden too (the walk below), then more names, and fewer false
 // positives ("Chlamydophila", "TP & PA", "Pregnenolone"). The pattern string is ehr-api's (checked above).
-describe('0155: every name of the sensitive national tests, more names, fewer false positives (S4)', () => {
+describe('0165: every name of the sensitive national tests, more names, fewer false positives (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   // The national tests the list hides, each with all its names (code list c68ef594 and seed eff9ba67), kept in ehr-api.
   const national: { items: { id: string; names: string[] }[] } = JSON.parse(
@@ -348,7 +348,7 @@ describe('0155: every name of the sensitive national tests, more names, fewer fa
 // lists, diagnoses and medicines): no common routine test is hidden by mistake ("PT", a wet mount that is not vaginal,
 // a glucose "via test strip", flow cytometry), and the remaining clear misses are hidden. The pattern string is
 // ehr-api's (checked above).
-describe('0155: no routine tests hidden, the remaining clear misses (S4)', () => {
+describe('0165: no routine tests hidden, the remaining clear misses (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   // Each name is written with a space, a dot, a hyphen, an en dash, a slash and nothing between its parts.
   const SEPARATORS = [' ', '.', '-', '–', '/', ''];
@@ -409,7 +409,7 @@ describe('0155: no routine tests hidden, the remaining clear misses (S4)', () =>
 // Ola's fourth decision as clinical owner (#258, 27 Nov 2026), made the same way in ehr-api (whose spec also has the
 // diagnoses and medicines): "Pap" and "Paps" alone stay hidden as test names, and the last clear misses among tests are
 // hidden. The pattern string is ehr-api's (checked above).
-describe('0155: PID and PAPS shown, obstetric spellings back, the last clear misses (S4)', () => {
+describe('0165: PID and PAPS shown, obstetric spellings back, the last clear misses (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   // Each name is written with a space, a dot, a hyphen, an en dash, a slash and nothing between its parts.
   const SEPARATORS = [' ', '.', '-', '–', '/', ''];
@@ -466,7 +466,7 @@ describe('0155: PID and PAPS shown, obstetric spellings back, the last clear mis
 // Ola's fifth decision as clinical owner (#258, 27 Nov 2026), made the same way in ehr-api (whose spec also has the
 // diagnoses and medicines): the lithium heparin tube is shown again, "Pap" alone is shared again, and the likely
 // misses among tests are hidden. The pattern string is ehr-api's (checked above).
-describe("0155: round 5's false positives out, the likely misses in (S4)", () => {
+describe("0165: round 5's false positives out, the likely misses in (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   // Each name is written with a space, a dot, a hyphen, an en dash, a slash and nothing between its parts.
   const SEPARATORS = [' ', '.', '-', '–', '/', ''];
@@ -534,7 +534,7 @@ describe("0155: round 5's false positives out, the likely misses in (S4)", () =>
 // Ola's call as clinical owner on Rahman's review of #347 (#258, 28 Nov 2026), the same in ehr-api's policy: the CD4
 // forms stop where a digit follows, so CD40, CD44 and CD45 (flow-cytometry markers) are shown in every form; "CD4
 // count", "CD4%" and "CD4/CD8" stay hidden.
-describe('0155: the CD4 forms stop where a digit follows (S4)', () => {
+describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const SEPARATORS = [' ', '.', '-', '–', '/', ''];
   const SHOWN = [...['40', '44', '45'].flatMap(digits => SEPARATORS.map(separator => `CD${separator}${digits}`)), 'C.D.40', 'C.D.44',

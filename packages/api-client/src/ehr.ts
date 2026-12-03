@@ -51,7 +51,7 @@ export interface EhrOcrClinicalNoteImport {
 export interface EhrResourceReference { id: string; }
 
 /**
- * ORD-7 (database 0149, 0152 and 0155): a staff member's call to the
+ * ORD-7 (database 0149, 0152 and 0165): a staff member's call to the
  * catalogue. The lists hold no patient, so there is no purpose of use; the
  * browser sends its session (cookie, CSRF token) or a bearer token.
  */
@@ -73,7 +73,7 @@ export type EhrCatalogLabCategory = 'haematology' | 'chemistry' | 'microbiology'
 
 /**
  * One list in the status. A list is available when its national version, or
- * (0155) this facility's own items, offer at least one item; the version,
+ * (0165) this facility's own items, offer at least one item; the version,
  * sign-off day and seed file are the national list's, null when only the
  * facility's items are offered.
  */
@@ -171,7 +171,7 @@ interface EhrFacilityItemFields {
   changedAt: string | null;
 }
 
-/** ORD-7 (0155): one of this facility's own medicines, in the medicine search's shape. */
+/** ORD-7 (0165): one of this facility's own medicines, in the medicine search's shape. */
 export interface EhrFacilityMedicine extends EhrFacilityItemFields {
   kind: 'medicine';
   genericName: string;
@@ -184,7 +184,7 @@ export interface EhrFacilityMedicine extends EhrFacilityItemFields {
   source: 'facility';
 }
 
-/** ORD-7 (0155): one of this facility's own lab tests, in the lab-test search's shape. */
+/** ORD-7 (0165): one of this facility's own lab tests, in the lab-test search's shape. */
 export interface EhrFacilityLabTest extends EhrFacilityItemFields {
   kind: 'lab_test';
   otherNames: string[];
@@ -278,7 +278,7 @@ export class EhrApiClient {
       signal));
   }
 
-  /** ORD-7: the national medicines and (0155) this facility's own, in one list. */
+  /** ORD-7: the national medicines and (0165) this facility's own, in one list. */
   async searchCatalogMedicines(query: EhrCatalogMedicineQuery, context: EhrStaffRequestContext, signal?: AbortSignal):
   Promise<EhrCatalogSearchAnswer<EhrCatalogMedicine>> {
     const result = await this.staffRequest(`/api/v1/ehr/catalog/medicines?${searchParameters(query)}`, 'GET', undefined,
@@ -286,7 +286,7 @@ export class EhrApiClient {
     return parseSearchAnswer(result, parseCatalogMedicine);
   }
 
-  /** ORD-7: the national lab tests and (0155) this facility's own, in one list. */
+  /** ORD-7: the national lab tests and (0165) this facility's own, in one list. */
   async searchCatalogLabTests(query: EhrCatalogLabTestQuery, context: EhrStaffRequestContext, signal?: AbortSignal):
   Promise<EhrCatalogSearchAnswer<EhrCatalogLabTest>> {
     const result = await this.staffRequest(`/api/v1/ehr/catalog/lab-tests?${searchParameters(query)}`, 'GET', undefined,
@@ -294,7 +294,7 @@ export class EhrApiClient {
     return parseSearchAnswer(result, parseCatalogLabTest);
   }
 
-  /** ORD-7 (0155): this facility's own items, of a kind or of both. */
+  /** ORD-7 (0165): this facility's own items, of a kind or of both. */
   async listFacilityItems(context: EhrStaffRequestContext, kind?: EhrFacilityItemKind, signal?: AbortSignal):
   Promise<EhrFacilityItemList> {
     const path = `/api/v1/ehr/catalog/facility-items${kind ? `?kind=${encodeURIComponent(kind)}` : ''}`;
@@ -303,14 +303,14 @@ export class EhrApiClient {
     return { items: value.items.map(parseFacilityItem), more: value.more };
   }
 
-  /** ORD-7 (0155): adds one of this facility's own items (see CreateEhrFacilityItemInput). */
+  /** ORD-7 (0165): adds one of this facility's own items (see CreateEhrFacilityItemInput). */
   async createFacilityItem(input: CreateEhrFacilityItemInput, context: EhrStaffRequestContext, idempotencyKey: string,
     signal?: AbortSignal): Promise<EhrFacilityItem> {
     return parseFacilityItem(await this.staffRequest('/api/v1/ehr/catalog/facility-items', 'POST', input, context,
       idempotencyKey, signal));
   }
 
-  /** ORD-7 (0155): withdraws an item or brings it back (see UpdateEhrFacilityItemInput). Never retried. */
+  /** ORD-7 (0165): withdraws an item or brings it back (see UpdateEhrFacilityItemInput). Never retried. */
   async updateFacilityItem(itemId: string, input: UpdateEhrFacilityItemInput, context: EhrStaffRequestContext,
     signal?: AbortSignal): Promise<EhrFacilityItem> {
     return parseFacilityItem(await this.staffRequest(`/api/v1/ehr/catalog/facility-items/${encodeURIComponent(itemId)}`,

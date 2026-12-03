@@ -441,7 +441,7 @@ since the receipt to be restored, as a role that reads every row (a table that
 forces row-level security answers its NOSUPERUSER NOBYPASSRLS owner with only
 the rows its policies show). If any answers true, that receipt may not be
 restored for any component: a rollback restores the whole set of images from
-one receipt (`COMPLETE_ROLLBACK_TARGET_REQUIRED`). 0155 (a facility's own
+one receipt (`COMPLETE_ROLLBACK_TARGET_REQUIRED`). 0165 (a facility's own
 medicines and lab tests, ORD-7) records one: once a facility lab test has been
 ordered or a facility medicine prescribed, older images' sensitive lists would
 show its name to the patient.

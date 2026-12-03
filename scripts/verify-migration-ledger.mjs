@@ -169,7 +169,6 @@ const acceptedMigrations = new Map([
   ['0154_prescription_refills.sql', 'bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02'],
   // APPT-1 (Release D; Backend release H after 0154), renumbered from 0160 and 0161 at integration (#258), unsigned.
   ['0155_appointments.sql', '6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d'],
-  ['0155_catalog_facility_items.sql', '750fa2e8e4b95ffa270b8d6070ab0bb0ff39d81c8797a9769ebf3874004cd3f2'],
   ['0156_appointment_notices_and_call_list.sql', 'dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb'],
   // BILL-1 (Release D; Backend release I after release H), renumbered from 0162-0167 at integration (#258), unsigned.
   ['0157_billing_roles_and_codes.sql', 'def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa'],
@@ -181,6 +180,8 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
+  ['0165_catalog_facility_items.sql', '05bc1f9b737c22012ae0581603b8f5c3ae66180b4515fb128b726712480d2bcb'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

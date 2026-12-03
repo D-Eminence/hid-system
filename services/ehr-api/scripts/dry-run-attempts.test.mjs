@@ -87,17 +87,17 @@ test('0152\'s two busy refusals, read from the file, name the versions table and
   assert.ok(lists < sql.indexOf('create or replace function ehr.catalog_status()'), 'before the status is replaced');
 });
 
-// 0155 (ORD-7 facility items): the role tables, facilities and memberships in one NOWAIT attempt, taken first, so
+// 0165 (ORD-7 facility items): the role tables, facilities and memberships in one NOWAIT attempt, taken first, so
 // the new table's foreign keys never wait there; both refusals are retried.
-test('0155\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
-  const file = '0155_catalog_facility_items.sql';
+test('0165\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const file = '0165_catalog_facility_items.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'auth.role_permissions, identity.facilities, identity.staff_facility_memberships, auth.permissions, '
-    + 'audit.events or a table 0155\'s rows check (the roles, accounts, organizations and patients)';
+    + 'audit.events or a table 0165\'s rows check (the roles, accounts, organizations and patients)';
   assert.deepEqual(refusals, [
-    `0155: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0165: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0155: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0165: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);

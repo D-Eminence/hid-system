@@ -1,4 +1,4 @@
--- 0155 A facility's own medicines and lab tests (ORD-7 of the Akos EHR plan,
+-- 0165 A facility's own medicines and lab tests (ORD-7 of the Akos EHR plan,
 -- lane D, third slice: facility items). The planned contract's section
 -- "ORD-7: Medicine and lab-test lists, and lab tests by name only", part
 -- "Facility items", is what this builds the database part of. The plan is
@@ -6,10 +6,14 @@
 -- 12:34 UTC, comment 7192389223), which takes Rahman's reviews 7167521757 and
 -- 7167526411 and the coordinator's Billing decision 7177222281 (option 2).
 -- Written on staging-novu-ci-20261005 at 0cfddcc9 (Release E: 0001-0153,
--- live). The number is a booking, given in release order at integration; no
--- migration number appears inside a function body, so renumbering leaves
--- every md5. Of the files since 0149 it uses only 0149's and 0152's objects:
--- 0153 and 0154 are not required. The declaration is signed separately.
+-- live). Numbers are given in release order at integration (#258): booked
+-- as 0155, it was renumbered to 0165 after release H's Appointments
+-- (0155-0156) and release I's Billing (0157-0162) and Emergency
+-- (0163-0164), on staging f1c068f9 (0001-0164). No body this file leaves
+-- or pins names a migration number (only the step 8 helper, dropped at the
+-- end, names the correlation id), so renumbering leaves every pinned md5.
+-- Of the files since 0149 it uses only 0149's and 0152's objects: 0153 to
+-- 0164 are not required. The declaration is signed separately.
 --
 -- THE GAP. 0149's national lists hold only what the clinical lead signed. A
 -- facility that stocks a medicine or runs a test that is not on them has no
@@ -153,7 +157,7 @@
 --    auth.role_permissions one row, admin (owner question 5: admin only; a
 --    later role is one more row), in 0150's form; audit.events two rows as
 --    the system actor, auth.permission.add for the new code and
---    auth.role-permission.add for admin's row, as Billing's 0162 does, so
+--    auth.role-permission.add for admin's row, as Billing's 0157 does, so
 --    release declarations count codes and role rows the same way (Rahman,
 --    7175579690). Permissions are read on every request, so admins hold it
 --    from their next request; nobody is signed out.
@@ -171,12 +175,12 @@
 -- any delete, so it is unique and never reused. Withdrawing (active false)
 -- keeps the row and its id, and re-activation brings back the same id.
 -- Billing's answers (#336, 26 November 2026: 6b92cc15, bf8c995d, 4ebcd57c):
--- 0163 reads this table dynamically, only when it exists, so neither file
--- waits for the other; 0167 skips another facility's HID-FACILITY code.
+-- 0158 reads this table dynamically, only when it exists, so neither file
+-- waits for the other; 0162 skips another facility's HID-FACILITY code.
 -- Kept stable for those reads: the name ehr.catalog_facility_items, an
 -- ordinary table owned by the schema owner (the owner of
 -- ehr.catalog_versions); the columns id, facility_id, kind and active;
--- kind's values medicine and lab_test (otherwise 0163 refuses every
+-- kind's values medicine and lab_test (otherwise 0158 refuses every
 -- facility price, silently); and the owner read policy (the owner reads
 -- only through it under FORCE). That policy shows every facility, so such a
 -- read must match facility_id as well as id.
@@ -191,11 +195,11 @@
 -- identity.patients (the audit rows' keys open every table they reference,
 -- even for a null key, as 0150 says). A busy table fails the attempt at
 -- once and its subtransaction gives back what it took. The attempt is made
--- 50 times, 100 ms apart (about 5 seconds), then 55P03 "0155: ... stayed
+-- 50 times, 100 ms apart (about 5 seconds), then 55P03 "0165: ... stayed
 -- busy for 5 seconds; nothing applied; run the release again at a quieter
 -- time". When this transaction already holds an earlier migration's locks
 -- that stop other sessions (the runner's dry run of every pending file), one
--- attempt and no sleep: 55P03 "0155: ... so it does not wait; nothing
+-- attempt and no sleep: 55P03 "0165: ... so it does not wait; nothing
 -- applied; ...". Both are the runner's busy refusal, so a dry run rolls back
 -- and tries again (dry-run-attempts.mjs). No catalogue list is locked: F2,
 -- F5, F6 and F7 are plpgsql with no %ROWTYPE or %TYPE, so creating them
@@ -205,7 +209,7 @@
 -- and the runner's lock_timeout ends each after 5 seconds (not a busy
 -- refusal; nothing applied): a row of auth.roles another session holds FOR
 -- UPDATE, or DDL in flight on audit.events' identity sequence.
--- What waits while 0155 holds its locks: writes to facilities, to staff
+-- What waits while 0165 holds its locks: writes to facilities, to staff
 -- memberships (sign-ups, desk enrolment, invitations) and to role rows.
 -- Reads do not wait, and neither do audit writes or permission checks.
 -- Measured on throwaway PostgreSQL 16 with 0001-0153 applied (fictional
@@ -214,7 +218,7 @@
 -- the hold, from the lock attempt to commit, was 21.8-26.6 ms and 21.3-34.8
 -- ms. Behind an open write of identity.facilities the file stopped with the
 -- 5-second refusal after 4.98 s, and with an earlier lock held in its own
--- transaction at once (11 ms), nothing applied. With 0155's transaction
+-- transaction at once (11 ms), nothing applied. With 0165's transaction
 -- open, reads of facilities, memberships and role rows, a permission check
 -- and an audit insert ran at once; writes of facilities, memberships and
 -- role rows waited (55P03 under a 200 ms lock_timeout). pg_locks before
@@ -232,7 +236,7 @@
 -- this file: the facility-item routes answer 503 CATALOG_UNAVAILABLE (42P01
 -- or 42883); the medicine and lab-test searches answer the national list
 -- alone, because ehr-api runs the facility search under a savepoint and
--- reads 42883, 42P01 or 42501 (a runtime-grants.sql without 0155's block)
+-- reads 42883, 42P01 or 42501 (a runtime-grants.sql without 0165's block)
 -- there as no facility rows (Rahman's review of #347); the status answers as
 -- 0152's.
 --
@@ -258,14 +262,14 @@
 -- (and E's), which never read the table, until the floor binds. Rollback
 -- floor (Rahman's review of #347, item 5): once a facility lab test has
 -- been ordered or a facility medicine prescribed, no rollback may restore
--- images from before 0155's. Those images' sensitive lists hide neither a
+-- images from before 0165's. Those images' sensitive lists hide neither a
 -- dotted or kit test name nor most facility medicines' names (their code is
 -- a UUID, so only the name can hide them: Release E's ehr-api shows
 -- "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP"). The
 -- release's rollback restores the whole set of images from one receipt
 -- (COMPLETE_ROLLBACK_TARGET_REQUIRED, scripts/production_deployment.py), so
 -- the floor binds the whole receipt, not one component: once it binds, no
--- receipt from before 0155's images may be restored, identity-api's
+-- receipt from before 0165's images may be restored, identity-api's
 -- included. Whether it binds is this query, recorded in the release
 -- declaration and run before any rollback candidate is approved, as a role
 -- that reads every row: both tables force row-level security, so as their
@@ -278,14 +282,14 @@
 -- Withdrawing items (step 3) stops new orders only; recorded requests and
 -- results keep their names.
 --
--- Release: 0155, then ehr-api, lab-api (the sensitive-test list, in the same
+-- Release: 0165, then ehr-api, lab-api (the sensitive-test list, in the same
 -- PR) and identity-api, then the website. No sprint file rides with it.
 --
 -- 0. The locks (above).
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
---    a. 0149's and 0152's objects; b. not applied yet ("0155: already
+--    a. 0149's and 0152's objects; b. not applied yet ("0165: already
 --    applied" only when every comparison of step 8 holds, through the
---    helper below, comparing only 0155's own role row, admin's, so a role
+--    helper below, comparing only 0165's own role row, admin's, so a role
 --    given the code later does not change the answer, and with any items;
 --    any other state with one of them: "not in the reviewed state". Before
 --    (Rahman's review of #347, item 3), row security widened or switched
@@ -296,12 +300,12 @@
 --    auth.account_id_for_subject, the four platform.current_* readers that
 --    F4 and F5 call, and platform.reject_mutation(); d. the membership key
 --    the foreign keys reference; e. admin active, still holding the 16 codes
---    0001-0153 gave it (a subset: codes other lanes add pass; Billing's 0162
+--    0001-0153 gave it (a subset: codes other lanes add pass; Billing's 0157
 --    adds ten), and the new code on no role; f. the applier owns
 --    ehr.catalog_versions (as 0153 requires). 0149's searches are neither
 --    called nor changed, so they are not pinned.
 -- 2. F1-F3. 3. F5 and F4. 4. F6 and F7. 5. F9. 6. F8. 7. Comments.
--- Step 8's comparisons are one helper, pg_temp.catalog_facility_items_0155_differs(),
+-- Step 8's comparisons are one helper, pg_temp.catalog_facility_items_0165_differs(),
 -- made after step 0 for this transaction (as 0090, 0098 and 0100 make
 -- theirs) and dropped at the end; precondition b asks it too. It is plpgsql
 -- with no %ROWTYPE or %TYPE and reads only the catalogue, so it opens no
@@ -350,15 +354,15 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0155: auth.role_permissions, identity.facilities, identity.staff_facility_memberships, '
-            || 'auth.permissions, audit.events or a table 0155''s rows check (the roles, accounts, organizations and '
+          message = '0165: auth.role_permissions, identity.facilities, identity.staff_facility_memberships, '
+            || 'auth.permissions, audit.events or a table 0165''s rows check (the roles, accounts, organizations and '
             || 'patients) is busy, and this transaction already holds an earlier migration''s locks, so it does not '
             || 'wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0155: auth.role_permissions, identity.facilities, identity.staff_facility_memberships, '
-            || 'auth.permissions, audit.events or a table 0155''s rows check (the roles, accounts, organizations and '
+          message = '0165: auth.role_permissions, identity.facilities, identity.staff_facility_memberships, '
+            || 'auth.permissions, audit.events or a table 0165''s rows check (the roles, accounts, organizations and '
             || 'patients) stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -368,10 +372,10 @@ end
 $locks$;
 
 -- Step 8's comparisons, as one helper for this file (as 0090, 0098 and 0100 make theirs in pg_temp), dropped at its
--- end: it names what differs from what 0155 leaves, or answers null. Precondition b answers "already applied" only
+-- end: it names what differs from what 0165 leaves, or answers null. Precondition b answers "already applied" only
 -- when it answers null (Rahman's review of #347, item 3), and step 8 asks it again after the file. It reads only the
 -- catalogue, by to_regclass and to_regprocedure, so it opens no table and answers for a state with a part missing.
-create or replace function pg_temp.catalog_facility_items_0155_differs()
+create or replace function pg_temp.catalog_facility_items_0165_differs()
 returns text
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -521,12 +525,12 @@ begin
         is distinct from 'f16dc8d4a3ea9eceadaa05f3fc7e1c7a' then
     differs := differs || 'the columns, constraints or indexes'::text;
   end if;
-  -- The code active, held by admin (0155's own row; a role given it later is another row), and the two audit rows.
+  -- The code active, held by admin (0165's own row; a role given it later is another row), and the two audit rows.
   if not exists (select 1 from auth.permissions permission_row where permission_row.code = new_code and permission_row.active)
      or not exists (select 1 from auth.role_permissions grant_row
                      where grant_row.role_code = 'admin' and grant_row.permission_code = new_code)
      or (select string_agg(event_row.action || ' ' || event_row.resource_id, ',' order by event_row.sequence_id)
-           from audit.events event_row where event_row.correlation_id = '0155-catalog-facility-items')
+           from audit.events event_row where event_row.correlation_id = '0165-catalog-facility-items')
         is distinct from 'auth.permission.add ' || new_code || ',auth.role-permission.add admin/' || new_code then
     differs := differs || 'the code, admin''s row or their audit rows'::text;
   end if;
@@ -551,7 +555,7 @@ begin
   if to_regclass('ehr.catalog_versions') is null or to_regclass('ehr.catalog_medicines') is null
      or to_regclass('ehr.catalog_lab_tests') is null or to_regclass('ehr.catalog_diagnoses') is null
      or to_regprocedure('ehr.search_catalog_diagnoses(text,integer)') is null then
-    raise exception using errcode = '55000', message = '0155: 0149 and 0152 must be applied first';
+    raise exception using errcode = '55000', message = '0165: 0149 and 0152 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('ehr.catalog_facility_items') is not null
@@ -563,12 +567,12 @@ begin
     -- Every comparison of step 8 (the helper above), but that admin need not hold the code alone and the table may
     -- hold items.
     if to_regclass('ehr.catalog_facility_items') is not null
-       and pg_temp.catalog_facility_items_0155_differs() is null then
-      raise exception using errcode = '55000', message = '0155: already applied';
+       and pg_temp.catalog_facility_items_0165_differs() is null then
+      raise exception using errcode = '55000', message = '0165: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0155: the facility items, their functions or the code ehr.catalog.facility-item.write exist, with '
-        || 'other content than 0155 leaves; not in the reviewed state; nothing applied';
+      message = '0165: the facility items, their functions or the code ehr.catalog.facility-item.write exist, with '
+        || 'other content than 0165 leaves; not in the reviewed state; nothing applied';
   end if;
   -- c. What the new bodies and policies call, and what they replace, by md5.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
@@ -588,7 +592,7 @@ begin
          is distinct from expected.body_md5;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0155: these functions are not the ones this file relies on: ' || mismatch;
+      message = '0165: these functions are not the ones this file relies on: ' || mismatch;
   end if;
   owner_oid := (select relation.relowner from pg_class relation where relation.oid = 'ehr.catalog_versions'::regclass);
   -- The search calls 0149's query helper as its owner (the helper is the owner's only), as 0152 pins it.
@@ -600,7 +604,7 @@ begin
                        and proc.prosecdef and proc.provolatile = 's'
                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
     raise exception using errcode = '55000',
-      message = '0155: 0149''s query helper or 0152''s status is not owned or set as made';
+      message = '0165: 0149''s query helper or 0152''s status is not owned or set as made';
   end if;
   -- d. The membership key the foreign keys reference (id, facility_id, account_id).
   if not exists (select 1 from pg_constraint constraint_row
@@ -612,7 +616,7 @@ begin
                             and attribute.attnum = key_column.attnum)
                         = array['id', 'facility_id', 'account_id']) then
     raise exception using errcode = '55000',
-      message = '0155: identity.staff_facility_memberships has no key on (id, facility_id, account_id)';
+      message = '0165: identity.staff_facility_memberships has no key on (id, facility_id, account_id)';
   end if;
   -- e. admin active, holding every code 0001-0153 gave it; the new code on no role (b).
   if not exists (select 1 from auth.roles role_row where role_row.code = 'admin' and role_row.active)
@@ -620,12 +624,12 @@ begin
                  where not exists (select 1 from auth.role_permissions grant_row
                                     where grant_row.role_code = 'admin' and grant_row.permission_code = wanted.code)) then
     raise exception using errcode = '55000',
-      message = '0155: the role admin is inactive or lacks a code 0001-0153 gave it; nothing applied';
+      message = '0165: the role admin is inactive or lacks a code 0001-0153 gave it; nothing applied';
   end if;
   -- f. The applier owns 0149's tables, so the new objects have the same owner and the status can be replaced.
   if owner_oid is distinct from (select role_row.oid from pg_roles role_row where role_row.rolname = current_user) then
     raise exception using errcode = '42501',
-      message = format('0155: apply 0155 as %s, the owner of ehr.catalog_versions (the role that applied 0149 and '
+      message = format('0165: apply 0165 as %s, the owner of ehr.catalog_versions (the role that applied 0149 and '
         || '0152), not %s', pg_get_userbyid(owner_oid), current_user);
   end if;
 end
@@ -918,7 +922,7 @@ $$;
 do $$
 declare
   new_code constant text := 'ehr.catalog.facility-item.write';
-  correlation constant text := '0155-catalog-facility-items';
+  correlation constant text := '0165-catalog-facility-items';
   decision constant text := 'ORD-7 facility items, admin only (design note on hid-system#258, 26 November 2026)';
   reason_text constant text := 'ORD-7: hospital administrators add and withdraw their facility''s own medicines and '
     || 'lab tests';
@@ -929,45 +933,45 @@ begin
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   values (correlation, 'system', 'auth.permission.add', 'success', 'permission', new_code, 'healthcare-operations',
-          reason_text, 'migration', 'hid-0155',
-          jsonb_build_object('permissionCode', new_code, 'migration', '0155', 'decision', decision));
+          reason_text, 'migration', 'hid-0165',
+          jsonb_build_object('permissionCode', new_code, 'migration', '0165', 'decision', decision));
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   values (correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission', 'admin/' || new_code,
-          'healthcare-operations', reason_text, 'migration', 'hid-0155',
-          jsonb_build_object('roleCode', 'admin', 'permissionCode', new_code, 'migration', '0155', 'decision', decision));
+          'healthcare-operations', reason_text, 'migration', 'hid-0165',
+          jsonb_build_object('roleCode', 'admin', 'permissionCode', new_code, 'migration', '0165', 'decision', decision));
 end
 $$;
 
 -- 7. Comments.
 comment on table ehr.catalog_facility_items is
-  '0155 (ORD-7): a facility''s own medicines and lab tests, ordered under the code system HID-FACILITY with the item''s id as the code. Never deleted; a withdrawn item keeps its id. At most 500 active items of each kind per facility, one active name per kind. Row-level security, forced: a session reads its own facility''s items and writes them with ehr.catalog.facility-item.write. No patient data.';
+  '0165 (ORD-7): a facility''s own medicines and lab tests, ordered under the code system HID-FACILITY with the item''s id as the code. Never deleted; a withdrawn item keeps its id. At most 500 active items of each kind per facility, one active name per kind. Row-level security, forced: a session reads its own facility''s items and writes them with ehr.catalog.facility-item.write. No patient data.';
 comment on function ehr.catalog_facility_item_guard() is
-  '0155 (ORD-7): guard of ehr.catalog_facility_items. An update may change only active, row_version (old + 1) and the changed columns (55000 FACILITY_ITEM_IMMUTABLE); an item that becomes active takes the facility''s lock (pg_advisory_xact_lock, class key 7410) and is refused past 500 active items of its kind (P0001 FACILITY_ITEM_LIMIT).';
+  '0165 (ORD-7): guard of ehr.catalog_facility_items. An update may change only active, row_version (old + 1) and the changed columns (55000 FACILITY_ITEM_IMMUTABLE); an item that becomes active takes the facility''s lock (pg_advisory_xact_lock, class key 7410) and is refused past 500 active items of its kind (P0001 FACILITY_ITEM_LIMIT).';
 comment on function ehr.facility_item_write_allowed() is
-  '0155 (ORD-7): whether the session''s membership holds ehr.catalog.facility-item.write at the session''s facility. Takes no argument; the facility items'' insert and update policies call it.';
+  '0165 (ORD-7): whether the session''s membership holds ehr.catalog.facility-item.write at the session''s facility. Takes no argument; the facility items'' insert and update policies call it.';
 comment on function ehr.search_catalog_facility_items(text, text, integer) is
-  '0155 (ORD-7): the session facility''s active items of a kind (medicine or lab_test) whose display or generic name has a word starting with each word of q; names starting with q first, then A to Z; at most limit (1-25) and whether more matched. None without a session facility. 22023 CATALOG_SEARCH_INVALID for another kind, q outside 2-100 characters or a limit outside 1-25.';
+  '0165 (ORD-7): the session facility''s active items of a kind (medicine or lab_test) whose display or generic name has a word starting with each word of q; names starting with q first, then A to Z; at most limit (1-25) and whether more matched. None without a session facility. 22023 CATALOG_SEARCH_INVALID for another kind, q outside 2-100 characters or a limit outside 1-25.';
 comment on function ehr.catalog_status() is
-  '0149 (ORD-7), 0152 (ORD-9), 0155 (ORD-7): per kind (diagnosis, lab_test, medicine): whether an active version exists or the session''s facility offers an item, the version''s label, when it was approved, how many rows it and the facility offer, the notices its sources require and the sha256 of its seed file.';
+  '0149 (ORD-7), 0152 (ORD-9), 0165 (ORD-7): per kind (diagnosis, lab_test, medicine): whether an active version exists or the session''s facility offers an item, the version''s label, when it was approved, how many rows it and the facility offer, the notices its sources require and the sha256 of its seed file.';
 
 -- 8. Post-checks: every comparison of the helper, then admin alone holding the code and an empty table.
 do $$
 declare
   new_code constant text := 'ehr.catalog.facility-item.write';
-  mismatch text := pg_temp.catalog_facility_items_0155_differs();
+  mismatch text := pg_temp.catalog_facility_items_0165_differs();
 begin
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0155: not as this file makes them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0165: not as this file makes them: ' || mismatch;
   end if;
   if (select string_agg(grant_row.role_code, ',') from auth.role_permissions grant_row
        where grant_row.permission_code = new_code) is distinct from 'admin' then
-    raise exception using errcode = '55000', message = '0155: the code is held by another role than admin';
+    raise exception using errcode = '55000', message = '0165: the code is held by another role than admin';
   end if;
   if exists (select 1 from ehr.catalog_facility_items) then
-    raise exception using errcode = '55000', message = '0155: the facility items must be empty after this file';
+    raise exception using errcode = '55000', message = '0165: the facility items must be empty after this file';
   end if;
-  raise notice '0155: facility items ready; admins hold ehr.catalog.facility-item.write from their next request; two audit rows.';
+  raise notice '0165: facility items ready; admins hold ehr.catalog.facility-item.write from their next request; two audit rows.';
 end
 $$;
-drop function pg_temp.catalog_facility_items_0155_differs();
+drop function pg_temp.catalog_facility_items_0165_differs();

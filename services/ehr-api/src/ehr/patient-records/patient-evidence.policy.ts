@@ -130,7 +130,7 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   'hep[^a-z0-9]*[abcde](?:[^a-z0-9]*[sec])?(?:[^a-z0-9]*a[gb])?',
   'hbs[^a-z0-9]*ag',
   // HIV rapid-test kits named alone: Determine, Uni-Gold and Stat-Pak are the three tests of Nigeria's serial HIV
-  // algorithm, and OraQuick is sold for self-testing. A facility's own test is ordered by its name only (0155), so
+  // algorithm, and OraQuick is sold for self-testing. A facility's own test is ordered by its name only (0165), so
   // its name is all that can hide it. A false match hides a test the patient could have seen: the safe side.
   // "Determine" may run on into letters or digits ("DetermineHIV"); the two parts of the other names may be set apart
   // by any marks or none ("Uni.Gold", "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
@@ -482,7 +482,7 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
 /**
- * A facility's own item (0155): code system HID-FACILITY and the item's id, a UUID that means nothing. Only its name
+ * A facility's own item (0165): code system HID-FACILITY and the item's id, a UUID that means nothing. Only its name
  * can hide it, as lab-api's copy checks names only; a UUID's letter groups ("cd4a") are not read as a test's name.
  */
 const FACILITY_ITEM_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -80,7 +80,7 @@ export class RecentDiagnosesQueryDto {
   limit: number = RECENT_DIAGNOSES_DEFAULT_LIMIT;
 }
 
-/** ORD-7 (0155): what a facility item is, as ehr.catalog_facility_items stores it. */
+/** ORD-7 (0165): what a facility item is, as ehr.catalog_facility_items stores it. */
 export const FACILITY_ITEM_KINDS = ['medicine', 'lab_test'] as const;
 export type FacilityItemKind = (typeof FACILITY_ITEM_KINDS)[number];
 /** The admin list answers at most this many items, active and withdrawn (planned contract). */
@@ -131,7 +131,7 @@ const lowerWords = ({ value }: TransformFnParams): unknown => Array.isArray(valu
   : value;
 
 /**
- * POST ehr/catalog/facility-items (0155): one of this facility's own items.
+ * POST ehr/catalog/facility-items (0165): one of this facility's own items.
  * kind and display are required. A medicine needs genericName and may have
  * strength, doseForm and routes (at most 5 plain words, kept in lower case as
  * the national list keeps them); a lab test may have specimen and category.
@@ -194,7 +194,7 @@ export class CreateFacilityItemDto {
 }
 
 /**
- * PATCH ehr/catalog/facility-items/:itemId (0155): withdraw an item
+ * PATCH ehr/catalog/facility-items/:itemId (0165): withdraw an item
  * (active false) or bring it back (active true), at the row version the
  * screen loaded. Nothing else changes: to correct an item, withdraw it and
  * add a new one.
@@ -209,7 +209,7 @@ export class UpdateFacilityItemDto {
   active!: boolean;
 }
 
-/** GET ehr/catalog/facility-items?kind= (0155): this facility's items of a kind, or of both kinds. */
+/** GET ehr/catalog/facility-items?kind= (0165): this facility's items of a kind, or of both kinds. */
 export class ListFacilityItemsQueryDto {
   @IsOptionalButNotNull()
   @IsIn(FACILITY_ITEM_KINDS)

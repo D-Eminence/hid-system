@@ -2264,9 +2264,9 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 -- count of ED history events, and nextval. Taken back here, after them.
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
--- A facility's own medicines and lab tests (0155, ORD-7 of the Akos EHR plan,
+-- A facility's own medicines and lab tests (0165, ORD-7 of the Akos EHR plan,
 -- third slice; design note on hid-system#258, 26 November 2026), exactly as
--- 0155 grants them: SELECT, INSERT and UPDATE on the facility items to the
+-- 0165 grants them: SELECT, INSERT and UPDATE on the facility items to the
 -- EHR runtime and no DELETE (row-level security, forced, ties each row to the
 -- session's facility, account and membership); the write check its insert
 -- and update policies call, ehr.facility_item_write_allowed(), to the EHR

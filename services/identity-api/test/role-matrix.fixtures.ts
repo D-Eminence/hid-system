@@ -58,7 +58,7 @@ const CODE_CONSTANT = /\b([a-z_][a-z0-9_]*)\s+constant\s+text\s*:=\s*'([a-z0-9.-
 /**
  * The (role, permission) pairs of one role-row statement whose body starts at
  * `at` in `text`. A permission is a quoted code ('admin', 'ocr.job.start') or,
- * as 0155 writes it, a constant of its block ('admin', new_code): the nearest
+ * as 0165 writes it, a constant of its block ('admin', new_code): the nearest
  * `new_code constant text := '...';` before the statement gives the code. A
  * name with no such declaration fails the test, so no role row is missed.
  * product-gate.spec.ts and product-gate-own-job.spec.ts read rows with it too.
