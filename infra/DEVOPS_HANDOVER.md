@@ -1730,6 +1730,8 @@ same plan; stop and report any other change to these resources.
 Rollback: revert this branch's commits on dev and apply. The alarms, rule,
 subscription, grants and statements go; the parameter and the secret are
 deleted (the secret after its 30-day recovery window).
+Apply 2 alone is rolled back by putting `event-dispatcher` back into
+`sentry_dsns` and applying (a new task definition revision with the DSN).
 
 ## 5. Build flow and deployment controls
 
