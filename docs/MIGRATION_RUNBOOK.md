@@ -390,10 +390,12 @@ already created.
 administrator switch "One-person lab" on for their facility with a typed reason; while it is on, the person who
 entered a Lab result version may check it themselves, with `selfCheck` and a reason. Two-person checking stays the
 default. On Amazon RDS it also switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision
-of 3 November 2026); QA Hospital stays off until its QA Facility Admin switches it. It ships after 0155-0159, never in
-a release with them, at its final number; then lab-api, then identity-api, then the health website. Its number is a
-booking until the coordinator's map: the number is in its messages and in the demo's audit row, so it is fixed before
-the owner signs. The new lab-api answers `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a
+of 3 November 2026); QA Hospital stays off until its QA Facility Admin switches it. It ships in release J or later
+(releases H and I hold 0155-0164, so never in a release with 0155-0159), at its final number; then lab-api, then
+identity-api. The health website's side is already on health main (health#157 closed on 2 December 2026; bdaf4f5b,
+website release D, health#322); after release only its copy and registry updates and the 0111 -> 0178 renames follow.
+Its number is a booking until the coordinator's map (lane D's batch is renumbered from 0165 up in release J): the
+number is in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a
 database without 0178, so a deploy of it before 0178 fails its health check and the running tasks stay.
 
 **Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
@@ -415,6 +417,12 @@ readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrato
 p95. The release plan quotes the dry run's hold. 0178 takes its locks NOWAIT at the start: a busy table makes it try
 again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the
 apply does not, so run the release again.
+
+**A known limit.** A check by the person who entered a version, made while a switch-on is still in progress, reads the
+switch as off: under READ COMMITTED it waits on the facility's current row and, once the switch-on commits, its
+snapshot does not see the new setting. It gets 0077's refusal without the DETAIL (today's 409), or
+`LAB_RESULT_SECOND_CHECK_REQUIRED` for a self-check; sent again, it sees the switch on. This is the safe side and is
+accepted (the clinical owner's call of 1 December 2026); `lab-one-person-race-checks.mjs` case 4 pins it.
 
 **The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
 tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live

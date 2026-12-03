@@ -13741,9 +13741,21 @@ Lab API logs only the SQLSTATE of a mapped refusal. The outbox event
 
 Order: 0178, then the Lab API (it sends `self_check` and calls
 `lab.one_person_lab_enabled()`, and it calls no function of 0179), then the
-Identity API, then the health website (health#157). Today's images run
-unchanged on 0178. Until the new Identity API is live nobody can switch
-(Demo Laboratory reads on, on Amazon RDS).
+Identity API. The health website's side is already on health main
+(health#157, closed 2 December 2026; bdaf4f5b, website release D,
+health#322); after release only its copy and registry updates and the
+0111 -> 0178 renames follow. Today's images run unchanged on 0178. Until the
+new Identity API is live nobody can switch (Demo Laboratory reads on, on
+Amazon RDS).
+
+A known limit: a check by the person who entered the version, made while a
+switch-on is still in progress, reads the switch as off (under READ
+COMMITTED it waits on the facility's current row, and its snapshot does not
+see the new setting once the switch-on commits). It gets 0077's refusal
+without the DETAIL (409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT`), or 409
+`LAB_RESULT_SECOND_CHECK_REQUIRED` for a self-check; sent again, it sees the
+switch on. This is the safe side and is accepted (the clinical owner's call
+of 1 December 2026); the race checks' case 4 pins it.
 
 Undo: switch One-person lab off with the setter (a facility administrator,
 through the new Identity API). The tables, rows and columns stay, and every

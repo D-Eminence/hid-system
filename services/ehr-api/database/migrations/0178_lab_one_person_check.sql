@@ -9,16 +9,20 @@
 -- and signed).
 --
 -- The number is a booking: the coordinator gives the final numbers at each
--- release (lane D's after Appointments' 0155-0156). 0155-0177 are not on
--- this branch, so the release contract reads "missing migration prefix"
--- until then; no allowance is made for the gap (#154's temporary one for
--- 0104-0110 is dropped, as for 0128 and 0129). The number is fixed before
+-- release, and renumbers lane D's batch from 0165 up in release J
+-- (hid-system#258, 7314522928; releases H and I hold 0155-0164). 0155-0177
+-- are not on this branch, so the release contract reads "missing migration
+-- prefix" until then; no allowance is made for the gap (#154's temporary one
+-- for 0104-0110 is dropped, as for 0128 and 0129). The number is fixed before
 -- the owner signs: it is in every message and comment below, in both busy
 -- refusals ("0178: "), the temporary table and the demo's correlation id,
 -- which Amazon RDS writes into audit.events for good (section 4). This file
 -- needs nothing after 0153 and asks for no later file's marker (0111's 0103
 -- marker is gone): its 13 md5 pins (section 0 c) prove every object it
--- uses, and they hold on 0001-0154.
+-- uses, and they hold on 0001-0154. So a missing table is refused "0001-0153
+-- must be applied first", and a pin that does not hold "differs from
+-- 0001-0154" (the base it was written and measured on; the pins hold on
+-- both).
 --
 -- The gap: lab.validate_result_governance() (0021, rewritten by 0077) refuses
 -- every verification whose verifier entered the result version
@@ -169,17 +173,32 @@
 -- 0179. The new Identity API adds GET /api/v1/identity/facility-settings and
 -- POST /api/v1/identity/facility-settings/one-person-lab (4).
 --
--- Release: after 0155-0159 and never in a release with them, at its final
--- number; then the Lab API, then the Identity API, then the health website
--- (health#157). There is no 500 window: until the new Lab API is live, a
--- same-person check at Demo Laboratory gets today's 409. The release plan
--- quotes the dry run's hold (Locks).
+-- Release: in release J or later (after releases H and I, which hold
+-- 0155-0164, so never in a release with 0155-0159), at its final number;
+-- then the Lab API, then the Identity API. The health website's side is
+-- already on health main (health#157, closed 2 December 2026; bdaf4f5b,
+-- website release D, health#322): after release only its copy and registry
+-- updates and the 0111 -> 0178 renames follow. There is no 500 window: until
+-- the new Lab API is live, a same-person check at Demo Laboratory gets
+-- today's 409. The release plan quotes the dry run's hold (Locks).
 --
 -- Partial state. The file runs in the runner's one transaction, so a refusal
 -- or an error anywhere applies nothing (no table, column, function, grant or
 -- row). Applied, with either service not yet released (or rolled back): the
 -- Lab API answers as Services says; Demo Laboratory reads on (on Amazon RDS)
 -- but nobody can switch until the new Identity API is live.
+--
+-- Known limits. A check that meets a switch-on still in progress reads the
+-- switch as off. Under READ COMMITTED a check by the person who entered the
+-- version waits on the facility's current row (the setter holds it FOR
+-- UPDATE, the check asks FOR SHARE), and when the switch-on commits the
+-- check's snapshot does not see the new setting row: it gets 0077's message
+-- without the DETAIL (today's Lab API's 409), or 23514
+-- LAB_RESULT_SECOND_CHECK_REQUIRED for a self-check; sent again, it sees the
+-- switch on. This is the safe side (a second person is asked for; nothing is
+-- checked that should not be), accepted by the clinical owner's call of
+-- 1 December 2026 on this build; lab-one-person-race-checks.mjs case 4 pins
+-- it.
 --
 -- Undo. Switch One-person lab off with the setter (a facility administrator,
 -- through the new Identity API). The tables, rows and columns stay, and every
