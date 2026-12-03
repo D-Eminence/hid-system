@@ -333,10 +333,11 @@
 --      time, then result id), one page: at most limit rows after the row
 --      whose result id is the cursor, as lab-api's lab-import list pages
 --      (the cursor is the last row of the page before; null, the first page;
---      an id not in the list ends it; lab-api asks for one row more than it
---      shows, to know whether another page follows, so limit is 1-501 for
---      its pages of up to 500, RESULT_DISCUSSION_LIST_LIMIT, else 22023
---      RESULT_DISCUSSION_INVALID). It finds each result's last release first, then reads the test,
+--      an id not in the list ends it; limit is 1-501, else 22023
+--      RESULT_DISCUSSION_INVALID; lab-api reads 200 rows a page,
+--      RESULT_DISCUSSION_PAGE_READ, asking for 201 to know whether the list
+--      goes on, and returns the gated ones among them, at most its own
+--      limit of 1-100, 50 by default). It finds each result's last release first, then reads the test,
 --      flag, visit and event for the page's rows only. Paged through, it
 --      gives every row in the same order as #177's whole list (the suite
 --      walks it in pages of three against a copy of that list). The
@@ -456,6 +457,46 @@
 -- tried again (each 100 ms), which is the wait the lock step is for;
 -- nothing queued behind 0179 while it waited. The release plan quotes the
 -- dry run's hold at release.
+-- LAB-API'S PAGES (Ola's call S2), beside the hold. lab-api's patient page
+-- runs the gate for its own candidates only: each statement takes the next
+-- batch of results after the cursor (225 first, then sized by what the last
+-- batch let through, 32-1,608), gates those ids once and keeps what it lets
+-- through, until the page has its 201 rows or the results run out
+-- (readPatientLabPage). The clinician's list reads 200 rows a page and
+-- returns the gated ones. Measured as hid_lab_runtime in the patient's
+-- session (the page) or a doctor's (the list), on databases owned by a
+-- NOSUPERUSER NOBYPASSRLS owner, for one patient with 215, 615 and 2,015
+-- released results (3 December 2026), against ab3c698e's query (no gate),
+-- in ms; page 1 is the median of three runs; the snapshot is the patient
+-- chat's read, up to 10 pages (their count in brackets):
+-- | Results | Gate,   | Page 1            | Snapshot                       |
+-- |         | 201 ids | this / ab3c698e   | this / ab3c698e                |
+-- Analysed:
+-- | 215     | 643     | 1,442 / 784       | 1,476 (1) / 1,199 (2)          |
+-- | 615     | 670     | 1,848 / 2,262     | 5,264 (3) / 5,746 (3)          |
+-- | 2,015   | 627     | 3,228 / 7,584     | 30,367 (10) / 57,562 (10)      |
+-- Never analysed (the fixtures loaded in the measuring transaction):
+-- | 215     | 640     | 1,475 / 808       | 1,461 (1) / 1,295 (2)          |
+-- | 615     | 624     | 1,747 / 103,325   | 5,094 (3) / 257,940 (3)        |
+-- | 2,015   | 677     | 2,681 / 7,320     | 26,112 (10) / 52,202 (10)      |
+-- Page 1 is one statement at every size. Every page gives exactly the rows
+-- of a reference statement that gates every result of the patient at once,
+-- compared page by page at each size analysed and at 215 never analysed,
+-- and at 215 and 2,015 also with marks and withdrawals (63 events at
+-- 2,015). ab3c698e's query gives more rows:
+-- it holds back sensitive names and codes only, not a critical result, and
+-- does not ask for a finished visit. The target, the page within 1.5 times
+-- ab3c698e's, holds at 615 and 2,015 results, not at 215 (1.84 times):
+-- there the gate for 201 ids alone, about 0.63 s (about 3 ms an id), is
+-- most of ab3c698e's whole page. That is Ola's call (S2). The clinician's
+-- list, its first page (8 gated results among the 200 read) and every
+-- page, in ms:
+-- | Results | Analysed: first / all (pages)  | Never analysed: first / all  |
+-- | 215     | 1,973 / 2,272 (2)              | 1,928 / 2,254 (2)            |
+-- | 615     | 2,325 / 7,827 (4)              | 2,407 / 8,003 (4)            |
+-- | 2,015   | 4,260 / 42,880 (11)            | 3,892 / 42,311 (11)          |
+-- Its longest page took 4.4 s (2,015, analysed); the target was well under
+-- 15 s.
 --
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
@@ -718,8 +759,8 @@
 --   page of 101 rows 1.11 and 1.54 s; each step from a release to its visit
 --   is a lookup by its key (limit 1), so the plan does not turn on the
 --   statistics (#177's list took 41 s for 111 results and 152 s for 211
---   there). lab-api's patient page with the gate is measured with lab-api's
---   query in its own step. A superuser owner runs no policy.
+--   there). lab-api's patient page and list, with lab-api's own code, are
+--   under LAB-API'S PAGES, above. A superuser owner runs no policy.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): a. 0001-0154 and 0156 (0156's two
