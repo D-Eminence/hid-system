@@ -121,6 +121,8 @@ describe('@hid/api-client: the deadline covers the body', () => {
 
   it('a body the caller aborted before reading it: a late read fails with the caller\'s reason, never with an '
     + 'empty body', async () => {
+    // On Node 22.23.x with undici 6.29.1 the platform itself fails this read with the caller's reason, so this case
+    // passes with bceea0e8's helper too (Rahman's re-check, 7246725881, nit); the stand-in cases below tell them apart.
     const caller = new AbortController();
     const response = await fetchWithTimeout(`${baseUrl}/ends-in-time`, { signal: caller.signal }, 5_000);
     // The whole body arrives; then the caller gives up on it before reading it.
@@ -128,6 +130,65 @@ describe('@hid/api-client: the deadline covers the body', () => {
     const reason = new Error('fictional page left');
     caller.abort(reason);
     await expect(response.text()).rejects.toBe(reason);
+  });
+
+  /*
+   * A body that ends, its unread bytes dropped, when its request is aborted, rather than failing: what undici did
+   * with a body it had finished receiving where 190512f3 was measured. Node 22.23.x with undici 6.29.1 fails the read
+   * instead, so the local server cannot show it there (Rahman's re-check of #350, 7246725881, nit). This stand-in
+   * fetch does it on any version: the body has arrived whole, is handed out only as it is read, and ends at once
+   * when the signal fetch was given aborts. An end met after the abort must fail the read, so these cases fail with
+   * bceea0e8's helper (the late read resolves "") and pass with this one.
+   */
+  function fetchWhoseBodyEndsOnAbort(): void {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      const signal = init?.signal as AbortSignal;
+      let ended = false;
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          signal.addEventListener('abort', () => {
+            if (ended) return;
+            ended = true;
+            stream.close();
+          }, { once: true });
+        },
+        pull(stream) {
+          if (ended) return;
+          ended = true;
+          stream.enqueue(new TextEncoder().encode('{"id":"work-item","status":"accepted"}'));
+          stream.close();
+        },
+      }, { highWaterMark: 0 });
+      return new Response(body, { status: 201, headers: { 'content-type': 'application/json' } });
+    });
+  }
+
+  it('a body that ends when its request is aborted (stand-in): read in time, it is the whole body', async () => {
+    fetchWhoseBodyEndsOnAbort();
+    const response = await fetchWithTimeout(`${baseUrl}/stand-in`, {}, 5_000);
+    expect(await response.json()).toEqual({ id: 'work-item', status: 'accepted' });
+  });
+
+  it('a body that ends when its request is aborted (stand-in): after the caller\'s abort a late read fails with '
+    + 'the caller\'s reason, never with an empty body', async () => {
+    fetchWhoseBodyEndsOnAbort();
+    const caller = new AbortController();
+    const response = await fetchWithTimeout(`${baseUrl}/stand-in`, { signal: caller.signal }, 5_000);
+    const reason = new Error('fictional page left');
+    caller.abort(reason);
+    await expect(response.text()).rejects.toBe(reason);
+  });
+
+  it('a body that ends when its request is aborted (stand-in): after the timeout a late read fails with '
+    + 'HidRequestTimeoutError, never with an empty body', async () => {
+    fetchWhoseBodyEndsOnAbort();
+    const caller = new AbortController();
+    const removed = jest.spyOn(caller.signal, 'removeEventListener');
+    const response = await fetchWithTimeout(`${baseUrl}/stand-in`, { signal: caller.signal }, 200);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // The timeout let go of the caller's signal, and the read that comes later is a failure.
+    expect(removed).toHaveBeenCalledWith('abort', expect.any(Function));
+    await expect(response.text()).rejects.toBeInstanceOf(HidRequestTimeoutError);
   });
 
   it('a response whose body was already read is answered as it is: the read fails as it always did, at once',
