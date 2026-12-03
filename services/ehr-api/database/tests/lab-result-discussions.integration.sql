@@ -52,9 +52,20 @@
 --    the patient gate, finished visits only (D-F), with Imported paper
 --    records visits, signed and unsigned, never finished (also under a
 --    NOSUPERUSER NOBYPASSRLS owner, and finished under #177's predicate, so
---    the change is what keeps them out); a name-only "R.V.S." result (0156)
---    listed with its codes null, marked, withdrawn; a name-only "Full blood
---    count" from a finished visit; marks, withdrawals, the list, the table;
+--    the change is what keeps them out); a name-only "Retroviral screening"
+--    result (0156) listed with its codes null, marked, withdrawn; a
+--    name-only "Full blood count" from a finished visit ("R.V.S." and other
+--    dotted initials are gated by name only once 0155's list is live, which
+--    releases before 0179, and LAB_REQUEST_NAME_ONLY_ENABLED stays off until
+--    then); marks, withdrawals, the list, the table; the page-bounded gate
+--    answers exactly as the gate over every result did (f44e264a), for all
+--    ids and for each id, after the fixtures, after the marks, withdrawals
+--    and a released correction, after the undo's system withdrawals, and
+--    under another owner; the paged list, walked in pages of 1, 3 and 500,
+--    gives the whole list f44e264a gave, row for row and in order (also for
+--    51 results, and under another owner), with its limit and cursor
+--    refusals; a routed version newer than the last reported one is not
+--    released, an older one changed;
 --    S2: every owner-run function and trigger that reads lab.work_items,
 --    run in a patient-self session with and without the owner-only policy:
 --    the same refusal or no row. The table refuses a staff row with a null
@@ -337,7 +348,7 @@ select pg_temp.expect('A1l who wrote a row: actor_kind text not null default sta
 -- ROLE to it; A1g), so a system row comes only from code run as the owner by hand: the header's undo (C2).
 select pg_temp.expect('A1m no runtime path writes a system row: the two commands are the only writers, each writing '
   || 'staff; no runtime role may insert, or SET ROLE to the owner',
-  'lab.list_result_discussions(uuid) reads | lab.patient_self_result_gates(uuid) reads | '
+  'lab.list_result_discussions(uuid,uuid,integer) reads | lab.patient_self_result_gates(uuid,uuid[]) reads | '
   || 'lab.record_result_discussion(uuid,uuid,bigint,text,text) writes staff | '
   || 'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text) writes staff | insert for none | '
   || 'members of the owner: none',
@@ -396,9 +407,9 @@ begin
   delete from auth.role_permissions where (role_code, permission_code) in (('clinician', 'lab.result.discuss'),
     ('doctor', 'lab.result.discuss'));
   drop policy lab_work_items_patient_result_gate on lab.work_items;
-  drop function lab.list_result_discussions(uuid), lab.withdraw_result_discussion(uuid, uuid, bigint, text,
-    text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
-    lab.patient_self_result_gates(uuid), lab.result_discussion_target(uuid, uuid),
+  drop function lab.list_result_discussions(uuid, uuid, integer), lab.withdraw_result_discussion(uuid, uuid,
+    bigint, text, text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
+    lab.patient_self_result_gates(uuid, uuid[]), lab.result_discussion_target(uuid, uuid),
     lab.result_visit_finished(uuid, uuid, uuid);
   drop table lab.result_discussion_events;
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
@@ -597,8 +608,9 @@ begin
       name || '_q179_kept');
   end loop;
   foreach name in array array['lab.result_visit_finished(uuid,uuid,uuid)', 'lab.result_discussion_target(uuid,uuid)',
-      'lab.patient_self_result_gates(uuid)', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
-      'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', 'lab.list_result_discussions(uuid)'] loop
+      'lab.patient_self_result_gates(uuid,uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+      'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
+      'lab.list_result_discussions(uuid,uuid,integer)'] loop
     execute format('alter function %s rename to %I', name,
       (select proc.proname from pg_proc proc where proc.oid = name::regprocedure) || '_q179_kept');
   end loop;
@@ -1120,7 +1132,7 @@ set local session_replication_role = origin;
 
 do $$
 declare owner_role text := (select proowner::regrole::text from pg_proc
-                             where oid = 'lab.patient_self_result_gates(uuid)'::regprocedure);
+                             where oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure);
 begin
   perform set_config('lrd_suite.owner_bypasses_rls',
     (select (rolsuper or rolbypassrls)::text from pg_roles where rolname = owner_role), true);
@@ -1213,9 +1225,20 @@ $f$;
 -- Statement texts. r(n) is result n's id; the gate row of result n for
 -- patient p as (released_version, finished_visit, discussed).
 create function pg_temp.r(n integer) returns text language sql immutable as $$ select pg_temp.lrd_id(1014, n)::text $$;
+-- The gate answers for the result ids it is given (lab-api passes its page's): ids() is every result of the
+-- fixtures (1-60, and 9b's 2001-2040), gates(p) patient p's gate over all of them, as a FROM item; gate(p, n) asks
+-- for result n alone.
+create function pg_temp.ids() returns text language sql as $$
+  select array(select pg_temp.lrd_id(1014, n) from generate_series(1, 60) n
+               union all select pg_temp.lrd_id(1014, n) from generate_series(2001, 2040) n)::text
+$$;
+create function pg_temp.gates(p integer) returns text language sql as $f$
+  select format('lab.patient_self_result_gates(%L, %L::uuid[])', pg_temp.lrd_id(1006, p), pg_temp.ids())
+$f$;
 create function pg_temp.gate(p integer, n integer) returns text language sql as $f$
-  select format('select g.released_version, g.finished_visit, g.discussed from lab.patient_self_result_gates(%L) g '
-    || 'where g.result_id = %L', pg_temp.lrd_id(1006, p), pg_temp.r(n))
+  select format('select g.released_version, g.finished_visit, g.discussed '
+    || 'from lab.patient_self_result_gates(%L, array[%L]::uuid[]) g where g.result_id = %L', pg_temp.lrd_id(1006, p),
+    pg_temp.r(n), pg_temp.r(n))
 $f$;
 create function pg_temp.mark(n integer, v integer, key text, sha text, patient integer default 1) returns text
 language sql as $f$
@@ -1228,9 +1251,247 @@ language sql as $f$
   select format('select w.event_no, w.state, w.finished_visit, w.replayed from lab.withdraw_result_discussion(%L, %L, %s, %L, %L, %L, %L) w',
     pg_temp.lrd_id(1006, patient), pg_temp.r(n), v, code, reason, key, sha)
 $f$;
+-- One page of up to 501 rows (all the suite's), from the first.
 create function pg_temp.list_rows(query_tail text, patient integer default 1) returns text language sql as $f$
-  select format('select %s from lab.list_result_discussions(%L) l', query_tail, pg_temp.lrd_id(1006, patient))
+  select format('select %s from lab.list_result_discussions(%L, null, 501) l', query_tail,
+    pg_temp.lrd_id(1006, patient))
 $f$;
+-- S2's equivalence. The gate and the list as f44e264a had them (the gate over every result of the patient, the whole
+-- list), word for word but for their names, run as the 0179 functions' owner (copies_owned(), again after section
+-- 9's transfer): the gate bounded by its ids and the paged list must answer exactly as these do.
+create function pg_temp.gates_whole(p_patient_id uuid)
+returns table (result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)
+language sql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+  select result_row.id, release.result_version,
+         lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
+           work_item.order_route_id),
+         coalesce((select event.kind = 'discussed'
+                     from lab.result_discussion_events event
+                    where event.result_id = result_row.id and event.result_version = release.result_version
+                      and event.patient_id = result_row.patient_id
+                    order by event.event_no desc
+                    limit 1), false)
+    from lab.results result_row
+    join lateral (select max(released.result_version) as result_version
+                    from lab.result_releases released
+                   where released.result_id = result_row.id and released.patient_id = result_row.patient_id) release
+      on release.result_version is not null
+    join lab.test_executions execution
+      on execution.id = result_row.execution_id and execution.patient_id = result_row.patient_id
+    join lab.work_item_requested_tests requested
+      on requested.id = execution.requested_test_id and requested.patient_id = result_row.patient_id
+    join lab.work_items work_item
+      on work_item.id = requested.work_item_id and work_item.patient_id = result_row.patient_id
+   where lab.patient_self_context(p_patient_id) and result_row.patient_id = p_patient_id
+$$;
+create function pg_temp.list_whole(p_patient_id uuid)
+returns table (
+  result_id uuid,
+  result_version bigint,
+  test_code_system text,
+  test_code text,
+  test_name text,
+  abnormal_flag text,
+  released_at timestamptz,
+  finished_visit boolean,
+  discussion_state text,
+  discussion_event_no integer,
+  discussion_at timestamptz,
+  discussion_by_membership_id uuid,
+  discussion_by_system text,
+  withdrawal_reason_code text
+)
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+#variable_conflict use_column
+declare
+  v_correlation text := platform.current_correlation_id();
+  v_subject text;
+  v_membership uuid;
+  v_facility uuid;
+begin
+  if v_correlation is null or length(v_correlation) not between 8 and 128 then
+    raise exception using errcode = '42501', message = 'LAB_CONTEXT_REQUIRED';
+  end if;
+  if platform.current_purpose_of_use() is distinct from 'direct-care' then
+    raise exception using errcode = '42501', message = 'PURPOSE_OF_USE_REQUIRED';
+  end if;
+  if p_patient_id is null then
+    raise exception using errcode = '22023', message = 'RESULT_DISCUSSION_INVALID';
+  end if;
+  v_subject := platform.current_actor_subject();
+  v_membership := platform.current_membership_id();
+  v_facility := platform.current_facility_id();
+  if not coalesce(auth.membership_has_permission(v_subject, v_membership, v_facility, 'lab.result.released.read'),
+                  false) then
+    raise exception using errcode = '42501', message = 'PERMISSION_DENIED';
+  end if;
+  if not coalesce(identity.has_active_consent_grant(p_patient_id, v_subject, v_membership, v_facility,
+                    'read_records', 'direct-care'), false) then
+    raise exception using errcode = '42501', message = 'PATIENT_ACCESS_DENIED';
+  end if;
+  return query
+    select listed.result_id, listed.result_version, listed.test_code_system, listed.test_code, listed.test_name,
+           listed.abnormal_flag, listed.released_at, listed.finished_visit, latest.kind, latest.event_no,
+           latest.occurred_at, latest.actor_membership_id,
+           case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code
+      from (
+        -- The local path: this facility's own results.
+        select result_row.id as result_id, release.result_version, requested.code_system as test_code_system,
+               requested.code as test_code, requested.name as test_name, revision.abnormal_flag,
+               release.released_at,
+               lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
+                 work_item.order_route_id) as finished_visit
+          from lab.results result_row
+          join lab.test_executions execution
+            on execution.id = result_row.execution_id and execution.patient_id = result_row.patient_id
+          join lab.work_item_requested_tests requested
+            on requested.id = execution.requested_test_id and requested.patient_id = result_row.patient_id
+          join lab.work_items work_item
+            on work_item.id = requested.work_item_id and work_item.patient_id = result_row.patient_id
+          join lateral (select released.result_version, released.released_at
+                          from lab.result_releases released
+                         where released.result_id = result_row.id
+                         order by released.result_version desc
+                         limit 1) release on true
+          join lab.result_revisions revision
+            on revision.result_id = result_row.id and revision.version = release.result_version
+         where result_row.patient_id = p_patient_id and result_row.facility_id = v_facility
+           and not exists (select 1 from lab.result_invalidations invalidation
+                            where invalidation.result_id = result_row.id
+                              and invalidation.result_version >= release.result_version)
+        union all
+        -- The routed path: results reported back through routes this facility
+        -- ordered for this patient.
+        select report.result_id, report.result_version, report.test_code_system, report.test_code,
+               report.test_name, report.abnormal_flag, report.occurred_at,
+               lab.result_visit_finished(route.source_encounter_id, route.source_lab_request_id, route.id)
+          from ehr.order_routes route
+          join lateral (select distinct on (released.result_id) released.*
+                          from lab.order_route_result_reports released
+                         where released.route_id = route.id and released.kind = 'released'
+                         order by released.result_id, released.result_version desc) report on true
+         where route.patient_id = p_patient_id and route.kind = 'lab_request'
+           and route.ordering_facility_id = v_facility
+           and not exists (select 1 from lab.order_route_result_reports in_error
+                            where in_error.route_id = route.id and in_error.result_id = report.result_id
+                              and in_error.kind = 'entered_in_error'
+                              and in_error.result_version >= report.result_version)
+      ) listed
+      left join lateral (select event.kind, event.event_no, event.occurred_at, event.actor_kind,
+                                event.actor_membership_id, event.reason_code, event.reason
+                           from lab.result_discussion_events event
+                          where event.result_id = listed.result_id and event.result_version = listed.result_version
+                            and event.patient_id = p_patient_id
+                          order by event.event_no desc
+                          limit 1) latest on true
+     order by listed.released_at desc, listed.result_id;
+end
+$$;
+create function pg_temp.copies_owned() returns void language plpgsql as $f$
+declare
+  owner_role text := (select proowner::regrole::text from pg_proc
+                       where oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure);
+begin
+  execute format('alter function pg_temp.gates_whole(uuid) owner to %s', owner_role);
+  execute format('alter function pg_temp.list_whole(uuid) owner to %s', owner_role);
+end
+$f$;
+select pg_temp.copies_owned();
+-- Patient p's gate against the whole gate, in the session at hand: (the whole gate's rows, all ids at once the same,
+-- each id alone the same, the ids twice and a null the same). ids() holds other patients' results too.
+create function pg_temp.gate_same(p integer) returns text language sql as $f$
+  select format($q$
+    with whole as (select w.result_id, w::text as row_text from pg_temp.gates_whole(%1$L) w)
+    select (select count(*) from whole),
+           (select string_agg(g::text, '|' order by g.result_id)
+              from lab.patient_self_result_gates(%1$L, %2$L::uuid[]) g)
+             is not distinct from (select string_agg(whole.row_text, '|' order by whole.result_id) from whole),
+           (select bool_and((select string_agg(g::text, '|')
+                               from lab.patient_self_result_gates(%1$L, array[wanted.id]) g)
+                              is not distinct from (select string_agg(whole.row_text, '|') from whole
+                                                     where whole.result_id = wanted.id))
+              from unnest(%2$L::uuid[]) wanted(id)),
+           (select string_agg(g::text, '|' order by g.result_id)
+              from lab.patient_self_result_gates(%1$L, %2$L::uuid[] || %2$L::uuid[] || array[null]::uuid[]) g)
+             is not distinct from (select string_agg(whole.row_text, '|' order by whole.result_id) from whole)
+  $q$, pg_temp.lrd_id(1006, p), pg_temp.ids())
+$f$;
+-- Patient p's list walked as lab-api pages it (one row more than the page, to know whether another follows; the
+-- cursor is the last row shown), against the whole list: (rows, pages, the same rows in the same order).
+create function pg_temp.list_walk(p integer, page integer, out walked_rows integer, out walked_pages integer,
+  out as_whole boolean) language plpgsql as $f$
+declare
+  patient uuid := pg_temp.lrd_id(1006, p);
+  whole text[];
+  walked text[] := '{}';
+  got text[];
+  after_id uuid;
+  more boolean := true;
+begin
+  select coalesce(array_agg((to_jsonb(w) - 'ordinality')::text order by w.ordinality), '{}')
+    into whole from pg_temp.list_whole(patient) with ordinality w;
+  walked_pages := 0;
+  while more loop
+    select coalesce(array_agg((to_jsonb(l) - 'ordinality')::text order by l.ordinality), '{}')
+      into got from lab.list_result_discussions(patient, after_id, page + 1) with ordinality l;
+    more := cardinality(got) > page;
+    walked := walked || got[1:page];
+    walked_pages := walked_pages + 1;
+    if more then
+      after_id := (got[page]::jsonb ->> 'result_id')::uuid;
+    end if;
+    if walked_pages > 1000 then
+      raise exception 'lrd-suite: the walk does not end';
+    end if;
+  end loop;
+  walked_rows := cardinality(walked);
+  as_whole := walked = whole;
+end
+$f$;
+-- The walks of patient p in pages of each size, and what they answer when the whole list has n rows.
+create function pg_temp.walks(p integer, sizes integer[] default array[1, 3, 500]) returns text language sql as $f$
+  select format('select w.* from unnest(%L::integer[]) size, pg_temp.list_walk(%s, size) w', sizes, p)
+$f$;
+create function pg_temp.walked(n integer, sizes integer[] default array[1, 3, 500]) returns text language sql as $f$
+  select string_agg(format('(%s,%s,t)', n, greatest(1, ceil(n::numeric / size))::integer), '|'
+                    order by format('(%s,%s,t)', n, greatest(1, ceil(n::numeric / size))::integer))
+    from unnest(sizes) size
+$f$;
+-- The stages' equivalence cases: the gates of PA, PB and PC in their own sessions, PB's asked in PA's and PA's in a
+-- staff session (no row, either way); PA's and PC's lists at FA and PC's at FC walked in pages of 1, 3 and 500.
+create function pg_temp.equivalent(stage text) returns void language sql as $f$
+  select pg_temp.as_patient(1);
+  select pg_temp.lrd_case(stage || ' gate PA: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(1), '(14,t,t,t)'));
+  select pg_temp.lrd_case(stage || ' gate PB asked in PA''s session: no row either way', 'ok',
+    pg_temp.lrd_q(pg_temp.gate_same(2), '(0,t,t,t)'));
+  select pg_temp.as_patient(2);
+  select pg_temp.lrd_case(stage || ' gate PB: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(2), '(1,t,t,t)'));
+  select pg_temp.as_patient(3);
+  select pg_temp.lrd_case(stage || ' gate PC: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(3), '(5,t,t,t)'));
+  select pg_temp.as_staff(1);
+  select pg_temp.lrd_case(stage || ' gate PA in a staff session: no row either way', 'ok',
+    pg_temp.lrd_q(pg_temp.gate_same(1), '(0,t,t,t)'));
+  select pg_temp.lrd_case(stage || ' list PA at FA: every page as the whole list', 'ok',
+    pg_temp.lrd_q(pg_temp.walks(1), pg_temp.walked(11)));
+  select pg_temp.lrd_case(stage || ' list PC at FA: every page as the whole list', 'ok',
+    pg_temp.lrd_q(pg_temp.walks(3), pg_temp.walked(4)));
+  select pg_temp.as_staff(7);
+  select pg_temp.lrd_case(stage || ' list PC at FC: every page as the whole list', 'ok',
+    pg_temp.lrd_q(pg_temp.walks(3), pg_temp.walked(1)));
+  select pg_temp.as_nobody();
+$f$;
+
+-- EQ1. S2's equivalence on the fixtures as made: corrections (11's pending), unfinished, routed (one ended
+-- wrong_patient, one in error), invalidated, unreleased, imported, name-only and critical results.
+select pg_temp.equivalent('EQ1 the fixtures:');
 
 -- 3. The patient gate: finished visits only (D-F), isolation (G1-G9).
 select pg_temp.as_patient(1);
@@ -1247,23 +1508,23 @@ select pg_temp.lrd_case('G7 routed, the route ended wrong_patient: not finished'
   pg_temp.lrd_q(pg_temp.gate(1, 7), '(1,f,f)'));
 select pg_temp.lrd_case('G8 routed, ordinary: finished', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 8), '(1,t,f)'));
 select pg_temp.lrd_case('G8b request on hold: finished; another facility''s result too', 'ok',
-  pg_temp.lrd_q(format('select count(*) filter (where g.finished_visit) from lab.patient_self_result_gates(%L) g '
-    || 'where g.result_id in (%L, %L)', pg_temp.lrd_id(1006, 1), pg_temp.r(14), pg_temp.r(10)), '(2)'));
+  pg_temp.lrd_q(format('select count(*) filter (where g.finished_visit) from %s g '
+    || 'where g.result_id in (%L, %L)', pg_temp.gates(1), pg_temp.r(14), pg_temp.r(10)), '(2)'));
 select pg_temp.lrd_case('G8c the last released version, not the pending correction', 'ok',
   pg_temp.lrd_q(pg_temp.gate(1, 11), '(1,t,f)'));
 select pg_temp.lrd_case('G8d one row per released result of the patient (none unreleased, none of PB)', 'ok',
-  pg_temp.lrd_q(format('select count(*), count(*) filter (where g.result_id = %L) from lab.patient_self_result_gates(%L) g',
-    pg_temp.r(16), pg_temp.lrd_id(1006, 1)), '(14,0)'));
+  pg_temp.lrd_q(format('select count(*), count(*) filter (where g.result_id = %L) from %s g',
+    pg_temp.r(16), pg_temp.gates(1)), '(14,0)'));
 select pg_temp.lrd_case('G9a patient A''s session asking for B: no row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L) g', pg_temp.lrd_id(1006, 2)), '(0)'));
+  pg_temp.lrd_q(format('select count(*) from %s g', pg_temp.gates(2)), '(0)'));
 select pg_temp.as_patient(2);
 select pg_temp.lrd_case('G9b patient B''s own session: B''s result', 'ok', pg_temp.lrd_q(pg_temp.gate(2, 9), '(1,t,f)'));
 select pg_temp.as_nobody();
 select pg_temp.lrd_case('G9c no patient context: no row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L) g', pg_temp.lrd_id(1006, 1)), '(0)'));
+  pg_temp.lrd_q(format('select count(*) from %s g', pg_temp.gates(1)), '(0)'));
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('G9d staff context: no row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L) g', pg_temp.lrd_id(1006, 1)), '(0)'));
+  pg_temp.lrd_q(format('select count(*) from %s g', pg_temp.gates(1)), '(0)'));
 
 -- 4. G11: the Lab runtime itself reads no work item in a patient session and
 -- has no right on the event table.
@@ -1384,8 +1645,8 @@ select pg_temp.lrd_case('R16f a doctor at FC marks FC''s own result', 'ok',
   pg_temp.lrd_q(pg_temp.mark(10, 1, 'lrd-key-0024-record', repeat('c', 64)), '(1,discussed,t,f)'));
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('G10e routed marks reach the patient gate; a wrong-patient route stays unfinished', 'ok',
-  pg_temp.lrd_q(format('select g.result_id = %L, g.finished_visit, g.discussed from lab.patient_self_result_gates(%L) g '
-    || 'where g.result_id in (%L, %L)', pg_temp.r(8), pg_temp.lrd_id(1006, 1), pg_temp.r(7), pg_temp.r(8)),
+  pg_temp.lrd_q(format('select g.result_id = %L, g.finished_visit, g.discussed from %s g '
+    || 'where g.result_id in (%L, %L)', pg_temp.r(8), pg_temp.gates(1), pg_temp.r(7), pg_temp.r(8)),
     '(f,f,t)|(t,t,t)'));
 
 select pg_temp.as_staff(1);
@@ -1507,6 +1768,8 @@ select pg_temp.lrd_case('F5 marked but from an imported visit: the patient chat 
 select pg_temp.as_staff(7);
 select pg_temp.lrd_case('F6 the signed imported visit''s result, as FC''s doctor: listed, not finished', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('l.finished_visit', 3) || format(' where l.result_id = %L', pg_temp.r(32)), '(f)'));
+-- EQ2. S2's equivalence after the marks, staff withdrawals, replays and result 1's released correction.
+select pg_temp.equivalent('EQ2 after sections 5 and 5b:');
 
 -- 6. The table (T1, T2), as the suite owner.
 select pg_temp.lrd_case('T1a update refused even for the owner', '55000 lab.result_discussion_events is append-only',
@@ -1600,7 +1863,7 @@ select pg_temp.lrd_case('L1g never the reason text', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('count(*)') || ' where row_to_json(l)::text like ''%Fictional withdrawal%''', '(0)'));
 select pg_temp.lrd_case('L1h newest release first', 'ok',
   pg_temp.lrd_q(format('select (array_agg(l.result_id order by l.released_at desc, l.result_id))[1] = %L '
-    || 'from lab.list_result_discussions(%L) l', pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(t)'));
+    || 'from lab.list_result_discussions(%L, null, 501) l', pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(t)'));
 select pg_temp.as_staff(2);
 select pg_temp.lrd_case('L2 a nurse with lab.result.released.read may list', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('count(*)'), '(11)'));
@@ -1615,6 +1878,31 @@ select pg_temp.as_patient(1);
 select pg_temp.lrd_case('L3c the patient''s own session', '42501 PURPOSE_OF_USE_REQUIRED', pg_temp.list_rows('*'));
 select pg_temp.as_staff(1, 'direct-care', null);
 select pg_temp.lrd_case('L3d no correlation ID', '42501 LAB_CONTEXT_REQUIRED', pg_temp.list_rows('*'));
+
+-- 7b. The list's page: its limit (1-501, lab-api's page and one row more) and cursor (the last row shown; an id not
+-- in the list ends it).
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('L5a a limit of 0', '22023 RESULT_DISCUSSION_INVALID',
+  format('select * from lab.list_result_discussions(%L, null, 0)', pg_temp.lrd_id(1006, 1)));
+select pg_temp.lrd_case('L5b a limit of 502', '22023 RESULT_DISCUSSION_INVALID',
+  format('select * from lab.list_result_discussions(%L, null, 502)', pg_temp.lrd_id(1006, 1)));
+select pg_temp.lrd_case('L5c no limit', '22023 RESULT_DISCUSSION_INVALID',
+  format('select * from lab.list_result_discussions(%L, null, null)', pg_temp.lrd_id(1006, 1)));
+select pg_temp.lrd_case('L5d a limit of 2: the two newest', 'ok',
+  pg_temp.lrd_q(format('select count(*), bool_or(l.result_id = %L) from lab.list_result_discussions(%L, null, 2) l',
+    pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(2,t)'));
+select pg_temp.lrd_case('L5e a cursor not in the list (another patient''s result): no row', 'ok',
+  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%L, %L, 501) l', pg_temp.lrd_id(1006, 1),
+    pg_temp.r(9)), '(0)'));
+select pg_temp.lrd_case('L5f the last row as the cursor: no row', 'ok',
+  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%1$L, (select last_row.result_id '
+    || 'from lab.list_result_discussions(%1$L, null, 501) with ordinality last_row order by last_row.ordinality desc '
+    || 'limit 1), 501) l', pg_temp.lrd_id(1006, 1)), '(0)'));
+select pg_temp.lrd_case('L5g the row after the first: the second', 'ok',
+  pg_temp.lrd_q(format('select (select array_agg(l.result_id) from lab.list_result_discussions(%1$L, '
+    || '(select first_row.result_id from lab.list_result_discussions(%1$L, null, 1) first_row), 1) l) '
+    || '= (select array_agg(l.result_id order by l.ordinality) from lab.list_result_discussions(%1$L, null, 2) '
+    || 'with ordinality l where l.ordinality = 2)', pg_temp.lrd_id(1006, 1)), '(t)'));
 
 -- 8. What the cases alone do not show, as the suite owner: the stored rows,
 -- one per kept call, and no audit row from the database (lab-api writes those).
@@ -1671,12 +1959,14 @@ begin
     execute format('alter table %s owner to lrd_suite_owner', name);
   end loop;
   foreach name in array array['lab.result_visit_finished(uuid,uuid,uuid)', 'lab.result_discussion_target(uuid,uuid)',
-      'lab.patient_self_result_gates(uuid)', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
-      'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', 'lab.list_result_discussions(uuid)'] loop
+      'lab.patient_self_result_gates(uuid,uuid[])', 'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+      'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
+      'lab.list_result_discussions(uuid,uuid,integer)'] loop
     execute format('alter function %s owner to lrd_suite_owner', name);
   end loop;
+  perform pg_temp.copies_owned();
   if (select rolsuper or rolbypassrls from pg_roles r join pg_proc p on p.proowner = r.oid
-       where p.oid = 'lab.patient_self_result_gates(uuid)'::regprocedure) then
+       where p.oid = 'lab.patient_self_result_gates(uuid,uuid[])'::regprocedure) then
     raise exception 'the moved owner still bypasses row-level security';
   end if;
 end $$;
@@ -1699,11 +1989,13 @@ select pg_temp.lrd_case('N-O3 and no runtime role gets a row through it: the Lab
   pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'), false, 'hid_lab_runtime');
 select pg_temp.lrd_case('N-O4 nor the schema test runtime', 'ok',
   pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'), false, 'hid_schema_test_runtime');
+select pg_temp.as_nobody();
+select pg_temp.equivalent('EQ4 under the new owner:');
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('N-G1 non-bypass owner: finished, discussed v2', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 1), '(2,t,t)'));
 select pg_temp.lrd_case('N-G2 non-bypass owner: encounter in progress', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 2), '(1,f,f)'));
 select pg_temp.lrd_case('N-G9 non-bypass owner: patient A asking for B', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L) g', pg_temp.lrd_id(1006, 2)), '(0)'));
+  pg_temp.lrd_q(format('select count(*) from %s g', pg_temp.gates(2)), '(0)'));
 select pg_temp.lrd_case('N-G11 non-bypass owner: the runtime still sees no work item', 'ok',
   pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'));
 select pg_temp.as_staff(1);
@@ -1779,7 +2071,7 @@ select pg_temp.as_patient(1);
 -- result (fail-safe, but every result would vanish): the policy is needed.
 drop policy lab_work_items_patient_result_gate on lab.work_items;
 select pg_temp.lrd_case('N-G1x without the policy the gate loses the row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L) g', pg_temp.lrd_id(1006, 1)),
+  pg_temp.lrd_q(format('select count(*) from %s g', pg_temp.gates(1)),
     '(0)'));
 -- The rollback below also undoes this section's rows in lrd_cases, so they are
 -- checked here, before it.
@@ -1801,6 +2093,11 @@ select pg_temp.as_staff(1);
 select pg_temp.lrd_case('L4 a long history: every released result, the oldest included', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows(format('count(*), bool_or(l.result_id = %L and l.result_version = 2)',
     pg_temp.r(1))), '(51,t)'));
+select pg_temp.lrd_case('L4b the long history walked in pages of 3 and 500: every row, in the whole list''s order',
+  'ok', pg_temp.lrd_q(pg_temp.walks(1, array[3, 500]), pg_temp.walked(51, array[3, 500])));
+select pg_temp.as_patient(1);
+select pg_temp.lrd_case('L4c and the gate over 54 released results: bounded as whole', 'ok',
+  pg_temp.lrd_q(pg_temp.gate_same(1), '(54,t,t,t)'));
 select pg_temp.lrd_outcome('section 9b');
 rollback to savepoint long_list;
 
@@ -2066,10 +2363,12 @@ select pg_temp.expect('C2c after the undo the commands refuse: no doctor or clin
        'lrd-key-0402-withdraw', repeat('2', 64)), false));
 select pg_temp.as_patient(1);
 select pg_temp.expect('C2d every gate row of PA reads not discussed', '0',
-  (select count(*)::text from lab.patient_self_result_gates(pg_temp.lrd_id(1006, 1)) gate where gate.discussed));
+  (select count(*)::text from lab.patient_self_result_gates(pg_temp.lrd_id(1006, 1), pg_temp.ids()::uuid[]) gate
+    where gate.discussed));
 select pg_temp.as_patient(3);
 select pg_temp.expect('C2e and of PC', '0',
-  (select count(*)::text from lab.patient_self_result_gates(pg_temp.lrd_id(1006, 3)) gate where gate.discussed));
+  (select count(*)::text from lab.patient_self_result_gates(pg_temp.lrd_id(1006, 3), pg_temp.ids()::uuid[]) gate
+    where gate.discussed));
 select pg_temp.as_nobody();
 select pg_temp.expect('C2f the step after the undo (the header''s count): no active mark', '0',
   (select count(*)::text from (select distinct on (event.result_id, event.result_version) event.kind
@@ -2087,6 +2386,9 @@ select pg_temp.expect('C2g run again, it writes nothing', 'ok | 0 events, 0 audi
 select pg_temp.expect('C2h the table, the functions and the ledger row stay',
   'table lab.result_discussion_events | functions 6 | policy 1 | permission 1 | role rows 0',
   pg_temp.made());
+-- EQ3. S2's equivalence after the undo's system withdrawals (the cases' outcome is checked before the rollback).
+select pg_temp.equivalent('EQ3 after the undo:');
+select pg_temp.lrd_outcome('the undo''s equivalence');
 rollback to savepoint undo;
 -- C3. The other order is why the marks go first: with the role rows gone, a clinician cannot withdraw a mark.
 savepoint other_order;

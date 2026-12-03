@@ -275,12 +275,18 @@
 --      back through a route it ordered (the routed path), with its current
 --      version, performing facility and visit. Called only by the two
 --      commands.
---    lab.patient_self_result_gates(patient) (sql, stable, SECURITY DEFINER,
---      EXECUTE for hid_lab_runtime and hid_schema_test_runtime): in a
---      patient-self session for that patient only (else no row), one row
---      per released result: result_id, released_version (its last released
+--    lab.patient_self_result_gates(patient, result ids) (sql, stable,
+--      SECURITY DEFINER, EXECUTE for hid_lab_runtime and
+--      hid_schema_test_runtime): in a patient-self session for that patient
+--      only (else no row), one row per released result of the patient among
+--      the ids given: result_id, released_version (its last released
 --      version), finished_visit, discussed (the latest event on that version
---      is a mark). IDs and booleans only.
+--      is a mark). IDs and booleans only. Its work is bounded by the ids:
+--      lab-api passes its page's (a SECURITY DEFINER function is never
+--      inlined, so a gate over every result of the patient ran in full on
+--      every page). For any set of ids it answers exactly the rows the gate
+--      over every result answered for those ids (the suite compares the
+--      two).
 --    lab.record_result_discussion(patient, result, version, idempotency
 --      key, request sha256) and lab.withdraw_result_discussion(patient,
 --      result, version, reason code, reason, idempotency key, request
@@ -313,20 +319,28 @@
 --      and answers IDEMPOTENCY_KEY_REUSED. Each writes a staff row only
 --      (actor_kind 'staff', the session's account, membership and facility;
 --      CHANGES 9), never a system row.
---    lab.list_result_discussions(patient) (plpgsql, stable, SECURITY
---      DEFINER, EXECUTE for hid_lab_runtime and hid_schema_test_runtime):
---      with lab.result.released.read and a direct-care read_records grant,
---      every result of the patient this facility can see (local and routed)
---      at its last released, not invalidated version, with its test (a
---      name-only test with both codes null), flag, release time,
---      finished_visit and the latest event on that version (state, number,
---      time, the clinician's membership or, for a system row, no membership
---      and its words in discussion_by_system, "Withdrawn by the owner-signed
---      undo of 0179", and the withdrawal reason code; never a clinician's
---      reason text); newest first, every row: the sensitive and critical
---      gate is lab-api's (D-G), so a cut here would drop older gated results
---      before it ran; lab-api keeps at most 500 gated rows and says when it
---      cut.
+--    lab.list_result_discussions(patient, cursor, limit) (plpgsql, stable,
+--      SECURITY DEFINER, EXECUTE for hid_lab_runtime and
+--      hid_schema_test_runtime): with lab.result.released.read and a
+--      direct-care read_records grant, the results of the patient this
+--      facility can see (local and routed) at their last released, not
+--      invalidated version, with test (a name-only test with both codes
+--      null), flag, release time, finished_visit and the latest event on
+--      that version (state, number, time, the clinician's membership or, for
+--      a system row, no membership and its words in discussion_by_system,
+--      "Withdrawn by the owner-signed undo of 0179", and the withdrawal
+--      reason code; never a clinician's reason text); newest first (release
+--      time, then result id), one page: at most limit rows after the row
+--      whose result id is the cursor, as lab-api's lab-import list pages
+--      (the cursor is the last row of the page before; null, the first page;
+--      an id not in the list ends it; lab-api asks for one row more than it
+--      shows, to know whether another page follows, so limit is 1-501 for
+--      its pages of up to 500, RESULT_DISCUSSION_LIST_LIMIT, else 22023
+--      RESULT_DISCUSSION_INVALID). It finds each result's last release first, then reads the test,
+--      flag, visit and event for the page's rows only. Paged through, it
+--      gives every row in the same order as #177's whole list (the suite
+--      walks it in pages of three against a copy of that list). The
+--      sensitive and critical gate stays lab-api's (D-G), over the pages.
 -- S4 Permission lab.result.discuss (D-A), a plain insert, active, for roles
 --    doctor and clinician (CHANGES 6), with three system audit rows
 --    (correlation id 0179-lab-result-discussions, source system hid-0179).
@@ -444,7 +458,7 @@
 -- transaction applies nothing: there is no partial state.
 --
 -- RELEASE. After 0155-0159, never in a release with them, at its final
--- number. 0179, then lab-api (its patient query joins
+-- number. 0179, then lab-api (its patient query calls
 -- lab.patient_self_result_gates; before 0179 that query fails and the
 -- patient chat treats Lab as unavailable; lab-api's routes list, mark and
 -- withdraw), then ehr-api (it lets "_discussed" results through), then the
@@ -632,9 +646,9 @@
 --     delete from auth.role_permissions where (role_code, permission_code) in (('clinician', 'lab.result.discuss'),
 --       ('doctor', 'lab.result.discuss'));
 --     drop policy lab_work_items_patient_result_gate on lab.work_items;
---     drop function lab.list_result_discussions(uuid), lab.withdraw_result_discussion(uuid, uuid, bigint, text,
---       text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
---       lab.patient_self_result_gates(uuid), lab.result_discussion_target(uuid, uuid),
+--     drop function lab.list_result_discussions(uuid, uuid, integer), lab.withdraw_result_discussion(uuid, uuid,
+--       bigint, text, text, text, text), lab.record_result_discussion(uuid, uuid, bigint, text, text),
+--       lab.patient_self_result_gates(uuid, uuid[]), lab.result_discussion_target(uuid, uuid),
 --       lab.result_visit_finished(uuid, uuid, uuid);
 --     drop table lab.result_discussion_events;
 --     insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
@@ -1286,37 +1300,46 @@ $$;
 comment on function lab.result_discussion_target(uuid, uuid) is
   '0179: the result as the session facility sees it (its own result, else one reported back through a route it ordered for this patient): current or last reported version, performing facility and visit. Called by the discussion commands as their owner; no EXECUTE for any role.';
 
-create function lab.patient_self_result_gates(p_patient_id uuid)
+create function lab.patient_self_result_gates(p_patient_id uuid, p_result_ids uuid[])
 returns table (result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)
 language sql
 stable
 security definer
 set search_path = pg_catalog, pg_temp
 as $$
-  select result_row.id, release.result_version,
+  select release.result_id, release.result_version,
          lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
            work_item.order_route_id),
          coalesce((select event.kind = 'discussed'
                      from lab.result_discussion_events event
-                    where event.result_id = result_row.id and event.result_version = release.result_version
-                      and event.patient_id = result_row.patient_id
+                    where event.result_id = release.result_id and event.result_version = release.result_version
+                      and event.patient_id = release.patient_id
                     order by event.event_no desc
                     limit 1), false)
-    from lab.results result_row
-    join lateral (select max(released.result_version) as result_version
+    from (select distinct wanted.result_id from unnest(p_result_ids) wanted(result_id)) wanted
+    join lateral (select released.result_id, released.result_version, released.execution_id, released.patient_id
                     from lab.result_releases released
-                   where released.result_id = result_row.id and released.patient_id = result_row.patient_id) release
-      on release.result_version is not null
-    join lab.test_executions execution
-      on execution.id = result_row.execution_id and execution.patient_id = result_row.patient_id
-    join lab.work_item_requested_tests requested
-      on requested.id = execution.requested_test_id and requested.patient_id = result_row.patient_id
-    join lab.work_items work_item
-      on work_item.id = requested.work_item_id and work_item.patient_id = result_row.patient_id
-   where lab.patient_self_context(p_patient_id) and result_row.patient_id = p_patient_id
+                   where released.result_id = wanted.result_id and released.patient_id = p_patient_id
+                   order by released.result_version desc
+                   limit 1) release on true
+    -- Then the chain to the visit, each step a lookup by its key (limit 1: a
+    -- key has one row), so the plan follows the chain whatever the statistics.
+    join lateral (select execution.requested_test_id
+                    from lab.test_executions execution
+                   where execution.id = release.execution_id and execution.patient_id = release.patient_id
+                   limit 1) execution on true
+    join lateral (select requested.work_item_id
+                    from lab.work_item_requested_tests requested
+                   where requested.id = execution.requested_test_id and requested.patient_id = release.patient_id
+                   limit 1) requested on true
+    join lateral (select work_item.source_encounter_id, work_item.source_ehr_order_id, work_item.order_route_id
+                    from lab.work_items work_item
+                   where work_item.id = requested.work_item_id and work_item.patient_id = release.patient_id
+                   limit 1) work_item on true
+   where lab.patient_self_context(p_patient_id)
 $$;
-comment on function lab.patient_self_result_gates(uuid) is
-  '0179: in a patient-self session for this patient only (else no row), one row per released Lab result: its last released version, whether its visit is finished (D-F) and whether a clinician''s mark on that version is active (D-B, D-E). IDs and booleans only.';
+comment on function lab.patient_self_result_gates(uuid, uuid[]) is
+  '0179: in a patient-self session for this patient only (else no row), one row per released Lab result of the patient among the ids given (the caller''s page; an id that is not such a result gives no row): its last released version, whether its visit is finished (D-F) and whether a clinician''s mark on that version is active (D-B, D-E). IDs and booleans only. Its work is bounded by the ids given.';
 create function lab.record_result_discussion(p_patient_id uuid, p_result_id uuid, p_result_version bigint,
   p_idempotency_key text, p_request_sha256 text)
 returns table (event_id uuid, event_no integer, state text, occurred_at timestamptz, finished_visit boolean,
@@ -1620,7 +1643,7 @@ $$;
 comment on function lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text) is
   '0179: withdraws the active "Discussed with the patient" mark of one released Lab result version, with a reason code and a reason of 8-500 characters (D-D; the reason is stored only in lab.result_discussion_events). Refusals as lab.record_result_discussion (RESULT_DISCUSSION_CHANGED: a repeated request whose result was marked again since), and P0001 RESULT_NOT_DISCUSSED; no currency check.';
 
-create function lab.list_result_discussions(p_patient_id uuid)
+create function lab.list_result_discussions(p_patient_id uuid, p_cursor uuid, p_limit integer)
 returns table (
   result_id uuid,
   result_version bigint,
@@ -1655,7 +1678,7 @@ begin
   if platform.current_purpose_of_use() is distinct from 'direct-care' then
     raise exception using errcode = '42501', message = 'PURPOSE_OF_USE_REQUIRED';
   end if;
-  if p_patient_id is null then
+  if p_patient_id is null or p_limit is null or p_limit not between 1 and 501 then
     raise exception using errcode = '22023', message = 'RESULT_DISCUSSION_INVALID';
   end if;
   v_subject := platform.current_actor_subject();
@@ -1670,65 +1693,105 @@ begin
     raise exception using errcode = '42501', message = 'PATIENT_ACCESS_DENIED';
   end if;
   return query
-    select listed.result_id, listed.result_version, listed.test_code_system, listed.test_code, listed.test_name,
-           listed.abnormal_flag, listed.released_at, listed.finished_visit, latest.kind, latest.event_no,
+    with listed as materialized (
+      -- The local path's keys: the last release of each of this facility's
+      -- results of the patient (a release carries its result's patient and
+      -- facility, by its foreign key to lab.results).
+      select false as routed, release.result_id, release.result_version, release.released_at,
+             null::uuid as encounter_id, null::uuid as lab_request_id, null::uuid as route_id,
+             null::text as test_code_system, null::text as test_code, null::text as test_name,
+             null::text as abnormal_flag
+        from (select distinct on (released.result_id) released.result_id, released.result_version,
+                     released.released_at
+                from lab.result_releases released
+               where released.patient_id = p_patient_id and released.facility_id = v_facility
+               order by released.result_id, released.result_version desc) release
+      union all
+      -- The routed path: results reported back through routes this facility
+      -- ordered for this patient, the last released report of each.
+      select true, report.result_id, report.result_version, report.occurred_at, route.source_encounter_id,
+             route.source_lab_request_id, route.id, report.test_code_system, report.test_code, report.test_name,
+             report.abnormal_flag
+        from ehr.order_routes route
+        join lateral (select distinct on (released.result_id) released.*
+                        from lab.order_route_result_reports released
+                       where released.route_id = route.id and released.kind = 'released'
+                       order by released.result_id, released.result_version desc) report on true
+       where route.patient_id = p_patient_id and route.kind = 'lab_request'
+         and route.ordering_facility_id = v_facility
+         and not exists (select 1 from lab.order_route_result_reports in_error
+                          where in_error.route_id = route.id and in_error.result_id = report.result_id
+                            and in_error.kind = 'entered_in_error'
+                            and in_error.result_version >= report.result_version)
+    )
+    select page.result_id, page.result_version, detail.test_code_system, detail.test_code, detail.test_name,
+           detail.abnormal_flag, page.released_at, detail.finished_visit, latest.kind, latest.event_no,
            latest.occurred_at, latest.actor_membership_id,
            case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code
-      from (
-        -- The local path: this facility's own results.
-        select result_row.id as result_id, release.result_version, requested.code_system as test_code_system,
-               requested.code as test_code, requested.name as test_name, revision.abnormal_flag,
-               release.released_at,
+      from (select listed.*
+              from listed
+             where p_cursor is null
+                or exists (select 1 from (select cursor_row.released_at, cursor_row.result_id
+                                            from listed cursor_row
+                                           where cursor_row.result_id = p_cursor
+                                           limit 1) after_row
+                            where listed.released_at < after_row.released_at
+                               or (listed.released_at = after_row.released_at
+                                   and listed.result_id > after_row.result_id))
+             order by listed.released_at desc, listed.result_id) page
+      -- Each row's test, flag and visit, read for the page only. A local row
+      -- whose result, test or revision this facility cannot read, or whose
+      -- version was entered in error, is left out here, before the limit.
+      -- Each step a lookup by its key (limit 1: a key has one row), so the plan
+      -- follows the chain whatever the statistics.
+      join lateral (
+        select requested.code_system as test_code_system, requested.code as test_code,
+               requested.name as test_name, revision.abnormal_flag,
                lab.result_visit_finished(work_item.source_encounter_id, work_item.source_ehr_order_id,
                  work_item.order_route_id) as finished_visit
-          from lab.results result_row
-          join lab.test_executions execution
-            on execution.id = result_row.execution_id and execution.patient_id = result_row.patient_id
-          join lab.work_item_requested_tests requested
-            on requested.id = execution.requested_test_id and requested.patient_id = result_row.patient_id
-          join lab.work_items work_item
-            on work_item.id = requested.work_item_id and work_item.patient_id = result_row.patient_id
-          join lateral (select released.result_version, released.released_at
-                          from lab.result_releases released
-                         where released.result_id = result_row.id
-                         order by released.result_version desc
-                         limit 1) release on true
-          join lab.result_revisions revision
-            on revision.result_id = result_row.id and revision.version = release.result_version
-         where result_row.patient_id = p_patient_id and result_row.facility_id = v_facility
-           and not exists (select 1 from lab.result_invalidations invalidation
+          from (select result_row.id, result_row.execution_id, result_row.patient_id
+                  from lab.results result_row
+                 where not page.routed and result_row.id = page.result_id and result_row.patient_id = p_patient_id
+                   and result_row.facility_id = v_facility
+                 limit 1) result_row
+          join lateral (select execution.requested_test_id
+                          from lab.test_executions execution
+                         where execution.id = result_row.execution_id and execution.patient_id = result_row.patient_id
+                         limit 1) execution on true
+          join lateral (select requested.work_item_id, requested.code_system, requested.code, requested.name
+                          from lab.work_item_requested_tests requested
+                         where requested.id = execution.requested_test_id
+                           and requested.patient_id = result_row.patient_id
+                         limit 1) requested on true
+          join lateral (select work_item.source_encounter_id, work_item.source_ehr_order_id, work_item.order_route_id
+                          from lab.work_items work_item
+                         where work_item.id = requested.work_item_id and work_item.patient_id = result_row.patient_id
+                         limit 1) work_item on true
+          join lateral (select revision.abnormal_flag
+                          from lab.result_revisions revision
+                         where revision.result_id = result_row.id and revision.version = page.result_version
+                         limit 1) revision on true
+         where not exists (select 1 from lab.result_invalidations invalidation
                             where invalidation.result_id = result_row.id
-                              and invalidation.result_version >= release.result_version)
+                              and invalidation.result_version >= page.result_version)
         union all
-        -- The routed path: results reported back through routes this facility
-        -- ordered for this patient.
-        select report.result_id, report.result_version, report.test_code_system, report.test_code,
-               report.test_name, report.abnormal_flag, report.occurred_at,
-               lab.result_visit_finished(route.source_encounter_id, route.source_lab_request_id, route.id)
-          from ehr.order_routes route
-          join lateral (select distinct on (released.result_id) released.*
-                          from lab.order_route_result_reports released
-                         where released.route_id = route.id and released.kind = 'released'
-                         order by released.result_id, released.result_version desc) report on true
-         where route.patient_id = p_patient_id and route.kind = 'lab_request'
-           and route.ordering_facility_id = v_facility
-           and not exists (select 1 from lab.order_route_result_reports in_error
-                            where in_error.route_id = route.id and in_error.result_id = report.result_id
-                              and in_error.kind = 'entered_in_error'
-                              and in_error.result_version >= report.result_version)
-      ) listed
+        select page.test_code_system, page.test_code, page.test_name, page.abnormal_flag,
+               lab.result_visit_finished(page.encounter_id, page.lab_request_id, page.route_id)
+         where page.routed
+      ) detail on true
       left join lateral (select event.kind, event.event_no, event.occurred_at, event.actor_kind,
                                 event.actor_membership_id, event.reason_code, event.reason
                            from lab.result_discussion_events event
-                          where event.result_id = listed.result_id and event.result_version = listed.result_version
+                          where event.result_id = page.result_id and event.result_version = page.result_version
                             and event.patient_id = p_patient_id
                           order by event.event_no desc
                           limit 1) latest on true
-     order by listed.released_at desc, listed.result_id;
+     order by page.released_at desc, page.result_id
+     limit p_limit;
 end
 $$;
-comment on function lab.list_result_discussions(uuid) is
-  '0179: with lab.result.released.read and a direct-care read_records grant, every result of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0156, with its two codes null), flag, release time, finished visit (D-F) and the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text). Newest first, every row: lab-api applies the sensitive and critical gate (D-G) and keeps at most 500 gated rows.';
+comment on function lab.list_result_discussions(uuid, uuid, integer) is
+  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0156, with its two codes null), flag, release time, finished visit (D-F) and the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text). Newest first (release time, then result id); at most p_limit rows (1-501: lab-api''s page of up to 500 and the one more row that says another page follows) after the row whose result id is p_cursor (null: the first page; an id not in the list: no row). Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
@@ -1771,10 +1834,10 @@ begin
   end if;
   foreach signature in array array['lab.result_visit_finished(uuid,uuid,uuid)',
                                    'lab.result_discussion_target(uuid,uuid)',
-                                   'lab.patient_self_result_gates(uuid)',
+                                   'lab.patient_self_result_gates(uuid,uuid[])',
                                    'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
                                    'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
-                                   'lab.list_result_discussions(uuid)'] loop
+                                   'lab.list_result_discussions(uuid,uuid,integer)'] loop
     if (select proc.proowner from pg_proc proc where proc.oid = signature::regprocedure) <> table_owner then
       execute format('alter function %s owner to %I', signature, pg_get_userbyid(table_owner));
     end if;
@@ -1783,19 +1846,19 @@ end
 $$;
 revoke all on lab.result_discussion_events from public;
 revoke all on function lab.result_visit_finished(uuid, uuid, uuid), lab.result_discussion_target(uuid, uuid),
-  lab.patient_self_result_gates(uuid), lab.record_result_discussion(uuid, uuid, bigint, text, text),
-  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text), lab.list_result_discussions(uuid)
-  from public;
+  lab.patient_self_result_gates(uuid, uuid[]), lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
+  lab.list_result_discussions(uuid, uuid, integer) from public;
 do $$
 declare
   grantee text;
 begin
   foreach grantee in array array['hid_lab_runtime', 'hid_schema_test_runtime'] loop
     if exists (select 1 from pg_roles where rolname = grantee) then
-      execute format('grant execute on function lab.patient_self_result_gates(uuid), '
+      execute format('grant execute on function lab.patient_self_result_gates(uuid, uuid[]), '
         || 'lab.record_result_discussion(uuid, uuid, bigint, text, text), '
         || 'lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text), '
-        || 'lab.list_result_discussions(uuid) to %I', grantee);
+        || 'lab.list_result_discussions(uuid, uuid, integer) to %I', grantee);
     end if;
   end loop;
 end
@@ -1836,19 +1899,19 @@ begin
       ('lab.result_discussion_target(uuid,uuid)', false, 's', 'plpgsql',
         'TABLE(routed boolean, current_version bigint, result_facility_id uuid, encounter_id uuid, '
         || 'lab_request_id uuid, route_id uuid)', 'ddd9a6b0cf8514046ed3cba58dd54dfe'),
-      ('lab.patient_self_result_gates(uuid)', true, 's', 'sql',
-        'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'ee39f0218df4d6849ab53f16679c99a0'),
+      ('lab.patient_self_result_gates(uuid,uuid[])', true, 's', 'sql',
+        'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'd048306b0d0726e516ffb008c56b83ea'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
         || 'finished_visit boolean, replayed boolean)', '5343f544099ae85ce28e0e58fda928c4'),
       ('lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
         || 'finished_visit boolean, replayed boolean)', 'bd89987538538787964d6a3e50f7bcc8'),
-      ('lab.list_result_discussions(uuid)', true, 's', 'plpgsql',
+      ('lab.list_result_discussions(uuid,uuid,integer)', true, 's', 'plpgsql',
         'TABLE(result_id uuid, result_version bigint, test_code_system text, test_code text, test_name text, '
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
         || 'discussion_state text, discussion_event_no integer, discussion_at timestamp with time zone, '
-        || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text)', '131ba69dd9107ac051f82b8a045d4440'))
+        || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text)', '4340d2209927fe02f15b9ba9b1dafdd1'))
          expected(signature, definer, volatility, language_name, result, body_md5)
     join pg_proc proc on proc.oid = expected.signature::regprocedure
     join pg_language language_row on language_row.oid = proc.prolang
