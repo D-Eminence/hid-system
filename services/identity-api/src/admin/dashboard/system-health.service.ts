@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ListBackupJobsCommand } from '@aws-sdk/client-backup';
 import { DescribeBudgetsCommand } from '@aws-sdk/client-budgets';
 import { DescribeAlarmsCommand, GetMetricDataCommand } from '@aws-sdk/client-cloudwatch';
+import { DescribeMetricFiltersCommand, GetQueryResultsCommand, StartQueryCommand, StopQueryCommand } from '@aws-sdk/client-cloudwatch-logs';
 import { DescribeServicesCommand } from '@aws-sdk/client-ecs';
 import { GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
@@ -19,10 +20,20 @@ export const ALARM_GROUPS = ['services', 'database', 'messages', 'events', 'jobs
 export type AlarmGroup = typeof ALARM_GROUPS[number];
 export const SNAPSHOT_TTL_MS = 60_000;
 export const COST_TTL_MS = 3_600_000;
+/** The abnormality breakdown is a Logs Insights query (charged per GB scanned): kept for 15 minutes. */
+export const ABNORMALITY_TTL_MS = 900_000;
+/** How long one snapshot waits for the Logs Insights query before it gives up (QUERY_TIMEOUT). */
+export const ABNORMALITY_QUERY_WAIT_MS = 8_000;
+/** Codes and counts only: the query never returns a message, a correlation id or any other field. */
+export const ABNORMALITY_QUERY = 'filter event = "hid.abnormality" | stats count(*) as n by code | sort n desc | limit 50';
 /** The daily image rescan is "missed" when its last result is older than this. */
 export const RESCAN_MISSED_AFTER_MS = 36 * 3_600_000;
 const RECEIPT_FILES = new Set(['started.json', 'complete.json', 'failed.json']);
-const RELEASE_ID = /^(backend|frontend)-[0-9]{1,20}-[0-9]{1,6}-[0-9a-f]{16}$/;
+/** <kind>-<GitHub run id>-<run attempt>-<content hash>: run ids only grow, so the highest (run, attempt) is the newest. */
+const RELEASE_ID = /^(backend|frontend)-([0-9]{1,20})-([0-9]{1,6})-[0-9a-f]{16}$/;
+/** Release ids listed per kind before the card says TRUNCATED rather than risk an older answer (1,000 per page). */
+const RELEASE_LIST_PAGES = 20;
+const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 interface Alarm {
   name: string; state: string; since: string | null
@@ -37,6 +48,8 @@ export interface SystemHealth {
   services: Section<{ items: Array<{ name: string; running: number; desired: number }> }>
   errors: Section<{ windowHours: 24; byService: Array<{ service: string; serverErrors: number }>; gatewayErrorRatePct: number | null }>
   messages: Section<{ failed24h: number; byCode: Array<{ code: string; count: number }> }>
+  /** Handled failures the services logged as hid.abnormality in 24 hours, by code (the one abnormalities alarm's breakdown). */
+  abnormalities: Section<{ windowHours: 24; total: number; byCode: Array<{ code: string; count: number }> }>
   events: Section<{ pending: number; retrying: number; failedTerminal: number }>
   jobs: Section<{ items: Array<{ name: string; lastCompletedAt: string | null; state: 'ok' | 'late' | 'failing' }> }>
   database: Section<{ cpuPct: number | null; freeStorageGiB: number | null; connections: number | null }>
@@ -64,6 +77,7 @@ type SystemHealthData<Key extends keyof SystemHealth> = SystemHealth[Key] extend
 export class SystemHealthService {
   private readonly snapshots = new TtlCache<SystemHealth>(SNAPSHOT_TTL_MS);
   private readonly costs = new TtlCache<SystemHealth['cost']>(COST_TTL_MS);
+  private readonly abnormalityReadings = new TtlCache<SystemHealth['abnormalities']>(ABNORMALITY_TTL_MS);
 
   constructor(private readonly database: DatabaseService, private readonly aws: OperationsAwsClients,
     private readonly operations: AdminOperationsService) {}
@@ -83,8 +97,8 @@ export class SystemHealthService {
       if (!result.ok) throw new SectionUnavailable('ALARMS_UNAVAILABLE');
       return read(result.alarms);
     });
-    const [alarms, services, errors, messages, events, jobs, database, backups, documentScanning, release, securityScan, cost]
-      = await Promise.all([
+    const [alarms, services, errors, messages, events, jobs, database, backups, documentScanning, release, securityScan, cost,
+      abnormalities] = await Promise.all([
         section(async () => {
           const result = await alarmRead;
           if (!result.ok) throw result.error;
@@ -101,9 +115,17 @@ export class SystemHealthService {
         section(() => this.release(environment.OPS_HEALTH_RELEASE_BUCKET, environment.OPS_HEALTH_RELEASE_PREFIX)),
         section(() => this.securityScan(environment.OPS_HEALTH_RESCAN_PARAMETER, now)),
         this.costReading(environment.OPS_HEALTH_BUDGET_NAME),
+        this.abnormalityReading(() => fromAlarms((list) => this.abnormalities(list, prefixes, now))),
       ]);
-    return { generatedAt: now.toISOString(), alarms, services, errors, messages, events, jobs, database, backups,
+    return { generatedAt: now.toISOString(), alarms, services, errors, messages, abnormalities, events, jobs, database, backups,
       documentScanning, release, securityScan, cost };
+  }
+
+  /** The abnormality breakdown, kept for 15 minutes once read; a breakdown that could not be read is asked again next time. */
+  private async abnormalityReading(read: () => Promise<SystemHealth['abnormalities']>): Promise<SystemHealth['abnormalities']> {
+    const reading = await this.abnormalityReadings.get('abnormalities', read);
+    if (reading.state === 'unavailable') this.abnormalityReadings.clear();
+    return reading;
   }
 
   /** The cost card, kept for an hour once read; a card that could not be read is asked again next time. */
@@ -198,7 +220,7 @@ export class SystemHealthService {
     return { windowHours: 24 as const, byService, gatewayErrorRatePct };
   }
 
-  // Messages: failed in 24 hours by code, from our database (0215's count function).
+  // Messages: failed in 24 hours by code, from our database (0165's count function).
 
   private async messages(context: PlatformAdminContext) {
     const rows = await this.database.withPlatformTransaction(context, async (client) => (await client.query<{
@@ -215,6 +237,46 @@ export class SystemHealthService {
     const answer = await this.operations.eventCounts(context.correlationId);
     if (!answer.ok) throw new SectionUnavailable(answer.code);
     return { pending: answer.pending, retrying: answer.retrying, failedTerminal: answer.failedTerminal };
+  }
+
+  // Abnormalities: the codes behind the one abnormalities alarm, from the log groups its metric filters read.
+
+  private async abnormalities(alarms: Alarm[], prefixes: readonly string[], now: Date) {
+    const alarm = alarms.find((item) => prefixes.some((prefix) => item.name === `${prefix}abnormalities`));
+    if (!alarm?.namespace || !alarm.metricName) throw new SectionUnavailable('NO_ABNORMALITY_ALARM');
+    const groups = new Set<string>();
+    let nextToken: string | undefined;
+    for (let page = 0; page < 5; page += 1) {
+      const answer = await this.aws.logs.send(new DescribeMetricFiltersCommand({ metricName: alarm.metricName,
+        metricNamespace: alarm.namespace, nextToken }));
+      for (const filter of answer.metricFilters ?? []) {
+        if (typeof filter?.logGroupName === 'string' && /^[\w./#-]{1,512}$/.test(filter.logGroupName)) groups.add(filter.logGroupName);
+      }
+      nextToken = typeof answer.nextToken === 'string' ? answer.nextToken : undefined;
+      if (!nextToken) break;
+    }
+    if (groups.size === 0) throw new SectionUnavailable('NO_ABNORMALITY_LOG_GROUPS');
+    const started = await this.aws.logs.send(new StartQueryCommand({ logGroupNames: [...groups].sort().slice(0, 50),
+      startTime: Math.floor(now.getTime() / 1000) - 24 * 3600, endTime: Math.floor(now.getTime() / 1000),
+      queryString: ABNORMALITY_QUERY, limit: 50 }));
+    const queryId = typeof started.queryId === 'string' ? started.queryId : undefined;
+    if (!queryId) throw new SectionUnavailable('QUERY_FAILED');
+    const deadline = Date.now() + ABNORMALITY_QUERY_WAIT_MS;
+    for (;;) {
+      const answer = await this.aws.logs.send(new GetQueryResultsCommand({ queryId }));
+      if (answer.status === 'Complete') return abnormalityCounts(answer.results);
+      if (answer.status !== 'Running' && answer.status !== 'Scheduled') throw new SectionUnavailable('QUERY_FAILED');
+      if (Date.now() >= deadline) {
+        await this.aws.logs.send(new StopQueryCommand({ queryId })).catch(() => undefined);
+        throw new SectionUnavailable('QUERY_TIMEOUT');
+      }
+      await this.wait(500);
+    }
+  }
+
+  /** The pause between Logs Insights polls (a method so the tests can make it instant). */
+  protected wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   // Scheduled jobs: each sweep's last completed run (its heartbeat metric) and its two alarms.
@@ -286,52 +348,75 @@ export class SystemHealthService {
     const scanAlarm = alarms.find((alarm) => alarm.namespace === 'HID/DocumentScanning' && alarm.dimensions.Environment);
     if (!scanAlarm) throw new SectionUnavailable('NO_DOCUMENT_SCAN_ALARMS');
     const dimensions = { Environment: scanAlarm.dimensions.Environment! };
-    const [threats, exhausted] = await Promise.all([
+    const [threats, exhausted, waiting] = await Promise.all([
       this.metricSums([{ id: 'threats', namespace: 'HID/DocumentScanning', metricName: 'ThreatsFound', dimensions }], 'Sum', 3600,
         new Date(now.getTime() - 24 * 3_600_000), now),
       // Each reconcile run (every 15 minutes) counts every document that three scans left without a result.
       this.metricLatest([{ id: 'exhausted', namespace: 'HID/DocumentScanning', metricName: 'ReconcileExhausted', dimensions }],
         'Sum', 900, new Date(now.getTime() - 3_600_000), now),
+      // Each reconcile run lists the documents with no scan result after 15 minutes (at most 50): PendingScans is how many,
+      // OldestPendingScanSeconds the oldest one's age (0 when none waits).
+      this.metricLatest([
+        { id: 'pending', namespace: 'HID/DocumentScanning', metricName: 'PendingScans', dimensions },
+        { id: 'oldest', namespace: 'HID/DocumentScanning', metricName: 'OldestPendingScanSeconds', dimensions },
+      ], 'Maximum', 900, new Date(now.getTime() - 3_600_000), now),
     ]);
-    // The bridge publishes no count of documents waiting for a scan (only the oldest one's age), so pending is null.
-    return { pending: null, threatsFound: Math.round(threats.get('threats') ?? 0),
+    // Before the bridge publishes PendingScans, an oldest age of 0 still says none waits; otherwise the count is not known.
+    const listed = waiting.get('pending')?.value;
+    const pending = listed !== undefined ? Math.round(listed) : waiting.get('oldest')?.value === 0 ? 0 : null;
+    return { pending, threatsFound: Math.round(threats.get('threats') ?? 0),
       needsPerson: Math.round(exhausted.get('exhausted')?.value ?? 0) };
   }
 
   // Release: the deploy receipts the backend controller and the website deploy write.
+  // production/releases/<release id>/ holds started.json, an intent file per component, then complete.json or failed.json.
+  // Release ids are listed per kind (one prefix per release, not every receipt), the newest is chosen by its GitHub run
+  // id and attempt, and only that release's receipts are read.
 
   private async release(configuredBucket: string | undefined, prefix: string) {
     const account = await this.aws.account();
     const region = this.aws.region();
     if (!configuredBucket && !region) throw new SectionUnavailable('NOT_CONFIGURED');
     const bucket = configuredBucket ?? `hid-staging-releases-${account}-${region}`;
-    const receipts = new Map<string, { kind: 'backend' | 'frontend'; files: Map<string, Date>; latest: Date }>();
-    let token: string | undefined;
-    for (let page = 0; page < 20; page += 1) {
-      const answer = await this.aws.s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token,
-        ExpectedBucketOwner: account }));
+
+    const newestId = async (kind: 'backend' | 'frontend'): Promise<string | null> => {
+      let best: { id: string; run: bigint; attempt: number } | null = null;
+      let token: string | undefined;
+      let page = 0;
+      do {
+        if (page === RELEASE_LIST_PAGES) throw new SectionUnavailable('TRUNCATED');
+        page += 1;
+        const answer = await this.aws.s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}${kind}-`, Delimiter: '/',
+          ContinuationToken: token, ExpectedBucketOwner: account }));
+        for (const common of answer.CommonPrefixes ?? []) {
+          if (typeof common?.Prefix !== 'string' || !common.Prefix.endsWith('/')) continue;
+          const id = common.Prefix.slice(prefix.length, -1);
+          const match = RELEASE_ID.exec(id);
+          if (!match || match[1] !== kind) continue;
+          const run = BigInt(match[2]!);
+          const attempt = Number(match[3]);
+          if (!best || run > best.run || (run === best.run && attempt > best.attempt)) best = { id, run, attempt };
+        }
+        token = answer.IsTruncated && typeof answer.NextContinuationToken === 'string' ? answer.NextContinuationToken : undefined;
+      } while (token);
+      return best?.id ?? null;
+    };
+
+    const state = async (releaseId: string | null): Promise<Release | null> => {
+      if (!releaseId) return null;
+      const answer = await this.aws.s3.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: `${prefix}${releaseId}/`,
+        MaxKeys: 100, ExpectedBucketOwner: account }));
+      const files = new Map<string, Date>();
+      let latest: Date | null = null;
       for (const object of answer.Contents ?? []) {
-        if (typeof object.Key !== 'string' || !(object.LastModified instanceof Date)) continue;
-        const [releaseId, file, extra] = object.Key.slice(prefix.length).split('/');
-        if (!releaseId || !file || extra !== undefined || !RECEIPT_FILES.has(file)) continue;
-        const kind = RELEASE_ID.exec(releaseId)?.[1] as 'backend' | 'frontend' | undefined;
-        if (!kind) continue;
-        const entry = receipts.get(releaseId) ?? { kind, files: new Map(), latest: object.LastModified };
-        entry.files.set(file, object.LastModified);
-        if (object.LastModified > entry.latest) entry.latest = object.LastModified;
-        receipts.set(releaseId, entry);
+        if (typeof object?.Key !== 'string' || !(object.LastModified instanceof Date)) continue;
+        if (!latest || object.LastModified > latest) latest = object.LastModified;
+        const file = object.Key.slice(`${prefix}${releaseId}/`.length);
+        if (RECEIPT_FILES.has(file)) files.set(file, object.LastModified);
       }
-      token = answer.IsTruncated && typeof answer.NextContinuationToken === 'string' ? answer.NextContinuationToken : undefined;
-      if (!token) break;
-    }
-    const newest = async (kind: 'backend' | 'frontend'): Promise<Release | null> => {
-      const candidates = [...receipts].filter(([, entry]) => entry.kind === kind)
-        .sort((a, b) => b[1].latest.getTime() - a[1].latest.getTime());
-      const found = candidates[0];
-      if (!found) return null;
-      const [releaseId, entry] = found;
-      const failed = entry.files.get('failed.json');
-      const complete = entry.files.get('complete.json');
+      if (!latest) return null;
+      const failed = files.get('failed.json');
+      const complete = files.get('complete.json');
       if (failed) return { releaseId, status: 'failed', at: failed.toISOString() };
       if (complete) {
         const object = await this.aws.s3.send(new GetObjectCommand({ Bucket: bucket, Key: `${prefix}${releaseId}/complete.json`,
@@ -342,9 +427,11 @@ export class SystemHealthService {
         catch { throw new SectionUnavailable('INVALID_RECEIPT'); }
         return { releaseId, status: operation === 'rollback' ? 'rolled_back' : 'deployed', at: complete.toISOString() };
       }
-      return { releaseId, status: 'in_progress', at: (entry.files.get('started.json') ?? entry.latest).toISOString() };
+      return { releaseId, status: 'in_progress', at: (files.get('started.json') ?? latest).toISOString() };
     };
-    const [backend, website] = await Promise.all([newest('backend'), newest('frontend')]);
+
+    const [backendId, websiteId] = await Promise.all([newestId('backend'), newestId('frontend')]);
+    const [backend, website] = await Promise.all([state(backendId), state(websiteId)]);
     return { backend, website };
   }
 
@@ -442,6 +529,22 @@ export class SystemHealthService {
     }
     return latest;
   }
+}
+
+/** Logs Insights rows (code, n) as counts by fixed code; a missing or unexpected code is UNSPECIFIED. */
+function abnormalityCounts(results: unknown) {
+  const counts = new Map<string, number>();
+  for (const row of Array.isArray(results) ? results : []) {
+    if (!Array.isArray(row)) continue;
+    const field = (name: string) => row.find((item: { field?: unknown }) => item?.field === name)?.value;
+    const raw = field('code');
+    const code = typeof raw === 'string' && CODE.test(raw) ? raw : 'UNSPECIFIED';
+    const times = Number(field('n'));
+    if (Number.isSafeInteger(times) && times > 0) counts.set(code, (counts.get(code) ?? 0) + times);
+  }
+  const byCode = [...counts].map(([code, count]) => ({ code, count }))
+    .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+  return { windowHours: 24 as const, total: byCode.reduce((sum, item) => sum + item.count, 0), byCode };
 }
 
 /** The card group of an alarm, by the name the Terraform gives it. */

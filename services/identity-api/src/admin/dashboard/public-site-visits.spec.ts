@@ -26,14 +26,16 @@ function account(overrides: Record<string, unknown> = {}) {
     total: [{ count: 120, sum: { visits: 50 } }],
     byDay: [{ count: 20, sum: { visits: 9 }, dimensions: { date: '2026-12-02' } },
       { count: 100, sum: { visits: 41 }, dimensions: { date: '2026-12-03' } }],
-    countries: [{ sum: { visits: 40 }, dimensions: { countryName: 'NG' } }, { sum: { visits: 10 }, dimensions: { countryName: 'GB' } }],
+    countries: [{ sum: { visits: 40 }, dimensions: { countryName: 'NG' } }, { sum: { visits: 10 }, dimensions: { countryName: 'GB' } },
+      { sum: { visits: 2 }, dimensions: { countryName: 'T1' } }],
     topPages: [
       { count: 60, dimensions: { requestPath: '/' } },
       { count: 30, dimensions: { requestPath: '/card/HID-7KQ3M9' } },
       { count: 20, dimensions: { requestPath: '/card/HID-ABCDEF?ref=sms' } },
       { count: 10, dimensions: { requestPath: '/invite/3f2504e0-4f89-41d3-9a0c-0305e82c3301/accept' } },
     ],
-    referrers: [{ sum: { visits: 30 }, dimensions: { refererHost: '' } }, { sum: { visits: 20 }, dimensions: { refererHost: 'Google.com' } }],
+    referrers: [{ sum: { visits: 30 }, dimensions: { refererHost: '' } }, { sum: { visits: 20 }, dimensions: { refererHost: 'Google.com' } },
+      { sum: { visits: 3 }, dimensions: { refererHost: 'not a host' } }, { sum: { visits: 1 }, dimensions: { refererHost: 'localhost' } }],
     ...overrides,
   };
 }
@@ -122,9 +124,10 @@ describe('PublicSiteVisits', () => {
         { day: '2026-12-01', visits: 0, pageViews: 0 }, { day: '2026-12-02', visits: 9, pageViews: 20 },
         { day: '2026-12-03', visits: 41, pageViews: 100 },
       ],
-      countries: [{ country: 'NG', visits: 40 }, { country: 'GB', visits: 10 }],
+      countries: [{ country: 'NG', visits: 40 }, { country: 'GB', visits: 10 }, { country: 'XX', visits: 2 }],
       topPages: [{ path: '/', pageViews: 60 }, { path: '/card/:id', pageViews: 50 }, { path: '/invite/:id/accept', pageViews: 10 }],
-      referrers: [{ host: '(direct)', visits: 30 }, { host: 'google.com', visits: 20 }],
+      referrers: [{ host: 'google.com', visits: 20 }],
+      directVisits: 30,
     } });
     const text = JSON.stringify(result);
     expect(text).not.toContain('HID-');

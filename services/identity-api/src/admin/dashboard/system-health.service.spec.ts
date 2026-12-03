@@ -3,7 +3,7 @@ import { resetEnvironmentForTests } from '../../config/environment';
 import type { DatabaseService } from '../../database/database.service';
 import type { AdminOperationsService } from '../admin-operations.service';
 import type { OperationsAwsClients } from './operations-aws';
-import { SWEEPS, SystemHealthService, alarmGroup } from './system-health.service';
+import { ABNORMALITY_QUERY, SWEEPS, SystemHealthService, alarmGroup } from './system-health.service';
 
 const ACCOUNT = '123456789012';
 const NOW = new Date();
@@ -45,6 +45,7 @@ function defaultAlarms() {
     alarm('hid-staging-document-scan-oldest-pending', 'OK', { Namespace: 'HID/DocumentScanning', MetricName: 'OldestPendingScanSeconds',
       Dimensions: dims({ Environment: 'staging' }) }),
     alarm('hid-staging-notification-dead-letters', 'ALARM'),
+    alarm('hid-staging-abnormalities', 'OK', { Namespace: 'HID/staging/Ops', MetricName: 'Abnormalities' }),
     ...SWEEPS.flatMap((sweep, index) => [
       alarm(`hid-staging-${sweep}-missed`, index === 1 ? 'ALARM' : 'OK', { Namespace: 'HID/staging/Ops', MetricName: 'SweepCompleted',
         Dimensions: dims({ Sweep: sweep }) }),
@@ -71,6 +72,8 @@ function metricValue(query: Record<string, any>): Array<[Date, number]> {
     case 'DatabaseConnections': return [[minutesAgo(1), 17]];
     case 'ThreatsFound': return [[minutesAgo(60), 1], [minutesAgo(600), 1]];
     case 'ReconcileExhausted': return [[minutesAgo(10), 2], [minutesAgo(25), 3]];
+    case 'PendingScans': return [[minutesAgo(10), 3], [minutesAgo(25), 5]];
+    case 'OldestPendingScanSeconds': return [[minutesAgo(10), 1200]];
     default: return [];
   }
 }
@@ -83,6 +86,35 @@ const receipts = [
   { Key: 'production/releases/frontend-200-2-fedcba9876543210/started.json', LastModified: minutesAgo(30) },
   { Key: 'production/releases/frontend-190-1-bbbbbbbbbbbbbbbb/complete.json', LastModified: minutesAgo(600) },
   { Key: 'production/releases/not-a-release/started.json', LastModified: minutesAgo(1) },
+];
+
+/** ListObjectsV2 over a list of objects as S3 answers it: by prefix, rolled up at the delimiter, in pages. */
+function listing(objects: Array<{ Key: string; LastModified: Date }>, pageSize = 1000) {
+  return (input: Record<string, any>) => {
+    const matching = objects.filter((object) => object.Key.startsWith(input.Prefix ?? '')).sort((a, b) => a.Key.localeCompare(b.Key));
+    const entries: Array<{ key: string; object?: { Key: string; LastModified: Date } }> = [];
+    for (const object of matching) {
+      const rest = object.Key.slice((input.Prefix ?? '').length);
+      const cut = input.Delimiter ? rest.indexOf(input.Delimiter) : -1;
+      const key = cut >= 0 ? object.Key.slice(0, (input.Prefix ?? '').length + cut + 1) : object.Key;
+      if (cut >= 0 && entries.some((entry) => entry.key === key)) continue;
+      entries.push(cut >= 0 ? { key } : { key, object });
+    }
+    const size = Math.min(pageSize, input.MaxKeys ?? 1000);
+    const offset = input.ContinuationToken ? Number(input.ContinuationToken) : 0;
+    const page = entries.slice(offset, offset + size);
+    const truncated = offset + size < entries.length;
+    return { Contents: page.flatMap((entry) => entry.object ? [entry.object] : []),
+      CommonPrefixes: page.flatMap((entry) => entry.object ? [] : [{ Prefix: entry.key }]),
+      IsTruncated: truncated, NextContinuationToken: truncated ? String(offset + size) : undefined };
+  };
+}
+
+const abnormalityRows = [
+  [{ field: 'code', value: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE' }, { field: 'n', value: '4' }],
+  [{ field: 'code', value: 'PATIENT_RECIPIENT_LOOKUP_FAILED' }, { field: 'n', value: '2' }],
+  [{ field: 'n', value: '1' }],
+  [{ field: 'code', value: 'not a code' }, { field: 'n', value: '1' }],
 ];
 
 const rescan = { status: 'clean', generatedAt: minutesAgo(120).toISOString(), scannedCount: 13, notScannedCount: 0,
@@ -102,7 +134,13 @@ function defaultHandlers(): Handlers {
       { State: 'COMPLETED', CreationDate: minutesAgo(1500), CompletionDate: minutesAgo(1440) },
       { State: 'FAILED', CreationDate: minutesAgo(100), CompletionDate: minutesAgo(90) },
     ] }),
-    ListObjectsV2Command: () => ({ Contents: receipts, IsTruncated: false }),
+    ListObjectsV2Command: listing(receipts),
+    DescribeMetricFiltersCommand: (input) => ({ metricFilters: input.metricName === 'Abnormalities'
+      && input.metricNamespace === 'HID/staging/Ops'
+      ? [{ logGroupName: '/ecs/hid-staging/identity-api' }, { logGroupName: '/ecs/hid-staging/notification-worker' }] : [] }),
+    StartQueryCommand: () => ({ queryId: 'query-0001' }),
+    GetQueryResultsCommand: () => ({ status: 'Complete', results: abnormalityRows }),
+    StopQueryCommand: () => ({ success: true }),
     GetObjectCommand: (input) => ({ Body: { transformToString: async () => JSON.stringify({ status: 'success',
       candidate: { operation: input.Key.includes('backend-100') ? 'rollback' : 'deploy', source_commit: 'abc' } }) } }),
     GetParameterCommand: () => ({ Parameter: { Value: JSON.stringify(rescan) } }),
@@ -123,7 +161,7 @@ function setup(overrides: Handlers = {}, options: { database?: jest.Mock; events
     return handler(command.input);
   });
   const client = { send };
-  const aws = { cloudwatch: client, ecs: client, ssm: client, s3: client, backup: client, budgets: client, sts: client,
+  const aws = { cloudwatch: client, ecs: client, ssm: client, s3: client, backup: client, budgets: client, sts: client, logs: client,
     account: jest.fn(async () => ACCOUNT), region: () => 'eu-west-1' } as unknown as OperationsAwsClients;
   const query = options.database ?? jest.fn(async () => ({ rows: [{ code: 'PROVIDER_REJECTED', failures: '3' },
     { code: 'UNSPECIFIED', failures: '1' }] }));
@@ -131,6 +169,7 @@ function setup(overrides: Handlers = {}, options: { database?: jest.Mock; events
   const operations = { eventCounts: options.events ?? jest.fn(async () => ({ ok: true, pending: 4, retrying: 1, failedTerminal: 2 })) };
   const service = new SystemHealthService(database as unknown as DatabaseService, aws,
     operations as unknown as AdminOperationsService);
+  jest.spyOn(service as unknown as { wait: (ms: number) => Promise<void> }, 'wait').mockResolvedValue(undefined);
   return { service, send, query, database, operations, aws };
 }
 
@@ -183,13 +222,29 @@ describe('SystemHealthService', () => {
     expect(health.database).toEqual({ state: 'ok', data: { cpuPct: 12.3, freeStorageGiB: 53.5, connections: 17 } });
     expect(health.backups).toEqual({ state: 'ok', data: { lastJobAt: minutesAgo(90).toISOString(), lastState: 'FAILED' } });
     expect(commands(send, 'ListBackupJobsCommand')[0]![0].input).toMatchObject({ ByBackupVaultName: 'hid-staging-backup' });
-    expect(health.documentScanning).toEqual({ state: 'ok', data: { pending: null, threatsFound: 2, needsPerson: 2 } });
+    expect(health.documentScanning).toEqual({ state: 'ok', data: { pending: 3, threatsFound: 2, needsPerson: 2 } });
     expect(health.release).toEqual({ state: 'ok', data: {
       backend: { releaseId: 'backend-100-1-0123456789abcdef', status: 'rolled_back', at: minutesAgo(290).toISOString() },
       website: { releaseId: 'frontend-200-2-fedcba9876543210', status: 'in_progress', at: minutesAgo(30).toISOString() },
     } });
-    expect(commands(send, 'ListObjectsV2Command')[0]![0].input).toEqual({ Bucket: `hid-staging-releases-${ACCOUNT}-eu-west-1`,
-      Prefix: 'production/releases/', ContinuationToken: undefined, ExpectedBucketOwner: ACCOUNT });
+    // Release ids per kind (one prefix per release), then only the newest release's receipts.
+    expect(commands(send, 'ListObjectsV2Command').map(([command]) => command.input)).toEqual(expect.arrayContaining([
+      { Bucket: `hid-staging-releases-${ACCOUNT}-eu-west-1`, Prefix: 'production/releases/backend-', Delimiter: '/',
+        ContinuationToken: undefined, ExpectedBucketOwner: ACCOUNT },
+      { Bucket: `hid-staging-releases-${ACCOUNT}-eu-west-1`, Prefix: 'production/releases/frontend-', Delimiter: '/',
+        ContinuationToken: undefined, ExpectedBucketOwner: ACCOUNT },
+      { Bucket: `hid-staging-releases-${ACCOUNT}-eu-west-1`, Prefix: 'production/releases/backend-100-1-0123456789abcdef/',
+        MaxKeys: 100, ExpectedBucketOwner: ACCOUNT },
+    ]));
+    expect(commands(send, 'ListObjectsV2Command')).toHaveLength(4);
+    expect(health.abnormalities).toEqual({ state: 'ok', data: { windowHours: 24, total: 8, byCode: [
+      { code: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE', count: 4 }, { code: 'PATIENT_RECIPIENT_LOOKUP_FAILED', count: 2 },
+      { code: 'UNSPECIFIED', count: 2 },
+    ] } });
+    expect(commands(send, 'StartQueryCommand')[0]![0].input).toEqual({ logGroupNames: ['/ecs/hid-staging/identity-api',
+      '/ecs/hid-staging/notification-worker'], startTime: expect.any(Number), endTime: expect.any(Number),
+    queryString: ABNORMALITY_QUERY, limit: 50 });
+    expect(ABNORMALITY_QUERY).toMatch(/stats count\(\*\) as n by code/);
     expect(health.securityScan).toEqual({ state: 'ok', data: { ...rescan, generatedAt: rescan.generatedAt } });
     expect(commands(send, 'GetParameterCommand')[0]![0].input).toEqual({ Name: '/hid/production/ops/daily-image-rescan' });
     expect(health.cost).toEqual({ state: 'ok', data: { monthToDateUsd: 123.46, budgetUsd: 400, forecastUsd: 389.1 } });
@@ -244,7 +299,7 @@ describe('SystemHealthService', () => {
     const { service } = setup({ DescribeAlarmsCommand: () => { throw denied; } });
     const health = await service.health(context);
     expect(health.alarms).toEqual({ state: 'unavailable', reason: 'AWS_ACCESS_DENIED' });
-    for (const card of ['services', 'errors', 'jobs', 'database', 'documentScanning'] as const) {
+    for (const card of ['services', 'errors', 'jobs', 'database', 'documentScanning', 'abnormalities'] as const) {
       expect(health[card]).toEqual({ state: 'unavailable', reason: 'ALARMS_UNAVAILABLE' });
     }
     for (const card of ['messages', 'events', 'backups', 'release', 'securityScan', 'cost'] as const) {
@@ -262,11 +317,51 @@ describe('SystemHealthService', () => {
     expect(health.jobs).toEqual({ state: 'unavailable', reason: 'NO_JOB_ALARMS' });
     expect(health.database).toEqual({ state: 'unavailable', reason: 'NO_DATABASE_ALARMS' });
     expect(health.documentScanning).toEqual({ state: 'unavailable', reason: 'NO_DOCUMENT_SCAN_ALARMS' });
+    expect(health.abnormalities).toEqual({ state: 'unavailable', reason: 'NO_ABNORMALITY_ALARM' });
+  });
+
+  it('documentScanning: before the bridge publishes PendingScans, none waiting is 0 and a waiting document is not a count', async () => {
+    const values = (pending: Array<[Date, number]>, oldest: Array<[Date, number]>) => (input: Record<string, any>) => ({
+      MetricDataResults: input.MetricDataQueries.map((query: Record<string, any>) => {
+        const name = query.MetricStat.Metric.MetricName;
+        const points = name === 'PendingScans' ? pending : name === 'OldestPendingScanSeconds' ? oldest : metricValue(query);
+        return { Id: query.Id, Timestamps: points.map(([at]) => at), Values: points.map(([, value]) => value) };
+      }) });
+    const none = setup({ GetMetricDataCommand: values([], [[minutesAgo(10), 0]]) });
+    expect((await none.service.health(context)).documentScanning).toMatchObject({ state: 'ok', data: { pending: 0 } });
+    const waiting = setup({ GetMetricDataCommand: values([], [[minutesAgo(10), 1800]]) });
+    expect((await waiting.service.health(context)).documentScanning).toMatchObject({ state: 'ok', data: { pending: null } });
+    const listed = setup({ GetMetricDataCommand: values([[minutesAgo(10), 0]], [[minutesAgo(10), 0]]) });
+    expect((await listed.service.health(context)).documentScanning).toMatchObject({ state: 'ok', data: { pending: 0 } });
+  });
+
+  it('abnormalities: no log groups, a query that fails, one that does not finish in time, kept for 15 minutes', async () => {
+    const noGroups = setup({ DescribeMetricFiltersCommand: () => ({ metricFilters: [] }) });
+    expect((await noGroups.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'NO_ABNORMALITY_LOG_GROUPS' });
+    const failed = setup({ GetQueryResultsCommand: () => ({ status: 'Failed' }) });
+    expect((await failed.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'QUERY_FAILED' });
+    jest.useFakeTimers({ now: NOW });
+    try {
+      const slow = setup({ GetQueryResultsCommand: () => {
+        jest.setSystemTime(new Date(Date.now() + 3_000));
+        return { status: 'Running' };
+      } });
+      expect((await slow.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'QUERY_TIMEOUT' });
+      expect(commands(slow.send, 'StopQueryCommand')).toHaveLength(1);
+      const kept = setup();
+      await kept.service.health(context);
+      jest.setSystemTime(new Date(Date.now() + 61_000));
+      await kept.service.health(context);
+      expect(commands(kept.send, 'StartQueryCommand')).toHaveLength(1);
+      jest.setSystemTime(new Date(Date.now() + 900_000));
+      await kept.service.health(context);
+      expect(commands(kept.send, 'StartQueryCommand')).toHaveLength(2);
+    } finally { jest.useRealTimers(); }
   });
 
   it.each([
     ['the count function refuses', '42501', 'DATABASE_PERMISSION_DENIED'],
-    ['0215 is not applied', '42883', 'DATABASE_NOT_MIGRATED'],
+    ['0165 is not applied', '42883', 'DATABASE_NOT_MIGRATED'],
     ['the database is unreachable', '08006', 'DATABASE_UNAVAILABLE'],
   ])('answers messages unavailable when %s', async (_name, code, reason) => {
     const failing = jest.fn(async () => { throw Object.assign(new Error('relation detail'), { code }); });
@@ -290,19 +385,46 @@ describe('SystemHealthService', () => {
   });
 
   it('release: a failed attempt, a deployment, none yet, and an unreadable bucket', async () => {
-    const failed = setup({ ListObjectsV2Command: () => ({ Contents: [
+    const failed = setup({ ListObjectsV2Command: listing([
       { Key: 'production/releases/backend-300-1-cccccccccccccccc/started.json', LastModified: minutesAgo(20) },
       { Key: 'production/releases/backend-300-1-cccccccccccccccc/failed.json', LastModified: minutesAgo(10) },
       { Key: 'production/releases/frontend-190-1-bbbbbbbbbbbbbbbb/complete.json', LastModified: minutesAgo(600) },
-    ] }) });
+    ]) });
     expect((await failed.service.health(context)).release).toEqual({ state: 'ok', data: {
       backend: { releaseId: 'backend-300-1-cccccccccccccccc', status: 'failed', at: minutesAgo(10).toISOString() },
       website: { releaseId: 'frontend-190-1-bbbbbbbbbbbbbbbb', status: 'deployed', at: minutesAgo(600).toISOString() },
     } });
-    const none = setup({ ListObjectsV2Command: () => ({ Contents: [] }) });
+    const none = setup({ ListObjectsV2Command: listing([]) });
     expect((await none.service.health(context)).release).toEqual({ state: 'ok', data: { backend: null, website: null } });
     const missing = setup({ ListObjectsV2Command: () => { throw Object.assign(new Error('x'), { name: 'NoSuchBucket' }); } });
     expect((await missing.service.health(context)).release).toEqual({ state: 'unavailable', reason: 'NOT_FOUND' });
+  });
+
+  it('release: the newest by run id, not by name order, with a long history and the website after every backend key', async () => {
+    const history = Array.from({ length: 2500 }, (_, index) => {
+      const run = 1000 + index;
+      const id = `backend-${run}-1-${run.toString(16).padStart(16, '0')}`;
+      return [
+        { Key: `production/releases/${id}/started.json`, LastModified: minutesAgo(5000 - index) },
+        ...Array.from({ length: 12 }, (__, component) => ({ Key: `production/releases/${id}/intent-c${component}.json`,
+          LastModified: minutesAgo(5000 - index) })),
+        { Key: `production/releases/${id}/complete.json`, LastModified: minutesAgo(5000 - index) },
+      ];
+    }).flat();
+    history.push({ Key: 'production/releases/backend-999-3-ffffffffffffffff/complete.json', LastModified: minutesAgo(1) },
+      { Key: 'production/releases/frontend-77-1-aaaaaaaaaaaaaaaa/complete.json', LastModified: minutesAgo(9000) });
+    const { service, send } = setup({ ListObjectsV2Command: listing(history) });
+    const release = (await service.health(context)).release;
+    expect(release).toEqual({ state: 'ok', data: {
+      backend: { releaseId: 'backend-3499-1-0000000000000dab', status: 'deployed', at: minutesAgo(2501).toISOString() },
+      website: { releaseId: 'frontend-77-1-aaaaaaaaaaaaaaaa', status: 'deployed', at: minutesAgo(9000).toISOString() },
+    } });
+    // 2,501 backend ids are three pages of prefixes; one page for the website; one listing per chosen release.
+    expect(commands(send, 'ListObjectsV2Command')).toHaveLength(6);
+
+    const endless = setup({ ListObjectsV2Command: (input) => ({ CommonPrefixes: [{ Prefix: `${input.Prefix}1-1-0123456789abcdef/` }],
+      IsTruncated: true, NextContinuationToken: 'more' }) });
+    expect((await endless.service.health(context)).release).toEqual({ state: 'unavailable', reason: 'TRUNCATED' });
   });
 
   it('securityScan: missed after 36 hours, refused when the value is not the contract, NOT_FOUND before the first run', async () => {

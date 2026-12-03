@@ -16,7 +16,10 @@ export interface WebVisits {
   byDay: Array<{ day: string; visits: number; pageViews: number }>;
   countries: Array<{ country: string; visits: number }>;
   topPages: Array<{ path: string; pageViews: number }>;
+  /** Referring sites by host name only (a real host: letters, digits, dots and hyphens). */
   referrers: Array<{ host: string; visits: number }>;
+  /** Visits with no referring site (typed in, a bookmark, an app): not a row of referrers. */
+  directVisits: number;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -96,6 +99,7 @@ export class PublicSiteVisits {
     const countries = new Map<string, number>();
     const pages = new Map<string, number>();
     const referrers = new Map<string, number>();
+    let directVisits = 0;
     let visits = 0;
     let pageViews = 0;
     for (const answer of answers) {
@@ -106,7 +110,8 @@ export class PublicSiteVisits {
         if (row) { row.visits += count(group.sum?.visits); row.pageViews += count(group.count); }
       }
       for (const group of answer.countries) {
-        const country = typeof group.dimensions?.countryName === 'string' && /^[A-Z0-9]{2}$/.test(group.dimensions.countryName)
+        // An ISO 3166 alpha-2 code; Cloudflare's own codes (T1 for Tor, unknown) are XX.
+        const country = typeof group.dimensions?.countryName === 'string' && /^[A-Z]{2}$/.test(group.dimensions.countryName)
           ? group.dimensions.countryName : 'XX';
         countries.set(country, (countries.get(country) ?? 0) + count(group.sum?.visits));
       }
@@ -115,9 +120,12 @@ export class PublicSiteVisits {
         pages.set(path, (pages.get(path) ?? 0) + count(group.count));
       }
       for (const group of answer.referrers) {
-        const raw = typeof group.dimensions?.refererHost === 'string' ? group.dimensions.refererHost.trim().toLowerCase() : '';
-        const host = raw === '' ? '(direct)' : /^[a-z0-9.-]{1,253}$/.test(raw) ? raw : '(other)';
-        referrers.set(host, (referrers.get(host) ?? 0) + count(group.sum?.visits));
+        const host = typeof group.dimensions?.refererHost === 'string' ? group.dimensions.refererHost.trim().toLowerCase() : '';
+        // No referrer is a direct visit; a host that is not a plain host name is left out rather than shown.
+        if (host === '') directVisits += count(group.sum?.visits);
+        else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) && host.length <= 253) {
+          referrers.set(host, (referrers.get(host) ?? 0) + count(group.sum?.visits));
+        }
       }
     }
     return {
@@ -126,6 +134,7 @@ export class PublicSiteVisits {
       countries: top(countries).map(([country, value]) => ({ country, visits: value })),
       topPages: top(pages).map(([path, value]) => ({ path, pageViews: value })),
       referrers: top(referrers).map(([host, value]) => ({ host, visits: value })),
+      directVisits,
     };
   }
 

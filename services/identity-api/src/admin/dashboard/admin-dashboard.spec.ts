@@ -43,9 +43,13 @@ describe('AdminActivityService', () => {
     { day: '2026-12-02', signups: '0', registrations_completed: '0', appointments_booked: '3', active_accounts: '4' },
     { day: '2026-12-03', signups: '1', registrations_completed: '2', appointments_booked: '1', active_accounts: '6' },
   ];
+  const summary = { accounts: '40', verified_accounts: '30', profiles_complete: '10', active_in_period: '12',
+    shared_with_facility: '8', access_pins: '5', new_in_period: '3', prev_new_in_period: '2', visits: '9',
+    emergency_access: '1', outreach_signups: '4', pages_read: null };
   const visits = { state: 'unavailable' as const, reason: 'NOT_CONFIGURED' };
+  const answer = (sql: string) => ({ rows: sql.includes('admin_activity_summary') ? [summary] : rows });
 
-  function setup(queryImpl: jest.Mock = jest.fn(async () => ({ rows }))) {
+  function setup(queryImpl: jest.Mock = jest.fn(async (sql: string) => answer(sql))) {
     const database = { withPlatformTransaction: jest.fn(async (_context: unknown, run: (client: unknown) => unknown) =>
       run({ query: queryImpl })) };
     const site = { visits: jest.fn(async () => visits) };
@@ -53,11 +57,19 @@ describe('AdminActivityService', () => {
     return { service, database, site, queryImpl };
   }
 
-  it('answers counts by day with totals, and the visits section as Cloudflare answered it', async () => {
+  it('answers the shape the website reads, counts by day with totals, and the visits section as Cloudflare answered it', async () => {
     const { service, database, site, queryImpl } = setup();
-    const answer = await service.activity(context, 7);
-    expect(answer).toEqual({
+    const result = await service.activity(context, 7);
+    expect(result).toEqual({
       days: 7, generatedAt: expect.any(String),
+      people: { accounts: 40, verifiedPct: 75, profilesCompletePct: 25, activeInPeriod: 12, sharedWithFacility: 8, accessPins: 5,
+        newInPeriod: 3, prevNewInPeriod: 2 },
+      care: { healthRecords: null, visits: 9, labRequests: null, prescriptions: null, emergencyAccess: 1, outreachSignups: 4 },
+      migrateAsk: { pagesRead: null, recordsMoved: null, questionsAnswered: null, answersWithSourcesPct: null },
+      daily: [{ date: '2026-12-01', signups: 2, activeAccounts: 5 }, { date: '2026-12-02', signups: 0, activeAccounts: 4 },
+        { date: '2026-12-03', signups: 1, activeAccounts: 6 }],
+      recentSignups: [],
+      recentUploads: [],
       signups: { total: 3, byDay: [{ day: '2026-12-01', count: 2 }, { day: '2026-12-02', count: 0 }, { day: '2026-12-03', count: 1 }] },
       registrationsCompleted: { total: 3, byDay: [{ day: '2026-12-01', count: 1 }, { day: '2026-12-02', count: 0 },
         { day: '2026-12-03', count: 2 }] },
@@ -67,9 +79,18 @@ describe('AdminActivityService', () => {
       webVisits: visits,
     });
     expect(queryImpl).toHaveBeenCalledWith(expect.stringContaining('identity.admin_activity_counts($1)'), [7]);
+    expect(queryImpl).toHaveBeenCalledWith(expect.stringContaining('identity.admin_activity_summary($1)'), [7]);
     expect(database.withPlatformTransaction).toHaveBeenCalledWith(context, expect.any(Function), { readOnly: true });
     expect(site.visits).toHaveBeenCalledWith(7, expect.any(Date));
-    expect(JSON.stringify(answer)).not.toContain(context.correlationId);
+    expect(JSON.stringify(result)).not.toContain(context.correlationId);
+  });
+
+  it('gives no percentage when there are no accounts yet', async () => {
+    const empty = jest.fn(async (sql: string) => ({ rows: sql.includes('admin_activity_summary')
+      ? [{ ...summary, accounts: '0', verified_accounts: '0', profiles_complete: '0' }] : rows }));
+    const { service } = setup(empty);
+    await expect(service.activity(context, 30)).resolves.toMatchObject({ people: { accounts: 0, verifiedPct: null,
+      profilesCompletePct: null } });
   });
 
   it('keeps each period for 60 seconds', async () => {
@@ -77,12 +98,12 @@ describe('AdminActivityService', () => {
     await service.activity(context, 30);
     await service.activity(context, 30);
     await service.activity(context, 90);
-    expect(queryImpl).toHaveBeenCalledTimes(2);
+    expect(queryImpl).toHaveBeenCalledTimes(4);
   });
 
   it('answers 503 ADMIN_DATA_UNAVAILABLE when the counts cannot be read, and tries again next time', async () => {
     const failing = jest.fn().mockRejectedValueOnce(Object.assign(new Error('function does not exist'), { code: '42883' }))
-      .mockResolvedValue({ rows });
+      .mockImplementation(async (sql: string) => answer(sql));
     const { service } = setup(failing);
     await expect(service.activity(context, 30)).rejects.toMatchObject({ status: 503, code: 'ADMIN_DATA_UNAVAILABLE' });
     await expect(service.activity(context, 30)).resolves.toMatchObject({ signups: { total: 3 } });

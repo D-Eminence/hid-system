@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { BackupClient } from '@aws-sdk/client-backup';
 import { BudgetsClient } from '@aws-sdk/client-budgets';
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
+import { CloudWatchLogsClient } from '@aws-sdk/client-cloudwatch-logs';
 import { ECSClient } from '@aws-sdk/client-ecs';
 import { S3Client } from '@aws-sdk/client-s3';
 import { SSMClient } from '@aws-sdk/client-ssm';
@@ -17,7 +18,9 @@ export interface CommandClient {
  * with identity-api's task role (the default credential chain). Reads only:
  * the task role grants DescribeAlarms, GetMetricData, DescribeServices,
  * GetParameter on the rescan parameter, ListBucket and GetObject on the
- * release receipts, ListBackupJobs and ViewBudget (Terraform
+ * release receipts, ListBackupJobs and ViewBudget, and for the
+ * abnormality breakdown DescribeMetricFilters, StartQuery, GetQueryResults
+ * and StopQuery on the services' log groups (Terraform
  * operations-health-read). STS GetCallerIdentity needs no grant. Each call
  * is tried at most twice and times out after 3 seconds.
  */
@@ -27,6 +30,7 @@ export class OperationsAwsClients {
   private accountPromise: Promise<string> | undefined;
 
   get cloudwatch(): CommandClient { return this.client('cloudwatch', () => new CloudWatchClient(OperationsAwsClients.options())); }
+  get logs(): CommandClient { return this.client('logs', () => new CloudWatchLogsClient(OperationsAwsClients.options())); }
   get ecs(): CommandClient { return this.client('ecs', () => new ECSClient(OperationsAwsClients.options())); }
   get ssm(): CommandClient { return this.client('ssm', () => new SSMClient(OperationsAwsClients.options())); }
   get s3(): CommandClient { return this.client('s3', () => new S3Client(OperationsAwsClients.options())); }
