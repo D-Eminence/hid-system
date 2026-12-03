@@ -125,6 +125,13 @@
 --      return when that version is current, else in the INSERT ... SELECT
 --      that writes the older ones, whose AFTER triggers all see it), and a
 --      version released after a withdrawal, then withdrawn, is a new event.
+--      One event for one result rests on how 0088's
+--      lab.report_wrong_patient_order_route and 0090's
+--      lab.correct_wrong_patient_order_route write their reports: a loop of
+--      invalidations of current versions (each through 0086's return), then
+--      one INSERT ... SELECT of the versions released on the route and not
+--      yet marked, oldest first. Both are signed and stay byte for byte;
+--      section 0 f does not pin them (Rahman's 7311454813, nit 2).
 --      Not "another entered_in_error report" alone: that INSERT writes
 --      every remaining version in one statement, so with v1 and v2 released
 --      and v3 entered each row would see the other and none would be told.
