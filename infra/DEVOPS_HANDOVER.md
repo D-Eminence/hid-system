@@ -1824,6 +1824,8 @@ the commit "Production: keep the sign-up capacity set by hand on 18 December",
 and check that the plan changes no `aws_appautoscaling_target`. The alarms, rule,
 subscription, grants and statements go; the parameter and the secret are
 deleted (the secret after its 30-day recovery window).
+Apply 2 alone is rolled back by putting `event-dispatcher` back into
+`sentry_dsns` and applying (a new task definition revision with the DSN).
 
 ## 5. Build flow and deployment controls
 
