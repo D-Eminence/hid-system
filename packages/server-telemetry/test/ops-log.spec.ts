@@ -10,19 +10,29 @@ import {
   type SweepName,
 } from '../src';
 
+// The lines go to stderr (ECS sends it to the same CloudWatch log group as stdout), never to stdout, where a
+// verifier script that runs service code in-process prints its one JSON result.
 let write: jest.SpyInstance;
 let lines: string[];
+let stdoutWrite: jest.SpyInstance;
+let stdoutLines: string[];
 
 beforeEach(() => {
   lines = [];
-  write = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+  stdoutLines = [];
+  write = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
     lines.push(String(chunk));
+    return true;
+  });
+  stdoutWrite = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    stdoutLines.push(String(chunk));
     return true;
   });
 });
 
 afterEach(async () => {
   write.mockRestore();
+  stdoutWrite.mockRestore();
   await resetErrorReportingForTests();
 });
 
@@ -30,6 +40,18 @@ const parsed = () => lines.map((line) => {
   expect(line.endsWith('\n')).toBe(true);
   expect(line.slice(0, -1)).not.toContain('\n');
   return JSON.parse(line) as Record<string, string>;
+});
+
+describe('stream', () => {
+  it('writes every operational line on stderr and none on stdout', () => {
+    reportAbnormality('OTP_SEND_FAILED');
+    reportSweepCompleted('patient-lifecycle-sweep');
+    reportSweepFailed('patient-lifecycle-sweep', { step: 'web_push_dispatch', code: 'PATIENT_LIFECYCLE_WEB_PUSH_DISPATCH_FAILED' });
+    reportServerProblemLine(500, 'INTERNAL_ERROR');
+    expect(parsed().map((line) => line.event)).toEqual(['hid.abnormality', 'hid.sweep.completed', 'hid.sweep.failed',
+      'hid.server_problem']);
+    expect(stdoutLines).toEqual([]);
+  });
 });
 
 describe('reportAbnormality', () => {
@@ -70,7 +92,7 @@ describe('reportAbnormality', () => {
     ]);
   });
 
-  it('never throws, even when stdout does', () => {
+  it('never throws, even when stderr does', () => {
     write.mockImplementation(() => { throw new Error('EPIPE'); });
     expect(() => reportAbnormality('OTP_SEND_FAILED')).not.toThrow();
     expect(() => reportSweepCompleted('patient-lifecycle-sweep')).not.toThrow();
@@ -157,7 +179,7 @@ describe('reportServerProblemLine', () => {
     ]);
   });
 
-  it('never throws, even when stdout does', () => {
+  it('never throws, even when stderr does', () => {
     write.mockImplementation(() => { throw new Error('EPIPE'); });
     expect(() => reportServerProblemLine(500, 'INTERNAL_ERROR')).not.toThrow();
   });

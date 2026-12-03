@@ -4,12 +4,15 @@ import { CODE_PATTERN, SQLSTATE_PATTERN } from './tags';
  * Operational log lines. Something went wrong that is not a crash (an
  * after-response email was not sent, the workload token agent is down, a
  * sweep failed), or a periodic sweep finished. Each is ONE fixed JSON line on
- * stdout, which ECS sends to the service's CloudWatch log group, where a
- * metric filter counts it and an alarm tells the operations topic. Nothing is
- * sent to a third party, and a line never carries a message, an identifier,
- * a correlation id, a status or free text: only the fixed fields below, each
- * checked against its shape. The lines are written whether or not Sentry is
- * configured.
+ * stderr. ECS (awslogs) sends stdout and stderr to the same CloudWatch log
+ * group, where a metric filter counts the line and an alarm tells the
+ * operations topic. stderr, not stdout: a script that runs service code
+ * in-process and prints its own result as JSON on stdout (the runtime
+ * verifiers the migration rehearsal parses) must not get a hid.* line mixed
+ * into that result. Nothing is sent to a third party, and a line never carries
+ * a message, an identifier, a correlation id, a status or free text: only the
+ * fixed fields below, each checked against its shape. The lines are written
+ * whether or not Sentry is configured.
  *
  *   {"event":"hid.abnormality","code":"<CODE>","sqlstate":"<SQLSTATE>"}
  *   {"event":"hid.sweep.completed","sweep":"<sweep>"}
@@ -73,7 +76,7 @@ const lastWritten = new Map<string, number>();
 
 function writeLine(fields: Record<string, string | number>): void {
   try {
-    process.stdout.write(`${JSON.stringify(fields)}\n`);
+    process.stderr.write(`${JSON.stringify(fields)}\n`);
   } catch {
     // Logging must never affect the caller.
   }

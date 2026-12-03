@@ -71,7 +71,7 @@ afterEach(async () => {
 describe('operational lines never reach Sentry', () => {
   it('sends no event for an abnormality or a failed sweep while Sentry is on', async () => {
     start();
-    const write = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const write = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
       reportAbnormality('OTP_SEND_FAILED', { sqlstate: '57P01' });
       reportSweepFailed('patient-lifecycle-sweep', { step: 'web_push_dispatch', code: 'PATIENT_LIFECYCLE_WEB_PUSH_DISPATCH_FAILED' });

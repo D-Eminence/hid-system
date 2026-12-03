@@ -12,8 +12,8 @@ import { markQoreIdDelivery } from '../identity/qoreid-delivery';
 import { AfterResponseTasks } from './after-response-tasks';
 import { DomainProblem } from './problem';
 
-// Fictional data only. Background failures and sweep runs become one fixed JSON line on stdout (CloudWatch metric
-// filters count them): a fixed code, a sweep name and step, and a SQLSTATE at most. Never the error, its message, a
+// Fictional data only. Background failures and sweep runs become one fixed JSON line on stderr, never stdout (ECS
+// sends stderr to the same CloudWatch log group, whose metric filters count them): a fixed code, a sweep name and step, and a SQLSTATE at most. Never the error, its message, a
 // correlation id, a status or anything the error names; nothing goes to a third party.
 const CORRELATION = '0b4f2f6e-3d0a-4a43-9c1e-6a1f0c1f9a10';
 const databaseError = (code: string) =>
@@ -21,23 +21,36 @@ const databaseError = (code: string) =>
 
 let write: jest.SpyInstance;
 let written: string[];
-/** The operational lines (hid.*) written to stdout, parsed. */
+let stdoutWrite: jest.SpyInstance;
+let writtenToStdout: string[];
+/** The operational lines (hid.*) written to stderr, parsed. */
 const lines = () => written.filter((line) => line.startsWith('{"event":"hid.')).map((line) => JSON.parse(line) as unknown);
 
 beforeEach(async () => {
   await resetErrorReportingForTests();
   written = [];
-  const original = process.stdout.write.bind(process.stdout);
-  write = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]) => {
+  writtenToStdout = [];
+  const original = process.stderr.write.bind(process.stderr);
+  write = jest.spyOn(process.stderr, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]) => {
     if (typeof chunk === 'string' && chunk.startsWith('{"event":"hid.')) {
       written.push(chunk);
       return true;
     }
     return (original as (...args: unknown[]) => boolean)(chunk, ...rest);
+  }) as typeof process.stderr.write);
+  const originalStdout = process.stdout.write.bind(process.stdout);
+  stdoutWrite = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string' && chunk.includes('"event":"hid.')) {
+      writtenToStdout.push(chunk);
+      return true;
+    }
+    return (originalStdout as (...args: unknown[]) => boolean)(chunk, ...rest);
   }) as typeof process.stdout.write);
 });
 afterEach(() => {
   write.mockRestore();
+  stdoutWrite.mockRestore();
+  expect(writtenToStdout).toEqual([]);
   expect(written.join('')).not.toMatch(/ada@|Key \(email\)|correlation|status/i);
   expect(written.join('')).not.toContain(CORRELATION);
 });

@@ -91,9 +91,15 @@ describe('ServerErrorReportingFilter', () => {
   });
 
   it('writes one hid.server_problem line for every answered 5xx, coded HttpExceptions included, never for a switched-off 503 or a 4xx', async () => {
+    // On stderr (the same CloudWatch log group under ECS), never on stdout.
     const lines: string[] = [];
-    const write = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    const stdoutLines: string[] = [];
+    const write = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
       lines.push(String(chunk));
+      return true;
+    });
+    const stdoutWrite = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      stdoutLines.push(String(chunk));
       return true;
     });
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
@@ -103,8 +109,10 @@ describe('ServerErrorReportingFilter', () => {
       }
     } finally {
       write.mockRestore();
+      stdoutWrite.mockRestore();
       log.mockRestore();
     }
+    expect(stdoutLines.filter((line) => line.includes('hid.'))).toEqual([]);
     const problems = lines.filter((line) => line.includes('hid.server_problem'));
     expect(problems).toEqual([
       '{"event":"hid.server_problem","status":503,"code":"UNCODED_SERVER_PROBLEM"}\n',

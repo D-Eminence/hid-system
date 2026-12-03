@@ -4,18 +4,27 @@ import type { Response } from 'express';
 import type { HidRequest } from './request-context';
 import { DomainProblem, ProblemDetailsFilter } from './problem';
 
-// Every answered 5xx, coded or not, is one fixed {"event":"hid.server_problem",...} line on stdout, which the
-// CloudWatch metric filter `{ $.event = "hid.server_problem" && $.status >= 500 }` counts. A switched-off 503 and
-// a 4xx write nothing, and the line never carries the route, the correlation id or the message.
+// Every answered 5xx, coded or not, is one fixed {"event":"hid.server_problem",...} line on stderr (ECS sends
+// stderr to the same CloudWatch log group as stdout), which the CloudWatch metric filter
+// `{ $.event = "hid.server_problem" && $.status >= 500 }` counts. Never on stdout, where a verifier script prints its
+// one JSON result. A switched-off 503 and a 4xx write nothing, and the line never carries the route, the correlation
+// id or the message.
 describe('ProblemDetailsFilter server problem line', () => {
   let lines: string[];
+  let stdoutLines: string[];
   let write: jest.SpyInstance;
+  let stdoutWrite: jest.SpyInstance;
   let logs: jest.SpyInstance[];
 
   beforeEach(() => {
     lines = [];
-    write = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    stdoutLines = [];
+    write = jest.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
       lines.push(String(chunk));
+      return true;
+    });
+    stdoutWrite = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      stdoutLines.push(String(chunk));
       return true;
     });
     logs = (['error', 'warn', 'log'] as const).map((level) =>
@@ -23,6 +32,7 @@ describe('ProblemDetailsFilter server problem line', () => {
   });
   afterEach(() => {
     write.mockRestore();
+    stdoutWrite.mockRestore();
     for (const log of logs) log.mockRestore();
   });
 
@@ -55,6 +65,7 @@ describe('ProblemDetailsFilter server problem line', () => {
       '{"event":"hid.server_problem","status":502,"code":"UPSTREAM_FAILED"}\n',
       '{"event":"hid.server_problem","status":500,"code":"INTERNAL_ERROR"}\n',
     ]);
+    expect(stdoutLines.filter((line) => line.includes('hid.'))).toEqual([]);
   });
 
   it('writes nothing for a switched-off 503 or a client error', () => {
