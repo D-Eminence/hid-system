@@ -7,7 +7,7 @@
 -- 28 November 2026 (#345, 7230720975) and the clinical owner's calls on it
 -- (#258, 7241746749), fixed on Release G (staging 75fbc62a: 0001-0154, with
 -- 0154 as signed); after his re-check (#345, 7246717864), one withdrawn
--- result counts once (N4).
+-- result counts once on a route (N4).
 --
 -- Numbers are given in release order at integration (#258, 7376330388):
 -- booked as 0159, this file is 0168, after release H's Appointments
@@ -114,12 +114,12 @@
 --      invalidation is of v2, never released, and the doctor is told from
 --      v1's entered_in_error report. The invalidation trigger leaves every
 --      result that has a route report to the reports trigger, so each
---      withdrawal is one event. One withdrawn result counts once (Rahman's
---      7246717864; the clinical owner's call): 0088 and 0090 write a report
---      for every version released on the route, so with v1 and a correction
---      v2 both released one command writes two for one test. A report is no
---      event when the latest version of its result released on the route
---      before it has another entered_in_error report: the result is
+--      withdrawal is one event. One withdrawn result counts once on a route
+--      (Rahman's 7246717864; the clinical owner's call): 0088 and 0090 write
+--      a report for every version released on the route, so with v1 and a
+--      correction v2 both released one command writes two for one test. A
+--      report is no event when the latest version of its result released on
+--      the route before it has another entered_in_error report: the result is
 --      withdrawn already since that release. So the event is the latest
 --      released version's report (0088 and 0090 write it through 0086's
 --      return when that version is current, else in the INSERT ... SELECT
@@ -162,7 +162,12 @@
 --      from the readers that test the current version. So an own
 --      invalidation of a result with a released version (the invalidated
 --      one or an earlier one) is lab_result_withdrawn to the work item's
---      requester;
+--      requester. "Counts once" holds on a route only: here each direct
+--      invalidation is an event, so with v1 released, invalidating v2
+--      (entered, never released) and then v3 (entered after that) tells
+--      the requester twice for one result, a stated limit (Rahman's
+--      7311454813, nit 4), as is a route's "released after a withdrawal,
+--      then withdrawn" above;
 --    - a result never released writes nothing and no gap.
 --    Critical notices need Seen and never merge (the critical key, on
 --    conflict nothing). The rest merge per order while unread: INSERT ... ON
