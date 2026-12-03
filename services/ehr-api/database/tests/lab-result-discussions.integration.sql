@@ -65,7 +65,8 @@
 --    naming no member (reason code other, the undo's words, never the
 --    marking clinician's ids; one system audit row each), then the two role
 --    rows out with their audit rows; the gate then hides the gated results
---    that were marked (a critical one and a name-only "R.V.S."), the list
+--    that were marked (a critical one and a name-only "Retroviral
+--    screening"), the list
 --    shows each system row as "Withdrawn by the owner-signed undo of 0179",
 --    the commands refuse, every gate row reads not discussed, the step
 --    after it finds no active mark, and a second run writes nothing. The
@@ -1101,11 +1102,13 @@ select pg_temp.lrd_report(7, 'released', 1), pg_temp.lrd_report(8, 'released', 1
        pg_temp.lrd_report(13, 'released', 1), pg_temp.lrd_report(13, 'entered_in_error', 1),
        pg_temp.lrd_report(15, 'released', 1);
 -- Patient PC (the note's changes): an Imported paper records visit at FA with no signed note (31) and one at FC with
--- a signed note (32), each with a released result; two name-only tests from finished visits, "R.V.S." (33; a
--- sensitive name, gated by lab-api by its name) and "Full blood count" (34); and an ordinary finished visit (35).
+-- a signed note (32), each with a released result; two name-only tests from finished visits, "Retroviral screening"
+-- (33; a sensitive name, gated by lab-api by its name: "R.V.S." and other dotted initials are gated by name only once
+-- 0155's list is live, which releases before 0179, and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then) and "Full
+-- blood count" (34); and an ordinary finished visit (35).
 select pg_temp.lrd_chain(31, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin', true);
 select pg_temp.lrd_chain(32, 3, 3, 3, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin', true);
-select pg_temp.lrd_chain(33, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'R.V.S.', false, true);
+select pg_temp.lrd_chain(33, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Retroviral screening', false, true);
 select pg_temp.lrd_chain(34, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Full blood count', false, true);
 select pg_temp.lrd_chain(35, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
 insert into ehr.clinical_notes (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
@@ -1460,7 +1463,7 @@ select pg_temp.lrd_case('F2 an Imported paper records visit with a signed note: 
   pg_temp.lrd_q(pg_temp.gate(3, 32), '(1,f,f)'));
 select pg_temp.lrd_case('F3 an ordinary completed visit of the same patient: finished', 'ok',
   pg_temp.lrd_q(pg_temp.gate(3, 35), '(1,t,f)'));
-select pg_temp.lrd_case('NO1 a name-only "R.V.S." from a finished visit: a gate row like any other, not discussed', 'ok',
+select pg_temp.lrd_case('NO1 a name-only "Retroviral screening" from a finished visit: a gate row like any other, not discussed', 'ok',
   pg_temp.lrd_q(pg_temp.gate(3, 33), '(1,t,f)'));
 select pg_temp.lrd_case('NO2 a name-only "Full blood count" from a finished visit: finished', 'ok',
   pg_temp.lrd_q(pg_temp.gate(3, 34), '(1,t,f)'));
@@ -1469,14 +1472,14 @@ select pg_temp.lrd_case('NO3 the list: both name-only tests with their codes nul
   || 'not finished', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('l.result_id = ''' || pg_temp.r(31) || ''', l.test_code_system, l.test_code, '
     || 'l.test_name, l.finished_visit', 3) || format(' where l.result_id in (%L, %L, %L)', pg_temp.r(31), pg_temp.r(33),
-    pg_temp.r(34)), '(f,,,"Full blood count",t)|(f,,,R.V.S.,t)|(t,http://loinc.org,718-7,Haemoglobin,f)'));
-select pg_temp.lrd_case('NO4 the name-only "R.V.S." marked', 'ok',
+    pg_temp.r(34)), '(f,,,"Full blood count",t)|(f,,,"Retroviral screening",t)|(t,http://loinc.org,718-7,Haemoglobin,f)'));
+select pg_temp.lrd_case('NO4 the name-only "Retroviral screening" marked', 'ok',
   pg_temp.lrd_q(pg_temp.mark(33, 1, 'lrd-key-0301-record', repeat('1', 64), 3), '(1,discussed,t,f)'));
 select pg_temp.as_patient(3);
 select pg_temp.lrd_case('NO5 marked: discussed, so lab-api lets it through', 'ok',
   pg_temp.lrd_q(pg_temp.gate(3, 33), '(1,t,t)'));
 select pg_temp.as_staff(1);
-select pg_temp.lrd_case('NO6 the name-only "R.V.S." mark withdrawn', 'ok',
+select pg_temp.lrd_case('NO6 the name-only "Retroviral screening" mark withdrawn', 'ok',
   pg_temp.lrd_q(pg_temp.withdraw(33, 1, 'not_yet_discussed', 'Fictional withdrawal reason seven',
     'lrd-key-0302-withdraw', repeat('2', 64), 3), '(2,withdrawn,t,f)'));
 select pg_temp.as_patient(3);
@@ -1918,10 +1921,10 @@ create function pg_temp.active_marks() returns text language sql as $f$
    where latest.kind = 'discussed';
 $f$;
 -- Two gated results marked before the undo, so the undo is seen to hide them: PA's critical result 14
--- (critical_candidate) and PC's name-only "R.V.S." 33 (a sensitive name), both from finished visits. lab-api's gate
+-- (critical_candidate) and PC's name-only "Retroviral screening" 33 (a sensitive name), both from finished visits. lab-api's gate
 -- (finished_visit and (discussed or not gated)) shows each while it is marked.
 select pg_temp.as_staff(1);
-select pg_temp.expect('C0a PA''s critical result 14 and PC''s name-only "R.V.S." marked by a doctor at FA',
+select pg_temp.expect('C0a PA''s critical result 14 and PC''s name-only "Retroviral screening" marked by a doctor at FA',
   'ok | ok',
   pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.mark(14, 1, 'lrd-key-0601-record', repeat('1', 64)),
     '(1,discussed,t,f)'), true) || ' | '
@@ -2017,7 +2020,7 @@ select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.gate(1, 14), '(1
 select pg_temp.as_patient(3);
 select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.gate(3, 33), '(1,t,f)'), false) as q179_gate33_after \gset
 select pg_temp.as_nobody();
-select pg_temp.expect('C2a2 the gate then hides the result: PA''s critical 14 and PC''s "R.V.S." finished but no longer '
+select pg_temp.expect('C2a2 the gate then hides the result: PA''s critical 14 and PC''s "Retroviral screening" finished but no longer '
   || 'discussed, so lab-api''s gate (finished and (discussed or not gated)) leaves both out',
   'ok | ok', :'q179_gate14_after' || ' | ' || :'q179_gate33_after');
 select pg_temp.as_staff(1);

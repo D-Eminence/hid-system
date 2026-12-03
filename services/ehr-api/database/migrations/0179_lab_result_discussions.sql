@@ -96,11 +96,14 @@
 -- 3. A name-only result (0156). lab.list_result_discussions returns its
 --    two codes null. Both services' gates read a null code as '' and match
 --    the test's name, so a name-only test is gated by its name, as 0156
---    says; LAB_REQUEST_NAME_ONLY_ENABLED stays off until 0155's list is
---    live (0156's header). The suite shows a name-only "R.V.S." result
+--    says. The suite shows a name-only "Retroviral screening" result
 --    listed with both codes null and its name, with a gate row like any
 --    other's (lab-api hides it by its name until it is marked), marked and
 --    withdrawn; and a name-only "Full blood count" from a finished visit.
+--    "R.V.S." and other dotted initials are gated by name only once 0155's
+--    list is live (0155 releases before 0179; this tree's list does not
+--    gate them), and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then
+--    (0156's header), so no name-only test reaches the patient before it.
 -- 4. D-F decided (the note's item 3, decision 4): the completed-visit test
 --    is encounter.status = 'completed' and not
 --    encounter.imported_paper_records, with that column pinned boolean NOT
