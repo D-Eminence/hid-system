@@ -131,7 +131,13 @@
 --      Not a count of distinct results in the merge: a notice keeps only
 --      its last event, and starts again once read. The test reads only the
 --      reports, which nothing updates or deletes (0086's no-mutation
---      trigger), so the count check below repeats it word for word. Every
+--      trigger), so the count check below repeats it word for word. Both
+--      compare the reports' recorded_at, whose default is 0086's
+--      clock_timestamp() (section 0 e pins it), so the rule assumes a
+--      database clock that never steps back: if the host's clock stepped
+--      back past a release, a withdrawn result could count twice, or a
+--      withdrawal go untold, and the count check would show either (its
+--      source rows and events differ; Rahman's 7311454813, nit 1). Every
 --      writer of a report locks the route row FOR UPDATE first and changes
 --      it before commit (the release and invalidation returns; 0088 and
 --      0090 through ehr.lock_receiving_route), so one route's reports are
@@ -267,7 +273,8 @@
 --    pharmacy.dispensings.fill_number, smallint NOT NULL); not applied yet,
 --    and none of this file's names in use; platform.legal_holds and its
 --    owner policy (as 0141); every column the bodies read, by name and type
---    (identity.patients' card columns in 0143's form); every function the
+--    (identity.patients' card columns in 0143's form), and the route
+--    reports' recorded_at default, clock_timestamp() (N4); every function the
 --    bodies call, both work-item validators and the four return functions,
 --    by md5 of their text (0154 e2's form; a function missing at its
 --    signature counts as a mismatch); the five tables' triggers exactly, as
@@ -694,6 +701,17 @@ begin
   if found_absent then
     raise exception using errcode = '55000',
       message = format('0168: a column this migration relies on is missing or of another type: %s', missing);
+  end if;
+  -- The route reports' recorded_at keeps 0086's default, clock_timestamp():
+  -- the reports trigger's early return and the count check compare it (N4).
+  if (select pg_get_expr(default_row.adbin, default_row.adrelid) from pg_attrdef default_row
+        join pg_attribute attribute_row on attribute_row.attrelid = default_row.adrelid
+             and attribute_row.attnum = default_row.adnum
+       where default_row.adrelid = 'lab.order_route_result_reports'::regclass
+         and attribute_row.attname = 'recorded_at' and not attribute_row.attisdropped)
+     is distinct from 'clock_timestamp()' then
+    raise exception using errcode = '55000',
+      message = '0168: the default of lab.order_route_result_reports.recorded_at is not 0086''s clock_timestamp()';
   end if;
   -- f. Every function the new bodies call, both work-item validators (they
   -- make the stored account the order's creator) and the four return

@@ -8,7 +8,8 @@
 -- runtime. Rahman's review of 28 November (#345, 7230720975) and the
 -- clinical owner's calls on it (#258, 7241746749) added 2g, 7g-7j, 12k,
 -- 12l, 14's count check as the release notes run it, 17h and case 18's
--- 0169 step; his re-check (#345, 7246717864) added 7k-7n. It passes on
+-- 0169 step; his re-check (#345, 7246717864) added 7k-7n, and his re-check
+-- of 1 December (#345, 7311454813) 18i. It passes on
 -- a superuser owner and on a NOSUPERUSER NOBYPASSRLS one (production's);
 -- 17a shows the difference that matters. It passes too in the rehearsal's
 -- copy given to a new NOSUPERUSER owner, where 17 first points 0096's holds
@@ -111,7 +112,9 @@
 --      trigger on the other table are each refused by section 0 (and by the
 --      post-check when left in place). On a build with 0169 (which replaces
 --      lab.validate_work_item(), pinned by 0168, and comes after it), 0169
---      is taken back first inside a savepoint and put back after;
+--      is taken back first inside a savepoint and put back after; 18i,
+--      undone: the route reports' recorded_at with another default than
+--      0086's clock_timestamp() is refused by section 0;
 --  19. SERIALIZABLE (a second transaction with a small fixture of its own):
 --      after a new notice, a merge, a critical notice, a dispensing and a
 --      reversal, the transaction holds no SIRead lock on the notices, the
@@ -2818,12 +2821,26 @@ select pg_temp.same('18h 0168 is back as it was, and lab.validate_work_item() as
   pg_temp.made_0168() || ' | ' || ((select md5(proc.prosrc) from pg_proc proc
     where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o168_validator_before')::text,
   '3 tables, 14 functions, 5 triggers, switch true | true');
+-- 18i. Section 0 e pins the route reports' recorded_at default, 0086's
+-- clock_timestamp(), which the reports trigger's early return and the count
+-- check compare (Rahman's 7311454813, nit 1): with another default section
+-- 0 refuses (the runner's one transaction then applies nothing; here psql
+-- goes on past the refusal, as in 18d-18f, and keeps it as the last error).
+-- Undone.
+savepoint recorded_at_default;
+select pg_temp.take_0168_away();
+alter table lab.order_route_result_reports alter column recorded_at set default now();
+:run0168
+select pg_temp.same('18i the route reports'' recorded_at with another default: section 0 refuses',
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE',
+  '55000 0168: the default of lab.order_route_result_reports.recorded_at is not 0086''s clock_timestamp()');
+rollback to savepoint recorded_at_default;
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 152 then
+  if currval('pg_temp.order_notices_passed') is distinct from 153 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 152;
+      currval('pg_temp.order_notices_passed'), 153;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;
