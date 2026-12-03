@@ -13766,8 +13766,11 @@ with the switch on, so no undo is needed. If one is, it is an owner-signed
 call. 0178 has no down migration.
 
 Proof: the suites `services/ehr-api/database/tests/lab-one-person-check.integration.sql`
-and `services/ehr-api/test/database/lab-one-person-demo.integration.sql`; the
-two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
+and `services/ehr-api/test/database/lab-one-person-demo.integration.sql` (its
+section 6 runs the flow at QA Hospital with the QA logins, as the owner's rule
+of 2 December 2026 asks: the QA Facility Admin switches it on, the QA Lab
+Scientist self-checks with a reason, the QA Clinician sees "checked by the
+same person", the switch goes off again); the two-session checks `services/ehr-api/scripts/lab-one-person-race-checks.mjs`;
 the services' specs (lab-api `lab-result-checks`, `lab-executions.service`,
 `lab-released-results`, `lab-verify-body.http`, `execution.dto`, `problem`,
 `health.controller`, `database.service`; identity-api

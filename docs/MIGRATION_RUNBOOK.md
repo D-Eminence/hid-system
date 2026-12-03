@@ -398,6 +398,13 @@ Its number is a booking until the coordinator's map (lane D's batch is renumbere
 number is in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a
 database without 0178, so a deploy of it before 0178 fails its health check and the running tasks stay.
 
+**Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
+not switched on by 0178. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
+QA Lab Scientist self-checks a version they entered with a reason, a doctor (the QA Clinician) sees "checked by the
+same person" and no reason, and the QA Facility Admin switches it off again. The QA logins are created
+`pending_reset` (0123) and can do this only after their first password reset. `lab-one-person-demo` (section 6)
+proves the same flow at the database, through the services' runtime roles.
+
 **Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
 own refusal test, which 0178's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.
 False means 0178 would stop with `0178: SEALED_DEMO_LAB_CHECK_NOT_DEMO` (55000, nothing applied) and hold the release
