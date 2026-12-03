@@ -199,7 +199,8 @@
 -- Then lab-api and ehr-api with the setting off, in either order; then the
 -- setting on (CDK on staging, Terraform in production); then the website.
 --
--- THE OTHER BOOKED NUMBERS (not in this tree; what moves at integration):
+-- THE OTHER FILES (0166 is in this tree; 0168, 0178-0180 and Billing's
+-- 0162 as noted):
 -- - 0166 (built, #346 at 7434da01, booked as 0156) keeps the validator at
 --   efac1507 (0166:767) and post-checks it (0166:1200); this file replaces
 --   it after 0166. 0166's undo runs only while 0166 is the newest applied
@@ -210,11 +211,11 @@
 --   lab.validate_work_item() at efac1507 (0159:428, its section 0f), locks
 --   neither ehr.lab_requests nor lab.work_items (0159:189-197, :206-209)
 --   and reads ehr.lab_requests by id, never request_group_id (0159:136).
---   It ships first, so this file's final number must sort after 0168's
---   (Rahman's review of this file, at integration): otherwise a fresh
---   install applies this file first and 0168 refuses on its pin. Numbered
---   after it, a fresh install meets 0168's pin before this file replaces
---   the body: 0168's file does not move. Its suite
+--   It ships first, and its 0168 sorts before this file's 0169, as
+--   Rahman's review of this file asked at integration (otherwise a fresh
+--   install would apply this file first and 0168 would refuse on its pin).
+--   So a fresh install meets 0168's pin before this file replaces the
+--   body, and 0168's file does not move. Its suite
 --   does: database/tests/order-notices.integration.sql takes 0168 away and
 --   runs it again (pg_temp.take_0159_away(), then :run0159, from case
 --   18b, at 5857690e), and on a build that carries this file too every
@@ -223,10 +224,11 @@
 --   At integration that suite gets what this branch gave 0166's suite
 --   (name-only-codes.integration.sql): this file taken back (the undo
 --   below, the two columns dropped too) inside a savepoint before its
---   take-away cases, and restored after them. If this file ever ships
---   before 0168, 0168's pin moves to this file's md5 (above) at
---   integration (7192223324), and its suite then needs no such step; this
---   file's own pin (efac1507) stays.
+--   take-away cases, and restored after them. Were the release order ever
+--   changed so that this file shipped before 0168, the numbers would change
+--   with it and 0168's pin would move to this file's md5 (above)
+--   (7192223324); its suite would then need no such step, and this file's
+--   own pin (efac1507) stays.
 -- - 0179 reads both tables and takes ACCESS EXCLUSIVE on lab.work_items for
 --   its whole file; it pins none of this file's objects and re-measures
 --   its pins and locks after 0166 and this file; this file pins no policy

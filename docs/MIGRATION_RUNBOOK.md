@@ -537,7 +537,7 @@ work item. Its header gives the details and the measurements.
   applied; at once when the same transaction already holds an earlier file's locks. The dry run tries again; the
   apply does not, so run the release again at a quieter time. 0169's preconditions read the catalog only and print
   no CHECK or trigger before its locks, so none of these reaches the runner's lock timeout instead.
-- **Integration with 0168.** 0169's final number must sort after 0168's (ORD-11, booked as 0159): 0169 replaces
+- **Integration with 0168.** 0169 sorts after 0168 (ORD-11, booked as 0159), as it must: 0169 replaces
   `lab.validate_work_item()`, which 0168 pins (efac1507), so a fresh build that applied 0169 first would stop at
   0168's pin. 0168's file does not change, but its suite (`database/tests/order-notices`) takes 0168 away and runs it
   again; on a build that also carries 0169, 0168's pin stops each run. That suite takes 0169 back inside a savepoint
@@ -551,7 +551,7 @@ work item. Its header gives the details and the measurements.
   (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat
   rule), and whose partial-replay refusal catches a key reused with more tests than the stored group but not with
   fewer: 0180 applies the checks itself, with `repeatedTests` rather than per-code or per-name unique indexes, and
-  its own whole-call digest covers every test (the method's docstring; 0169's header, "THE OTHER BOOKED NUMBERS").
+  its own whole-call digest covers every test (the method's docstring; 0169's header, "THE OTHER FILES").
 - **Order.** 0169 first, then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the
   setting on, then the website. ORD-6's images select the new column, so they need 0169 applied. If the apply stops
   at 0169 after an earlier file of the same release committed, hold the ORD-6 images until 0169 applies.
