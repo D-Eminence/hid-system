@@ -37,6 +37,17 @@ class ProductionSettings(unittest.TestCase):
     def setUp(self):
         self.text = PRODUCTION.read_text()
 
+    def test_only_event_dispatcher_leaves_sentry(self):
+        keys = re.findall(r"(?m)^\s*([a-z-]+)\s*=", assignment_block(self.text, "sentry_dsns"))
+        self.assertNotIn("event-dispatcher", keys)
+        # ocr-worker keeps STARTUP_FAILED, WORKER_INTERNAL_ERROR and loop-error
+        # reports until an owner decision after its alarms are proven.
+        self.assertIn("ocr-worker", keys)
+        self.assertEqual(sorted(keys), sorted([
+            "ehr-api", "identity-api", "lab-api", "notification-api", "notification-worker",
+            "ocr-api", "ocr-worker", "outreach-api", "pharmacy-api", "support-api",
+        ]))
+
     def test_cloudflare_tags_only(self):
         for name in ["cloudflare_account_tag", "cloudflare_web_analytics_site_tag"]:
             match = re.search(r'(?m)^' + name + r'\s*=\s*"([^"]*)"', self.text)
@@ -121,6 +132,26 @@ class Handover(unittest.TestCase):
                        "job_workflow_ref", "fails closed", "workflow_dispatch",
                        "StringEqualsIfExists"]:
             self.assertIn(phrase, section)
+
+    def test_sentry_removal_waits_for_delivery_proof(self):
+        text = HANDOVER.read_text()
+        section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
+        order = section[section.index("#### Order and checks"):]
+        proof = order.index("hid-production-gateway-running-tasks")
+        self.assertLess(order.index("hid-staging-abnormalities"), order.index("4. Apply 2"))
+        self.assertLess(proof, order.index("4. Apply 2"))
+        self.assertIn("hid-staging-service-task-stopped", order[:order.index("4. Apply 2")])
+        self.assertIn("Successfully executed action", order[:order.index("4. Apply 2")])
+        self.assertIn("#372", section)
+        # Apply 1's expected plan changes no task definition.
+        plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
+        self.assertIn("No task definition changes at all", plan)
+        self.assertNotIn("SENTRY_DSN", plan)
+        # ocr-worker leaves Sentry only after an alarm exists for each capture.
+        step = order[order.index("4. Apply 2"):order.index("5. Rescan")]
+        for alarm in ["hid-staging-ocr-worker-startup-failed", "hid-staging-ocr-worker-loop-errors",
+                      "hid-staging-ocr-worker-internal-errors"]:
+            self.assertIn(alarm, step)
 
 
 if __name__ == "__main__":

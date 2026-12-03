@@ -1688,8 +1688,11 @@ same plan; stop and report any other change to these resources.
    "Production: event-dispatcher leaves Sentry") of
    `feature/ops-health-alarms`: every commit of this branch but the last,
    with `sentry_dsns` unchanged. Check out that commit by its hash and plan
-   it; do not plan the branch head, which is apply 2. The last commit's
-   version of this step names the hash.
+   it; do not plan the branch head, which is apply 2. That commit is
+   `36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3` ("Handover: apply 1 is the
+   parent of the last commit; rescan needs #398 first"). If the branch is
+   rebuilt (dev merged in again), read it afresh: `git rev-parse
+   feature/ops-health-alarms~1`.
 2. Prove delivery before anything leaves Sentry, not only that the alarms
    exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
    ALARM email and, at the next evaluation, an OK email; nothing touches a
@@ -1772,6 +1775,8 @@ same plan; stop and report any other change to these resources.
 Rollback: revert this branch's commits on dev and apply. The alarms, rule,
 subscription, grants and statements go; the parameter and the secret are
 deleted (the secret after its 30-day recovery window).
+Apply 2 alone is rolled back by putting `event-dispatcher` back into
+`sentry_dsns` and applying (a new task definition revision with the DSN).
 
 ## 5. Build flow and deployment controls
 
