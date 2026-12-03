@@ -30,7 +30,7 @@ import {
 } from './name-only-codes';
 
 /*
- * Lab tests and diagnoses by name only (0156; Ola's design note on
+ * Lab tests and diagnoses by name only (0166; Ola's design note on
  * hid-system#258, 7192389223): behind LAB_REQUEST_NAME_ONLY_ENABLED and
  * DIAGNOSIS_NAME_ONLY_ENABLED, both off by default. Off, the create bodies are
  * checked exactly as before. On, the code pair may be left out, both or

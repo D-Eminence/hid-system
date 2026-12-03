@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0164",
+    "last": "0166",
     "count": 166,
     "files": [
       {
@@ -727,10 +727,6 @@
         "sha256": "dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb"
       },
       {
-        "name": "0156_name_only_lab_tests_and_diagnoses.sql",
-        "sha256": "d24574fe25a33fcb294eda60306e4fbae285c63589cd50abe9cd122629169b8e"
-      },
-      {
         "name": "0157_billing_roles_and_codes.sql",
         "sha256": "def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa"
       },
@@ -761,6 +757,10 @@
       {
         "name": "0164_emergency_department_board_access.sql",
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0166_name_only_lab_tests_and_diagnoses.sql",
+        "sha256": "526b3a1c5fa676df4c1b62517e667a181681c230391a5c8818775c0b5200ed9f"
       }
     ]
   },

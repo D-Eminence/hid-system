@@ -10,7 +10,7 @@ export class LabApiService {
   private readonly client:LabApiClient;
   constructor(workloadIdentity:ServiceWorkloadIdentityService){const environment=getEnvironment();this.client=new LabApiClient({baseUrl:environment.LAB_API_URL,timeoutMs:10_000,internalServiceToken:environment.LAB_INTERNAL_SERVICE_TOKEN,
     ...(environment.LAB_SERVICE_IDENTITY_MODE==='jwt'?{serviceAuthorizationProvider:()=>workloadIdentity.authorization('lab')}:{})});}
-  /** A request by name only carries both codes null (0156). */
+  /** A request by name only carries both codes null (0166). */
   acceptEhrOrder(context:DataAccessContext,input:LabAcceptEhrOrderInput,key:string) {return this.translate(this.client.acceptEhrOrder(input,this.context(context),key));}
   patientReleasedResults(request:HidRequest,cursor?:string,signal?:AbortSignal) {
     return this.translate(this.client.patientReleasedResults({correlationId:request.correlationId,facilityId:'',purposeOfUse:'patient-self',

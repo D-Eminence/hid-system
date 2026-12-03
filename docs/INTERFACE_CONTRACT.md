@@ -7902,9 +7902,9 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:181`). Free text is
   allowed for the name only. Until this changes, the screen should ask for a
   code, or say the diagnosis cannot be saved without one.
-- **Planned (0156, draft, not live):** with 0156 and its ehr-api, while
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api, while
   `DIAGNOSIS_NAME_ONLY_ENABLED` is on (off by default, and kept off until
-  0155's sensitive-test list build is live), a diagnosis may be
+  0165's sensitive-test list build is live), a diagnosis may be
   saved by its name only, with `codeSystem` and `code` both left out, and
   the create answer carries `codeStatus` (`EHR_PLANNED_CONTRACT.md`, ORD-9,
   "Second slice, second part"). Off, everything above holds.
@@ -8007,9 +8007,9 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   `400 VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:243`). So the
   13 tests the screen fills by name only are refused unless the clinician
   types a code.
-- **Planned (0156, draft, not live):** with 0156 and its ehr-api and
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api and
   lab-api, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on (off by default, and
-  kept off until 0155's sensitive-test list build is live), a request may
+  kept off until 0165's sensitive-test list build is live), a request may
   be saved and sent to Lab by its name only, with `testCodeSystem` and
   `testCode` both left out (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests
   by name only"). Off, everything above holds.

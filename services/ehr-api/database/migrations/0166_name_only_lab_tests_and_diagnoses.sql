@@ -1,16 +1,19 @@
--- 0156 Lab tests and diagnoses by name only (ORD-7 F3 and ORD-9 of the Akos
+-- 0166 Lab tests and diagnoses by name only (ORD-7 F3 and ORD-9 of the Akos
 -- EHR plan, lane D). The clinical owner's design note on hid-system#258
 -- (Ola, 26 November 2026, 12:34 UTC, comment 7192389223), which folds in
 -- Rahman's reviews 7167521757 and 7167526411; the planned contract's
 -- "Lab requests by name only (F3)", "Diagnoses by name only, and ICD-11
 -- codes" and "Across an ICD-11 release switch" (#321's codeStatus booking).
--- The number is a booking, given in release order at integration; no
--- migration number appears inside a function body or a CHECK, so
--- renumbering leaves every md5. This file requires 0152's and 0153's
--- objects (0001-0153 applied); it does not need 0154 or 0155. Staging
--- now carries Release G's 0154 (75fbc62a), which alters none of the six
--- tables and replaces none of the functions pinned here, so this branch
--- is built and measured on 0001-0154. It is
+-- The number was given at integration in release order (release J,
+-- #258, 7376330388): booked as 0156, it is 0166, after release I's
+-- 0001-0164 and ORD-7's 0165. No migration number appears inside a
+-- function body or a CHECK, so renumbering left every md5. This file
+-- requires 0152's and 0153's objects (0001-0153 applied); it does not
+-- need 0154 or 0165. It was built and measured on 0001-0154 (staging
+-- 75fbc62a, Release G's 0154). Staging f1c068f9 adds Appointments
+-- (0155-0156), Billing (0157-0162) and Emergency (0163-0164), which alter
+-- none of the six tables and replace none of the functions pinned here;
+-- Billing's 0162 adds a trigger on lab.work_items (below). It is
 -- released alone, never with another file (Rahman's answer 1). The
 -- declaration is signed separately.
 --
@@ -115,33 +118,34 @@
 --    auth.membership_has_permission, which the new read still calls. If
 --    another lane replaces one of these before this file ships, the pin
 --    moves to that lane's md5 at integration. No trigger set is pinned, so
---    Billing's trigger on lab.work_items (0167) does not make this file
+--    Billing's trigger on lab.work_items (0162) does not make this file
 --    refuse; it skips a null pair.
--- 0159 (ORD-11, order notices; #345) ships before this file, but is not
--- on staging 75fbc62a, so this branch cannot test with it. At #345's
--- 5857690e (0159 unchanged since b99011fd) its triggers are on
+-- 0168 (ORD-11, order notices; #345, booked as 0159) ships after this
+-- file in release J's order, and is not on staging f1c068f9, so this
+-- branch cannot test with it. At #345's 5857690e (its file, then 0159,
+-- unchanged since b99011fd) its triggers are on
 -- lab.result_releases, lab.result_invalidations, pharmacy.dispensings and
 -- pharmacy.dispensing_reversals, and its functions read ehr.lab_requests,
 -- ehr.order_routes, lab.work_items, lab.work_item_requested_tests and
 -- lab.order_route_result_reports by id, and the request's test_display,
--- but no code column. So nothing of 0159 is pinned here. Owed at
--- integration on 0159: a name-only-codes case that releases a name-only
+-- but no code column. So nothing of 0168 is pinned here. Owed at
+-- integration on 0168: a name-only-codes case that releases a name-only
 -- result and finds no row in ehr.order_notice_gaps (gaps = 0), and a
--- fresh look at 0159's functions for a code column, pinning any that
+-- fresh look at 0168's functions for a code column, pinning any that
 -- reads one.
 --
 -- SERVICE SETTINGS. Nothing changes for a service until it sends a null
 -- pair. ehr-api takes a lab request by name only while
 -- LAB_REQUEST_NAME_ONLY_ENABLED is true, and a diagnosis by name only while
 -- DIAGNOSIS_NAME_ONLY_ENABLED is true. Both stay off when this file ships,
--- and both stay off until 0155's sensitive-test list build is live (it
--- ships in 0155's images): a test or diagnosis with no code is hidden from
+-- and both stay off until 0165's sensitive-test list build is live (it
+-- ships in 0165's images): a test or diagnosis with no code is hidden from
 -- the patient's record chat by its name alone, and today's lists let
 -- dotted initials through (V.D.R.L., R.V.D., H.C.V.). A coded diagnosis is
 -- also hidden by its code, but a name-only one is not, so the diagnosis
 -- setting waits too. The note gates only the lab setting; the clinical owner
 -- confirmed on 27 November 2026 that DIAGNOSIS_NAME_ONLY_ENABLED waits for
--- 0155's list build, as LAB_REQUEST_NAME_ONLY_ENABLED does. The release:
+-- 0165's list build, as LAB_REQUEST_NAME_ONLY_ENABLED does. The release:
 -- this file alone, then ehr-api and lab-api with both settings off, then
 -- the health website and apps/ehr (this repository's staff frontend, the
 -- hid-ehr worker) at a build that reads a null pair, then the settings on.
@@ -165,11 +169,11 @@
 -- NOWAIT statement on all six tables (0145:270-271), which ALTER TABLE
 -- needs. A busy table fails the attempt at once, and the attempt gives back
 -- what it took; it is made again every 100 ms for at most 5 seconds (50
--- attempts), then 55P03 "0156: ... stayed busy for 5 seconds; nothing
+-- attempts), then 55P03 "0166: ... stayed busy for 5 seconds; nothing
 -- applied; run the release again at a quieter time". When this transaction
 -- already holds an earlier migration's locks that stop other sessions
 -- (the runner's dry run of several files), one attempt and no sleep: 55P03
--- "0156: ... so it does not wait; nothing applied; ..." at once. Both are
+-- "0166: ... so it does not wait; nothing applied; ..." at once. Both are
 -- the runner's busy refusal, so a dry run rolls back and tries again
 -- (dry-run-attempts.mjs). No catalogue list is locked: N2 and N3 are
 -- plpgsql with no %ROWTYPE or %TYPE, so creating them opens no table.
@@ -179,7 +183,7 @@
 -- section 0 prints a CHECK: pg_get_constraintdef opens the table it prints
 -- for, so behind DDL on one of the six it would wait for the runner's
 -- lock_timeout and fail with the server's message, which the dry run does
--- not retry (Rahman's 7231134551, item 7; 0158's 935dc278). The printed
+-- not retry (Rahman's 7231134551, item 7; 0169's 935dc278). The printed
 -- definitions are compared in section 1b, under section 1's locks.
 -- What waits while the locks are held, from section 1 to commit: every read
 -- and write of the six tables, whatever the statement, and every read whose
@@ -199,7 +203,7 @@
 -- and through lab.context_allows 4 on lab.imported_evidence and
 -- lab.imported_observations, Lab's imported evidence. Whether such a
 -- statement waits depends on the rows it meets. Measured on 0001-0154
--- behind 0156's open transaction (cross-facility route access off,
+-- behind 0166's open transaction (cross-facility route access off,
 -- lock_timeout 1 s, each statement run): a count(*) as the Pharmacy runtime
 -- at the pharmacy waited on pharmacy.work_items (one routed item, no
 -- consent) and on pharmacy.outbox_events (one row, no consent), and as the
@@ -292,7 +296,7 @@
 -- or write waits for. The deploy tool runs only the runner's plan, dry run
 -- and apply tasks (scripts/production_deployment.py, no shell in the task),
 -- so this is a step by hand, in the release runbook
--- (docs/MIGRATION_RUNBOOK.md, "Before 0156"):
+-- (docs/MIGRATION_RUNBOOK.md, "Before 0166"):
 -- - where: every environment whose six tables hold rows (production and
 --   staging);
 -- - who: the release operator, connected as the role that owns the six
@@ -327,19 +331,19 @@
 -- deleted in the six tables while this file ran. That view counts the
 -- whole transaction, so section 0 keeps the counts it finds (an earlier
 -- file's writes, in a dry run of several files) in a setting for this
--- transaction only (hid.m0156_writes), and section 9 compares with them.
+-- transaction only (hid.m0166_writes), and section 9 compares with them.
 -- The size bound needs no such baseline.
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
 -- rehearsal's, the suites' (psql inside BEGIN), or psql --single-transaction
 -- (-1) with ON_ERROR_STOP. 0096 has the same dependency. Under plain
 -- psql -f each statement commits on its own, and section 0's mark
--- (hid.m0156_writes) is gone by section 1: section 1 then refuses before
--- any lock or change (55000 "0156: runs only inside one transaction ...;
+-- (hid.m0166_writes) is gone by section 1: section 1 then refuses before
+-- any lock or change (55000 "0166: runs only inside one transaction ...;
 -- nothing applied"), and with ON_ERROR_STOP psql stops there. Without
 -- ON_ERROR_STOP psql goes on: sections 3-8 would each commit, and section 9
--- refuses with a "0156: " 55000 that says so. That leaves the schema
--- changed with no ledger row, and the runner then answers "0156: already
+-- refuses with a "0166: " 55000 that says so. That leaves the schema
+-- changed with no ledger row, and the runner then answers "0166: already
 -- applied"; the owner decides from there (the undo below, or a ledger row
 -- by hand). Do not run it that way.
 -- In a fresh install a table that an
@@ -349,67 +353,67 @@
 -- commands, 6 routes, 3 work items and 3 requested tests (measured in a
 -- simulated RDS install: 8-24 KiB a table, reltuples -1 but on
 -- ehr.lab_requests, which a later index build counts). Section 2 lets them
--- through, and 0156 applied there through the runner. So no file booked
--- before 0156 has to end with ANALYZE of a table it wrote: the earlier
+-- through, and 0166 applied there through the runner. So no file booked
+-- before 0166 has to end with ANALYZE of a table it wrote: the earlier
 -- draft's rule that one must is gone. Two things on a new RDS database are
 -- not the size bound's: an install of every file at once stops at 0102
--- whatever 0156 says (SEALED_DEMO_STORY_LOGINS_NOT_READY, until the owner
--- resets the demo logins); and after that, a dry run of 0102 and 0156 in
+-- whatever 0166 says (SEALED_DEMO_STORY_LOGINS_NOT_READY, until the owner
+-- resets the demo logins); and after that, a dry run of 0102 and 0166 in
 -- one transaction stops at section 4's ALTER TABLE ehr.order_routes (55006:
 -- 0102's routes leave deferred trigger events pending until commit), while
--- the apply, a transaction a file, goes on. So there too 0156 goes in a
+-- the apply, a transaction a file, goes on. So there too 0166 goes in a
 -- release of its own, after 0102.
 --
 -- UNDO (by hand only, owner-signed; only before any name-only row is
--- saved, and only while 0156 is the newest applied file that needs it).
+-- saved, and only while 0166 is the newest applied file that needs it).
 -- Run as the role that owns the six tables (the migration role), with psql
 -- and ON_ERROR_STOP, each step's transactions as written. Amazon RDS has no
 -- superuser and no BYPASSRLS role, and none is needed. In order:
 -- 1. Both settings off (LAB_REQUEST_NAME_ONLY_ENABLED and
 --    DIAGNOSIS_NAME_ONLY_ENABLED false, ehr-api restarted). The catalogue
 --    status reports them from the settings alone, so with one still on over
---    a schema without 0156 the website offers "Use as written" and the save
+--    a schema without 0166 the website offers "Use as written" and the save
 --    fails on NOT NULL (23502, which ehr-api answers as a 500).
 -- 2. Step 0, check first. It changes nothing; it stops the undo when a
---    later file needs 0156 or a name-only row is saved.
+--    later file needs 0166 or a name-only row is saved.
 -- 3. Step a, then step b.
--- 4. 0156's two lines out of runtime-grants.sql (the GRANT and the REVOKE
+-- 4. 0166's two lines out of runtime-grants.sql (the GRANT and the REVOKE
 --    on ehr.catalog_diagnosis_listed) before the next role bootstrap, not
 --    merely in the same release: the GRANT has no guard, so with the
 --    function dropped the bootstrap fails with 42883 until they go.
 -- The ledger row stays.
 -- Later files first (the clinical owner's call on #258, 7241746749;
--- Rahman's 7230409912, item 6). The undo runs only while 0156 is the
--- newest applied file that needs it. 0158 (ORD-6 groups, #350; its final
+-- Rahman's 7230409912, item 6). The undo runs only while 0166 is the
+-- newest applied file that needs it. 0169 (ORD-6 groups, #350; its final
 -- number is given at integration, and its file ends
--- _lab_request_groups.sql), 0179 and 0180 build on 0156, and 0180 may call
+-- _lab_request_groups.sql), 0179 and 0180 build on 0166, and 0180 may call
 -- ehr.catalog_diagnosis_listed, which this undo drops; any later file that
--- requires 0156 says so in its header. Undone after 0158, 0156's undo
--- leaves a state no file can move forward from: 0158 refuses to run again
--- ("0001-0153 and 0156 must be applied first"), and 0156 refuses its own
--- pin on lab.validate_work_item(), whose body is then 0158's. So with such
--- a file applied, undo it first by its own undo, or do not undo 0156.
--- 0158's undo (its header) drops its guard, the trigger
+-- requires 0166 says so in its header. Undone after 0169, 0166's undo
+-- leaves a state no file can move forward from: 0169 refuses to run again
+-- ("0001-0153 and 0166 must be applied first"), and 0166 refuses its own
+-- pin on lab.validate_work_item(), whose body is then 0169's. So with such
+-- a file applied, undo it first by its own undo, or do not undo 0166.
+-- 0169's undo (its header) drops its guard, the trigger
 -- lab_requests_group_fixed and ehr.lab_request_group_fixed(), and puts
--- back 0156's lab.validate_work_item() (md5
+-- back 0166's lab.validate_work_item() (md5
 -- efac15072e0a6e68dff199026ff6f73e). Its two request_group_id columns stay,
 -- with the groups written, and so does its ledger row. So step 0a takes
--- 0158 as undone when its row is there but its guard is gone and the
--- validator is 0156's, whether its columns stay or were dropped since
--- (Rahman's 7231133313, undo nits). With 0158 applied: 0158's undo, then
--- this one; afterwards 0156 applies again, and 0158 again once its columns
--- are dropped (0158's own rule).
--- Step 0a, the ledger: it refuses (55000) on 0158 (unless undone), 0179 or
--- 0180, then lists every applied file after 0156; read each one's header,
--- and stop if it requires 0156.
---   do $undo0156$
+-- 0169 as undone when its row is there but its guard is gone and the
+-- validator is 0166's, whether its columns stay or were dropped since
+-- (Rahman's 7231133313, undo nits). With 0169 applied: 0169's undo, then
+-- this one; afterwards 0166 applies again, and 0169 again once its columns
+-- are dropped (0169's own rule).
+-- Step 0a, the ledger: it refuses (55000) on 0169 (unless undone), 0179 or
+-- 0180, then lists every applied file after 0166; read each one's header,
+-- and stop if it requires 0166.
+--   do $undo0166$
 --   declare
 --     later text;
 --   begin
 --     select string_agg(ledger.version, ', ' order by ledger.version) into later
 --       from migration.schema_migrations ledger
---      where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
---        and (left(ledger.version, 4) in ('0158', '0179', '0180')
+--      where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
+--        and (left(ledger.version, 4) in ('0169', '0179', '0180')
 --             or ledger.version like '%\_lab\_request\_groups.sql')
 --        and not (ledger.version like '%\_lab\_request\_groups.sql'
 --                 and to_regprocedure('ehr.lab_request_group_fixed()') is null
@@ -421,12 +425,12 @@
 --                     = 'efac15072e0a6e68dff199026ff6f73e');
 --     if later is not null then
 --       raise exception using errcode = '55000',
---         message = 'undo 0156: ' || later || ' needs 0156; undo it first, or do not undo 0156';
+--         message = 'undo 0166: ' || later || ' needs 0166; undo it first, or do not undo 0166';
 --     end if;
 --   end
---   $undo0156$;
+--   $undo0166$;
 --   select ledger.version from migration.schema_migrations ledger
---    where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
+--    where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
 --    order by ledger.version;
 -- Step 0b, a row whose code pair is null, in each of the six tables. The
 -- six force row security, and as their NOSUPERUSER NOBYPASSRLS owner the
@@ -583,7 +587,7 @@
 -- 20,000 routes for 42.7 ms in review), and all of step b's statements
 -- about 7 ms. The six tables, their constraints, both functions, their
 -- grants and comments then matched 0001-0153's exactly; that is on
--- 0001-0154 with no file after 0156 (the suite's A3 and A6).
+-- 0001-0154 with no file after 0166 (the suite's A3 and A6).
 -- The suites: services/ehr-api/database/tests/name-only-codes and
 -- diagnosis-release-switch, which the migration rehearsal (CI) and
 -- check:db run on every build, as for every suite in that directory.
@@ -638,7 +642,7 @@ begin
   if to_regclass('ehr.catalog_versions') is null or to_regclass('ehr.catalog_diagnoses') is null
      or to_regclass('ehr.clinician_recent_diagnoses') is null
      or to_regprocedure('ehr.recent_diagnoses(integer)') is null then
-    raise exception using errcode = '55000', message = '0156: 0001-0153 (0152 and 0153) must be applied first';
+    raise exception using errcode = '55000', message = '0166: 0001-0153 (0152 and 0153) must be applied first';
   end if;
   -- b. Already applied, read in the catalog only (printing a CHECK opens its table, section 1b): the ten columns
   -- nullable, the five pair CHECKs by name, validated, on their pair (conkey), the route's kind check validated, and
@@ -672,7 +676,7 @@ begin
          = '034774a650aacf33a366e186d15cd5d7'
      and (select md5(proc.prosrc) from pg_proc proc
            where proc.oid = to_regprocedure('ehr.catalog_diagnosis_listed(text,text)')) = '28048d5d87de33e9f03e71a93024d214' then
-    raise exception using errcode = '55000', message = '0156: already applied';
+    raise exception using errcode = '55000', message = '0166: already applied';
   end if;
   -- c. The code columns as 0001-0153 left them: text; NOT NULL but on ehr.order_routes, whose pair is nullable.
   -- Only these columns and their constraints are read, so other lanes' additions to the six tables pass.
@@ -695,7 +699,7 @@ begin
                         and attribute_row.atttypid = 'text'::regtype
                         and attribute_row.attnotnull = expected.not_null);
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: these columns are not as 0001-0153 left them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: these columns are not as 0001-0153 left them: ' || mismatch;
   end if;
   -- d. The constraints on the twelve code columns, exactly, in the catalog only: the length CHECKs and 0086's route
   -- kind check by name, kind, the columns they read (conkey) and validated. None of this file's names exists. Their
@@ -732,11 +736,11 @@ begin
    where found.conname is null or expected.conname is null;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0156: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
+      message = '0166: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
   end if;
   if exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
               where namespace.nspname = 'ehr' and proc.proname = 'catalog_diagnosis_listed') then
-    raise exception using errcode = '55000', message = '0156: a function ehr.catalog_diagnosis_listed already exists';
+    raise exception using errcode = '55000', message = '0166: a function ehr.catalog_diagnosis_listed already exists';
   end if;
   -- e. The columns N2 and N3 read in 0149's and 0152's tables.
   select string_agg(expected.table_name || '.' || expected.column_name, ', ') into mismatch
@@ -749,7 +753,7 @@ begin
                         and attribute_row.attname = expected.column_name and not attribute_row.attisdropped
                         and format_type(attribute_row.atttypid, attribute_row.atttypmod) = expected.type_name);
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: these catalogue columns are not as 0149 and 0152 made them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: these catalogue columns are not as 0149 and 0152 made them: ' || mismatch;
   end if;
   -- f. The pins: 0153's read (replaced here), and every function this file calls or relies on (see the header).
   select string_agg(expected.signature, ', ') into mismatch
@@ -789,7 +793,7 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: these functions are not as 0001-0153 left them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: these functions are not as 0001-0153 left them: ' || mismatch;
   end if;
   if not exists (select 1 from pg_proc proc
                   where proc.oid = 'ehr.recent_diagnoses(integer)'::regprocedure and proc.prosecdef
@@ -797,13 +801,13 @@ begin
                     and proc.proowner = (select relation.relowner from pg_class relation
                                           where relation.oid = 'ehr.catalog_versions'::regclass)
                     and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
-    raise exception using errcode = '55000', message = '0156: 0153''s ehr.recent_diagnoses is not as 0153 made it';
+    raise exception using errcode = '55000', message = '0166: 0153''s ehr.recent_diagnoses is not as 0153 made it';
   end if;
   -- g. The six tables' writes so far in this transaction (an earlier file's, in a dry run of several files), kept
   -- for this transaction only, so that section 9 counts only what is written while this file runs.
   -- It is also the mark that sections 1 and 9 look for: set for this transaction only, it is gone in a later
   -- statement that runs in a transaction of its own.
-  perform set_config('hid.m0156_writes',
+  perform set_config('hid.m0166_writes',
     coalesce((select jsonb_object_agg(statistics.relid::text,
                                       statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del)::text
                 from pg_stat_xact_user_tables statistics
@@ -831,9 +835,9 @@ declare
 begin
   -- One transaction only: section 0's mark is set for its transaction alone, so without it each statement of this
   -- file would commit on its own (plain psql -f). Refused here, before any lock or change.
-  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+  if coalesce(current_setting('hid.m0166_writes', true), '') = '' then
     raise exception using errcode = '55000',
-      message = '0156: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+      message = '0166: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
         || 'nothing applied';
   end if;
   loop
@@ -846,14 +850,14 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0156: ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, '
+          message = '0166: ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, '
             || 'lab.work_item_requested_tests or lab.order_route_result_reports is busy, and this transaction '
             || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
             || 'again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0156: ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, '
+          message = '0166: ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, '
             || 'lab.work_item_requested_tests or lab.order_route_result_reports stayed busy for 5 seconds; nothing '
             || 'applied; run the release again at a quieter time';
       end if;
@@ -903,7 +907,7 @@ begin
    where found.conname is null or expected.conname is null;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0156: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
+      message = '0166: the constraints on the code columns are not as 0001-0153 left them: ' || mismatch;
   end if;
 end
 $$;
@@ -928,10 +932,10 @@ begin
           or (relation.reltuples < 0 and pg_relation_size(relation.oid) > 2147483648));
   if too_large is not null then
     raise exception using errcode = '55000',
-      message = '0156: too large to validate here: ' || too_large || '; nothing applied',
+      message = '0166: too large to validate here: ' || too_large || '; nothing applied',
       hint = 'The bound is 5,000,000 rows for an analysed table and 2 GiB (2147483648 bytes) on disk for one never '
         || 'analysed (reltuples -1); ANALYZE gives a never-analysed table its row count (docs/MIGRATION_RUNBOOK.md, '
-        || '"Before 0156"). Above the bound the pair checks go in NOT VALID with a follow-up file.';
+        || '"Before 0166"). Above the bound the pair checks go in NOT VALID with a follow-up file.';
   end if;
   -- The hold's 1 s rule: the six scans run in one hold, and each takes time by its heap's pages. Each table's pages
   -- are the larger of pg_class.relpages and its file's size now (relpages lags as reltuples does; the file's size
@@ -943,10 +947,10 @@ begin
                           'lab.order_route_result_reports'::regclass);
   if total_pages > 170000 then
     raise exception using errcode = '55000',
-      message = format('0156: too long to validate here: the six tables hold %s pages together, above 170000 (the '
+      message = format('0166: too long to validate here: the six tables hold %s pages together, above 170000 (the '
         || 'hold''s 1 s rule); nothing applied', total_pages),
       hint = 'VALIDATE scans every page of the six under the locks. Above 170,000 pages (about 1.3 GiB) the hold '
-        || 'could pass 1 s; the pair checks then go in NOT VALID with a follow-up file (0156''s header, THE SIZE BOUND).';
+        || 'could pass 1 s; the pair checks then go in NOT VALID with a follow-up file (0166''s header, THE SIZE BOUND).';
   end if;
 end
 $$;
@@ -1096,9 +1100,9 @@ $$;
 
 -- 8. Comments.
 comment on function ehr.catalog_diagnosis_listed(text, text) is
-  '0156 (ORD-9): whether an ICD-11 code is in the active ICD-11 release (a post-coordinated code with & or / on its first code); null while no release is active, and for any other code system or no code (codeStatus not_checked).';
+  '0166 (ORD-9): whether an ICD-11 code is in the active ICD-11 release (a post-coordinated code with & or / on its first code); null while no release is active, and for any other code system or no code (codeStatus not_checked).';
 comment on function ehr.recent_diagnoses(integer) is
-  '0153, 0156 (ORD-9): the session''s membership''s diagnosis picks at its facility, newest first, at most limit (1-50); none without ehr.diagnosis.write. While an ICD-11 release is active, an ICD-11 pick comes back with the release''s current title (a post-coordinated one, matched on its first code, keeps its display), and one the release does not hold is left out; every other pick, and every pick while no release is active, as stored. 22023 RECENT_DIAGNOSES_INVALID for a limit outside 1-50.';
+  '0153, 0166 (ORD-9): the session''s membership''s diagnosis picks at its facility, newest first, at most limit (1-50); none without ehr.diagnosis.write. While an ICD-11 release is active, an ICD-11 pick comes back with the release''s current title (a post-coordinated one, matched on its first code, keeps its display), and one the release does not hold is left out; every other pick, and every pick while no release is active, as stored. 22023 RECENT_DIAGNOSES_INVALID for a limit outside 1-50.';
 
 -- 9. Post-checks (55000).
 do $$
@@ -1120,7 +1124,7 @@ begin
                ('lab.order_route_result_reports'::regclass, 'test_code_system'),
                ('lab.order_route_result_reports'::regclass, 'test_code'),
                ('ehr.order_routes'::regclass, 'test_code_system'), ('ehr.order_routes'::regclass, 'test_code'))) <> 12 then
-    raise exception using errcode = '55000', message = '0156: a code column is not nullable';
+    raise exception using errcode = '55000', message = '0166: a code column is not nullable';
   end if;
   -- The constraints on the twelve code columns, exactly: the length CHECKs as before, the five pair CHECKs and
   -- the new route kind check, each validated.
@@ -1157,7 +1161,7 @@ begin
          and expected.definition_md5 = found.definition_md5 and found.contype = 'c' and found.convalidated
    where found.conname is null or expected.conname is null;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: the constraints on the code columns are not as made: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: the constraints on the code columns are not as made: ' || mismatch;
   end if;
   -- Both functions exactly: body, owner, definer, STABLE, boolean or 0153's columns, search_path.
   if (select count(*) from pg_proc proc
@@ -1170,7 +1174,7 @@ begin
                and proc.proretset
                and pg_get_function_result(proc.oid) = 'TABLE(code_system text, code text, display text, '
                    || 'last_used_at timestamp with time zone, use_count integer)'))) <> 2 then
-    raise exception using errcode = '55000', message = '0156: ehr.catalog_diagnosis_listed or ehr.recent_diagnoses is not as made';
+    raise exception using errcode = '55000', message = '0166: ehr.catalog_diagnosis_listed or ehr.recent_diagnoses is not as made';
   end if;
   -- EXECUTE: the owner and the two runtimes only, each runtime that exists holding it.
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
@@ -1183,7 +1187,7 @@ begin
                                     ('ehr.recent_diagnoses(integer)'::regprocedure)) function_row(oid)
                  where role_row.rolname in ('hid_ehr_runtime', 'hid_schema_test_runtime')
                    and not has_function_privilege(role_row.oid, function_row.oid, 'EXECUTE')) then
-    raise exception using errcode = '55000', message = '0156: EXECUTE on ehr.catalog_diagnosis_listed or ehr.recent_diagnoses is not as made';
+    raise exception using errcode = '55000', message = '0166: EXECUTE on ehr.catalog_diagnosis_listed or ehr.recent_diagnoses is not as made';
   end if;
   -- The pins unchanged (0153's read is replaced, so it is not here).
   select string_agg(expected.signature, ', ') into mismatch
@@ -1221,14 +1225,14 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: these functions changed: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: these functions changed: ' || mismatch;
   end if;
   -- No row of the six tables inserted, updated or deleted while this file ran (it has no DML): the counts against
   -- section 0's, so an earlier file's writes in the same transaction are not counted. Without section 0's counts
   -- this file did not run inside one transaction (section 1 refuses that, but psql without ON_ERROR_STOP goes on).
-  if coalesce(current_setting('hid.m0156_writes', true), '') = '' then
+  if coalesce(current_setting('hid.m0166_writes', true), '') = '' then
     raise exception using errcode = '55000',
-      message = '0156: section 0''s counts are gone, so this file did not run inside one transaction; what ran before '
+      message = '0166: section 0''s counts are gone, so this file did not run inside one transaction; what ran before '
         || 'this check is committed and no ledger row is written (see the header, "One transaction")';
   end if;
   select string_agg(statistics.relid::regclass::text, ', ' order by statistics.relid::regclass::text) into mismatch
@@ -1237,9 +1241,9 @@ begin
                               'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
                               'lab.order_route_result_reports'::regclass)
      and statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del
-         > coalesce((current_setting('hid.m0156_writes', true)::jsonb ->> statistics.relid::text)::bigint, 0);
+         > coalesce((current_setting('hid.m0166_writes', true)::jsonb ->> statistics.relid::text)::bigint, 0);
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0156: rows were written while this file ran: ' || mismatch;
+    raise exception using errcode = '55000', message = '0166: rows were written while this file ran: ' || mismatch;
   end if;
 end
 $$;

@@ -87,7 +87,7 @@ interface VisitRow extends QueryResultRow {
   id: string; encounterNumber?: string | null; encounterType: string; status: string; startedAt: Date;
   endedAt: Date | null; chiefComplaint?: string | null; importedPaperRecords: boolean;
 }
-/** codeSystem and code are both null for a diagnosis saved by its name only (0156). */
+/** codeSystem and code are both null for a diagnosis saved by its name only (0166). */
 interface ProblemRow extends QueryResultRow {
   id: string; encounterId: string; codeSystem: string | null; code: string | null; display: string; clinicalStatus: string;
   verificationStatus: string; onsetAt: Date | null; notes: string | null; createdAt: Date;
@@ -102,7 +102,7 @@ export interface Medication {
 interface MedicationRow extends QueryResultRow, Omit<Medication, 'startsOn' | 'endsOn'> {
   startsOn: Date | string | null; endsOn: Date | string | null;
 }
-/** testCodeSystem and testCode are both null for a test ordered by its name only (0156). */
+/** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
 interface LabRequestRow extends QueryResultRow {
   id: string; encounterId: string; testCodeSystem: string | null; testCode: string | null; testDisplay: string;
   priority: string;

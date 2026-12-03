@@ -49,7 +49,7 @@ export class CreateConsultationDto {
 }
 
 /**
- * The same body while DIAGNOSIS_NAME_ONLY_ENABLED is on (0156): each diagnosis
+ * The same body while DIAGNOSIS_NAME_ONLY_ENABLED is on (0166): each diagnosis
  * may leave out its code pair, both or neither (CreateDiagnosisNameOnlyDto;
  * DIAGNOSIS_CODE_INCOMPLETE otherwise, CreateConsultationBodyPipe). Off, the
  * body is checked against CreateConsultationDto as before. The four parts and
@@ -81,5 +81,5 @@ export class CreateConsultationNameOnlyDto {
   diagnoses?: CreateDiagnosisNameOnlyDto[];
 }
 
-/** The body a consultation carries: today's, or (0156, while on) with diagnoses by name only. */
+/** The body a consultation carries: today's, or (0166, while on) with diagnoses by name only. */
 export type CreateConsultationInput = CreateConsultationDto | CreateConsultationNameOnlyDto;

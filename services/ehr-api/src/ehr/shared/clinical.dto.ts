@@ -298,7 +298,7 @@ export class CreateVitalCorrectionDto extends VersionedUpdateDto {
 /**
  * A new diagnosis's fields other than its code pair, shared by
  * CreateDiagnosisDto (the pair required, as before) and
- * CreateDiagnosisNameOnlyDto (0156). Each subclass declares its pair, so its
+ * CreateDiagnosisNameOnlyDto (0166). Each subclass declares its pair, so its
  * checks run first and a refusal lists the fields in the same order as before.
  */
 export abstract class DiagnosisDetailsDto {
@@ -342,7 +342,7 @@ export class CreateDiagnosisDto extends DiagnosisDetailsDto {
 }
 
 /**
- * A new diagnosis whose code pair may be left out (0156, ORD-9): codeSystem
+ * A new diagnosis whose code pair may be left out (0166, ORD-9): codeSystem
  * and code are both given or both left out (DIAGNOSIS_CODE_INCOMPLETE,
  * CreateDiagnosisBodyPipe); display is still required. Used only while
  * DIAGNOSIS_NAME_ONLY_ENABLED is on. Off, a body is checked against
@@ -363,7 +363,7 @@ export class CreateDiagnosisNameOnlyDto extends DiagnosisDetailsDto {
   code?: string;
 }
 
-/** The body a diagnosis create carries: with its code, or (0156, while on) by name only. */
+/** The body a diagnosis create carries: with its code, or (0166, while on) by name only. */
 export type CreateDiagnosisInput = CreateDiagnosisDto | CreateDiagnosisNameOnlyDto;
 
 export class UpdateDiagnosisDto extends VersionedUpdateDto {
@@ -622,7 +622,7 @@ export class SendLabRequestToLabDto {
 /**
  * A new lab request's fields other than its test code pair, shared by
  * CreateLabRequestDto (the pair required, as before) and
- * CreateLabRequestNameOnlyDto (0156). Each subclass declares its pair, so its
+ * CreateLabRequestNameOnlyDto (0166). Each subclass declares its pair, so its
  * checks run first and a refusal lists the fields in the same order as before.
  */
 export abstract class LabRequestDetailsDto {
@@ -671,7 +671,7 @@ export class CreateLabRequestDto extends LabRequestDetailsDto {
 }
 
 /**
- * A new lab request whose test code pair may be left out (0156, ORD-7 F3):
+ * A new lab request whose test code pair may be left out (0166, ORD-7 F3):
  * testCodeSystem and testCode are both given or both left out
  * (LAB_TEST_CODE_INCOMPLETE, CreateLabRequestBodyPipe); testDisplay is still
  * required. Used only while LAB_REQUEST_NAME_ONLY_ENABLED is on. Off, a body
@@ -692,7 +692,7 @@ export class CreateLabRequestNameOnlyDto extends LabRequestDetailsDto {
   testCode?: string;
 }
 
-/** The body a lab request create carries: with its test code, or (0156, while on) by name only. */
+/** The body a lab request create carries: with its test code, or (0166, while on) by name only. */
 export type CreateLabRequestInput = CreateLabRequestDto | CreateLabRequestNameOnlyDto;
 
 export class UpdateLabRequestDto extends OptionalReasonVersionedUpdateDto {

@@ -1954,11 +1954,11 @@ file.
     COMMIT, the loader still ends with exit 1 and "nothing loaded" and
     leaves nothing, and the same load then loads.
 
-### Lab requests by name only (F3; 0156, draft, not live)
+### Lab requests by name only (F3; 0166, draft, not live)
 
 Built on 27 Nov 2026 (lane D) as Ola's design note on hid-system#258
 (7192389223, with Rahman's reviews 7167521757 and 7167526411) sets out,
-together with ORD-9's diagnoses by name only. 0156's database part, its
+together with ORD-9's diagnoses by name only. 0166's database part, its
 release, the "one way once used" rule and its undo are in ORD-9's
 "Second slice, second part" below; this part is the lab request's.
 
@@ -1966,11 +1966,11 @@ release, the "one way once used" rule and its undo are in ORD-9's
   Off, the lab request routes are exactly as today: a request with no code
   gets today's `400 VALIDATION_FAILED`, word for word. The catalogue
   status's `labTestNameOnly` is this setting.
-- **It stays off until 0155's sensitive-test list build is live.** A test
+- **It stays off until 0165's sensitive-test list build is live.** A test
   with no code is hidden from the patient's record chat by its name alone,
   and today's list lets dotted initials (R.V.S., V.D.R.L., H.C.V.) and the
-  HIV rapid-test kit names through. That build ships in 0155's PR and
-  images (Ola's note, "Privacy gate for facility lab tests"); 0156 does
+  HIV rapid-test kit names through. That build ships in 0165's PR and
+  images (Ola's note, "Privacy gate for facility lab tests"); 0166 does
   not change the list.
 - **On:** `POST .../encounters/:encounterId/lab-requests` takes
   `testCodeSystem` and `testCode` as optional, both or neither.
@@ -1985,26 +1985,26 @@ release, the "one way once used" rule and its undo are in ORD-9's
     Idempotency-Key digest, so a retry across the switch replays.
 - **Sending it to this facility's lab** (on create, on activate or resume,
   and `POST .../:requestId/lab-work-item`) carries both codes as null.
-  lab-api's `AcceptEhrOrderDto` takes the pair both or neither from 0156's
+  lab-api's `AcceptEhrOrderDto` takes the pair both or neither from 0166's
   image on: both null (or left out) is accepted, and one without the other
   is `400 VALIDATION_FAILED` on the missing one. The work item and its
   requested test keep both null, and lab-api's answers (an execution, its
   replayed start, the released results by order) give `test: { codeSystem:
-  null, code: null, name }`. A lab-api image before 0156 refuses a null pair
+  null, code: null, name }`. A lab-api image before 0166 refuses a null pair
   (`400`); ehr-api answers that as `409 LAB_HANDOFF_REFUSED`, naming the
-  saved request. So lab-api must be at 0156's image before the setting goes
+  saved request. So lab-api must be at 0166's image before the setting goes
   on, and stays there after (ORD-9, "One way once used").
 - **Sending it to another facility's lab** (order routes) carries the nulls
-  through every step; 0156's database suite follows a name-only request
+  through every step; 0166's database suite follows a name-only request
   through each one. The route mapping already typed the codes as nullable.
 - **Billing:** a name-only test gets no automatic bill line and no "Not on
   the price list" row (Billing's lab work item trigger skips a null pair,
-  `0167:300` at #336 `f804c9e8`); the cashier adds it by hand.
+  `0162:346` at staging `f1c068f9`); the cashier adds it by hand.
 - **`@hid/api-client`:** `LabAcceptEhrOrderInput` types the order ehr-api
   sends Lab, with `testCodeSystem` and `testCode` as `string | null`.
 - **Where this differs from the plan above:**
   - The plan sets the setting "in ehr-api and lab-api together". lab-api has
-    no setting: from 0156's image it takes a pair that is both or neither,
+    no setting: from 0166's image it takes a pair that is both or neither,
     whatever ehr-api's setting, so the switch is in one place. The only
     source of a null pair is ehr-api with its setting on.
   - Six tables, not two (ORD-9's part below).
@@ -2121,7 +2121,7 @@ facility, newest first. `limit` is 1-50, default 20.
 - Picks are kept as saved across an ICD-11 release switch: a code the new
   release dropped, or an old title, is still offered, with nothing marking
   it, until the `codeStatus` slice changes the read (the second slice,
-  below, "Across an ICD-11 release switch"). 0156 changes it: an ICD-11
+  below, "Across an ICD-11 release switch"). 0166 changes it: an ICD-11
   pick then comes back with the active release's title, and a dropped code
   is left out (the second slice's second part, below).
 - The read is audited as `ehr.terminology.recent-read` with the count only.
@@ -2209,7 +2209,7 @@ facility, newest first. `limit` is 1-50, default 20.
   - Show the recent list when the field is empty, each pick's `display` as
     saved. After a release switch, until the `codeStatus` slice, that can
     be a dropped code or an old title, shown as saved with nothing marking
-    it. From 0156 an ICD-11 pick comes with the active release's title and
+    it. From 0166 an ICD-11 pick comes with the active release's title and
     a dropped code is not offered.
   - Show `display` exactly as given (WHO's licence does not allow changing
     the title). Show `matchedName` in grey, as "matched falciparum malaria".
@@ -2463,7 +2463,7 @@ live table is altered.
   `codeStatus` is built). Meanwhile the screen shows each pick's
   `display` as saved, the old title included. 0153 is not changed for
   this.
-  - **Booked, and built in 0156** (draft, not live; "Across an ICD-11
+  - **Booked, and built in 0166** (draft, not live; "Across an ICD-11
     release switch" in the second slice's second part, below: the current
     title, a dropped code left out, no in-list flag). The booking: the
     `codeStatus` slice, which alters `ehr.diagnoses`
@@ -2495,19 +2495,20 @@ live table is altered.
   0153 changes for another reason (0153 is cleared to sign at sha256
   `45faa6a7…`).
 - **Not in this slice:** diagnoses by name only and `codeStatus` (with
-  the recent read's change for a release switch, above): 0156, the next
+  the recent read's change for a release switch, above): 0166, the next
   part.
 
-### Second slice, second part: diagnoses and lab tests by name only, and `codeStatus` (0156, draft, not live)
+### Second slice, second part: diagnoses and lab tests by name only, and `codeStatus` (0166, draft, not live)
 
 Built on 27 Nov 2026 (lane D) as Ola's design note on hid-system#258
 (7192389223, with Rahman's reviews 7167521757 and 7167526411) sets out.
-The number 0156 is a booking, given in release order at integration. 0156
-needs only 0152's and 0153's objects (not 0155), and goes out alone, never
-with 0154, 0155 or any other file. ORD-7's "Lab requests by name only"
+The number 0166 was given at integration in release order (release J,
+#258; booked as 0156), after release I's 0001-0164 and ORD-7's 0165. 0166
+needs only 0152's and 0153's objects (not 0165), and goes out alone, never
+with 0154, 0165 or any other file. ORD-7's "Lab requests by name only"
 above is the lab request's part.
 
-- **Database (0156):**
+- **Database (0166):**
   - Six live tables carry a test's or a diagnosis's code pair. Each pair may
     now be empty, both codes or neither; the name stays required:
     `ehr.lab_requests`, `ehr.diagnoses`, `lab.work_items`,
@@ -2517,7 +2518,7 @@ above is the lab request's part.
     and `order_routes_kind_ck` now asks a lab request route for its name
     and both codes or neither.
   - The six are locked in one NOWAIT step with both busy refusals, each
-    starting "0156: ", which a dry run tries again; nothing before it opens
+    starting "0166: ", which a dry run tries again; nothing before it opens
     a table (its preconditions read the catalog only, and the CHECKs'
     printed definitions are compared under the locks), so DDL held on one
     of the six meets the busy refusal too. While they are held,
@@ -2525,7 +2526,7 @@ above is the lab request's part.
     work (35 policies on 16 lab tables join `lab.work_items`), and every
     write to the ten tables whose foreign keys point at the six (route
     events, accessions, test executions, pharmacy work items and others;
-    0156's header lists them). So does pharmacy-api's work, and Lab's
+    0166's header lists them). So does pharmacy-api's work, and Lab's
     imported evidence, on any row at the session's facility whose consent
     check fails (routed work, or a lapsed consent): 14 policies on 7
     pharmacy tables (`pharmacy.work_item_allows`, `pharmacy.context_allows`)
@@ -2543,7 +2544,7 @@ above is the lab request's part.
     -1) is above 2 GiB on disk (`pg_relation_size`, 2,147,483,648 bytes).
     2 GiB is 5,000,000 rows of the widest of the six (`ehr.order_routes`,
     585.3 bytes a row in a 20,000-row fictional copy: 2.73 GiB) less a
-    margin of about 27%; 0156's header gives the derivation. It also refuses
+    margin of about 27%; 0166's header gives the derivation. It also refuses
     when the six together hold more than 170,000 pages (each table's pages
     the larger of `relpages` and its file's size now; about 1.3 GiB): the
     hold's 1 s rule, checked by the file at every run, since the six scans
@@ -2568,25 +2569,26 @@ above is the lab request's part.
   - The 24 functions that copy, compare or read the pairs, or run as
     triggers on the six, are pinned by md5; each already passes a null pair
     through.
-  - 0159 (order notices, #345) ships first but is not on staging
-    `75fbc62a`. At `5857690e` no 0159 function reads a code column of the
+  - 0168 (order notices, #345, booked as 0159) ships after this file in
+    release J's order, and is not on staging `f1c068f9`. At `5857690e` no
+    function of its file reads a code column of the
     six (they read by id, and the request's `test_display`), so none is
-    pinned. Owed at integration on 0159: a `name-only-codes` case that
+    pinned. Owed at integration on 0168: a `name-only-codes` case that
     releases a name-only result with no row in `ehr.order_notice_gaps`
-    (gaps = 0), and a fresh look for a 0159 function that reads a code
+    (gaps = 0), and a fresh look for a 0168 function that reads a code
     column.
 - **Settings (ehr-api), both off by default.** Off, the routes are exactly
   as today.
   - `DIAGNOSIS_NAME_ONLY_ENABLED`: diagnoses by name only and `codeStatus`
     (this section).
   - `LAB_REQUEST_NAME_ONLY_ENABLED`: lab requests by name only (ORD-7).
-  - Both stay off until 0155's sensitive-test list build is live. A test or
+  - Both stay off until 0165's sensitive-test list build is live. A test or
     a diagnosis with no code is hidden from the patient's record chat by its
     name alone, and today's lists let dotted initials through (V.D.R.L.,
     R.V.D., H.C.V.); a coded diagnosis is also hidden by its code
     (`isSensitiveDiagnosisCode`), a name-only one is not. Ola's note gates
     only the lab setting; she confirmed on 27 November 2026 that
-    `DIAGNOSIS_NAME_ONLY_ENABLED` waits for 0155's list build too, as
+    `DIAGNOSIS_NAME_ONLY_ENABLED` waits for 0165's list build too, as
     `LAB_REQUEST_NAME_ONLY_ENABLED` does.
   - The catalogue status's `diagnosisNameOnly` and `labTestNameOnly` are the
     two settings, so the website offers "Use '<typed text>' as written" only
@@ -2613,7 +2615,7 @@ above is the lab request's part.
       code (the text before the first `&` or `/`, spaces at its ends taken
       off). The diagnosis is saved either way, with the code as typed.
   - The lookup runs in a savepoint in the save's transaction. If it fails
-    (a schema without 0156, a timeout, anything else), the diagnosis is
+    (a schema without 0166, a timeout, anything else), the diagnosis is
     saved and the answer says `not_checked`, with a warning naming the
     SQLSTATE and the correlation id only. A serialization failure in a
     SERIALIZABLE transaction is passed on, as for the recent record.
@@ -2647,17 +2649,17 @@ above is the lab request's part.
   - It ships before any second ICD-11 release is loaded.
 - **One way once used.** The first time either setting goes on in
   production is recorded, with the time, on hid-system#258 and in the next
-  declaration. After it, lab-api stays at or above 0156's image: an
+  declaration. After it, lab-api stays at or above 0166's image: an
   earlier lab-api refuses a null pair (`AcceptEhrOrderDto`). An earlier
   ehr-api and the earlier health website read the nulls safely (Rahman's
   check). `apps/ehr` (this repository's staff frontend, the hid-ehr worker)
   did not: its encounter timeline read the codes as required, so one
-  name-only row failed the whole page. From 0156's branch it reads a null
+  name-only row failed the whole page. From 0166's branch it reads a null
   pair ("No code" for a diagnosis, the priority alone for a lab request),
   so it too stays at or above that build once a setting has gone on. The
   fallback is to turn the settings off; rows already saved by name only
   keep their nulls.
-- **Release (0156 alone):**
+- **Release (0166 alone):**
   1. Recommended, not required: ANALYZE of the six tables, by hand,
      before the deploy is dispatched, in every environment whose six tables
      hold rows (production and staging). Without it the file bounds a table
@@ -2667,34 +2669,34 @@ above is the lab request's part.
      connected as the role that owns the six tables (the migration role) or
      as the database owner, and records the time and each table's
      `reltuples`, `relpages` and size in the schema declaration's evidence
-     (`docs/MIGRATION_RUNBOOK.md`, "Before 0156"). ANALYZE takes SHARE
+     (`docs/MIGRATION_RUNBOOK.md`, "Before 0166"). ANALYZE takes SHARE
      UPDATE EXCLUSIVE, which no read or write waits for; but one still
-     running when 0156 starts makes it stop after 5 seconds with the busy
+     running when 0166 starts makes it stop after 5 seconds with the busy
      refusal, nothing applied (the dry run tries again; the apply does not).
-     No file booked before 0156 has to end with ANALYZE of a table it
+     No file booked before 0166 has to end with ANALYZE of a table it
      writes (the earlier draft's rule is gone).
-  2. 0156's dry run and apply, alone.
-  3. ehr-api and lab-api at 0156's images, both settings off.
+  2. 0166's dry run and apply, alone.
+  3. ehr-api and lab-api at 0166's images, both settings off.
   4. The health website, and `apps/ehr` at a build that reads a null pair.
-  5. The settings on, with the time recorded, each only once 0155's
+  5. The settings on, with the time recorded, each only once 0165's
      sensitive-test list build is live.
-- **Undo, only before any null is saved, and only while 0156 is the newest
-  applied file that needs it** (owner-signed; 0156's header gives every
+- **Undo, only before any null is saved, and only while 0166 is the newest
+  applied file that needs it** (owner-signed; 0166's header gives every
   statement; run as the tables' owner, the migration role, since Amazon RDS
   has no superuser or BYPASSRLS role): first both settings off, since the
   catalogue status reports them from the settings alone and a name-only
-  save on a schema without 0156 fails with a 500.
+  save on a schema without 0166 fails with a 500.
   - **Later files first** (the clinical owner's call on #258, 7241746749):
-    0158 (ORD-6 groups), 0179 and 0180 build on 0156, and so may a later
+    0169 (ORD-6 groups), 0179 and 0180 build on 0166, and so may a later
     file, which says so in its header. With one applied, it is undone first
-    by its own undo, or 0156 is not undone: after 0158, 0156's undo would
-    leave a state no file can move forward from. 0158's undo drops its
-    guard and puts back 0156's validator; its two columns stay, with the
-    groups written, and so does its ledger row. The check first takes 0158
-    as undone when its guard is gone and the validator is 0156's again,
-    whether its columns stay or were dropped since; afterwards 0156 applies
-    again, and 0158 again once its columns are dropped.
-  - **Check first** (it changes nothing): the ledger, which stops on 0158
+    by its own undo, or 0166 is not undone: after 0169, 0166's undo would
+    leave a state no file can move forward from. 0169's undo drops its
+    guard and puts back 0166's validator; its two columns stay, with the
+    groups written, and so does its ledger row. The check first takes 0169
+    as undone when its guard is gone and the validator is 0166's again,
+    whether its columns stay or were dropped since; afterwards 0166 applies
+    again, and 0169 again once its columns are dropped.
+  - **Check first** (it changes nothing): the ledger, which stops on 0169
     (unless undone), 0179 or 0180 and lists every other later file to be
     read; then each of the six tables for a row whose code pair is null (on
     `ehr.order_routes`, a lab request route). The six force row security,
@@ -2719,17 +2721,17 @@ above is the lab request's part.
   - Step b, the main transaction (the six tables in one NOWAIT statement):
     SET NOT NULL first, in statements of its own, so that each skips its
     scan; then step a's checks and the five pair checks dropped (in one
-    ALTER TABLE the DROP would run first and SET NOT NULL would scan); 0156's
+    ALTER TABLE the DROP would run first and SET NOT NULL would scan); 0166's
     `order_routes_kind_ck` dropped and 0086's renamed back (no scan); 0153's
     read and its comment back; `ehr.catalog_diagnosis_listed` dropped.
-  - 0156's two lines go out of `runtime-grants.sql` before the next role
+  - 0166's two lines go out of `runtime-grants.sql` before the next role
     bootstrap, not merely in the same release: its GRANT has no guard, so
     with the function dropped the bootstrap fails with 42883 until they go.
-  - Run as written on a copy of 0001-0154 and 0156 as the NOSUPERUSER
+  - Run as written on a copy of 0001-0154 and 0166 as the NOSUPERUSER
     NOBYPASSRLS owner: the six tables and both functions then matched
-    `75fbc62a`'s build exactly, and 0156 applied again.
+    `75fbc62a`'s build exactly, and 0166 applied again.
 - **Where this differs from the plan above:** `DIAGNOSIS_NAME_ONLY_ENABLED`
-  also waits for 0155's sensitive-test list build (the note gates only the
+  also waits for 0165's sensitive-test list build (the note gates only the
   lab setting; confirmed by the clinical owner on 27 November 2026); the
   plan's two tables (`ehr.diagnoses` here, `ehr.lab_requests` and
   `lab.work_items` in ORD-7) are six; the recent read leaves a dropped code
@@ -2745,13 +2747,13 @@ above is the lab request's part.
   1 s rule is checked by the file itself, as a bound on the six tables'
   pages together (170,000), not by a measurement at pre-sign (the
   rehearsal copy is the synthetic fixture and could not show it).
-- **Not in this slice:** the sensitive-test list (0155's PR and images),
-  facility items (0155) and the website's screens.
+- **Not in this slice:** the sensitive-test list (0165's PR and images),
+  facility items (0165) and the website's screens.
 - **Checks:** the database suites `name-only-codes` (76 cases) and
   `diagnosis-release-switch` (23), in `services/ehr-api/database/tests/`,
   so that the migration rehearsal behind CI and `check:db` run them on
   every build (on the synthetic build, the non-superuser owner's copy and
-  the restore), as #345 did for 0159; by hand on a superuser and a
+  the restore), as #345 did for 0168; by hand on a superuser and a
   NOSUPERUSER NOBYPASSRLS owner; ehr-api's `diagnoses.name-only.spec.ts` (`codeStatus`,
   the lookup's failures, the replay, a name-only diagnosis in the patient's
   record chat), `name-only-codes.spec.ts` and the consultation's case;

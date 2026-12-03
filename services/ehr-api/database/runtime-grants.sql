@@ -2264,11 +2264,11 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 -- count of ED history events, and nextval. Taken back here, after them.
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
--- Lab tests and diagnoses by name only (0156, ORD-7 F3 and ORD-9 of the Akos
+-- Lab tests and diagnoses by name only (0166, ORD-7 F3 and ORD-9 of the Akos
 -- EHR plan; design note on hid-system#258, 26 November 2026), exactly as
--- 0156 grants them: whether an ICD-11 code is in the active release, for
+-- 0166 grants them: whether an ICD-11 code is in the active release, for
 -- codeStatus, to the EHR runtime and the schema test runtime. The recent
--- read (0153's, replaced by 0156 with the same columns) keeps 0153's grants
+-- read (0153's, replaced by 0166 with the same columns) keeps 0153's grants
 -- above. No table privilege changes.
 grant execute on function ehr.catalog_diagnosis_listed(text, text) to hid_ehr_runtime, hid_schema_test_runtime;
 revoke all on function ehr.catalog_diagnosis_listed(text, text) from public;

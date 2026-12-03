@@ -12,7 +12,7 @@ import { LabOrderRouteAccess,basisDetails,type LabRouteResource,type RecordActio
 interface ExecutionRow extends QueryResultRow {id:string;accession_id:string;specimen_id:string;requested_test_id:string;patient_id:string;
  facility_id:string;status:'in_progress'|'completed';method:string|null;started_at:Date;completed_at:Date|null;row_version:string;
  idempotency_key:string;request_sha256:string;completed_idempotency_key:string|null;completed_request_sha256:string|null;test_name:string;
- /** Both null for a test ordered by its name only (0156); the answers carry them as they are. */
+ /** Both null for a test ordered by its name only (0166); the answers carry them as they are. */
  test_code:string|null;test_code_system:string|null}
 interface RevisionRow extends QueryResultRow {id:string;result_id:string;execution_id:string;patient_id:string;facility_id:string;version:string;
  result_type:'numeric'|'text';numeric_value:string|null;text_value:string|null;unit:string|null;reference_range:string|null;abnormal_flag:string;

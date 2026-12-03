@@ -1,18 +1,18 @@
 \set ON_ERROR_STOP on
--- 0156 (ORD-7 F3 and ORD-9): lab tests and diagnoses by name only. The
+-- 0166 (ORD-7 F3 and ORD-9): lab tests and diagnoses by name only. The
 -- clinical owner's design note on #258 (7192389223). Rollback-only.
--- Part A runs 0156 itself, as written (psql \ir), as the runner runs it
+-- Part A runs 0166 itself, as written (psql \ir), as the runner runs it
 -- inside its transaction, and as the tables' owner (the migrator); it writes
--- no row to the six tables, as 0156's post-check requires. Part B is the
+-- no row to the six tables, as 0166's post-check requires. Part B is the
 -- data path, through the exact runtime roles and the services' statements.
 -- A. The migration:
 --   1. as the runner left it: the twelve code columns nullable, the names
 --      required; the five pair CHECKs and the route's kind check, validated;
 --      both functions (body, owner, SECURITY DEFINER, STABLE, plpgsql,
 --      search_path) and EXECUTE for the EHR and schema test runtimes only;
---   2. a second run answers "0156: already applied" (55000);
---   3. the undo of 0156's header, steps a and b (here in one transaction),
---      on 0001-0154 with no file after 0156: the ten columns NOT NULL
+--   2. a second run answers "0166: already applied" (55000);
+--   3. the undo of 0166's header, steps a and b (here in one transaction),
+--      on 0001-0154 with no file after 0166: the ten columns NOT NULL
 --      again, the constraints on the code columns 0001-0153's (0086's kind
 --      check by md5), 0153's read back (md5 48c0dbad) and no
 --      ehr.catalog_diagnosis_listed;
@@ -23,25 +23,25 @@
 --      0153 missing;
 --   5. the size bound for an analysed table: reltuples above 5,000,000
 --      refuses, exactly 5,000,000 applies. With no ANALYZE: the runbook
---      recommends it, 0156 does not need it. (The bound for a table never
+--      recommends it, 0166 does not need it. (The bound for a table never
 --      analysed, 2 GiB on disk, is pinned by dry-run-attempts.test.mjs; a
 --      table past 2 GiB takes too long to make here, so that refusal is
 --      proven outside this suite.) The hold's 1 s rule: the six tables'
 --      pages together (each the larger of relpages and its file's size)
 --      above 170,000 refuse, exactly 170,000 applies;
---   6. 0156 applies again after the undo, exactly as the runner left it,
+--   6. 0166 applies again after the undo, exactly as the runner left it,
 --      writing no row: on 0001-0154 (0001-0153 and Release G's 0154), with
---      no later file that requires 0156 (after 0158, say, it would not:
+--      no later file that requires 0166 (after 0169, say, it would not:
 --      the header's step 0a stops that undo, case B8e);
 --   7. other lanes' additions to the six tables pass (7174680244): a
 --      stand-in for Billing's zz_billing_lab_work_item trigger on
---      lab.work_items (0167), a column with its own CHECK, an index on the
---      code pair, a column on ehr.diagnoses; 0156 keeps them;
+--      lab.work_items (0162), a column with its own CHECK, an index on the
+--      code pair, a column on ehr.diagnoses; 0166 keeps them;
 --   8. tables never analysed (reltuples -1) with pages on disk, as a fresh
 --      install on Amazon RDS leaves ehr.diagnoses and ehr.lab_requests
---      (0102's demo rows): rows written in the transaction before 0156, and
---      undone; under 2 GiB, 0156 applies (its post-check counts only what is
---      written while it runs); a row written while 0156 runs (by an event
+--      (0102's demo rows): rows written in the transaction before 0166, and
+--      undone; under 2 GiB, 0166 applies (its post-check counts only what is
+--      written while it runs); a row written while 0166 runs (by an event
 --      trigger on its ALTER TABLE) makes its post-check refuse
 --      (pg_stat_xact_user_tables, against section 0's counts);
 --   9. back to the state the runner left.
@@ -66,13 +66,13 @@
 --   7. each pair CHECK on its own (half a pair refused in the six tables; a
 --      lab route without its name refused); the coded order's codes at every
 --      step;
---   8. the undo's check first (0156's header): as the suite runner, whom
+--   8. the undo's check first (0166's header): as the suite runner, whom
 --      row security does not limit, a name-only row in each of the six
 --      tables, so the undo must not run as written; and with one saved,
 --      step a's VALIDATE fails on each of the five tables. Then step 0b as
 --      the tables' owner (FORCE lifted for the look, row_security off), and
 --      why (as the owner with FORCE on, a plain look answers false and
---      row_security off fails); step 0a, the ledger (0158 applied, half
+--      row_security off fails); step 0a, the ledger (0169 applied, half
 --      undone, undone with its columns kept or dropped, another lane's
 --      file, 0179 and 0180); and what step a's
 --      CHECKs block in all six tables when a VALIDATE fails, and the
@@ -80,12 +80,12 @@
 -- Synthetic values only; uuid prefix e56, n156 names, .invalid addresses.
 set plpgsql.variable_conflict = error;
 
--- Runs 0156 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0166 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql stops an included file at its first error while ON_ERROR_STOP is on, and reads
--- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0156
--- (this suite goes on), and this line turns it on for 0156's own lines (0156 stops at its first error, as the
+-- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0166
+-- (this suite goes on), and this line turns it on for 0166's own lines (0166 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0156 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0156_name_only_lab_tests_and_diagnoses.sql'
+\set run0166 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0166_name_only_lab_tests_and_diagnoses.sql'
 
 begin;
 
@@ -96,11 +96,11 @@ grant usage on sequence name_only_passed to public;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception E'0156 name-only codes suite failed: %:\n  expected [%]\n  got      [%]', case_name, expected,
+    raise exception E'0166 name-only codes suite failed: %:\n  expected [%]\n  got      [%]', case_name, expected,
       coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.name_only_passed');
-  raise notice '0156 name-only codes: % passed', case_name;
+  raise notice '0166 name-only codes: % passed', case_name;
 end
 $f$;
 -- The SQLSTATE and message of a statement, or 'ok'.
@@ -115,7 +115,7 @@ $f$;
 create function pg_temp.check(label text, statement text, expected text) returns void language sql as $f$
   select pg_temp.expect(label, expected, pg_temp.outcome(statement));
 $f$;
--- What 0156 makes or keeps, as one text: every column and constraint of the six tables, their triggers, and the two
+-- What 0166 makes or keeps, as one text: every column and constraint of the six tables, their triggers, and the two
 -- functions (body, owner, attributes, grants, comment) and whether each exists. The owner is printed as "owner".
 create function pg_temp.schema_print() returns text language sql as $f$
   with six(oid) as (values ('ehr.lab_requests'::regclass), ('ehr.diagnoses'::regclass), ('ehr.order_routes'::regclass),
@@ -146,7 +146,7 @@ create function pg_temp.schema_print() returns text language sql as $f$
        from pg_proc proc
       where proc.pronamespace = 'ehr'::regnamespace and proc.proname in ('catalog_diagnosis_listed', 'recent_diagnoses')));
 $f$;
--- The six tables' write counts in this transaction (pg_stat_xact_user_tables), as 0156's post-check reads them.
+-- The six tables' write counts in this transaction (pg_stat_xact_user_tables), as 0166's post-check reads them.
 create function pg_temp.written() returns text language sql as $f$
   select string_agg(format('%s=%s', statistics.relname, statistics.n_tup_ins + statistics.n_tup_upd + statistics.n_tup_del),
            ' ' order by statistics.relname)
@@ -156,12 +156,12 @@ create function pg_temp.written() returns text language sql as $f$
                               'lab.order_route_result_reports'::regclass);
 $f$;
 
--- The six tables' owner (the migrator): 0156 and its undo run as this role here, as the runner runs them.
-select relation.relowner::regrole::text as q156_owner from pg_class relation
+-- The six tables' owner (the migrator): 0166 and its undo run as this role here, as the runner runs them.
+select relation.relowner::regrole::text as q166_owner from pg_class relation
  where relation.oid = 'ehr.lab_requests'::regclass \gset
-select md5(pg_temp.schema_print()) as q156_applied \gset
+select md5(pg_temp.schema_print()) as q166_applied \gset
 
--- A1. 0156 as the runner left it.
+-- A1. 0166 as the runner left it.
 select pg_temp.expect('A1a one owner for the six tables, the catalogue and both functions', '1',
   (select count(distinct owner_oid)::text from (
      select relation.relowner as owner_oid from pg_class relation
@@ -230,23 +230,23 @@ select pg_temp.expect('A1d both functions: body, owner, SECURITY DEFINER, STABLE
 
 -- A2. A second run answers "already applied" and changes nothing (the runner's transaction rolls back).
 savepoint again;
-set local role :"q156_owner";
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint again;
-select pg_temp.expect('A2 a second run answers "0156: already applied" (55000); nothing changed',
-  '55000 0156: already applied | same',
+select pg_temp.expect('A2 a second run answers "0166: already applied" (55000); nothing changed',
+  '55000 0166: already applied | same',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q156_applied' then 'same' else 'changed' end);
+  || case when md5(pg_temp.schema_print()) = :'q166_applied' then 'same' else 'changed' end);
 
--- A3. The undo of 0156's header, as the tables' owner. The header runs step a outside the main transaction (each
+-- A3. The undo of 0166's header, as the tables' owner. The header runs step a outside the main transaction (each
 -- NOT VALID CHECK added and committed, then validated in its own transaction, so that no scan runs under ACCESS
 -- EXCLUSIVE); here it is one transaction, with the same statements in the same order. SET NOT NULL comes in its own
 -- statement, before the CHECK it relies on is dropped.
 savepoint undone;
-set local role :"q156_owner";
+set local role :"q166_owner";
 -- a. A NOT VALID CHECK (col IS NOT NULL) on each of the ten columns, and 0086's route kind check under a temporary
 -- name, then VALIDATE.
 alter table ehr.lab_requests add constraint lab_requests_test_code_system_undo_nn check (test_code_system is not null) not valid,
@@ -288,7 +288,7 @@ alter table lab.order_route_result_reports validate constraint order_route_resul
 alter table lab.order_route_result_reports validate constraint order_route_result_reports_test_code_undo_nn;
 alter table ehr.order_routes validate constraint order_routes_kind_0086_ck;
 -- b. The main transaction: the six tables at once, NOWAIT; SET NOT NULL (each proven by its CHECK, so no scan); the
--- ten CHECKs and the five pair CHECKs dropped; 0156's kind check dropped and 0086's renamed back (no scan); 0153's read
+-- ten CHECKs and the five pair CHECKs dropped; 0166's kind check dropped and 0086's renamed back (no scan); 0153's read
 -- (and its comment) back; the new function dropped.
 lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
   lab.order_route_result_reports in access exclusive mode nowait;
@@ -396,44 +396,44 @@ select pg_temp.expect('A3c ... 0153''s read (md5 48c0dbad, owner, SECURITY DEFIN
   || ' | ' || coalesce((select string_agg(proc.oid::regprocedure::text, ',') from pg_proc proc
                           where proc.pronamespace = 'ehr'::regnamespace and proc.proname = 'catalog_diagnosis_listed'),
                        'none'));
-select md5(pg_temp.schema_print()) as q156_undone \gset
+select md5(pg_temp.schema_print()) as q166_undone \gset
 
--- A4. On the state before 0156 (the undo), 0156's preconditions refuse what is not as 0001-0153 left it (55000,
+-- A4. On the state before 0166 (the undo), 0166's preconditions refuse what is not as 0001-0153 left it (55000,
 -- nothing applied), each change made first as the owner (or another lane's migrator) would make it.
 savepoint refused;
-set local role :"q156_owner";
+set local role :"q166_owner";
 alter table lab.work_items add constraint work_items_zz_other_lane_code_ck check (test_code <> 'withdrawn-code') not valid;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4a another lane''s CHECK on a code column',
-  '55000 0156: the constraints on the code columns are not as 0001-0153 left them: work_items_zz_other_lane_code_ck | same',
+  '55000 0166: the constraints on the code columns are not as 0001-0153 left them: work_items_zz_other_lane_code_ck | same',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q156_undone' then 'same' else 'changed' end);
-set local role :"q156_owner";
+  || case when md5(pg_temp.schema_print()) = :'q166_undone' then 'same' else 'changed' end);
+set local role :"q166_owner";
 alter table lab.work_item_requested_tests drop constraint work_item_requested_tests_code_check,
   add constraint work_item_requested_tests_code_check check (length(btrim(code)) between 1 and 200);
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4b a length CHECK on a code column changed (100 to 200)',
-  '55000 0156: the constraints on the code columns are not as 0001-0153 left them: work_item_requested_tests_code_check, work_item_requested_tests_code_check',
+  '55000 0166: the constraints on the code columns are not as 0001-0153 left them: work_item_requested_tests_code_check, work_item_requested_tests_code_check',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 alter table ehr.diagnoses alter column display drop not null;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4c a name column made nullable',
-  '55000 0156: these columns are not as 0001-0153 left them: ehr.diagnoses.display',
+  '55000 0166: these columns are not as 0001-0153 left them: ehr.diagnoses.display',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 do $$
 begin
   execute replace(pg_get_functiondef('lab.validate_work_item_child()'::regprocedure), 'AS $function$',
@@ -441,14 +441,14 @@ begin
 end
 $$;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4d a pinned function another lane replaced (lab.validate_work_item_child)',
-  '55000 0156: these functions are not as 0001-0153 left them: lab.validate_work_item_child()',
+  '55000 0166: these functions are not as 0001-0153 left them: lab.validate_work_item_child()',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 do $$
 begin
   execute replace(pg_get_functiondef('ehr.recent_diagnoses(integer)'::regprocedure), 'AS $function$',
@@ -456,128 +456,128 @@ begin
 end
 $$;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4e 0153''s read not at its before-pin (48c0dbad)',
-  '55000 0156: these functions are not as 0001-0153 left them: ehr.recent_diagnoses(integer)',
+  '55000 0166: these functions are not as 0001-0153 left them: ehr.recent_diagnoses(integer)',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 alter function ehr.recent_diagnoses(integer) volatile;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4f 0153''s read at its body but no longer STABLE',
-  '55000 0156: 0153''s ehr.recent_diagnoses is not as 0153 made it',
+  '55000 0166: 0153''s ehr.recent_diagnoses is not as 0153 made it',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 create function ehr.catalog_diagnosis_listed(code text) returns boolean language sql stable as $f$ select false $f$;
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4g another function named ehr.catalog_diagnosis_listed',
-  '55000 0156: a function ehr.catalog_diagnosis_listed already exists',
+  '55000 0166: a function ehr.catalog_diagnosis_listed already exists',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q156_owner";
+set local role :"q166_owner";
 drop function ehr.recent_diagnoses(integer);
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A4h 0153 not applied (its read missing)',
-  '55000 0156: 0001-0153 (0152 and 0153) must be applied first',
+  '55000 0166: 0001-0153 (0152 and 0153) must be applied first',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 
 -- A5. The size bound for an analysed table, read under the locks: reltuples above 5,000,000 refuses (55000, nothing
 -- applied); exactly 5,000,000 applies. (pg_class is set by hand here, as the suite runner, for this transaction only.)
 update pg_class set reltuples = 5000001 where oid = 'lab.order_route_result_reports'::regclass;
-set local role :"q156_owner";
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A5a analysed, reltuples above 5,000,000 refuses',
-  '55000 0156: too large to validate here: lab.order_route_result_reports (reltuples 5000001, N bytes); nothing applied | same',
+  '55000 0166: too large to validate here: lab.order_route_result_reports (reltuples 5000001, N bytes); nothing applied | same',
   :'LAST_ERROR_SQLSTATE' || ' ' || regexp_replace(:'LAST_ERROR_MESSAGE', '\d+ bytes', 'N bytes') || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q156_undone' then 'same' else 'changed' end);
+  || case when md5(pg_temp.schema_print()) = :'q166_undone' then 'same' else 'changed' end);
 update pg_class set reltuples = 5000000 where oid = 'lab.order_route_result_reports'::regclass;
-set local role :"q156_owner";
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
-select md5(pg_temp.schema_print()) as q156_reapplied \gset
+select md5(pg_temp.schema_print()) as q166_reapplied \gset
 rollback to savepoint refused;
 select pg_temp.expect('A5b analysed, exactly 5,000,000 applies', 'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
-  || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end);
+  || case when :'q166_reapplied' = :'q166_applied' then 'as built' else 'not as built' end);
 -- A5c. The hold's 1 s rule (Rahman's 7230409912, item 2), read under the locks: the six tables' pages together, each
 -- the larger of pg_class.relpages and its file's size now, above 170,000 refuse (55000, nothing applied); exactly
 -- 170,000 applies. (relpages of one table set by hand, as reltuples above, so that the six add up to the figure.)
-select 170000 - sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as q156_pages_left
+select 170000 - sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as q166_pages_left
   from pg_class relation
  where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                         'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass) \gset
-update pg_class set relpages = :q156_pages_left + 1 where oid = 'lab.order_route_result_reports'::regclass;
-set local role :"q156_owner";
+update pg_class set relpages = :q166_pages_left + 1 where oid = 'lab.order_route_result_reports'::regclass;
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
 select pg_temp.expect('A5c the six tables above 170,000 pages together refuse (the hold''s 1 s rule)',
-  '55000 0156: too long to validate here: the six tables hold 170001 pages together, above 170000 (the hold''s 1 s '
+  '55000 0166: too long to validate here: the six tables hold 170001 pages together, above 170000 (the hold''s 1 s '
   || 'rule); nothing applied | same',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q156_undone' then 'same' else 'changed' end);
-update pg_class set relpages = :q156_pages_left where oid = 'lab.order_route_result_reports'::regclass;
-set local role :"q156_owner";
+  || case when md5(pg_temp.schema_print()) = :'q166_undone' then 'same' else 'changed' end);
+update pg_class set relpages = :q166_pages_left where oid = 'lab.order_route_result_reports'::regclass;
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
-select md5(pg_temp.schema_print()) as q156_reapplied \gset
+select md5(pg_temp.schema_print()) as q166_reapplied \gset
 rollback to savepoint refused;
 select pg_temp.expect('A5d exactly 170,000 pages together applies', 'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
-  || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end);
+  || case when :'q166_reapplied' = :'q166_applied' then 'as built' else 'not as built' end);
 
--- A6. 0156 again on the undone state, on 0001-0154 with no file after 0156: it applies, and leaves exactly what the
+-- A6. 0166 again on the undone state, on 0001-0154 with no file after 0166: it applies, and leaves exactly what the
 -- runner's run left (columns, constraints, triggers, both functions, their grants and comments); no row written. (With
--- a later file that requires 0156 applied, 0158 say, the undo does not run: the header's step 0a, case B8e.)
-set local role :"q156_owner";
+-- a later file that requires 0166 applied, 0169 say, the undo does not run: the header's step 0a, case B8e.)
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
-select md5(pg_temp.schema_print()) as q156_reapplied, pg_temp.written() as q156_written \gset
+select md5(pg_temp.schema_print()) as q166_reapplied, pg_temp.written() as q166_written \gset
 rollback to savepoint refused;
-select pg_temp.expect('A6 after the undo 0156 applies again, exactly as built, writing no row',
+select pg_temp.expect('A6 after the undo 0166 applies again, exactly as built, writing no row',
   'applied | as built | no row written',
-  :'LAST_ERROR_MESSAGE' || ' | ' || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end
-  || ' | ' || case when coalesce(:'q156_written', '') ~ '=[1-9]' then 'written: ' || :'q156_written'
+  :'LAST_ERROR_MESSAGE' || ' | ' || case when :'q166_reapplied' = :'q166_applied' then 'as built' else 'not as built' end
+  || ' | ' || case when coalesce(:'q166_written', '') ~ '=[1-9]' then 'written: ' || :'q166_written'
                    else 'no row written' end);
 
 -- A7. Other lanes' additions to the six tables pass (7174680244): Billing's trigger on lab.work_items
--- (zz_billing_lab_work_item, 0167, which skips a null pair; a stand-in here, unless Billing's own 0167 is applied, as on
+-- (zz_billing_lab_work_item, 0162, which skips a null pair; a stand-in here, unless Billing's own 0162 is applied, as on
 -- an integration build, where its trigger is kept as it is: the stand-in's name would collide), a column with its own
--- CHECK, an index on the code pair, and a column on ehr.diagnoses. 0156 applies and leaves them as they were.
+-- CHECK, an index on the code pair, and a column on ehr.diagnoses. 0166 applies and leaves them as they were.
 select exists (select 1 from pg_trigger trigger_row
                 where trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item'
-                  and not trigger_row.tgisinternal) as q156_billing_applied \gset
-set local role :"q156_owner";
-\if :q156_billing_applied
+                  and not trigger_row.tgisinternal) as q166_billing_applied \gset
+set local role :"q166_owner";
+\if :q166_billing_applied
 \else
 create function lab.zz_billing_lab_work_item_stand_in() returns trigger language plpgsql
 set search_path = pg_catalog, pg_temp as $f$
 begin
-  -- Billing prices a work item by its code pair (0167:300); a name-only item has none and gets no bill line.
+  -- Billing prices a work item by its code pair (0162:346); a name-only item has none and gets no bill line.
   if new.test_code_system is null or new.test_code is null then
     return null;
   end if;
@@ -593,12 +593,12 @@ create index work_items_zz_billing_code_pair_idx on lab.work_items (test_code_sy
 alter table ehr.diagnoses add column zz_other_lane_note text;
 reset role;
 select string_agg(format('%s %s %s %s', trigger_row.tgname, trigger_row.tgfoid::regprocedure, trigger_row.tgtype,
-         trigger_row.tgenabled), ',') as q156_billing_before
+         trigger_row.tgenabled), ',') as q166_billing_before
   from pg_trigger trigger_row
  where trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item' \gset
-set local role :"q156_owner";
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
@@ -606,7 +606,7 @@ select case when (select string_agg(format('%s %s %s %s', trigger_row.tgname, tr
                                             trigger_row.tgtype, trigger_row.tgenabled), ',')
                     from pg_trigger trigger_row
                    where trigger_row.tgrelid = 'lab.work_items'::regclass
-                     and trigger_row.tgname = 'zz_billing_lab_work_item') = :'q156_billing_before'
+                     and trigger_row.tgname = 'zz_billing_lab_work_item') = :'q166_billing_before'
             then 'zz_billing_lab_work_item kept' else 'zz_billing_lab_work_item changed' end
        || ' | ' || (select string_agg(format('%s %s', constraint_row.conname, constraint_row.convalidated::text), ','
                                          order by constraint_row.conname)
@@ -617,21 +617,21 @@ select case when (select string_agg(format('%s %s %s %s', trigger_row.tgname, tr
        || ' | ' || (to_regclass('lab.work_items_zz_billing_code_pair_idx') is not null)::text
        || ' | ' || exists (select 1 from pg_attribute attribute_row
                             where attribute_row.attrelid = 'ehr.diagnoses'::regclass
-                              and attribute_row.attname = 'zz_other_lane_note')::text as q156_others \gset
+                              and attribute_row.attname = 'zz_other_lane_note')::text as q166_others \gset
 rollback to savepoint refused;
 select pg_temp.expect('A7 with other lanes'' additions (Billing''s trigger: '
-  || case when :'q156_billing_applied'::boolean then 'its own 0167''s' else 'a stand-in' end
-  || '), 0156 applies and keeps them',
+  || case when :'q166_billing_applied'::boolean then 'its own 0162''s' else 'a stand-in' end
+  || '), 0166 applies and keeps them',
   'applied | zz_billing_lab_work_item kept | '
   || 'work_items_test_code_pair_ck true,work_items_zz_billing_price_reference_ck true | true | true',
-  :'LAST_ERROR_MESSAGE' || ' | ' || :'q156_others');
+  :'LAST_ERROR_MESSAGE' || ' | ' || :'q166_others');
 
 -- A8. Tables never analysed, with pages on disk, as a fresh install leaves them (on Amazon RDS, 0102's demo rows in
 -- ehr.diagnoses and ehr.lab_requests) and as autovacuum can leave a small table: a row written to each of three of
--- the six in this transaction before 0156 runs (an earlier file's, in a dry run of several files), then undone (its
--- page stays on disk), and their reltuples -1. Each is far under 2 GiB, so the size bound lets it through and 0156
+-- the six in this transaction before 0166 runs (an earlier file's, in a dry run of several files), then undone (its
+-- page stays on disk), and their reltuples -1. Each is far under 2 GiB, so the size bound lets it through and 0166
 -- applies: its post-check counts only what is written while it runs, against the counts section 0 keeps. A row
--- written while 0156 runs (an event trigger on its ALTER TABLE, as the suite runner) makes the post-check refuse,
+-- written while 0166 runs (an event trigger on its ALTER TABLE, as the suite runner) makes the post-check refuse,
 -- nothing applied. Last of part A: the counts stay for the rest of the transaction.
 savepoint write_one;
 set local session_replication_role = replica;
@@ -651,52 +651,52 @@ update pg_class set reltuples = -1
 select string_agg(format('%s %s %s', relation.oid::regclass, relation.reltuples::bigint,
          case when pg_relation_size(relation.oid) between 8192 and 2147483648 then 'pages under 2 GiB'
               else pg_relation_size(relation.oid) || ' bytes' end), ', ' order by relation.oid::regclass::text)
-         as q156_never_analysed
+         as q166_never_analysed
   from pg_class relation
  where relation.oid in ('lab.work_item_requested_tests'::regclass, 'ehr.diagnoses'::regclass,
                         'ehr.lab_requests'::regclass) \gset
-set local role :"q156_owner";
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
-select md5(pg_temp.schema_print()) as q156_reapplied \gset
+select md5(pg_temp.schema_print()) as q166_reapplied \gset
 rollback to savepoint refused;
-select pg_temp.expect('A8a never analysed (reltuples -1), pages on disk under 2 GiB: 0156 applies; rows written, and '
+select pg_temp.expect('A8a never analysed (reltuples -1), pages on disk under 2 GiB: 0166 applies; rows written, and '
   || 'undone, before it ran are not its own',
   'ehr.diagnoses -1 pages under 2 GiB, ehr.lab_requests -1 pages under 2 GiB, '
   || 'lab.work_item_requested_tests -1 pages under 2 GiB | applied | as built',
-  :'q156_never_analysed' || ' | ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when :'q156_reapplied' = :'q156_applied' then 'as built' else 'not as built' end);
--- A row written while 0156 runs: after each of its ALTER TABLE statements, one coded requested test (no foreign key or
+  :'q166_never_analysed' || ' | ' || :'LAST_ERROR_MESSAGE' || ' | '
+  || case when :'q166_reapplied' = :'q166_applied' then 'as built' else 'not as built' end);
+-- A row written while 0166 runs: after each of its ALTER TABLE statements, one coded requested test (no foreign key or
 -- trigger runs for it: replica mode, as above).
-create function pg_temp.write_one_during_0156() returns event_trigger language plpgsql security definer
+create function pg_temp.write_one_during_0166() returns event_trigger language plpgsql security definer
 set search_path = pg_catalog, pg_temp set session_replication_role = replica as $f$
 begin
   insert into lab.work_item_requested_tests (work_item_id, facility_id, patient_id, "ordinal", code_system, code, name)
   values (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 'http://loinc.org', '718-7', 'Haemoglobin');
 end
 $f$;
-create event trigger name_only_codes_write_during_0156 on ddl_command_end when tag in ('ALTER TABLE')
-  execute function pg_temp.write_one_during_0156();
-set local role :"q156_owner";
+create event trigger name_only_codes_write_during_0166 on ddl_command_end when tag in ('ALTER TABLE')
+  execute function pg_temp.write_one_during_0166();
+set local role :"q166_owner";
 \set ON_ERROR_STOP off
-:run0156
+:run0166
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint refused;
-select pg_temp.expect('A8b a row written while 0156 runs: its post-check refuses (55000), nothing applied',
-  '55000 0156: rows were written while this file ran: lab.work_item_requested_tests | same | no event trigger',
+select pg_temp.expect('A8b a row written while 0166 runs: its post-check refuses (55000), nothing applied',
+  '55000 0166: rows were written while this file ran: lab.work_item_requested_tests | same | no event trigger',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q156_undone' then 'same' else 'changed' end || ' | '
-  || case when exists (select 1 from pg_event_trigger where evtname = 'name_only_codes_write_during_0156')
+  || case when md5(pg_temp.schema_print()) = :'q166_undone' then 'same' else 'changed' end || ' | '
+  || case when exists (select 1 from pg_event_trigger where evtname = 'name_only_codes_write_during_0166')
           then 'event trigger left' else 'no event trigger' end);
 
 rollback to savepoint undone;
-select pg_temp.expect('A9 back to 0156 as the runner left it', 'as built',
-  case when md5(pg_temp.schema_print()) = :'q156_applied' then 'as built' else 'not as built' end);
+select pg_temp.expect('A9 back to 0166 as the runner left it', 'as built',
+  case when md5(pg_temp.schema_print()) = :'q166_applied' then 'as built' else 'not as built' end);
 
--- Part B. The data path, on 0156 as the runner left it. Fixture: the shared P4c fixture of the order route suites
+-- Part B. The data path, on 0166 as the runner left it. Fixture: the shared P4c fixture of the order route suites
 -- (order-routes-returns.integration.sql), re-prefixed (uuid prefix e56, n156), without its pharmacy helpers and
 -- recorded checks; the lab request helper takes the code pair and the name.
 do $$
@@ -1514,7 +1514,7 @@ select pg_temp.expect('B7h the coded order''s rows keep their codes at every ste
      join lab.work_item_requested_tests test on test.work_item_id = item.id
     where route.id = current_setting('hid.test.route_coded')::uuid));
 
--- B8. The undo is for before any name-only row. 0156's header: check first, for a row whose code pair is null in each
+-- B8. The undo is for before any name-only row. 0166's header: check first, for a row whose code pair is null in each
 -- of the six tables (B8a as the suite runner, whom row security does not limit; B8c as the tables' owner, as the
 -- header does it); one found, the undo must not run as written. With one saved, step a's VALIDATE of the NOT NULL
 -- CHECK fails on each of the five tables (23514), and nothing changes (as the tables' owner).
@@ -1529,7 +1529,7 @@ select pg_temp.expect('B8a check first: a row with a null code pair in each of t
   || ', lab.work_item_requested_tests ' || exists (select 1 from lab.work_item_requested_tests where code is null)
   || ', lab.work_items ' || exists (select 1 from lab.work_items where test_code is null));
 savepoint undo_after_use;
-set local role :"q156_owner";
+set local role :"q166_owner";
 alter table ehr.lab_requests add constraint lab_requests_test_code_undo_nn check (test_code is not null) not valid;
 alter table ehr.diagnoses add constraint diagnoses_code_undo_nn check (code is not null) not valid;
 alter table lab.work_items add constraint work_items_test_code_undo_nn check (test_code is not null) not valid;
@@ -1551,7 +1551,7 @@ select pg_temp.expect('B8b the undo refuses once a name-only row is saved',
                             || 'order_route_result_reports_test_code_undo_nn'));
 reset role;
 rollback to savepoint undo_after_use;
--- B8c. The check first of 0156's header (step 0b) as the tables' owner, whom row security limits when it is NOSUPERUSER
+-- B8c. The check first of 0166's header (step 0b) as the tables' owner, whom row security limits when it is NOSUPERUSER
 -- NOBYPASSRLS (Rahman's 7230409912, item 4): each table looked at with FORCE lifted for that look alone and
 -- row_security off, then put back (here a savepoint, rolled back; in the header a transaction of its own): a null code
 -- pair found in each of the six.
@@ -1573,10 +1573,10 @@ grant execute on function pg_temp.owner_look(text, text) to public;
 -- fire now, for the rest of the suite.
 set constraints all immediate;
 savepoint owner_look;
-set local role :"q156_owner";
+set local role :"q166_owner";
 set local row_security = off;
 select string_agg(pg_temp.owner_look(looked.table_name, looked.condition), ', ' order by looked.table_name)
-         as q156_owner_looks
+         as q166_owner_looks
   from (values ('ehr.diagnoses', 'code is null'), ('ehr.lab_requests', 'test_code is null'),
                ('ehr.order_routes', 'kind = ''lab_request'' and test_code is null'),
                ('lab.order_route_result_reports', 'test_code is null'),
@@ -1587,7 +1587,7 @@ select pg_temp.expect('B8c check first as the tables'' owner (FORCE lifted for t
   || 'with a null code pair in each of the six; FORCE back afterwards',
   'ehr.diagnoses true, ehr.lab_requests true, ehr.order_routes true, lab.order_route_result_reports true, '
   || 'lab.work_item_requested_tests true, lab.work_items true | forced 6',
-  :'q156_owner_looks' || ' | forced ' || (select count(*) from pg_class relation
+  :'q166_owner_looks' || ' | forced ' || (select count(*) from pg_class relation
     where relation.relforcerowsecurity
       and relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                            'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
@@ -1595,26 +1595,26 @@ select pg_temp.expect('B8c check first as the tables'' owner (FORCE lifted for t
 -- B8d. Why the header lifts FORCE: as a NOSUPERUSER NOBYPASSRLS owner with FORCE on, row_security off makes the look
 -- fail (42501) instead of answering false, as a plain look does on the four tables whose policies hide the rows from
 -- the owner. A superuser or BYPASSRLS owner (the superuser build) is not limited: it finds the row either way.
-select (relation_owner.rolsuper or relation_owner.rolbypassrls) as q156_owner_unlimited
+select (relation_owner.rolsuper or relation_owner.rolbypassrls) as q166_owner_unlimited
   from pg_class relation join pg_roles relation_owner on relation_owner.oid = relation.relowner
  where relation.oid = 'ehr.diagnoses'::regclass \gset
 savepoint owner_look;
-set local role :"q156_owner";
-select exists (select 1 from ehr.diagnoses where code is null)::text as q156_plain_look \gset
+set local role :"q166_owner";
+select exists (select 1 from ehr.diagnoses where code is null)::text as q166_plain_look \gset
 set local row_security = off;
-select pg_temp.outcome('select 1 from ehr.diagnoses where code is null') as q156_guarded_look \gset
+select pg_temp.outcome('select 1 from ehr.diagnoses where code is null') as q166_guarded_look \gset
 rollback to savepoint owner_look;
 select pg_temp.expect('B8d as the owner with FORCE on: a plain look answers false and row_security off fails '
   || '(42501), unless the owner is a superuser or BYPASSRLS',
-  case when :'q156_owner_unlimited'::boolean then 'true | ok'
+  case when :'q166_owner_unlimited'::boolean then 'true | ok'
        else 'false | 42501 query would be affected by row-level security policy for table "diagnoses"' end,
-  :'q156_plain_look' || ' | ' || :'q156_guarded_look');
--- B8e. The check first's step 0a (0156's header): the undo runs only while 0156 is the newest applied file that needs
+  :'q166_plain_look' || ' | ' || :'q166_guarded_look');
+-- B8e. The check first's step 0a (0166's header): the undo runs only while 0166 is the newest applied file that needs
 -- it (the clinical owner's call, #258 7241746749; Rahman's 7230409912, item 6). Ledger rows written by hand here (as
--- the suite runner), the step run as the tables' owner, who owns the ledger: 0158 applied (its request_group_id
--- columns, its guard by its names and a validator not 0156's, as 0158 leaves them) refuses, and so does 0158 half
--- undone (its guard dropped, the validator still not 0156's); 0158 undone as its header gives it (its ledger row and
--- columns kept, its guard gone, 0156's validator) does not (Rahman's 7231133313, undo nits), nor with its columns
+-- the suite runner), the step run as the tables' owner, who owns the ledger: 0169 applied (its request_group_id
+-- columns, its guard by its names and a validator not 0166's, as 0169 leaves them) refuses, and so does 0169 half
+-- undone (its guard dropped, the validator still not 0166's); 0169 undone as its header gives it (its ledger row and
+-- columns kept, its guard gone, 0166's validator) does not (Rahman's 7231133313, undo nits), nor with its columns
 -- dropped too; 0179 and 0180 refuse; another lane's later file does not (it is listed for the operator to read its
 -- header).
 create function pg_temp.ledger_row(version text) returns void language sql as $f$
@@ -1622,14 +1622,14 @@ create function pg_temp.ledger_row(version text) returns void language sql as $f
   values (version, repeat('0', 64), 'name-only-codes suite', 1);
 $f$;
 -- Step 0a, the body of the header's DO block, word for word (dry-run-attempts.test.mjs compares the two).
-create function pg_temp.undo_0156_step_0a() returns void language plpgsql as $undo0156$
+create function pg_temp.undo_0166_step_0a() returns void language plpgsql as $undo0166$
 declare
   later text;
 begin
   select string_agg(ledger.version, ', ' order by ledger.version) into later
     from migration.schema_migrations ledger
-   where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
-     and (left(ledger.version, 4) in ('0158', '0179', '0180')
+   where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
+     and (left(ledger.version, 4) in ('0169', '0179', '0180')
           or ledger.version like '%\_lab\_request\_groups.sql')
      and not (ledger.version like '%\_lab\_request\_groups.sql'
               and to_regprocedure('ehr.lab_request_group_fixed()') is null
@@ -1641,26 +1641,26 @@ begin
                   = 'efac15072e0a6e68dff199026ff6f73e');
   if later is not null then
     raise exception using errcode = '55000',
-      message = 'undo 0156: ' || later || ' needs 0156; undo it first, or do not undo 0156';
+      message = 'undo 0166: ' || later || ' needs 0166; undo it first, or do not undo 0166';
   end if;
 end
-$undo0156$;
-grant execute on function pg_temp.undo_0156_step_0a() to public;
+$undo0166$;
+grant execute on function pg_temp.undo_0166_step_0a() to public;
 -- Each ledger state in a savepoint of its own, the step run as the tables' owner.
 create function pg_temp.step_0a_as_owner() returns text language sql as $f$
-  select pg_temp.outcome('select pg_temp.undo_0156_step_0a()');
+  select pg_temp.outcome('select pg_temp.undo_0166_step_0a()');
 $f$;
 grant execute on function pg_temp.step_0a_as_owner() to public;
 savepoint ledger_check;
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_none \gset
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_none \gset
 reset role;
-select pg_temp.ledger_row('0158_lab_request_groups.sql');
+select pg_temp.ledger_row('0169_lab_request_groups.sql');
 alter table ehr.lab_requests add column request_group_id uuid null;
 alter table lab.work_items add column request_group_id uuid null;
--- 0158's guard (a stand-in by its names) and a validator that is not 0156's (0158 replaces it), in a savepoint that
--- 0158's undo stands for: rolled back, the guard is gone and the validator is 0156's, the columns and ledger row stay.
-savepoint ledger_0158_applied;
+-- 0169's guard (a stand-in by its names) and a validator that is not 0166's (0169 replaces it), in a savepoint that
+-- 0169's undo stands for: rolled back, the guard is gone and the validator is 0166's, the columns and ledger row stay.
+savepoint ledger_0169_applied;
 create function ehr.lab_request_group_fixed() returns trigger language plpgsql
 set search_path = pg_catalog, pg_temp as $f$
 begin
@@ -1672,53 +1672,53 @@ create trigger lab_requests_group_fixed before update of request_group_id on ehr
 do $$
 begin
   execute replace(pg_get_functiondef('lab.validate_work_item()'::regprocedure), 'AS $function$',
-                  'AS $function$' || chr(10) || '-- 0158''s lines');
+                  'AS $function$' || chr(10) || '-- 0169''s lines');
 end
 $$;
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_0158 \gset
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0169 \gset
 reset role;
 drop trigger lab_requests_group_fixed on ehr.lab_requests;
 drop function ehr.lab_request_group_fixed();
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_0158_half \gset
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0169_half \gset
 reset role;
-rollback to savepoint ledger_0158_applied;
-set local role :"q156_owner";
+rollback to savepoint ledger_0169_applied;
+set local role :"q166_owner";
 select pg_temp.step_0a_as_owner() || ' (columns ' || (select count(*) from pg_attribute attribute_row
          where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
            and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped) || ')'
-         as q156_ledger_0158_undone_kept \gset
+         as q166_ledger_0169_undone_kept \gset
 reset role;
 alter table ehr.lab_requests drop column request_group_id;
 alter table lab.work_items drop column request_group_id;
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_0158_undone \gset
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0169_undone \gset
 reset role;
-select pg_temp.ledger_row('0157_another_lane.sql');
-select pg_temp.ledger_row('0161_another_lane.sql');
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_others \gset
-select string_agg(ledger.version, ',' order by ledger.version) as q156_ledger_listed
+select pg_temp.ledger_row('0167_another_lane.sql');
+select pg_temp.ledger_row('0171_another_lane.sql');
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_others \gset
+select string_agg(ledger.version, ',' order by ledger.version) as q166_ledger_listed
   from migration.schema_migrations ledger
- where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql' \gset
+ where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql' \gset
 reset role;
 select pg_temp.ledger_row('0179_discussed_with_the_patient.sql');
 select pg_temp.ledger_row('0180_order_sets.sql');
-set local role :"q156_owner";
-select pg_temp.step_0a_as_owner() as q156_ledger_0179_0180 \gset
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0179_0180 \gset
 reset role;
 rollback to savepoint ledger_check;
-select pg_temp.expect('B8e step 0a (the ledger), as the tables'' owner: nothing after 0156 | 0158 applied refuses | '
-  || '0158 half undone refuses | 0158 undone with its columns kept does not | nor with them dropped | another '
+select pg_temp.expect('B8e step 0a (the ledger), as the tables'' owner: nothing after 0166 | 0169 applied refuses | '
+  || '0169 half undone refuses | 0169 undone with its columns kept does not | nor with them dropped | another '
   || 'lane''s later files do not, and are listed | 0179 and 0180 refuse',
-  'ok | 55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | '
-  || '55000 undo 0156: 0158_lab_request_groups.sql needs 0156; undo it first, or do not undo 0156 | ok (columns 2) | '
-  || 'ok | ok (0157_another_lane.sql,0158_lab_request_groups.sql,0161_another_lane.sql) | 55000 undo 0156: '
-  || '0179_discussed_with_the_patient.sql, 0180_order_sets.sql needs 0156; undo it first, or do not undo 0156',
-  :'q156_ledger_none' || ' | ' || :'q156_ledger_0158' || ' | ' || :'q156_ledger_0158_half' || ' | '
-  || :'q156_ledger_0158_undone_kept' || ' | ' || :'q156_ledger_0158_undone' || ' | '
-  || :'q156_ledger_others' || ' (' || :'q156_ledger_listed' || ') | ' || :'q156_ledger_0179_0180');
+  'ok | 55000 undo 0166: 0169_lab_request_groups.sql needs 0166; undo it first, or do not undo 0166 | '
+  || '55000 undo 0166: 0169_lab_request_groups.sql needs 0166; undo it first, or do not undo 0166 | ok (columns 2) | '
+  || 'ok | ok (0167_another_lane.sql,0169_lab_request_groups.sql,0171_another_lane.sql) | 55000 undo 0166: '
+  || '0179_discussed_with_the_patient.sql, 0180_order_sets.sql needs 0166; undo it first, or do not undo 0166',
+  :'q166_ledger_none' || ' | ' || :'q166_ledger_0169' || ' | ' || :'q166_ledger_0169_half' || ' | '
+  || :'q166_ledger_0169_undone_kept' || ' | ' || :'q166_ledger_0169_undone' || ' | '
+  || :'q166_ledger_others' || ' (' || :'q166_ledger_listed' || ') | ' || :'q166_ledger_0179_0180');
 -- B8f. A VALIDATE of step a failed (a name-only row is saved): what step a's committed NOT VALID CHECKs block until
 -- they are dropped (Rahman's 7230409912, item 5), and the header's way out. With the eleven CHECKs added (as the
 -- owner), an update of each existing name-only row is refused, in all six tables (triggers off, as B7, so that only
@@ -1738,7 +1738,7 @@ create function pg_temp.touch_name_only_rows() returns text language sql as $f$
       current_setting('hid.test.route'))));
 $f$;
 savepoint step_a_left;
-set local role :"q156_owner";
+set local role :"q166_owner";
 alter table ehr.lab_requests
   add constraint lab_requests_test_code_system_undo_nn check (test_code_system is not null) not valid,
   add constraint lab_requests_test_code_undo_nn check (test_code is not null) not valid;
@@ -1771,10 +1771,10 @@ alter table ehr.order_routes add constraint order_routes_kind_0086_ck check (
     and lab_work_item_id is null)) not valid;
 reset role;
 set local session_replication_role = replica;
-select pg_temp.touch_name_only_rows() as q156_blocked \gset
+select pg_temp.touch_name_only_rows() as q166_blocked \gset
 set local session_replication_role = origin;
 -- The header's way out, word for word (as the owner).
-set local role :"q156_owner";
+set local role :"q166_owner";
 lock table ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
   lab.order_route_result_reports in access exclusive mode nowait;
 alter table ehr.lab_requests drop constraint if exists lab_requests_test_code_system_undo_nn,
@@ -1791,12 +1791,12 @@ alter table lab.order_route_result_reports
 alter table ehr.order_routes drop constraint if exists order_routes_kind_0086_ck;
 reset role;
 set local session_replication_role = replica;
-select pg_temp.touch_name_only_rows() as q156_unblocked \gset
+select pg_temp.touch_name_only_rows() as q166_unblocked \gset
 set local session_replication_role = origin;
-select md5(pg_temp.schema_print()) as q156_after_drop \gset
+select md5(pg_temp.schema_print()) as q166_after_drop \gset
 rollback to savepoint step_a_left;
 select pg_temp.expect('B8f step a''s NOT VALID CHECKs refuse every update of a name-only row, in all six tables; '
-  || 'the header''s drop, by name, clears them and leaves 0156 as built',
+  || 'the header''s drop, by name, clears them and leaves 0166 as built',
   '23514 new row for relation "diagnoses" violates check constraint "diagnoses_code_system_undo_nn" | '
   || '23514 new row for relation "lab_requests" violates check constraint "lab_requests_test_code_system_undo_nn" | '
   || '23514 new row for relation "order_routes" violates check constraint "order_routes_kind_0086_ck" | '
@@ -1805,11 +1805,11 @@ select pg_temp.expect('B8f step a''s NOT VALID CHECKs refuse every update of a n
   || '"work_item_requested_tests_code_system_undo_nn" | 23514 new row for relation "order_route_result_reports" '
   || 'violates check constraint "order_route_result_reports_test_code_system_undo_nn"'
   || ' || ok | ok | ok | ok | ok | ok | as built',
-  :'q156_blocked' || ' || ' || :'q156_unblocked' || ' | '
-  || case when :'q156_after_drop' = :'q156_applied' then 'as built' else 'not as built' end);
+  :'q166_blocked' || ' || ' || :'q166_unblocked' || ' | '
+  || case when :'q166_after_drop' = :'q166_applied' then 'as built' else 'not as built' end);
 
 do $$
 begin
-  raise notice '0156 name-only codes suite: % cases passed', currval('pg_temp.name_only_passed');
+  raise notice '0166 name-only codes suite: % cases passed', currval('pg_temp.name_only_passed');
 end $$;
 rollback;

@@ -121,7 +121,7 @@ export class LabWorkItemsService {
 
   /**
    * Accepts the exact EHR order version as a work item with its one requested
-   * test. A test ordered by its name only (0156) is accepted with both codes
+   * test. A test ordered by its name only (0166) is accepted with both codes
    * null, in the work item and in its requested test; the reads answer them
    * as null.
    */

@@ -456,25 +456,25 @@ harmless, since a tag only delimits the block, and they are left so the signed h
   back past this image, switch `ED_BOARD_ENABLED` off on this image and clear the board's patients through the
   waiting list (release H's image answers 500 for a change of their rows).
 
-## Before 0156: ANALYZE the six tables (recommended)
+## Before 0166: ANALYZE the six tables (recommended)
 
-0156 (lab tests and diagnoses by name only) checks every row of six tables while it holds them, so it first reads
+0166 (lab tests and diagnoses by name only) checks every row of six tables while it holds them, so it first reads
 each table's size. It reads no row. It refuses (55000, nothing applied) when a table that has been analysed is above
 5,000,000 rows (`pg_class.reltuples`), or when a table that has never been analysed (`reltuples` -1) is above 2 GiB
 on disk (`pg_relation_size`, 2,147,483,648 bytes). 2 GiB is about 3.7 million rows of the widest of the six
-(`ehr.order_routes`), below the 5,000,000 rows, with a margin; 0156's header gives the measurement. It also refuses
+(`ehr.order_routes`), below the 5,000,000 rows, with a margin; 0166's header gives the measurement. It also refuses
 when the six together hold more than 170,000 pages (each table's pages the larger of `relpages` and its file's size
 now, about 1.3 GiB), so that its hold stays under 1 s: the six scans add up in one hold, at most 5.1 microseconds a
 page as measured. The file checks this itself at every run, whether or not the step below was run.
 
-So ANALYZE is not required: without it, 0156 bounds a never-analysed table by its size on disk, and a fresh install
+So ANALYZE is not required: without it, 0166 bounds a never-analysed table by its size on disk, and a fresh install
 goes on, including one on Amazon RDS, where 0102 leaves a few demo rows in five of the six tables, most of them never
-analysed. No migration file before 0156 needs to end with ANALYZE either. On a new RDS database, release 0156 on its
-own after 0102, as everywhere: a dry run of 0102 and 0156 in one transaction stops at 0156 (55006, "pending trigger
+analysed. No migration file before 0166 needs to end with ANALYZE either. On a new RDS database, release 0166 on its
+own after 0102, as everywhere: a dry run of 0102 and 0166 in one transaction stops at 0166 (55006, "pending trigger
 events" on `ehr.order_routes` from 0102's demo orders). ANALYZE is still recommended: it gives each table its row
 count, so the row bound applies (autovacuum analyses a table only after about 50 changes, so a small table, the routed
-result reports say, may never have been analysed), and it gives the figures the schema declaration records. If 0156
-refuses a never-analysed table for its size, ANALYZE it and run the release again; if 0156 then refuses it for its
+result reports say, may never have been analysed), and it gives the figures the schema declaration records. If 0166
+refuses a never-analysed table for its size, ANALYZE it and run the release again; if 0166 then refuses it for its
 rows, the pair checks go in NOT VALID with a follow-up file.
 
 The deploy tool runs only the plan, dry run and apply tasks of the migration runner, so this step, when it is run, is
@@ -493,7 +493,7 @@ by hand:
    where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
                           'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
                           'lab.order_route_result_reports'::regclass);
-  -- The six together, as 0156 adds them (it refuses above 170,000), and the hold they give at 5.1 microseconds a page.
+  -- The six together, as 0166 adds them (it refuses above 170,000), and the hold they give at 5.1 microseconds a page.
   select sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as pages,
          round(sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) * 5.1 / 1000)
            as scan_ms_at_most
@@ -506,15 +506,15 @@ by hand:
 - **When:** finished before the deploy is dispatched.
 - **Recorded:** the time and the figures above in the schema declaration's evidence, with the six tables' pages
   added (`greatest(relpages, pg_relation_size / 8192)` for each) and the hold they give at 5.1 microseconds a page.
-  Above 170,000 pages 0156 refuses (55000, nothing applied), and the pair checks go in NOT VALID with a follow-up
+  Above 170,000 pages 0166 refuses (55000, nothing applied), and the pair checks go in NOT VALID with a follow-up
   file.
 
 ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an ANALYZE or autovacuum still running on
-one of the six when 0156 starts makes 0156 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
+one of the six when 0166 starts makes 0166 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
 held or queued on one of them. The dry run tries again; the apply does not, so run the release again.
 
-0156 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
+0166 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
 plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
-the tables' owner: only before any name-only row is saved, and only while 0156 is the newest applied file that needs it
-(with 0158 applied, 0158's undo comes first). After the undo, 0156's two lines leave `runtime-grants.sql` before the next
+the tables' owner: only before any name-only row is saved, and only while 0166 is the newest applied file that needs it
+(with 0169 applied, 0169's undo comes first). After the undo, 0166's two lines leave `runtime-grants.sql` before the next
 role bootstrap, which otherwise fails (42883).
