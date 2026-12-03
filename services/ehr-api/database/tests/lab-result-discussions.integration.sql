@@ -6,13 +6,12 @@
 --
 -- A. The migration (0179 run as written, psql \ir, as the runner runs it
 --    inside its transaction, as the tables' owner):
---    0. where the tables changed owner after 0179 (the rehearsal's
---       non-superuser ownership check), the owner-only policy on
---       lab.work_items moved with them first, as 0179's header says (S2);
 --    1. as the runner left it: the six functions, the event table (row-level
 --       security forced, no privilege), its two policies by name, command,
 --       roles, permissive flag, USING and WITH CHECK apart, its trigger in
---       0152's form, the owner-only policy on lab.work_items in full, its
+--       0152's form, the owner's policy on lab.work_items in full (0145's
+--       owner-relative form, for PUBLIC: no step after an ownership
+--       transfer, section 9), its
 --       foreign keys (the one to identity.patients kept: ID-8b's "kept"),
 --       EXECUTE for the Lab and schema test runtimes only, lab.result.discuss
 --       for doctor and clinician only, 0179's three audit rows; 0156's two
@@ -179,29 +178,6 @@ create function pg_temp.catalog_print() returns text language sql as $f$
 $f$;
 select relation.relowner::regrole::text as q179_owner from pg_class relation
  where relation.oid = 'lab.results'::regclass \gset
--- A0. The owner-only policy names the role that owned lab.work_items when 0179 ran (the runner's applier, the
--- owner). An ownership transfer after 0179 leaves it on the old role: the rehearsal's non-superuser ownership check
--- (tuf-staging-migration-rehearsal.mjs, hid_owner_check) moves every object the admin owns to a new NOSUPERUSER
--- NOBYPASSRLS owner, and ALTER ... OWNER TO does not change a policy's roles. 0179's header (S2, "An ownership
--- transfer") says the transfer moves the policy too; owed here, that step is taken first, inside this suite's
--- transaction, and said.
-select coalesce((select policy_row.polroles <> array[relation.relowner]
-                   from pg_policy policy_row join pg_class relation on relation.oid = policy_row.polrelid
-                  where policy_row.polrelid = 'lab.work_items'::regclass
-                    and policy_row.polname = 'lab_work_items_patient_result_gate'), false) as q179_policy_left_behind \gset
-\if :q179_policy_left_behind
-do $$
-begin
-  raise notice '0179 suite: lab.work_items changed owner after 0179 (from % to %); its owner-only policy moves with it '
-    'first, as 0179''s header says (S2, "An ownership transfer")',
-    (select string_agg(pg_get_userbyid(role_id), ',') from pg_policy policy_row, unnest(policy_row.polroles) role_id
-      where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = 'lab_work_items_patient_result_gate'),
-    (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'lab.work_items'::regclass);
-  execute format('alter policy lab_work_items_patient_result_gate on lab.work_items to %I',
-    (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'lab.work_items'::regclass));
-end
-$$;
-\endif
 select pg_temp.catalog_print() as q179_applied \gset
 
 -- A1. As the runner left it.
@@ -250,15 +226,19 @@ select pg_temp.expect('A1c the event table: owner, row-level security enabled an
                                 from aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
                                where acl.grantee <> relation.relowner), 'none')
      from pg_class relation where relation.oid = 'lab.result_discussion_events'::regclass));
-select pg_temp.expect('A1d the three policies, each by name, command, roles, permissive flag, USING and WITH CHECK',
-  'lab_work_items_patient_result_gate r owner t lab.patient_self_context(patient_id) - | '
+select pg_temp.expect('A1d the three policies, each by name, command, roles, permissive flag, USING and WITH CHECK '
+  || '(the owner''s policy on lab.work_items in 0145''s owner-relative form, for PUBLIC)',
+  'lab_work_items_patient_result_gate r public t ( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM '
+  || 'pg_class relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
+  || 'lab.patient_self_context(work_items.patient_id) ELSE false END AS "case") - | '
   || 'result_discussion_events_command_insert a public t - true | '
   || 'result_discussion_events_command_read r public t true -',
   (select string_agg(format('%s %s %s %s %s %s', policy_row.polname, policy_row.polcmd,
             (select string_agg(case when role_id = 0 then 'public' when role_id = relation.relowner then 'owner'
                                     else pg_get_userbyid(role_id)::text end, ',')
                from unnest(policy_row.polroles) role_id),
-            policy_row.polpermissive, coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '-'),
+            policy_row.polpermissive,
+            regexp_replace(coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '-'), '\s+', ' ', 'g'),
             coalesce(pg_get_expr(policy_row.polwithcheck, policy_row.polrelid), '-')), ' | ' order by policy_row.polname)
      from pg_policy policy_row join pg_class relation on relation.oid = policy_row.polrelid
     where policy_row.polrelid = 'lab.result_discussion_events'::regclass
@@ -1648,18 +1628,20 @@ select 'S5 every row the commands wrote is a staff row naming its member (none i
                                       or e.actor_facility_id is null) || ' without a member'
           from lab.result_discussion_events e);
 
--- 9. A non-bypass owner. With a superuser owner, the tables involved, the
--- 0179 functions and the owner-only policy move to a fresh NOSUPERUSER
--- NOBYPASSRLS role for these cases (rolled back after); the owner then sees
--- only what the policies admit, as production's owner does.
+-- 9. Another owner, a non-bypass one. On either kind of build the tables involved and the 0179 functions move to a
+-- fresh NOSUPERUSER NOBYPASSRLS role for these cases (rolled back after), with no step for the policy on
+-- lab.work_items: it asks who owns the table at each statement (0145's form), so it admits the new owner, and the
+-- owner then sees only what the policies admit, as production's owner does.
 savepoint non_bypass_owner;
+select regexp_replace(policy_row.polroles::text || ' ' || pg_get_expr(policy_row.polqual, policy_row.polrelid), '\s+',
+         ' ', 'g') as q179_policy_before
+  from pg_policy policy_row
+ where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = 'lab_work_items_patient_result_gate'
+\gset
 do $$
 declare
   name text;
 begin
-  if not current_setting('lrd_suite.owner_bypasses_rls')::boolean then
-    return;
-  end if;
   create role lrd_suite_owner nosuperuser nobypassrls nologin;
   grant usage on schema lab, ehr, identity, auth, platform, audit to lrd_suite_owner;
   grant execute on all functions in schema lab, ehr, identity, auth, platform to lrd_suite_owner;
@@ -1676,12 +1658,30 @@ begin
       'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', 'lab.list_result_discussions(uuid)'] loop
     execute format('alter function %s owner to lrd_suite_owner', name);
   end loop;
-  alter policy lab_work_items_patient_result_gate on lab.work_items to lrd_suite_owner;
   if (select rolsuper or rolbypassrls from pg_roles r join pg_proc p on p.proowner = r.oid
        where p.oid = 'lab.patient_self_result_gates(uuid)'::regprocedure) then
     raise exception 'the moved owner still bypasses row-level security';
   end if;
 end $$;
+select pg_temp.expect('N-O1 the transfer leaves the owner''s policy as it was (for PUBLIC, asking who owns the table), '
+  || 'and the new owner bypasses nothing',
+  :'q179_policy_before' || ' | lrd_suite_owner nosuperuser nobypassrls',
+  (select regexp_replace(policy_row.polroles::text || ' ' || pg_get_expr(policy_row.polqual, policy_row.polrelid),
+            '\s+', ' ', 'g')
+     from pg_policy policy_row
+    where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = 'lab_work_items_patient_result_gate')
+  || ' | ' || (select role_row.rolname || case when role_row.rolsuper then ' superuser' else ' nosuperuser' end
+                      || case when role_row.rolbypassrls then ' bypassrls' else ' nobypassrls' end
+                 from pg_roles role_row
+                where role_row.oid = (select relowner from pg_class where oid = 'lab.work_items'::regclass)));
+select pg_temp.as_patient(1);
+select pg_temp.lrd_case('N-O2 in PA''s patient session the new owner reads PA''s work items through the policy', 'ok',
+  pg_temp.lrd_q(format('select count(*) > 0, count(*) filter (where patient_id <> %L) from lab.work_items',
+    pg_temp.lrd_id(1006, 1)), '(t,0)'), false, 'lrd_suite_owner');
+select pg_temp.lrd_case('N-O3 and no runtime role gets a row through it: the Lab runtime', 'ok',
+  pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'), false, 'hid_lab_runtime');
+select pg_temp.lrd_case('N-O4 nor the schema test runtime', 'ok',
+  pg_temp.lrd_q('select count(*) from lab.work_items', '(0)'), false, 'hid_schema_test_runtime');
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('N-G1 non-bypass owner: finished, discussed v2', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 1), '(2,t,t)'));
 select pg_temp.lrd_case('N-G2 non-bypass owner: encounter in progress', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 2), '(1,f,f)'));

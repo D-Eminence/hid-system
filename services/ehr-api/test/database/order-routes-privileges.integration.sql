@@ -769,15 +769,19 @@ select pg_temp.assert('the late correction''s capability table: owner only, forc
         where p.polrelid = 'ehr.order_route_correction_capabilities'::regclass) = array['a', 'd', 'r']
   and not exists (select 1 from pg_depend d join pg_class s on s.oid = d.objid
                    where s.relkind = 'S' and d.refobjid = 'ehr.order_route_correction_capabilities'::regclass));
-select pg_temp.assert('the work lists'' strict policies', (select array_agg(p.polrelid::regclass::text || ':'
-      || p.polname || ':' || p.polcmd::text || ':' || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ':'
-      || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') order by p.polrelid::regclass::text, p.polname)
+-- (Each printed with its white space folded to single spaces: 0179's policy prints on several lines.)
+select pg_temp.assert('the work lists'' strict policies', (select array_agg(regexp_replace(p.polrelid::regclass::text
+      || ':' || p.polname || ':' || p.polcmd::text || ':' || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ':'
+      || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), ''), '\s+', ' ', 'g')
+      order by p.polrelid::regclass::text, p.polname)
     from pg_policy p where p.polrelid in ('lab.work_items'::regclass, 'pharmacy.work_items'::regclass))
   = array[
     'lab.work_items:lab_work_items_insert:a::lab.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
-    -- 0179: the owner-only patient gate policy (its TO role is checked in
-    -- database/tests/lab-result-discussions.integration.sql).
-    'lab.work_items:lab_work_items_patient_result_gate:r:lab.patient_self_context(patient_id):',
+    -- 0179: the owner's patient gate policy, in 0145's owner-relative form (for PUBLIC, asking who owns the table;
+    -- its roles and the ownership transfer are checked in database/tests/lab-result-discussions.integration.sql).
+    'lab.work_items:lab_work_items_patient_result_gate:r:( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner '
+      || 'FROM pg_class relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
+      || 'lab.patient_self_context(work_items.patient_id) ELSE false END AS "case"):',
     'lab.work_items:lab_work_items_read:r:lab.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):',
     -- 0133 D2: the facility's own lab and pharmacy staff read an own work item (no route).
     'lab.work_items:staff_own_work_read:r:(COALESCE(identity.lab_work_patient_allows(( SELECT identity.facility_work_session_membership(''lab''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):',

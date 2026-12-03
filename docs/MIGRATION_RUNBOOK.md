@@ -492,13 +492,17 @@ for the row; never the marking clinician's ids), with one system audit row each,
 their audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a
 system row: the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all
 three actor ids and a system row that is a mark or has another reason code. Then the header's count of active marks
-once more, after commit: a mark sent while the undo ran is withdrawn by running the block again. A lab-api rollback is
-not this undo: it returns to today's exposure (no finished-visit rule, no critical gate), not 0179's.
+once more, after commit: a mark sent while the undo ran is withdrawn by running the block again. The block takes every
+lock it needs first, NOWAIT (the event table and the role table at SHARE ROW EXCLUSIVE, `audit.events`, and at ROW
+SHARE every table its rows' foreign key checks open, `identity.organizations` and `auth.accounts` among them), so no
+statement after the first waits; busy, it refuses with nothing changed: run it again. A lab-api rollback is not this
+undo: it returns to today's exposure (no finished-visit rule, no critical gate), not 0179's.
 
-**If the tables change owner.** 0179's policy on `lab.work_items` is for the role that owned the table when 0179 ran
-(as 0118's and 0133's owner-only policies are), and `ALTER ... OWNER TO` does not move a policy. A transfer of the
-tables to another owner therefore also runs `ALTER POLICY lab_work_items_patient_result_gate ON lab.work_items TO` the
-new owner; otherwise the patient chat gets no Lab result (every result reads as from an unfinished visit).
+**If the tables change owner.** 0179's policy on `lab.work_items` admits whoever owns the table when a statement
+runs (0145's owner-relative form: for PUBLIC, asking `pg_class` for the owner), so a transfer of the tables to another
+owner needs no step for it; the rehearsal's suite moves them to a fresh NOSUPERUSER NOBYPASSRLS owner and the gate
+still answers. No runtime role is a member of the owner, with or without INHERIT (0179 checks both before and after),
+so the policy admits the owner alone.
 
 **With 0156's undo.** 0156's undo refuses while 0179's ledger row is there. Before 0156's undo, and only while no mark
 or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,

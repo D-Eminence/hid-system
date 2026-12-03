@@ -190,25 +190,30 @@
 --    facility; or system, the owner-signed undo's withdrawal, naming no
 --    member.
 -- S2 lab_work_items_patient_result_gate: a permissive SELECT policy on
---    lab.work_items for the owner role only (TO <owner>), USING
---    lab.patient_self_context(patient_id). Under an owner that is neither a
---    superuser nor BYPASSRLS (production's), FORCE row-level security binds
---    the owner too, and no other policy lets a patient-self session see a
---    work item, so the patient gate (S3) could not reach the visit. Runtime
---    roles are not the owner and no runtime role is a member of it (checked
---    before and after), so they gain nothing; the patient-self session
---    itself still reads no work item. The policy admits rows only to code
---    running as the owner in a patient-self session for that patient.
---    An ownership transfer: the policy names the role that owns
---    lab.work_items when this file runs (as 0118's and 0133's owner-only
---    policies do), and ALTER ... OWNER TO does not change a policy's roles.
---    So a later transfer of the tables to another owner moves the policy
---    too (ALTER POLICY lab_work_items_patient_result_gate ON lab.work_items
---    TO the new owner); left behind, the new owner sees no work item in a
---    patient-self session, and the gate reads every result as from an
---    unfinished visit (the safe direction: the patient chat gets no Lab
---    result). The rehearsal's non-superuser ownership check makes such a
---    transfer, and the suite takes that step first (its A0). On
+--    lab.work_items in 0145's owner-relative form (0145:1636): for PUBLIC,
+--    USING (select case when pg_has_role(<the owner of lab.work_items, read
+--    from pg_class when the statement runs>, 'USAGE') then
+--    lab.patient_self_context(patient_id) else false end). Under an owner
+--    that is neither a superuser nor BYPASSRLS (production's), FORCE
+--    row-level security binds the owner too, and no other policy lets a
+--    patient-self session see a work item, so the patient gate (S3) could
+--    not reach the visit. Runtime roles are not the owner and no runtime
+--    role is a member of it, with or without INHERIT (checked before and
+--    after), so for them the policy is false and they gain nothing; the
+--    patient-self session itself still reads no work item. The policy admits
+--    rows only to code running as the owner in a patient-self session for
+--    that patient. An ownership transfer needs no step: the policy names no
+--    role and asks who owns the table at each statement, so after ALTER ...
+--    OWNER TO it admits the new owner and no longer the old one (the suite
+--    moves the tables and functions to a fresh NOSUPERUSER NOBYPASSRLS
+--    owner, section 9, and the gate answers as before; the rehearsal's
+--    non-superuser ownership check makes such a transfer). Each statement
+--    that reads lab.work_items now evaluates the owner test once per row
+--    (a scalar subquery, under a microsecond), and, being for PUBLIC, the
+--    policy needs EXECUTE on lab.patient_self_context from every role that
+--    reads lab.work_items: the Lab and schema test runtimes and the owner
+--    have it, as for 0067's lab_patient_self_read on lab.results, which is
+--    for PUBLIC too. On
 --    0001-0154 and 0156 these owner-run functions read lab.work_items:
 --    - the triggers lab.validate_work_item_child() (on
 --      lab.work_item_requested_tests and lab.work_item_events),
@@ -336,7 +341,7 @@
 --
 -- Old services on this schema: today's lab-api never calls the new
 -- functions; its staff and patient Lab queries read exactly as before (the
--- S2 policy applies to the owner only). Today's ehr-api is unaffected.
+-- S2 policy admits the owner only). Today's ehr-api is unaffected.
 --
 -- Locks. Section 1, one DO block, each attempt in its own subtransaction, in
 -- 0148's form: ACCESS SHARE NOWAIT on lab.results, lab.test_executions,
@@ -1785,16 +1790,15 @@ end
 $$;
 
 -- 6. The policy (S2), on lab.work_items (held at ACCESS EXCLUSIVE since
--- section 1), for the owner role only.
-do $$
-begin
-  execute format('create policy lab_work_items_patient_result_gate on lab.work_items for select to %I '
-    || 'using (lab.patient_self_context(patient_id))',
-    pg_get_userbyid((select relation.relowner from pg_class relation where relation.oid = 'lab.work_items'::regclass)));
-end
-$$;
+-- section 1), in 0145's owner-relative form: for PUBLIC, admitting a row only
+-- to a role that has the privileges of whoever owns lab.work_items when the
+-- statement runs, so it follows the table through an ownership transfer.
+create policy lab_work_items_patient_result_gate on lab.work_items for select
+  using ((select case when pg_has_role((select relation.relowner from pg_class relation
+                                         where relation.oid = 'lab.work_items'::regclass), 'USAGE')
+                      then lab.patient_self_context(patient_id) else false end));
 comment on policy lab_work_items_patient_result_gate on lab.work_items is
-  '0179: lets the table owner (only) see a patient''s work items in that patient''s own patient-self session, so lab.patient_self_result_gates can reach the visit under FORCE row-level security. No runtime role is the owner or a member of it; no other owner-run function or trigger that reads lab.work_items runs in a patient-self session (0179''s header, S2).';
+  '0179: lets the table owner (only: whoever owns lab.work_items when the statement runs, 0145''s form) see a patient''s work items in that patient''s own patient-self session, so lab.patient_self_result_gates can reach the visit under FORCE row-level security. No runtime role is the owner or a member of it; no other owner-run function or trigger that reads lab.work_items runs in a patient-self session (0179''s header, S2).';
 
 -- 7. Post-checks (55000), after the grants, so the ACLs are the final ones.
 -- Catalog reads, and the rows of the role table, the permission and this
@@ -1910,9 +1914,11 @@ begin
        where policy_row.polrelid = 'lab.work_items'::regclass
          and policy_row.polname = 'lab_work_items_patient_result_gate'
          and policy_row.polcmd = 'r' and policy_row.polpermissive
-         and policy_row.polroles = array[(select relation.relowner from pg_class relation
-                                           where relation.oid = 'lab.work_items'::regclass)]
-         and pg_get_expr(policy_row.polqual, policy_row.polrelid) = 'lab.patient_self_context(patient_id)'
+         and policy_row.polroles = array[0::oid]
+         and regexp_replace(pg_get_expr(policy_row.polqual, policy_row.polrelid), '\s+', ' ', 'g')
+             = '( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM pg_class relation WHERE (relation.oid = '
+               || '(''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
+               || 'lab.patient_self_context(work_items.patient_id) ELSE false END AS "case")'
          and policy_row.polwithcheck is null) <> 1
      or not exists (select 1 from pg_class relation where relation.oid = 'lab.work_items'::regclass
                      and relation.relrowsecurity and relation.relforcerowsecurity
@@ -1985,6 +1991,6 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0179: a runtime role is a member of the owner: ' || mismatch;
   end if;
-  raise notice '0179: applied: lab.result_discussion_events, six functions, lab.result.discuss for doctor and clinician (three audit rows), the owner-only policy on lab.work_items.';
+  raise notice '0179: applied: lab.result_discussion_events, six functions, lab.result.discuss for doctor and clinician (three audit rows), the owner''s policy on lab.work_items.';
 end
 $$;
