@@ -13764,22 +13764,35 @@ Withdrawing needs no currency check (the safe direction).
 
 ### Errors
 
-| Status | Code | When |
-|---|---|---|
-| 400 | `PURPOSE_OF_USE_REQUIRED` | the purpose is not `direct-care` |
-| 400 | `IDEMPOTENCY_KEY_REQUIRED` | a mark or withdrawal without a valid key |
-| 400 | `VALIDATION_FAILED` | a body outside the shapes above, or an unknown field |
-| 400 | `RESULT_DISCUSSION_INVALID` | a reason outside 8-500 characters, or a request the database finds invalid |
-| 403 | `PERMISSION_DENIED` | a patient session, or no `lab.result.discuss` (`lab.result.released.read` to list) |
-| 403 | `PATIENT_ACCESS_DENIED` | no direct-care write grant (read grant to list) for the patient |
-| 404 | `RESULT_NOT_FOUND` | no such result for this patient that this facility can see |
-| 409 | `RESULT_VERSION_CHANGED` | an older released version: reload |
-| 409 | `RESULT_NOT_RELEASED` | the version is not released |
-| 409 | `RESULT_ENTERED_IN_ERROR` | the version was entered in error (mark) |
-| 409 | `RESULT_NOT_DISCUSSED` | nothing to withdraw on that version |
-| 409 | `RESULT_DISCUSSION_CHANGED` | a repeated request whose event is no longer the version's current state |
-| 409 | `IDEMPOTENCY_KEY_REUSED` | the key was used for another request |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | anything else, the database's text never sent; before 0179 is applied, every call |
+Each refusal is an `application/problem+json` body. `code` and `detail`
+are given below exactly as lab-api sends them (Ola's call S5). A 5xx
+always carries the detail "The service could not complete the request.",
+whatever the cause. The checks run in this order: the security guard
+(401, `FACILITY_ACCESS_DENIED`, `PERMISSION_DENIED`), the path and body or
+query checks (`BAD_REQUEST`, `VALIDATION_FAILED`), the key, the purpose,
+then the database.
+
+| Status | Code | Detail | When |
+|---|---|---|---|
+| 400 | `BAD_REQUEST` | Validation failed (uuid v 4 is expected) | `patientId` or `resultId` in the path is not a v4 UUID |
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | a body or list query outside the shapes above, or an unknown field (`errors` names each field and its messages). This includes a `reason` with fewer than 8 characters once trimmed or more than 500 as sent, and a `cursor` or `limit` outside its shape |
+| 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters | a mark or withdrawal without a valid key |
+| 400 | `PURPOSE_OF_USE_REQUIRED` | Direct care is required | the purpose is not `direct-care` |
+| 400 | `RESULT_DISCUSSION_INVALID` | A reason of 8 to 500 characters is required | lab-api's own count of the trimmed reason's code points is outside 8-500 where the request check counted fewer (a character with a variation selector) |
+| 400 | `RESULT_DISCUSSION_INVALID` | The request is invalid | a request the database finds invalid (SQLSTATE 22023) |
+| 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | no bearer token and no session cookie. When Identity refuses the token or cookie, its status, code and words are passed on |
+| 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no `X-Facility-Id`, or the actor has no membership at it. A patient session has none, so it is refused here |
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing |
+| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient |
+| 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see. A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
+| 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
+| 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
+| 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark of a version that was entered in error |
+| 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | a withdrawal with no active mark on that version |
+| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
+| 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. Before 0179 is applied, every call answers this |
 
 ### Audit
 

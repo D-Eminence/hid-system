@@ -4108,14 +4108,22 @@ All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempote
 
 The live contract's table. The screen needs these:
 
-| HTTP | Code | Message |
-|---|---|---|
-| 403 | `PERMISSION_DENIED` | Required Lab permission is missing. (Only doctors and clinicians hold `lab.result.discuss`.) |
-| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized. |
-| 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it. |
-| 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed. |
-| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it. |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | The laboratory service could not complete the request. (Every call before 0179 is applied.) |
+The words are given exactly as sent, with no added full stop where lab-api sends none.
+
+| HTTP | Code | Detail | When |
+|---|---|---|---|
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | a body or list query outside the shapes (`errors` names the field), including a reason under 8 characters once trimmed or over 500 as sent |
+| 400 | `RESULT_DISCUSSION_INVALID` | A reason of 8 to 500 characters is required | lab-api's own code-point count of the trimmed reason is out of range |
+| 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | not signed in |
+| 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no membership at the facility named in `X-Facility-Id` |
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | only doctors and clinicians hold `lab.result.discuss` |
+| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care grant for the patient |
+| 404 | `RESULT_NOT_FOUND` | The result was not found | not a result this facility can see, or a withdrawal of a version that was never released |
+| 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | reload and ask again |
+| 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a version newer than the last released (or reported) one |
+| 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | nothing to withdraw |
+| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | reload |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | every call before 0179 is applied |
 
 ### Screen notes
 

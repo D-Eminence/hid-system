@@ -335,6 +335,23 @@ describe('resultDiscussionProblem', () => {
     expect(problem).toMatchObject({ status, code });
     if (message.includes(' ')) expect(problem.message).not.toContain(message);
   });
+  it('answers with the words both contracts quote, as sent: no full stop is added (Ola\'s call S5)', () => {
+    for (const [sqlState, message, detail] of [
+      ['42501', 'PERMISSION_DENIED', 'Required Lab permission is missing'],
+      ['42501', 'PATIENT_ACCESS_DENIED', 'Patient access is not authorized'],
+      ['42501', 'PURPOSE_OF_USE_REQUIRED', 'Direct care is required'],
+      ['22023', 'RESULT_DISCUSSION_INVALID', 'The request is invalid'],
+      // Also a withdrawal of a version never released (or never reported back released): no mark can be on it.
+      ['P0002', 'RESULT_NOT_FOUND', 'The result was not found'],
+      ['P0001', 'RESULT_VERSION_CHANGED', 'The result has a newer version; reload it'],
+      // Also a routed result's version newer than the last one reported back.
+      ['P0001', 'RESULT_NOT_RELEASED', 'This version of the result is not released'],
+      ['P0001', 'RESULT_ENTERED_IN_ERROR', 'This result was entered in error'],
+      ['P0001', 'RESULT_NOT_DISCUSSED', 'This result is not marked as discussed'],
+      ['P0001', 'RESULT_DISCUSSION_CHANGED', 'The mark on this result was changed after this request; reload it'],
+      ['P0001', 'IDEMPOTENCY_KEY_REUSED', 'The Idempotency-Key was used for another request'],
+    ] as const) expect([message, resultDiscussionProblem(db(sqlState, message)).message]).toEqual([message, detail]);
+  });
   it('maps an error without a SQLSTATE to unavailable and keeps a domain problem', () => {
     expect(resultDiscussionProblem(new Error('socket hang up'))).toMatchObject({ status: 503, code: 'LAB_SERVICE_UNAVAILABLE' });
     const own = new DomainProblem(400, 'X', 'x');
