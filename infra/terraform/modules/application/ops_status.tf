@@ -39,6 +39,14 @@ locals {
   rescan_metric_namespace      = "HID/Ops"
   # The only workflow that may write the status: the daily rescan on the
   # backend release branch, through GitHub's OIDC token for that job.
+  # - sub follows this repository's subject (the immutable-ID prefix GitHub's
+  #   OIDC customization API returns), as the live build, deploy and
+  #   release-read roles do; it pins repository, owner and branch.
+  # - ref and job_workflow_ref are condition keys STS evaluates for this
+  #   provider (IAM Service Authorization Reference, sts
+  #   AssumeRoleWithWebIdentity; see DEVOPS_HANDOVER.md, "Writer role
+  #   trust"). StringEquals on a key the token lacks fails, so the role fails
+  #   closed, never open.
   rescan_workflow_ref = "D-Eminence/hid-system/.github/workflows/daily-image-rescan.yml@refs/heads/${local.deployment_branches.backend}"
 
   cloudflare_analytics_secret_name = "/hid/${local.runtime_environment}/cloudflare-analytics-read"

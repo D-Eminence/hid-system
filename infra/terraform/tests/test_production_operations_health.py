@@ -101,6 +101,27 @@ class Handover(unittest.TestCase):
         ]:
             self.assertIn(name, section)
 
+    def test_writer_trust_follows_the_live_subject_and_fails_closed(self):
+        # The writer role's sub uses the same immutable-ID prefix as the build
+        # role that production image builds assume today.
+        builds = (ROOT.parent / "github-builds" / "main.tf").read_text()
+        automation = (ROOT / "modules" / "application" / "deployment_automation.tf").read_text()
+        prefix = re.search(r'oidc_prefix = "([^"]+)"', builds).group(1)
+        self.assertIn(f'backend  = "{prefix}"', automation)
+        status = (ROOT / "modules" / "application" / "ops_status.tf").read_text()
+        trust = status[status.index('resource "aws_iam_role" "rescan_status_writer"'):]
+        trust = trust[:trust.index("\n}\n")]
+        self.assertIn("StringEquals", trust)
+        self.assertNotIn("IfExists", trust)
+        self.assertNotIn("StringLike", trust)
+        self.assertIn("${local.github_subject_prefixes.backend}:ref:refs/heads/", trust)
+        text = HANDOVER.read_text()
+        section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
+        for phrase in ["Writer role trust", "token.actions.githubusercontent.com:ref",
+                       "job_workflow_ref", "fails closed", "workflow_dispatch",
+                       "StringEqualsIfExists"]:
+            self.assertIn(phrase, section)
+
 
 if __name__ == "__main__":
     unittest.main()

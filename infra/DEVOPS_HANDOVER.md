@@ -1567,6 +1567,48 @@ Production only (`runtime_environment = production`):
   it may only `ssm:PutParameter` on that parameter and `cloudwatch:PutMetricData`
   in namespace `HID/Ops`. Set its ARN as the hid-system Actions variable
   `RESCAN_STATUS_ROLE_ARN`; until then the workflow skips the step.
+- Writer role trust, and why it can be assumed (checked 3 December 2026):
+  - `sub` follows this repository's OIDC subject. GitHub's OIDC
+    customization API returns the prefix
+    `repo:D-Eminence@182018869/hid-system@1317340803` (recorded in hid-system
+    `docs/evidence/tuf-github-protection/state.json`), and the roles that
+    work today already trust it: `hid-staging-github-ecr-build`
+    (`infra/github-builds/main.tf`, used by every production image build),
+    the `production-backend` deploy role and `hid-staging-github-release-read`.
+    The rescan job declares no `environment:`, so its subject is the
+    `:ref:refs/heads/staging-novu-ci-20261005` form, the same as the build
+    and release-read roles.
+  - `ref` and `job_workflow_ref`: the IAM Service Authorization Reference
+    lists `token.actions.githubusercontent.com:ref`,
+    `:job_workflow_ref` (and `:repository`, `:repository_id`, `:workflow`,
+    `:environment` and others) as condition keys of
+    `sts:AssumeRoleWithWebIdentity` for this provider. AWS added these GitHub
+    claim keys in early 2026 (GitHub community discussion 30633, February
+    2026); before that, STS evaluated only `aud` and `sub` and a condition on
+    any other claim was never true. No existing role here uses them yet (the
+    release-read section above proposes `job_workflow_ref` for the build
+    role).
+  - GitHub puts `job_workflow_ref` in every Actions token (it is the claim
+    Sigstore's Fulcio certifies as the identity of any workflow); for a job
+    that calls no reusable workflow it is the workflow's own path and ref, here
+    `D-Eminence/hid-system/.github/workflows/daily-image-rescan.yml@refs/heads/staging-novu-ci-20261005`.
+    (hid-system's TUF readiness notes expect the claim to be absent for a
+    direct job; that was never observed on a live token.)
+  - Every condition is `StringEquals`, so a missing or different claim
+    refuses the role: it fails closed. Only daily-image-rescan.yml on
+    `staging-novu-ci-20261005` of hid-system can assume it, while any
+    workflow on that branch can still assume the build and release-read
+    roles.
+  - First-run check (owner, after `RESCAN_STATUS_ROLE_ARN` is set): run the
+    workflow once by `workflow_dispatch` and confirm the step "Assume the
+    status-writer role" succeeds and the parameter changes. If STS refuses
+    it (`Not authorized to perform sts:AssumeRoleWithWebIdentity`), the job
+    only warns and the 36-hour alarm stays in ALARM. Then remove
+    `job_workflow_ref` and `ref` from the trust and keep `sub`. That is the
+    same scope as the release-read role (any workflow on the branch, put
+    counts in one parameter and one metric), and still fails closed for any
+    other repository or branch. Do not use `StringEqualsIfExists`: it lets
+    in a token that has no such claim.
 - identity-api task role policies `operations-health-read` (DescribeAlarms in
   this account and region, GetMetricData, DescribeServices on
   `service/hid-production/*`, GetParameter on the rescan parameter,
