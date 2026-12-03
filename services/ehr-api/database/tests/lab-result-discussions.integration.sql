@@ -1363,8 +1363,19 @@ select pg_temp.lrd_case('R16b routed: an entered_in_error report', 'P0001 RESULT
   pg_temp.mark(13, 1, 'lrd-key-0020-record', repeat('c', 64)));
 select pg_temp.lrd_case('R16c routed, the route ended wrong_patient: marked, visit not finished', 'ok',
   pg_temp.lrd_q(pg_temp.mark(7, 1, 'lrd-key-0021-record', repeat('c', 64)), '(1,discussed,f,f)'));
-select pg_temp.lrd_case('R16d routed: a version never reported', 'P0001 RESULT_VERSION_CHANGED',
+select pg_temp.lrd_case('R16d routed: a version newer than the last reported back is not released, as on the local '
+  || 'path (f44e264a answered RESULT_VERSION_CHANGED)', 'P0001 RESULT_NOT_RELEASED',
   pg_temp.mark(8, 2, 'lrd-key-0022-record', repeat('c', 64)));
+-- Once the route reports v2 back, v1 is an older version: changed (rolled back after).
+savepoint routed_v2;
+set local session_replication_role = replica;
+select pg_temp.lrd_report(15, 'released', 2);
+set local session_replication_role = origin;
+select pg_temp.expect('R16g routed: with v2 reported back, v1 is a changed version and v3 is not released',
+  'P0001 RESULT_VERSION_CHANGED | P0001 RESULT_NOT_RELEASED',
+  pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0025-record', repeat('c', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 3, 'lrd-key-0026-record', repeat('c', 64)), false));
+rollback to savepoint routed_v2;
 select pg_temp.as_staff(6);
 select pg_temp.lrd_case('R16e the performing lab''s scientist (no lab.result.discuss)', '42501 PERMISSION_DENIED',
   pg_temp.mark(8, 1, 'lrd-key-0023-record', repeat('c', 64)));
@@ -1405,6 +1416,9 @@ select pg_temp.lrd_case('W3d a reason of 501 characters', '22023 RESULT_DISCUSSI
   pg_temp.withdraw(1, 1, 'other', repeat('x', 501), 'lrd-key-0107-withdraw', repeat('2', 64)));
 select pg_temp.lrd_case('W3e withdraw an unreleased version', 'P0002 RESULT_NOT_FOUND',
   pg_temp.withdraw(11, 2, 'other', 'Fictional withdrawal reason two', 'lrd-key-0108-withdraw', repeat('2', 64)));
+select pg_temp.lrd_case('W3g withdraw a routed version never reported back: not found, as an unreleased one (no mark '
+  || 'can be on it)', 'P0002 RESULT_NOT_FOUND',
+  pg_temp.withdraw(8, 2, 'other', 'Fictional withdrawal reason two', 'lrd-key-0117-withdraw', repeat('2', 64)));
 select pg_temp.as_staff(2);
 select pg_temp.lrd_case('W3f a nurse may not withdraw', '42501 PERMISSION_DENIED',
   pg_temp.withdraw(1, 1, 'other', 'Fictional withdrawal reason two', 'lrd-key-0109-withdraw', repeat('2', 64)));

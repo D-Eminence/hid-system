@@ -298,8 +298,11 @@
 --      local path's version against the result's last released version (the
 --      one the list and the patient gate use), not
 --      lab.results.current_version, which moves to a correction before it
---      is released: an older released version answers
---      RESULT_VERSION_CHANGED, a newer one RESULT_NOT_RELEASED. A repeated
+--      is released; the routed path against the last version reported back.
+--      On both paths an older version answers RESULT_VERSION_CHANGED and a
+--      newer one RESULT_NOT_RELEASED. The withdraw command answers a version
+--      that was never released (or reported back) RESULT_NOT_FOUND (404 from
+--      lab-api), not RESULT_NOT_RELEASED: no mark can be on it. A repeated
 --      key with the same request, or a mark of a version already discussed,
 --      answers the existing event with replayed true. Serialized per
 --      (result, version) by a transaction advisory lock, not FOR UPDATE:
@@ -1387,7 +1390,9 @@ begin
   -- 7. The version (a replay skips this, step 9): the last released one, not
   -- entered in error (D-E). On the local path that is the newest release, not
   -- lab.results.current_version, which moves to a correction before it is
-  -- released (the list and the patient gate show the released version).
+  -- released (the list and the patient gate show the released version); on
+  -- the routed path, the last reported one. On both paths an older version
+  -- answers RESULT_VERSION_CHANGED and a newer one RESULT_NOT_RELEASED.
   if v_prior.id is null then
     if not v_target.routed then
       select max(released.result_version) into v_released
@@ -1403,7 +1408,9 @@ begin
                   where invalidation.result_id = p_result_id and invalidation.result_version >= p_result_version) then
         raise exception using errcode = 'P0001', message = 'RESULT_ENTERED_IN_ERROR';
       end if;
-    elsif p_result_version <> v_target.current_version then
+    elsif p_result_version > v_target.current_version then
+      raise exception using errcode = 'P0001', message = 'RESULT_NOT_RELEASED';
+    elsif p_result_version < v_target.current_version then
       raise exception using errcode = 'P0001', message = 'RESULT_VERSION_CHANGED';
     elsif exists (select 1 from lab.order_route_result_reports report
                    where report.route_id = v_target.route_id and report.result_id = p_result_id
@@ -1543,7 +1550,9 @@ begin
   end if;
   v_finished := lab.result_visit_finished(v_target.encounter_id, v_target.lab_request_id, v_target.route_id);
   -- 7. The version was released (no currency check: withdrawing is the safe
-  -- direction, D-E). A replay skips this (step 9).
+  -- direction, D-E). A replay skips this (step 9). A version never released
+  -- (or never reported back) answers RESULT_NOT_FOUND, not
+  -- RESULT_NOT_RELEASED: there is no mark on it to withdraw.
   if v_prior.id is null
      and ((not v_target.routed and not exists (
             select 1 from lab.result_releases released
@@ -1831,10 +1840,10 @@ begin
         'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'ee39f0218df4d6849ab53f16679c99a0'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean)', '04d639cfc1c8a14afee2e9be39f50bf6'),
+        || 'finished_visit boolean, replayed boolean)', '5343f544099ae85ce28e0e58fda928c4'),
       ('lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean)', '48a78a2f72f6b33af10b1aabfeba4218'),
+        || 'finished_visit boolean, replayed boolean)', 'bd89987538538787964d6a3e50f7bcc8'),
       ('lab.list_result_discussions(uuid)', true, 's', 'plpgsql',
         'TABLE(result_id uuid, result_version bigint, test_code_system text, test_code text, test_name text, '
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
