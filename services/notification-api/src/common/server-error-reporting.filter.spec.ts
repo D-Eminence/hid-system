@@ -84,4 +84,23 @@ describe('ServerErrorReportingFilter', () => {
     expect(log.mock.calls).toEqual([['Request failed (Error)']]);
     log.mockRestore();
   });
+
+  it('writes one hid.server_problem line for every answered 5xx, coded HttpExceptions included, never for a switched-off 503 or a 4xx', async () => {
+    const lines: string[] = [];
+    const write = jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      lines.push(String(chunk));
+      return true;
+    });
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      for (const path of ['guarded', 'off', 'missing', 'broken']) await get(`/api/v1/notifications/8f14e45f/${path}`);
+    } finally {
+      write.mockRestore();
+      log.mockRestore();
+    }
+    expect(lines.filter((line) => line.includes('hid.server_problem'))).toEqual([
+      '{"event":"hid.server_problem","status":503,"code":"UNCODED_SERVER_PROBLEM"}\n',
+      '{"event":"hid.server_problem","status":500,"code":"UNCODED_SERVER_PROBLEM"}\n',
+    ]);
+  });
 });

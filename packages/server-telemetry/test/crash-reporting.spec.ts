@@ -21,6 +21,7 @@ import {
   initErrorReporting,
   isDeliberateUnavailable,
   isHttpExceptionLike,
+  isProgrammingError,
   reportAbnormality,
   reportServerProblem,
   reportSweepFailed,
@@ -124,6 +125,16 @@ describe('reportServerProblem', () => {
     start();
     reportServerProblem(new Error('x'), { status, code });
     expect(await sent()).toHaveLength(0);
+  });
+
+  it('takes only TypeError, ReferenceError, RangeError and SyntaxError for a programming error', () => {
+    expect(isProgrammingError(new TypeError('x'))).toBe(true);
+    expect(isProgrammingError(new ReferenceError('x'))).toBe(true);
+    expect(isProgrammingError(new RangeError('x'))).toBe(true);
+    expect(isProgrammingError(new SyntaxError('x'))).toBe(true);
+    expect(isProgrammingError(new Error('x'))).toBe(false);
+    expect(isProgrammingError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
+    expect(isProgrammingError('x')).toBe(false);
   });
 
   it('reports other 503s', () => {

@@ -1,7 +1,7 @@
 import type * as SentryModule from '@sentry/node';
 import type { NodeOptions } from '@sentry/node';
 import { scrubEvent } from './scrub';
-import { resetOpsLogForTests } from './ops-log';
+import { isDeliberateUnavailable, resetOpsLogForTests } from './ops-log';
 import { checkedTags, CODE_PATTERN, type ReportTags, sqlStateOf } from './tags';
 
 type Sentry = typeof SentryModule;
@@ -171,11 +171,23 @@ function capture(error: unknown, mechanism: { type: string; handled: boolean }, 
  * HttpException nor a DomainProblem (every service's DomainProblem extends
  * HttpException), i.e. a true unexpected 500, plus the uncaught exceptions and
  * unhandled rejections below and the captures a worker makes itself
- * (STARTUP_FAILED, ocr-worker's WORKER_INTERNAL_ERROR). A coded 5xx (an
- * upstream that is down, a known domain failure) is already named by its code
- * in the service's ProblemDetails log line and counted in CloudWatch; it is
- * never sent.
+ * (STARTUP_FAILED, ocr-worker's WORKER_INTERNAL_ERROR, and a worker failure
+ * that isProgrammingError). A coded 5xx (an upstream that is down, a known
+ * domain failure) is never sent: the filter writes it as the fixed
+ * `hid.server_problem` line (reportServerProblemLine), which a CloudWatch
+ * metric filter counts and a low-threshold alarm watches.
  */
+
+/**
+ * A code defect (TypeError, ReferenceError, RangeError, SyntaxError), as
+ * opposed to a database, network or provider failure. A worker that catches a
+ * failure it otherwise logs and counts sends it to crash reporting only when
+ * this is true.
+ */
+export function isProgrammingError(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError
+    || error instanceof SyntaxError;
+}
 
 /** True for an HttpException (or DomainProblem) by shape: it has a getStatus() method. */
 export function isHttpExceptionLike(error: unknown): boolean {
@@ -197,15 +209,6 @@ export function isHttpExceptionLike(error: unknown): boolean {
  * anyway; the check stays as a second guard for a filter that answers one
  * from a plain error.
  */
-const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE']);
-const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
-
-/** True for a deliberate "switched off" 503 that must not be reported. */
-export function isDeliberateUnavailable(status: number, code: unknown): boolean {
-  return status === 503 && typeof code === 'string'
-    && (DELIBERATE_UNAVAILABLE_CODES.has(code) || DELIBERATE_UNAVAILABLE_SUFFIX.test(code));
-}
-
 export interface ServerProblem {
   /** The HTTP status the filter answers. */
   status: number;

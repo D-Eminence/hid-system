@@ -2,6 +2,7 @@ import {
   ABNORMALITY_INTERVAL_MS,
   isErrorReportingEnabled,
   reportAbnormality,
+  reportServerProblemLine,
   reportSweepCompleted,
   reportSweepFailed,
   resetErrorReportingForTests,
@@ -110,5 +111,54 @@ describe('sweep lines', () => {
     reportSweepFailed('12345678901' as SweepName, { step: 'x', code: 'X_FAILED' });
     expect(parsed()).toEqual([{ event: 'hid.sweep.failed', sweep: 'patient-lifecycle-sweep', step: 'invalid_step',
       code: 'INVALID_ABNORMALITY_CODE' }]);
+  });
+});
+
+describe('reportServerProblemLine', () => {
+  it('writes one fixed line per answered 5xx, coded ones included, with Sentry off and no throttle', () => {
+    expect(isErrorReportingEnabled()).toBe(false);
+    reportServerProblemLine(503, 'PLATFORM_CONTROL_UNAVAILABLE');
+    reportServerProblemLine(503, 'PLATFORM_CONTROL_UNAVAILABLE');
+    reportServerProblemLine(500, 'INTERNAL_ERROR');
+    reportServerProblemLine(502, 'NOVU_PROVIDER_FAILED');
+    expect(lines).toEqual([
+      '{"event":"hid.server_problem","status":503,"code":"PLATFORM_CONTROL_UNAVAILABLE"}\n',
+      '{"event":"hid.server_problem","status":503,"code":"PLATFORM_CONTROL_UNAVAILABLE"}\n',
+      '{"event":"hid.server_problem","status":500,"code":"INTERNAL_ERROR"}\n',
+      '{"event":"hid.server_problem","status":502,"code":"NOVU_PROVIDER_FAILED"}\n',
+    ]);
+    // The status is a JSON number, so the metric filter's `$.status >= 500` matches it.
+    expect(typeof parsed()[0]?.status).toBe('number');
+  });
+
+  it('never writes a deliberate "switched off" 503', () => {
+    for (const code of ['PLATFORM_MAINTENANCE', 'EMERGENCY_CONTACT_DELIVERY_DISABLED', 'LAB_ORDERS_NOT_AVAILABLE',
+      'OUTREACH_PAUSED', 'SYNC_DEFERRED']) reportServerProblemLine(503, code);
+    expect(lines).toEqual([]);
+    reportServerProblemLine(500, 'PLATFORM_MAINTENANCE');
+    expect(parsed()).toEqual([{ event: 'hid.server_problem', status: 500, code: 'PLATFORM_MAINTENANCE' }]);
+  });
+
+  it('writes nothing for a status that is not a server error', () => {
+    for (const status of [200, 400, 404, 429, 499, 600, 503.5, Number.NaN]) reportServerProblemLine(status, 'X_FAILED');
+    reportServerProblemLine('503' as unknown as number, 'X_FAILED');
+    expect(lines).toEqual([]);
+  });
+
+  it('writes a missing or badly shaped code as UNCODED_SERVER_PROBLEM, never as given', () => {
+    reportServerProblemLine(500, undefined);
+    reportServerProblemLine(500, 'Adaeze Okonkwo 08031234567');
+    reportServerProblemLine(503, '12345678901');
+    expect(lines.join('')).not.toMatch(/Adaeze|08031234567|12345678901/);
+    expect(parsed()).toEqual([
+      { event: 'hid.server_problem', status: 500, code: 'UNCODED_SERVER_PROBLEM' },
+      { event: 'hid.server_problem', status: 500, code: 'UNCODED_SERVER_PROBLEM' },
+      { event: 'hid.server_problem', status: 503, code: 'UNCODED_SERVER_PROBLEM' },
+    ]);
+  });
+
+  it('never throws, even when stdout does', () => {
+    write.mockImplementation(() => { throw new Error('EPIPE'); });
+    expect(() => reportServerProblemLine(500, 'INTERNAL_ERROR')).not.toThrow();
   });
 });

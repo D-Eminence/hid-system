@@ -1,6 +1,7 @@
 import { type ArgumentsHost, Catch, HttpException, HttpStatus, IntrinsicException, Logger } from '@nestjs/common';
 import { type AbstractHttpAdapter, BaseExceptionFilter } from '@nestjs/core';
-import { problemOf, reportServerProblem, routeTemplateOfRequest, safeErrorSummary } from '@hid/server-telemetry';
+import { problemOf, reportServerProblem, reportServerProblemLine, routeTemplateOfRequest, safeErrorSummary,
+} from '@hid/server-telemetry';
 
 /**
  * Reports an unexpected exception (not an HttpException) answered as a 5xx
@@ -10,6 +11,12 @@ import { problemOf, reportServerProblem, routeTemplateOfRequest, safeErrorSummar
  * (guards, middleware); a failure the interceptor already reported is not
  * sent again. An HttpException, a coded or deliberate 503 included, is never
  * sent.
+ *
+ * Every answered 5xx, a coded HttpException included, is also written as the
+ * fixed line {"event":"hid.server_problem","status":...,"code":...}, which a
+ * CloudWatch metric filter counts (never a deliberate switched-off 503). Nest's
+ * default filter logs no HttpException at all, so without it a coded 503 such
+ * as NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE would be recorded nowhere.
  *
  * An unknown error is logged by its type, code and SQLSTATE only: Nest's
  * default filter logs its message and stack, which can carry a recipient's
@@ -22,9 +29,11 @@ export class ServerErrorReportingFilter extends BaseExceptionFilter {
   override catch(exception: unknown, host: ArgumentsHost): void {
     if (host.getType() === 'http') {
       const request = host.switchToHttp().getRequest<unknown>();
+      const status = statusOf(exception);
+      const { code } = problemOf(exception);
       // The code lets a deliberate 503 (EMERGENCY_CONTACT_DELIVERY_DISABLED) go unreported.
-      reportServerProblem(exception, { status: statusOf(exception), code: problemOf(exception).code,
-        route: routeTemplateOfRequest(request) }, request);
+      reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request) }, request);
+      reportServerProblemLine(status, code);
     }
     super.catch(exception, host);
   }

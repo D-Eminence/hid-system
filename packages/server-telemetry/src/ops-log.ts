@@ -14,13 +14,18 @@ import { CODE_PATTERN, SQLSTATE_PATTERN } from './tags';
  *   {"event":"hid.abnormality","code":"<CODE>","sqlstate":"<SQLSTATE>"}
  *   {"event":"hid.sweep.completed","sweep":"<sweep>"}
  *   {"event":"hid.sweep.failed","sweep":"<sweep>","step":"<step>","code":"<CODE>","sqlstate":"<SQLSTATE>"}
+ *   {"event":"hid.server_problem","status":<5xx>,"code":"<CODE>"}
  *
  * `sqlstate` is present only when the failure was a PostgreSQL error.
+ * `hid.server_problem` is the one line that carries a status: the HTTP status
+ * a request was answered with (a number from 500 to 599), never a deliberate
+ * "switched off" 503 (isDeliberateUnavailable).
  */
 
 export const ABNORMALITY_EVENT = 'hid.abnormality';
 export const SWEEP_COMPLETED_EVENT = 'hid.sweep.completed';
 export const SWEEP_FAILED_EVENT = 'hid.sweep.failed';
+export const SERVER_PROBLEM_EVENT = 'hid.server_problem';
 
 /**
  * Every periodic sweep that writes a heartbeat. Terraform's metric filters
@@ -43,6 +48,17 @@ export const STEP_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 export const INVALID_ABNORMALITY_CODE = 'INVALID_ABNORMALITY_CODE';
 /** A step that is not STEP_PATTERN-shaped is written as this, never as given. */
 export const INVALID_STEP = 'invalid_step';
+/** A server problem with no code, or one that is not CODE_PATTERN-shaped, is written with this code. */
+export const UNCODED_SERVER_PROBLEM = 'UNCODED_SERVER_PROBLEM';
+
+const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE']);
+const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
+
+/** True for a deliberate "switched off" 503 that must not be reported. */
+export function isDeliberateUnavailable(status: number, code: unknown): boolean {
+  return status === 503 && typeof code === 'string'
+    && (DELIBERATE_UNAVAILABLE_CODES.has(code) || DELIBERATE_UNAVAILABLE_SUFFIX.test(code));
+}
 
 /**
  * The same abnormality (code and SQLSTATE) is written at most once per this
@@ -55,7 +71,7 @@ export const ABNORMALITY_INTERVAL_MS = 60_000;
 const MAX_TRACKED_ABNORMALITIES = 500;
 const lastWritten = new Map<string, number>();
 
-function writeLine(fields: Record<string, string>): void {
+function writeLine(fields: Record<string, string | number>): void {
   try {
     process.stdout.write(`${JSON.stringify(fields)}\n`);
   } catch {
@@ -117,6 +133,26 @@ export function reportSweepFailed(sweep: SweepName, failure: { step: string; cod
     const step = typeof failure.step === 'string' && STEP_PATTERN.test(failure.step) ? failure.step : INVALID_STEP;
     const sqlstate = safeSqlState(failure.sqlstate);
     writeLine({ event: SWEEP_FAILED_EVENT, sweep, step, code: safeCode(failure.code), ...(sqlstate ? { sqlstate } : {}) });
+  } catch {
+    // Logging must never affect the caller.
+  }
+}
+
+/**
+ * `{"event":"hid.server_problem","status":<n>,"code":"<CODE>"}` for a request
+ * answered with a server error (status 500 to 599), written by every
+ * ProblemDetailsFilter and by notification-api's error filter, coded
+ * HttpExceptions and DomainProblems included (they are not sent to Sentry). A
+ * deliberate "switched off" 503 is not written, nor is any other status. No
+ * throttle: the CloudWatch alarm counts single answers (3 in 15 minutes). The
+ * line carries no route, URL, correlation id or message. Never throws.
+ */
+export function reportServerProblemLine(status: number, code: string | undefined): void {
+  try {
+    if (typeof status !== 'number' || !Number.isInteger(status) || status < 500 || status > 599) return;
+    if (isDeliberateUnavailable(status, code)) return;
+    const fixedCode = typeof code === 'string' && CODE_PATTERN.test(code) ? code : UNCODED_SERVER_PROBLEM;
+    writeLine({ event: SERVER_PROBLEM_EVENT, status, code: fixedCode });
   } catch {
     // Logging must never affect the caller.
   }
