@@ -48,3 +48,17 @@ test('the runner prints only migrationFailureText', async () => {
   assert.match(runner, /process\.stderr\.write\(`Migration failed: \$\{migrationFailureText\(error\)\}\\n`\);/);
   assert.doesNotMatch(runner, /error\.message|\.stack\b/);
 });
+
+test('a migration file\'s own refusal in the "NNNN word" form keeps its authored text too', () => {
+  const stopped = new DatabaseError('0136 stopped, nothing was changed: real staff would be affected, and the owner approved 0136 only up to its maximums; line 1 (receptionist gains ehr.document.write) is now 1 (1 staff logins)', 'P0001');
+  assert.match(migrationFailureText(stopped), /^0136 stopped, nothing was changed: real staff would be affected/);
+  const postCheck = new DatabaseError('0145 post-check failed: 2 rows', 'P0001');
+  assert.equal(migrationFailureText(postCheck), '0145 post-check failed: 2 rows');
+});
+
+test('four digits that are not a migration refusal stay hidden', () => {
+  // A value echoed first (four digits, then a capital or a digit or nothing) is never mistaken for authored text.
+  for (const message of ['1234 Adaeze Okonkwo is duplicated', '12345678901 is duplicated', '2026-12-03 row 5', '0136', '0136:no space']) {
+    assert.equal(migrationFailureText(new DatabaseError(message, '23505')), 'DatabaseError SQLSTATE 23505', message);
+  }
+});
