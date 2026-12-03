@@ -6,12 +6,12 @@ import { IsDateString,IsIn,IsInt,IsOptional,IsString,IsUUID,Length,MaxLength,Min
 // legacy system keeps its source id (promote-legacy-identity.mjs).
 // lab.validate_work_item (0077) still requires each field to equal the EHR order
 // exactly.
-// The test's code pair is both or neither (0156): a test ordered by its name only
+// The test's code pair is both or neither (0166): a test ordered by its name only
 // comes with both codes null (or left out), and then neither is checked; a code
 // system without its code, or a code without its system, is refused
 // (VALIDATION_FAILED on the missing one), as lab.work_items' pair check refuses it.
-// A Lab image before 0156 required both, so once a name-only request has been
-// sent, lab-api stays at or above 0156's image.
+// A Lab image before 0166 required both, so once a name-only request has been
+// sent, lab-api stays at or above 0166's image.
 const testCoded=(order:AcceptEhrOrderDto)=>(order.testCodeSystem??null)!==null||(order.testCode??null)!==null;
 export class AcceptEhrOrderDto {
  @IsUUID('all') sourceEhrOrderId!:string;

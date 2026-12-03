@@ -76,7 +76,7 @@ interface Tables {
  * the services read. Inserting a diagnosis with code 'FAIL' breaks a CHECK.
  * ehr.record_recent_diagnosis (0153) adds to `recent`, or fails with the
  * code given to failRecent; the transaction is READ COMMITTED unless
- * setIsolation says otherwise. ehr.catalog_diagnosis_listed (0156) answers
+ * setIsolation says otherwise. ehr.catalog_diagnosis_listed (0166) answers
  * for ICD-11 whether the code is in `listed`, and null for any other code
  * system; DiagnosesService asks it only while `nameOnly` has diagnoses on.
  */
@@ -525,7 +525,7 @@ describe('EHR-C5 one-call consultation (service)', () => {
     ]);
   });
 
-  it('0156, DIAGNOSIS_NAME_ONLY_ENABLED on: saves a diagnosis by name only, records only coded picks, and answers each '
+  it('0166, DIAGNOSIS_NAME_ONLY_ENABLED on: saves a diagnosis by name only, records only coded picks, and answers each '
     + 'codeStatus, on a replay too', async () => {
     const db = fakeDatabase(new NameOnlyCodes(false, true), new Set(['1F40']));
     const input = await new CreateConsultationBodyPipe(new NameOnlyCodes(false, true)).transform(body({ diagnoses: [
@@ -534,14 +534,14 @@ describe('EHR-C5 one-call consultation (service)', () => {
       diagnosis(),
       { display: 'Sickle cell crisis (as written, test)', clinicalStatus: DiagnosisClinicalStatus.Active,
         verificationStatus: DiagnosisVerificationStatus.Provisional } as CreateDiagnosisDto] }));
-    const first = await db.consultations.create(contextFor('correlation-0156-1'), patientId, input, KEY);
+    const first = await db.consultations.create(contextFor('correlation-0166-1'), patientId, input, KEY);
     expect(first.diagnoses.map((row) => [row.codeSystem, row.code, row.codeStatus])).toEqual([
       ['ICD-11', '1F40', 'in_list'], ['ICD-11', '1F4Z', 'not_in_list'], ['ICD-10', 'B50.9', 'not_checked'],
       [null, null, 'no_code']]);
     expect(db.tables().diagnoses.map((row) => row.code)).toEqual(['1F40', '1F4Z', 'B50.9', null]);
     expect(db.tables().recent.map((row) => row.code)).toEqual(['1F40', '1F4Z', 'B50.9']);
     const before = structuredClone(db.tables());
-    const replay = await db.consultations.create(contextFor('correlation-0156-2'), patientId, input, KEY);
+    const replay = await db.consultations.create(contextFor('correlation-0166-2'), patientId, input, KEY);
     expect(replay).toEqual(first);
     expect(db.tables()).toEqual(before);
   });

@@ -36,7 +36,7 @@ export interface CatalogStatus {
   labTests: CatalogListStatus;
   /** ORD-9 (0152): the ICD-11 release the diagnosis search uses, when one is loaded. */
   diagnoses: { available: boolean; release: string | null; fileSha256: string | null };
-  /** Whether a lab request may be saved by its test name only (0156, LAB_REQUEST_NAME_ONLY_ENABLED). */
+  /** Whether a lab request may be saved by its test name only (0166, LAB_REQUEST_NAME_ONLY_ENABLED). */
   labTestNameOnly: boolean;
   /**
    * Whether several tests may be saved in one lab request (ORD-6, 0158, LAB_REQUEST_GROUPS_ENABLED): the website
@@ -44,7 +44,7 @@ export interface CatalogStatus {
    * backstop, but through the gateway it is the gateway's 503 UPSTREAM_UNAVAILABLE, so a screen cannot rely on it.
    */
   labRequestGroups: boolean;
-  /** Whether a diagnosis may be saved by its name only, with codeStatus on its create (0156, DIAGNOSIS_NAME_ONLY_ENABLED). */
+  /** Whether a diagnosis may be saved by its name only, with codeStatus on its create (0166, DIAGNOSIS_NAME_ONLY_ENABLED). */
   diagnosisNameOnly: boolean;
   /** ORD-10 phase 2. */
   classDuplicateCheck: false;
@@ -286,7 +286,7 @@ export class CatalogService {
    * version offers at least one row. On a schema without 0149 this answers
    * 404 CATALOG_NOT_AVAILABLE, as the contract says it does before ORD-7
    * ships, so the screens keep their built-in lists. labTestNameOnly and
-   * diagnosisNameOnly are the two settings of 0156, and labRequestGroups is
+   * diagnosisNameOnly are the two settings of 0166, and labRequestGroups is
    * ORD-6's LAB_REQUEST_GROUPS_ENABLED (each false while off).
    */
   async status(): Promise<CatalogStatus> {

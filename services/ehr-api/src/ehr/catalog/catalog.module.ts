@@ -11,7 +11,7 @@ import { NAME_ONLY_CODES_PROVIDER } from '../shared/name-only-codes';
  */
 @Module({
   controllers: [CatalogController, TerminologyController],
-  // NameOnlyCodes: the status's labTestNameOnly and diagnosisNameOnly (0156); LabRequestGroups: its
+  // NameOnlyCodes: the status's labTestNameOnly and diagnosisNameOnly (0166); LabRequestGroups: its
   // labRequestGroups (ORD-6, 0158).
   providers: [CatalogService, RecentDiagnosesService, NAME_ONLY_CODES_PROVIDER, LAB_REQUEST_GROUPS_PROVIDER],
 })

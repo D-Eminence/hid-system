@@ -6,9 +6,9 @@ import { CreateLabRequestBodyPipe, NameOnlyCodes } from '../shared/name-only-cod
 import { LabRequestsService, type LabRequestRow } from './lab-requests.service';
 
 /*
- * A lab request by its test name only (0156, ORD-7 F3), while
+ * A lab request by its test name only (0166, ORD-7 F3), while
  * LAB_REQUEST_NAME_ONLY_ENABLED is on: saved with both codes null, answered
- * with both null, and sent to Lab with both null. A Lab image before 0156
+ * with both null, and sent to Lab with both null. A Lab image before 0166
  * refuses that (400), which the EHR answers as 409 LAB_HANDOFF_REFUSED, naming
  * the saved request: the rollback floor of "one way once used". Fictional data.
  */
@@ -58,7 +58,7 @@ const pipe = new CreateLabRequestBodyPipe(new NameOnlyCodes(true, false));
 const nameOnly = { testDisplay: 'Sickling test', priority: 'urgent', status: 'active', specimenTypeCode: 'blood',
   clinicalInformation: 'Bone pain' };
 
-describe('a lab request by name only (0156)', () => {
+describe('a lab request by name only (0166)', () => {
   it('is saved with both codes null, answered with both null and sent to Lab with both null', async () => {
     const { statements, labApi, service } = harness(stored(OrderStatus.Active));
     const created = await service.create(context, patientId, encounterId, await pipe.transform(nameOnly),
@@ -87,7 +87,7 @@ describe('a lab request by name only (0156)', () => {
     expect(labApi.acceptEhrOrder).not.toHaveBeenCalled();
   });
 
-  it('a Lab image before 0156 refuses the null pair (400): 409 LAB_HANDOFF_REFUSED, naming the saved request', async () => {
+  it('a Lab image before 0166 refuses the null pair (400): 409 LAB_HANDOFF_REFUSED, naming the saved request', async () => {
     const { labApi, service } = harness(stored(OrderStatus.Active));
     labApi.acceptEhrOrder.mockRejectedValue(new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.'));
     const refusal = await service.create(context, patientId, encounterId, await pipe.transform(nameOnly),

@@ -41,7 +41,7 @@ export class LabRequestsController {
 
   /**
    * The body is checked by CreateLabRequestBodyPipe: today's
-   * CreateLabRequestDto, or, while LAB_REQUEST_NAME_ONLY_ENABLED is on (0156),
+   * CreateLabRequestDto, or, while LAB_REQUEST_NAME_ONLY_ENABLED is on (0166),
    * CreateLabRequestNameOnlyDto, whose test code pair may be left out.
    */
   @Post()

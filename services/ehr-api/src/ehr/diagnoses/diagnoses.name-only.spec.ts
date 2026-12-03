@@ -6,7 +6,7 @@ import { CreateDiagnosisBodyPipe, NAME_ONLY_CODES_OFF, NameOnlyCodes } from '../
 import { CODE_LISTED_SQL, DiagnosesService, firstDiagnosisCode, type DiagnosisRow } from './diagnoses.service';
 
 /*
- * A diagnosis by its name only, and ORD-9's codeStatus (0156), while
+ * A diagnosis by its name only, and ORD-9's codeStatus (0166), while
  * DIAGNOSIS_NAME_ONLY_ENABLED is on. Off, the create answer is exactly
  * today's. On, a diagnosis may be saved with both codes null, it is not a
  * recent pick, and the create answer (and its replay) carries codeStatus:

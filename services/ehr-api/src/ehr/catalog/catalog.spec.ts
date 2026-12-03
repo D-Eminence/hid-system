@@ -192,7 +192,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
       expect(STATUS_SQL).toContain("at time zone 'Africa/Lagos'");
     });
 
-    it('says which of 0156\'s settings is on, each on its own: labTestNameOnly and diagnosisNameOnly', async () => {
+    it('says which of 0166\'s settings is on, each on its own: labTestNameOnly and diagnosisNameOnly', async () => {
       for (const [labRequests, diagnoses] of [[true, false], [false, true], [true, true], [false, false]] as const) {
         const { database } = fakeDatabase([statusRow('lab_test'), statusRow('medicine')]);
         await expect(new CatalogService(database, new NameOnlyCodes(labRequests, diagnoses)).status()).resolves.toMatchObject({

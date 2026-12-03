@@ -68,7 +68,7 @@ export class ConsultationPartsGuard implements CanActivate {
 
 /**
  * Validates a consultation body with the class DIAGNOSIS_NAME_ONLY_ENABLED
- * picks (0156): CreateConsultationDto while off (today's checks and
+ * picks (0166): CreateConsultationDto while off (today's checks and
  * refusals), CreateConsultationNameOnlyDto while on, whose diagnoses may
  * leave out their code pair, both or neither: 400 DIAGNOSIS_CODE_INCOMPLETE
  * names the first diagnosis with one code only (`diagnoses.<index>`, from 0).
@@ -103,7 +103,7 @@ export class ConsultationsController {
    * whole call (403 PERMISSION_DENIED, ConsultationPartsGuard) before
    * anything is read or saved. The body is checked by
    * CreateConsultationBodyPipe (diagnoses by name only while
-   * DIAGNOSIS_NAME_ONLY_ENABLED is on, 0156).
+   * DIAGNOSIS_NAME_ONLY_ENABLED is on, 0166).
    */
   @Post()
   @HttpCode(201)

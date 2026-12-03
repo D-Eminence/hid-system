@@ -1,5 +1,5 @@
 /**
- * The detail line of a diagnosis or a lab request in the encounter's clinical timeline. From migration 0156
+ * The detail line of a diagnosis or a lab request in the encounter's clinical timeline. From migration 0166
  * ehr-api may answer a diagnosis or a lab request saved by its name only, with both codes null
  * (DIAGNOSIS_NAME_ONLY_ENABLED, LAB_REQUEST_NAME_ONLY_ENABLED). The line then leaves the code out, and the name stays
  * the record's title, so one such record never fails the timeline page.

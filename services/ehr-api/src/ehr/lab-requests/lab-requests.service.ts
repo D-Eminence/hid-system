@@ -34,7 +34,7 @@ export interface LabRequestRow extends QueryResultRow {
   facilityId: string;
   createdBy: string;
   createdByMembershipId: string;
-  /** Both null for a test ordered by its name only (0156, LAB_REQUEST_NAME_ONLY_ENABLED). */
+  /** Both null for a test ordered by its name only (0166, LAB_REQUEST_NAME_ONLY_ENABLED). */
   testCodeSystem: string | null;
   testCode: string | null;
   testDisplay: string;
@@ -243,7 +243,7 @@ export class LabRequestsService {
   }
 
   /**
-   * A new lab request. While LAB_REQUEST_NAME_ONLY_ENABLED is on (0156) it may
+   * A new lab request. While LAB_REQUEST_NAME_ONLY_ENABLED is on (0166) it may
    * leave out its test code pair (CreateLabRequestBodyPipe), and is saved,
    * answered and sent to Lab with both codes null. It is ordered on its own:
    * its requestGroupId is null (ORD-6), and a client's is refused (400
@@ -578,8 +578,8 @@ export class LabRequestsService {
   }
 
   /**
-   * A request by name only is sent with both codes null (0156); a Lab image
-   * before 0156 refuses that (400), which is answered as LAB_HANDOFF_REFUSED.
+   * A request by name only is sent with both codes null (0166); a Lab image
+   * before 0166 refuses that (400), which is answered as LAB_HANDOFF_REFUSED.
    * No group is sent (ORD-6): Lab's validator copies it from the EHR row
    * (0158), so a test activated or resumed on its own keeps its group in Lab.
    */

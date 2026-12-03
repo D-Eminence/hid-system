@@ -589,7 +589,7 @@ const clinicalRecordSummary = (
     return {
       id, kind,
       title: requiredString(value, 'display'),
-      // A diagnosis saved by its name only (0156) has no code pair.
+      // A diagnosis saved by its name only (0166) has no code pair.
       detail: diagnosisDetail(optionalString(value, 'codeSystem'), optionalString(value, 'code')),
       status: requiredString(value, 'clinicalStatus'),
       occurredAt: requiredString(value, 'createdAt'),
@@ -609,7 +609,7 @@ const clinicalRecordSummary = (
   return {
     id, kind,
     title: requiredString(value, 'testDisplay'),
-    // A lab request saved by its test name only (0156) has no code pair.
+    // A lab request saved by its test name only (0166) has no code pair.
     detail: labRequestDetail(optionalString(value, 'testCode'), requiredString(value, 'priority')),
     status: requiredString(value, 'status'),
     occurredAt: requiredString(value, 'createdAt'),

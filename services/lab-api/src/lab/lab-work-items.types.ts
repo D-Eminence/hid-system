@@ -4,7 +4,7 @@ export interface AcceptEhrLabOrderCommand {
   sourceEncounterId: string;
   patientId: string;
   orderingFacilityId: string;
-  /** Both null (or left out) for a test ordered by its name only (0156); both or neither. */
+  /** Both null (or left out) for a test ordered by its name only (0166); both or neither. */
   testCodeSystem?: string | null;
   testCode?: string | null;
   testName: string;

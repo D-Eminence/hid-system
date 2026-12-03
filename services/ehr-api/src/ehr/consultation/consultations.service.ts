@@ -17,7 +17,7 @@ export interface ConsultationCreated {
   encounter: EncounterCreated;
   note: ClinicalNoteRow | null;
   vitals: VitalRow | null;
-  /** Each with codeStatus while DIAGNOSIS_NAME_ONLY_ENABLED is on (0156). */
+  /** Each with codeStatus while DIAGNOSIS_NAME_ONLY_ENABLED is on (0166). */
   diagnoses: DiagnosisCreated[];
 }
 

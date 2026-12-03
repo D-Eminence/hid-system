@@ -114,13 +114,30 @@ const environmentSchema = z
     // Refills on new prescriptions (ORD-12, needs 0154): off by default, separate from 0125's setting; off is exactly
     // as before (refillsAllowed refused like any field the route does not take).
     PRESCRIPTION_REFILLS_ENABLED: booleanString,
-    // A lab request by its test name only (0156): off by default, off is exactly as before. Stays off until 0155's
+    // APPT-1 (0155, 0156): appointments. Off by default; every appointment route answers 503
+    // APPOINTMENTS_NOT_AVAILABLE and the reminder sweep does not run. On in staging and at the sealed
+    // demo and QA facilities; in production only after the clinical lead's checklist and the owner's go-live.
+    APPOINTMENTS_ENABLED: booleanString,
+    // BILL-1 (0157-0162): patient billing. Off by default; the sealed QA and demo facilities are on regardless.
+    COMMERCIAL_BILLING_ENABLED: booleanString,
+    // BILL-3: pay-before for pharmacy and lab may be saved only once the clinical lead signs it.
+    COMMERCIAL_PAY_BEFORE_ENABLED: booleanString,
+    // BILL-14: paying online through the facility's own Paystack account; off everywhere until approved.
+    COMMERCIAL_ONLINE_PAYMENT_ENABLED: booleanString,
+    // ED-1 (0163, 0164): the emergency department board. Off by default; every board route answers 503
+    // ED_BOARD_NOT_AVAILABLE. One switch for the whole process: it does not look at the facility. Production is the
+    // one deployment and serves the sealed demo and QA facilities beside the real ones (0098), so it cannot be on for
+    // the demo and QA facilities alone: they get the board at the go-live with every other facility. Off in
+    // production until the clinical lead's checklist (the triage scale first) and the owner's go-live; on only for
+    // local development and tests.
+    ED_BOARD_ENABLED: booleanString,
+    // A lab request by its test name only (0166): off by default, off is exactly as before. Stays off until 0165's
     // sensitive-test list build is live. The first switch-on in production is recorded (hid-system#258); after it
-    // lab-api stays at or above 0156's image.
+    // lab-api stays at or above 0166's image.
     LAB_REQUEST_NAME_ONLY_ENABLED: booleanString,
-    // A diagnosis by its name only, and codeStatus on a diagnosis create (0156): off by default, off is exactly as before.
-    // Stays off until 0155's sensitive-test list build is live, as the lab request setting does. The first switch-on in
-    // production is recorded (hid-system#258); after it lab-api stays at or above 0156's image.
+    // A diagnosis by its name only, and codeStatus on a diagnosis create (0166): off by default, off is exactly as before.
+    // Stays off until 0165's sensitive-test list build is live, as the lab request setting does. The first switch-on in
+    // production is recorded (hid-system#258); after it lab-api stays at or above 0166's image.
     DIAGNOSIS_NAME_ONLY_ENABLED: booleanString,
     // Several tests in one lab request (ORD-6, 0158): off by default. It stops new groups only: while off POST
     // .../lab-request-groups refuses a new group (503 LAB_REQUEST_GROUPS_UNAVAILABLE) and answers a same-key retry of

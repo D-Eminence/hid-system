@@ -27,9 +27,9 @@ export interface LabResourceReference {
  * The EHR lab request ehr-api asks Lab to accept (POST
  * /api/v1/lab/work-items/accept-ehr-order), at the exact version the EHR
  * committed. The test's code pair is both or neither: both null for a test
- * ordered by its name only (0156, ehr-api's LAB_REQUEST_NAME_ONLY_ENABLED).
- * A Lab image before 0156 refuses a null pair (400 VALIDATION_FAILED), so
- * once a name-only request has been sent, lab-api stays at or above 0156's.
+ * ordered by its name only (0166, ehr-api's LAB_REQUEST_NAME_ONLY_ENABLED).
+ * A Lab image before 0166 refuses a null pair (400 VALIDATION_FAILED), so
+ * once a name-only request has been sent, lab-api stays at or above 0166's.
  */
 export interface LabAcceptEhrOrderInput {
   sourceEhrOrderId: string;
@@ -141,7 +141,7 @@ export class LabApiClient {
   }
 
   /**
-   * `input` should be a LabAcceptEhrOrderInput. It is typed `unknown`, as before 0156, so a contract test may send
+   * `input` should be a LabAcceptEhrOrderInput. It is typed `unknown`, as before 0166, so a contract test may send
    * any body; the type checks nothing here. Callers type their own argument (ehr-api's LabApiService does).
    */
   acceptEhrOrder(
