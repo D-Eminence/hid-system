@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -169,63 +170,76 @@ test('a refused ECR login names the IAM change the release-read role needs', () 
 const workflowText = () => readFileSync(new URL('../workflows/daily-image-rescan.yml', import.meta.url), 'utf8');
 const jobText = (workflow, name, next) => workflow.slice(workflow.indexOf(`\n  ${name}:\n`), next ? workflow.indexOf(`\n  ${next}:\n`) : undefined);
 
-test('the rescan job assumes only the read-only release-read role', () => {
+const statusSteps = job => job.slice(job.indexOf('- id: status-record'), job.indexOf('- name: Fail unless every live image passes'));
+
+test('the rescan job scans with only the read-only release-read role', () => {
   const workflow = workflowText();
   const job = jobText(workflow, 'rescan', 'report');
-  // One configure-aws-credentials step here, for the release-read role, with no session policy.
-  assert.equal(job.match(/aws-actions\/configure-aws-credentials@/g).length, 1);
+  // The scan, up to and including publish: one configure-aws-credentials step, for the
+  // release-read role, with no session policy. The status-writer role comes only after it.
+  const scanPart = job.slice(0, job.indexOf('- id: status-record'));
+  assert.ok(scanPart.includes('- id: publish'));
+  assert.equal(scanPart.match(/aws-actions\/configure-aws-credentials@/g).length, 1);
   const roles = [...job.matchAll(/role-to-assume:\s*(.+)/g)].map(m => m[1].trim());
-  assert.deepEqual(roles, ["${{ vars.PRODUCTION_RELEASE_READ_ROLE_ARN || 'arn:aws:iam::659225405023:role/hid-staging-github-release-read' }}"]);
+  assert.deepEqual(roles, ["${{ vars.PRODUCTION_RELEASE_READ_ROLE_ARN || 'arn:aws:iam::659225405023:role/hid-staging-github-release-read' }}",
+    '${{ vars.RESCAN_STATUS_ROLE_ARN }}']);
   const code = job.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
-  assert.ok(!/inline-session-policy|managed-session-policies|ecr-build|pull-role|RESCAN_STATUS_ROLE_ARN|put-parameter|put-metric-data/.test(code));
-  // Both AWS calls take the release-read session's credentials, and nothing else does.
+  assert.ok(!/inline-session-policy|managed-session-policies|ecr-build|pull-role/.test(code));
+  const scanCode = scanPart.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+  assert.ok(!/RESCAN_STATUS_ROLE_ARN|put-parameter|put-metric-data/.test(scanCode));
+  // Both scan-side AWS calls take the release-read session's credentials, the status write the
+  // status-writer's, and nothing else holds either.
   const uses = [...job.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]);
-  assert.deepEqual(uses, ['read-role', 'read-role']);
+  assert.deepEqual(uses, ['read-role', 'read-role', 'status-role']);
   assert.match(job, /- id: ecr-login[\s\S]*AWS_SESSION_TOKEN: \$\{\{ steps\.read-role\.outputs\.aws-session-token \}\}/);
-  assert.match(job, /output-env-credentials: false/);
+  assert.equal(job.match(/output-env-credentials: false/g).length, 2);
   // Run steps still start without the OIDC request variables.
   assert.match(job, /shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash/);
   assert.ok(job.includes('id-token: write'));
   assert.ok(!/"pull-role"/.test(workflow));
 });
 
-test('only the rescan and report jobs may request a token, each for its one role', () => {
+test('only the rescan job may request a token; the report job has no AWS access', () => {
   const workflow = workflowText();
-  assert.equal(workflow.match(/id-token: write/g).length, 2);
+  assert.equal(workflow.match(/id-token: write/g).length, 1);
   assert.match(workflow, /\npermissions: \{\}\n/);
   assert.ok(!jobText(workflow, 'hand-off', 'rescan').includes('id-token'));
   assert.ok(jobText(workflow, 'rescan', 'report').includes('id-token: write'));
-  assert.ok(jobText(workflow, 'report').includes('id-token: write'));
+  const report = jobText(workflow, 'report');
+  assert.match(report, /permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:/);
+  assert.ok(!/id-token|configure-aws-credentials|AWS_|aws |RESCAN_STATUS_ROLE_ARN|status-record/.test(report));
   assert.equal(workflow.match(/aws-actions\/configure-aws-credentials@/g).length, 2);
   // Every action is pinned by full commit, and both AWS steps use the same reviewed commit.
   for (const [, ref] of workflow.matchAll(/uses:\s*([^\s#]+)/g)) assert.match(ref, /^[a-z0-9-]+\/[a-z0-9-]+@[a-f0-9]{40}$/, ref);
   assert.equal(new Set([...workflow.matchAll(/aws-actions\/configure-aws-credentials@([a-f0-9]{40})/g)].map(m => m[1])).size, 1);
 });
 
-test('the report job writes the counts-only status record through the status-writer role, or skips with a notice', () => {
-  const job = jobText(workflowText(), 'report');
-  const code = job.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
-  assert.match(code, /shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash/);
-  assert.match(code, /permissions:\n {6}contents: read\n {6}issues: write\n {6}id-token: write\n/);
-  // The record is built from the same published summary the issue gets.
-  assert.match(code, /PUBLIC_SUMMARY: \$\{\{ needs\.rescan\.outputs\.public \}\}/);
-  assert.match(code, /daily-image-rescan\.mjs status-record "\$RUNNER_TEMP\/rescan-status\.json"/);
+test('the rescan job writes the counts-only status record through the status-writer role, or skips with a notice', () => {
+  const workflow = workflowText();
+  const job = jobText(workflow, 'rescan', 'report');
+  // The counts stay in this job: the outputs are the public status only.
+  assert.match(job, /outputs:\n {6}status: \$\{\{ steps\.publish\.outputs\.status \}\}\n {6}public: \$\{\{ steps\.publish\.outputs\.public \}\}\n {4}env:/);
+  assert.ok(!/findings_?high|findings_?critical|findingsHigh|findingsCritical/i.test(workflow));
+  const code = statusSteps(job).split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+  // After publish, before the step that fails the job, so every run that reaches its steps writes one.
+  assert.ok(job.indexOf('- id: publish') < job.indexOf('- id: status-record'));
+  assert.match(code, /- id: status-record\n\s+name: [^\n]+\n\s+if: always\(\)\n\s+continue-on-error: true\n\s+run: node \.github\/scripts\/daily-image-rescan\.mjs status-record "\$RESCAN_DIR" "\$RUNNER_TEMP\/rescan-status\.json"/);
   // Unset variable: a notice, and the role step does not run.
   assert.match(code, /if: always\(\) && vars\.RESCAN_STATUS_ROLE_ARN == ''\n\s+run: echo '::notice::Repository variable RESCAN_STATUS_ROLE_ARN is not set/);
   const role = code.slice(code.indexOf('- id: status-role'), code.indexOf('- id: status-write'));
   assert.match(role, /if: always\(\) && vars\.RESCAN_STATUS_ROLE_ARN != '' && steps\.status-record\.outcome == 'success'/);
   assert.deepEqual([...role.matchAll(/role-to-assume:\s*(.+)/g)].map(m => m[1].trim()), ['${{ vars.RESCAN_STATUS_ROLE_ARN }}']);
+  assert.match(role, /role-session-name: daily-image-rescan-status/);
   assert.match(role, /aws-region: eu-west-1/);
   assert.match(role, /output-env-credentials: false/);
-  assert.ok(!/inline-session-policy|managed-session-policies|PRODUCTION_RELEASE_READ_ROLE_ARN|release-read/.test(code));
   // Only the write step holds the credentials, and it writes exactly the contract's parameter and metric.
   assert.deepEqual([...code.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]), ['status-role']);
   const write = code.slice(code.indexOf('- id: status-write'));
   assert.match(write, new RegExp(`aws ssm put-parameter --region eu-west-1 --name ${STATUS_PARAMETER} --type String --overwrite`));
-  assert.match(write, /--value "file:\/\/\$RUNNER_TEMP\/rescan-status\.json"/);
+  assert.match(write, /--value "file:\/\/\$RUNNER_TEMP\/rescan-status\.json" > \/dev\/null/);
   assert.match(write, new RegExp(`put-metric-data --region eu-west-1 --namespace ${STATUS_METRIC.namespace} --metric-name ${STATUS_METRIC.name}`));
-  assert.ok(!/SecureString|kms/i.test(write));
-  // A failed write warns but does not fail the report, which the hand-off job reads.
+  assert.ok(!/SecureString|kms|cat |GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY/i.test(code));
+  // A failed write warns but does not fail anything.
   assert.equal(code.match(/continue-on-error: true/g).length, 3);
   assert.match(code, /::warning::The rescan status could not be written to AWS/);
 });
@@ -269,26 +283,46 @@ test('the status record has exactly the SSM contract fields: counts and dates, n
       image('lab-api', [finding]), image('gateway'), image('identity-api', [], 'ECR refused the pull')] };
   assert.equal(severityCount(results, 'High'), 2);
   assert.equal(severityCount(results, 'Critical'), 1);
-  const pub = publicSummary(results, { detail: 'encrypted', key: 'k', artifact: 'a' });
-  assert.deepEqual([pub.findings_high, pub.findings_critical], [2, 1]);
-  // Through the job output and back, as the report job reads it.
-  const record = statusRecord(reportedSummary({ PUBLIC_SUMMARY: JSON.stringify(pub) }), { approvalsExpireAt: '2026-12-12T00:00:00.000Z' });
+  const record = statusRecord(results, { approvalsExpireAt: '2026-12-12T00:00:00.000Z' });
   assert.deepEqual(record, { status: 'incomplete', generatedAt: '2026-12-03T02:41:07.123Z', scannedCount: 3, notScannedCount: 1,
     grypeDbBuilt: '2026-12-02T00:28:53.000Z', approvalsExpireAt: '2026-12-12T00:00:00.000Z', findingsHigh: 2, findingsCritical: 1 });
+  assert.equal(record.status, publicSummary(results).status);
   const text = JSON.stringify(record);
   for (const secret of ['ehr-api', 'lab-api', 'gateway', 'identity-api', 'CVE', 'zlib1g', 'sha256', 'ECR refused', 'run'])
     assert.ok(!text.includes(secret), secret);
-  assert.equal(statusRecord(publicSummary({ images: [image('gateway')], generated_at: '2026-12-03T00:00:00Z' })).status, 'clean');
-  assert.equal(statusRecord(publicSummary({ images: [image('gateway', [finding])], generated_at: '2026-12-03T00:00:00Z' })).status, 'findings');
-  // The rescan job died before publishing: incomplete, timed now, nothing scanned.
-  const fallback = statusRecord(reportedSummary({ PUBLIC_SUMMARY: '' }), { now: NOW });
-  assert.deepEqual(fallback, { status: 'incomplete', generatedAt: new Date(NOW).toISOString(), scannedCount: 0, notScannedCount: 0,
-    grypeDbBuilt: null, approvalsExpireAt: null, findingsHigh: 0, findingsCritical: 0 });
-  // Anything unexpected in the summary is normalised, never passed through.
-  const odd = statusRecord({ status: 'missed', generated_at: 'yesterday', grype_db_built: 'CVE-1 text', scanned: 'ehr-api',
-    not_scanned: {}, findings_high: -1, findings_critical: '3', extra: 'ehr-api' }, { approvalsExpireAt: 'soon', now: NOW });
-  assert.deepEqual(odd, { status: 'incomplete', generatedAt: new Date(NOW).toISOString(), scannedCount: 0, notScannedCount: 0,
-    grypeDbBuilt: null, approvalsExpireAt: null, findingsHigh: 0, findingsCritical: 0 });
+  assert.equal(statusRecord({ images: [image('gateway')], generated_at: '2026-12-03T00:00:00Z' }).status, 'clean');
+  assert.equal(statusRecord({ images: [image('gateway', [finding])], generated_at: '2026-12-03T00:00:00Z' }).status, 'findings');
+  // No results.json (finalize never wrote it): incomplete, timed now, nothing scanned.
+  const none = { status: 'incomplete', generatedAt: new Date(NOW).toISOString(), scannedCount: 0, notScannedCount: 0,
+    grypeDbBuilt: null, approvalsExpireAt: null, findingsHigh: 0, findingsCritical: 0 };
+  for (const missing of [null, undefined, [], 'text', {}]) assert.deepEqual(statusRecord(missing, { now: NOW }), none, JSON.stringify(missing));
+  // Anything unexpected in the results is normalised, never passed through.
+  const odd = statusRecord({ status: 'clean', generated_at: 'yesterday', grype_db_built: 'CVE-1 text', images: 'ehr-api',
+    findings_high: 9, extra: 'ehr-api' }, { approvalsExpireAt: 'soon', now: NOW });
+  assert.deepEqual(odd, none);
+  // Malformed entries are dropped from the counts; the status stays the one the public summary gives.
+  assert.deepEqual(statusRecord({ images: [null, 'x', { component: 'a', uncovered: 'CVE-1' }], errors: [] }, { now: NOW }),
+    { ...none, status: 'findings', scannedCount: 1 });
+  assert.deepEqual(statusRecord({ images: [null, 'x', { component: 'a' }], errors: [] }, { now: NOW }),
+    { ...none, status: 'clean', scannedCount: 1 });
+});
+
+test('status-record mode writes the record to its file and logs no counts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rescan-record-'));
+  const results = { generated_at: '2026-12-03T02:41:07.123Z', grype_db_built: '2026-12-02T00:28:53Z', errors: [],
+    images: [image('ehr-api', [finding, { ...finding, id: 'CVE-11', severity: 'Critical' }]), image('gateway')] };
+  writeFileSync(join(dir, 'results.json'), JSON.stringify(results));
+  const script = new URL('./daily-image-rescan.mjs', import.meta.url).pathname;
+  const env = { PATH: process.env.PATH };
+  const out = execFileSync(process.execPath, [script, 'status-record', dir, join(dir, 'record.json')], { env, encoding: 'utf8' });
+  assert.equal(out, 'Status record written for the admin page.\n');
+  const record = JSON.parse(readFileSync(join(dir, 'record.json'), 'utf8'));
+  assert.deepEqual(record, statusRecord(results, { approvalsExpireAt: approvalsExpireAt() }));
+  assert.deepEqual([record.status, record.findingsHigh, record.findingsCritical], ['findings', 1, 1]);
+  // No results at all: still a record, incomplete.
+  const empty = mkdtempSync(join(tmpdir(), 'rescan-record-'));
+  execFileSync(process.execPath, [script, 'status-record', empty, join(empty, 'record.json')], { env, encoding: 'utf8' });
+  assert.equal(JSON.parse(readFileSync(join(empty, 'record.json'), 'utf8')).status, 'incomplete');
 });
 
 test('the public summary and issue carry the status alone', () => {
@@ -296,6 +330,12 @@ test('the public summary and issue carry the status alone', () => {
     image('lab-api', [], 'ECR refused the pull')], index: { version_id: 'v7' } };
   const pub = publicSummary(results, { detail: 'encrypted', key: 'k', artifact: 'daily-image-rescan-report-1-1' });
   assert.deepEqual(pub.scanned, ['ehr-api']);
+  // Not even how many: the counts go only to the AWS status record.
+  assert.deepEqual(Object.keys(pub).sort(), ['artifact', 'detail', 'errors', 'findings_mac', 'generated_at', 'grype_db_built',
+    'grype_version', 'not_scanned', 'run_url', 'scanned', 'status']);
+  // The report job reads it back from the job output, or reports incomplete without one.
+  assert.deepEqual(reportedSummary({ PUBLIC_SUMMARY: JSON.stringify(pub) }), pub);
+  assert.equal(reportedSummary({ PUBLIC_SUMMARY: '' }).status, 'incomplete');
   const text = JSON.stringify(pub) + renderPublic(pub);
   for (const secret of ['CVE-9', 'zlib1g', '1.3.1', 'a'.repeat(12), 'c'.repeat(12), 'v7', 'no approved assessment'])
     assert.ok(!text.includes(secret), secret);

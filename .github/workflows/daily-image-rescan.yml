@@ -3,10 +3,11 @@ name: Daily image rescan
 # gate's pinned Grype, OpenVEX and runtime assessment, so a vulnerability
 # published after release is found. Replaces Amazon Inspector ECR scanning, which
 # is off by owner decision of 2 December 2026. Read-only against AWS except the
-# counts-only status record and heartbeat for the admin page (report job); its
-# only GitHub write is the one issue 'Daily image rescan: new findings'. The repository
-# is public: the issue and the run summary carry the status only, and the findings
-# go only into an artifact encrypted for the DAILY_RESCAN_REPORT_CERT recipient.
+# counts-only status record and heartbeat for the admin page (rescan job, its own
+# single-purpose role); its only GitHub write is the one issue 'Daily image rescan:
+# new findings'. The repository is public: the issue and the run summary carry the
+# status only, the High and Critical counts go only to AWS, and the findings go
+# only into an artifact encrypted for the DAILY_RESCAN_REPORT_CERT recipient.
 # See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".
 on:
   # GitHub runs schedules only from the default branch (main). That run only
@@ -94,10 +95,13 @@ jobs:
     # The release gate's scanners and the production images are ARM64.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
-    # id-token is needed by the one configure-aws-credentials step only. The
-    # job's only AWS role is the read-only release-read role: the release index
-    # read (S3 and KMS through S3) and image pulls from ECR, no push, write or
-    # deploy. Every run step, the scanners included, starts without the OIDC
+    # id-token is needed by the two configure-aws-credentials steps only. The
+    # scan uses only the read-only release-read role: the release index read (S3
+    # and KMS through S3) and image pulls from ECR, no push, write or deploy.
+    # After publish, the status-writer role (RESCAN_STATUS_ROLE_ARN) may only put
+    # the admin page's counts-only SSM record and heartbeat metric; it is written
+    # here so the counts never leave this job in an output or log, and no other
+    # job needs a token. Every run step, the scanners included, starts without the OIDC
     # request variables (the default shell below), so a tool cannot pick up the
     # job's token from its environment. That is a mitigation, not a boundary:
     # code that takes over a step can still reach the token through the runner.
@@ -243,63 +247,18 @@ jobs:
           # Optional. Lets the issue notice changed findings without publishing them.
           FINDINGS_KEY: ${{ secrets.DAILY_RESCAN_FINDINGS_KEY }}
         run: node .github/scripts/daily-image-rescan.mjs publish "$RESCAN_DIR"
-      - name: Fail unless every live image passes
-        if: always()
-        env:
-          STATUS: ${{ steps.publish.outputs.status }}
-        run: |
-          case "$STATUS" in
-            clean) echo 'No uncovered High or Critical finding in the images checked.' ;;
-            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the encrypted report.'; exit 1 ;;
-            *) echo '::error::The rescan did not complete, so it gives no assurance; see the run summary.'; exit 1 ;;
-          esac
-
-  report:
-    needs: rescan
-    # A cancelled or timed-out rescan is reported as incomplete too.
-    if: always() && github.repository_id == '1317340803' && needs.rescan.result != 'skipped'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    # id-token is for the one configure-aws-credentials step below, which assumes
-    # the single-purpose status-writer role (repository variable RESCAN_STATUS_ROLE_ARN;
-    # Terraform role hid-production-rescan-status-writer on dev). That role may only
-    # put SSM parameter /hid/production/ops/daily-image-rescan and the HID/Ops
-    # DailyImageRescanCompleted metric, and trusts only this workflow on the release
-    # branch. Run steps start without the OIDC request variables, as in the rescan job.
-    permissions:
-      contents: read
-      issues: write
-      id-token: write
-    defaults:
-      run:
-        shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash --noprofile --norc -eo pipefail {0}
-    env:
-      # Empty when the rescan job died before publishing: reported as incomplete.
-      PUBLIC_SUMMARY: ${{ needs.rescan.outputs.public }}
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version: '22.23.2'
-          package-manager-cache: false
-      - name: Open, update or close the one tracking issue (status only)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/daily-image-rescan.mjs issue
       # The admin System health page reads this record from AWS, so production
       # never needs a GitHub token. Counts and dates only: status, run time, images
       # scanned and not scanned, scanner database date, the earliest approval expiry
       # in security/ and the uncovered High and Critical counts. No image names,
-      # digests, CVEs or reasons. A failure here does not fail the report (the
-      # hand-off job reads its result); the CloudWatch heartbeat alarm notices it.
+      # digests, CVEs or reasons. It is built from results.json into a runner file
+      # and goes only to AWS: never to a job output, env or the public log. A failed
+      # write is a warning, not a failure; the CloudWatch heartbeat alarm notices it.
       - id: status-record
-        name: Build the status record for the admin page (counts only)
+        name: Build the status record for the admin page (counts only, not logged)
         if: always()
         continue-on-error: true
-        run: node .github/scripts/daily-image-rescan.mjs status-record "$RUNNER_TEMP/rescan-status.json"
+        run: node .github/scripts/daily-image-rescan.mjs status-record "$RESCAN_DIR" "$RUNNER_TEMP/rescan-status.json"
       - name: Skip the AWS status record (no status-writer role configured)
         if: always() && vars.RESCAN_STATUS_ROLE_ARN == ''
         run: echo '::notice::Repository variable RESCAN_STATUS_ROLE_ARN is not set, so the rescan status was not written to AWS for the admin page.'
@@ -328,9 +287,45 @@ jobs:
             --value "file://$RUNNER_TEMP/rescan-status.json" > /dev/null
           aws cloudwatch put-metric-data --region eu-west-1 --namespace HID/Ops --metric-name DailyImageRescanCompleted \
             --value 1 --unit Count
+          rm -f "$RUNNER_TEMP/rescan-status.json"
           echo 'Status record and heartbeat written.'
       - name: Report a failed AWS status write
         if: >-
           always() && (steps.status-record.outcome == 'failure'
           || steps.status-role.outcome == 'failure' || steps.status-write.outcome == 'failure')
         run: echo '::warning::The rescan status could not be written to AWS (role RESCAN_STATUS_ROLE_ARN, SSM /hid/production/ops/daily-image-rescan, HID/Ops DailyImageRescanCompleted); the admin page shows the previous result until the next run.'
+      - name: Fail unless every live image passes
+        if: always()
+        env:
+          STATUS: ${{ steps.publish.outputs.status }}
+        run: |
+          case "$STATUS" in
+            clean) echo 'No uncovered High or Critical finding in the images checked.' ;;
+            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the encrypted report.'; exit 1 ;;
+            *) echo '::error::The rescan did not complete, so it gives no assurance; see the run summary.'; exit 1 ;;
+          esac
+
+  report:
+    needs: rescan
+    # A cancelled or timed-out rescan is reported as incomplete too.
+    if: always() && github.repository_id == '1317340803' && needs.rescan.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.2'
+          package-manager-cache: false
+      - name: Open, update or close the one tracking issue (status only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Empty when the rescan job died before publishing: reported as incomplete.
+          PUBLIC_SUMMARY: ${{ needs.rescan.outputs.public }}
+        run: node .github/scripts/daily-image-rescan.mjs issue

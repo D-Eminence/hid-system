@@ -13,7 +13,9 @@
 // The repository is public. The findings (component, CVE, package, version) go
 // only into report.md and the evidence files, which the workflow encrypts for the
 // recipient certificate in DAILY_RESCAN_REPORT_CERT. The run summary and the
-// tracking issue carry the status alone (publicSummary, renderPublic).
+// tracking issue carry the status alone (publicSummary, renderPublic). The counts of
+// uncovered High and Critical findings go only to AWS (status-record), never to a job
+// output, the run summary or the log.
 //
 // Modes:
 //   scan <live-images.json> <dir>   pull, scan and judge each image (no AWS credentials)
@@ -21,8 +23,9 @@
 //                                   in results.json and the private report.md
 //   publish <dir>                   the public status: run summary and job outputs
 //   issue                           open, update or close the one tracking issue (PUBLIC_SUMMARY)
-//   status-record <file>            the counts-only status for SSM STATUS_PARAMETER (PUBLIC_SUMMARY
-//                                   and the approval expiries in security/)
+//   status-record <dir> <file>      the counts-only status for SSM STATUS_PARAMETER, from
+//                                   results.json and the approval expiries in security/;
+//                                   written to <file> only, never logged
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -186,9 +189,11 @@ export function renderReport(results, { limit = 60000 } = {}) {
 }
 
 // Uncovered findings of one severity across every image, each component, CVE,
-// package and version once. A number only: it never says which.
+// package and version once. A number only: it never says which. It goes into the
+// AWS status record only, never into publicSummary (the public run).
 export function severityCount(results, severity) {
-  return new Set((results.images ?? []).flatMap(i => (i.uncovered ?? []).filter(f => f.severity === severity)
+  const images = Array.isArray(results?.images) ? results.images : [];
+  return new Set(images.flatMap(i => (Array.isArray(i?.uncovered) ? i.uncovered : []).filter(f => f?.severity === severity)
     .map(f => [i.component, f.id, f.package, f.version].join('\n')))).size;
 }
 
@@ -198,14 +203,14 @@ export function publicSummary(results, { detail = 'withheld', key = null, artifa
     grype_version: results.grype_version ?? null, grype_db_built: results.grype_db_built ?? null,
     scanned: (results.images ?? []).filter(i => !i.error).map(i => i.component),
     not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: i.error })),
-    errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key),
-    findings_high: severityCount(results, 'High'), findings_critical: severityCount(results, 'Critical') };
+    errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key) };
 }
 
 // --- The status record the admin System health page reads (AWS SSM) -----------
 
-// Written by the report job through the single-purpose role in repository variable
-// RESCAN_STATUS_ROLE_ARN. Counts and dates only: no image names, digests, CVEs or reasons.
+// Written by the rescan job, after publish, through the single-purpose role in repository
+// variable RESCAN_STATUS_ROLE_ARN. Counts and dates only: no image names, digests, CVEs or
+// reasons. Built from results.json in that job, so the counts never reach a job output.
 export const STATUS_PARAMETER = '/hid/production/ops/daily-image-rescan';
 export const STATUS_METRIC = { namespace: 'HID/Ops', name: 'DailyImageRescanCompleted' };
 const RECORD_STATUSES = new Set(['clean', 'findings', 'incomplete']);
@@ -244,16 +249,20 @@ export function approvalsExpireAt({ root = REPO, now = Date.now(), read = file =
 }
 
 const isoOrNull = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
-const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
 
-// Exactly the fields of the SSM contract, built from publicSummary(); nothing else passes.
-export function statusRecord(summary, { approvalsExpireAt: expires = null, now = Date.now() } = {}) {
-  return { status: RECORD_STATUSES.has(summary?.status) ? summary.status : 'incomplete',
-    generatedAt: isoOrNull(summary?.generated_at) ?? new Date(now).toISOString(),
-    scannedCount: Array.isArray(summary?.scanned) ? summary.scanned.length : 0,
-    notScannedCount: Array.isArray(summary?.not_scanned) ? summary.not_scanned.length : 0,
-    grypeDbBuilt: isoOrNull(summary?.grype_db_built), approvalsExpireAt: isoOrNull(expires),
-    findingsHigh: count(summary?.findings_high), findingsCritical: count(summary?.findings_critical) };
+// Exactly the fields of the SSM contract, built from results.json (finalize); nothing
+// else passes. No results (finalize did not write them) is an incomplete run, timed now.
+export function statusRecord(results, { approvalsExpireAt: expires = null, now = Date.now() } = {}) {
+  const r = results && typeof results === 'object' && !Array.isArray(results) ? results
+    : { images: [], errors: ['the rescan produced no results'] };
+  const images = Array.isArray(r.images) ? r.images.filter(i => i && typeof i === 'object') : [];
+  // The same status the public summary gives; results without an image list give no assurance.
+  const status = Array.isArray(r.images) ? overallStatus({ errors: r.errors, images }) : 'incomplete';
+  return { status: RECORD_STATUSES.has(status) ? status : 'incomplete',
+    generatedAt: isoOrNull(r.generated_at) ?? new Date(now).toISOString(),
+    scannedCount: images.filter(i => !i.error).length, notScannedCount: images.filter(i => i.error).length,
+    grypeDbBuilt: isoOrNull(r.grype_db_built), approvalsExpireAt: isoOrNull(expires),
+    findingsHigh: severityCount({ images }, 'High'), findingsCritical: severityCount({ images }, 'Critical') };
 }
 
 export const marker = summary => `<!-- daily-image-rescan status:${summary.status} findings:${summary.findings_mac ?? 'unkeyed'} -->`;
@@ -516,9 +525,11 @@ async function main() {
     return;
   }
   if (mode === 'status-record') {
-    const record = statusRecord(reportedSummary(), { approvalsExpireAt: approvalsExpireAt() });
-    writeFileSync(args[0], JSON.stringify(record) + '\n');
-    console.log(`Status record: ${JSON.stringify(record)}`);
+    let results = null;
+    try { results = JSON.parse(readFileSync(join(args[0], 'results.json'), 'utf8')); } catch {}
+    writeFileSync(args[1], JSON.stringify(statusRecord(results, { approvalsExpireAt: approvalsExpireAt() })) + '\n');
+    // The log is public: it never shows the record's counts.
+    console.log('Status record written for the admin page.');
     return;
   }
   throw Error('Unknown mode');
