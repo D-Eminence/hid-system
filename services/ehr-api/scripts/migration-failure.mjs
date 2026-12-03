@@ -1,4 +1,4 @@
-// What the migration runner prints (and reports) when it stops. A database error's message can echo the values it
+// What the migration runner prints when it stops. A database error's message can echo the values it
 // refused (a unique index naming the duplicate key, a check naming the row), and the runner's output goes to the
 // release log and CloudWatch, so only text known to carry no data is printed:
 // - a migration file's own refusal, raised by its SQL with its four-digit number first ("0154: ... stayed busy for 5

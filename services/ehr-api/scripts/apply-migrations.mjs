@@ -12,7 +12,6 @@ import {
 import { databaseOptions, managedDatabaseUrl } from './database-options.mjs';
 import { dryRunAttemptOptions, MigrationFileError, withDryRunAttempts } from './dry-run-attempts.mjs';
 import { migrationFailureText } from './migration-failure.mjs';
-import { startMigrationReporting } from './migration-reporting.mjs';
 import { forwardMigrationNotices } from './migration-notices.mjs';
 import { orderMigrations } from './migration-order.mjs';
 
@@ -187,13 +186,8 @@ async function main() {
   }
 }
 
-const reporting = await startMigrationReporting(process.env);
-
-main().catch(async (error) => {
+main().catch((error) => {
   // Never a database error's message: it can echo row values (migration-failure.mjs).
   process.stderr.write(`Migration failed: ${migrationFailureText(error)}\n`);
   process.exitCode = 1;
-  // A fixed code and the SQLSTATE only (migration-reporting.mjs).
-  reporting.failed({ dryRun, planOnly }, error);
-  await reporting.flush(2_000);
 });

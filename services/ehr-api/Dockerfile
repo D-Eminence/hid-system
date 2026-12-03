@@ -29,9 +29,6 @@ FROM gcr.io/distroless/nodejs22-debian13@sha256:af2e7dd3017037b3ba73238b818c7273
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --chown=65532:65532 --from=production-dependencies /app/services/ehr-api/node_modules ./services/ehr-api/node_modules
-# The runner reports a failure (a fixed code and its SQLSTATE only) through the shared reporter when SENTRY_DSN is set;
-# node_modules/@hid/server-telemetry links here.
-COPY --chown=65532:65532 --from=production-dependencies /app/packages/server-telemetry /app/packages/server-telemetry
 COPY --chown=65532:65532 scripts/local-environment.mjs ./scripts/local-environment.mjs
 COPY --chown=65532:65532 services/ehr-api/database ./services/ehr-api/database
 COPY --chown=65532:65532 services/ehr-api/scripts ./services/ehr-api/scripts
