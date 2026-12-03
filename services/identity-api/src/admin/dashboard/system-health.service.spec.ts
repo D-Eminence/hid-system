@@ -3,7 +3,7 @@ import { resetEnvironmentForTests } from '../../config/environment';
 import type { DatabaseService } from '../../database/database.service';
 import type { AdminOperationsService } from '../admin-operations.service';
 import type { OperationsAwsClients } from './operations-aws';
-import { ABNORMALITY_QUERY, SWEEPS, SystemHealthService, alarmGroup } from './system-health.service';
+import { ABNORMALITY_QUERY, FAILURE_CODE, SWEEPS, SystemHealthService, alarmGroup, approvalsDay, jobState } from './system-health.service';
 
 const ACCOUNT = '123456789012';
 const NOW = new Date();
@@ -217,7 +217,7 @@ describe('SystemHealthService', () => {
       { name: 'appointment-reminder-sweep', lastCompletedAt: null, state: 'late' },
       { name: 'outreach-retention-sweep', lastCompletedAt: null, state: 'failing' },
       { name: 'patient-lifecycle-sweep', lastCompletedAt: null, state: 'ok' },
-      { name: 'notification-quota-prune', lastCompletedAt: null, state: 'ok' },
+      { name: 'verification-quota-prune', lastCompletedAt: null, state: 'ok' },
     ] } });
     expect(health.database).toEqual({ state: 'ok', data: { cpuPct: 12.3, freeStorageGiB: 53.5, connections: 17 } });
     expect(health.backups).toEqual({ state: 'ok', data: { lastJobAt: minutesAgo(90).toISOString(), lastState: 'FAILED' } });
@@ -333,6 +333,68 @@ describe('SystemHealthService', () => {
     expect((await waiting.service.health(context)).documentScanning).toMatchObject({ state: 'ok', data: { pending: null } });
     const listed = setup({ GetMetricDataCommand: values([[minutesAgo(10), 0]], [[minutesAgo(10), 0]]) });
     expect((await listed.service.health(context)).documentScanning).toMatchObject({ state: 'ok', data: { pending: 0 } });
+  });
+
+  it('jobs: the five sweeps the backend names, and a sweep Terraform made no alarm for is off, not late', async () => {
+    expect([...SWEEPS]).toEqual(['consultation-draft-sweep', 'appointment-reminder-sweep', 'outreach-retention-sweep',
+      'patient-lifecycle-sweep', 'verification-quota-prune']);
+    // Appointments off: Terraform leaves out appointment-reminder-sweep's two alarms.
+    const appointmentsOff = setup({ DescribeAlarmsCommand: (input) => ({ MetricAlarms: defaultAlarms()
+      .filter((item) => item.AlarmName.startsWith(input.AlarmNamePrefix) && !item.AlarmName.includes('appointment-reminder-sweep')),
+    CompositeAlarms: [] }) });
+    expect((await appointmentsOff.service.health(context)).jobs).toEqual({ state: 'ok', data: { items: [
+      { name: 'consultation-draft-sweep', lastCompletedAt: minutesAgo(10).toISOString(), state: 'ok' },
+      { name: 'appointment-reminder-sweep', lastCompletedAt: null, state: 'off' },
+      { name: 'outreach-retention-sweep', lastCompletedAt: null, state: 'failing' },
+      { name: 'patient-lifecycle-sweep', lastCompletedAt: null, state: 'ok' },
+      { name: 'verification-quota-prune', lastCompletedAt: null, state: 'ok' },
+    ] } });
+    expect(jobState(undefined, undefined)).toBe('off');
+    expect(jobState({ state: 'OK' }, { state: 'OK' })).toBe('ok');
+    expect(jobState({ state: 'INSUFFICIENT_DATA' }, { state: 'OK' })).toBe('ok');
+    expect(jobState({ state: 'ALARM' }, { state: 'OK' })).toBe('late');
+    expect(jobState({ state: 'ALARM' }, { state: 'ALARM' })).toBe('failing');
+    expect(jobState(undefined, { state: 'OK' })).toBe('late');
+    expect(jobState({ state: 'OK' }, undefined)).toBe('ok');
+  });
+
+  it('messages and abnormalities: codes of up to 80 characters are kept, a longer or malformed one is UNSPECIFIED', async () => {
+    const longest = `A${'B'.repeat(79)}`;
+    const tooLong = `A${'B'.repeat(80)}`;
+    expect(FAILURE_CODE.test(longest)).toBe(true);
+    expect(FAILURE_CODE.test(tooLong)).toBe(false);
+    expect(FAILURE_CODE.test('A')).toBe(false);
+    expect(FAILURE_CODE.test('lower_case')).toBe(false);
+    const database = jest.fn(async () => ({ rows: [{ code: longest, failures: '2' }, { code: tooLong, failures: '3' },
+      { code: 'UNSPECIFIED', failures: '1' }, { code: 'PROVIDER_REJECTED', failures: 'not a number' }] }));
+    const { service } = setup({ GetQueryResultsCommand: () => ({ status: 'Complete', results: [
+      [{ field: 'code', value: `${'C'.repeat(70)}` }, { field: 'n', value: '5' }],
+      [{ field: 'code', value: tooLong }, { field: 'n', value: '1' }],
+    ] }) }, { database });
+    const health = await service.health(context);
+    expect(health.messages).toEqual({ state: 'ok', data: { failed24h: 6, byCode: [{ code: longest, count: 2 },
+      { code: 'UNSPECIFIED', count: 4 }] } });
+    expect(health.abnormalities).toEqual({ state: 'ok', data: { windowHours: 24, total: 6, byCode: [
+      { code: 'C'.repeat(70), count: 5 }, { code: 'UNSPECIFIED', count: 1 }] } });
+  });
+
+  it('securityScan: approvalsExpireAt is the contract date, or the UTC date of an ISO instant, else null', async () => {
+    expect(approvalsDay('2026-12-20')).toBe('2026-12-20');
+    expect(approvalsDay('2026-12-20T00:00:00.000Z')).toBe('2026-12-20');
+    expect(approvalsDay('2026-12-20T23:30:00-05:00')).toBe('2026-12-21');
+    expect(approvalsDay('2026-12-20T10:15Z')).toBe('2026-12-20');
+    expect(approvalsDay(null)).toBeNull();
+    expect(approvalsDay(undefined)).toBeNull();
+    expect(approvalsDay(20261220)).toBeNull();
+    expect(approvalsDay('2026-02-30')).toBeNull();
+    expect(approvalsDay('2026-12-20 garbage')).toBeNull();
+    expect(approvalsDay('2026-12-20T10:15:00')).toBeNull();
+    expect(approvalsDay('in two weeks')).toBeNull();
+    for (const [stored, read] of [['2026-12-20T00:00:00.000Z', '2026-12-20'], [null, null], ['soon', null]] as const) {
+      const { service } = setup({ GetParameterCommand: () => ({ Parameter: { Value: JSON.stringify({ ...rescan,
+        approvalsExpireAt: stored }) } }) });
+      expect((await service.health(context)).securityScan).toMatchObject({ state: 'ok', data: { approvalsExpireAt: read } });
+    }
   });
 
   it('abnormalities: no log groups, a query that fails, one that does not finish in time, kept for 15 minutes', async () => {
@@ -470,7 +532,8 @@ describe('alarmGroup', () => {
     ['hid-staging-document-scan-threats-found', 'documents'],
     ['hid-staging-ocr-worker-internal-errors', 'ocr'],
     ['hid-staging-ocr-source-deletion-overdue', 'ocr'],
-    ['hid-staging-notification-quota-prune-missed', 'jobs'],
+    ['hid-staging-verification-quota-prune-missed', 'jobs'],
+    ['hid-staging-verification-quota-prune-failing', 'jobs'],
     ['hid-staging-daily-image-rescan-missed', 'jobs'],
     ['hid-staging-event-dispatcher-loop-errors', 'events'],
     ['hid-staging-event-delivery-failed-terminal', 'events'],
@@ -482,6 +545,16 @@ describe('alarmGroup', () => {
     ['hid-staging-gateway-server-error-rate', 'edge'],
     ['hid-production-lab-api-running-tasks', 'services'],
     ['hid-staging-ehr-api-server-problems', 'services'],
+    ['hid-staging-notification-api-server-problems', 'services'],
+    ['hid-staging-notification-api-server-errors', 'services'],
+    ['hid-staging-notification-api-healthy-targets', 'services'],
+    ['hid-production-notification-worker-running-tasks', 'services'],
+    ['hid-staging-notification-api-provider-failure', 'messages'],
+    ['hid-staging-notification-dead-letters', 'messages'],
+    ['hid-staging-gateway-healthy-targets', 'edge'],
+    ['hid-staging-gateway-server-errors', 'edge'],
+    ['hid-production-ocr-worker-running-tasks', 'ocr'],
+    ['hid-production-event-dispatcher-running-tasks', 'events'],
     ['hid-staging-workload-issuer-errors', 'services'],
     ['hid-staging-something-new', 'other'],
   ])('%s -> %s', (name, group) => { expect(alarmGroup(name, prefixes)).toBe(group); });

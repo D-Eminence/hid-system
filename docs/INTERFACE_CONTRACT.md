@@ -14270,7 +14270,8 @@ states only: never rows, patient or account ids, correlation ids, ARNs or upstre
   "abnormalities": { "state": "ok", "data": { "windowHours": 24, "total": 3,
                 "byCode": [{ "code": "NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE", "count": 3 }] } },
   "events":   { "state": "ok", "data": { "pending": 0, "retrying": 0, "failedTerminal": 0 } },
-  "jobs":     { "state": "ok", "data": { "items": [{ "name": "consultation-draft-sweep", "lastCompletedAt": "2026-12-03T09:58:00.000Z", "state": "ok" }] } },
+  "jobs":     { "state": "ok", "data": { "items": [{ "name": "consultation-draft-sweep", "lastCompletedAt": "2026-12-03T09:58:00.000Z", "state": "ok" },
+                { "name": "appointment-reminder-sweep", "lastCompletedAt": null, "state": "off" }] } },
   "database": { "state": "ok", "data": { "cpuPct": 7.4, "freeStorageGiB": 85.2, "connections": 23 } },
   "backups":  { "state": "ok", "data": { "lastJobAt": "2026-12-03T03:12:00.000Z", "lastState": "COMPLETED" } },
   "documentScanning": { "state": "ok", "data": { "pending": 0, "threatsFound": 0, "needsPerson": 0 } },
@@ -14288,24 +14289,32 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
 - `alarms`: CloudWatch DescribeAlarms (metric and composite) for the name prefixes `OPS_HEALTH_ALARM_PREFIXES`
   (default `hid-staging-,hid-production-`; production keeps the legacy names). `group` is one of services, database,
   messages, events, jobs, ocr, documents, edge, other, by the alarm's name; at most 50 firing alarms, newest first.
+  A service's `*-server-errors`, `*-server-problems`, `*-running-tasks`, `*-unhealthy-tasks` and `*-healthy-targets`
+  alarms are `services` whatever the service (notification-api and notification-worker included); the gateway's are
+  `edge`, the OCR worker's `ocr` and the event dispatcher's `events`; the sweeps' and the rescan's are `jobs`.
 - `services`: ECS DescribeServices for the services the `*-running-tasks` alarms watch (their ClusterName and
   ServiceName); `name` without the cluster prefix.
 - `errors`: GetMetricData over 24 hours: `HTTPCode_Target_5XX_Count` of each `*-server-errors` alarm's target group;
   `gatewayErrorRatePct` = 100 x (gateway target 5xx + load balancer 5xx) / requests, from the
   `*-gateway-server-error-rate` alarm's metrics (null without that alarm or without requests).
-- `messages`: `identity.admin_message_failures(24)` (0165).
+- `messages`: `identity.admin_message_failures(24)` (0165). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
+  the same pattern); a row with any other code is added to `UNSPECIFIED`, so `byCode` always adds up to `failed24h`.
 - `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line, one metric
   with no code dimension). The log groups are those whose metric filters feed that alarm's metric
   (DescribeMetricFilters); one CloudWatch Logs Insights query over the last 24 hours,
   `filter event = "hid.abnormality" | stats count(*) as n by code | sort n desc | limit 50`, returns codes and counts
   only. Kept 15 minutes (Logs Insights is charged per GB scanned); a query not finished in 8 seconds is stopped
-  (`QUERY_TIMEOUT`). A missing or malformed code is `UNSPECIFIED`. Needs logs:DescribeMetricFilters,
+  (`QUERY_TIMEOUT`). A missing code, or one that is not `^[A-Z][A-Z0-9_]{1,79}$`, is `UNSPECIFIED`. Needs logs:DescribeMetricFilters,
   logs:StartQuery and logs:StopQuery on those log groups and logs:GetQueryResults (Terraform).
 - `events`: the event dispatcher's `/metrics` (pending, retry scheduled, terminal failures); no failure list.
 - `jobs`: the five sweeps consultation-draft-sweep, appointment-reminder-sweep, outreach-retention-sweep,
-  patient-lifecycle-sweep and notification-quota-prune: `lastCompletedAt` is the newest 5-minute period in 72 hours
-  with a `SweepCompleted` heartbeat (the metric of the sweep's `*-missed` alarm); `state` is `failing` while its
-  `*-failing` alarm fires, `late` while its `*-missed` alarm fires or has not been made, else `ok`.
+  patient-lifecycle-sweep and verification-quota-prune (the names the backend writes in `hid.sweep.completed` and
+  Terraform's `sweep_heartbeats` alarms carry): `lastCompletedAt` is the newest 5-minute period in 72 hours with a
+  `SweepCompleted` heartbeat (the metric of the sweep's `*-missed` alarm); `state` is one of `ok`, `late`, `failing`,
+  `off`: `off` when Terraform made neither of the sweep's two alarms (the feature is off, e.g. appointment reminders
+  with `appointments_enabled = false`, or its service runs at desired count 0), else `failing` while its `*-failing`
+  alarm fires, `late` while its `*-missed` alarm fires (or only the `*-failing` alarm exists), else `ok`. With no
+  sweep alarm at all the card is `NO_JOB_ALARMS`.
 - `database`: the latest CPUUtilization (average), FreeStorageSpace (minimum, GiB) and DatabaseConnections (maximum)
   in 30 minutes of the instance the AWS/RDS alarms watch.
 - `backups`: the newest AWS Backup job in 7 days of vault `OPS_HEALTH_BACKUP_VAULT` (default `hid-staging-backup`);
@@ -14328,6 +14337,8 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
 - `securityScan`: SSM parameter `OPS_HEALTH_RESCAN_PARAMETER` (default `/hid/production/ops/daily-image-rescan`),
   written by the daily rescan; `status` is `missed` when `generatedAt` is more than 36 hours old (Terraform's
   placeholder, generatedAt 1970, reads as missed). A value that is not the contract is `INVALID_PARAMETER`.
+  `approvalsExpireAt` is answered as a date `YYYY-MM-DD` or null: the record's value when it is a real calendar date
+  (the contract), the UTC date of an ISO instant with a zone (an older writer), and null for anything else.
 - `cost`: AWS Budgets DescribeBudgets: the budget `OPS_HEALTH_BUDGET_NAME`, else the largest monthly cost budget;
   amounts in USD, rounded to cents; `forecastUsd` null when AWS has no forecast yet.
 

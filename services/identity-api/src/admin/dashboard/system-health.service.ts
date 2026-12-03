@@ -13,9 +13,11 @@ import { AdminOperationsService } from '../admin-operations.service';
 import { OperationsAwsClients } from './operations-aws';
 import { SectionUnavailable, TtlCache, isoOrNull, round, section, type Section } from './sections';
 
-/** The five sweeps that log hid.sweep.completed and hid.sweep.failed (the names their alarms carry). */
+/** The five sweeps that log hid.sweep.completed and hid.sweep.failed (the names the backend writes and their alarms carry). */
 export const SWEEPS = ['consultation-draft-sweep', 'appointment-reminder-sweep', 'outreach-retention-sweep',
-  'patient-lifecycle-sweep', 'notification-quota-prune'] as const;
+  'patient-lifecycle-sweep', 'verification-quota-prune'] as const;
+export const JOB_STATES = ['ok', 'late', 'failing', 'off'] as const;
+export type JobState = typeof JOB_STATES[number];
 export const ALARM_GROUPS = ['services', 'database', 'messages', 'events', 'jobs', 'ocr', 'documents', 'edge', 'other'] as const;
 export type AlarmGroup = typeof ALARM_GROUPS[number];
 export const SNAPSHOT_TTL_MS = 60_000;
@@ -33,7 +35,11 @@ const RECEIPT_FILES = new Set(['started.json', 'complete.json', 'failed.json']);
 const RELEASE_ID = /^(backend|frontend)-([0-9]{1,20})-([0-9]{1,6})-[0-9a-f]{16}$/;
 /** Release ids listed per kind before the card says TRUNCATED rather than risk an older answer (1,000 per page). */
 const RELEASE_LIST_PAGES = 20;
-const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+/** A fixed failure code (message failures and abnormalities alike); anything else is counted as UNSPECIFIED. */
+export const FAILURE_CODE = /^[A-Z][A-Z0-9_]{1,79}$/;
+/** The rescan's approvals expiry: a date (the contract), or an ISO instant from an older writer, read as its UTC date. */
+const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 interface Alarm {
   name: string; state: string; since: string | null
@@ -51,7 +57,7 @@ export interface SystemHealth {
   /** Handled failures the services logged as hid.abnormality in 24 hours, by code (the one abnormalities alarm's breakdown). */
   abnormalities: Section<{ windowHours: 24; total: number; byCode: Array<{ code: string; count: number }> }>
   events: Section<{ pending: number; retrying: number; failedTerminal: number }>
-  jobs: Section<{ items: Array<{ name: string; lastCompletedAt: string | null; state: 'ok' | 'late' | 'failing' }> }>
+  jobs: Section<{ items: Array<{ name: string; lastCompletedAt: string | null; state: JobState }> }>
   database: Section<{ cpuPct: number | null; freeStorageGiB: number | null; connections: number | null }>
   backups: Section<{ lastJobAt: string | null; lastState: 'COMPLETED' | 'FAILED' | 'RUNNING' | 'NONE' }>
   documentScanning: Section<{ pending: number | null; threatsFound: number; needsPerson: number }>
@@ -226,8 +232,14 @@ export class SystemHealthService {
     const rows = await this.database.withPlatformTransaction(context, async (client) => (await client.query<{
       code: string; failures: string }>('select code, failures::text as failures from identity.admin_message_failures($1)', [24])).rows,
     { readOnly: true });
-    const byCode = rows.filter((row) => /^[A-Z][A-Z0-9_]{1,79}$/.test(row.code))
-      .map((row) => ({ code: row.code, count: Number(row.failures) })).filter((row) => Number.isSafeInteger(row.count));
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const count = Number(row.failures);
+      if (!Number.isSafeInteger(count) || count < 0) continue;
+      const code = typeof row.code === 'string' && FAILURE_CODE.test(row.code) ? row.code : 'UNSPECIFIED';
+      counts.set(code, (counts.get(code) ?? 0) + count);
+    }
+    const byCode = [...counts].map(([code, count]) => ({ code, count }));
     return { failed24h: byCode.reduce((total, row) => total + row.count, 0), byCode };
   }
 
@@ -279,7 +291,8 @@ export class SystemHealthService {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  // Scheduled jobs: each sweep's last completed run (its heartbeat metric) and its two alarms.
+  // Scheduled jobs: each sweep's last completed run (its heartbeat metric) and its two alarms. Terraform makes no alarm
+  // for a sweep that is switched off (appointments off, or its service at desired count 0): that sweep is 'off'.
 
   private async jobs(alarms: Alarm[], prefixes: readonly string[], now: Date) {
     const named = (name: string) => alarms.find((alarm) => prefixes.some((prefix) => alarm.name === `${prefix}${name}`));
@@ -292,8 +305,7 @@ export class SystemHealthService {
     return { items: found.map((item, index) => ({
       name: item.sweep,
       lastCompletedAt: latest.get(`j${index}`)?.at ?? null,
-      state: item.failing?.state === 'ALARM' ? 'failing' as const
-        : !item.missed || item.missed.state === 'ALARM' ? 'late' as const : 'ok' as const,
+      state: jobState(item.missed, item.failing),
     })) };
   }
 
@@ -450,8 +462,7 @@ export class SystemHealthService {
         || counts.some((key) => !Number.isSafeInteger(value[key]) || Number(value[key]) < 0)) {
       throw new SectionUnavailable('INVALID_PARAMETER');
     }
-    const approvalsExpireAt = typeof value.approvalsExpireAt === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value.approvalsExpireAt)
-      ? value.approvalsExpireAt.slice(0, 10) : null;
+    const approvalsExpireAt = approvalsDay(value.approvalsExpireAt);
     return {
       status: now.getTime() - Date.parse(generatedAt) > RESCAN_MISSED_AFTER_MS ? 'missed' as const : status,
       generatedAt, scannedCount: Number(value.scannedCount), notScannedCount: Number(value.notScannedCount),
@@ -538,7 +549,7 @@ function abnormalityCounts(results: unknown) {
     if (!Array.isArray(row)) continue;
     const field = (name: string) => row.find((item: { field?: unknown }) => item?.field === name)?.value;
     const raw = field('code');
-    const code = typeof raw === 'string' && CODE.test(raw) ? raw : 'UNSPECIFIED';
+    const code = typeof raw === 'string' && FAILURE_CODE.test(raw) ? raw : 'UNSPECIFIED';
     const times = Number(field('n'));
     if (Number.isSafeInteger(times) && times > 0) counts.set(code, (counts.get(code) ?? 0) + times);
   }
@@ -547,7 +558,31 @@ function abnormalityCounts(results: unknown) {
   return { windowHours: 24 as const, total: byCode.reduce((sum, item) => sum + item.count, 0), byCode };
 }
 
-/** The card group of an alarm, by the name the Terraform gives it. */
+/** A sweep's state from its two alarms: neither made is 'off'; a firing failing alarm wins over a firing missed alarm. */
+export function jobState(missed: { state: string } | undefined, failing: { state: string } | undefined): JobState {
+  if (!missed && !failing) return 'off';
+  if (failing?.state === 'ALARM') return 'failing';
+  return !missed || missed.state === 'ALARM' ? 'late' : 'ok';
+}
+
+/** approvalsExpireAt as YYYY-MM-DD: a real calendar date, or the UTC date of an ISO instant; anything else is null. */
+export function approvalsDay(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const day = DAY.exec(value);
+  if (day) {
+    const date = new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3])));
+    return date.toISOString().slice(0, 10) === value ? value : null;
+  }
+  if (!INSTANT.test(value)) return null;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : new Date(at).toISOString().slice(0, 10);
+}
+
+/**
+ * The card group of an alarm, by the name the Terraform gives it. A service's server-errors, server-problems,
+ * running-task and target alarms are 'services' whatever the service (notification-api included); the gateway's stay
+ * 'edge', and the OCR worker's and event dispatcher's stay with their own cards.
+ */
 export function alarmGroup(name: string, prefixes: readonly string[] = []): AlarmGroup {
   const prefix = prefixes.find((candidate) => name.startsWith(candidate));
   const bare = prefix ? name.slice(prefix.length) : name;
@@ -556,12 +591,12 @@ export function alarmGroup(name: string, prefixes: readonly string[] = []): Alar
       || bare.includes('rescan') || bare.includes('sweep') || bare.includes('backup')) return 'jobs';
   if (bare.includes('ocr')) return 'ocr';
   if (bare.startsWith('event-') || bare.includes('event-dispatcher') || bare.includes('event-delivery')) return 'events';
-  if (bare.startsWith('notification') || bare.includes('provider-failure') || bare.includes('abnormalit')) return 'messages';
-  if (bare.startsWith('database') || bare.includes('rds')) return 'database';
   if (bare.startsWith('gateway')) return 'edge';
   if (/(running-tasks|unhealthy-tasks|healthy-targets|server-errors|server-problems|task-stopped|workload-issuer)/.test(bare)) {
     return 'services';
   }
+  if (bare.startsWith('notification') || bare.includes('provider-failure') || bare.includes('abnormalit')) return 'messages';
+  if (bare.startsWith('database') || bare.includes('rds')) return 'database';
   return 'other';
 }
 
