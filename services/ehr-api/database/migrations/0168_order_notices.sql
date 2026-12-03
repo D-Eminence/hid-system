@@ -151,7 +151,10 @@
 --      written one transaction at a time and the test sees every earlier
 --      one: a READ COMMITTED statement reads after the lock, and a
 --      REPEATABLE READ or SERIALIZABLE writer whose snapshot misses one
---      fails at the lock with 40001;
+--      fails, writing nothing: at the lock with 40001, or earlier, as a
+--      SERIALIZABLE lab invalidation queued behind 0088 does, with 23505 on
+--      0021's key (result, version) when 0088 has invalidated that version
+--      (0021's and 0086's behaviour; Rahman's 7311454813, nit 3);
 --    - own work (no route): no service invalidates an own result today, but
 --      hid_lab_runtime may insert into lab.result_invalidations for the
 --      current version of an own result (its grant, 0021's policies and
