@@ -225,16 +225,17 @@
 --    0001-0154's (md5 of pg_proc.prosrc; 0098's sealed_demo_facility and
 --    sealed_demo_account among them); the governance function's attributes
 --    and its three triggers in full (each printed only when it has no WHEN
---    clause, so no table is opened); organization.manage exists and the lab
---    role does not hold it; lab.result_verifications has exactly 0021's
---    columns; d. one owner for the governance function, the tables read or
---    referenced and schemas identity and lab.
+--    clause, so no table is opened); lab.result_verifications has exactly
+--    0021's columns; d. one owner for the governance function, the tables
+--    read or referenced and schemas identity and lab. No table is read here.
 -- 1. Locks (below), NOWAIT, at most 5 s.
--- 1b. Under section 1's locks: lab.result_verifications' constraints exactly
---    as 0021 left them, by name and the md5 of their printed definitions
---    (pg_get_constraintdef opens the table it prints for, so in section 0 it
---    could wait behind DDL on it, as 0148's section 1b says); then the state
---    before, for the post-checks.
+-- 1b. Under section 1's locks, the preconditions that open a table (in
+--    section 0 each could wait behind DDL on it, as 0148's section 1b says):
+--    organization.manage exists and is active and the lab role does not hold
+--    it (a read of auth.permissions and auth.role_permissions);
+--    lab.result_verifications' constraints exactly as 0021 left them, by name
+--    and the md5 of their printed definitions (pg_get_constraintdef opens the
+--    table it prints for); then the state before, for the post-checks.
 -- 2. The two tables, the column change, the four functions and the new
 --    body. New objects are given to that owner. The grants runtime-grants.sql
 --    makes are repeated here (only when the role exists).
@@ -251,7 +252,7 @@
 --
 -- Locks. Section 1, one DO block, each attempt in its own subtransaction
 -- (0148's form, 0148:551-614): ACCESS SHARE NOWAIT on auth.permissions and
--- auth.role_permissions (section 0 reads them), on lab.test_executions,
+-- auth.role_permissions (section 1b reads them), on lab.test_executions,
 -- lab.accessions and lab.work_items, and on lab.results and
 -- lab.result_revisions; then each of their indexes, by planning a query on
 -- each table under a 10 ms lock_timeout (the runner's restored after); then
@@ -446,17 +447,8 @@ begin
           where trigger_row.tgfoid = 'lab.validate_result_governance()'::regprocedure) <> 3 then
     mismatch := coalesce(mismatch, 'the three triggers of lab.validate_result_governance()');
   end if;
-  -- organization.manage exists and is active; the lab role does not hold it.
-  if mismatch is null
-     and (not exists (select 1 from auth.permissions permission_row
-                       where permission_row.code = 'organization.manage' and permission_row.active)
-          or exists (select 1 from auth.role_permissions role_permission
-                      where role_permission.role_code = 'lab'
-                        and role_permission.permission_code = 'organization.manage')) then
-    mismatch := 'organization.manage (missing, inactive, or held by the lab role)';
-  end if;
   -- lab.result_verifications' columns as 0021 left them (its constraints are
-  -- printed under the locks, section 1b).
+  -- printed, and organization.manage read, under the locks, section 1b).
   if mismatch is null
      and (select string_agg(attribute.attname || ':' || format_type(attribute.atttypid, attribute.atttypmod)
                             || ':' || attribute.attnotnull, ',' order by attribute.attnum)
@@ -569,11 +561,23 @@ begin
 end
 $$;
 
--- 1b. Under section 1's locks: lab.result_verifications' constraints as 0021
--- left them (by name and the md5 of each printed definition). Each failure
--- raises 55000 and nothing is applied.
+-- 1b. Under section 1's locks, the preconditions that open a table:
+-- organization.manage exists and is active and the lab role does not hold it
+-- (auth.permissions and auth.role_permissions, held ACCESS SHARE since
+-- section 1); lab.result_verifications' constraints as 0021 left them (by
+-- name and the md5 of each printed definition). Each failure raises 55000
+-- and nothing is applied.
 do $$
 begin
+  if not exists (select 1 from auth.permissions permission_row
+                  where permission_row.code = 'organization.manage' and permission_row.active)
+     or exists (select 1 from auth.role_permissions role_permission
+                 where role_permission.role_code = 'lab'
+                   and role_permission.permission_code = 'organization.manage') then
+    raise exception using errcode = '55000',
+      message = '0178: an object this migration relies on differs from 0001-0154: organization.manage (missing, '
+        || 'inactive, or held by the lab role)';
+  end if;
   if (select string_agg(constraint_row.conname || ':' || md5(pg_get_constraintdef(constraint_row.oid)), ','
                         order by constraint_row.conname)
         from pg_constraint constraint_row

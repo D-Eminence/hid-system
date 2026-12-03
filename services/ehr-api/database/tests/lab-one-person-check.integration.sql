@@ -30,10 +30,11 @@
 --       "0178: already applied";
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds lab.results, which the governance body's
---       compile opens): at once, "... so it does not wait ...", the
---       runner's busy refusal (the 5-second one is proven by the runner in
---       the build, as this transaction always holds the state before
---       0178's locks).
+--       compile opens; then auth.role_permissions, which section 1b reads
+--       under the locks, never section 0): at once, "... so it does not
+--       wait ...", the runner's busy refusal (the 5-second one is proven by
+--       the runner in the build, as this transaction always holds the state
+--       before 0178's locks).
 -- B. The data path (#154's suite). A facility is two-person until its
 --    administrator (organization.manage at the session facility) switches
 --    One-person lab on, with a typed reason, as the Identity runtime with
@@ -702,8 +703,35 @@ select pg_temp.expect('A5 lab.results held by another session, and this transact
   || '0178 refuses at once, as the runner retries; nothing applied',
   'busy refusal: so it does not wait | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q178_made');
+-- A5b. The same with auth.role_permissions held instead (DDL on a permission table): 0178 reads organization.manage
+-- only under its locks (section 1b), so it refuses at once with its busy refusal, never the server's lock timeout
+-- after 5 seconds (which the runner does not retry). The runner's lock_timeout, 5 s, is set for the run.
+savepoint busy;
+select pg_temp.before_0178();
+select public.dblink_connect('q178_blocker',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('q178_blocker', 'begin') as began \gset
+select public.dblink_exec('q178_blocker', 'lock table auth.role_permissions in access exclusive mode') as blocked \gset
+savepoint run;
+set local lock_timeout = '5s';
+set local role :"q178_owner";
+\set ON_ERROR_STOP off
+:run0178
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q178_made \gset
+rollback to savepoint busy;
+select public.dblink_exec('q178_blocker', 'rollback') as ended \gset
+select public.dblink_disconnect('q178_blocker') as disconnected \gset
+select pg_temp.expect('A5b auth.role_permissions held by another session: section 0 reads no table, so 0178 refuses '
+  || 'at once with its busy refusal, not the lock timeout; nothing applied',
+  'busy refusal: so it does not wait | tables 0 columns 0 body 6bf52a22ce45e834d4f2a194a06babad',
+  pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q178_made');
 \else
-\echo '0178 suite: dblink is not available on this server, so A5 (the busy refusal) is skipped'
+\echo '0178 suite: dblink is not available on this server, so A5 and A5b (the busy refusals) are skipped'
 \endif
 select pg_temp.expect('A after part A the catalog is as the runner left it', 'as made',
   case when pg_temp.catalog_print() = :'q178_applied' then 'as made' else 'not as made' end);

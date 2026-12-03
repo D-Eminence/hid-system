@@ -283,7 +283,7 @@ test('0178 takes its locks in one NOWAIT attempt, as its header lists them, befo
   // (its %ROWTYPE declarations): behind DDL on lab.results the compile waited for the runner's lock_timeout with the
   // ACCESS EXCLUSIVE held, then failed with the server's message, which the dry run does not retry.
   const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
-  const section1b = sql.indexOf('\n-- 1b. Under section 1\'s locks: lab.result_verifications\' constraints as 0021');
+  const section1b = sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:');
   const section1 = sql.slice(sql.indexOf('\n-- 1. Locks (see Locks)'), section1b);
   const handler = section1.indexOf('exception when lock_not_available then');
   const statements = [...section1.slice(0, handler).matchAll(/lock table ([^;]+?) in ([a-z ]+) mode nowait;/g)]
@@ -321,4 +321,25 @@ test('0178 takes its locks in one NOWAIT attempt, as its header lists them, befo
   assert.ok([...printed.matchAll(/'([a-z_]+\.[a-z_]+)'::regclass/g)].every((found) => locked.has(found[1])));
   // Section 0 prints a governance trigger only when it has no WHEN clause (pg_get_triggerdef opens the table of one).
   assert.match(section0, /and trigger_row\.tgqual is null\s+offset 0\) trigger_row\s+where pg_get_triggerdef/);
+});
+
+test('0178\'s section 0 reads catalogs only: the permission tables are read in section 1b, under the locks', async () => {
+  // A read of an ordinary table before the NOWAIT step waits behind DDL on it for the runner's lock_timeout and then
+  // fails with the server's "canceling statement due to lock timeout", which is not a busy refusal, so the dry run
+  // does not retry it (measured on this branch with auth.role_permissions held ACCESS EXCLUSIVE: 5.1 s, then that
+  // message). 0148's form: section 0 reads catalogs, and what opens a table runs in section 1b.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const section0 = sql.slice(sql.indexOf('\n-- 0. Preconditions.'), sql.indexOf('\n-- 1. Locks (see Locks)'));
+  const section1b = sql.slice(sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:'),
+    sql.indexOf('\n-- The state before, for the post-checks'));
+  assert.ok(section0.length > 0 && section1b.length > 0);
+  const tableReads = (text) => [...text.replace(/--[^\n]*/g, '')
+    .matchAll(/\b(?:from|join)\s+((?:auth|lab|identity|audit|platform|ehr|pharmacy|ocr|commercial)\.[a-z_]+)/g)]
+    .map((found) => found[1]);
+  assert.deepEqual(tableReads(section0), []);
+  assert.deepEqual(tableReads(section1b).sort(), ['auth.permissions', 'auth.role_permissions']);
+  assert.match(section1b, /'0178: an object this migration relies on differs from 0001-0154: organization\.manage \(missing, '\s+\|\| 'inactive, or held by the lab role\)'/);
+  const section1 = sql.slice(sql.indexOf('\n-- 1. Locks (see Locks)'),
+    sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:'));
+  assert.match(section1, /lock table auth\.permissions, auth\.role_permissions, [^;]+ in access share mode nowait;/);
 });
