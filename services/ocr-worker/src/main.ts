@@ -37,6 +37,7 @@ void bootstrap().catch((error: unknown) => {
   process.stderr.write(JSON.stringify({ timestamp: new Date().toISOString(), level: 'error',
     event: 'ocr.worker.startup_failed', code, acceptingClaims: false }) + '\n');
   process.exitCode = 1;
-  captureServerError(error);
+  // A configuration refusal is named by its code; anything else (a defect or a dependency at boot) is a crash.
+  if (code === 'STARTUP_FAILED') captureServerError(error);
   void flushErrorReporting();
 });

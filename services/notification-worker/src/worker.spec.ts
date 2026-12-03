@@ -1,8 +1,10 @@
 import type { Message, SQSClient } from '@aws-sdk/client-sqs';
+import * as telemetry from '@hid/server-telemetry';
 import { readConfig } from './config';
 import type { NotificationOrchestrator } from './novu.orchestrator';
 import type { NotificationRepository } from './repository';
-import { NotificationWorker } from './worker';
+import { startupFailureCode } from './startup';
+import { isProgrammingError, NotificationWorker } from './worker';
 
 const event = {
   schema: 'ng.hid.event-envelope', schemaVersion: 1,
@@ -63,6 +65,47 @@ describe('ordinary notification worker', () => {
     );
     expect(orchestrator.trigger).not.toHaveBeenCalled();
     expect(sqs.send).not.toHaveBeenCalled();
+  });
+
+  it('logs a patient lookup failure as hid.abnormality, and sends only a programming error to crash reporting', async () => {
+    const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+    const capture = jest.spyOn(telemetry, 'captureServerError').mockImplementation(() => undefined);
+    try {
+      const { worker, repository } = harness('accepted');
+      const lookup = repository.getPatientNotificationRecipient as jest.Mock;
+      lookup.mockRejectedValueOnce(Object.assign(new Error('relation "x" (ada@example.test)'), { code: '57P01', severity: 'FATAL' }));
+      await worker.process(message);
+      lookup.mockRejectedValueOnce(new Error('timeout exceeded when trying to connect'));
+      await worker.process(message);
+      expect(report.mock.calls).toEqual([['PATIENT_RECIPIENT_LOOKUP_FAILED', { sqlstate: '57P01' }],
+        ['PATIENT_RECIPIENT_LOOKUP_FAILED', { sqlstate: undefined }]]);
+      expect(capture).not.toHaveBeenCalled();
+      const defect = new TypeError("Cannot read properties of undefined (reading 'rows')");
+      lookup.mockRejectedValueOnce(defect);
+      await worker.process(message);
+      expect(capture.mock.calls).toEqual([[defect]]);
+      expect(JSON.stringify(report.mock.calls)).not.toContain('ada@');
+    } finally {
+      report.mockRestore();
+      capture.mockRestore();
+    }
+  });
+
+  it('tells a programming error from a database or network failure', () => {
+    expect(isProgrammingError(new TypeError('x'))).toBe(true);
+    expect(isProgrammingError(new ReferenceError('x'))).toBe(true);
+    expect(isProgrammingError(new Error('x'))).toBe(false);
+    expect(isProgrammingError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
+    expect(isProgrammingError('x')).toBe(false);
+  });
+
+  it('names a failed start by a fixed code: a configuration refusal or STARTUP_FAILED', () => {
+    expect(() => readConfig({ NODE_ENV: 'production', NOTIFICATION_WORKER_ENABLED: 'maybe' })).toThrow();
+    let refusal: unknown;
+    try { readConfig({ NODE_ENV: 'production', NOTIFICATION_WORKER_ENABLED: 'maybe' }); } catch (error) { refusal = error; }
+    expect(startupFailureCode(refusal)).toBe('INVALID_CONFIGURATION');
+    expect(startupFailureCode(new Error('connect ECONNREFUSED'))).toBe('STARTUP_FAILED');
+    expect(startupFailureCode('x')).toBe('STARTUP_FAILED');
   });
 
   it('does not acknowledge an unknown outcome so inbox/SQS retry can converge', async () => {
