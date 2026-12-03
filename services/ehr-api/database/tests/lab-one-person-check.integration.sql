@@ -18,7 +18,8 @@
 --       whitespace set trimmed);
 --    2. back to the state before 0178 for this transaction (renames and
 --       drops of what 0178 made only, 0077's governance body back), and
---       0178 applies again, as written, to the same catalog;
+--       0178 applies again, as written, to the same catalog; run with jit
+--       on and with jit off, the runner's setting is the same after it;
 --    3. pg_locks before commit against the header's Locks paragraph: every
 --       table 0178 locks, at the strongest mode held, and nothing else;
 --    4. the preconditions refuse, nothing applied: a pinned body replaced,
@@ -448,6 +449,36 @@ select pg_temp.expect('A2 from the state before 0178 it applies again, as writte
   'applied | as made', pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q178_applied' then 'as made' else 'not as made' end);
 rollback to savepoint again;
+
+-- A2c. JIT (the clinical owner's call C2): 0178 turns it off for its one ALTER TABLE on lab.result_verifications
+-- only (dry-run-attempts.test.mjs pins where) and puts the runner's own setting back right after it, so the rest of
+-- the file and every later file in the runner's transaction run with the runner's value: on stays on, off stays off.
+-- Its saved copy is the value the runner had.
+savepoint jit;
+select pg_temp.before_0178();
+set local jit = on;
+set local role :"q178_owner";
+\set ON_ERROR_STOP off
+:run0178
+\set ON_ERROR_STOP on
+\set QUIET off
+select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | jit ' || current_setting('jit')
+       || ' | saved ' || current_setting('lab_one_person_0178.jit', true) as q178_jit_on \gset
+reset role;
+rollback to savepoint jit;
+select pg_temp.before_0178();
+set local jit = off;
+set local role :"q178_owner";
+\set ON_ERROR_STOP off
+:run0178
+\set ON_ERROR_STOP on
+\set QUIET off
+select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | jit ' || current_setting('jit')
+       || ' | saved ' || current_setting('lab_one_person_0178.jit', true) as q178_jit_off \gset
+reset role;
+rollback to savepoint jit;
+select pg_temp.expect('A2c JIT: the runner''s setting is the same after 0178 as before it (on stays on, off stays off)',
+  'applied | jit on | saved on // applied | jit off | saved off', :'q178_jit_on' || ' // ' || :'q178_jit_off');
 
 -- A3. The locks: every table lock 0178 adds to those the state before 0178 holds, and the strongest mode held on
 -- each table it locks (lab.result_verifications is held ACCESS EXCLUSIVE by A2's drops already; 0178's own ACCESS

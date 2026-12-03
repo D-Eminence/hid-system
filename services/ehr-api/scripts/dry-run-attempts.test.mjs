@@ -343,3 +343,31 @@ test('0178\'s section 0 reads catalogs only: the permission tables are read in s
     sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:'));
   assert.match(section1, /lock table auth\.permissions, auth\.role_permissions, [^;]+ in access share mode nowait;/);
 });
+
+test('0178 turns JIT off for its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
+  // The clinical owner's call C2 (1 December 2026): under a NOSUPERUSER NOBYPASSRLS owner the foreign key's check is
+  // planned with lab.result_verifications' FORCE row-level security policies, and with JIT on its compile took the hold
+  // to 0.8-0.9 s at 20,000 rows (35-48 ms with JIT off). The dry run runs every pending file in one transaction, so a
+  // jit = off left behind would carry into every later file: the setting is saved, turned off for that statement
+  // alone, and put back right after it (transaction-local both times). lab-one-person-check A2c runs the file with
+  // jit on and with jit off and reads the same value after it.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const code = sql.replace(/--[^\n]*/g, '');
+  assert.deepEqual([...code.matchAll(/set_config\('jit', ([^;]+?), true\)/g)].map((found) => found[1]),
+    ['\'off\'', 'current_setting(\'lab_one_person_0178.jit\')']);
+  // jit and its saved copy: the save (2), the off (1) and the restore (2), nowhere else.
+  assert.equal((code.match(/\bjit\b/g) ?? []).length, 5, 'jit is named only by the save, the off and the restore');
+  assert.equal((code.match(/alter table lab\.result_verifications\b/g) ?? []).length, 1);
+  const save = "do $$\nbegin\n  perform set_config('lab_one_person_0178.jit', current_setting('jit'), true);\n"
+    + "  perform set_config('jit', 'off', true);\nend\n$$;\nalter table lab.result_verifications\n";
+  const restore = "\ndo $$\nbegin\n  perform set_config('jit', current_setting('lab_one_person_0178.jit'), true);\nend\n$$;\n";
+  const start = sql.indexOf(save);
+  assert.ok(start > 0, 'the save and the off are the DO block right before the ALTER TABLE');
+  const alterEnd = sql.indexOf(';', start + save.length);
+  assert.equal(sql.slice(alterEnd + 1, alterEnd + 1 + restore.length), restore,
+    'the restore is the statement right after the ALTER TABLE');
+  // The ALTER TABLE is the one statement between them: its two columns and two constraints.
+  const alter = sql.slice(start + save.length - 'alter table lab.result_verifications\n'.length, alterEnd + 1);
+  assert.equal((alter.match(/;/g) ?? []).length, 1);
+  assert.match(alter, /add column self_check boolean not null default false,\s+add column one_person_setting_id uuid,\s+add constraint result_verifications_one_person_setting_fk foreign key/);
+});
