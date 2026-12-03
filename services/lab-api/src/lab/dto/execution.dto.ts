@@ -48,7 +48,8 @@ export const SELF_CHECK_REASON_MIN = 10;
 /**
  * A check (verify). selfCheck true asks the One-person lab self-check (owner decision 33.3, migration 0178) of a
  * version the member entered; the reason is then the reason the member typed, 10 to 500 characters after trimming
- * (refused 400 LAB_RESULT_SELF_CHECK_REASON_INVALID by the service before the database). Absent or false is the
+ * (refused 400 LAB_RESULT_SELF_CHECK_REASON_INVALID by the service before the database; GovernResultDto's 3 to 500
+ * characters before trimming are checked first, 400 VALIDATION_FAILED, as for every check). Absent or false is the
  * ordinary check, as before 0178. null and anything not a boolean are refused 400 VALIDATION_FAILED. Release keeps
  * GovernResultDto, so selfCheck there is refused as an unknown field.
  */

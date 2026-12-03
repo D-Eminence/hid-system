@@ -142,10 +142,20 @@ describe('facility settings routes over HTTP', () => {
     expect(auditedActions()).toContain('api.identity.facility.one-person-lab.change');
   });
 
+  it('counts the reason in characters as 0178 does: ten code points with variation selectors are enough', async () => {
+    // "✔️" is two code points (U+2714 U+FE0F); PostgreSQL's length() counts 10 for five of them, and so does the DTO.
+    answer = () => ({ rows: [{ enabled: true, changed_at: '2026-11-03T10:00:00Z', setting_id: '50000000-0000-4000-8000-000000000001' }] });
+    const changed = await post({ enabled: true, reason: ' ' + '\u2714\uFE0F'.repeat(5) + ' ' });
+    expect(changed.status).toBe(200);
+    expect(calls.map((call) => call.values)).toEqual([[true, '\u2714\uFE0F'.repeat(5)]]);
+  });
+
   it.each([
     [{ enabled: true, reason: 'too short' }],
     [{ enabled: true, reason: '    nine char     ' }],
     [{ enabled: true, reason: 'x'.repeat(501) }],
+    [{ enabled: true, reason: '\u2714\uFE0F'.repeat(251) }],
+    [{ enabled: true, reason: '\u{1D400}'.repeat(9) }],
     [{ enabled: 'true', reason: 'Only one scientist works here' }],
     [{ reason: 'Only one scientist works here' }],
     [{ enabled: true }],

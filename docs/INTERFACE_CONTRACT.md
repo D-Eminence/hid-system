@@ -13652,7 +13652,7 @@ When the person checking entered the version:
 | off | absent or `false` | 23514, 0077's words | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | the same |
 | on | absent or `false` | 23514, 0077's words, DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` (it reads no DETAIL) | 409 `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` |
 | off | `true` | 23514 `LAB_RESULT_SECOND_CHECK_REQUIRED` | cannot send it | 409 `LAB_RESULT_SECOND_CHECK_REQUIRED` |
-| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` |
+| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason under 3 or over 500 characters before trimming is 400 `VALIDATION_FAILED` first, as for every check) |
 
 Someone else's version with `selfCheck: true`: 23514
 `LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
@@ -13667,7 +13667,8 @@ Identity API (`X-Facility-ID`, CSRF for a cookie session; both routes run for
   switch.
 - `POST /api/v1/identity/facility-settings/one-person-lab`
   (`organization.manage`), body `{ "enabled": boolean, "reason": string }`
-  (the target state), answers 200 `{ "enabled": boolean, "changedAt":
+  (the target state; the reason 10 to 500 characters after trimming, counted
+  in characters as 0178 counts them, else 400 `VALIDATION_FAILED`), answers 200 `{ "enabled": boolean, "changedAt":
   string, "settingId": string }`. No `Idempotency-Key`: a repeat writes
   nothing and is 409 `FACILITY_SETTING_UNCHANGED`. `If-Match` can come later,
   on the current row's `row_version`, with no migration.
@@ -13688,7 +13689,10 @@ Lab API:
   "selfCheck"?: boolean }`. Send `selfCheck: true` only for a self-check,
   with exactly the reason the person typed (never an automatic default
   reason); a self-check's reason must be 10 to 500 characters after trimming,
-  counted in characters, and a reason of only whitespace is refused.
+  counted in characters, and a reason of only whitespace is refused (400
+  `LAB_RESULT_SELF_CHECK_REASON_INVALID`; a reason under 3 or over 500
+  characters before trimming is 400 `VALIDATION_FAILED` first, as for every
+  check).
   `selfCheck` must be `true`, `false` or absent; `null`, a string or a number
   is 400 `VALIDATION_FAILED`, and so is `selfCheck` on the release route. Both
   routes answer 201, as before. An image before 0178's Lab API refuses the
