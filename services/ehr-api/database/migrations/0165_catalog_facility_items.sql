@@ -308,8 +308,11 @@
 -- Step 8's comparisons are one helper, pg_temp.catalog_facility_items_0165_differs(),
 -- made after step 0 for this transaction (as 0090, 0098 and 0100 make
 -- theirs) and dropped at the end; precondition b asks it too. It is plpgsql
--- with no %ROWTYPE or %TYPE and reads only the catalogue, so it opens no
--- table and takes no lock.
+-- with no %ROWTYPE or %TYPE, so making it opens no table. It reads the
+-- system catalogue and, in its last block, auth.permissions,
+-- auth.role_permissions and audit.events, which step 0 already holds (ROW
+-- EXCLUSIVE, SHARE ROW EXCLUSIVE and ROW EXCLUSIVE), so its reads wait for
+-- nothing.
 -- 8. Post-checks (55000), through the helper: the owners; the grants (none but F9's, and F9's
 --    where each role exists); relrowsecurity and relforcerowsecurity; each
 --    policy in full (name, command, roles, permissive, expressions); the
@@ -373,8 +376,10 @@ $locks$;
 
 -- Step 8's comparisons, as one helper for this file (as 0090, 0098 and 0100 make theirs in pg_temp), dropped at its
 -- end: it names what differs from what 0165 leaves, or answers null. Precondition b answers "already applied" only
--- when it answers null (Rahman's review of #347, item 3), and step 8 asks it again after the file. It reads only the
--- catalogue, by to_regclass and to_regprocedure, so it opens no table and answers for a state with a part missing.
+-- when it answers null (Rahman's review of #347, item 3), and step 8 asks it again after the file. It finds the objects
+-- by to_regclass and to_regprocedure, so it answers for a state with a part missing, and reads the system catalogue;
+-- its last block reads auth.permissions, auth.role_permissions and audit.events, which step 0 has locked already, so
+-- it waits for nothing.
 create or replace function pg_temp.catalog_facility_items_0165_differs()
 returns text
 language plpgsql
