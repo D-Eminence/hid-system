@@ -1570,11 +1570,27 @@ Production only (`runtime_environment = production`):
 - identity-api task role policies `operations-health-read` (DescribeAlarms in
   this account and region, GetMetricData, DescribeServices on
   `service/hid-production/*`, GetParameter on the rescan parameter,
-  ListBackupJobs, ViewBudget) and `release-receipts-read` (list and read
+  ListBackupJobs, ViewBudget, and the abnormality breakdown below) and
+  `release-receipts-read` (list and read
   `production/releases/` and `production/current.json` in the release bucket,
   kms:Decrypt through S3). Reads only. identity-api already reaches AWS and
   `api.cloudflare.com` on 443 through the NAT gateway (its `provider_https`
   rule).
+- The abnormality breakdown (which codes are behind
+  `hid-staging-abnormalities`) is a Logs Insights count by code over the last
+  24 hours. `operations-health-read` grants, for it only:
+  `logs:DescribeMetricFilters` on `arn:aws:logs:eu-west-1:659225405023:log-group:*`
+  (the page finds the log groups by the alarm's metric name, so the call names
+  no log group; it returns filter definitions, no log data);
+  `logs:StartQuery` on the application log groups that carry `hid.abnormality`
+  lines, every `/hid/staging/<service>` group except the gateway's, by exact
+  ARN (with and without the `:*` suffix); and `logs:GetQueryResults` and
+  `logs:StopQuery` on `*`. Those two take only a query id: `StopQuery` has no
+  resource type, and `GetQueryResults` cannot be matched to a log group from
+  its request. Neither can start a query, so the log groups read are fixed by
+  `StartQuery`. The query string is fixed in identity-api (codes and counts
+  only). If the card shows `AWS_ACCESS_DENIED`, CloudTrail's `AccessDenied`
+  event for the identity-api task role names the action and resource.
 - Secret `/hid/production/cloudflare-analytics-read`, no value.
 
 Sentry: ocr-worker keeps its DSN (its `STARTUP_FAILED`,

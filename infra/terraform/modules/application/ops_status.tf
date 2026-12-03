@@ -5,7 +5,8 @@
 # - The daily image rescan's result, written by its GitHub job into one SSM
 #   parameter (counts only) through a role only that workflow can assume.
 # - identity-api's task role: reads of alarms, metrics, its own ECS services,
-#   that parameter, the release receipts, backup jobs and budgets.
+#   that parameter, the release receipts, backup jobs and budgets, and a Logs
+#   Insights count of hid.abnormality codes over the application log groups.
 # - Cloudflare Web Analytics for the public site: a token secret (the owner
 #   stores its value) and the account and site tags. Nothing reaches the task
 #   definition until both tags are set, so the secret can be filled first.
@@ -50,6 +51,16 @@ locals {
   cloudflare_analytics_secret_specs = local.cloudflare_analytics_configured ? [
     { name = "CLOUDFLARE_ANALYTICS_TOKEN", arn = aws_secretsmanager_secret.cloudflare_analytics[0].arn, key = "" }
   ] : []
+
+  # The abnormality breakdown: a Logs Insights count by code over the log
+  # groups the Abnormalities metric filters read (modules/operations
+  # ops_health.tf: every service log group but the gateway, which is nginx).
+  abnormality_query_log_group_arns = flatten([
+    for name, group in aws_cloudwatch_log_group.workload : [
+      "arn:aws:logs:${var.aws_region}:${local.operations_account_id}:log-group:${group.name}",
+      "arn:aws:logs:${var.aws_region}:${local.operations_account_id}:log-group:${group.name}:*",
+    ] if name != "gateway"
+  ])
 
   # Release receipts the Release card reads: the backend controller's and the
   # website deploy's, both under <environment>/releases/ in the release bucket.
@@ -146,7 +157,22 @@ resource "aws_iam_role_policy" "identity_operations_read" {
       # ListBackupJobs has no resource-level permission.
       { Sid = "ReadBackupJobs", Effect = "Allow", Action = ["backup:ListBackupJobs"], Resource = "*" },
       { Sid = "ReadBudgets", Effect = "Allow", Action = ["budgets:ViewBudget"],
-      Resource = "arn:aws:budgets::${local.operations_account_id}:budget/*" }
+      Resource = "arn:aws:budgets::${local.operations_account_id}:budget/*" },
+      # The abnormality breakdown (codes and counts of the one Abnormalities
+      # metric). DescribeMetricFilters is called by metric name with no log
+      # group, so it is scoped to this account's log groups in this region; it
+      # returns filter definitions only, no log data.
+      { Sid = "FindAbnormalityLogGroups", Effect = "Allow", Action = ["logs:DescribeMetricFilters"],
+      Resource = "arn:aws:logs:${var.aws_region}:${local.operations_account_id}:log-group:*" },
+      # StartQuery runs only over the application log groups that carry
+      # hid.abnormality lines (both ARN spellings AWS evaluates).
+      { Sid = "QueryAbnormalityLogs", Effect = "Allow", Action = ["logs:StartQuery"],
+      Resource = local.abnormality_query_log_group_arns },
+      # GetQueryResults and StopQuery take only a query id, not a log group:
+      # StopQuery has no resource type at all, and GetQueryResults cannot be
+      # matched to a log group ARN from its request, so both need "*". Neither
+      # can start a query; the log groups a query reads are fixed by StartQuery.
+      { Sid = "ReadAbnormalityQueries", Effect = "Allow", Action = ["logs:GetQueryResults", "logs:StopQuery"], Resource = "*" }
     ]
   })
 }
@@ -180,6 +206,7 @@ output "operations_health_access" {
     rescan_status_trust        = jsondecode(aws_iam_role.rescan_status_writer[0].assume_role_policy)
     rescan_status_policy       = jsondecode(aws_iam_role_policy.rescan_status_writer[0].policy)
     identity_read_policy       = jsondecode(aws_iam_role_policy.identity_operations_read[0].policy)
+    abnormality_log_groups     = sort([for name, group in aws_cloudwatch_log_group.workload : group.name if name != "gateway"])
     identity_release_policy    = try(jsondecode(aws_iam_role_policy.identity_release_receipts_read[0].policy), null)
     cloudflare_secret_name     = local.cloudflare_analytics_secret_name
     cloudflare_configured      = local.cloudflare_analytics_configured
