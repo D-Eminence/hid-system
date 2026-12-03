@@ -505,9 +505,17 @@ begin
   if mismatch is not null
      or not has_schema_privilege(owner_oid, 'ehr', 'CREATE') or not has_schema_privilege(owner_oid, 'ehr', 'USAGE')
      or not has_schema_privilege(owner_oid, 'lab', 'CREATE') or not has_schema_privilege(owner_oid, 'lab', 'USAGE') then
+    -- The refusal names only what is wrong: what the owner does not own, and the schemas it lacks CREATE or USAGE on
+    -- (Rahman's re-check of #350, 7246725881, nit).
     raise exception using errcode = '55000',
-      message = format('0169: %s, the owner of ehr.lab_requests, must own %s and may create in schemas ehr and lab',
-        pg_get_userbyid(owner_oid), coalesce(mismatch, 'lab.work_items, ehr.order_routes and both Lab validators'));
+      message = format('0169: %s, the owner of ehr.lab_requests, %s', pg_get_userbyid(owner_oid),
+        concat_ws(', and ', 'must own ' || mismatch,
+          'needs CREATE and USAGE on ' || case
+            when not (has_schema_privilege(owner_oid, 'ehr', 'CREATE') and has_schema_privilege(owner_oid, 'ehr', 'USAGE'))
+            then case when has_schema_privilege(owner_oid, 'lab', 'CREATE') and has_schema_privilege(owner_oid, 'lab', 'USAGE')
+                      then 'schema ehr' else 'schemas ehr and lab' end
+            when not (has_schema_privilege(owner_oid, 'lab', 'CREATE') and has_schema_privilege(owner_oid, 'lab', 'USAGE'))
+            then 'schema lab' end));
   end if;
   if not (applier = owner_oid
           or (pg_has_role(applier, owner_oid, 'USAGE') and pg_has_role(applier, owner_oid, 'SET'))) then

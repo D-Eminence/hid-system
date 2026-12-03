@@ -308,12 +308,14 @@ set local role :"q169_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
-select pg_temp.expect('A3l ehr.order_routes owned by another role is refused by section 0 (55000), not in the lock loop',
-  '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, must own ehr.order_routes and may create in '
-  || 'schemas ehr and lab', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+select pg_temp.expect('A3l ehr.order_routes owned by another role is refused by section 0 (55000), not in the lock loop; '
+  || 'the refusal names only what is wrong',
+  '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, must own ehr.order_routes',
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 -- The owner without CREATE on schema lab (Rahman's review of #350, nit): section 5's CREATE OR REPLACE of the validator
--- needs it, so section 0 refuses before the locks. A superuser owner holds every privilege, so there the revoke changes
--- nothing and the file finds itself already applied.
+-- needs it, so section 0 refuses before the locks, naming the schema and not the ownership, which is right (his
+-- re-check, 7246725881, nit). A superuser owner holds every privilege, so there the revoke changes nothing and the
+-- file finds itself already applied.
 select (select role_row.rolsuper from pg_roles role_row where role_row.rolname = :'q169_owner')::text as q169_owner_super \gset
 revoke create on schema lab from :"q169_owner";
 set local role :"q169_owner";
@@ -322,10 +324,11 @@ set local role :"q169_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
-select pg_temp.expect('A3m the owner without CREATE on schema lab is refused by section 0 (55000), before the locks',
+select pg_temp.expect('A3m the owner without CREATE on schema lab is refused by section 0 (55000), before the locks, '
+  || 'naming schema lab only',
   case when :'q169_owner_super'::boolean then '55000 0169: already applied'
-       else '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, must own lab.work_items, '
-         || 'ehr.order_routes and both Lab validators and may create in schemas ehr and lab' end,
+       else '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, needs CREATE and USAGE on schema lab'
+  end,
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 select pg_temp.expect('A3j after every tamper, the state is as the runner left it',
   :'q169_applied', md5(pg_temp.schema_print()));

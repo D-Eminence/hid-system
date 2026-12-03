@@ -311,7 +311,10 @@ test('0169\'s section 0 refuses every permission its sections need before the lo
     const check = code.indexOf(`not has_schema_privilege(owner_oid, '${schema}', '${privilege}')`);
     assert.ok(check > 0 && check < locks, `${privilege} on ${schema} checked before the locks`);
   }
-  assert.match(code, /may create in schemas ehr and lab'/);
+  // The refusal names only what is wrong (his re-check, 7246725881, nit): no fallback that lists ownership already
+  // right; the schemas it lacks CREATE or USAGE on.
+  assert.doesNotMatch(code, /coalesce\(mismatch,/);
+  assert.match(code, /'needs CREATE and USAGE on '/);
 });
 
 test('0169\'s undo, in its header: the two column comments are the ones both suites set, word for word', async () => {
