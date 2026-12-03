@@ -1,0 +1,268 @@
+\set ON_ERROR_STOP on
+-- The super admin's dashboard counts (0215, provisional number; monitoring
+-- plan of 3 December 2026), through the exact Identity API runtime role.
+-- Rollback-only.
+--   1. the code and its two role rows (platform_super_admin, platform_admin;
+--      not platform_operations_admin, not security_auditor), the two audit
+--      rows, and both functions' security properties: SECURITY DEFINER, the
+--      exact search_path, identity.patients' owner, EXECUTE for nobody but
+--      the owner, hid_identity_runtime and hid_schema_test_runtime;
+--   2. who may call them: no session account, an operations admin and a
+--      security auditor are refused (42501 PLATFORM_DASHBOARD_REQUIRED); a
+--      super admin and a legacy platform admin may; an argument out of range
+--      is 22023;
+--   3. what they count, as differences from the counts before the fixtures
+--      (so the suite also runs on a copy with data): patients by the day
+--      they were created; registrations that ended with a Health ID (not a
+--      rejected one); appointments by the day they were booked; distinct
+--      accounts with a session issued that day (a second session of the same
+--      account and a service session are not counted); failed messages in
+--      the window by upper-case code, from delivery attempts, appointment
+--      emails and SMS and emergency-contact alerts (a delivery accepted and
+--      one older than the window are not counted);
+--   4. the answers carry counts only: no column of either result is an id.
+begin;
+
+-- 1. The rows 0215 adds, and the functions' properties.
+do $$
+declare
+  mismatch text;
+begin
+  if (select string_agg(role_code, ',' order by role_code collate "C") from auth.role_permissions
+       where permission_code = 'platform.dashboard.read') is distinct from 'platform_admin,platform_super_admin'
+     or not exists (select 1 from auth.permissions where code = 'platform.dashboard.read' and active)
+     or (select count(*) from audit.events where correlation_id = '0215-admin-dashboard-counts'
+           and action = 'auth.role-permission.add' and actor_type = 'system') <> 2 then
+    raise exception '0215 rows are not as reviewed';
+  end if;
+  select string_agg(format('%s definer=%s config=%s owner=%s', p.oid::regprocedure, p.prosecdef, p.proconfig,
+                           p.proowner::regrole), '; ')
+    into mismatch
+    from pg_proc p
+   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure)
+     and (not p.prosecdef or p.provolatile <> 's' or p.proconfig is distinct from '{"search_path=pg_catalog, pg_temp"}'::text[]
+       or p.proowner <> (select relowner from pg_class where oid = 'identity.patients'::regclass));
+  if mismatch is not null then
+    raise exception '0215 function properties differ: %', mismatch;
+  end if;
+  select string_agg(p.oid::regprocedure || ' ' || coalesce(nullif(privilege.grantee::regrole::text, '-'), 'public'), ', ')
+    into mismatch
+    from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) privilege
+   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure)
+     and privilege.privilege_type = 'EXECUTE'
+     and privilege.grantee <> p.proowner
+     and (privilege.grantee = 0
+          or privilege.grantee::regrole::text not in ('hid_identity_runtime', 'hid_schema_test_runtime'));
+  if mismatch is not null then
+    raise exception '0215 functions are executable by more than the Identity runtime: %', mismatch;
+  end if;
+end $$;
+
+-- Fixtures (fictional only).
+insert into auth.accounts (id, subject, email, status) values
+  ('d2150000-0000-4000-8000-000000000001', 'synthetic:dashboard:super', 'super@dashboard.invalid', 'active'),
+  ('d2150000-0000-4000-8000-000000000002', 'synthetic:dashboard:legacy-admin', 'legacy@dashboard.invalid', 'active'),
+  ('d2150000-0000-4000-8000-000000000003', 'synthetic:dashboard:operations', 'operations@dashboard.invalid', 'active'),
+  ('d2150000-0000-4000-8000-000000000004', 'synthetic:dashboard:auditor', 'auditor@dashboard.invalid', 'active'),
+  ('d2150000-0000-4000-8000-000000000005', 'synthetic:dashboard:patient-a', 'a@dashboard.invalid', 'active'),
+  ('d2150000-0000-4000-8000-000000000006', 'synthetic:dashboard:patient-b', 'b@dashboard.invalid', 'active');
+insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason) values
+  ('d2150100-0000-4000-8000-000000000001', 'd2150000-0000-4000-8000-000000000001', 'platform_super_admin', 'platform',
+   'Dashboard counts suite super admin'),
+  ('d2150100-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000002', 'platform_admin', 'platform',
+   'Dashboard counts suite legacy admin'),
+  ('d2150100-0000-4000-8000-000000000003', 'd2150000-0000-4000-8000-000000000003', 'platform_operations_admin', 'platform',
+   'Dashboard counts suite operations admin'),
+  ('d2150100-0000-4000-8000-000000000004', 'd2150000-0000-4000-8000-000000000004', 'security_auditor', 'platform',
+   'Dashboard counts suite auditor');
+
+create temporary table dashboard_before on commit drop as
+select 'activity'::text as kind, null::text as code, day, signups, registrations_completed, appointments_booked, active_accounts,
+       null::bigint as failures
+  from identity.admin_activity_counts(7)
+ where false;
+grant all on dashboard_before to public;
+
+set local role hid_identity_api_runtime;
+select set_config('app.actor_subject', 'synthetic:dashboard:super', true),
+  set_config('app.correlation_id', 'dashboard-counts-0001', true),
+  set_config('app.purpose_of_use', 'healthcare-operations', true),
+  set_config('app.facility_id', '', true),
+  set_config('app.membership_id', '', true);
+insert into dashboard_before
+select 'activity', null, day, signups, registrations_completed, appointments_booked, active_accounts, null
+  from identity.admin_activity_counts(7);
+insert into dashboard_before
+select 'messages', code, null, null, null, null, null, failures from identity.admin_message_failures(24);
+
+-- 2. Who may call them.
+do $$
+declare
+  subject text;
+begin
+  foreach subject in array array['', 'synthetic:dashboard:operations', 'synthetic:dashboard:auditor'] loop
+    perform set_config('app.actor_subject', subject, true);
+    begin
+      perform identity.admin_activity_counts(7);
+      raise exception 'admin_activity_counts answered for "%"', subject;
+    exception when insufficient_privilege then
+      if sqlerrm <> 'PLATFORM_DASHBOARD_REQUIRED' then raise; end if;
+    end;
+    begin
+      perform identity.admin_message_failures(24);
+      raise exception 'admin_message_failures answered for "%"', subject;
+    exception when insufficient_privilege then
+      if sqlerrm <> 'PLATFORM_DASHBOARD_REQUIRED' then raise; end if;
+    end;
+  end loop;
+  perform set_config('app.actor_subject', 'synthetic:dashboard:legacy-admin', true);
+  if (select count(*) from identity.admin_activity_counts(30)) <> 30 then
+    raise exception 'a legacy platform admin did not get 30 days';
+  end if;
+  perform set_config('app.actor_subject', 'synthetic:dashboard:super', true);
+  begin
+    perform identity.admin_activity_counts(0);
+    raise exception 'a period of 0 days was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform identity.admin_activity_counts(367);
+    raise exception 'a period of 367 days was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform identity.admin_message_failures(169);
+    raise exception 'a window of 169 hours was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+end $$;
+reset role;
+
+-- 3. What they count.
+insert into identity.organizations (id, name, slug) values
+  ('d2150200-0000-4000-8000-000000000001', 'Dashboard Counts Organization', 'dashboard-counts-organization');
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
+  ('d2150200-0000-4000-8000-000000000002', 'd2150200-0000-4000-8000-000000000001', 'Dashboard Counts Clinic',
+   'DASH-COUNTS-A', 'Africa/Lagos', true, 'verified');
+insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, created_at) values
+  ('d2150300-0000-4000-8000-000000000001', 'd2150000-0000-4000-8000-000000000005', 'HID-DSHCA2', 'Ada', 'Counts',
+   'Ada Counts', 'active', clock_timestamp()),
+  ('d2150300-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000006', 'HID-DSHCB3', 'Bola', 'Counts',
+   'Bola Counts', 'active', clock_timestamp()),
+  ('d2150300-0000-4000-8000-000000000003', null, 'HID-DSHCC4', 'Chidi', 'Counts', 'Chidi Counts', 'active',
+   clock_timestamp() - interval '2 days');
+
+-- Sessions: patient A twice today and once yesterday, patient B once today, and a service session today.
+insert into auth.sessions (id, account_id, family_id, refresh_token_sha256, access_jti, account_token_version,
+  authentication_method, issued_at, expires_at, absolute_expires_at)
+select ('d2150400-0000-4000-8000-00000000000' || n)::uuid, account_id::uuid, gen_random_uuid(),
+  md5('dashboard-session-' || n) || md5('dashboard-refresh-' || n), gen_random_uuid(), 1, method,
+  issued, issued + interval '15 minutes', issued + interval '1 day'
+  from (values (1, 'd2150000-0000-4000-8000-000000000005', 'password', clock_timestamp()),
+               (2, 'd2150000-0000-4000-8000-000000000005', 'password', clock_timestamp()),
+               (3, 'd2150000-0000-4000-8000-000000000005', 'password', clock_timestamp() - interval '1 day'),
+               (4, 'd2150000-0000-4000-8000-000000000006', 'oidc', clock_timestamp()),
+               (5, 'd2150000-0000-4000-8000-000000000003', 'service', clock_timestamp())) fixture(n, account_id, method, issued);
+
+-- Rows whose other references the suite does not build (memberships, clinics, consent grants, contacts): the
+-- foreign-key and validation triggers are skipped for these inserts only. Check constraints still apply.
+set local session_replication_role = replica;
+insert into identity.registration_cases (id, facility_id, created_by_account_id, created_by_membership_id, status,
+  first_name, last_name, full_name, dob, identity_evidence, no_nin_reason, idempotency_key, request_sha256,
+  resolved_patient_id, review_idempotency_key, review_request_sha256, reviewed_by_account_id, reviewed_by_membership_id,
+  review_reason) values
+  ('d2150500-0000-4000-8000-000000000001', 'd2150200-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000001',
+   'd2150500-0000-4000-8000-0000000000aa', 'approved_new_identity', 'Chidi', 'Counts', 'Chidi Counts', '1990-01-01', 'none',
+   'no_nin', 'dashboard-registration-0001', repeat('a', 64), 'd2150300-0000-4000-8000-000000000003',
+   'dashboard-review-key-0001', repeat('b', 64), 'd2150000-0000-4000-8000-000000000001',
+   'd2150500-0000-4000-8000-0000000000aa', 'Fictional approval for the suite'),
+  ('d2150500-0000-4000-8000-000000000002', 'd2150200-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000001',
+   'd2150500-0000-4000-8000-0000000000aa', 'rejected', 'Dayo', 'Counts', 'Dayo Counts', '1991-01-01', 'none',
+   'no_nin', 'dashboard-registration-0002', repeat('c', 64), null,
+   'dashboard-review-key-0002', repeat('d', 64), 'd2150000-0000-4000-8000-000000000001',
+   'd2150500-0000-4000-8000-0000000000aa', 'Fictional rejection for the suite');
+insert into ehr.appointments (id, facility_id, organization_id, patient_id, department_code, starts_at, length_minutes,
+  ends_at, appointment_day, visit_type, booking_basis, booked_by_account_id, booked_by_membership_id,
+  status_changed_by_membership_id, updated_by_membership_id)
+select 'd2150600-0000-4000-8000-000000000001', 'd2150200-0000-4000-8000-000000000002',
+  'd2150200-0000-4000-8000-000000000001', 'd2150300-0000-4000-8000-000000000001',
+  (select code from unnest(identity.facility_department_codes()) as code order by code limit 1),
+  slot, 15, slot + interval '15 minutes', (slot at time zone 'Africa/Lagos')::date, 'new_visit', 'search',
+  'd2150000-0000-4000-8000-000000000001', 'd2150500-0000-4000-8000-0000000000aa', 'd2150500-0000-4000-8000-0000000000aa',
+  'd2150500-0000-4000-8000-0000000000aa'
+  from (select date_trunc('day', clock_timestamp()) + interval '3 days 9 hours' as slot) next_slot;
+insert into ehr.appointment_email_outbox (id, appointment_id, facility_id, patient_id, notice_code, state, finished_at,
+  last_error_code) values
+  ('d2150700-0000-4000-8000-000000000001', 'd2150600-0000-4000-8000-000000000001', 'd2150200-0000-4000-8000-000000000002',
+   'd2150300-0000-4000-8000-000000000001', 'APPOINTMENT_BOOKED', 'failed', clock_timestamp(), 'provider_timeout');
+insert into ehr.appointment_sms_outbox (id, appointment_id, facility_id, patient_id, contact_id, state, last_error_code) values
+  ('d2150800-0000-4000-8000-000000000001', 'd2150600-0000-4000-8000-000000000001', 'd2150200-0000-4000-8000-000000000002',
+   'd2150300-0000-4000-8000-000000000001', gen_random_uuid(), 'failed', 'SMS_REJECTED');
+insert into identity.emergency_contact_notifications (id, consent_grant_id, contact_id, patient_id, facility_id, channel,
+  occurred_at, status, deliver_before, closed_reason, correlation_id) values
+  ('d2150900-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'd2150300-0000-4000-8000-000000000002',
+   'd2150200-0000-4000-8000-000000000002', 'sms', clock_timestamp() - interval '1 hour', 'expired',
+   clock_timestamp() - interval '10 minutes', 'delivery_window_elapsed', 'dashboard-alert-0001');
+set local session_replication_role = origin;
+insert into notification.delivery_attempts (event_id, idempotency_key, workflow_id, channel, provider, outcome, safe_code,
+  correlation_id, attempted_at)
+select gen_random_uuid(), md5('dashboard-attempt-' || n) || md5('dashboard-attempt-key-' || n), 'dashboard-suite-workflow',
+  'email', 'synthetic', outcome, safe_code, 'dashboard-attempt-000' || n, attempted
+  from (values (1, 'definitive_failure', 'PROVIDER_REJECTED', clock_timestamp()),
+               (2, 'definitive_failure', 'PROVIDER_REJECTED', clock_timestamp()),
+               (3, 'definitive_failure', null, clock_timestamp()),
+               (4, 'accepted', null, clock_timestamp()),
+               (5, 'definitive_failure', 'PROVIDER_REJECTED', clock_timestamp() - interval '2 days'))
+       fixture(n, outcome, safe_code, attempted);
+
+set local role hid_identity_api_runtime;
+do $$
+declare
+  today date := (clock_timestamp() at time zone 'UTC')::date;
+  delta record;
+  failures text;
+begin
+  select coalesce(sum(after.signups - before.signups) filter (where after.day = today), 0) as signups_today,
+         coalesce(sum(after.signups - before.signups) filter (where after.day = today - 2), 0) as signups_two_days_ago,
+         coalesce(sum(after.registrations_completed - before.registrations_completed), 0) as registrations,
+         coalesce(sum(after.appointments_booked - before.appointments_booked) filter (where after.day = today), 0) as appointments,
+         coalesce(sum(after.active_accounts - before.active_accounts) filter (where after.day = today), 0) as active_today,
+         coalesce(sum(after.active_accounts - before.active_accounts) filter (where after.day = today - 1), 0) as active_yesterday,
+         count(*) as days
+    into delta
+    from identity.admin_activity_counts(7) after
+    join dashboard_before before on before.kind = 'activity' and before.day = after.day;
+  if delta.days <> 7 or delta.signups_today <> 2 or delta.signups_two_days_ago <> 1 or delta.registrations <> 1
+     or delta.appointments <> 1 or delta.active_today <> 2 or delta.active_yesterday <> 1 then
+    raise exception 'admin_activity_counts differences are not the fixtures: %', row_to_json(delta);
+  end if;
+  if (select count(*) from identity.admin_activity_counts(7) where day > today or day < today - 6) <> 0 then
+    raise exception 'admin_activity_counts answered days outside the period';
+  end if;
+
+  select string_agg(after.code || '=' || (after.failures - coalesce(before.failures, 0)), ',' order by after.code)
+    into failures
+    from identity.admin_message_failures(24) after
+    left join dashboard_before before on before.kind = 'messages' and before.code = after.code
+   where after.failures - coalesce(before.failures, 0) <> 0;
+  if failures is distinct from 'DELIVERY_WINDOW_ELAPSED=1,PROVIDER_REJECTED=2,PROVIDER_TIMEOUT=1,SMS_REJECTED=1,UNSPECIFIED=1' then
+    raise exception 'admin_message_failures differences are not the fixtures: %', failures;
+  end if;
+end $$;
+
+-- 4. Counts only: the result columns are dates, codes and numbers.
+do $$
+begin
+  if (select string_agg(format_type(type_oid, null), ',' order by ordinality)
+        from pg_proc p, unnest(p.proallargtypes) with ordinality as argument(type_oid, ordinality)
+       where p.oid = 'identity.admin_activity_counts(integer)'::regprocedure and ordinality > 1)
+       is distinct from 'date,bigint,bigint,bigint,bigint'
+     or (select string_agg(format_type(type_oid, null), ',' order by ordinality)
+           from pg_proc p, unnest(p.proallargtypes) with ordinality as argument(type_oid, ordinality)
+          where p.oid = 'identity.admin_message_failures(integer)'::regprocedure and ordinality > 1)
+       is distinct from 'text,bigint' then
+    raise exception 'a dashboard count function returns more than counts';
+  end if;
+end $$;
+
+rollback;

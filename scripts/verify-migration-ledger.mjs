@@ -180,6 +180,8 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // Admin dashboard counts (monitoring plan, owner 3 December 2026): provisional number 0215, unsigned.
+  ['0215_admin_dashboard_counts.sql', '791d91691d070744aa4d17e647ec4a25819062cea9088064073e0bdc5dba5b5c'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
