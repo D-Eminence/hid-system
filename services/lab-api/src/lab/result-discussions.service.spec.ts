@@ -379,8 +379,59 @@ describe('Request bodies (whitelist, forbidNonWhitelisted)', () => {
       expect(await check(WithdrawResultDiscussionDto, { ...ok, reasonCode: code })).toEqual([]);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reasonCode: 'changed_mind' })).toEqual(['reasonCode']);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: '   1234567   ' })).toEqual(['reason']);
+    expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: '   12345678   ' })).toEqual([]);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: 'y'.repeat(501) })).toEqual(['reason']);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: 12345678 })).toEqual(['reason']);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, extra: true })).toEqual(['extra']);
+  });
+});
+
+describe('A withdrawal reason counts characters (code points), as 0179 does (Ola\'s call S4)', () => {
+  // U+1F9EA (test tube) is outside the Basic Multilingual Plane: two UTF-16 units, one character to the database.
+  const TUBE = '\u{1F9EA}';
+  const check = async (reason: string) => (await validate(plainToInstance(WithdrawResultDiscussionDto,
+    { resultVersion: 1, reasonCode: 'other', reason }) as object)).map(e => e.property);
+  const withdraw = async (reason: string) => {
+    const s = setup([withdrawn]);
+    const answer = s.service.withdraw(staffRequest(), PATIENT, RESULT, { resultVersion: 1, reasonCode: 'other', reason }, KEY);
+    return { s, answer };
+  };
+
+  it('accepts 8 such characters (16 UTF-16 units) and 500 (1,000 units), and sends the trimmed text', async () => {
+    for (const reason of [TUBE.repeat(8), TUBE.repeat(500), `  ${TUBE.repeat(8)}  `, `${TUBE.repeat(499)}a`]) {
+      expect(await check(reason)).toEqual([]);
+      const { s, answer } = await withdraw(reason);
+      await expect(answer).resolves.toMatchObject({ state: 'withdrawn' });
+      expect((s.query.mock.calls[0]! as unknown as [string, unknown[]])[1][4]).toBe(reason.trim());
+    }
+  });
+
+  it('refuses 7 such characters (14 units: more than 8 units) and 501, before the database', async () => {
+    for (const reason of [TUBE.repeat(7), `  ${TUBE.repeat(7)}  `, TUBE.repeat(501), `${TUBE.repeat(500)}a`]) {
+      expect([[...reason.trim()].length, await check(reason)]).toEqual([[...reason.trim()].length, ['reason']]);
+      const { s, answer } = await withdraw(reason);
+      await expect(answer).rejects.toMatchObject({ status: 400, code: 'RESULT_DISCUSSION_INVALID' });
+      expect(s.query).not.toHaveBeenCalled();
+    }
+  });
+
+  it('bounds the text as sent at 500, as execution.dto.ts does, and the trimmed text at 8', async () => {
+    expect(await check(` ${'a'.repeat(499)} `)).toEqual(['reason']);
+    expect(await check(` ${'a'.repeat(498)} `)).toEqual([]);
+    expect(await check(` ${TUBE.repeat(498)} `)).toEqual([]);
+    expect(await check(` ${'a'.repeat(7)} `)).toEqual(['reason']);
+  });
+
+  it('counts a character with a variation selector as two, as the database does, where the request check counts one', async () => {
+    // U+2764 U+FE0F: one character to MaxLength, two code points to the database's length().
+    const heart = '\u2764\uFE0F';
+    const reason = heart.repeat(250) + 'a';
+    expect([...reason].length).toBe(501);
+    expect(await check(reason)).toEqual([]);
+    const { s, answer } = await withdraw(reason);
+    await expect(answer).rejects.toMatchObject({ status: 400, code: 'RESULT_DISCUSSION_INVALID' });
+    expect(s.query).not.toHaveBeenCalled();
+    const { answer: fits } = await withdraw(heart.repeat(250));
+    await expect(fits).resolves.toMatchObject({ state: 'withdrawn' });
   });
 });

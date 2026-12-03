@@ -73,7 +73,11 @@ export interface LabRecordResultDiscussionInput {
   resultVersion: number;
 }
 
-/** The reason (8-500 characters, trimmed) is stored only in Lab's event table; it is never answered or audited. */
+/**
+ * The reason, 8-500 characters (code points: a character outside the Basic
+ * Multilingual Plane counts once) once the spaces at either end are taken off,
+ * is stored only in Lab's event table; it is never answered or audited.
+ */
 export interface LabWithdrawResultDiscussionInput {
   resultVersion: number;
   reasonCode: LabResultDiscussionReasonCode;

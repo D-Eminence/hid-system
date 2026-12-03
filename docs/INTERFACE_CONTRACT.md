@@ -13724,7 +13724,16 @@ existing mark with `replayed` true.
 needs the same. Body `{ "resultVersion": 2, "reasonCode": "not_yet_discussed",
 "reason": "..." }`: `reasonCode` one of `marked_in_error`,
 `not_yet_discussed`, `wrong_patient`, `other`; `reason` 8-500 characters
-once trimmed. The reason is stored only in Lab's event table: it never goes
+(Ola's call S4):
+- characters are code points, as 0179 counts them with `length()`, so a
+  character outside the Basic Multilingual Plane counts once and a
+  character with a variation selector counts as its two code points;
+- at least 8 once the spaces at either end are taken off, and at most 500
+  as sent, the request check `execution.dto.ts` uses for a reason
+  (`MinTrimmedLength`, `MaxLength`);
+- lab-api counts the trimmed text's code points again and sends that text.
+
+The reason is stored only in Lab's event table: it never goes
 into an audit row, a log, an error or an answer (its code does). 200:
 
 ```json

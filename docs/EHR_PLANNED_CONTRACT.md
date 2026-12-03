@@ -4101,6 +4101,7 @@ All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempote
   A page reads at most 200 of the patient's results and returns the sensitive and critical ones among them. A page can therefore be short, or empty, while `nextCursor` is set. Follow `nextCursor` until it is `null`.
 - `discussion.actorKind` says who wrote the latest event. `staff`: a clinician, `byMembershipId` set. `system`: the owner-signed undo of 0179, which names no member; it is always a withdrawal with `reasonCode` `other`, and `bySystem` holds the words to show, "Withdrawn by the owner-signed undo of 0179".
 - Mark: body `{ "resultVersion": 2 }`. Withdraw: body `{ "resultVersion": 2, "reasonCode": "marked_in_error | not_yet_discussed | wrong_patient | other", "reason": "8-500 characters" }`. The reason is kept in Lab's record only and is never shown back.
+- The reason is counted in characters (code points), as the database counts it. An emoji outside the Basic Multilingual Plane counts once; a character with a variation selector counts twice. It needs at least 8 once trimmed and at most 500 as sent.
 - The types are `@hid/api-client`'s `LabResultDiscussionListQuery`, `LabResultDiscussionList`, `LabResultDiscussionRecorded` and `LabResultDiscussionWithdrawn`.
 
 ### Errors
@@ -4122,7 +4123,7 @@ The live contract's table. The screen needs these:
 - **After:**
   - Load the next page with `nextCursor` while it is set. An empty page with a `nextCursor` is not the end.
   - On each result the list returns, show "Discussed with the patient" until marked, then "Discussed with the patient" with the date and "Withdraw".
-  - Withdraw asks for the reason code and a reason of 8-500 characters.
+  - Withdraw asks for the reason code and a reason of 8-500 characters. Count them as `[...text].length` does, not in UTF-16 units.
   - When `finishedVisit` is false, say "The patient sees this result once the visit is finished."
   - A `system` withdrawal shows `bySystem` and no clinician's name. Branch on `actorKind`, never on the text.
   - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark.

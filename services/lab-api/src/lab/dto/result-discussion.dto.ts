@@ -1,6 +1,7 @@
 import type { LabResultDiscussionReasonCode } from '@hid/api-client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { MinTrimmedLength } from '../../common/validation';
 
 /**
  * Why a "Discussed with the patient" mark is withdrawn (0179 D-D): the codes of
@@ -19,6 +20,19 @@ export class RecordResultDiscussionDto {
 }
 
 /**
+ * A withdrawal reason's bounds in characters (code points), as 0179 counts
+ * them: lab.withdraw_result_discussion and the event table's check keep
+ * length(reason) of the trimmed text between 8 and 500, so a character
+ * outside the Basic Multilingual Plane counts once (Ola's call S4). The
+ * request check is execution.dto.ts's: MinTrimmedLength on the trimmed text
+ * and MaxLength on the text as sent. The service counts the trimmed text's
+ * code points again, since MaxLength counts a character with a variation
+ * selector once where the database counts two.
+ */
+export const WITHDRAWAL_REASON_MIN = 8;
+export const WITHDRAWAL_REASON_MAX = 500;
+
+/**
  * POST .../discussion/withdrawal. The reason is stored only in the Lab's
  * event table; it is never audited, logged or answered (only its code is).
  */
@@ -29,8 +43,7 @@ export class WithdrawResultDiscussionDto {
   @IsIn(WITHDRAWAL_REASON_CODES)
   reasonCode!: WithdrawalReasonCode;
 
-  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
-  @IsString() @Length(8, 500)
+  @IsString() @MinTrimmedLength(WITHDRAWAL_REASON_MIN) @MaxLength(WITHDRAWAL_REASON_MAX)
   reason!: string;
 }
 

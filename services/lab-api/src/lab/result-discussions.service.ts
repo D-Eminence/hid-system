@@ -7,8 +7,9 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import { requireRequestContext, type DataAccessContext, type HidRequest } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
-import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES,
-  type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto, type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
+import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
+  WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
+  type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
 import { isGatedLabResult } from './patient-results.service';
 
 /**
@@ -151,8 +152,10 @@ export class ResultDiscussionsService {
     idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
     const context = this.context(request);
     const { resultVersion, reasonCode } = input;
+    // The trimmed text, counted in characters (code points) as 0179 counts it.
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
-    if (reason.length < 8 || reason.length > 500) {
+    const characters = [...reason].length;
+    if (characters < WITHDRAWAL_REASON_MIN || characters > WITHDRAWAL_REASON_MAX) {
       throw new DomainProblem(400, 'RESULT_DISCUSSION_INVALID', 'A reason of 8 to 500 characters is required');
     }
     // The reason is part of the digest, so a reused key with another reason is refused, but it is never audited.
