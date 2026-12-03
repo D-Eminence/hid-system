@@ -384,6 +384,78 @@ codes for one registration, and 30 code confirmations a day per volunteer and em
 variable takes effect on the next identity-api deployment; lowering one never affects Health IDs
 already created.
 
+## Appointments (0155, 0156; APPT-1 of Release D, Backend release H, renumbered from 0160 and 0161)
+
+Production applies these files after Release E (0001-0153) and 0154 (Backend release G), as the migration login, with a dry run of
+every pending file in one transaction first; the files grant EXECUTE on their own functions to the
+runtime roles. No role bootstrap is part of the release itself.
+
+- Any role bootstrap (`npm run db:bootstrap`, which runs `database/runtime-grants.sql`) after 0155 and
+  0156 must use this release's `runtime-grants.sql`: 0154's signed file (Release E's followed by the
+  0154 block) followed by the Appointments block, in release order. Re-running Release E's or 0154's
+  file alone after 0155 and 0156 takes the EHR and Identity runtimes'
+  EXECUTE on the appointment functions away again, and gives the EHR runtime the history's sequence.
+- So the new ehr-api and identity-api images ship only after the release has applied 0155 and 0156 and
+  any bootstrap since then has used that union. `npm run db:verify-roles` does not look at the
+  appointment functions: check with `has_function_privilege` that `hid_ehr_runtime` may execute
+  `ehr.appointment_book` and `hid_identity_runtime` `identity.appointment_call_list`.
+- The Appointments block also revokes `ehr.appointment_events_sequence_no_seq` from `hid_ehr_runtime`
+  and `hid_schema_test_runtime`, after the file's schema-wide sequence grants: no runtime role may read
+  that sequence (its `last_value` counts every facility's appointment events) or take a number from it.
+- 0155 and 0156 accept what Billing (0157-0162) and Emergency (0163-0164) add to the shared role table
+  (codes added to the four roles) and to the waiting-list basis CHECK (`emergency` after `search` and
+  `own_facility`, nothing else), so they apply before or after either lane.
+- Release order (Rahman's order of 25 November 2026, accepted on hid-system#258): one department per
+  release, each built on a staging that holds the release before it, in the fixed order 0154
+  (prescription refills), Appointments, Billing, Emergency. At integration each release's files are
+  renumbered to close up the gap after the release before it: Appointments' 0160 and 0161 became 0155
+  and 0156 after 0154 (Backend release H), so their sha256s changed and the declaration is signed at
+  the new numbers.
+
+## Billing and Emergency (0157-0164; BILL-1 and ED-1 of Release D, Backend release I, renumbered from 0162-0169)
+
+Production applies these eight files after release H (0001-0156: Release E's 0001-0153, 0154 and Appointments'
+0155-0156). Release H is live: production release `backend-46661973800-1-cac60b52ebcd5f52`, deployed 1 December 2026
+at about 14:12 UTC, built from `3d1a6fe4`, with 0001-0156 applied. The files apply as the migration login, with a
+dry run of every pending file in one transaction first. The owner's decision of 1 December 2026 ("approve several
+departments per release") lets Billing (0157-0162, booked as 0162-0167) and Emergency (0163-0164, booked as
+0168-0169) ship in one release, Billing first, as the release order (0154, Appointments, Billing, Emergency) already
+had them. Only the numbers changed at integration, and not every number: the do-block tags were not renumbered
+(Billing's files have no numbered tag; Emergency's 0163 and 0164 still use `$ed0168$` and `$ed0169$`). That is
+harmless, since a tag only delimits the block, and they are left so the signed hashes hold.
+
+- **`runtime-grants.sql` is release H's file (`29e2a535…`) followed by Billing's block and then Emergency's block**,
+  byte for byte except the numbers in the blocks' comments. Any role bootstrap after 0164 uses it. Release H's,
+  0154's or Release E's file run after 0161 takes the Pharmacy and schema test runtimes' EXECUTE on the 8 stock and
+  counter-sale functions away again, and after 0163 also `hid_ehr_runtime`'s on the board's 11 functions (27 grants
+  with release H's file; the older files lose more). The runtime-roles suite's Billing and Emergency blocks make such
+  a bootstrap fail instead of reporting "verified", but the grants file has already committed by then: re-run the
+  bootstrap with this release's `runtime-grants.sql` to restore them.
+- **The runner commits file by file, so a release can stop part-way** (as Release E's could). Read the apply task's
+  log for the `Applied <file>` lines to see what committed. The release's declaration then no longer matches
+  production's pending set and the controller refuses it (`UNREVIEWED_PENDING_MIGRATIONS`) before a dry run. Use
+  the fallback declaration for that stop point from the release I pull request (the remaining files and this
+  `runtime-grants.sql`), signed, in a commit whose only change is `config/production-schema-compatibility.json`.
+  The rehearsal ran release H's 13 live runtime verifiers after every one of 0157-0164, so release H's images
+  keep working at any stop point while the fallback is prepared.
+- **Finish the migrations before any role bootstrap.** The union fails while 0163 is pending
+  (`function ehr.ed_arrive(...) does not exist`) and the bootstrap rolls back, leaving the grants as they were.
+  If a bootstrap cannot wait:
+  - stopped after 0157, 0158, 0159 or 0160: release H's file (`29e2a535…`, the first 146,929 bytes of this
+    `runtime-grants.sql`); Billing's block fails there (its functions are not all made yet);
+  - stopped after 0161 or 0162 ("Billing done, Emergency pending"): release H's file followed by Billing's block
+    (`d07626da…`, the first 149,967 bytes of this `runtime-grants.sql`);
+  - stopped after 0163: this `runtime-grants.sql`.
+  Then, once 0164 is applied, run the bootstrap again with this file.
+- **Flags stay off:** ehr-api `COMMERCIAL_BILLING_ENABLED`, `COMMERCIAL_PAY_BEFORE_ENABLED` and
+  `COMMERCIAL_ONLINE_PAYMENT_ENABLED`, pharmacy-api `COMMERCIAL_BILLING_ENABLED`, ehr-api `ED_BOARD_ENABLED`. Deploy
+  the new identity-api image straight after the release (Billing's identity-api window: 0157 adds two roles and
+  the billing codes). The website must not serve Billing until its Take payment drawer sends `billLineId` for HMO
+  cover and waivers (health#329).
+- **Undo:** `docs/rollback/0157_*.md` to `0162_*.md` for Billing (each after the later ones). Before rolling ehr-api
+  back past this image, switch `ED_BOARD_ENABLED` off on this image and clear the board's patients through the
+  waiting list (release H's image answers 500 for a change of their rows).
+
 ## Before 0156: ANALYZE the six tables (recommended)
 
 0156 (lab tests and diagnoses by name only) checks every row of six tables while it holds them, so it first reads

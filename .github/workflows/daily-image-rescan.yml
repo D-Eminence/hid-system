@@ -1,0 +1,279 @@
+name: Daily image rescan
+# Rescans the exact image digests live in production every day with the release
+# gate's pinned Grype, OpenVEX and runtime assessment, so a vulnerability
+# published after release is found. Replaces Amazon Inspector ECR scanning, which
+# is off by owner decision of 2 December 2026. Read-only against AWS; its only
+# write is the one GitHub issue 'Daily image rescan: new findings'. The repository
+# is public: the issue and the run summary carry the status only, and the findings
+# go only into an artifact encrypted for the DAILY_RESCAN_REPORT_CERT recipient.
+# See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".
+on:
+  # GitHub runs schedules only from the default branch (main). That run only
+  # starts this workflow on the release branch (the hand-off job below).
+  schedule:
+    - cron: '37 2 * * *'
+  workflow_dispatch:
+  # A change to the rescan itself runs it once on the release branch.
+  push:
+    branches: [staging-novu-ci-20261005]
+    paths: ['.github/workflows/daily-image-rescan.yml', '.github/scripts/daily-image-rescan.mjs',
+      '.github/scripts/daily-image-rescan.test.mjs', '.github/scripts/live_production_images.py',
+      '.github/scripts/test_live_production_images.py']
+permissions: {}
+concurrency:
+  group: daily-image-rescan-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  hand-off:
+    # The AWS role the rescan uses trusts the release branch's OIDC subject, not
+    # main's, so a run on any other branch (the schedule on main, or a manual run
+    # there) starts the release-branch run, checks that one reported recently, and
+    # does nothing else. It runs main's copy of this file and needs nothing else
+    # from main, so it uses only gh.
+    if: github.repository_id == '1317340803' && github.ref != 'refs/heads/staging-novu-ci-20261005'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: dispatch
+        name: Start the rescan on the release branch
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/daily-image-rescan.yml/dispatches" -f ref=staging-novu-ci-20261005
+      - id: recent
+        name: Check that a release-branch rescan reported in the last 36 hours
+        # A schedule that stops firing, a run that never gets a runner or one that
+        # dies before its report job leaves no issue behind; the next day's check
+        # finds it. 36 hours lets one run be late, not missed.
+        if: always()
+        run: |
+          since="$(date -u -d '36 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-image-rescan.yml/runs" \
+            -f branch=staging-novu-ci-20261005 -f status=completed -f created=">=$since" -f per_page=20 --jq '.workflow_runs[].id')"
+          for run in $runs; do
+            report="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name == "report") | .conclusion][0] // ""')"
+            if [ "$report" = success ]; then echo "Run $run reported."; exit 0; fi
+          done
+          echo "::error::No release-branch rescan reported since $since."
+          exit 1
+      - name: Open or update the tracking issue (status only)
+        if: failure()
+        env:
+          DISPATCH: ${{ steps.dispatch.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$DISPATCH" != success ]; then
+            reason='The scheduled hand-off could not start the rescan on staging-novu-ci-20261005.'
+          else
+            reason='No rescan on staging-novu-ci-20261005 reported in the last 36 hours.'
+          fi
+          body="<!-- daily-image-rescan status:not-run findings:unkeyed -->
+          **The daily rescan did not run, so no image running in production was checked.** $reason
+
+          Run: $RUN_URL
+
+          This issue closes itself when a complete rescan is clean. See docs/STAGING_BACKEND_BUILDS.md, \"Daily rescan of live production images\"."
+          number="$(gh api -X GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f labels=security \
+            -f 'creator=github-actions[bot]' -f per_page=100 \
+            --jq '[.[] | select(.pull_request == null and .title == "Daily image rescan: new findings")] | sort_by(.number) | .[0].number // ""')"
+          if [ -n "$number" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f body="$body" > /dev/null
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$reason $RUN_URL" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/labels/security" > /dev/null 2>&1 \
+              || gh api --method POST "repos/$GITHUB_REPOSITORY/labels" -f name=security -f color=b60205 -f description='Security findings' > /dev/null
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title='Daily image rescan: new findings' \
+              -f body="$body" -f 'labels[]=security' > /dev/null
+          fi
+
+  rescan:
+    if: github.repository_id == '1317340803' && github.ref == 'refs/heads/staging-novu-ci-20261005' && github.event_name != 'schedule'
+    # The release gate's scanners and the production images are ARM64.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    # id-token is needed by the one configure-aws-credentials step only. The
+    # job's only AWS role is the read-only release-read role: the release index
+    # read (S3 and KMS through S3) and image pulls from ECR, no push, write or
+    # deploy. Every run step, the scanners included, starts without the OIDC
+    # request variables (the default shell below), so a tool cannot pick up the
+    # job's token from its environment. That is a mitigation, not a boundary:
+    # code that takes over a step can still reach the token through the runner.
+    # The release-read role then gives it only what the job does, but the build
+    # role hid-staging-github-ecr-build still trusts every workflow on this
+    # branch, so the token can assume it and push until its trust is narrowed
+    # on dev. See the docs, "Access".
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL bash --noprofile --norc -eo pipefail {0}
+    outputs:
+      status: ${{ steps.publish.outputs.status }}
+      public: ${{ steps.publish.outputs.public }}
+    env:
+      RESCAN_DIR: rescan-evidence
+      REPORT_ARTIFACT: daily-image-rescan-report-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Production Terraform is applied from dev, and the release index has no
+      # field for the workload-token-agent sidecar, so its pinned digest is read here.
+      - id: sidecar-pin
+        name: Check out the production Terraform inputs on dev (sidecar image pin)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: dev
+          path: terraform-dev
+          sparse-checkout: infra/terraform/environments/production.tfvars
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.2'
+          package-manager-cache: false
+      - id: self-test
+        name: Test the rescan rules and the release index reader
+        run: |
+          test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+          node --test .github/scripts/daily-image-rescan.test.mjs
+          python3 -m unittest discover -s .github/scripts -p 'test_live_production_images.py'
+      - id: scanners
+        name: Install the release gate's checksum-verified Syft and Grype
+        run: node scripts/install-production-scanners.mjs
+      - id: grype-db
+        name: Download the Grype database and record its status
+        run: |
+          mkdir -p "$RESCAN_DIR"
+          grype db update
+          # Fails unless the database is present, valid and within grype's default maximum age.
+          GRYPE_DB_AUTO_UPDATE=false GRYPE_DB_VALIDATE_AGE=true grype db status --output json > "$RESCAN_DIR/grype-db-status.json"
+          cat "$RESCAN_DIR/grype-db-status.json"
+      # Credentials go to step outputs (masked), not the job environment, so only
+      # the two steps that call AWS hold them; the scanners never do. The pulls
+      # need the ECR permission that branch claude/release-read-ecr-pull adds to
+      # this role (merged to dev, then applied to production); until then the
+      # ECR login is refused.
+      - id: read-role
+        name: Assume the read-only release-read role (release index read and ECR pull only)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.PRODUCTION_RELEASE_READ_ROLE_ARN || 'arn:aws:iam::659225405023:role/hid-staging-github-release-read' }}
+          role-session-name: daily-image-rescan
+          aws-region: eu-west-1
+          role-duration-seconds: 900
+          output-credentials: true
+          output-env-credentials: false
+      - id: targets
+        name: Read the digests live in production from the release index
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.read-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.read-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.read-role.outputs.aws-session-token }}
+          RELEASE_BUCKET: ${{ vars.RELEASE_BUCKET || 'hid-staging-releases-659225405023-eu-west-1' }}
+          RELEASE_KMS_KEY_ARN: ${{ vars.RELEASE_KMS_KEY_ARN }}
+        run: |
+          python3 .github/scripts/live_production_images.py "$RESCAN_DIR/live-images.json" \
+            terraform-dev/infra/terraform/environments/production.tfvars "$(git -C terraform-dev rev-parse HEAD)"
+      - id: ecr-login
+        name: Log Docker in to ECR for pulls (release-read role)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.read-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.read-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.read-role.outputs.aws-session-token }}
+        run: |
+          test "$(aws sts get-caller-identity --region eu-west-1 --query Account --output text)" = '659225405023'
+          aws ecr get-login-password --region eu-west-1 \
+            | docker login --username AWS --password-stdin 659225405023.dkr.ecr.eu-west-1.amazonaws.com
+      - id: scan
+        name: Pull, scan and judge each live image by the release gate's rules
+        env:
+          # Scan with exactly the database recorded above; grype still refuses
+          # one older than its default maximum age.
+          GRYPE_DB_AUTO_UPDATE: 'false'
+          GRYPE_DB_VALIDATE_AGE: 'true'
+        run: node .github/scripts/daily-image-rescan.mjs scan "$RESCAN_DIR/live-images.json" "$RESCAN_DIR"
+      - id: finalize
+        name: Record the outcome
+        if: always()
+        env:
+          STEP_OUTCOMES: >-
+            {"sidecar-pin":"${{ steps.sidecar-pin.outcome }}",
+            "self-test":"${{ steps.self-test.outcome }}","scanners":"${{ steps.scanners.outcome }}",
+            "grype-db":"${{ steps.grype-db.outcome }}","read-role":"${{ steps.read-role.outcome }}",
+            "targets":"${{ steps.targets.outcome }}",
+            "ecr-login":"${{ steps.ecr-login.outcome }}","scan":"${{ steps.scan.outcome }}"}
+        run: |
+          docker logout 659225405023.dkr.ecr.eu-west-1.amazonaws.com || true
+          node .github/scripts/daily-image-rescan.mjs finalize "$RESCAN_DIR"
+      # The repository is public, so its artifacts are too: the report, results,
+      # live digests, scans and SBOMs leave the runner only encrypted for the
+      # recipient certificate. Without one, they are not kept at all.
+      - id: encrypt
+        name: Encrypt the detailed report for its recipient
+        if: always() && vars.DAILY_RESCAN_REPORT_CERT != ''
+        env:
+          REPORT_CERT: ${{ vars.DAILY_RESCAN_REPORT_CERT }}
+        run: |
+          printf '%s\n' "$REPORT_CERT" > "$RUNNER_TEMP/report-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/report-recipient.pem" -noout -subject -enddate -checkend 0
+          (cd "$RESCAN_DIR" && find . -type f \( -name '*.json' -o -name 'report.md' \) -print0 \
+            | tar --null --files-from=- -czf "$RUNNER_TEMP/report.tar.gz")
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/report.tar.gz" \
+            -out "$RUNNER_TEMP/$REPORT_ARTIFACT.p7m" "$RUNNER_TEMP/report-recipient.pem"
+          rm "$RUNNER_TEMP/report.tar.gz"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.encrypt.outcome == 'success'
+        with:
+          name: ${{ env.REPORT_ARTIFACT }}
+          path: ${{ runner.temp }}/${{ env.REPORT_ARTIFACT }}.p7m
+          retention-days: 30
+          if-no-files-found: error
+      - id: publish
+        name: Publish the status (no findings detail)
+        if: always()
+        env:
+          REPORT_DETAIL: ${{ steps.upload.outcome == 'success' && 'encrypted' || steps.encrypt.outcome == 'skipped' && 'withheld' || 'failed' }}
+          # Optional. Lets the issue notice changed findings without publishing them.
+          FINDINGS_KEY: ${{ secrets.DAILY_RESCAN_FINDINGS_KEY }}
+        run: node .github/scripts/daily-image-rescan.mjs publish "$RESCAN_DIR"
+      - name: Fail unless every live image passes
+        if: always()
+        env:
+          STATUS: ${{ steps.publish.outputs.status }}
+        run: |
+          case "$STATUS" in
+            clean) echo 'No uncovered High or Critical finding in the images checked.' ;;
+            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the encrypted report.'; exit 1 ;;
+            *) echo '::error::The rescan did not complete, so it gives no assurance; see the run summary.'; exit 1 ;;
+          esac
+
+  report:
+    needs: rescan
+    # A cancelled or timed-out rescan is reported as incomplete too.
+    if: always() && github.repository_id == '1317340803' && needs.rescan.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.23.2'
+          package-manager-cache: false
+      - name: Open, update or close the one tracking issue (status only)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Empty when the rescan job died before publishing: reported as incomplete.
+          PUBLIC_SUMMARY: ${{ needs.rescan.outputs.public }}
+        run: node .github/scripts/daily-image-rescan.mjs issue

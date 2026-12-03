@@ -35,6 +35,10 @@ import { CatalogModule } from './catalog/catalog.module';
 
 import { ConsultationDraftsModule } from './consultation-drafts/consultation-drafts.module';
 import { MyOrdersModule } from './my-orders/my-orders.module';
+// APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
+import { AppointmentsModule } from './appointments/appointments.module';
+// ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
+import { EdBoardModule } from './ed-board/ed-board.module';
 @Module({
   imports: [
     ClinicalInfrastructureModule,
@@ -55,6 +59,10 @@ import { MyOrdersModule } from './my-orders/my-orders.module';
     VisitQueueModule,
     // ORD-7 (0149): the medicine and lab-test lists.
     CatalogModule,
+    // APPT-1 (0155, 0156): appointments, behind APPOINTMENTS_ENABLED.
+    AppointmentsModule,
+    // ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
+    EdBoardModule,
   ],
   controllers: [PatientRecordsController,StaffPatientChatController,HealthProfileController],
   providers: [StaffChatScopeService,StaffEvidenceService,StaffChatHistoryService,PatientRecordsService, ImportedAttachmentService, BedrockAiService, ClaudeAiService, PatientAttachmentTextService,PatientEvidenceService, PatientChatService, PatientChatHistoryService, PatientChatSourceService,

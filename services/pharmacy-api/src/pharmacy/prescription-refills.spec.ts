@@ -15,7 +15,7 @@ import { OWN_WORK_STATES_QUERY, OWN_WORK_STEPS_QUERY, PharmacyOwnWork } from './
 import { OWN_WORK_PATIENT_CARDS_OFF, PharmacyOwnWorkPatientCards } from './own-work-patient-cards';
 import { PharmacyModule } from './pharmacy.module';
 import { DISPENSING_REPLAY_QUERY, INSERT_DISPENSING, LATER_FILL_QUERY, PharmacyService, WORK_ITEM_SELECT,
-  WORK_LIST_QUERY, WORK_LIST_QUERY_0133 } from './pharmacy.service';
+  STOCK_TAKEN_SQL, WORK_LIST_QUERY, WORK_LIST_QUERY_0133 } from './pharmacy.service';
 import { PharmacyPrescriptionDetails, PRESCRIPTION_DETAILS_OFF } from './prescription-dispensing-details';
 import { CreateDispensingBodyPipe, DISPENSING_KEY_CONSTRAINT, FILL_KEY_CONSTRAINT, OPEN_REFILLS_QUERY,
   OPEN_REFILLS_TIMEOUT_MS, OPEN_REFILLS_TIMEOUT_QUERY, PharmacyRefills, REFILLS_OFF, WORK_ITEM_REFILLS_QUERY,
@@ -335,6 +335,8 @@ function harness(options: Options) {
     }
     if (sql === CHANGES_AFTER_DISPENSING_QUERY) return [];
     if (/pharmacy\.order_route_receives_here\(\)/.test(sql)) return [{ receives: true, routes_here: { waiting: false, held: false } }];
+    // BILL-1 (0162): the batches the dispensing's stock hook took; none here (no medicine is stock-kept).
+    if (sql === STOCK_TAKEN_SQL) return [{ taken: null }];
     throw new Error(`unexpected statement: ${sql}`);
   };
 
