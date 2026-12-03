@@ -159,7 +159,7 @@ run "low_rate_server_problems_per_api" {
 
   assert {
     condition = (
-      toset(keys(aws_cloudwatch_log_metric_filter.server_problems)) == toset(["identity-api", "ehr-api", "lab-api"]) &&
+      toset(keys(aws_cloudwatch_log_metric_filter.server_problems)) == toset(["identity-api", "ehr-api", "lab-api", "notification-api"]) &&
       aws_cloudwatch_log_metric_filter.server_problems["ehr-api"].pattern == "{ $.event = \"hid.server_problem\" && $.status >= 500 }" &&
       aws_cloudwatch_log_metric_filter.server_problems["ehr-api"].log_group_name == "/hid/staging/ehr-api" &&
       aws_cloudwatch_metric_alarm.server_problems["ehr-api"].alarm_name == "hid-staging-ehr-api-server-problems" &&
@@ -167,7 +167,7 @@ run "low_rate_server_problems_per_api" {
       aws_cloudwatch_metric_alarm.server_problems["ehr-api"].threshold == 3 &&
       aws_cloudwatch_metric_alarm.server_problems["ehr-api"].period == 900
     )
-    error_message = "Each ProblemDetails service must alarm on 3 reported server problems in 15 minutes."
+    error_message = "Each service that writes hid.server_problem must alarm on 3 reported server problems in 15 minutes."
   }
 }
 
@@ -292,7 +292,7 @@ run "aws_publishers_have_their_own_scoped_statements" {
         can(regex("^${replace(statement.Condition.ArnLike["aws:SourceArn"], "*", ".*")}$", "arn:aws:cloudwatch:eu-west-1:123456789012:alarm:${name}"))
         if try(statement.Principal.Service, "") == "cloudwatch.amazonaws.com"
       ])
-    ]])) && length(output.operations_health.alarms) == 22
+    ]])) && length(output.operations_health.alarms) == 23
     error_message = "Every operations-health alarm must be allowed to publish to the alerts topic and use its key."
   }
 }

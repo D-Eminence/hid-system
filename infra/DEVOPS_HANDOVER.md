@@ -1522,7 +1522,7 @@ What Terraform adds (`modules/operations/ops_health.tf`,
 | `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension | 3 or more in 5 minutes |
 | `hid-staging-<sweep>-missed` | `{"event":"hid.sweep.completed","sweep":...}`; metric `SweepCompleted`, dimension `Sweep` | no completed run in the window (missing data breaches) |
 | `hid-staging-<sweep>-failing` | `{"event":"hid.sweep.failed",...}`; metric `SweepFailures`, dimension `Sweep` | 3 (patient lifecycle), 2 (10-minute sweeps) or 1 (hourly sweeps) failures in the window |
-| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,...}` from identity, ehr, lab, pharmacy, ocr and outreach APIs | 3 or more in 15 minutes |
+| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach and notification APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
 | `hid-staging-event-delivery-failed-terminal`, `-event-dispatcher-loop-errors`, `-event-dispatcher-persistence-failures` | event-dispatcher's existing lines | 1, 3 and 1 in 5 minutes |
 | `hid-staging-ocr-worker-internal-errors` | `ocr.job.failed` with `WORKER_INTERNAL_ERROR` | 1 in 5 minutes |
 | `hid-staging-workload-issuer-errors`, `-workload-issuer-throttles` | Lambda `hid-staging-workload-issuer` | 1 in 5 minutes |
@@ -1536,6 +1536,16 @@ minutes; the second only while appointments are on), `patient-lifecycle-sweep`
 `verification-quota-prune` (identity-api, 3 hours). Log metrics are in
 `HID/staging/Ops` (sweeps, abnormalities, server problems),
 `HID/staging/Events` and `HID/staging/OCR`.
+
+The `hid.abnormality`, `hid.sweep.*` and `hid.server_problem` lines are
+written by `@hid/server-telemetry` (`ops-log.ts`) in the backend release that
+also narrows Sentry to crashes (branch `feature/backend-crash-reporting`).
+Before that release is deployed these alarms see nothing: coded 5xx then
+still go to Sentry, and the `-server-problems` alarms are not yet coverage.
+Deploy that backend release only together with, or after, apply 1 below, so
+coded 5xx leave Sentry only once their alarm exists.
+`tests/test_operations_log_patterns.py` feeds the writer's exact lines
+through these filter patterns.
 
 Also: the RDS event subscription `hid-staging-database-events` (failure,
 failover, availability, low storage, maintenance, recovery, restoration of
@@ -1567,11 +1577,17 @@ Production only (`runtime_environment = production`):
   rule).
 - Secret `/hid/production/cloudflare-analytics-read`, no value.
 
-#### Expected plan
+Sentry: ocr-worker keeps its DSN (its `STARTUP_FAILED`,
+`WORKER_INTERNAL_ERROR` and claim-loop captures reach Sentry today over its
+443 egress). event-dispatcher leaves `sentry_dsns` (replaces #372) in a
+separate commit and a separate apply (apply 2 below); it has no 443 egress, so
+its DSN never sent anything.
+
+#### Expected plan (apply 1)
 
 Plan through the production release helper as in section 4. From this branch:
 
-- `module.operations`: 25 log metric filters, 25 metric alarms, the RDS
+- `module.operations`: 26 log metric filters, 26 metric alarms, the RDS
   event subscription, 2 EventBridge rules and 2 targets added;
   `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
   (three statements added at the end).
@@ -1581,26 +1597,58 @@ Plan through the production release helper as in section 4. From this branch:
   (`hid-staging-notification-queue-age`) destroyed, a duplicate of
   `hid-staging-notification-backlog-age`.
 
-No identity-api task definition change while the two Cloudflare tags are
-empty. Anything else comes from dev commits not yet applied: review it in the
+No task definition changes at all: not identity-api while the two Cloudflare
+tags are empty, and no Sentry change in this apply. Anything else comes from dev commits not yet applied: review it in the
 same plan; stop and report any other change to these resources.
 
 #### Order and checks
 
-1. Apply. Then prove delivery for the new kinds of publisher, not only that
-   the alarms exist: `aws cloudwatch set-alarm-state --alarm-name
-   hid-staging-abnormalities --state-value ALARM --state-reason "Delivery test"
-   --region eu-west-1` must bring an ALARM and then an OK email (describe-alarm-history shows
-   "Successfully executed action"). The other publishers are proven by their
-   first real event; `aws sns get-topic-attributes` shows the policy.
-2. The sweep and abnormality alarms need the backend release that writes the
-   lines. Before that release the `-missed` alarms go to ALARM (missing data
-   breaches): apply this after the backend release, or expect those emails.
-3. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
+1. Apply 1 (the commit "Operations health: alarms, ..." and the follow-up
+   "Server-problem alarms ..."), with `sentry_dsns` unchanged.
+2. Prove delivery before anything leaves Sentry, not only that the alarms
+   exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
+   ALARM email and, at the next evaluation, an OK email; nothing touches a
+   service:
+
+   ```powershell
+   aws cloudwatch set-alarm-state --alarm-name hid-staging-abnormalities --state-value ALARM --state-reason "Delivery test" --region eu-west-1
+   aws cloudwatch set-alarm-state --alarm-name hid-production-gateway-running-tasks --state-value ALARM --state-reason "Delivery test" --region eu-west-1
+   aws cloudwatch describe-alarm-history --alarm-name hid-staging-abnormalities --history-item-type Action --max-items 5 --region eu-west-1 --query "AlarmHistoryItems[].[Timestamp,HistorySummary]" --output text
+   aws cloudwatch describe-alarm-history --alarm-name hid-production-gateway-running-tasks --history-item-type Action --max-items 5 --region eu-west-1 --query "AlarmHistoryItems[].[Timestamp,HistorySummary]" --output text
+   ```
+
+   Both histories must show "Successfully executed action" for the ALARM and
+   the OK. The stopped-task rule `hid-staging-service-task-stopped` cannot be
+   set by hand (an EventBridge rule has no state, and `aws ecs stop-task`
+   is a `UserInitiated` stop the rule ignores). Check its wiring instead:
+   `aws events list-targets-by-rule --name hid-staging-service-task-stopped
+   --region eu-west-1` shows the alerts topic, and `aws sns
+   get-topic-attributes` shows the `ScopedEventBridgeStoppedTaskAlerts`
+   statement with that rule's ARN. Its first real match is the end-to-end
+   proof: an email arrives, and the `AWS/Events` metric `FailedInvocations`
+   for `RuleName=hid-staging-service-task-stopped` stays 0. Until that has
+   happened, keep every Sentry capture that covers a crash or startup failure
+   (ocr-worker's included); apply 2 below removes nothing that sends today.
+   If any check fails, look at the topic and key policies (`aws sns
+   get-topic-attributes`, `aws kms get-key-policy`) and stop.
+3. The sweep, abnormality and server-problem alarms need the backend release
+   that writes the lines. Before that release the `-missed` alarms go to ALARM
+   (missing data breaches): deploy that release right after apply 1, or expect
+   those emails.
+4. Apply 2, only after step 2 shows "Successfully executed action" for both
+   alarms: the commit "Production: event-dispatcher leaves Sentry". Expected
+   plan: one new event-dispatcher task definition revision without
+   `SENTRY_DSN` and `SENTRY_ENVIRONMENT`, its service moved to it, and nothing
+   else. ocr-worker stays in `sentry_dsns`. Removing it needs a later, explicit
+   owner decision, after `hid-staging-ocr-worker-internal-errors` and
+   `hid-staging-ocr-worker-errors` have been applied and proven by step 2's
+   method, and after a `STARTUP_FAILED` alarm exists for ocr-worker (none does
+   today).
+5. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
    writes the parameter (`aws ssm get-parameter --name
    /hid/production/ops/daily-image-rescan`) and the 36-hour alarm goes to OK.
    The alarm starts in ALARM until the first report.
-4. Visits: in Cloudflare create an API token with Account Analytics Read only,
+6. Visits: in Cloudflare create an API token with Account Analytics Read only,
    then `aws secretsmanager put-secret-value --secret-id
    /hid/production/cloudflare-analytics-read --secret-string <token>` (plain
    text, no JSON). Only then set `cloudflare_account_tag` and
@@ -1608,7 +1656,7 @@ same plan; stop and report any other change to these resources.
    adds `CLOUDFLARE_ACCOUNT_TAG`, `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` and the
    secret `CLOUDFLARE_ANALYTICS_TOKEN` to identity-api. Tags set before the
    value exists stop new identity-api tasks from starting.
-5. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
+7. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
    `lab.`, `pharmacy.`, `migrate.`, `outreach.` and `admin.` in the Cloudflare
    dashboard (it sends page addresses, including record ids, to Cloudflare);
    keep it only on `healthidentitydirectory.com`.

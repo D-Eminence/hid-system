@@ -15,6 +15,13 @@
 #   {"event":"hid.sweep.failed","sweep":"<name>","step":"<step>","code":"<CODE>","sqlstate":"<optional>"}
 #   {"event":"hid.server_problem","status":<5xx>,"code":"<CODE>"}  (reported 5xx only:
 #     never a deliberate "switched off" 503 such as PLATFORM_MAINTENANCE or *_DISABLED)
+# The backend writes these with @hid/server-telemetry ops-log.ts
+# (reportAbnormality, reportSweepCompleted, reportSweepFailed,
+# reportServerProblemLine), straight to stdout and not through the Nest
+# logger, so each is one bare JSON object per log event. The deliberate-503
+# exclusion is the writer's (isDeliberateUnavailable): the filter counts every
+# line it writes. tests/test_operations_log_patterns.py feeds the writer's
+# exact lines through these patterns.
 # and, already today, event_dispatcher.* and ocr.job.failed.
 
 locals {
@@ -29,8 +36,9 @@ locals {
   # The gateway is nginx and writes no application lines.
   abnormality_log_groups = { for name, group in var.service_log_groups : name => group if name != "gateway" }
 
-  # Services answering through a ProblemDetails filter.
-  problem_services   = ["identity-api", "ehr-api", "lab-api", "pharmacy-api", "ocr-api", "outreach-api"]
+  # Services that write hid.server_problem: the six ProblemDetails filters and
+  # notification-api's ServerErrorReportingFilter. support-api writes none.
+  problem_services   = ["identity-api", "ehr-api", "lab-api", "pharmacy-api", "ocr-api", "outreach-api", "notification-api"]
   problem_log_groups = { for name, group in var.service_log_groups : name => group if contains(local.problem_services, name) }
 
   # One sweep filter per log group that carries at least one monitored sweep.
