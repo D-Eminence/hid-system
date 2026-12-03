@@ -9,7 +9,7 @@
 -- clinical owner's calls on it (#258, 7241746749) added 2g, 7g-7j, 12k,
 -- 12l, 14's count check as the release notes run it, 17h and case 18's
 -- 0169 step; his re-check (#345, 7246717864) added 7k-7n, and his re-check
--- of 1 December (#345, 7311454813) 18i. It passes on
+-- of 1 December (#345, 7311454813) 7o and 18i. It passes on
 -- a superuser owner and on a NOSUPERUSER NOBYPASSRLS one (production's);
 -- 17a shows the difference that matters. It passes too in the rehearsal's
 -- copy given to a new NOSUPERUSER owner, where 17 first points 0096's holds
@@ -52,7 +52,10 @@
 --      v3 entered, then 0088 (R10): two entered_in_error reports for one
 --      test, one event, from v2's report; R1 (v2 withdrawn in 4d), then
 --      0088: v1's report, no second event; DA's list reads one event each;
---      the count check balances;
+--      the count check balances; 7o, undone (Rahman's 7311454813): R11 v1
+--      released, then withdrawn (one event), a correction v2 released after
+--      it, then withdrawn: told again, the unread notice merging a second
+--      event from v2's report; the count check balances;
 --   8. every notice went to DA at GH; routed ones carry their route;
 --   9. DA's summary; the unread list page by page (critical not Seen first,
 --      then newest, each once); every notice; a routed and an own row as
@@ -1854,6 +1857,66 @@ reset role;
 select pg_temp.same('7n no gap, and the count check balances with each withdrawn result counted once',
   pg_temp.count_line(), 'sources 33 = events 33; unbalanced keys 0; gaps 0; own items by another prescriber 0');
 rollback to savepoint released_twice;
+-- 7o. Released after a withdrawal, then withdrawn, is told again (Rahman's
+-- 7311454813, nit 5; N4's rule, and a shape lab-api makes: its
+-- released-results spec corrects and releases a result whose released
+-- version was withdrawn). R11: v1 released, then withdrawn by LB1 (0086's
+-- return writes v1's entered_in_error report: one event); a correction v2
+-- checked and released by LB2 (lab_result_corrected); then v2 withdrawn by
+-- LB1: the latest version released before v2's report is v2, which has no
+-- other entered_in_error report, so it is a new event. The withdrawn
+-- notice, still unread, merges it: two events, the last from v2's report.
+-- Undone.
+savepoint withdrawn_then_released;
+set local role hid_ehr_api_runtime;
+select set_config('hid.test.lr_r11', pg_temp.lab_request(1, 'active')::text, true);
+select set_config('hid.test.route_r11', pg_temp.send(11, 'lab_request', pg_temp.id('lr_r11'),
+  current_setting('hid.test.facility_1')::uuid, 'order-notices-send-r11')::text, true);
+reset role;
+set local role hid_lab_api_runtime;
+select set_config('hid.test.item_r11', pg_temp.accept_lab(pg_temp.id('route_r11'))::text, true);
+reset role;
+select set_config('hid.test.res_r11', pg_temp.lab_chain(pg_temp.id('item_r11'), 'r11', 10.4)::text, true);
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7o LB1 releases R11 v1, then marks it entered in error',
+  pg_temp.try(format($s$select pg_temp.release(%L, 1, %L, 'order-notices-release-r11-1')$s$, pg_temp.id('res_r11'),
+    current_setting('hid.test.r11_verification_1'))) || ' '
+  || pg_temp.try(format($s$select pg_temp.invalidate(%L, 1, 'order-notices-invalid-r11-1')$s$, pg_temp.id('res_r11'))),
+  'ok ok');
+reset role;
+select pg_temp.same('7o the withdrawal of v1: one lab_result_withdrawn event, from v1''s report',
+  pg_temp.notices(pg_temp.id('lr_r11')) || ' | ' || (select format('%s %s', notice ->> 'source_table',
+    notice ->> 'result_version') from pg_temp.notice(pg_temp.id('lr_r11'), 'lab_result_withdrawn') notice),
+  'lab_result_ready:1:1:routed lab_result_withdrawn:1:1:routed | lab.order_route_result_reports 1');
+select set_config('hid.test.r11_verification_2', pg_temp.lab_correction(pg_temp.id('res_r11'), 'r11', 11.2,
+  current_setting('hid.test.account_1')::uuid, current_setting('hid.test.membership_1')::uuid)::text, true);
+set local role hid_lab_api_runtime;
+select pg_temp.as_staff(31, current_setting('hid.test.facility_1')::uuid);
+select pg_temp.same('7o LB2 releases R11 v2, a correction checked after the withdrawal',
+  pg_temp.try(format($s$select pg_temp.release(%L, 2, %L, 'order-notices-release-r11-2')$s$, pg_temp.id('res_r11'),
+    current_setting('hid.test.r11_verification_2'))), 'ok');
+select pg_temp.as_signup_admin(1);
+select pg_temp.same('7o LB1 marks R11 v2 entered in error',
+  pg_temp.try(format($s$select pg_temp.invalidate(%L, 2, 'order-notices-invalid-r11-2')$s$, pg_temp.id('res_r11'))),
+  'ok');
+reset role;
+select pg_temp.same('7o released after a withdrawal, then withdrawn: told again (the unread notice merges a second '
+    || 'event, from v2''s report)',
+  pg_temp.notices(pg_temp.id('lr_r11')) || ' | '
+  || (select format('%s %s %s', notice ->> 'source_table', notice ->> 'result_version',
+        notice ->> 'source_row_id' = (select report.id::text from lab.order_route_result_reports report
+                                       where report.result_id = pg_temp.id('res_r11') and report.result_version = 2
+                                         and report.kind = 'entered_in_error'))
+        from pg_temp.notice(pg_temp.id('lr_r11'), 'lab_result_withdrawn') notice) || ' | '
+  || (select string_agg(report.result_version || ':' || report.kind, ',' order by report.recorded_at, report.id)
+        from lab.order_route_result_reports report where report.result_id = pg_temp.id('res_r11'))
+  || ' | gaps ' || (pg_temp.gaps() - current_setting('hid.test.gaps_before')::bigint),
+  'lab_result_ready:1:1:routed lab_result_withdrawn:2:2:routed lab_result_corrected:1:1:routed | '
+  || 'lab.order_route_result_reports 2 t | 1:released,1:entered_in_error,2:released,2:entered_in_error | gaps 0');
+select pg_temp.same('7o the count check balances with both withdrawals counted', pg_temp.count_line(),
+  'sources 28 = events 28; unbalanced keys 0; gaps 0; own items by another prescriber 0');
+rollback to savepoint withdrawn_then_released;
 
 -- 8. Every notice so far went to the order's creator (DA) at the ordering
 -- facility (GH), with the route on routed ones only.
@@ -2838,9 +2901,9 @@ rollback to savepoint recorded_at_default;
 
 do $$
 begin
-  if currval('pg_temp.order_notices_passed') is distinct from 153 then
+  if currval('pg_temp.order_notices_passed') is distinct from 159 then
     raise exception 'ORD-11 order notices suite failed: % cases ran in the first transaction, % expected',
-      currval('pg_temp.order_notices_passed'), 153;
+      currval('pg_temp.order_notices_passed'), 159;
   end if;
   raise notice 'ORD-11 order notices suite: % cases passed (READ COMMITTED)', currval('pg_temp.order_notices_passed');
 end $$;
