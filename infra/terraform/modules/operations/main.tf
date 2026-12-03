@@ -53,6 +53,22 @@ resource "aws_kms_key" "alerts" {
           StringEquals = { "aws:SourceAccount" = var.aws_account_id }
           ArnEquals    = { "aws:SourceArn" = local.stopped_task_rule_arn }
         }
+        }] : [], [for publisher in local.eventbridge_publishers : {
+        Sid       = "ScopedEventBridge${publisher.name}Alerts", Effect = "Allow",
+        Principal = { Service = "events.amazonaws.com" },
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"], Resource = "*",
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+          ArnEquals    = { "aws:SourceArn" = publisher.source_arn }
+        }
+        }], local.notify_database_events ? [{
+        Sid       = "ScopedRdsEventAlerts", Effect = "Allow",
+        Principal = { Service = "events.rds.amazonaws.com" },
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"], Resource = "*",
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+          ArnEquals    = { "aws:SourceArn" = local.database_events_arn }
+        }
     }] : [])
   })
 }
@@ -93,6 +109,22 @@ resource "aws_sns_topic_policy" "alerts" {
         Condition = {
           StringEquals = { "aws:SourceAccount" = var.aws_account_id }
           ArnEquals    = { "aws:SourceArn" = local.stopped_task_rule_arn }
+        }
+        }] : [], [for publisher in local.eventbridge_publishers : {
+        Sid       = "ScopedEventBridge${publisher.name}Publish", Effect = "Allow",
+        Principal = { Service = "events.amazonaws.com" },
+        Action    = "sns:Publish", Resource = aws_sns_topic.alerts.arn,
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+          ArnEquals    = { "aws:SourceArn" = publisher.source_arn }
+        }
+        }], local.notify_database_events ? [{
+        Sid       = "ScopedRdsEventPublish", Effect = "Allow",
+        Principal = { Service = "events.rds.amazonaws.com" },
+        Action    = "sns:Publish", Resource = aws_sns_topic.alerts.arn,
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+          ArnEquals    = { "aws:SourceArn" = local.database_events_arn }
         }
     }] : [])
   })

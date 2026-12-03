@@ -1,0 +1,106 @@
+"""Pins the source side of the operations-health change (monitoring plan,
+owner 3 December 2026).
+
+tests/operations-health-alarms.tftest.hcl and
+tests/operations-health-production.tftest.hcl check the rendered plan. This
+checks what a plan cannot show: production.tfvars (the Sentry list and the
+Cloudflare tags), that the duplicate notification queue alarm stays deleted,
+that the sweep names match the services' monitors, and that the handover
+names every resource the owner has to act on.
+"""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCTION = ROOT / "environments" / "production.tfvars"
+HANDOVER = ROOT.parent / "DEVOPS_HANDOVER.md"
+
+SWEEPS = [
+    "consultation-draft-sweep",
+    "appointment-reminder-sweep",
+    "outreach-retention-sweep",
+    "patient-lifecycle-sweep",
+    "verification-quota-prune",
+]
+
+
+def assignment_block(text, name):
+    """The body of `name = { ... }` in a tfvars file."""
+    match = re.search(r"(?m)^" + re.escape(name) + r"\s*=\s*\{\n(.*?)\n\}", text, re.S)
+    if not match:
+        raise AssertionError(f"{name} not found")
+    return match.group(1)
+
+
+class ProductionSettings(unittest.TestCase):
+    def setUp(self):
+        self.text = PRODUCTION.read_text()
+
+    def test_cloudflare_tags_only(self):
+        for name in ["cloudflare_account_tag", "cloudflare_web_analytics_site_tag"]:
+            match = re.search(r'(?m)^' + name + r'\s*=\s*"([^"]*)"', self.text)
+            self.assertIsNotNone(match, name)
+            self.assertRegex(match.group(1), r"^([0-9a-f]{32})?$")
+        # The token lives in Secrets Manager, never in a tfvars file.
+        for path in (ROOT / "environments").glob("*.tfvars*"):
+            self.assertNotIn("CLOUDFLARE_ANALYTICS_TOKEN", path.read_text(), path.name)
+            self.assertNotRegex(path.read_text(), r"(?im)^\s*cloudflare_analytics_token\s*=", path.name)
+
+
+class Source(unittest.TestCase):
+    def test_duplicate_queue_alarm_is_gone(self):
+        application = "".join(p.read_text() for p in (ROOT / "modules" / "application").glob("*.tf"))
+        self.assertNotIn('"notification_queue_age"', application)
+        self.assertIn('resource "aws_cloudwatch_metric_alarm" "notification_backlog_age"',
+                      (ROOT / "modules" / "operations" / "runtime.tf").read_text())
+
+    def test_sweep_names(self):
+        main = (ROOT / "main.tf").read_text()
+        block = main[main.index("sweep_definitions = {"):]
+        block = block[:block.index("\n  }\n")]
+        self.assertEqual(re.findall(r"(?m)^\s*([a-z-]+)\s*=\s*\{ service", block), SWEEPS)
+
+    def test_whole_secret_value(self):
+        workloads = (ROOT / "modules" / "application" / "workloads.tf").read_text()
+        migration = (ROOT / "modules" / "application" / "ecs-migration.tf").read_text()
+        self.assertIn('valueFrom = spec.key == "" ? spec.arn : "${spec.arn}:${spec.key}::"', workloads)
+        # Both task definitions (the retired cluster's and hid-production's)
+        # render their secrets from the same bindings.
+        self.assertIn("secrets = local.workload_secret_bindings[each.key]", workloads)
+        self.assertIn("secrets = local.workload_secret_bindings[each.key]", migration)
+        self.assertNotIn("valueFrom = \"${spec.arn}:${spec.key}::\"", workloads + migration)
+        status = (ROOT / "modules" / "application" / "ops_status.tf").read_text()
+        self.assertIn('{ name = "CLOUDFLARE_ANALYTICS_TOKEN", arn = aws_secretsmanager_secret.cloudflare_analytics[0].arn, key = "" }', status)
+        # Terraform never holds the token.
+        self.assertNotIn("aws_secretsmanager_secret_version", status)
+
+    def test_rescan_value_left_to_the_job(self):
+        status = (ROOT / "modules" / "application" / "ops_status.tf").read_text()
+        parameter = status[status.index('resource "aws_ssm_parameter" "rescan_status"'):]
+        parameter = parameter[:parameter.index("\n}\n")]
+        self.assertIn("ignore_changes = [value]", parameter)
+        self.assertIn('type        = "String"', parameter)
+
+
+class Handover(unittest.TestCase):
+    def test_names_the_owner_needs(self):
+        text = HANDOVER.read_text()
+        section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
+        for name in [
+            "/hid/production/ops/daily-image-rescan",
+            "hid-production-rescan-status-writer",
+            "RESCAN_STATUS_ROLE_ARN",
+            "/hid/production/cloudflare-analytics-read",
+            "CLOUDFLARE_ACCOUNT_TAG",
+            "CLOUDFLARE_WEB_ANALYTICS_SITE_TAG",
+            "CLOUDFLARE_ANALYTICS_TOKEN",
+            "hid-staging-daily-image-rescan-missed",
+            "hid-staging-notification-queue-age",
+            *SWEEPS,
+        ]:
+            self.assertIn(name, section)
+
+
+if __name__ == "__main__":
+    unittest.main()

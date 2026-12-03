@@ -82,3 +82,52 @@ variable "ocr_worker_log_group" {
   type        = string
   default     = null
 }
+
+# Operations health (owner-approved monitoring plan, 3 December 2026). Every
+# input defaults to off or empty, so a configuration that does not set them
+# creates nothing new and leaves the topic and key policies as they were.
+variable "service_log_groups" {
+  description = "Log group per running service. Feeds the abnormality, server-problem and sweep metric filters; services missing here get none."
+  type        = map(string)
+  default     = {}
+}
+variable "sweep_heartbeats" {
+  description = "Periodic sweeps that log {\"event\":\"hid.sweep.completed\",\"sweep\":<name>} each run, by sweep name: the service whose log group carries the line, the alarm window in seconds (about three runs; no completed run in the window is a breach) and how many hid.sweep.failed lines in the window raise the failure alarm."
+  type = map(object({
+    service           = string
+    period_seconds    = number
+    failure_threshold = number
+  }))
+  default = {}
+  validation {
+    condition = alltrue([for sweep in values(var.sweep_heartbeats) :
+      sweep.period_seconds >= 300 && sweep.period_seconds <= 86400 && sweep.period_seconds % 60 == 0 && sweep.failure_threshold >= 1
+    ])
+    error_message = "Each sweep window must be whole minutes from 5 minutes to 1 day, with a failure threshold of at least 1."
+  }
+}
+variable "workload_issuer_function_name" {
+  description = "The workload token issuer Lambda; null creates no issuer alarms."
+  type        = string
+  default     = null
+}
+variable "notify_database_events" {
+  description = "Send RDS failure, failover, availability, low-storage and maintenance events for the database instance to the alerts topic."
+  type        = bool
+  default     = false
+}
+variable "notify_backup_failures" {
+  description = "Send failed or aborted AWS Backup jobs of the backup vault to the alerts topic (needs the backup plan)."
+  type        = bool
+  default     = false
+}
+variable "notify_aws_health" {
+  description = "Send AWS Health events for this account and region (issues, scheduled changes, account notices) to the alerts topic."
+  type        = bool
+  default     = false
+}
+variable "rescan_heartbeat_enabled" {
+  description = "Alarm when the daily image rescan has not reported DailyImageRescanCompleted (namespace HID/Ops) for 36 hours."
+  type        = bool
+  default     = false
+}

@@ -1505,6 +1505,118 @@ The output lists the S3 reads, `kms:Decrypt`, `ecr:GetAuthorizationToken`
 and the three pull actions, and no other action. The next rescan run on
 `staging-novu-ci-20261005` then logs in to ECR and pulls.
 
+### Operations health: alarms, admin System health reads, rescan status, public-site visits
+
+Owner decision of 3 December 2026 (monitoring plan approved). Sentry keeps
+crashes only; every other problem is a fixed JSON log line (codes and counts,
+no patient data), a CloudWatch metric filter and an alarm on the alerts topic,
+and the admin System health page reads the same alarms and metrics. Public-site
+visits come from Cloudflare Web Analytics for `healthidentitydirectory.com`
+only. Production names keep the `hid-staging-` prefix.
+
+What Terraform adds (`modules/operations/ops_health.tf`,
+`modules/application/ops_status.tf`):
+
+| Alarm (all on `hid-staging-operations-alerts`) | Source | Fires when |
+| --- | --- | --- |
+| `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension | 3 or more in 5 minutes |
+| `hid-staging-<sweep>-missed` | `{"event":"hid.sweep.completed","sweep":...}`; metric `SweepCompleted`, dimension `Sweep` | no completed run in the window (missing data breaches) |
+| `hid-staging-<sweep>-failing` | `{"event":"hid.sweep.failed",...}`; metric `SweepFailures`, dimension `Sweep` | 3 (patient lifecycle), 2 (10-minute sweeps) or 1 (hourly sweeps) failures in the window |
+| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,...}` from identity, ehr, lab, pharmacy, ocr and outreach APIs | 3 or more in 15 minutes |
+| `hid-staging-event-delivery-failed-terminal`, `-event-dispatcher-loop-errors`, `-event-dispatcher-persistence-failures` | event-dispatcher's existing lines | 1, 3 and 1 in 5 minutes |
+| `hid-staging-ocr-worker-internal-errors` | `ocr.job.failed` with `WORKER_INTERNAL_ERROR` | 1 in 5 minutes |
+| `hid-staging-workload-issuer-errors`, `-workload-issuer-throttles` | Lambda `hid-staging-workload-issuer` | 1 in 5 minutes |
+| `hid-staging-gateway-response-time-p95` | gateway target group `TargetResponseTime` p95 | over 3 s for 15 minutes |
+| `hid-staging-daily-image-rescan-missed` | `HID/Ops` `DailyImageRescanCompleted`, put by the rescan job | no report for 36 hours |
+
+Sweeps and windows (three runs, at least 10 minutes):
+`consultation-draft-sweep` and `appointment-reminder-sweep` (ehr-api, 30
+minutes; the second only while appointments are on), `patient-lifecycle-sweep`
+(identity-api, 10 minutes), `outreach-retention-sweep` and
+`verification-quota-prune` (identity-api, 3 hours). Log metrics are in
+`HID/staging/Ops` (sweeps, abnormalities, server problems),
+`HID/staging/Events` and `HID/staging/OCR`.
+
+Also: the RDS event subscription `hid-staging-database-events` (failure,
+failover, availability, low storage, maintenance, recovery, restoration of
+`hid-staging-postgres`), EventBridge rules `hid-staging-backup-job-failed`
+(vault `hid-staging-backup`, FAILED or ABORTED) and `hid-staging-aws-health`.
+Each publishes as a different AWS service, so the topic and key policies get
+one statement each, scoped to `aws:SourceAccount` and that rule's or
+subscription's ARN; the existing statements keep their order.
+
+Production only (`runtime_environment = production`):
+
+- SSM parameter `/hid/production/ops/daily-image-rescan` (String, counts
+  only). Terraform creates it once with a placeholder the page shows as
+  `missed` and ignores its value afterwards.
+- Role `hid-production-rescan-status-writer`: trust is GitHub OIDC with `sub`
+  `repo:D-Eminence@182018869/hid-system@1317340803:ref:refs/heads/staging-novu-ci-20261005`,
+  `ref` `refs/heads/staging-novu-ci-20261005` and `job_workflow_ref`
+  `D-Eminence/hid-system/.github/workflows/daily-image-rescan.yml@refs/heads/staging-novu-ci-20261005`;
+  it may only `ssm:PutParameter` on that parameter and `cloudwatch:PutMetricData`
+  in namespace `HID/Ops`. Set its ARN as the hid-system Actions variable
+  `RESCAN_STATUS_ROLE_ARN`; until then the workflow skips the step.
+- identity-api task role policies `operations-health-read` (DescribeAlarms in
+  this account and region, GetMetricData, DescribeServices on
+  `service/hid-production/*`, GetParameter on the rescan parameter,
+  ListBackupJobs, ViewBudget) and `release-receipts-read` (list and read
+  `production/releases/` and `production/current.json` in the release bucket,
+  kms:Decrypt through S3). Reads only. identity-api already reaches AWS and
+  `api.cloudflare.com` on 443 through the NAT gateway (its `provider_https`
+  rule).
+- Secret `/hid/production/cloudflare-analytics-read`, no value.
+
+#### Expected plan
+
+Plan through the production release helper as in section 4. From this branch:
+
+- `module.operations`: 25 log metric filters, 25 metric alarms, the RDS
+  event subscription, 2 EventBridge rules and 2 targets added;
+  `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
+  (three statements added at the end).
+- `module.application`: the rescan parameter, writer role and its policy, the
+  Cloudflare secret and the two identity-api task role policies added;
+  `aws_cloudwatch_metric_alarm.notification_queue_age[0]`
+  (`hid-staging-notification-queue-age`) destroyed, a duplicate of
+  `hid-staging-notification-backlog-age`.
+
+No identity-api task definition change while the two Cloudflare tags are
+empty. Anything else comes from dev commits not yet applied: review it in the
+same plan; stop and report any other change to these resources.
+
+#### Order and checks
+
+1. Apply. Then prove delivery for the new kinds of publisher, not only that
+   the alarms exist: `aws cloudwatch set-alarm-state --alarm-name
+   hid-staging-abnormalities --state-value ALARM --state-reason "Delivery test"
+   --region eu-west-1` must bring an ALARM and then an OK email (describe-alarm-history shows
+   "Successfully executed action"). The other publishers are proven by their
+   first real event; `aws sns get-topic-attributes` shows the policy.
+2. The sweep and abnormality alarms need the backend release that writes the
+   lines. Before that release the `-missed` alarms go to ALARM (missing data
+   breaches): apply this after the backend release, or expect those emails.
+3. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
+   writes the parameter (`aws ssm get-parameter --name
+   /hid/production/ops/daily-image-rescan`) and the 36-hour alarm goes to OK.
+   The alarm starts in ALARM until the first report.
+4. Visits: in Cloudflare create an API token with Account Analytics Read only,
+   then `aws secretsmanager put-secret-value --secret-id
+   /hid/production/cloudflare-analytics-read --secret-string <token>` (plain
+   text, no JSON). Only then set `cloudflare_account_tag` and
+   `cloudflare_web_analytics_site_tag` in `production.tfvars` and apply: that
+   adds `CLOUDFLARE_ACCOUNT_TAG`, `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` and the
+   secret `CLOUDFLARE_ANALYTICS_TOKEN` to identity-api. Tags set before the
+   value exists stop new identity-api tasks from starting.
+5. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
+   `lab.`, `pharmacy.`, `migrate.`, `outreach.` and `admin.` in the Cloudflare
+   dashboard (it sends page addresses, including record ids, to Cloudflare);
+   keep it only on `healthidentitydirectory.com`.
+
+Rollback: revert this branch's commits on dev and apply. The alarms, rule,
+subscription, grants and statements go; the parameter and the secret are
+deleted (the secret after its 30-day recovery window).
+
 ## 5. Build flow and deployment controls
 
 ### What runs automatically

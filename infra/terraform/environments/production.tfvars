@@ -375,6 +375,14 @@ sentry_dsns = {
   support-api         = "https://275126d38e2c03a57cb709129a6ea86c@o4512373598519296.ingest.de.sentry.io/4512373635219536"
 }
 
+# Public-site visits on the admin dashboard (monitoring plan, owner 3 Dec
+# 2026): Cloudflare Web Analytics for healthidentitydirectory.com only. Not
+# secrets. Store the token in /hid/production/cloudflare-analytics-read first
+# (see DEVOPS_HANDOVER.md "Operations health"), then set both tags; while
+# either is empty identity-api gets nothing and the card says not configured.
+cloudflare_account_tag            = ""
+cloudflare_web_analytics_site_tag = ""
+
 # Document virus scanning: this account's Lambda limit is 10 until AWS raises
 # it, and AWS refuses any reservation below its minimum unreserved, so the
 # scan bridge reserves nothing for now (its queue trigger still caps it at 2).

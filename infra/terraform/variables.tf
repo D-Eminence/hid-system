@@ -725,3 +725,30 @@ variable "document_scan_bridge_reserved_concurrency" {
     error_message = "Reserve 1 or 2 executions for the scan bridge, or -1 for none."
   }
 }
+
+# Public-site visits on the admin dashboard (owner-approved monitoring plan,
+# 3 December 2026): Cloudflare Web Analytics for healthidentitydirectory.com
+# only, read through the Cloudflare GraphQL Analytics API. The token is the
+# plain-text value of /hid/production/cloudflare-analytics-read (Account
+# Analytics Read only), stored by the owner before these two are set.
+variable "cloudflare_account_tag" {
+  description = "Cloudflare account tag for the Web Analytics query (32 hex characters). Not a secret. Empty (the default) leaves visits off and adds nothing to identity-api."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([0-9a-f]{32})?$", var.cloudflare_account_tag))
+    error_message = "cloudflare_account_tag must be empty or 32 lowercase hex characters."
+  }
+}
+
+variable "cloudflare_web_analytics_site_tag" {
+  description = "Cloudflare Web Analytics site tag of the public site, healthidentitydirectory.com (32 hex characters). Not a secret. Empty (the default) leaves visits off."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([0-9a-f]{32})?$", var.cloudflare_web_analytics_site_tag))
+    error_message = "cloudflare_web_analytics_site_tag must be empty or 32 lowercase hex characters."
+  }
+}
