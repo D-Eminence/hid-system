@@ -220,7 +220,7 @@ for (const app of apps) {
     `API-only gateway must not package the Cloudflare-hosted ${app} frontend`)
 }
 assert.match(gatewayDockerfile, /USER 101/, 'gateway must run as the unprivileged Nginx user')
-assert.match(gatewayDockerfile, /USER 0[\s\S]*RUN apk del --no-cache curl\s+\\\s+&& apk add --no-cache 'pcre2=10\.49-r0' 'libexpat=2\.11\.0-r0' 'zlib=1\.4-r0' 'libx11=1\.8\.14-r0' 'brotli-libs=1\.2\.1-r0'\s+\\\s+'musl=1\.2\.6-r3' 'musl-utils=1\.2\.6-r3' 'libxslt=1\.1\.43-r4' 'libxml2=2\.13\.9-r3'\s+\\\s+'libssl3=3\.5\.9-r1' 'libcrypto3=3\.5\.9-r1'\s+\\\s+&& apk add --no-cache -X https:\/\/nginx\.org\/packages\/alpine\/v3\.24\/main\s+\\\s+'nginx=1\.30\.7-r1' 'nginx-module-njs=1\.30\.7\.1\.0\.2-r1' 'nginx-module-xslt=1\.30\.7-r1'\s+\\\s+'nginx-module-geoip=1\.30\.7-r1' 'nginx-module-image-filter=1\.30\.7-r1'/,
+assert.match(gatewayDockerfile, /USER 0[\s\S]*RUN apk del --no-cache curl\s+\\\s+&& apk add --no-cache 'pcre2=10\.49-r0' 'libexpat=2\.11\.0-r0' 'zlib=1\.4-r0' 'libx11=1\.8\.14-r0' 'brotli-libs=1\.2\.1-r0'\s+\\\s+'musl=1\.2\.6-r3' 'musl-utils=1\.2\.6-r3' 'libxslt=1\.1\.43-r4' 'libxml2=2\.13\.9-r5'\s+\\\s+'libssl3=3\.5\.10-r0' 'libcrypto3=3\.5\.10-r0'\s+\\\s+&& apk add --no-cache -X https:\/\/nginx\.org\/packages\/alpine\/v3\.24\/main\s+\\\s+'nginx=1\.30\.7-r1' 'nginx-module-njs=1\.30\.7\.1\.0\.2-r1' 'nginx-module-xslt=1\.30\.7-r1'\s+\\\s+'nginx-module-geoip=1\.30\.7-r1' 'nginx-module-image-filter=1\.30\.7-r1'/,
   'gateway must install the exact security patches from its signed Alpine and nginx.org repositories')
 assert.doesNotMatch(gatewayDockerfile, /apk upgrade|--allow-untrusted|--no-check-certificate/,
   'gateway must not broadly upgrade packages or bypass package trust')
@@ -270,6 +270,35 @@ for (const [app, base] of Object.entries(bases).filter(([name]) => name !== 'web
 }
 assert.match(gatewayConfig, /error_page 502 503 504 = @upstream_unavailable/)
 assert.match(gatewayConfig, /UPSTREAM_UNAVAILABLE/)
+// Q299 A: every location that proxies to ehr-api (EHR, patient chat and Billing) replaces the
+// server's error pages with 502 and 504 only, so ehr-api's own 503 and problem code pass through
+// while any 502 or 504 there still answers UPSTREAM_UNAVAILABLE: nginx's own (ehr-api down or slow)
+// and ehr-api's own (the lab request create's 502 LAB_HANDOFF_UNCONFIRMED); Q299 A covers 503s only.
+const gatewayLocations = [...gatewayConfig.matchAll(/^  location ([^{\n]+?) \{(?: (.*) \}$|\n([\s\S]*?)\n  \}$)/gm)]
+  .map(([, selector, oneLine, block]) => [selector, oneLine ?? block])
+const ehrLocations = gatewayLocations.filter(([, body]) => /proxy_pass \$hid_ehr_upstream;/.test(body))
+assert.deepEqual(ehrLocations.map(([selector]) => selector).sort(), [
+  '= /api/v1/ehr', '= /api/v1/ehr/me/chat', '^~ /api/v1/commercial/bills', '^~ /api/v1/commercial/catalogue-items',
+  '^~ /api/v1/commercial/hmo-receivables', '^~ /api/v1/commercial/outstanding', '^~ /api/v1/commercial/payment-settings',
+  '^~ /api/v1/commercial/paystack', '^~ /api/v1/commercial/shifts', '^~ /api/v1/ehr/',
+].sort(), 'the gateway locations that proxy to ehr-api changed; review their error pages')
+for (const [selector, body] of ehrLocations) {
+  assert.equal([...body.matchAll(/error_page ([^;]*);/g)].map((match) => match[1]).join('|'), '502 504 = @upstream_unavailable',
+    `gateway location ${selector} must pass ehr-api's own 503 through (error_page 502 504 = @upstream_unavailable only)`)
+}
+for (const [selector, body] of gatewayLocations.filter(([, body]) => /proxy_pass /.test(body) && !/proxy_pass \$hid_ehr_upstream;/.test(body))) {
+  assert.doesNotMatch(body, /error_page/, `gateway location ${selector} must keep the server's 502/503/504 interception`)
+}
+// The gateway's own 503 repeats every server-level security header: its add_header replaces them.
+const serverSecurityHeaders = [...gatewayConfig.matchAll(/^  add_header (.+ always);$/gm)].map((match) => match[1])
+assert.deepEqual(serverSecurityHeaders.map((header) => header.split(' ')[0]),
+  ['X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'Cross-Origin-Opener-Policy'])
+const upstreamUnavailable = /location @upstream_unavailable \{([\s\S]*?)\n  \}/.exec(gatewayConfig)?.[1] ?? ''
+for (const header of serverSecurityHeaders) {
+  assert.ok(upstreamUnavailable.includes(`\n    add_header ${header};`),
+    `the gateway's own 503 (@upstream_unavailable) must repeat the security header ${header}`)
+}
+assert.match(upstreamUnavailable, /add_header Cache-Control "no-store" always;/)
 // The support Health ID check (0109) answers which Health IDs are issued: internal load balancer only.
 const identityGateway = /location \^~ \/api\/v1\/identity\/ \{([\s\S]*?)\n  \}/.exec(gatewayConfig)?.[1] ?? ''
 assert.match(identityGateway, /if \(\$uri ~\* "\^\/api\/v1\/identity\/service\/support\/"\) \{ return 404; \}\n(?:\s*#.*\n)*\s*include \/etc\/nginx\/hid-proxy-headers\.conf;\n\s*proxy_pass \$hid_identity_upstream;/,

@@ -75,8 +75,15 @@ export function seededRolePermissions(): Map<string, string[]> {
       ...[...text.matchAll(/delete from auth\.role_permissions\s+where\s*\(\s*role_code\s*,\s*permission_code\s*\)\s+in\s*\(([\s\S]*?)\);/gi)]
         .map((statement) => ({ at: statement.index ?? 0, kind: 'delete' as const, body: statement[1] ?? '' })),
     ].sort((left, right) => left.at - right.at);
+    // BILL-1 (0157) inserts its rows from a JSON constant, own_rows ({"role": ["code", ...]}), by
+    // jsonb_each(own_rows): read the constant for that insert.
+    const ownRows = /own_rows constant jsonb := '(\{[\s\S]*?\})';/.exec(text)?.[1];
+    const jsonPairs = (body: string): [string, string][] => (ownRows && /jsonb_each\(own_rows\)/.test(body)
+      ? Object.entries(JSON.parse(ownRows) as Record<string, string[]>)
+        .flatMap(([role, codes]) => codes.map((code) => [role, code] as [string, string]))
+      : []);
     for (const statement of statements) {
-      for (const [role, permission] of pairs(statement.body)) {
+      for (const [role, permission] of [...pairs(statement.body), ...jsonPairs(statement.body)]) {
         const set = grants.get(role) ?? new Set<string>();
         if (statement.kind === 'insert') set.add(permission);
         else set.delete(permission);
