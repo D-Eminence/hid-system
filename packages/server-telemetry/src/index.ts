@@ -1,22 +1,16 @@
 export { scrubEvent, relativeFilename, ALLOWED_TAGS } from './scrub';
-export { CODE_PATTERN, SQLSTATE_PATTERN, UUID_PATTERN, MONITOR_SLUG_PATTERN, sqlStateOf } from './tags';
+export { CODE_PATTERN, SQLSTATE_PATTERN, ROUTE_PATTERN, isRouteTemplate, sqlStateOf } from './tags';
 export type { ReportTags } from './tags';
 export {
   initErrorReporting,
   captureServerError,
-  reportAbnormality,
-  AbnormalityError,
-  ABNORMALITY_INTERVAL_MS,
-  INVALID_ABNORMALITY_CODE,
   reportServerProblem,
+  isHttpExceptionLike,
   isDeliberateUnavailable,
   markReported,
   wasReported,
-  captureCheckIn,
-  beginMonitoredRun,
   flushErrorReporting,
   ErrorReportingShutdown,
-  monitorConfig,
   isErrorReportingEnabled,
   buildSentryOptions,
   releaseIdFromImage,
@@ -26,6 +20,20 @@ export {
   handleUncaughtException,
   safeErrorSummary,
 } from './reporting';
-export type { ErrorReportingOptions, ServerProblem, CheckInStatus, MonitorSchedule, MonitoredRun } from './reporting';
+export type { ErrorReportingOptions, ServerProblem } from './reporting';
+export {
+  reportAbnormality,
+  reportSweepCompleted,
+  reportSweepFailed,
+  ABNORMALITY_EVENT,
+  SWEEP_COMPLETED_EVENT,
+  SWEEP_FAILED_EVENT,
+  SWEEP_NAMES,
+  STEP_PATTERN,
+  ABNORMALITY_INTERVAL_MS,
+  INVALID_ABNORMALITY_CODE,
+  INVALID_STEP,
+} from './ops-log';
+export type { SweepName } from './ops-log';
 export { ErrorReportingInterceptor, isClientError, routeTemplateOf, routeTemplateOfRequest, problemOf } from './interceptor';
 export type { ExecutionContextLike, ObservableLike } from './interceptor';

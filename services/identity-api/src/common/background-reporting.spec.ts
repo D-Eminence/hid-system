@@ -1,77 +1,83 @@
 import { Logger } from '@nestjs/common';
-import * as telemetry from '@hid/server-telemetry';
+import { resetErrorReportingForTests } from '@hid/server-telemetry';
 import { fakeDatabase, usePatientSafetyTestEnvironment } from '../../test/patient-safety.fixtures';
 import type { DatabaseService } from '../database/database.service';
-import { IntegrationRuntimeService, VERIFICATION_QUOTA_PRUNE_MONITOR } from '../integrations/integration-runtime.service';
-import { OUTREACH_RETENTION_MONITOR, OutreachRetentionSweeper } from '../outreach-organisers/outreach-retention.sweeper';
+import { IntegrationRuntimeService, VERIFICATION_QUOTA_PRUNE_SWEEP } from '../integrations/integration-runtime.service';
+import { OUTREACH_RETENTION_SWEEP, OutreachRetentionSweeper } from '../outreach-organisers/outreach-retention.sweeper';
 import type { EmergencyContactNotificationDispatcher } from '../patient-safety/emergency-contact-notification.dispatcher';
 import type { PatientAccountDeletionService } from '../patient-safety/patient-account-deletion.service';
-import {
-  PATIENT_LIFECYCLE_MONITOR, PatientLifecycleSweeper, patientLifecycleMonitorMinutes,
-} from '../patient-safety/patient-lifecycle.sweeper';
+import { PATIENT_LIFECYCLE_SWEEP, PatientLifecycleSweeper } from '../patient-safety/patient-lifecycle.sweeper';
 import { ninCheckFailed } from '../identity/nin-check-once';
 import { markQoreIdDelivery } from '../identity/qoreid-delivery';
 import { AfterResponseTasks } from './after-response-tasks';
 import { DomainProblem } from './problem';
 
-// Fictional data only. Background failures reach error reporting as a fixed code with a SQLSTATE and a
-// UUID-shaped correlation id at most: never the error, its message or anything it names.
+// Fictional data only. Background failures and sweep runs become one fixed JSON line on stdout (CloudWatch metric
+// filters count them): a fixed code, a sweep name and step, and a SQLSTATE at most. Never the error, its message, a
+// correlation id, a status or anything the error names; nothing goes to a third party.
 const CORRELATION = '0b4f2f6e-3d0a-4a43-9c1e-6a1f0c1f9a10';
 const databaseError = (code: string) =>
   Object.assign(new Error('Key (email)=(ada@example.test) already exists'), { code, severity: 'ERROR' });
 
-let report: jest.SpyInstance;
-let begin: jest.SpyInstance;
-let finish: jest.Mock;
+let write: jest.SpyInstance;
+let written: string[];
+/** The operational lines (hid.*) written to stdout, parsed. */
+const lines = () => written.filter((line) => line.startsWith('{"event":"hid.')).map((line) => JSON.parse(line) as unknown);
 
-beforeEach(() => {
-  finish = jest.fn();
-  report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
-  begin = jest.spyOn(telemetry, 'beginMonitoredRun').mockImplementation(() => ({ finish }));
+beforeEach(async () => {
+  await resetErrorReportingForTests();
+  written = [];
+  const original = process.stdout.write.bind(process.stdout);
+  write = jest.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown, ...rest: unknown[]) => {
+    if (typeof chunk === 'string' && chunk.startsWith('{"event":"hid.')) {
+      written.push(chunk);
+      return true;
+    }
+    return (original as (...args: unknown[]) => boolean)(chunk, ...rest);
+  }) as typeof process.stdout.write);
 });
 afterEach(() => {
-  report.mockRestore();
-  begin.mockRestore();
+  write.mockRestore();
+  expect(written.join('')).not.toMatch(/ada@|Key \(email\)|correlation|status/i);
+  expect(written.join('')).not.toContain(CORRELATION);
 });
 
 describe('AfterResponseTasks', () => {
-  it('reports a failed task under its owner\'s code with the SQLSTATE and correlation id only', async () => {
+  it('logs a failed task under its owner\'s code with the SQLSTATE only', async () => {
     const logger = { warn: jest.fn() } as unknown as Logger;
     const tasks = new AfterResponseTasks(logger, 'Recovery code delivery or its bookkeeping failed', 'OTP_SEND_FAILED');
     tasks.run(CORRELATION, async () => { throw databaseError('23505'); });
     tasks.run(CORRELATION, async () => undefined);
     await tasks.settle();
-    expect(report.mock.calls).toEqual([['OTP_SEND_FAILED', { sqlstate: '23505', correlationId: CORRELATION }]]);
-    expect(JSON.stringify(report.mock.calls)).not.toContain('ada@');
+    expect(written).toEqual(['{"event":"hid.abnormality","code":"OTP_SEND_FAILED","sqlstate":"23505"}\n']);
   });
 
-  it('reports a task that throws before it starts', async () => {
-    const tasks = new AfterResponseTasks({ warn: jest.fn() } as unknown as Logger, 'x', 'EMAIL_SEND_FAILED');
+  it('logs a task that throws before it starts', async () => {
+    const tasks = new AfterResponseTasks({ warn: jest.fn() } as unknown as Logger, 'x', 'CONTACT_CHANGE_EMAIL_SEND_FAILED');
     tasks.run(CORRELATION, () => { throw new Error('Ada'); });
     await tasks.settle();
-    expect(report.mock.calls).toEqual([['EMAIL_SEND_FAILED', { sqlstate: undefined, correlationId: CORRELATION }]]);
+    expect(lines()).toEqual([{ event: 'hid.abnormality', code: 'CONTACT_CHANGE_EMAIL_SEND_FAILED' }]);
   });
 });
 
 describe('AfterResponseTasks delivery outcomes (a send that fails does not throw)', () => {
   const tasks = () => new AfterResponseTasks({ warn: jest.fn() } as unknown as Logger, 'x', 'WELCOME_EMAIL_SEND_FAILED');
 
-  it('reports every delivery Notification did not accept, with the HTTP status only', () => {
+  it('logs a delivery Notification did not accept by its code only, at most once a minute', () => {
     const owner = tasks();
-    owner.reportDelivery(CORRELATION, { outcome: 'accepted' });
-    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure', safeCode: 'http_422' });
-    owner.reportDelivery(CORRELATION, { outcome: 'unknown', safeCode: 'http_503' });
-    owner.reportDelivery(CORRELATION, { outcome: 'unknown', safeCode: 'transport_error' });
-    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure', safeCode: 'workload_token_unavailable' });
-    // Notification answered 200 with the provider's definitive failure: no status, still reported.
-    owner.reportDelivery(CORRELATION, { outcome: 'definitive_failure' });
-    expect(report.mock.calls).toEqual([
-      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION, status: 422 }],
-      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION, status: 503 }],
-      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
-      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
-      ['WELCOME_EMAIL_SEND_FAILED', { correlationId: CORRELATION }],
-    ]);
+    owner.reportDelivery({ outcome: 'accepted' });
+    expect(lines()).toEqual([]);
+    owner.reportDelivery({ outcome: 'definitive_failure' });
+    owner.reportDelivery({ outcome: 'unknown' });
+    owner.reportFailure();
+    expect(lines()).toEqual([{ event: 'hid.abnormality', code: 'WELCOME_EMAIL_SEND_FAILED' }]);
+  });
+
+  it('logs each owner\'s code separately', () => {
+    tasks().reportDelivery({ outcome: 'unknown' });
+    new AfterResponseTasks({ warn: jest.fn() } as unknown as Logger, 'x', 'SHARING_EMAIL_SEND_FAILED').reportFailure();
+    expect(lines()).toEqual([{ event: 'hid.abnormality', code: 'WELCOME_EMAIL_SEND_FAILED' },
+      { event: 'hid.abnormality', code: 'SHARING_EMAIL_SEND_FAILED' }]);
   });
 });
 
@@ -89,7 +95,7 @@ describe('ninCheckFailed', () => {
   });
 });
 
-describe('PatientLifecycleSweeper monitoring', () => {
+describe('PatientLifecycleSweeper heartbeat', () => {
   usePatientSafetyTestEnvironment({ EMERGENCY_CONTACT_DELIVERY_ENABLED: 'false', RECORD_ACCESS_EMAIL_ENABLED: 'false' });
 
   function sweeper(finalize: () => Promise<unknown>) {
@@ -101,45 +107,49 @@ describe('PatientLifecycleSweeper monitoring', () => {
     return instance;
   }
 
-  it('checks in to patient-lifecycle-sweep with a monitor of at least 5 minutes, ok when every step ran', async () => {
+  it('writes the patient-lifecycle-sweep heartbeat when every step ran', async () => {
+    expect(PATIENT_LIFECYCLE_SWEEP).toBe('patient-lifecycle-sweep');
     await sweeper(async () => []).runOnce();
-    expect(begin).toHaveBeenCalledWith(PATIENT_LIFECYCLE_MONITOR, { intervalMinutes: 5 });
-    expect(finish.mock.calls).toEqual([[true]]);
-    expect(report).not.toHaveBeenCalled();
-    expect(patientLifecycleMonitorMinutes(60)).toBe(5);
-    expect(patientLifecycleMonitorMinutes(900)).toBe(15);
+    expect(written).toEqual(['{"event":"hid.sweep.completed","sweep":"patient-lifecycle-sweep"}\n']);
   });
 
-  it('reports a failed step by its own code and finishes the check-in with an error', async () => {
+  it('writes a failed step by its own step and code, and no heartbeat for that tick', async () => {
     await sweeper(async () => { throw databaseError('40P01'); }).runOnce();
-    expect(report).toHaveBeenCalledTimes(1);
-    const [code, tags] = report.mock.calls[0]!;
-    expect(code).toBe('PATIENT_LIFECYCLE_ACCOUNT_DELETION_FINALIZE_FAILED');
-    expect(tags.sqlstate).toBe('40P01');
-    expect(tags.correlationId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(finish.mock.calls).toEqual([[false]]);
+    expect(written).toEqual(['{"event":"hid.sweep.failed","sweep":"patient-lifecycle-sweep",'
+      + '"step":"account_deletion_finalize","code":"PATIENT_LIFECYCLE_ACCOUNT_DELETION_FINALIZE_FAILED",'
+      + '"sqlstate":"40P01"}\n']);
+  });
+
+  it('writes no heartbeat for a tick cut short by shutdown', async () => {
+    const instance = sweeper(async () => []);
+    await instance.beforeApplicationShutdown();
+    await instance.runOnce();
+    expect(lines()).toEqual([]);
   });
 });
 
-describe('OutreachRetentionSweeper monitoring', () => {
+describe('OutreachRetentionSweeper heartbeat', () => {
   usePatientSafetyTestEnvironment();
 
-  it('checks in to outreach-retention-sweep: ok after a sweep, error and a report after a failure', async () => {
+  it('writes outreach-retention-sweep completed after a sweep, failed after a failure', async () => {
+    expect(OUTREACH_RETENTION_SWEEP).toBe('outreach-retention-sweep');
     const fake = fakeDatabase();
     fake.query.mockResolvedValueOnce({ rows: [{ redacted: 0 }] }).mockRejectedValueOnce(databaseError('42501'));
     const instance = new OutreachRetentionSweeper(fake.database as DatabaseService);
     jest.spyOn((instance as unknown as { logger: Logger }).logger, 'error').mockImplementation(() => undefined);
     await expect(instance.runOnce()).resolves.toBe(0);
     await expect(instance.runOnce()).resolves.toBeNull();
-    expect(begin).toHaveBeenCalledWith(OUTREACH_RETENTION_MONITOR, { intervalMinutes: 60 });
-    expect(finish.mock.calls).toEqual([[true], [false]]);
-    expect(report.mock.calls).toEqual([['OUTREACH_RETENTION_SWEEP_FAILED',
-      { sqlstate: '42501', correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/) }]]);
+    expect(lines()).toEqual([
+      { event: 'hid.sweep.completed', sweep: 'outreach-retention-sweep' },
+      { event: 'hid.sweep.failed', sweep: 'outreach-retention-sweep', step: 'redact_registrations',
+        code: 'OUTREACH_RETENTION_SWEEP_FAILED', sqlstate: '42501' },
+    ]);
   });
 });
 
-describe('verification quota prune monitoring', () => {
-  it('checks in to verification-quota-prune: ok after a prune, error and a report after a failure', async () => {
+describe('verification quota prune heartbeat', () => {
+  it('writes verification-quota-prune completed after a prune, failed after a failure', async () => {
+    expect(VERIFICATION_QUOTA_PRUNE_SWEEP).toBe('verification-quota-prune');
     const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(databaseError('57014'));
     const database = { withSystemTransaction: jest.fn(async (_correlation: string, work: (client: unknown) => unknown) =>
       work({ query })) };
@@ -148,9 +158,10 @@ describe('verification quota prune monitoring', () => {
     const prune = () => (service as unknown as { pruneExpiredQuotaRows(): Promise<void> }).pruneExpiredQuotaRows();
     await prune();
     await prune();
-    expect(begin).toHaveBeenCalledWith(VERIFICATION_QUOTA_PRUNE_MONITOR, { intervalMinutes: 60, checkinMarginMinutes: 10 });
-    expect(finish.mock.calls).toEqual([[true], [false]]);
-    expect(report.mock.calls).toEqual([['VERIFICATION_QUOTA_PRUNE_FAILED',
-      { sqlstate: '57014', correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/) }]]);
+    expect(lines()).toEqual([
+      { event: 'hid.sweep.completed', sweep: 'verification-quota-prune' },
+      { event: 'hid.sweep.failed', sweep: 'verification-quota-prune', step: 'prune_verification_quotas',
+        code: 'VERIFICATION_QUOTA_PRUNE_FAILED', sqlstate: '57014' },
+    ]);
   });
 });

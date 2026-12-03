@@ -49,10 +49,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
       ? 'The service could not complete the request.'
       : this.safeMessage(exception);
     const code = domainProblem?.code ?? this.defaultCode(status);
-    // 5xx (except a deliberate "switched off" 503) to error reporting, once: fixed code, status, route template
-    // and UUID-shaped correlation id only (@hid/server-telemetry). Covers guards and middleware too.
-    reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request),
-      correlationId: request.correlationId }, request);
+    // An unexpected exception (not an HttpException or DomainProblem) answered as a 5xx goes to crash reporting,
+    // once: route template, code and SQLSTATE only (@hid/server-telemetry). Covers guards and middleware too.
+    reportServerProblem(exception, { status, code, route: routeTemplateOfRequest(request) }, request);
 
     if (status >= 500) {
       this.logger.error({

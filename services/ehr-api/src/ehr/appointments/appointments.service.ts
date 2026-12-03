@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { beginMonitoredRun, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { requestDigest } from '../../common/idempotency';
 import { DomainProblem } from '../../common/problem';
@@ -525,11 +525,13 @@ export class AppointmentsService {
  * within 24 hours and were booked at least 12 hours before, once each (inbox,
  * then web push and email; SMS only while its control is on, which is seeded
  * off). Not started in tests. A failure is logged once with no identifier and
- * tried again next time, and reported as APPOINTMENT_REMINDER_SWEEP_FAILED
- * (SQLSTATE only). While appointments are on, every sweep sends check-ins to
- * the appointment-reminder-sweep cron monitor.
+ * tried again next time, and written as the fixed line hid.sweep.failed (step
+ * send_reminders, code APPOINTMENT_REMINDER_SWEEP_FAILED, SQLSTATE only).
+ * While appointments are on, every sweep that finishes writes the heartbeat
+ * hid.sweep.completed for appointment-reminder-sweep (none while they are
+ * off: the timer does not run).
  */
-export const APPOINTMENT_REMINDER_MONITOR = 'appointment-reminder-sweep';
+export const APPOINTMENT_REMINDER_SWEEP = 'appointment-reminder-sweep';
 
 @Injectable()
 export class AppointmentReminderSweeper implements OnModuleInit, OnModuleDestroy {
@@ -550,18 +552,15 @@ export class AppointmentReminderSweeper implements OnModuleInit, OnModuleDestroy
 
   async sweep(): Promise<number> {
     if (!appointmentsEnabled()) return 0;
-    const runId = randomUUID();
-    const monitored = beginMonitoredRun(APPOINTMENT_REMINDER_MONITOR,
-      { intervalMinutes: APPOINTMENT_REMINDER_INTERVAL_MS / 60_000 });
     try {
-      const sent = await this.database.withSystemTransaction(`appointment-reminders-${runId}`, async (client) =>
+      const sent = await this.database.withSystemTransaction(`appointment-reminders-${randomUUID()}`, async (client) =>
         Number((await client.query<{ sent: number }>(REMINDER_SQL, [APPOINTMENT_REMINDER_BATCH])).rows[0]?.sent ?? 0));
-      monitored.finish(true);
+      reportSweepCompleted(APPOINTMENT_REMINDER_SWEEP);
       return sent;
     } catch (error) {
       this.logger.warn({ event: 'ehr.appointment.reminder_sweep_unavailable' });
-      reportAbnormality('APPOINTMENT_REMINDER_SWEEP_FAILED', { sqlstate: sqlStateOf(error), correlationId: runId });
-      monitored.finish(false);
+      reportSweepFailed(APPOINTMENT_REMINDER_SWEEP,
+        { step: 'send_reminders', code: 'APPOINTMENT_REMINDER_SWEEP_FAILED', sqlstate: sqlStateOf(error) });
       return 0;
     }
   }

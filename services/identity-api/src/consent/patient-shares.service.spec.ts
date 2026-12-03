@@ -138,15 +138,14 @@ describe('PatientSharesService (0095)', () => {
         facilityName: 'Lagos General Hospital', correlationId: patientRequest.correlationId });
     });
 
-    it('reports a clinician email Notification did not accept as SHARING_EMAIL_SEND_FAILED, status only', async () => {
+    it('logs a clinician email Notification did not accept as SHARING_EMAIL_SEND_FAILED, by its code only', async () => {
       const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
       try {
         const { service, notification } = harness([[/create_my_consent_share/, { rows: [shareRow()] }]]);
         notification.deliverShareReceived.mockResolvedValue({ outcome: 'unknown', safeCode: 'http_502' });
         await service.create(patientRequest, input, key);
         await service.settleEmails();
-        expect(report.mock.calls).toEqual([['SHARING_EMAIL_SEND_FAILED',
-          { correlationId: patientRequest.correlationId, status: 502 }]]);
+        expect(report.mock.calls).toEqual([['SHARING_EMAIL_SEND_FAILED']]);
         expect(JSON.stringify(report.mock.calls)).not.toMatch(/dr@example|Lagos|Adaeze/);
       } finally {
         report.mockRestore();

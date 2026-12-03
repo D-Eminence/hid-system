@@ -1,4 +1,4 @@
-import { captureServerError, isDeliberateUnavailable, markReported } from './reporting';
+import { captureServerError, isHttpExceptionLike, markReported } from './reporting';
 import { CODE_PATTERN } from './tags';
 
 /*
@@ -10,7 +10,6 @@ import { CODE_PATTERN } from './tags';
 interface HttpRequestLike {
   baseUrl?: unknown;
   route?: { path?: unknown } | null;
-  correlationId?: unknown;
 }
 
 export interface ExecutionContextLike {
@@ -117,12 +116,13 @@ function requestOf(context: ExecutionContextLike): HttpRequestLike | undefined {
 }
 
 /**
- * Reports unexpected handler errors (non-HTTP exceptions and 5xx, except a
- * deliberate "switched off" 503) with the route template, status, problem
- * code and UUID-shaped correlation id, marks the error and the request as
- * reported so the service's ProblemDetailsFilter does not send it again, then
- * rethrows the identical error so existing exception filters produce exactly
- * the same response.
+ * Reports unexpected handler errors only: an exception that is neither an
+ * HttpException nor a DomainProblem (a true 500, a code defect), with the
+ * route template and the SQLSTATE of a database error. Every HttpException,
+ * 5xx included, is left to the service's ProblemDetails log line and
+ * CloudWatch. Marks the error and the request as reported so the service's
+ * ProblemDetailsFilter does not send it again, then rethrows the identical
+ * error so existing exception filters produce exactly the same response.
  */
 export class ErrorReportingInterceptor {
   intercept<T extends ObservableLike>(context: ExecutionContextLike, next: { handle(): T }): T {
@@ -136,12 +136,9 @@ export class ErrorReportingInterceptor {
       const subscription = upstream.subscribe({
         next: (value) => subscriber.next(value),
         error: (error) => {
-          const problem = problemOf(error);
-          if (!isClientError(error) && !isDeliberateUnavailable(problem.status, problem.code)) {
-            const request = requestOf(context);
-            const correlationId = typeof request?.correlationId === 'string' ? request.correlationId : undefined;
-            captureServerError(error, routeTemplateOf(context), { ...problem, correlationId });
-            markReported(request);
+          if (!isHttpExceptionLike(error)) {
+            captureServerError(error, routeTemplateOf(context));
+            markReported(requestOf(context));
           }
           subscriber.error(error);
         },

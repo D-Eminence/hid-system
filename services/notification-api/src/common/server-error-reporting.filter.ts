@@ -3,12 +3,13 @@ import { type AbstractHttpAdapter, BaseExceptionFilter } from '@nestjs/core';
 import { problemOf, reportServerProblem, routeTemplateOfRequest, safeErrorSummary } from '@hid/server-telemetry';
 
 /**
- * Reports a 5xx answer to error reporting (status, route template and the
- * fixed code an HttpException's body carries, if any) and then answers exactly as
- * Nest's default filter does, so callers see the same response. Covers what
- * the ErrorReportingInterceptor never sees (guards, middleware, body
- * parsing); a failure the interceptor already reported is not sent again. A
- * deliberate "switched off" 503 is never sent.
+ * Reports an unexpected exception (not an HttpException) answered as a 5xx
+ * to crash reporting (route template, and SQLSTATE of a database error, only)
+ * and then answers exactly as Nest's default filter does, so callers see the
+ * same response. Covers what the ErrorReportingInterceptor never sees
+ * (guards, middleware); a failure the interceptor already reported is not
+ * sent again. An HttpException, a coded or deliberate 503 included, is never
+ * sent.
  *
  * An unknown error is logged by its type, code and SQLSTATE only: Nest's
  * default filter logs its message and stack, which can carry a recipient's

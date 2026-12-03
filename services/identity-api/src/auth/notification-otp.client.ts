@@ -571,11 +571,11 @@ export class NotificationOtpClient {
   /**
    * The headers that prove this caller to Notification. In JWT mode a missing,
    * invalid or expired token means the workload token agent (the sidecar)
-   * failed to start or to renew; that is reported here, as
-   * NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE with no tags (at most once a
-   * minute per process), instead of from the agent: the agent holds the task
-   * credentials and the tokens, so it loads no third-party code and opens no
-   * connection to error reporting.
+   * failed to start or to renew; that is logged here as the fixed line
+   * {"event":"hid.abnormality","code":"NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE"}
+   * (at most once a minute per process), which a CloudWatch metric filter
+   * counts, instead of from the agent: the agent holds the task credentials
+   * and the tokens, so it loads no third-party code.
    */
   private async credentials(): Promise<WorkloadCredential> {
     const credential = await this.readCredentials();

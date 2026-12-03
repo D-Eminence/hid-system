@@ -17,7 +17,7 @@ import {
   BookAppointmentDto, CheckInAppointmentDto, ListAppointmentsQueryDto, MyAppointmentsQueryDto, RescheduleAppointmentDto,
 } from './appointments.dto';
 import {
-  APPOINTMENT_MESSAGES, APPOINTMENT_REMINDER_MONITOR, AppointmentReminderSweeper, AppointmentsService, BOOK_SQL, CHECK_IN_SQL, LIST_SQL, MY_LIST_SQL,
+  APPOINTMENT_MESSAGES, APPOINTMENT_REMINDER_SWEEP, AppointmentReminderSweeper, AppointmentsService, BOOK_SQL, CHECK_IN_SQL, LIST_SQL, MY_LIST_SQL,
   REMINDER_SQL, RESCHEDULE_SQL, decodeDayCursor, encodeCursor, refusal, requireAppointmentAccess, translate,
 } from './appointments.service';
 
@@ -365,25 +365,25 @@ describe('APPT-1 appointments (0155, 0156)', () => {
       expect(await sweeper.sweep()).toBe(0);
     });
 
-    it('checks in to appointment-reminder-sweep and reports a failure by code and SQLSTATE only', async () => {
-      const finish = jest.fn();
-      const begin = jest.spyOn(telemetry, 'beginMonitoredRun').mockImplementation(() => ({ finish }));
-      const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+    it('writes the appointment-reminder-sweep heartbeat, and a failure by step, code and SQLSTATE only', async () => {
+      const completed = jest.spyOn(telemetry, 'reportSweepCompleted').mockImplementation(() => undefined);
+      const failed = jest.spyOn(telemetry, 'reportSweepFailed').mockImplementation(() => undefined);
       try {
+        expect(APPOINTMENT_REMINDER_SWEEP).toBe('appointment-reminder-sweep');
         expect(await new AppointmentReminderSweeper(fakeDatabase([{ sent: 1 }]).database).sweep()).toBe(1);
         const down = Object.assign(new Error('Key (phone)=(+2348000000000)'), { code: '57P01', severity: 'FATAL' });
         expect(await new AppointmentReminderSweeper(fakeDatabase(down).database).sweep()).toBe(0);
-        expect(begin).toHaveBeenCalledWith(APPOINTMENT_REMINDER_MONITOR, { intervalMinutes: 10 });
-        expect(finish.mock.calls).toEqual([[true], [false]]);
-        expect(report.mock.calls).toEqual([['APPOINTMENT_REMINDER_SWEEP_FAILED',
-          { sqlstate: '57P01', correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/) }]]);
+        expect(completed.mock.calls).toEqual([['appointment-reminder-sweep']]);
+        expect(failed.mock.calls).toEqual([['appointment-reminder-sweep',
+          { step: 'send_reminders', code: 'APPOINTMENT_REMINDER_SWEEP_FAILED', sqlstate: '57P01' }]]);
+        expect(JSON.stringify(failed.mock.calls)).not.toContain('+234');
         process.env.APPOINTMENTS_ENABLED = 'false';
         resetEnvironmentForTests();
         await new AppointmentReminderSweeper(fakeDatabase([{ sent: 1 }]).database).sweep();
-        expect(begin).toHaveBeenCalledTimes(2);
+        expect(completed).toHaveBeenCalledTimes(1);
       } finally {
-        begin.mockRestore();
-        report.mockRestore();
+        completed.mockRestore();
+        failed.mockRestore();
       }
     });
   });

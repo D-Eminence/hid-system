@@ -54,34 +54,29 @@ describe('ErrorReportingInterceptor (unit)', () => {
   const run = (error: unknown) =>
     lastValueFrom(new ErrorReportingInterceptor().intercept(httpContext(req), { handle: () => throwError(() => error) }));
 
-  it('reports a plain Error with the route template and rethrows the same error', async () => {
+  it('reports a plain Error with the route template only and rethrows the same error', async () => {
     const error = new Error('Adaeze Okonkwo');
     await expect(run(error)).rejects.toBe(error);
     expect(capture).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid', { status: 500, correlationId: CORRELATION });
+    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid');
+    expect(JSON.stringify(capture.mock.calls)).not.toContain(CORRELATION);
   });
 
-  it('reports 5xx HttpExceptions', async () => {
-    const error = new InternalServerErrorException();
+  it('reports a non-Error throwable (a crash) too', async () => {
+    await expect(run('thrown string')).rejects.toBe('thrown string');
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a 500 HttpException', new InternalServerErrorException()],
+    ['a coded 503 domain problem', new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE', 'Identity is unavailable')],
+    ['a coded 502 domain problem', new DomainProblem(502, 'PROVIDER_CAC_VERIFICATION_UNAVAILABLE', 'x')],
+    ['a deliberate 503', new DomainProblem(503, 'PLATFORM_MAINTENANCE', 'switched off')],
+    ['a switched-off 503', new DomainProblem(503, 'APPOINTMENTS_NOT_AVAILABLE', 'switched off')],
+  ])('does not report %s (CloudWatch counts it by its code) but rethrows it', async (_name, error) => {
     await expect(run(error)).rejects.toBe(error);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid', { status: 500, correlationId: CORRELATION });
+    expect(capture).not.toHaveBeenCalled();
   });
-
-  it('reports a domain problem with its status and fixed code', async () => {
-    const error = new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE', 'Identity is unavailable');
-    await expect(run(error)).rejects.toBe(error);
-    expect(capture).toHaveBeenCalledWith(error, '/api/v1/patients/:pid',
-      { status: 503, code: 'IDENTITY_SERVICE_UNAVAILABLE', correlationId: CORRELATION });
-  });
-
-  it.each(['PLATFORM_MAINTENANCE', 'INTEGRATION_PAUSED', 'QOREID_DISABLED', 'APPOINTMENTS_NOT_AVAILABLE'])(
-    'does not report the deliberate 503 %s but rethrows it',
-    async (code) => {
-      const error = new DomainProblem(503, code, 'switched off');
-      await expect(run(error)).rejects.toBe(error);
-      expect(capture).not.toHaveBeenCalled();
-    },
-  );
 
   it('takes the code of a plain HttpException from its response body', async () => {
     const error = new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',

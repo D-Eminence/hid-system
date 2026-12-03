@@ -562,7 +562,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     this.welcomes.run(correlationId, async () => {
       const delivery = await this.notification.deliverPatientWelcome({ patientId, recipient: contact,
         ...(firstName ? { firstName } : {}), healthId: hidCode, correlationId });
-      this.welcomes.reportDelivery(correlationId, delivery);
+      this.welcomes.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Health ID welcome email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

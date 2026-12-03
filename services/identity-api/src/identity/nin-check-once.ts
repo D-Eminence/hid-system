@@ -195,12 +195,12 @@ export function unusableAnswer(): DomainProblem {
  * they are, in front of this; nothing here limits staff, facilities or volume.
  */
 /**
- * Whether a failed check is reported as NIN_CHECK_FAILED: QoreID gave no
+ * Whether a failed check is logged as NIN_CHECK_FAILED: QoreID gave no
  * usable answer (no answer by the ceiling, or a failure after the NIN may
  * have been sent), or the call failed before sending for a server reason. A
  * "not found", an incomplete or unusable record, a refused input (4xx) and a
  * deliberately switched-off check (QOREID_NIN_ONLY_DISABLED) are answers, not
- * failures. Only the status number is sent, never the error.
+ * failures. Only the fixed code is logged (hid.abnormality), never the error.
  */
 export function ninCheckFailed(result: string, error: unknown): boolean {
   if (result === 'rejected' || result === 'record_incomplete' || result === 'unusable') return false;
@@ -319,7 +319,7 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
       },
       async (error: unknown) => {
         const result = await this.finishFailure(request, lookup, question, attempt, error);
-        if (ninCheckFailed(result, error)) this.running.reportFailure(request.correlationId, problemOf(error).status);
+        if (ninCheckFailed(result, error)) this.running.reportFailure();
         await this.record(request, state.late ? 'late' : 'qoreid', result, Date.now() - startedAt);
         return { ok: false as const, error };
       });

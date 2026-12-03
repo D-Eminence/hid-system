@@ -1,5 +1,5 @@
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { beginMonitoredRun, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { requestDigest } from '../../common/idempotency';
@@ -412,11 +412,12 @@ export class ConsultationDraftsService {
  * 10 minutes, through 0141's sweeper (which writes one expire audit row per
  * draft). Expired drafts are unreadable the moment they expire (row-level
  * security); this removes them for good. Not started in tests. Failures are
- * logged once with no identifier and tried again next time, and reported as
- * CONSULTATION_DRAFT_SWEEP_FAILED (SQLSTATE only); every sweep sends
- * check-ins to the consultation-draft-sweep cron monitor.
+ * logged once with no identifier and tried again next time, and written as
+ * the fixed line hid.sweep.failed (step sweep_consultation_drafts, code
+ * CONSULTATION_DRAFT_SWEEP_FAILED, SQLSTATE only); every sweep that finishes
+ * writes the heartbeat hid.sweep.completed for consultation-draft-sweep.
  */
-export const CONSULTATION_DRAFT_SWEEP_MONITOR = 'consultation-draft-sweep';
+export const CONSULTATION_DRAFT_SWEEP = 'consultation-draft-sweep';
 
 @Injectable()
 export class ConsultationDraftSweeper implements OnModuleInit, OnModuleDestroy {
@@ -436,17 +437,15 @@ export class ConsultationDraftSweeper implements OnModuleInit, OnModuleDestroy {
   }
 
   async sweep(): Promise<number> {
-    const runId = randomUUID();
-    const monitored = beginMonitoredRun(CONSULTATION_DRAFT_SWEEP_MONITOR, { intervalMinutes: 10 });
     try {
-      const swept = await this.database.withSystemTransaction(`consultation-draft-sweep-${runId}`, async (client) =>
+      const swept = await this.database.withSystemTransaction(`consultation-draft-sweep-${randomUUID()}`, async (client) =>
         Number((await client.query<{ swept: number }>('select ehr.sweep_consultation_drafts(500) as swept')).rows[0]?.swept ?? 0));
-      monitored.finish(true);
+      reportSweepCompleted(CONSULTATION_DRAFT_SWEEP);
       return swept;
     } catch (error) {
       this.logger.warn({ event: 'ehr.consultation_draft.sweep_unavailable' });
-      reportAbnormality('CONSULTATION_DRAFT_SWEEP_FAILED', { sqlstate: sqlStateOf(error), correlationId: runId });
-      monitored.finish(false);
+      reportSweepFailed(CONSULTATION_DRAFT_SWEEP,
+        { step: 'sweep_consultation_drafts', code: 'CONSULTATION_DRAFT_SWEEP_FAILED', sqlstate: sqlStateOf(error) });
       return 0;
     }
   }

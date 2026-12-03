@@ -34,7 +34,7 @@ import { ChartSummaryModule } from './ehr/chart-summary/chart-summary.module';
   providers: [
     { provide: APP_GUARD, useClass: RemoteSecurityGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
-    // Sends queued Sentry events and cron check-ins before the process ends.
+    // Sends queued crash events to Sentry before the process ends.
     ErrorReportingShutdown,
   ],
 })

@@ -13,10 +13,11 @@ import { TAG_RULES } from './tags';
 
 /**
  * Tag names an event may carry. Each value must also match its rule in
- * tags.ts (a fixed code, a SQLSTATE, a status number, a UUID-shaped
- * correlation id), or the tag is dropped.
+ * tags.ts (a route template, a fixed code, a SQLSTATE), or the tag is
+ * dropped. There is no correlation id (a join key to a patient's request)
+ * and no status (only unexpected 500s and crashes are sent).
  */
-export const ALLOWED_TAGS = ['service', 'release_id', 'route', 'code', 'sqlstate', 'status', 'correlation_id'] as const;
+export const ALLOWED_TAGS = ['service', 'release_id', 'route', 'code', 'sqlstate'] as const;
 
 const LEVELS = new Set(['fatal', 'error', 'warning', 'log', 'info', 'debug']);
 const MAX_TAG_LENGTH = 200;

@@ -11,7 +11,7 @@ import type { DatabaseService } from '../../database/database.service';
 import type { ClinicalRepository } from '../shared/clinical.repository';
 import { ConsultationDraftsController, MyConsultationDraftsController } from './consultation-drafts.controller';
 import { CreateConsultationDraftDto, SaveConsultationDraftDto } from './consultation-drafts.dto';
-import { checkDraftContent, CONSULTATION_DRAFT_SWEEP_MONITOR, ConsultationDraftSweeper, ConsultationDraftsService, DRAFT_SAVES_PER_MINUTE } from './consultation-drafts.service';
+import { checkDraftContent, CONSULTATION_DRAFT_SWEEP, ConsultationDraftSweeper, ConsultationDraftsService, DRAFT_SAVES_PER_MINUTE } from './consultation-drafts.service';
 
 // EHR-C6 (0141, owner decision Q126 A). Author-only access, the times, the
 // size and version rules and the sweeper's deletes are the database's
@@ -304,10 +304,9 @@ describe('EHR-C6: consultation drafts', () => {
     warn.mockRestore();
   });
 
-  it('the sweeper checks in to consultation-draft-sweep and reports a failure by code and SQLSTATE only', async () => {
-    const finish = jest.fn();
-    const begin = jest.spyOn(telemetry, 'beginMonitoredRun').mockImplementation(() => ({ finish }));
-    const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+  it('the sweeper writes the consultation-draft-sweep heartbeat, and a failure by step, code and SQLSTATE only', async () => {
+    const completed = jest.spyOn(telemetry, 'reportSweepCompleted').mockImplementation(() => undefined);
+    const failed = jest.spyOn(telemetry, 'reportSweepFailed').mockImplementation(() => undefined);
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     try {
       const ok = harness({ 'sweep_consultation_drafts': [{ swept: 2 }] });
@@ -315,13 +314,14 @@ describe('EHR-C6: consultation drafts', () => {
       const down = Object.assign(new Error('draft text "chest pain"'), { code: '40001', severity: 'ERROR' });
       const failing = harness({ 'sweep_consultation_drafts': down });
       await new ConsultationDraftSweeper(failing.database as unknown as DatabaseService).sweep();
-      expect(begin).toHaveBeenCalledWith(CONSULTATION_DRAFT_SWEEP_MONITOR, { intervalMinutes: 10 });
-      expect(finish.mock.calls).toEqual([[true], [false]]);
-      expect(report.mock.calls).toEqual([['CONSULTATION_DRAFT_SWEEP_FAILED',
-        { sqlstate: '40001', correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/) }]]);
+      expect(CONSULTATION_DRAFT_SWEEP).toBe('consultation-draft-sweep');
+      expect(completed.mock.calls).toEqual([['consultation-draft-sweep']]);
+      expect(failed.mock.calls).toEqual([['consultation-draft-sweep',
+        { step: 'sweep_consultation_drafts', code: 'CONSULTATION_DRAFT_SWEEP_FAILED', sqlstate: '40001' }]]);
+      expect(JSON.stringify(failed.mock.calls)).not.toContain('chest pain');
     } finally {
-      begin.mockRestore();
-      report.mockRestore();
+      completed.mockRestore();
+      failed.mockRestore();
       warn.mockRestore();
     }
   });

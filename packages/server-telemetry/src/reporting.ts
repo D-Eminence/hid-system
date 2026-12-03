@@ -1,7 +1,8 @@
 import type * as SentryModule from '@sentry/node';
 import type { NodeOptions } from '@sentry/node';
 import { scrubEvent } from './scrub';
-import { checkedTags, CODE_PATTERN, MONITOR_SLUG_PATTERN, type ReportTags, sqlStateOf } from './tags';
+import { resetOpsLogForTests } from './ops-log';
+import { checkedTags, CODE_PATTERN, type ReportTags, sqlStateOf } from './tags';
 
 type Sentry = typeof SentryModule;
 
@@ -166,70 +167,35 @@ function capture(error: unknown, mechanism: { type: string; handled: boolean }, 
 }
 
 /*
- * Abnormalities: something went wrong that no exception reached a reporter
- * for (a sweep failed, an after-response email was not sent, a provider gave
- * a definitive failure). Each is a synthetic AbnormalityError whose type is
- * the fixed code itself, so Sentry titles and groups the issue by the code;
- * it is thrown and caught so it carries the caller's stack frames, which the
- * scrub rule "an event must have an exception" also needs. There is never a
- * message: only the code and the allow-listed tags.
+ * Sentry receives crashes only: an exception that is neither an
+ * HttpException nor a DomainProblem (every service's DomainProblem extends
+ * HttpException), i.e. a true unexpected 500, plus the uncaught exceptions and
+ * unhandled rejections below and the captures a worker makes itself
+ * (STARTUP_FAILED, ocr-worker's WORKER_INTERNAL_ERROR). A coded 5xx (an
+ * upstream that is down, a known domain failure) is already named by its code
+ * in the service's ProblemDetails log line and counted in CloudWatch; it is
+ * never sent.
  */
-export class AbnormalityError extends Error {
-  constructor(code: string) {
-    super('');
-    this.name = code;
-  }
-}
 
-/** Codes that are not CODE_PATTERN-shaped are reported as this, never as given. */
-export const INVALID_ABNORMALITY_CODE = 'INVALID_ABNORMALITY_CODE';
-
-/**
- * The same abnormality (code and tags) is sent at most once per this many
- * milliseconds per process, so a fault that repeats every few seconds (a sweep
- * on every replica, a renewal retried every 10 s) is one stream of events, not
- * a flood. The first is always sent.
- */
-export const ABNORMALITY_INTERVAL_MS = 60_000;
-const MAX_TRACKED_ABNORMALITIES = 500;
-const lastSent = new Map<string, number>();
-
-/**
- * Reports an abnormality under a fixed code (CODE_PATTERN, e.g.
- * SWEEP_FAILED) with allow-listed tags only. No-op when reporting is disabled.
- * Never throws.
- */
-export function reportAbnormality(code: string, tags: Omit<ReportTags, 'code'> = {}, now: number = Date.now()): void {
-  if (!enabled) return;
+/** True for an HttpException (or DomainProblem) by shape: it has a getStatus() method. */
+export function isHttpExceptionLike(error: unknown): boolean {
   try {
-    const safeCode = CODE_PATTERN.test(code) ? code : INVALID_ABNORMALITY_CODE;
-    const eventTags = checkedTags({ ...tags, code: safeCode });
-    const key = JSON.stringify([safeCode, eventTags.route, eventTags.status, eventTags.sqlstate]);
-    const previous = lastSent.get(key);
-    if (previous !== undefined && now - previous < ABNORMALITY_INTERVAL_MS) return;
-    if (lastSent.size >= MAX_TRACKED_ABNORMALITIES) lastSent.clear();
-    lastSent.set(key, now);
-    let error: AbnormalityError;
-    try {
-      throw new AbnormalityError(safeCode);
-    } catch (thrown) {
-      error = thrown as AbnormalityError;
-    }
-    capture(error, { type: 'abnormality', handled: true }, { ...tags, code: safeCode });
+    return typeof error === 'object' && error !== null
+      && typeof (error as { getStatus?: unknown }).getStatus === 'function';
   } catch {
-    // Reporting must never affect the caller.
+    return false;
   }
 }
 
 /*
- * Server problems (the 5xx a ProblemDetailsFilter answers). A 503 the
- * platform answers on purpose, because something is switched off, paused or
- * deferred rather than broken, is not an abnormality and is never reported:
+ * A 503 the platform answers on purpose, because something is switched off,
+ * paused or deferred rather than broken, is never reported:
  * PLATFORM_MAINTENANCE, and any *_DISABLED, *_NOT_AVAILABLE, *_PAUSED or
  * *_DEFERRED code (QOREID_DISABLED, EMERGENCY_CONTACT_DELIVERY_DISABLED,
  * APPOINTMENTS_NOT_AVAILABLE, INTEGRATION_PAUSED, OCR_PUBLICATION_PAUSED,
- * NIN_PROVIDER_DEFERRED, ...). A service that adds a deliberate 503 names its
- * code with one of these suffixes; any other 503 code is reported.
+ * NIN_PROVIDER_DEFERRED, ...). Those are HttpExceptions and so are not sent
+ * anyway; the check stays as a second guard for a filter that answers one
+ * from a plain error.
  */
 const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE']);
 const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
@@ -247,124 +213,26 @@ export interface ServerProblem {
   code?: string;
   /** The Express route template, never the URL. */
   route?: string;
-  /** The request's correlation id (sent only when UUID-shaped). */
-  correlationId?: string;
 }
 
 /**
- * For every ProblemDetailsFilter: reports a 5xx answer once, unless it is a
- * deliberate 503 or the interceptor already reported this error or request.
- * Catches the 5xx thrown where the interceptor never sees it (guards,
- * middleware, body parsing). Never throws.
+ * For every ProblemDetailsFilter: reports an unexpected exception (not an
+ * HttpException or DomainProblem) answered as a 5xx, once, unless the
+ * interceptor already reported this error or request. Catches what the
+ * interceptor never sees (a guard or middleware that throws a plain error).
+ * Sends the route template, the code and the SQLSTATE only. Never throws.
  */
 export function reportServerProblem(exception: unknown, problem: ServerProblem, request?: unknown): void {
   if (!enabled) return;
   try {
     if (!(problem.status >= 500) || isDeliberateUnavailable(problem.status, problem.code)) return;
+    if (isHttpExceptionLike(exception)) return;
     if (wasReported(exception) || wasReported(request)) return;
     markReported(request);
-    captureServerError(exception, problem.route, {
-      status: problem.status, code: problem.code, correlationId: problem.correlationId,
-    });
+    captureServerError(exception, problem.route, { code: problem.code });
   } catch {
     // Reporting must never affect the caller.
   }
-}
-
-/*
- * Cron monitors. A check-in carries only the monitor slug, its status, a
- * random check-in id, the duration and the monitor's schedule: Sentry sends
- * it as a check_in envelope item, with no tags, user, request or message.
- */
-export type CheckInStatus = 'in_progress' | 'ok' | 'error';
-
-export type MonitorSchedule = (
-  | { /** Runs every this many minutes. */ intervalMinutes: number }
-  | { /** A crontab expression (UTC). */ crontab: string }
-) & {
-  /**
-   * Minutes after the expected time before a check-in counts as missed.
-   * Default: 5 for a crontab, and the interval plus 5 for an interval
-   * schedule, because a job run from setInterval first checks in one whole
-   * interval after its process starts: across a deploy the gap between the
-   * old task's last check-in and the new task's first is up to two intervals.
-   */
-  checkinMarginMinutes?: number;
-  /** Minutes a run may stay in progress before it counts as failed (default 30). */
-  maxRuntimeMinutes?: number;
-};
-
-export function monitorConfig(schedule: MonitorSchedule) {
-  const interval = 'crontab' in schedule ? undefined : Math.max(1, Math.ceil(schedule.intervalMinutes));
-  return {
-    schedule: interval === undefined
-      ? { type: 'crontab' as const, value: (schedule as { crontab: string }).crontab }
-      : { type: 'interval' as const, value: interval, unit: 'minute' as const },
-    checkinMargin: schedule.checkinMarginMinutes ?? (interval === undefined ? 5 : interval + 5),
-    maxRuntime: schedule.maxRuntimeMinutes ?? 30,
-    timezone: 'UTC',
-    failureIssueThreshold: 1,
-    recoveryThreshold: 1,
-  };
-}
-
-/**
- * Sends one cron check-in. `in_progress` returns the check-in id to finish it
- * with (`ok` or `error`); without an id an `ok` or `error` is a heartbeat.
- * No-op (undefined) when reporting is disabled or the slug is not
- * MONITOR_SLUG_PATTERN-shaped. Never throws.
- */
-export function captureCheckIn(slug: string, status: CheckInStatus, schedule?: MonitorSchedule,
-  checkInId?: string, durationSeconds?: number): string | undefined {
-  if (!enabled || !MONITOR_SLUG_PATTERN.test(slug)) return undefined;
-  try {
-    const checkIn = status === 'in_progress'
-      ? { monitorSlug: slug, status }
-      : checkInId
-        ? { monitorSlug: slug, status, checkInId, ...(durationSeconds !== undefined ? { duration: durationSeconds } : {}) }
-        : { monitorSlug: slug, status };
-    return loadSentry().captureCheckIn(checkIn, schedule ? monitorConfig(schedule) : undefined);
-  } catch {
-    return undefined;
-  }
-}
-
-/** A monitored run: finish it once with whether it succeeded. */
-export interface MonitoredRun {
-  finish(ok: boolean): void;
-}
-
-const NOT_MONITORED: MonitoredRun = { finish: () => undefined };
-const lastMonitoredStart = new Map<string, number>();
-/** A run is monitored when the last monitored one started at least this much less than an interval ago. */
-const MONITOR_SLACK_MS = 30_000;
-
-/**
- * Starts a monitored run of a periodic job: an `in_progress` check-in now and
- * `ok` or `error` from `finish`. A job that runs more often than its monitor's
- * interval (a 60 s sweep on several replicas against a 5-minute monitor) is
- * monitored at most once per interval per process, so it stays well inside
- * Sentry's check-in rate limit; the other runs return a handle that sends
- * nothing (their failures are still reported with reportAbnormality). A job
- * that stops running then shows as "missed". Never throws.
- */
-export function beginMonitoredRun(slug: string, schedule: MonitorSchedule, now: number = Date.now()): MonitoredRun {
-  if (!enabled || !MONITOR_SLUG_PATTERN.test(slug)) return NOT_MONITORED;
-  if ('intervalMinutes' in schedule) {
-    const previous = lastMonitoredStart.get(slug);
-    if (previous !== undefined && now - previous < schedule.intervalMinutes * 60_000 - MONITOR_SLACK_MS) return NOT_MONITORED;
-  }
-  lastMonitoredStart.set(slug, now);
-  const checkInId = captureCheckIn(slug, 'in_progress', schedule);
-  if (!checkInId) return NOT_MONITORED;
-  let finished = false;
-  return {
-    finish(ok: boolean): void {
-      if (finished) return;
-      finished = true;
-      captureCheckIn(slug, ok ? 'ok' : 'error', schedule, checkInId, Math.max(0, (Date.now() - now) / 1000));
-    },
-  };
 }
 
 let exitingOnRejection = false;
@@ -469,11 +337,10 @@ export async function flushErrorReporting(timeoutMs = 2_000): Promise<boolean> {
 /**
  * A Nest provider (structurally typed: no decorator is needed, it has no
  * constructor dependencies) for the APIs: at shutdown it waits, at most 2s,
- * for queued events and check-ins to be sent. Nest calls every
+ * for queued crash events to be sent. Nest calls every
  * `onApplicationShutdown` hook after every `beforeApplicationShutdown` hook,
- * so the check-in that finishes a sweep the shutdown waited for, or the
- * report of an after-response task it let finish, is sent before Nest's
- * enableShutdownHooks re-raises the signal and the process ends.
+ * so an event captured while the shutdown waited for work in flight is sent
+ * before Nest's enableShutdownHooks re-raises the signal and the process ends.
  */
 export class ErrorReportingShutdown {
   async onApplicationShutdown(): Promise<void> {
@@ -488,7 +355,6 @@ export async function resetErrorReportingForTests(): Promise<void> {
   process.removeListener('uncaughtException', handleUncaughtException);
   exitingOnRejection = false;
   exitingOnException = false;
-  lastSent.clear();
-  lastMonitoredStart.clear();
+  resetOpsLogForTests();
   enabled = false;
 }

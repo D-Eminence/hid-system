@@ -67,7 +67,7 @@ export class RecordAccessNoticeService implements BeforeApplicationShutdown {
         // Never the driver's message: it can carry identifiers.
         const code = typeof (error as { code?: unknown })?.code === 'string' ? (error as { code: string }).code : 'unknown';
         this.logger.warn(`Records-opened notice not written (code=${code}, correlation=${context.correlationId})`);
-        reportAbnormality('RECORD_ACCESS_NOTICE_FAILED', { sqlstate: sqlStateOf(error), correlationId: context.correlationId });
+        reportAbnormality('RECORD_ACCESS_NOTICE_FAILED', { sqlstate: sqlStateOf(error) });
       }
     });
   }

@@ -52,12 +52,13 @@ describe('ServerErrorReportingFilter', () => {
     }
   }
 
-  it('reports a 503 thrown in a guard with its route template, and answers as Nest does', async () => {
+  it('passes a 503 thrown in a guard to the reporter with its route template (an HttpException: never sent), and answers as Nest does', async () => {
     const response = await get('/api/v1/notifications/8f14e45f/guarded');
     expect(response).toEqual({ status: 503, body: { statusCode: 503, message: 'Workload authentication is not configured',
       error: 'Service Unavailable' } });
     expect(report).toHaveBeenCalledTimes(1);
     expect(report.mock.calls[0]![1]).toEqual({ status: 503, route: '/api/v1/notifications/:id/guarded' });
+    expect(telemetry.isHttpExceptionLike(report.mock.calls[0]![0])).toBe(true);
   });
 
   it('passes the code of a switched-off 503 from its body, so the reporter does not send it', async () => {
@@ -74,11 +75,12 @@ describe('ServerErrorReportingFilter', () => {
     expect(report.mock.calls[0]![1]).toEqual({ status: 404, route: '/api/v1/notifications/:id/missing' });
   });
 
-  it('answers an unknown error with Nest\'s generic 500 and logs its type only', async () => {
+  it('passes an unknown error (a crash, which is sent) to the reporter, answers Nest\'s generic 500 and logs its type only', async () => {
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const response = await get('/api/v1/notifications/8f14e45f/broken');
     expect(response).toEqual({ status: 500, body: { statusCode: 500, message: 'Internal server error' } });
     expect(report.mock.calls[0]![1]).toEqual({ status: 500, route: '/api/v1/notifications/:id/broken' });
+    expect(telemetry.isHttpExceptionLike(report.mock.calls[0]![0])).toBe(false);
     expect(log.mock.calls).toEqual([['Request failed (Error)']]);
     log.mockRestore();
   });

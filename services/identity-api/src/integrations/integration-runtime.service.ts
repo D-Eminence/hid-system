@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { beginMonitoredRun, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../common/problem';
@@ -23,8 +23,8 @@ export interface OtpDeliveryPlan {
   configuration: Record<string, Record<string, string>>;
 }
 
-/** The Sentry cron monitor of the hourly quota-row prune. */
-export const VERIFICATION_QUOTA_PRUNE_MONITOR = 'verification-quota-prune';
+/** The sweep name of the hourly quota-row prune in its hid.sweep.* log lines (@hid/server-telemetry). */
+export const VERIFICATION_QUOTA_PRUNE_SWEEP = 'verification-quota-prune';
 const otpProviders = new Set(['ses', 'termii', 'meta-whatsapp', 'brevo']);
 export type QoreIdQuotaOperation = 'patient_nin' | 'existing_cac' | 'application_cac' | 'connection_test';
 
@@ -48,25 +48,24 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
   }
 
   /**
-   * Hourly (and at start). A failure is reported as
-   * VERIFICATION_QUOTA_PRUNE_FAILED with its SQLSTATE only, and each run sends
-   * check-ins to the verification-quota-prune cron monitor.
+   * Hourly (and at start). Each run that finishes writes the heartbeat
+   * {"event":"hid.sweep.completed","sweep":"verification-quota-prune"}; a
+   * failure writes hid.sweep.failed with step prune_verification_quotas, code
+   * VERIFICATION_QUOTA_PRUNE_FAILED and its SQLSTATE only.
    */
   private async pruneExpiredQuotaRows(): Promise<void> {
     if (this.pruning) return;
     this.pruning = true;
-    const runId = randomUUID();
-    const monitored = beginMonitoredRun(VERIFICATION_QUOTA_PRUNE_MONITOR, { intervalMinutes: 60, checkinMarginMinutes: 10 });
     try {
-      await this.database.withSystemTransaction(`quota-prune-${runId}`, async (client) => {
+      await this.database.withSystemTransaction(`quota-prune-${randomUUID()}`, async (client) => {
         await client.query('select platform.prune_verification_quotas()');
       });
-      monitored.finish(true);
+      reportSweepCompleted(VERIFICATION_QUOTA_PRUNE_SWEEP);
     } catch (error) {
       // No SQL diagnostics or identifiers may enter service logs.
       this.logger.warn('Verification quota retention cleanup is unavailable');
-      reportAbnormality('VERIFICATION_QUOTA_PRUNE_FAILED', { sqlstate: sqlStateOf(error), correlationId: runId });
-      monitored.finish(false);
+      reportSweepFailed(VERIFICATION_QUOTA_PRUNE_SWEEP,
+        { step: 'prune_verification_quotas', code: 'VERIFICATION_QUOTA_PRUNE_FAILED', sqlstate: sqlStateOf(error) });
     } finally {
       this.pruning = false;
     }

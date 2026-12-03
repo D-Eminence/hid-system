@@ -251,7 +251,7 @@ describe('NotificationOtpClient workload token in JWT mode', () => {
     }
   });
 
-  it('reports a missing or expired agent token as NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE, with no tags', async () => {
+  it('logs a missing or expired agent token as NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE, by its code only', async () => {
     const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
     try {
       await client().deliver(otp);

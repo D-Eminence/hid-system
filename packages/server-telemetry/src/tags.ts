@@ -11,43 +11,52 @@
  * SQLSTATE travels only in the `sqlstate` tag.
  */
 export const CODE_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
+const MAX_TAG_LENGTH = 200;
 /** A PostgreSQL SQLSTATE: five digits or upper-case letters. */
 export const SQLSTATE_PATTERN = /^[0-9A-Z]{5}$/;
-/** A correlation id is sent only when it is UUID-shaped (a caller may supply its own). */
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** An HTTP status number. */
-const STATUS_PATTERN = /^[1-5][0-9]{2}$/;
-/** A Sentry cron monitor slug. */
-export const MONITOR_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/**
+ * An Express route template: one or more "/segment" parts, each a literal
+ * that starts with a letter (`api`, `v1`, `open-patient`) or a parameter
+ * (`:pid`), and nothing else. Free text (spaces, a query string, a name), a
+ * concrete identifier that starts with a digit (a NIN, a UUID, a phone
+ * number) and a segment carrying a run of four or more digits are refused, so
+ * a call site that passes something other than `req.route.path` cannot send
+ * it as a tag. The root route is "/".
+ */
+export const ROUTE_PATTERN = /^(?:\/|(?:\/(?:[A-Za-z][A-Za-z0-9_.-]{0,63}|:[A-Za-z][A-Za-z0-9_]{0,63}))+)$/;
+const LONG_DIGIT_RUN = /[0-9]{4}/;
 
-const MAX_TAG_LENGTH = 200;
+/** True for an Express route template of the shape ROUTE_PATTERN describes, at most 200 characters. */
+export function isRouteTemplate(value: string): boolean {
+  return value.length <= MAX_TAG_LENGTH && ROUTE_PATTERN.test(value) && !LONG_DIGIT_RUN.test(value);
+}
+
 const anyText = (value: string) => value.length > 0 && value.length <= MAX_TAG_LENGTH;
 
 export const TAG_RULES = {
   service: anyText,
   release_id: anyText,
-  /** An Express route template (`/api/v1/patients/:pid`), never a concrete URL. */
-  route: anyText,
+  /** An Express route template (`/api/v1/patients/:pid`), never a concrete URL (ROUTE_PATTERN). */
+  route: isRouteTemplate,
   code: (value: string) => CODE_PATTERN.test(value),
   sqlstate: (value: string) => SQLSTATE_PATTERN.test(value),
-  status: (value: string) => STATUS_PATTERN.test(value),
-  correlation_id: (value: string) => UUID_PATTERN.test(value),
 } as const satisfies Record<string, (value: string) => boolean>;
 
 export type AllowedTag = keyof typeof TAG_RULES;
 
-/** Per-event facts a caller may attach to a report; each is checked against TAG_RULES. */
+/**
+ * Per-event facts a caller may attach to a report; each is checked against
+ * TAG_RULES. There is deliberately no correlation id (a pseudonymous key that
+ * joins an event to a patient's request) and no status (every event still
+ * sent is an unexpected 500 or a crash).
+ */
 export interface ReportTags {
   /** An Express route template, never a concrete URL. */
   route?: string;
-  /** HTTP status number. */
-  status?: number;
   /** A fixed code (CODE_PATTERN). */
   code?: string;
   /** A PostgreSQL SQLSTATE. */
   sqlstate?: string;
-  /** Sent only when UUID-shaped. */
-  correlationId?: string;
 }
 
 /** The checked tag map for a capture context; anything that does not match its rule is left out. */
@@ -56,10 +65,8 @@ export function checkedTags(tags: ReportTags | undefined): Record<string, string
   if (!tags) return out;
   const candidates: Array<[AllowedTag, unknown]> = [
     ['route', tags.route],
-    ['status', typeof tags.status === 'number' && Number.isInteger(tags.status) ? String(tags.status) : undefined],
     ['code', tags.code],
     ['sqlstate', tags.sqlstate],
-    ['correlation_id', tags.correlationId],
   ];
   for (const [name, value] of candidates) {
     if (typeof value === 'string' && TAG_RULES[name](value)) out[name] = value;
