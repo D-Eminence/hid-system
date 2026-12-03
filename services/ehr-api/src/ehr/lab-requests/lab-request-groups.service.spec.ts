@@ -17,7 +17,7 @@ import type { CreateLabRequestGroupInput } from './lab-request-groups.dto';
 import { LabRequestsService } from './lab-requests.service';
 
 /*
- * ORD-6 (0158; Ola's design note on hid-system#258, 7214746190): several
+ * ORD-6 (0169; Ola's design note on hid-system#258, 7214746190): several
  * tests in one lab request. A fake database keeps the lab requests and the
  * Idempotency-Key rows in memory, as ClinicalRepository and Postgres keep
  * them, so a replay finds what the first call stored. Fictional data only.
@@ -37,7 +37,7 @@ const context = (permissions = ['ehr.lab-request.write', 'lab.work-item.accept']
       name: 'Test', roles: ['doctor'], permissions: [], isPrimary: true } } }) as unknown as DataAccessContext;
 const noRoutes = { summaries: async () => new Map(), summary: async () => null, crossFacilityOrdersEnabled: async () => false };
 
-/** Three tests: two coded (one with its own priority and specimen), one by its name only (0156). */
+/** Three tests: two coded (one with its own priority and specimen), one by its name only (0166). */
 const group = (status: 'draft' | 'active' = 'active'): CreateLabRequestGroupInput => ({
   status, priority: 'routine', clinicalInformation: 'Fever for 3 days',
   tests: [
@@ -417,7 +417,7 @@ describe('ORD-6: several tests in one lab request (LAB_REQUEST_GROUPS_ENABLED on
     expect(store.rows.size).toBe(0);
   });
 
-  it('sends each active test after the commit, in order and one at a time, with no group: Lab copies it (0158)', async () => {
+  it('sends each active test after the commit, in order and one at a time, with no group: Lab copies it (0169)', async () => {
     const store = memory();
     let savedBeforeSend = true;
     const send = async (order: { sourceEhrOrderId: string }) => {
@@ -786,7 +786,7 @@ describe('ORD-6 with LAB_REQUEST_GROUPS_ENABLED off: no new group, stored groups
     }
   });
 
-  it('an update never names the group, so 0158\'s guard is never met, and answers the stored group', async () => {
+  it('an update never names the group, so 0169\'s guard is never met, and answers the stored group', async () => {
     const { statements, labRequests } = reader();
     const updated = await labRequests.update(context(), patientId, encounterId, stored.id,
       { expectedRowVersion: 1, status: OrderStatus.OnHold, changeReason: 'Patient not fasting' } as never);

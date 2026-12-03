@@ -27,7 +27,7 @@ import { LabRequestsModule } from './lab-requests.module';
 import { LabRequestsService } from './lab-requests.service';
 
 /*
- * ORD-6 (0158) over HTTP, through Nest with the app's global pipe and filter:
+ * ORD-6 (0169) over HTTP, through Nest with the app's global pipe and filter:
  * the group route behind LAB_REQUEST_GROUPS_ENABLED (the body first; while
  * off the service refuses a new group, 503), its
  * body checks (each test as the single create checks it, name-only tests

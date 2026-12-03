@@ -41,7 +41,7 @@ Rules that hold in every section:
 | [SX-6: Change password while signed in, and edit own profile](#sx-6-change-password-while-signed-in-and-edit-own-profile-planned-release-c-needs-a-migration-yes) | P1-8 | C | yes | M |
 | [SX-7: Preferences and up to 12 home shortcuts](#sx-7-preferences-and-up-to-12-home-shortcuts-planned-release-c-needs-a-migration-yes) | P1-8, home shortcuts | C | yes | S |
 | [CHW-1: A community health worker role for Outreach](#chw-1-a-community-health-worker-role-for-outreach-planned-release-c-needs-a-migration-yes) | N-2 (Outreach row) | C | yes | S |
-| [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-after-0156s-release-needs-a-migration-yes) | N-7 | after 0156 | yes | M |
+| [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-after-0166s-release-needs-a-migration-yes) | N-7 | after 0166 | yes | M |
 | [ORD-8: Order sets, favourites, and note and visit templates](#ord-8-order-sets-favourites-and-note-and-visit-templates-planned-release-c-needs-a-migration-yes) | P0-5, P1-13, P1-12 | C | yes | L |
 | [ORD-11: Result and dispensed notices to the ordering doctor](#ord-11-result-and-dispensed-notices-to-the-ordering-doctor-planned-release-c-needs-a-migration-yes) | P1-6 | C | yes | L |
 | [APPT-1: Appointments, with check-in to the waiting list](#appt-1-appointments-with-check-in-to-the-waiting-list-planned-release-d-needs-a-migration-yes) | department Appointments (gap F1), Patient visits | D | yes (0155-0156, renumbered from 0160-0161) | L |
@@ -1320,7 +1320,7 @@ migration ships it answers 404. ORD-9 and ORD-10 phase 2 fill their own fields.
   "attribution": ["This material contains content from LOINC (http://loinc.org) ..."] }
 ```
 
-`labRequestGroups` (ORD-6, 0158) is ehr-api's `LAB_REQUEST_GROUPS_ENABLED`:
+`labRequestGroups` (ORD-6, 0169) is ehr-api's `LAB_REQUEST_GROUPS_ENABLED`:
 whether several tests may be saved in one lab request. The website offers
 the multi-test form only when it is `true`; otherwise it saves one test per
 request. It cannot learn this from the group route: through the gateway
@@ -3704,15 +3704,15 @@ No new codes. These are the answers this role meets:
 
 Release C. Size S: role rows, the fence change and the gate test. Treat it as M if section 53's gate needs code beyond the permission rule for a hospital membership with Outreach codes only.
 
-## ORD-6: Several tests in one lab request (planned, after 0156's release, needs a migration: yes)
+## ORD-6: Several tests in one lab request (planned, after 0166's release, needs a migration: yes)
 
 Akos items:
 - N-7 (several tests per request; "send to this facility's lab" on create)
 
-Status: planned, not live. Built on 0156 (hid-system#258, the clinical owner's design note 7214746190, after Rahman's review 7167493074): 0158 (a booking; its number is given at integration), and the ehr-api, lab-api and `@hid/api-client` changes, behind ehr-api's `LAB_REQUEST_GROUPS_ENABLED` (off by default). The website part waits for an approved `staff/**` exception.
+Status: planned, not live. Built on 0166 (hid-system#258, the clinical owner's design note 7214746190, after Rahman's review 7167493074): 0169 (booked as 0158; its number was given at integration in release order, release J, #258 7376330388), and the ehr-api, lab-api and `@hid/api-client` changes, behind ehr-api's `LAB_REQUEST_GROUPS_ENABLED` (off by default). The website part waits for an approved `staff/**` exception.
 
 What exists today, so nothing here repeats it:
-- One lab request holds one test (`ehr.lab_requests.test_code`, `0004:243`; the shared fields `LabRequestDetailsDto`, `clinical.dto.ts:601-631`, `CreateLabRequestDto`, `:634-644`, and 0156's name-only class `CreateLabRequestNameOnlyDto`, `:654-666`).
+- One lab request holds one test (`ehr.lab_requests.test_code`, `0004:243`; the shared fields `LabRequestDetailsDto`, `clinical.dto.ts:601-631`, `CreateLabRequestDto`, `:634-644`, and 0166's name-only class `CreateLabRequestNameOnlyDto`, `:654-666`).
 - Sending to this facility's lab on create already works: create with `status: "active"` and the answer carries `labWorkItem` and `labHandoff` (`lab-requests.service.ts` `create`). `status: "draft"` saves without sending. First activation needs no typed reason (Q105).
 - Lab holds one requested test per work item. `lab.work_item_requested_tests` (`0018:56`) has an ordinal, but `lab.validate_work_item_child()` allows ordinal 1 only, and a requested test equal to its work item (`0073:58-62`). So each test of a group is its own Lab work item too.
 
@@ -3750,7 +3750,7 @@ Request:
 | `clinicalInformation` | optional, up to 4000 characters, copied to every test |
 | `tests` | 1-20 entries. Each takes today's single-create test fields with today's limits (R-2): `testCodeSystem` 1-255, `testCode` 1-100, `testDisplay` 1-500, optional `specimenTypeCode` up to 100, optional `priority`. |
 
-- Each test is checked as the single create checks it (0156). While `LAB_REQUEST_NAME_ONLY_ENABLED` is off, its code pair is required. While it is on, a test may leave out `testCodeSystem` and `testCode`, both or neither (`400 LAB_TEST_CODE_INCOMPLETE`, naming each such test as `tests.<n>`, from 0); such a test is saved, answered and sent to Lab with both codes null, as a single one is. A group may mix coded and name-only tests. Use the HID-LAB codes (Wave 0, R-2) for tests with no LOINC code. Once ORD-7 ships, a test may name a catalogue item instead; that shape is ORD-7's.
+- Each test is checked as the single create checks it (0166). While `LAB_REQUEST_NAME_ONLY_ENABLED` is off, its code pair is required. While it is on, a test may leave out `testCodeSystem` and `testCode`, both or neither (`400 LAB_TEST_CODE_INCOMPLETE`, naming each such test as `tests.<n>`, from 0); such a test is saved, answered and sent to Lab with both codes null, as a single one is. A group may mix coded and name-only tests. Use the HID-LAB codes (Wave 0, R-2) for tests with no LOINC code. Once ORD-7 ships, a test may name a catalogue item instead; that shape is ORD-7's.
 - A test that repeats another is refused as a likely double entry (`400 LAB_REQUEST_TEST_REPEATED`, naming each test that repeats an earlier one as `tests.<n>`, once the pair rule passes). Two tests repeat each other when they are the same test, by the same code system and code or by the same name, and their specimens are the same or either is missing. The code system, the code and `specimenTypeCode` (trimmed) are compared without case, so `LOINC` and `loinc`, `MCS` and `mcs`, and `Blood` and `BLOOD` are one; the name is compared without case or extra spaces. A missing or blank `specimenTypeCode` matches any specimen of the same test: a row with no specimen beside the same test with one is most likely the same sample entered twice. The check is pair by pair (at most 190 pairs for 20 tests). So two name-only tests with one name and one specimen are refused, and so is a blood culture on `Blood` beside the same code with no specimen. The clinical owner's calls (addendum 7223408785, and 27 Nov): one culture on blood and on urine goes in one Save; a second blood-culture set from another site, which has the same specimen, goes as its own request, with its site in that request's clinical information (screen notes).
 - Any field not listed is refused, and `null` is refused, as on every EHR body (`400 VALIDATION_FAILED`; a field inside a test is named `tests.<n>.<field>`, and a test that is not an object `tests.<n>`, so the form can mark the row). That includes `requestGroupId`, in the group, in a test, in the single create and in a PATCH (`400 VALIDATION_FAILED`): ehr-api makes the group's id and never takes one from a client.
 
@@ -3768,7 +3768,7 @@ Answer `201`:
 
 - Each `labRequests` entry is the single create's full answer, plus `requestGroupId`, in the order sent.
 - All requests are written in one transaction: every one, or none.
-- With `status: "active"`, each is sent to this facility's lab after the commit, in order, one at a time, with no group: Lab's validator copies the group from the EHR order (0158). Each `labHandoff` reports its own outcome: `accepted`, `already_accepted`, `failed` with a code, or `not_sent` with `LAB_PERMISSION_ABSENT` for a member without `lab.work-item.accept`, or with `ORDER_ROUTED` on a replay, for a test sent to another facility's lab since it was saved (as PATCH answers it).
+- With `status: "active"`, each is sent to this facility's lab after the commit, in order, one at a time, with no group: Lab's validator copies the group from the EHR order (0169). Each `labHandoff` reports its own outcome: `accepted`, `already_accepted`, `failed` with a code, or `not_sent` with `LAB_PERMISSION_ABSENT` for a member without `lab.work-item.accept`, or with `ORDER_ROUTED` on a replay, for a test sent to another facility's lab since it was saved (as PATCH answers it).
 - The sends end 25 s after the request reached ehr-api, inside nginx's 30 s, Lab's answer's body included (a Lab that sends its headers and then stalls is cut off too). A send cut off then is `failed` with 503 `LAB_SERVICE_UNAVAILABLE`, and a send not tried before then is `failed` with 503 `LAB_HANDOFF_NOT_TRIED`. "Send to lab" sends either safely.
 - `@hid/api-client`'s `createLabRequestGroup` gives each attempt 30 s (`EHR_LAB_REQUEST_GROUP_TIMEOUT_MS`, per attempt). It tries twice, once more after a 502, 503 or 504 or no answer, with the same Idempotency-Key (safe: the second is a replay), so the call may take about 60 s in all.
 - Unlike the single create, which answers 409 `LAB_HANDOFF_REFUSED` or 502 `LAB_HANDOFF_UNCONFIRMED`, a group never fails because of the lab. Every request is saved, and a failed send shows only in its `labHandoff`.
@@ -3785,7 +3785,7 @@ Audit: today's `ehr.lab-request.create` row for each request, plus one `ehr.lab-
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | Names the field (for example, more than 20 tests): `tests.<n>.<field>` for a field inside a test, `tests.<n>` for a test that is not an object. |
 | 400 | `LAB_REQUEST_TEST_REPEATED` | This test is already in the request for this specimen, or with no specimen. If it is for another specimen, choose the specimen on each. To order it again, save this request, then add it on its own. Names each test that repeats an earlier one, on the same specimen or with either specimen missing (`tests.<n>`), each with the same words. |
-| 400 | `LAB_TEST_CODE_INCOMPLETE` | As the single create (0156, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on): a test with one code only. Names each such test. |
+| 400 | `LAB_TEST_CODE_INCOMPLETE` | As the single create (0166, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on): a test with one code only. Names each such test. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | As today (`common/idempotency.ts:10`). |
 | 403 | `PERMISSION_DENIED` | As today. |
 | 403 | `CONSENT_REQUIRED` | As today: no access to this patient's records here. |
@@ -3809,14 +3809,14 @@ Audit: today's `ehr.lab-request.create` row for each request, plus one `ehr.lab-
 
 - ORD-3 (progress) and FR-1 and Q105 (no reason on a first activation): live contract sections.
 - ORD-7 (Release B) for catalogue picks and name-only tests. Its national list is kept by Health ID's named clinical lead (owner decision Q124 A, 19 Nov 2026).
-- 0156 (name-only tests), applied before 0158.
-- Lab's `lab.validate_work_item` (0086's body, `0086:9352-9419`) copies `requestGroupId` from the EHR order into Lab's own work item (0158), refuses a different one (23514 `LAB_REQUEST_GROUP_MISMATCH`) and refuses any group on a routed one. lab-api sends none and takes none; it only reads the column.
+- 0166 (name-only tests), applied before 0169.
+- Lab's `lab.validate_work_item` (0086's body, `0086:9352-9419`) copies `requestGroupId` from the EHR order into Lab's own work item (0169), refuses a different one (23514 `LAB_REQUEST_GROUP_MISMATCH`) and refuses any group on a routed one. lab-api sends none and takes none; it only reads the column.
 - ORD-8 uses groups when it applies an order set's tests, through ehr-api's `createInTransaction` with its own part names. Option (b), the clinical owner's call: while `LAB_REQUEST_GROUPS_ENABLED` is off, `createInTransaction` writes a null group, so an order set's tests are saved as separate requests and ORD-8 writes no group audit row.
 - ORD-8's duties (Rahman's review of #350; the interface contract's ORD-6 section): `createInTransaction` enforces none of the group route's body checks (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat rule), so ORD-8 applies them first, with `repeatedTests` rather than per-code or per-name unique indexes. Its whole-call digest covers every test: `createInTransaction`'s own refusal catches a key reused with more tests than the stored group, not with fewer. One call is one visit of one patient: only ehr-api keeps a group to one visit, and the database does not.
 
 ### Target
 
-0158 in its own release after 0156's (never in 0155's release, and only with files of 0155-0159), then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the setting on, then the website (lane D). Size **M**: one column on `ehr.lab_requests` and on `lab.work_items`, a guard that keeps the group and the validator's copy (0158), one ehr-api route and setting, and one Lab answer field.
+0169 in its own release after 0166's (never in 0165's release, and only with files of 0165-0169; 0166 and 0168 each go alone), then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the setting on, then the website (lane D). Size **M**: one column on `ehr.lab_requests` and on `lab.work_items`, a guard that keeps the group and the validator's copy (0169), one ehr-api route and setting, and one Lab answer field.
 
 ## ORD-8: Order sets, favourites, and note and visit templates (planned, Release C, needs a migration: yes)
 

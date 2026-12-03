@@ -61,7 +61,7 @@ export class LabRequestGroupTestDto extends LabRequestGroupTestDetailsDto {
 }
 
 /**
- * A group's test whose code pair may be left out (0156), as
+ * A group's test whose code pair may be left out (0166), as
  * CreateLabRequestNameOnlyDto: used only while LAB_REQUEST_NAME_ONLY_ENABLED
  * is on; both or neither (LAB_TEST_CODE_INCOMPLETE, CreateLabRequestGroupBodyPipe).
  */
@@ -80,7 +80,7 @@ export class LabRequestGroupTestNameOnlyDto extends LabRequestGroupTestDetailsDt
 }
 
 /**
- * ORD-6 (0158): several tests in one lab request, one POST. `status` (draft
+ * ORD-6 (0169): several tests in one lab request, one POST. `status` (draft
  * or active), `priority` (routine by default; a test may override it) and
  * `clinicalInformation` (up to 4000 characters) apply to every test. Each
  * subclass declares its `tests`. A requestGroupId is never taken from a
@@ -111,7 +111,7 @@ export class CreateLabRequestGroupDto extends LabRequestGroupDetailsDto {
   tests!: LabRequestGroupTestDto[];
 }
 
-/** The group body while LAB_REQUEST_NAME_ONLY_ENABLED is on (0156): coded and name-only tests may be mixed. */
+/** The group body while LAB_REQUEST_NAME_ONLY_ENABLED is on (0166): coded and name-only tests may be mixed. */
 export class CreateLabRequestGroupNameOnlyDto extends LabRequestGroupDetailsDto {
   @IsArray()
   @ArrayMinSize(1)
@@ -121,7 +121,7 @@ export class CreateLabRequestGroupNameOnlyDto extends LabRequestGroupDetailsDto 
   tests!: LabRequestGroupTestNameOnlyDto[];
 }
 
-/** The body a group create carries: today's tests, or (0156, while on) tests by name only too. */
+/** The body a group create carries: today's tests, or (0166, while on) tests by name only too. */
 export type CreateLabRequestGroupInput = CreateLabRequestGroupDto | CreateLabRequestGroupNameOnlyDto;
 
 /** A test of a group, in either body. */

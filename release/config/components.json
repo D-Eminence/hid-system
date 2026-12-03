@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0166",
+    "last": "0169",
     "count": 167,
     "files": [
       {
@@ -735,10 +735,6 @@
         "sha256": "c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e"
       },
       {
-        "name": "0158_lab_request_groups.sql",
-        "sha256": "5091e547d29ab5bc90c41ee8af136f120bdf855410d2e3062e389a7ccc7ab660"
-      },
-      {
         "name": "0159_bills_payments_and_hmo_cover.sql",
         "sha256": "75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288"
       },
@@ -765,6 +761,10 @@
       {
         "name": "0166_name_only_lab_tests_and_diagnoses.sql",
         "sha256": "2385484b3bf37274b8da6f8eb7e866f327123422b19d643ae6dafad8917aa83a"
+      },
+      {
+        "name": "0169_lab_request_groups.sql",
+        "sha256": "f59b7b85d836bb741a0b3934a78609320e9f700d4284d25a601a50425f126411"
       }
     ]
   },

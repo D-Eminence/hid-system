@@ -73,7 +73,7 @@ export interface EhrLabRequest {
   facilityId: string;
   createdBy: string;
   createdByMembershipId: string;
-  /** Both null for a test ordered by its name only (0156). */
+  /** Both null for a test ordered by its name only (0166). */
   testCodeSystem: string | null;
   testCode: string | null;
   testDisplay: string;
@@ -83,7 +83,7 @@ export interface EhrLabRequest {
   clinicalInformation: string | null;
   externalOrderReference: string | null;
   /**
-   * ORD-6 (0158): the group the request was ordered in (one POST of several
+   * ORD-6 (0169): the group the request was ordered in (one POST of several
    * tests), or null for a request ordered on its own. ehr-api makes it and
    * never takes one from a client; it never changes. Answered whatever
    * LAB_REQUEST_GROUPS_ENABLED says.
@@ -103,7 +103,7 @@ export interface EhrLabRequestCreated extends EhrLabRequest {
 /**
  * One test of an ORD-6 group: the single create's test fields and limits
  * (R-2). The code pair may be left out (both) only while ehr-api's
- * LAB_REQUEST_NAME_ONLY_ENABLED is on (0156). No requestGroupId: ehr-api
+ * LAB_REQUEST_NAME_ONLY_ENABLED is on (0166). No requestGroupId: ehr-api
  * refuses one (400 VALIDATION_FAILED).
  */
 export interface EhrLabRequestGroupTestInput {
@@ -157,10 +157,10 @@ export interface EhrCatalogStatus {
   labTests: EhrCatalogListStatus;
   /** ORD-9 (0152): the ICD-11 release the diagnosis search uses, when one is loaded. */
   diagnoses: { available: boolean; release: string | null; fileSha256: string | null };
-  /** 0156: a lab request may be saved by its test name only (LAB_REQUEST_NAME_ONLY_ENABLED). */
+  /** 0166: a lab request may be saved by its test name only (LAB_REQUEST_NAME_ONLY_ENABLED). */
   labTestNameOnly: boolean;
   /**
-   * ORD-6 (0158): several tests may be saved in one lab request
+   * ORD-6 (0169): several tests may be saved in one lab request
    * (LAB_REQUEST_GROUPS_ENABLED). The website offers the multi-test form
    * only when it is true, and otherwise saves one test per request. It
    * cannot learn this from the group route: through the public gateway its
@@ -169,7 +169,7 @@ export interface EhrCatalogStatus {
    * it as false.
    */
   labRequestGroups: boolean;
-  /** 0156: a diagnosis may be saved by its name only (DIAGNOSIS_NAME_ONLY_ENABLED). */
+  /** 0166: a diagnosis may be saved by its name only (DIAGNOSIS_NAME_ONLY_ENABLED). */
   diagnosisNameOnly: boolean;
   /** ORD-10 phase 2. */
   classDuplicateCheck: false;
@@ -220,7 +220,7 @@ export class EhrApiClient {
   }
 
   /**
-   * ORD-6 (0158): several tests in one lab request, one POST
+   * ORD-6 (0169): several tests in one lab request, one POST
    * (`ehr.lab-request.write`). A staff call: the user's credentials, no
    * internal caller. One Idempotency-Key covers the group; the same key and
    * body answers the saved group again and sends its active tests again,

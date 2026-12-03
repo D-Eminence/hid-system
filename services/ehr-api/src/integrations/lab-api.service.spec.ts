@@ -6,7 +6,7 @@ import { LabApiService } from './lab-api.service';
 import type { ServiceWorkloadIdentityService } from './service-workload-identity.service';
 
 /*
- * ORD-6 (0158): a group's send gets an AbortSignal for the time left before
+ * ORD-6 (0169): a group's send gets an AbortSignal for the time left before
  * its deadline. LabApiService passes it to Lab's client; a send cut off is
  * 503 LAB_SERVICE_UNAVAILABLE, as an unreachable Lab is, and is not retried.
  * Fictional data only.
@@ -51,7 +51,7 @@ describe('LabApiService.acceptEhrOrder with a deadline (ORD-6)', () => {
     expect(refusal).toMatchObject({ status: 503, code: 'LAB_SERVICE_UNAVAILABLE' });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(String(fetch.mock.calls[0]?.[0])).toBe('https://lab.example.test/api/v1/lab/work-items/accept-ehr-order');
-    // The order is the single create's: no group goes to Lab (0158's validator copies it).
+    // The order is the single create's: no group goes to Lab (0169's validator copies it).
     expect(Object.keys(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body)))).not.toContain('requestGroupId');
   });
 

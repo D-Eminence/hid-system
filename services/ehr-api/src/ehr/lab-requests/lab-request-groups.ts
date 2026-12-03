@@ -11,7 +11,7 @@ import {
 } from './lab-request-groups.dto';
 
 /**
- * ORD-6 (0158; Ola's design note on hid-system#258, 7214746190): several
+ * ORD-6 (0169; Ola's design note on hid-system#258, 7214746190): several
  * tests in one lab request. One ehr-api setting, LAB_REQUEST_GROUPS_ENABLED,
  * off by default. It stops new groups only:
  * - while off, POST .../lab-request-groups refuses a new group (503
@@ -29,7 +29,7 @@ import {
  * lab request answers and the list's ?requestGroupId= still work, and
  * lab-api (no setting) keeps showing groups on own work items, so the visit
  * list and the lab board agree. Switch it off (and ORDER_SETS_ENABLED off)
- * before an ehr-api image rollback or 0158's undo.
+ * before an ehr-api image rollback or 0169's undo.
  */
 export class LabRequestGroups {
   constructor(readonly enabled: boolean) {}
@@ -87,7 +87,7 @@ export function labRequestGroupsUnavailable(): DomainProblem {
  * What the repeat rule compares of a test (the clinical owner's calls:
  * addendum 7223408785, and 27 Nov): its code, the code system and the code
  * without case (so LOINC and loinc are one, and MCS and mcs), none for a test
- * by name only (0156); its name, trimmed, case and extra spaces ignored (so
+ * by name only (0166); its name, trimmed, case and extra spaces ignored (so
  * two tests by name only with one name are one test; Widal test and
  * Widaltest stay two); and its specimen, specimenTypeCode trimmed and
  * without case (so Blood and BLOOD are one), none when it is missing or
@@ -169,7 +169,7 @@ export const groupBodyFields: ValidationFields = (errors) => errors.flatMap((err
 /**
  * Validates a group body as CreateLabRequestBodyPipe validates a single
  * create (name-only-codes.ts): every test against today's class while
- * LAB_REQUEST_NAME_ONLY_ENABLED is off, or 0156's name-only class while on,
+ * LAB_REQUEST_NAME_ONLY_ENABLED is off, or 0166's name-only class while on,
  * then the pair rule, 400 LAB_TEST_CODE_INCOMPLETE naming every test with one
  * code only (`tests.<index>`, from 0). Then 400 LAB_REQUEST_TEST_REPEATED
  * naming every test that repeats an earlier one on the same specimen, or with

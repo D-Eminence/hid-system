@@ -173,7 +173,6 @@ const acceptedMigrations = new Map([
   // BILL-1 (Release D; Backend release I after release H), renumbered from 0162-0167 at integration (#258), unsigned.
   ['0157_billing_roles_and_codes.sql', 'def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa'],
   ['0158_billing_settings_and_price_list.sql', 'c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e'],
-  ['0158_lab_request_groups.sql', '5091e547d29ab5bc90c41ee8af136f120bdf855410d2e3062e389a7ccc7ab660'],
   ['0159_bills_payments_and_hmo_cover.sql', '75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288'],
   ['0160_till_days_and_end_of_day.sql', '7c6e1847f1c8d518d35acc4016dd8d4a723c82a92ebcb1de5c7d62782bd78d9f'],
   ['0161_pharmacy_point_of_care_stock.sql', '0796cff9382e192d7fb3cd69ccd714388fe2aec651e92d21644193590347531a'],
@@ -182,6 +181,7 @@ const acceptedMigrations = new Map([
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   ['0166_name_only_lab_tests_and_diagnoses.sql', '2385484b3bf37274b8da6f8eb7e866f327123422b19d643ae6dafad8917aa83a'],
+  ['0169_lab_request_groups.sql', 'f59b7b85d836bb741a0b3934a78609320e9f700d4284d25a601a50425f126411'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

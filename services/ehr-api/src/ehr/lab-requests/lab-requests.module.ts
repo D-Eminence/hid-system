@@ -8,7 +8,7 @@ import { LabRequestsService } from './lab-requests.service';
 
 @Module({
   imports: [ClinicalInfrastructureModule, ServiceClientsModule],
-  // ORD-6 (0158): the group route and LAB_REQUEST_GROUPS_ENABLED (LabRequestGroups).
+  // ORD-6 (0169): the group route and LAB_REQUEST_GROUPS_ENABLED (LabRequestGroups).
   controllers: [LabRequestsController, LabRequestGroupsController],
   providers: [LabRequestsService, LAB_REQUEST_GROUPS_PROVIDER],
 })

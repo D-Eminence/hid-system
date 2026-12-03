@@ -24,7 +24,7 @@ interface WorkItemRow extends QueryResultRow {
   /** The request's clinical information, as the EHR sent it (null when it sent none); read by get and list only. */
   clinical_indication?: string | null;
   /**
-   * ORD-6 (0158): the EHR order's group, copied by lab.validate_work_item from
+   * ORD-6 (0169): the EHR order's group, copied by lab.validate_work_item from
    * the EHR row (lab-api never names the column); null for a request ordered
    * on its own, and always null on a routed work item.
    */
@@ -354,9 +354,9 @@ export class LabWorkItemsService {
    * instead, and its patient only while the route allows a read. This
    * facility's own one carries its patient when 0124's reader gave one
    * (OWN_WORK_PATIENT_CARD_ENABLED on, and the member may read it), and its
-   * EHR order's group (ORD-6, 0158: `requestGroupId`, null for a request
+   * EHR order's group (ORD-6, 0169: `requestGroupId`, null for a request
    * ordered on its own) on get, list and the acceptance answer alike; a
-   * route-backed one carries none (0158's validator stores none there).
+   * route-backed one carries none (0169's validator stores none there).
    */
   private project(row: WorkItemRow, card?: OrderRouteCard, ownPatient?: WorkItemRoutePatient): LabWorkItemResult {
     const base = { id: row.id,patientId: row.patient_id,facilityId: row.facility_id,

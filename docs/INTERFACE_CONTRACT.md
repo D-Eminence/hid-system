@@ -1724,11 +1724,11 @@ the route allows a read. The answer to `accept-ehr-order` is unchanged.
 Earlier backends do not send it, so clients treat it as optional. No
 migration.
 
-### Lab request group on Lab work items (ORD-6, 0158)
+### Lab request group on Lab work items (ORD-6, 0169)
 
 Each of this facility's own Lab work items carries `requestGroupId` (UUID
 or null): the group of the EHR lab request it was accepted from, which
-0158's `lab.validate_work_item` copies from the EHR row into
+0169's `lab.validate_work_item` copies from the EHR row into
 `lab.work_items.request_group_id`. It is null for a request ordered on its
 own. lab-api takes no group from its caller (`accept-ehr-order` is
 unchanged and refuses the field) and names none in its insert; it only
@@ -1737,9 +1737,9 @@ reads the column. Every own work item answer sends it: each item of
 answer to `accept-ehr-order` (a replay too). It is read in the same
 statement and under the same row-level security as the rest of the row,
 and adds no audit row. A work item from another facility's order route
-never carries it (0158 stores none there). The lab board may show a
+never carries it (0169 stores none there). The lab board may show a
 patient's tests of one group on one card. This image selects the column,
-so it needs 0158 applied. Earlier backends do not send it, so clients
+so it needs 0169 applied. Earlier backends do not send it, so clients
 treat it as optional.
 
 ### Lab results: check, release and correction
@@ -2662,7 +2662,7 @@ others it answers `unknown`, and the client re-reads instead.
 | `ehr.document.upload` (upload intent) | POST `/api/v1/ehr/documents/upload-intents` | `document.upload-intent` (`document.service.ts`); `…/complete` takes no key |
 | `ehr.prescription.to-pharmacy` | POST `E/{eid}/prescriptions/{id}/pharmacy-work-item` | **none**: the key is passed to Pharmacy (`acceptEhrPrescription`), which keeps its own idempotency |
 | `ehr.lab-request.to-lab` | POST `E/{eid}/lab-requests/{id}/lab-work-item` | **none**: the key is checked and not used; Lab is called with `ehr-order:<requestId>:<rowVersion>` |
-| not in the registry (ORD-6, 0158: no offline group create) | POST `E/{eid}/lab-request-groups` | `lab-request-group.create` for the whole call (result `lab-request-group`, the group's id), and `lab-request-group.test.1` to `.20`, one per test (result `lab-request`, the request's id) (`lab-requests.service.ts`); C1 lists every one of these rows under the one key |
+| not in the registry (ORD-6, 0169: no offline group create) | POST `E/{eid}/lab-request-groups` | `lab-request-group.create` for the whole call (result `lab-request-group`, the group's id), and `lab-request-group.test.1` to `.20`, one per test (result `lab-request`, the request's id) (`lab-requests.service.ts`); C1 lists every one of these rows under the one key |
 | `ehr.encounter.update`, `ehr.note.update`, `ehr.diagnosis.update` | PATCH | **none**: the PATCH routes take no key (A1 not built) |
 | `identity.grant.close` | POST `/api/v1/identity/consent-grants/{gid}/close` | not an EHR route |
 
@@ -9077,10 +9077,11 @@ section. After a `201` with `encounter.reusedOpenVisit: true`, the complaint
 typed in "Start consultation" is not on the visit (above): save it as a
 visit edit, or put it in the note before sending.
 
-## ORD-6: several tests in one lab request (0158, behind LAB_REQUEST_GROUPS_ENABLED)
+## ORD-6: several tests in one lab request (0169, behind LAB_REQUEST_GROUPS_ENABLED)
 
-Planned, not live: 0158 (a booking, after 0156's release) and its ehr-api
-and lab-api images. The route, its body, its answer and its errors are in
+Planned, not live: 0169 (booked as 0158; numbered at integration, release J,
+after 0166's release) and its ehr-api and lab-api images. The route, its
+body, its answer and its errors are in
 `docs/EHR_PLANNED_CONTRACT.md`, ORD-6; this section records what the
 backend does with the key, the audit and Lab's answers, beside EHR-C5's.
 
@@ -9120,7 +9121,7 @@ backend does with the key, the audit and Lab's answers, beside EHR-C5's.
     a cursor binds (a cursor of one group pages no other list: `400
     INVALID_CURSOR`).
   - **Switch it off,** and `ORDER_SETS_ENABLED` off, before an ehr-api image
-    rollback or 0158's undo.
+    rollback or 0169's undo.
 - **Idempotency-Key**, as EHR-C5's: one key covers the group. It is stored
   once for the whole call (operation `lab-request-group.create`, whose
   result names the group, not a table row, so a replay re-runs the parts)

@@ -520,39 +520,41 @@ the tables' owner: only before any name-only row is saved, and only while 0166 i
 (with 0169 applied, 0169's undo comes first). After the undo, 0166's two lines leave `runtime-grants.sql` before the next
 role bootstrap, which otherwise fails (42883).
 
-## 0158: several tests in one lab request (release set, switch-off, undo)
+## 0169: several tests in one lab request (release set, switch-off, undo)
 
-0158 (ORD-6) adds `request_group_id` to `ehr.lab_requests` and `lab.work_items` (catalog only), a guard that keeps a
+0169 (ORD-6) adds `request_group_id` to `ehr.lab_requests` and `lab.work_items` (catalog only), a guard that keeps a
 lab request's group fixed, and a new `lab.validate_work_item()` that copies the group from the EHR row into Lab's own
 work item. Its header gives the details and the measurements.
 
-- **Release set.** 0158 goes after 0156's own release, never in 0155's release, and only with files of 0155-0159
-  (0156 and 0159 each go alone). It never rides with the sprint's 0160-0177 or with 0178-0180. In the runner's dry
-  run 0158's locks (ACCESS EXCLUSIVE on `ehr.lab_requests` and `lab.work_items`) last until the dry run rolls back,
-  through every later file, so the release declaration records the measured dry-run window, from the first strong
-  lock of the release to the rollback, with the real release set at production row counts, well under 15 s.
+- **Release set.** 0169 goes after 0166's own release, never in 0165's release, and only with files of 0165-0169
+  (0166 and 0168 each go alone). It never rides with another lane's files (0170-0177 among them) or with 0178-0180.
+  In the runner's dry run 0169's locks (ACCESS EXCLUSIVE on `ehr.lab_requests` and `lab.work_items`) last until the
+  dry run rolls back, through every later file, so the release declaration records the measured dry-run window, from
+  the first strong lock of the release to the rollback, with the real release set at production row counts, well
+  under 15 s.
 - **Busy.** An open read of either table, DDL held or queued on either table or on `ehr.order_routes`, or an
-  autovacuum or ANALYZE of either table makes 0158 stop after 5 seconds with its busy refusal (55P03), nothing
+  autovacuum or ANALYZE of either table makes 0169 stop after 5 seconds with its busy refusal (55P03), nothing
   applied; at once when the same transaction already holds an earlier file's locks. The dry run tries again; the
-  apply does not, so run the release again at a quieter time. 0158's preconditions read the catalog only and print
+  apply does not, so run the release again at a quieter time. 0169's preconditions read the catalog only and print
   no CHECK or trigger before its locks, so none of these reaches the runner's lock timeout instead.
-- **Integration with 0159.** 0158's final number must sort after 0159's: 0158 replaces `lab.validate_work_item()`,
-  which 0159 pins (efac1507), so a fresh build that applied 0158 first would stop at 0159's pin. 0159's file does not
-  change, but its suite (`database/tests/order-notices`) takes 0159 away and runs it again; on a build that also
-  carries 0158, 0159's pin stops each run. That suite takes 0158 back inside a savepoint first, as `name-only-codes`
-  does for 0156.
-- **Merging.** #350 is based on #346's branch (0156), so merging it as GitHub offers would put 0156 and 0158 in one
-  release, which the release set above rules out. Merge #350 only after 0156's release is applied.
-- **At integration, also:** Billing's real 0167 adds `zz_billing_lab_work_item` on `lab.work_items`; `name-only-codes`
-  keeps that trigger instead of its stand-in (#346's 4749ad00), so its 0158 cases and data path run on such a build.
+- **Integration with 0168.** 0169's final number must sort after 0168's (ORD-11, booked as 0159): 0169 replaces
+  `lab.validate_work_item()`, which 0168 pins (efac1507), so a fresh build that applied 0169 first would stop at
+  0168's pin. 0168's file does not change, but its suite (`database/tests/order-notices`) takes 0168 away and runs it
+  again; on a build that also carries 0169, 0168's pin stops each run. That suite takes 0169 back inside a savepoint
+  first, as `name-only-codes` does for 0166.
+- **Merging.** #350 is based on #346's branch (0166), so merging it as GitHub offers would put 0166 and 0169 in one
+  release, which the release set above rules out. Merge #350 only after 0166's release is applied.
+- **At integration, also:** Billing's real 0162 (booked as 0167) adds `zz_billing_lab_work_item` on `lab.work_items`;
+  `name-only-codes` keeps that trigger instead of its stand-in (#346's 4749ad00), so its 0169 cases and data path run
+  on such a build.
   ORD-8 (0180) calls `LabRequestsService.createInTransaction`, which enforces none of the group route's body checks
   (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat
   rule), and whose partial-replay refusal catches a key reused with more tests than the stored group but not with
   fewer: 0180 applies the checks itself, with `repeatedTests` rather than per-code or per-name unique indexes, and
-  its own whole-call digest covers every test (the method's docstring; 0158's header, "THE OTHER BOOKED NUMBERS").
-- **Order.** 0158 first, then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the
-  setting on, then the website. ORD-6's images select the new column, so they need 0158 applied. If the apply stops
-  at 0158 after an earlier file of the same release committed, hold the ORD-6 images until 0158 applies.
+  its own whole-call digest covers every test (the method's docstring; 0169's header, "THE OTHER BOOKED NUMBERS").
+- **Order.** 0169 first, then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the
+  setting on, then the website. ORD-6's images select the new column, so they need 0169 applied. If the apply stops
+  at 0169 after an earlier file of the same release committed, hold the ORD-6 images until 0169 applies.
 - **Switching off,** before an ehr-api image rollback or the undo: `LAB_REQUEST_GROUPS_ENABLED` off and
   `ORDER_SETS_ENABLED` off. Written groups stay and are still answered, a same-key retry of one included; no new
   group is written, and the catalogue status's `labRequestGroups` is false, so the website offers no group on a page
@@ -565,15 +567,15 @@ work item. Its header gives the details and the measurements.
   and both busy refusals under the undo file's own number; then drop the trigger `lab_requests_group_fixed` and the
   function `ehr.lab_request_group_fixed()`, restore 0086's `lab.validate_work_item()` (md5
   `efac15072e0a6e68dff199026ff6f73e`, SECURITY DEFINER and its search_path restated, its ACL kept), set both
-  `request_group_id` comments to the words in 0158's header (0158's own would describe a guard and a copy that are
-  gone), and post-check them. The columns stay, and so does 0158's ledger row. After it, a test accepted by Lab gets
+  `request_group_id` comments to the words in 0169's header (0169's own would describe a guard and a copy that are
+  gone), and post-check them. The columns stay, and so does 0169's ledger row. After it, a test accepted by Lab gets
   no group; earlier work items keep theirs.
-- **After the undo,** 0158's line in `runtime-grants.sql` (the REVOKE on `ehr.lab_request_group_fixed()`) goes before
+- **After the undo,** 0169's line in `runtime-grants.sql` (the REVOKE on `ehr.lab_request_group_fixed()`) goes before
   the next role bootstrap, not merely in the same release: with the function dropped the REVOKE fails with 42883 and
-  the bootstrap stops until it goes, as for 0156's lines.
-- **With 0156's undo:** 0158's undo comes first. 0156's undo runs only while 0156 is the newest applied file that
-  needs it; its check-first (step 0a) refuses while 0158 is applied, and takes 0158 as undone once 0158's trigger
-  and guard are gone and `lab.validate_work_item()` is back at efac1507, whether 0158's two columns stay or not (the
-  ledger keeps both rows). Then 0156's undo. Afterwards 0156 applies again, and 0158 again only once its two columns
-  are dropped, which loses the groups written. Had 0156's undo run first (with its check-first skipped), 0158's undo
-  is still the way back: it puts back 0156's validator, after which 0156 applies again.
+  the bootstrap stops until it goes, as for 0166's lines.
+- **With 0166's undo:** 0169's undo comes first. 0166's undo runs only while 0166 is the newest applied file that
+  needs it; its check-first (step 0a) refuses while 0169 is applied, and takes 0169 as undone once 0169's trigger
+  and guard are gone and `lab.validate_work_item()` is back at efac1507, whether 0169's two columns stay or not (the
+  ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
+  are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
+  is still the way back: it puts back 0166's validator, after which 0166 applies again.

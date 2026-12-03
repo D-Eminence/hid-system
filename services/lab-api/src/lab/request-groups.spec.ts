@@ -12,7 +12,7 @@ import { LabOrderRouteAccess } from './order-route-access';
 import { LabOrderRouteCards } from './order-route-cards';
 
 /*
- * ORD-6 (0158): several tests in one lab request. lab-api only reads the
+ * ORD-6 (0169): several tests in one lab request. lab-api only reads the
  * group (Rahman's form of decision 4): lab.validate_work_item copies it from
  * the EHR row into Lab's own work item, so the acceptance takes no group from
  * its caller and names none. Lab answers it as `requestGroupId` on its own
@@ -111,7 +111,7 @@ describe('ORD-6 in Lab: the acceptance is unchanged and names no group', () => {
     expect(statements.some(({ sql }) => /insert into lab\./.test(sql))).toBe(false);
   });
 
-  it('0158\'s LAB_REQUEST_GROUP_MISMATCH (only a direct insert can meet it) is answered as any 23514: no new code', async () => {
+  it('0169\'s LAB_REQUEST_GROUP_MISMATCH (only a direct insert can meet it) is answered as any 23514: no new code', async () => {
     const mismatch = Object.assign(new Error('LAB_REQUEST_GROUP_MISMATCH'), { code: '23514' });
     const { service } = harness([], row(), [], mismatch);
     const problem = await service.acceptEhrOrder(context, command).catch((error: unknown) => error);
@@ -145,7 +145,7 @@ describe('ORD-6 in Lab: own work items answer their group; a routed one never do
     const second = row({ id: '60000000-0000-4000-8000-000000000002', source_ehr_order_id: '30000000-0000-4000-8000-000000000002' });
     const alone = row({ id: '60000000-0000-4000-8000-000000000003', source_ehr_order_id: '30000000-0000-4000-8000-000000000003',
       request_group_id: null });
-    // A routed row never holds a group (0158's validator); were one read, it is still not answered.
+    // A routed row never holds a group (0169's validator); were one read, it is still not answered.
     const routed = row({ id: '60000000-0000-4000-8000-000000000004', order_route_id: routeId, ordering_facility_id: routeId });
     const { service } = harness([], row(), [own, second, alone, routed]);
     const page = await service.list(reader);

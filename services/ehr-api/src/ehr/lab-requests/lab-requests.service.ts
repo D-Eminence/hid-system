@@ -44,9 +44,9 @@ export interface LabRequestRow extends QueryResultRow {
   clinicalInformation: string | null;
   externalOrderReference: string | null;
   /**
-   * ORD-6 (0158): the group the request was ordered in (one POST of several
+   * ORD-6 (0169): the group the request was ordered in (one POST of several
    * tests), or null for a request ordered on its own. Set once, by ehr-api,
-   * and never changed (0158's guard); answered whatever
+   * and never changed (0169's guard); answered whatever
    * LAB_REQUEST_GROUPS_ENABLED says.
    */
   requestGroupId: string | null;
@@ -267,7 +267,7 @@ export class LabRequestsService {
   }
 
   /**
-   * ORD-6 (0158): several tests in one lab request, one POST (the group
+   * ORD-6 (0169): several tests in one lab request, one POST (the group
    * route, its body already validated). While LAB_REQUEST_GROUPS_ENABLED is
    * off only a new group is refused (the clinical owner's addendum,
    * 7223408785): with no `lab-request-group.create` row for the caller's key
@@ -360,7 +360,7 @@ export class LabRequestsService {
    * repeatedTests (LAB_REQUEST_TEST_REPEATED). Not per-code or per-name
    * unique indexes: they would refuse one test on two specimens, which a
    * group allows, and accept MCS beside mcs, which a group refuses. One call
-   * is one visit of one patient (0158's G1): the database does not tie a
+   * is one visit of one patient (0169's G1): the database does not tie a
    * group to its encounter or patient.
    * Nothing is sent to Lab here: the caller sends after its commit, with
    * sendGroup.
@@ -439,7 +439,7 @@ export class LabRequestsService {
    * order, one at a time (Rahman's answer 5: Lab's pool is small and each
    * acceptance is SERIALIZABLE), with today's handoff, so each labHandoff
    * says what happened and the group never fails because of Lab. Lab copies
-   * the group from the EHR row (0158's validator); nothing sends it. Each
+   * the group from the EHR row (0169's validator); nothing sends it. Each
    * send gets the time left before `deadline` (25 s after the request
    * reached ehr-api), for Lab's whole answer, its body included
    * (@hid/api-client's fetchWithTimeout holds the signal until the body is
@@ -581,7 +581,7 @@ export class LabRequestsService {
    * A request by name only is sent with both codes null (0166); a Lab image
    * before 0166 refuses that (400), which is answered as LAB_HANDOFF_REFUSED.
    * No group is sent (ORD-6): Lab's validator copies it from the EHR row
-   * (0158), so a test activated or resumed on its own keeps its group in Lab.
+   * (0169), so a test activated or resumed on its own keeps its group in Lab.
    */
   private accept(context: DataAccessContext, row: CreatedLabRequestRow, signal?: AbortSignal) {
     const order: LabAcceptEhrOrderInput = {

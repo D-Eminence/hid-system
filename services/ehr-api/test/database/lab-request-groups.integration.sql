@@ -1,34 +1,34 @@
 \set ON_ERROR_STOP on
--- 0158 (ORD-6): several tests in one lab request. The clinical owner's design
+-- 0169 (ORD-6): several tests in one lab request. The clinical owner's design
 -- note on #258 (7214746190), revised after Rahman's review 7167493074.
 -- Rollback-only.
--- Part A runs 0158 itself, as written (psql \ir), as the runner runs it
+-- Part A runs 0169 itself, as written (psql \ir), as the runner runs it
 -- inside its transaction, as the tables' owner (the migrator):
 --   1. as the runner left it: request_group_id uuid, nullable, no default, on
 --      ehr.lab_requests and lab.work_items; the trigger lab_requests_group_fixed
 --      by its printed form, enabled, before lab_requests_versioned; the guard
 --      (body, owner, SECURITY INVOKER, search_path, plpgsql, EXECUTE for the
 --      owner only); the validator (body, owner, SECURITY DEFINER, search_path,
---      VOLATILE, its ACL unchanged: PUBLIC and the owner); the pins and 0156's
+--      VOLATILE, its ACL unchanged: PUBLIC and the owner); the pins and 0166's
 --      two CHECKs unchanged;
---   2. a second run answers "0158: already applied" (55000);
---   3. each tamper of the guard is refused, "0158: not in the reviewed state"
+--   2. a second run answers "0169: already applied" (55000);
+--   3. each tamper of the guard is refused, "0169: not in the reviewed state"
 --      (55000, from section 0, so nothing is applied): a WHEN added to the
 --      trigger, the trigger disabled, the function edited, SECURITY DEFINER set
 --      on it, PUBLIC granted it, the owner's own EXECUTE revoked (an empty
 --      ACL); and the validator back at 0086's body under the new columns;
---      0156's marker missing; a pinned function changed; ehr.order_routes
+--      0166's marker missing; a pinned function changed; ehr.order_routes
 --      owned by another role (section 0's one-owner rule); the owner without
 --      CREATE on schema lab, which section 5's CREATE OR REPLACE needs
 --      (refused by section 0 before the locks, where the owner is not a
 --      superuser; a superuser holds every privilege);
---   4. the undo of 0158's header (the trigger and the guard dropped, 0086's
+--   4. the undo of 0169's header (the trigger and the guard dropped, 0086's
 --      validator back, md5 efac1507, and both columns' comments set to the
 --      header's words): the columns stay, so the file refuses
 --      (not in the reviewed state); with the columns dropped as well, and
---      0156's CHECK on lab.work_items kept by name, validated and on the
+--      0166's CHECK on lab.work_items kept by name, validated and on the
 --      pair but printed otherwise, section 2b refuses under the locks
---      (section 0 prints nothing); then 0158 applies again exactly as the
+--      (section 0 prints nothing); then 0169 applies again exactly as the
 --      runner left it.
 -- Part B is the data path, through the exact runtime roles and the services'
 -- statements (cases recorded, all checked at the end):
@@ -47,7 +47,7 @@
 --      and without one is accepted;
 --   3. ehr-api's inserts: Release E's (no group) saves null; ORD-6's names
 --      the group;
---   4. a name-only test (0156) in a group: its work item takes the group and
+--   4. a name-only test (0166) in a group: its work item takes the group and
 --      its requested test the null pair;
 --   5. the guard's temporary-table probe (moved here from the file, Rahman's
 --      nit): the guard on a temporary table refuses a change, passes the
@@ -55,12 +55,12 @@
 -- Synthetic values only; uuid prefix e58, grp names, .invalid addresses.
 set plpgsql.variable_conflict = error;
 
--- Runs 0158 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
+-- Runs 0169 as written, as the runner runs it inside its transaction, and keeps what it answered (SQLSTATE and
 -- message, or 'applied'). psql stops an included file at its first error while ON_ERROR_STOP is on, and reads
--- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0158
--- (this suite goes on), and this line turns it on for 0158's own lines (0158 stops at its first error, as the
+-- ON_ERROR_STOP for a line before the line runs; so the line before turns it off for the line that includes 0169
+-- (this suite goes on), and this line turns it on for 0169's own lines (0169 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
-\set run0158 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../../database/migrations/0158_lab_request_groups.sql'
+\set run0169 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../../database/migrations/0169_lab_request_groups.sql'
 
 begin;
 
@@ -71,14 +71,14 @@ grant usage on sequence lab_request_groups_passed to public;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception E'0158 lab request groups suite failed: %:\n  expected [%]\n  got      [%]', case_name, expected,
+    raise exception E'0169 lab request groups suite failed: %:\n  expected [%]\n  got      [%]', case_name, expected,
       coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.lab_request_groups_passed');
-  raise notice '0158 lab request groups: % passed', case_name;
+  raise notice '0169 lab request groups: % passed', case_name;
 end
 $f$;
--- What 0158 makes or keeps, as one text: both columns, the trigger, the guard and the validator (body, owner,
+-- What 0169 makes or keeps, as one text: both columns, the trigger, the guard and the validator (body, owner,
 -- attributes, grants), the comments. The owner of ehr.lab_requests is printed as "owner".
 create function pg_temp.schema_print() returns text language sql as $f$
   with owner_row(oid) as (select relation.relowner from pg_class relation where relation.oid = 'ehr.lab_requests'::regclass)
@@ -111,9 +111,9 @@ create function pg_temp.schema_print() returns text language sql as $f$
         and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped),
     obj_description(to_regprocedure('ehr.lab_request_group_fixed()'), 'pg_proc'));
 $f$;
-select pg_get_userbyid(relation.relowner) as q158_owner from pg_class relation
+select pg_get_userbyid(relation.relowner) as q169_owner from pg_class relation
  where relation.oid = 'ehr.lab_requests'::regclass \gset
-select md5(pg_temp.schema_print()) as q158_applied \gset
+select md5(pg_temp.schema_print()) as q169_applied \gset
 
 -- A1. As the runner left it.
 select pg_temp.expect('A1a request_group_id: uuid, nullable, no default, on both tables',
@@ -152,7 +152,7 @@ select pg_temp.expect('A1e the validators share an owner, as lab-session-guards 
   'same', (select case when count(distinct proc.proowner) = 1 then 'same' else 'different' end from pg_proc proc
             where proc.oid in ('lab.validate_work_item()'::regprocedure, 'lab.validate_work_item_child()'::regprocedure,
                                'ehr.lab_request_group_fixed()'::regprocedure)));
-select pg_temp.expect('A1f the pins and 0156''s two pair CHECKs unchanged',
+select pg_temp.expect('A1f the pins and 0166''s two pair CHECKs unchanged',
   'lab.validate_work_item_child() 9bc011f7583332dd3de12ce2a8e45753|platform.current_account_id() '
   || 'b715ffe72856836d13ab16656fa6e94a|platform.current_facility_id() c4a7c2989e83d9cedbf1f7b785a5aaed|'
   || 'platform.current_membership_id() 641989704fea95f885fbc38c6feb5aa5|'
@@ -171,18 +171,18 @@ select pg_temp.expect('A1f the pins and 0156''s two pair CHECKs unchanged',
 
 -- A2. A second run answers "already applied" and changes nothing (the runner's transaction rolls back).
 savepoint again;
-set local role :"q158_owner";
+set local role :"q169_owner";
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint again;
-select pg_temp.expect('A2 a second run answers "0158: already applied" (55000); nothing changed',
-  '55000 0158: already applied | same',
+select pg_temp.expect('A2 a second run answers "0169: already applied" (55000); nothing changed',
+  '55000 0169: already applied | same',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q158_applied' then 'same' else 'changed' end);
+  || case when md5(pg_temp.schema_print()) = :'q169_applied' then 'same' else 'changed' end);
 
--- 0086's validator body, rebuilt from the new one without 0158's lines (and checked by its md5).
+-- 0086's validator body, rebuilt from the new one without 0169's lines (and checked by its md5).
 create function pg_temp.validator_0086_body() returns text language sql as $f$
   select replace(replace(proc.prosrc,
            E'\n       or new.request_group_id is not null then', ' then'),
@@ -202,29 +202,29 @@ end
 $f$;
 grant execute on function pg_temp.validator_0086_body(), pg_temp.restore_validator_0086() to public;
 
--- A3. Each tamper, as the tables' owner, then 0158: refused by section 0 (55000, before any lock or change).
+-- A3. Each tamper, as the tables' owner, then 0169: refused by section 0 (55000, before any lock or change).
 savepoint tampered;
-set local role :"q158_owner";
+set local role :"q169_owner";
 drop trigger lab_requests_group_fixed on ehr.lab_requests;
 create trigger lab_requests_group_fixed before update of request_group_id on ehr.lab_requests
   for each row when (false) execute function ehr.lab_request_group_fixed();
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3a a WHEN (false) added to the trigger is refused, not "already applied"',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 alter table ehr.lab_requests disable trigger lab_requests_group_fixed;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3b the trigger disabled is refused',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 create or replace function ehr.lab_request_group_fixed()
 returns trigger
 language plpgsql
@@ -235,49 +235,49 @@ begin
 end;
 $$;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3c the guard''s body edited is refused',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 alter function ehr.lab_request_group_fixed() security definer;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3d SECURITY DEFINER set on the guard is refused',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 grant execute on function ehr.lab_request_group_fixed() to public;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3e PUBLIC granted EXECUTE on the guard is refused',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 select pg_temp.restore_validator_0086();
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3g 0086''s validator under the new columns, trigger and guard is refused',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 alter table lab.work_items drop constraint work_items_test_code_pair_ck;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
-select pg_temp.expect('A3h 0156''s pair CHECK on lab.work_items missing: 0156''s marker refuses',
-  '55000 0158: 0001-0153 and 0156 must be applied first', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+select pg_temp.expect('A3h 0166''s pair CHECK on lab.work_items missing: 0166''s marker refuses',
+  '55000 0169: 0001-0153 and 0166 must be applied first', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 create or replace function lab.validate_work_item_child()
 returns trigger language plpgsql security definer set search_path=lab,pg_temp as $$
 begin
@@ -285,68 +285,68 @@ begin
 end
 $$;
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3i a pinned function changed (the child validator) is refused',
-  '55000 0158: these functions are not as 0001-0156 left them: lab.validate_work_item_child()',
+  '55000 0169: these functions are not as 0001-0166 left them: lab.validate_work_item_child()',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
-revoke execute on function ehr.lab_request_group_fixed() from :"q158_owner";
+set local role :"q169_owner";
+revoke execute on function ehr.lab_request_group_fixed() from :"q169_owner";
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3k the owner''s own EXECUTE revoked from the guard (an empty ACL) is refused, not "already applied"',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 alter table ehr.order_routes owner to hid_lab_api_runtime;
-set local role :"q158_owner";
+set local role :"q169_owner";
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3l ehr.order_routes owned by another role is refused by section 0 (55000), not in the lock loop',
-  '55000 0158: ' || :'q158_owner' || ', the owner of ehr.lab_requests, must own ehr.order_routes and may create in '
+  '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, must own ehr.order_routes and may create in '
   || 'schemas ehr and lab', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 -- The owner without CREATE on schema lab (Rahman's review of #350, nit): section 5's CREATE OR REPLACE of the validator
 -- needs it, so section 0 refuses before the locks. A superuser owner holds every privilege, so there the revoke changes
 -- nothing and the file finds itself already applied.
-select (select role_row.rolsuper from pg_roles role_row where role_row.rolname = :'q158_owner')::text as q158_owner_super \gset
-revoke create on schema lab from :"q158_owner";
-set local role :"q158_owner";
+select (select role_row.rolsuper from pg_roles role_row where role_row.rolname = :'q169_owner')::text as q169_owner_super \gset
+revoke create on schema lab from :"q169_owner";
+set local role :"q169_owner";
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tampered;
 select pg_temp.expect('A3m the owner without CREATE on schema lab is refused by section 0 (55000), before the locks',
-  case when :'q158_owner_super'::boolean then '55000 0158: already applied'
-       else '55000 0158: ' || :'q158_owner' || ', the owner of ehr.lab_requests, must own lab.work_items, '
+  case when :'q169_owner_super'::boolean then '55000 0169: already applied'
+       else '55000 0169: ' || :'q169_owner' || ', the owner of ehr.lab_requests, must own lab.work_items, '
          || 'ehr.order_routes and both Lab validators and may create in schemas ehr and lab' end,
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
 select pg_temp.expect('A3j after every tamper, the state is as the runner left it',
-  :'q158_applied', md5(pg_temp.schema_print()));
+  :'q169_applied', md5(pg_temp.schema_print()));
 
--- A4. The undo of 0158's header, as the tables' owner, in this transaction: the trigger and the guard dropped, 0086's
+-- A4. The undo of 0169's header, as the tables' owner, in this transaction: the trigger and the guard dropped, 0086's
 -- validator back (its ACL kept), both columns' comments as the header gives them (word for word: dry-run-attempts
--- compares them). The columns stay, so 0158 refuses; with them dropped too, 0158 applies again exactly as the runner
+-- compares them). The columns stay, so 0169 refuses; with them dropped too, 0169 applies again exactly as the runner
 -- left it.
 savepoint undone;
-set local role :"q158_owner";
+set local role :"q169_owner";
 drop trigger lab_requests_group_fixed on ehr.lab_requests;
 drop function ehr.lab_request_group_fixed();
 select pg_temp.restore_validator_0086();
 comment on column ehr.lab_requests.request_group_id is
-  '0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps it fixed now.';
+  '0169 (ORD-6), undone: the group of tests saved together while 0169 was applied; no guard keeps it fixed now.';
 comment on column lab.work_items.request_group_id is
-  '0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was applied; null on a work item accepted since.';
+  '0169 (ORD-6), undone: the EHR lab request''s group, copied while 0169 was applied; null on a work item accepted since.';
 reset role;
 select pg_temp.expect('A4e the undo''s comments: neither column describes the guard or the copy any more',
-  'ehr.lab_requests: 0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps '
-  || 'it fixed now. | lab.work_items: 0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was '
+  'ehr.lab_requests: 0169 (ORD-6), undone: the group of tests saved together while 0169 was applied; no guard keeps '
+  || 'it fixed now. | lab.work_items: 0169 (ORD-6), undone: the EHR lab request''s group, copied while 0169 was '
   || 'applied; null on a work item accepted since.',
   (select string_agg(attribute_row.attrelid::regclass::text || ': '
             || col_description(attribute_row.attrelid, attribute_row.attnum), ' | '
@@ -364,15 +364,15 @@ select pg_temp.expect('A4a the undo: no trigger or guard; 0086''s validator (md5
                       where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
                         and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped));
 savepoint after_undo;
-set local role :"q158_owner";
+set local role :"q169_owner";
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint after_undo;
-select pg_temp.expect('A4b after the undo the columns stay, so 0158 refuses',
-  '55000 0158: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
-set local role :"q158_owner";
+select pg_temp.expect('A4b after the undo the columns stay, so 0169 refuses',
+  '55000 0169: not in the reviewed state', :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE');
+set local role :"q169_owner";
 alter table ehr.lab_requests drop column request_group_id;
 alter table lab.work_items drop column request_group_id;
 savepoint check_printed_otherwise;
@@ -380,25 +380,25 @@ alter table lab.work_items drop constraint work_items_test_code_pair_ck;
 alter table lab.work_items add constraint work_items_test_code_pair_ck
   check (test_code_system is not null or test_code is null);
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint check_printed_otherwise;
-select pg_temp.expect('A4c 0156''s CHECK on lab.work_items by name and columns, validated, printed otherwise: '
+select pg_temp.expect('A4c 0166''s CHECK on lab.work_items by name and columns, validated, printed otherwise: '
   || 'section 2b refuses under the locks, nothing applied',
-  '55000 0158: 0001-0153 and 0156 must be applied first | columns=0',
+  '55000 0169: 0001-0153 and 0166 must be applied first | columns=0',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | columns='
   || (select count(*) from pg_attribute attribute_row
        where attribute_row.attrelid in ('ehr.lab_requests'::regclass, 'lab.work_items'::regclass)
          and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped));
 \set ON_ERROR_STOP off
-:run0158
+:run0169
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
-select pg_temp.expect('A4d with the columns dropped too, 0158 applies again, exactly as the runner left it',
+select pg_temp.expect('A4d with the columns dropped too, 0169 applies again, exactly as the runner left it',
   'applied | as built', :'LAST_ERROR_MESSAGE' || ' | '
-  || case when md5(pg_temp.schema_print()) = :'q158_applied' then 'as built' else pg_temp.schema_print() end);
+  || case when md5(pg_temp.schema_print()) = :'q169_applied' then 'as built' else pg_temp.schema_print() end);
 release savepoint undone;
 select pg_temp.expect('A part done', '25', (select last_value::text from pg_temp.lab_request_groups_passed));
 
@@ -535,7 +535,7 @@ begin
   values (case_name, session_name, current_user, expected, pg_temp.grp_try(statement));
 end
 $f$;
--- lab-api's acceptance insert as Release E (0cfddcc9, lab-work-items.service.ts) and 0156's image send it: no group
+-- lab-api's acceptance insert as Release E (0cfddcc9, lab-work-items.service.ts) and 0166's image send it: no group
 -- named. For order n, accepted by member A at F1 (its version, codes, name, time and requester as the EHR row has
 -- them); with a group when one is given (a direct insert, which no image sends).
 create function pg_temp.accept_insert(n integer, named_group text default null, order_version integer default 1)
@@ -674,7 +674,7 @@ select pg_temp.grp_case('B3b ORD-6''s ehr-api insert saves the group it names', 
     select 'group=' || coalesce(saved.request_group_id::text, 'null') from saved$$);
 reset role;
 
--- B4. A name-only test (0156) in a group: lab-api's work item and requested test (lab-work-items.service.ts), both
+-- B4. A name-only test (0166) in a group: lab-api's work item and requested test (lab-work-items.service.ts), both
 -- with the null pair; the work item takes the group, and the child validator (one test, equal to its parent) passes.
 create function pg_temp.accept_name_only() returns text language plpgsql as $f$
 declare
@@ -725,7 +725,7 @@ declare
   mismatches text;
 begin
   if (select count(*) from grp_cases) <> 24 or exists (select 1 from grp_cases where actual is null) then
-    raise exception '0158 lab request groups suite: part B did not run every case (% recorded)',
+    raise exception '0169 lab request groups suite: part B did not run every case (% recorded)',
       (select count(*) from grp_cases);
   end if;
   select string_agg(format('%s (session %s, as %s): expected [%s], got [%s]', c.name, c.session, c.run_as, c.expected,
@@ -738,9 +738,9 @@ begin
           and c.run_as <> 'hid_lab_api_runtime')
       or (c.name like 'B3_ %' and c.run_as <> 'hid_ehr_runtime');
   if mismatches is not null then
-    raise exception E'0158 lab request groups suite: part B cases failed:\n%', mismatches;
+    raise exception E'0169 lab request groups suite: part B cases failed:\n%', mismatches;
   end if;
-  raise notice '0158 lab request groups suite: part A % cases, part B % cases passed',
+  raise notice '0169 lab request groups suite: part A % cases, part B % cases passed',
     (select last_value from pg_temp.lab_request_groups_passed), (select count(*) from grp_cases);
 end $$;
 

@@ -1,14 +1,17 @@
--- 0158 Several tests in one lab request (ORD-6 of the Akos EHR plan, lane
+-- 0169 Several tests in one lab request (ORD-6 of the Akos EHR plan, lane
 -- D). The clinical owner's design note on hid-system#258 (Ola, 27 November
 -- 2026, 09:27 UTC, comment 7214746190), revised after Rahman's review
--- 7167493074; the planned contract's ORD-6 section (Q124 A). The number is
--- a booking, given in release order at integration (7168672285, decision
--- 4); no migration number appears inside a function body, so renumbering
--- leaves every md5. Written on 0156 (#346; at ab3c698e since its merge of
--- Release G's 0154, which this branch carries): this file requires
--- 0001-0153 and 0156 applied, and checks 0156 alone (its marker, below);
--- it does not need 0154, 0155, 0157 or 0159. The declaration is signed
--- separately, with this file's runtime-grants.sql block.
+-- 7167493074; the planned contract's ORD-6 section (Q124 A). The number
+-- was given at integration in release order (release J, #258, 7376330388;
+-- 7168672285, decision 4): booked as 0158, it is 0169, after release I's
+-- 0001-0164 and lane D's 0165-0168. No migration number appears inside a
+-- function body, so renumbering left every md5. Written on 0166 (#346,
+-- booked as 0156; at ab3c698e since its merge of Release G's 0154, and at
+-- 7434da01 since its merge of staging f1c068f9, both carried here): this
+-- file requires 0001-0153 and 0166 applied, and checks 0166 alone (its
+-- marker, below); it does not need 0154-0165, 0167 or 0168. The
+-- declaration is signed separately, with this file's runtime-grants.sql
+-- block.
 --
 -- THE GAP. A clinician who orders several tests for one visit saves one
 -- request per test, one at a time, and nothing records that they were
@@ -92,27 +95,27 @@
 -- clause) opens the table it prints for, so it would wait behind DDL on
 -- ehr.lab_requests or lab.work_items, with no NOWAIT and no busy refusal.
 -- What is compared by its printed form is compared under section 2's
--- locks (section 2b, and section 6), as 0148's 1b and 0154's and 0159's
+-- locks (section 2b, and section 6), as 0148's 1b and 0154's and 0168's
 -- section 3 do.
--- - 0156's marker, and 0156 alone (7168672285, decision 3): its pair
+-- - 0166's marker, and 0166 alone (7168672285, decision 3): its pair
 --   CHECKs lab_requests_test_code_pair_ck and work_items_test_code_pair_ck
---   (0156:958, :968), validated, on test_code_system and test_code
---   (section 0, by name, conkey and convalidated, as 0156's own section 0
+--   (0166:966, :976), validated, on test_code_system and test_code
+--   (section 0, by name, conkey and convalidated, as 0166's own section 0
 --   reads the constraints since its 48096389), and each printed CHECK
---   (((test_code_system IS NULL) = (test_code IS NULL))) (0156:1141, :1147;
---   section 2b, under the locks), else "0158: 0001-0153 and 0156 must be
---   applied first". 0156 validates both under its own locks (0156:959,
---   :969) and its post-check refuses otherwise (0156:1157). Above 0156's
---   size bounds (rows or bytes per table, 0156:929-934; the six tables'
---   pages together, 0156:944-950) 0156 refuses, nothing applied; the pair
+--   (((test_code_system IS NULL) = (test_code IS NULL))) (0166:1149, :1155;
+--   section 2b, under the locks), else "0169: 0001-0153 and 0166 must be
+--   applied first". 0166 validates both under its own locks (0166:967,
+--   :977) and its post-check refuses otherwise (0166:1165). Above 0166's
+--   size bounds (rows or bytes per table, 0166:936-942; the six tables'
+--   pages together, 0166:952-958) 0166 refuses, nothing applied; the pair
 --   checks would then go in NOT VALID with a follow-up file
---   (0156:264-265), and this marker would require that follow-up instead.
---   0154, 0155, 0157 and 0159 are not required. Re-measured on #346's
---   ab3c698e: 0156's objects this file pins did not move (the CHECKs'
+--   (0166:268-269), and this marker would require that follow-up instead.
+--   0154-0165, 0167 and 0168 are not required. Re-measured on #346's
+--   ab3c698e: 0166's objects this file pins did not move (the CHECKs'
 --   printed form, the child validator's md5, the validator at efac1507).
 -- - The pins, md5 of prosrc (a function missing at its signature is a
 --   mismatch): lab.validate_work_item_child() at
---   9bc011f7583332dd3de12ce2a8e45753, as 0156:761 pins it. Why: its body
+--   9bc011f7583332dd3de12ce2a8e45753, as 0166:768 pins it. Why: its body
 --   allows ordinal 1 only, and a requested test equal to its parent
 --   (0073:58-62); ORD-6's one test per work item relies on that. And the
 --   readers the validator calls, as 0144:483-485 and 0148:386-388 pin
@@ -129,7 +132,7 @@
 --   The applier is that owner, or inherits it and may SET ROLE to it
 --   (0148's and 0154's rule); section 1 then acts as that owner, so the
 --   guard function is the table owner's on every database.
--- - "0158: already applied" (0149:148) only when both columns, the guard
+-- - "0169: already applied" (0149:148) only when both columns, the guard
 --   trigger and function and the new validator are exactly as section 6
 --   pins them (Rahman's point 2: a trigger edited to carry WHEN (false)
 --   is not "applied"). The trigger by its catalog fields, as 0152 pins its
@@ -144,7 +147,7 @@
 --   function ehr.lab_request_group_fixed), and lab.validate_work_item() at
 --   efac15072e0a6e68dff199026ff6f73e (0086:9352) with the attributes of
 --   lab-session-guards.integration.sql:44-57 and 0018's ACL (below).
--- - Any other mix: "0158: not in the reviewed state".
+-- - Any other mix: "0169: not in the reviewed state".
 --
 -- GRANTS. The existing table grants cover the new columns
 -- (runtime-grants.sql:419-421, :488-492, :666, :676). EXECUTE on the guard
@@ -169,14 +172,14 @@
 --   writes no group and lab-api names none, so the validator copies null.
 -- - New on old: ORD-6's images select the column, so they wait for this
 --   file. If the apply stops at this file after an earlier file of the
---   same release committed (0157; or 0155 or 0156, if either ever rides
+--   same release committed (0167; or 0165 or 0166, if either ever rides
 --   with it), those files stay, and the ORD-6 images are held until this
 --   file applies. This file is one transaction: a refusal leaves nothing.
 -- - No rollback floor (Rahman's point 1): either service can go back to its
 --   image before ORD-6 at any time. An old lab-api sends no group and the
 --   validator copies it; an old ehr-api neither reads nor sends one.
---   Written groups stay. 0156's own floor still stands: once a test is
---   ordered by name only, lab-api stays at or above 0156's image.
+--   Written groups stay. 0166's own floor still stands: once a test is
+--   ordered by name only, lab-api stays at or above 0166's image.
 -- - Switching off, before an ehr-api image rollback or the undo:
 --   LAB_REQUEST_GROUPS_ENABLED off and ORDER_SETS_ENABLED off (Rahman's
 --   point 4). Written groups stay, Lab keeps the groups it copied, ehr-api
@@ -185,52 +188,54 @@
 --
 -- RELEASE. This file, signed with its runtime-grants.sql block and a
 -- release declaration that records the measured dry-run window (below), as
--- #330 was; after 0156's own release (0156 goes alone, 0156:14), never
--- in 0155's release, and only with files of 0155-0159 (Rahman's advice;
--- 0159 goes alone too: 7192223324), never with the sprint's 0160-0177 or
--- with 0178-0180. The rule is by work, not by number: these are bookings.
+-- #330 was; after 0166's own release (0166 goes alone, 0166:17), never
+-- in 0165's release, and only with files of 0165-0169 (Rahman's advice;
+-- 0168 goes alone too: 7192223324), never with another lane's files
+-- (0170-0177 among them) or with 0178-0180. The rule is by work, not by
+-- number (0170-0180 are still bookings).
 -- #350 is based on #346's branch, so merging it as GitHub offers would put
--- 0156 and this file in one release: merge #350 only after 0156's release
+-- 0166 and this file in one release: merge #350 only after 0166's release
 -- is applied (Rahman's review of this file, at integration).
 -- Then lab-api and ehr-api with the setting off, in either order; then the
 -- setting on (CDK on staging, Terraform in production); then the website.
 --
 -- THE OTHER BOOKED NUMBERS (not in this tree; what moves at integration):
--- - 0156 (built, #346 at ab3c698e) keeps the validator at efac1507
---   (0156:760) and post-checks it (0156:1192); this file replaces it after
---   0156. 0156's undo runs only while 0156 is the newest applied file that
---   needs it, and takes this file as undone once this file's undo has run
---   (below, "With 0156's undo").
--- - 0159 ORD-11 (built, #345 at 5857690e) pins lab.validate_work_item()
---   at efac1507 (0159:428, its section 0f), locks neither ehr.lab_requests
---   nor lab.work_items (0159:189-197, :206-209) and reads ehr.lab_requests
---   by id, never request_group_id (0159:136). It ships first, so this
---   file's final number must sort after 0159's (Rahman's review of this
---   file, at integration): otherwise a fresh install applies this file
---   first and 0159 refuses on its pin. Numbered after it, a fresh install
---   meets 0159's pin before this file replaces the body: 0159's file does
---   not move. Its suite
---   does: database/tests/order-notices.integration.sql takes 0159 away and
+-- - 0166 (built, #346 at 7434da01, booked as 0156) keeps the validator at
+--   efac1507 (0166:767) and post-checks it (0166:1200); this file replaces
+--   it after 0166. 0166's undo runs only while 0166 is the newest applied
+--   file that needs it, and takes this file as undone once this file's
+--   undo has run (below, "With 0166's undo").
+-- - 0168 ORD-11 (built, #345 at 5857690e, where it is booked as
+--   0159_order_notices.sql; the line numbers below are that file's) pins
+--   lab.validate_work_item() at efac1507 (0159:428, its section 0f), locks
+--   neither ehr.lab_requests nor lab.work_items (0159:189-197, :206-209)
+--   and reads ehr.lab_requests by id, never request_group_id (0159:136).
+--   It ships first, so this file's final number must sort after 0168's
+--   (Rahman's review of this file, at integration): otherwise a fresh
+--   install applies this file first and 0168 refuses on its pin. Numbered
+--   after it, a fresh install meets 0168's pin before this file replaces
+--   the body: 0168's file does not move. Its suite
+--   does: database/tests/order-notices.integration.sql takes 0168 away and
 --   runs it again (pg_temp.take_0159_away(), then :run0159, from case
---   18b), and on a build that carries this file too every such run stops
---   at 0159's 0f ("a function this migration relies on differs from
---   0001-0154: lab.validate_work_item() md5 04504d00..."). At integration
---   that suite gets what this branch gave 0156's suite
+--   18b, at 5857690e), and on a build that carries this file too every
+--   such run stops at 0168's 0f ("a function this migration relies on
+--   differs from 0001-0154: lab.validate_work_item() md5 04504d00...").
+--   At integration that suite gets what this branch gave 0166's suite
 --   (name-only-codes.integration.sql): this file taken back (the undo
 --   below, the two columns dropped too) inside a savepoint before its
 --   take-away cases, and restored after them. If this file ever ships
---   before 0159, 0159's pin moves to this file's md5 (above) at
+--   before 0168, 0168's pin moves to this file's md5 (above) at
 --   integration (7192223324), and its suite then needs no such step; this
 --   file's own pin (efac1507) stays.
 -- - 0179 reads both tables and takes ACCESS EXCLUSIVE on lab.work_items for
 --   its whole file; it pins none of this file's objects and re-measures
---   its pins and locks after 0156 and this file; this file pins no policy
+--   its pins and locks after 0166 and this file; this file pins no policy
 --   on lab.work_items, so 0179's new one there does not touch it. It
 --   never rides with this file. 0178 changes neither table and pins
 --   nothing this file changes; it never rides with this file either.
 -- - 0180 (ORD-8) needs a group create inside its own transaction with its
 --   own part names, and requires this file's column (its markers: 0149,
---   0155, 0156, this file and 0179). Its hand-off (Rahman's review of this
+--   0165, 0166, this file and 0179). Its hand-off (Rahman's review of this
 --   file; createInTransaction's docstring says the same):
 --   - createInTransaction enforces none of the group route's body checks:
 --     1-20 tests, the pair rule (both codes or neither), tests by name only
@@ -247,16 +252,17 @@
 --     must cover every test, so that a set that lost a test under a key is
 --     refused, not answered as a smaller group.
 --   - One call, one visit of one patient (G1).
--- - Billing's 0167 (#336, d637baa4) adds zz_billing_lab_work_item, AFTER
---   INSERT on lab.work_items (0167:597), and pins that table's triggers by
---   name and function (0167:158). This file adds no trigger there and
---   keeps the validator's name, so neither file refuses the other. On a
---   build with 0167, name-only-codes kept a stand-in trigger of that name
---   and stopped at A6 ("already exists"), so its A10 and data-path cases
---   did not run there (Rahman's review of this file, at integration):
---   #346's 4749ad00 keeps Billing's own trigger instead, and with a
---   zz_billing_lab_work_item trigger present both name-only-codes and
---   lab-request-groups pass on this tree.
+-- - Billing's 0162 (released in release I at staging f1c068f9; #336 at
+--   d637baa4, where it was booked as 0167) adds zz_billing_lab_work_item,
+--   AFTER INSERT on lab.work_items (0162:620), and pins that table's
+--   triggers by name and function (0162:166). This file adds no trigger
+--   there and keeps the validator's name, so neither file refuses the
+--   other. On a build with it, name-only-codes kept a stand-in trigger of
+--   that name and stopped at A6 ("already exists"), so its A10 and
+--   data-path cases did not run there (Rahman's review of this file, at
+--   integration): #346's 4749ad00 keeps Billing's own trigger instead, and
+--   with a zz_billing_lab_work_item trigger present both name-only-codes
+--   and lab-request-groups pass on this tree.
 --
 -- LOCKS. The precedent is 0143 (ACCESS EXCLUSIVE NOWAIT on ehr.lab_requests,
 -- 0143:85-92), with 0154's lesson on %rowtype. Section 2, one DO block,
@@ -277,12 +283,12 @@
 -- any of the three tables meets section 2's NOWAIT and its busy refusal.
 -- A busy table fails the attempt at once and its subtransaction releases
 -- what it took; the attempt is made again every 100 ms for at most 5
--- seconds (50 attempts), then 55P03 "0158: ehr.lab_requests, lab.work_items
+-- seconds (50 attempts), then 55P03 "0169: ehr.lab_requests, lab.work_items
 -- or ehr.order_routes stayed busy for 5 seconds; nothing applied; run the
 -- release again at a quieter time". When this transaction already holds an
 -- earlier migration's locks that stop other sessions' reads or writes (the
 -- runner's dry run of several files; its own ledger table aside), one
--- attempt and no sleep: 55P03 "0158: ... is busy, and this transaction
+-- attempt and no sleep: 55P03 "0169: ... is busy, and this transaction
 -- already holds an earlier migration's locks, so it does not wait; nothing
 -- applied; ..." at once (0143:89-92). Both are the runner's busy refusal
 -- (dry-run-attempts.mjs BUSY_REFUSAL), so a dry run rolls back and tries
@@ -318,13 +324,13 @@
 -- Not waiting (Rahman): the outbox, imported evidence and observations,
 -- and reads of route result reports. Nor pharmacy-api's reads and writes
 -- or Lab's imported evidence, whose policies look up ehr.order_routes for
--- a row whose consent check fails (0156's "What waits", Rahman's
+-- a row whose consent check fails (0166's "What waits", Rahman's
 -- 7230409912, item 1): this file holds that table ACCESS SHARE only, which
 -- no read waits for (his review of this file confirms it). A chain-table read by a superuser or
 -- BYPASSRLS role runs no policy, so it does not wait; the runtime roles'
--- reads do (as 0156 says). They wait; none fails unless its own
--- lock_timeout or statement_timeout is shorter than the hold. 0154-0159 add
--- no policy on a lab table.
+-- reads do (as 0166 says). They wait; none fails unless its own
+-- lock_timeout or statement_timeout is shorter than the hold. 0154 and
+-- 0165-0168 add no policy on a lab table.
 -- The dry-run window (Rahman's point 3). The apply gives each file its own
 -- transaction (apply-migrations.mjs:162-168); the dry run runs every
 -- pending file in one transaction and rolls back at the end (:132-157). So
@@ -332,8 +338,8 @@
 -- later file, and again on each retry (as 0148 and 0133 say of theirs).
 -- The runtimes' statement_timeout is 15 s, with no lock_timeout (ehr-api
 -- database.service.ts:293; lab-api database.service.ts:197); nginx gives
--- up at 30 s. 0155 and this file go in separate releases, so the window
--- starts at this file's own lock: with 0155 ahead it would start at 0155's
+-- up at 30 s. 0165 and this file go in separate releases, so the window
+-- starts at this file's own lock: with 0165 ahead it would start at 0165's
 -- SHARE ROW EXCLUSIVE on role rows, facilities and memberships, and staff
 -- sign-ups, desk enrolment and invitations would wait behind Lab's window.
 -- The window, from the first strong lock of the release that carries this
@@ -358,9 +364,9 @@
 --   and a copy that are then gone (Rahman's review of this file, undo
 --   leftovers), word for word:
 --     comment on column ehr.lab_requests.request_group_id is
---       '0158 (ORD-6), undone: the group of tests saved together while 0158 was applied; no guard keeps it fixed now.';
+--       '0169 (ORD-6), undone: the group of tests saved together while 0169 was applied; no guard keeps it fixed now.';
 --     comment on column lab.work_items.request_group_id is
---       '0158 (ORD-6), undone: the EHR lab request''s group, copied while 0158 was applied; null on a work item accepted since.';
+--       '0169 (ORD-6), undone: the EHR lab request''s group, copied while 0169 was applied; null on a work item accepted since.';
 --   then post-check all of it. The columns stay (dropping one would
 --   rewrite nothing but would lose the written groups); the ledger row
 --   stays.
@@ -368,23 +374,23 @@
 --   ehr.lab_request_group_fixed()) goes before the next role bootstrap,
 --   not merely in the same release: with the function dropped the REVOKE
 --   fails with 42883 and the bootstrap stops until it goes (Rahman's
---   review of this file, as for 0156's lines).
--- - With 0156's undo (Rahman's review of this file, undo nits; the
+--   review of this file, as for 0166's lines).
+-- - With 0166's undo (Rahman's review of this file, undo nits; the
 --   clinical owner's call on #346's item 6, #258 7241746749). This undo
---   comes first: 0156's undo runs only while 0156 is the newest applied
+--   comes first: 0166's undo runs only while 0166 is the newest applied
 --   file that needs it, and its step 0a refuses while this file is
 --   applied. It takes this file as undone when this file's ledger row is
 --   there, the trigger lab_requests_group_fixed and the function
 --   ehr.lab_request_group_fixed() are gone and lab.validate_work_item() is
 --   back at efac1507, whether the two columns stay or were dropped since;
---   the ledger keeps both rows. So: this undo, then 0156's. Afterwards
---   0156 applies again, and this file again only once its two columns are
+--   the ledger keeps both rows. So: this undo, then 0166's. Afterwards
+--   0166 applies again, and this file again only once its two columns are
 --   dropped (section 0e: a first run finds none of its objects), which
---   loses the groups written. Had 0156's undo run first (before its step
+--   loses the groups written. Had 0166's undo run first (before its step
 --   0a existed, or with it skipped), this undo is still the way back: it
---   puts back 0156's validator, after which 0156 applies again. The
---   suites: name-only-codes runs 0156's whole undo, and 0156 again, after
---   this undo with the columns kept (before_0158, part A), and step 0a
+--   puts back 0166's validator, after which 0166 applies again. The
+--   suites: name-only-codes runs 0166's whole undo, and 0166 again, after
+--   this undo with the columns kept (before_0169, part A), and step 0a
 --   against this file applied and undone (B8e); lab-request-groups runs
 --   this undo, then this file again (A4).
 -- - What live images see after it: Release E's, nothing changes. ORD-6's
@@ -395,9 +401,9 @@
 --   group (0086's body copies nothing), so it shows on its own on the lab
 --   board; earlier work items keep their group.
 --
--- Measured on throwaway PostgreSQL 16 on 0001-0153 and 0156 (e59d6e30's
+-- Measured on throwaway PostgreSQL 16 on 0001-0153 and 0166 (e59d6e30's
 -- builds) with about 20,000 rows of fictional data in each of
--- ehr.lab_requests, lab.work_items and ehr.order_routes (and 0156's other
+-- ehr.lab_requests, lab.work_items and ehr.order_routes (and 0166's other
 -- three tables), analysed; ten runs with a superuser applier and twenty
 -- with a NOSUPERUSER NOBYPASSRLS applier that owns the tables, while
 -- another workload shared the machine:
@@ -437,7 +443,7 @@
 --
 -- 0. Preconditions (catalog reads only; 55000 and nothing applied).
 -- 1. Act as the tables' owner.   2. The locks.
--- 2b. Under the locks: 0156's two CHECKs by their printed form (55000).
+-- 2b. Under the locks: 0166's two CHECKs by their printed form (55000).
 -- 3. G1, the columns.            4. G2, the guard.
 -- 5. G3, the validator.          6. Post-checks (55000).
 -- 7. Comments.
@@ -453,7 +459,7 @@ declare
   guard_made boolean;
   validator_made boolean;
 begin
-  -- a. 0156's marker (0156 alone): both pair CHECKs, by name, validated, on test_code_system and test_code (catalog
+  -- a. 0166's marker (0166 alone): both pair CHECKs, by name, validated, on test_code_system and test_code (catalog
   -- only: printing a CHECK opens its table, so their printed definitions are compared under the locks, section 2b).
   if owner_oid is null or to_regclass('lab.work_items') is null
      or (select count(*) from pg_constraint constraint_row
@@ -466,7 +472,7 @@ begin
                 = (select array_agg(attribute_row.attnum order by attribute_row.attnum) from pg_attribute attribute_row
                     where attribute_row.attrelid = constraint_row.conrelid and not attribute_row.attisdropped
                       and attribute_row.attname in ('test_code_system', 'test_code'))) <> 2 then
-    raise exception using errcode = '55000', message = '0158: 0001-0153 and 0156 must be applied first';
+    raise exception using errcode = '55000', message = '0169: 0001-0153 and 0166 must be applied first';
   end if;
   -- b. The pins: the child validator (one test per work item) and the three readers the validator calls.
   select string_agg(expected.signature, ', ') into mismatch
@@ -480,7 +486,7 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0158: these functions are not as 0001-0156 left them: ' || mismatch;
+    raise exception using errcode = '55000', message = '0169: these functions are not as 0001-0166 left them: ' || mismatch;
   end if;
   -- c. One owner: ehr.lab_requests' owns lab.work_items, ehr.order_routes (section 2 locks it, section 5's compile
   -- opens it) and both validators, and may create in ehr (section 4) and in lab (section 5's CREATE OR REPLACE), so
@@ -500,13 +506,13 @@ begin
      or not has_schema_privilege(owner_oid, 'ehr', 'CREATE') or not has_schema_privilege(owner_oid, 'ehr', 'USAGE')
      or not has_schema_privilege(owner_oid, 'lab', 'CREATE') or not has_schema_privilege(owner_oid, 'lab', 'USAGE') then
     raise exception using errcode = '55000',
-      message = format('0158: %s, the owner of ehr.lab_requests, must own %s and may create in schemas ehr and lab',
+      message = format('0169: %s, the owner of ehr.lab_requests, must own %s and may create in schemas ehr and lab',
         pg_get_userbyid(owner_oid), coalesce(mismatch, 'lab.work_items, ehr.order_routes and both Lab validators'));
   end if;
   if not (applier = owner_oid
           or (pg_has_role(applier, owner_oid, 'USAGE') and pg_has_role(applier, owner_oid, 'SET'))) then
     raise exception using errcode = '55000',
-      message = format('0158: %s must own, or inherit from and be able to SET ROLE to, %s, the owner of '
+      message = format('0169: %s must own, or inherit from and be able to SET ROLE to, %s, the owner of '
         || 'ehr.lab_requests and lab.work_items', current_user, pg_get_userbyid(owner_oid));
   end if;
   -- d. Already applied: everything exactly as section 6 pins it. The trigger by its catalog fields (printing it would
@@ -554,7 +560,7 @@ begin
                                                from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl) entry)
                                     = array['PUBLIC:EXECUTE:false', 'owner:EXECUTE:false']);
   if columns_made and trigger_made and guard_made and validator_made then
-    raise exception using errcode = '55000', message = '0158: already applied';
+    raise exception using errcode = '55000', message = '0169: already applied';
   end if;
   -- e. A first run: none of this file's objects, and 0086's validator as made, with 0018's ACL.
   if exists (select 1 from pg_attribute attribute_row
@@ -576,7 +582,7 @@ begin
                                                     acl.privilege_type, acl.is_grantable::text) as grant_text
                                        from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl) entry)
                             = array['PUBLIC:EXECUTE:false', 'owner:EXECUTE:false']) then
-    raise exception using errcode = '55000', message = '0158: not in the reviewed state';
+    raise exception using errcode = '55000', message = '0169: not in the reviewed state';
   end if;
 end
 $$;
@@ -622,13 +628,13 @@ begin
       -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
       if holding then
         raise exception using errcode = '55P03',
-          message = '0158: ehr.lab_requests, lab.work_items or ehr.order_routes is busy, and this transaction '
+          message = '0169: ehr.lab_requests, lab.work_items or ehr.order_routes is busy, and this transaction '
             || 'already holds an earlier migration''s locks, so it does not wait; nothing applied; run the release '
             || 'again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0158: ehr.lab_requests, lab.work_items or ehr.order_routes stayed busy for 5 seconds; nothing '
+          message = '0169: ehr.lab_requests, lab.work_items or ehr.order_routes stayed busy for 5 seconds; nothing '
             || 'applied; run the release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
@@ -637,7 +643,7 @@ begin
 end
 $locks$;
 
--- 2b. Under the locks: 0156's two pair CHECKs by their printed definitions (pg_get_constraintdef opens the table it
+-- 2b. Under the locks: 0166's two pair CHECKs by their printed definitions (pg_get_constraintdef opens the table it
 -- prints for; both are held by section 2), else 55000 and nothing applied. The names let the catalog's index find the
 -- two rows, and the CASE prints only these two whatever plan is chosen (section 6 likewise).
 do $$
@@ -653,7 +659,7 @@ begin
                   then pg_get_constraintdef(constraint_row.oid)
                        = 'CHECK (((test_code_system IS NULL) = (test_code IS NULL)))'
                   else false end) <> 2 then
-    raise exception using errcode = '55000', message = '0158: 0001-0153 and 0156 must be applied first';
+    raise exception using errcode = '55000', message = '0169: 0001-0153 and 0166 must be applied first';
   end if;
 end
 $$;
@@ -769,7 +775,7 @@ begin
          and attribute_row.atttypid = 'uuid'::regtype and not attribute_row.attnotnull
          and not attribute_row.atthasdef and attribute_row.attidentity = ''
          and attribute_row.attgenerated = '') <> 2 then
-    raise exception using errcode = '55000', message = '0158: request_group_id is not uuid, nullable and without a default on both tables';
+    raise exception using errcode = '55000', message = '0169: request_group_id is not uuid, nullable and without a default on both tables';
   end if;
   -- The guard trigger exactly, by its printed form (events, column list, WHEN and arguments; tgtype alone does not
   -- carry them, 0152:148-155), enabled, calling the guard.
@@ -780,7 +786,7 @@ begin
          and trigger_row.tgfoid = 'ehr.lab_request_group_fixed()'::regprocedure
          and pg_get_triggerdef(trigger_row.oid) = 'CREATE TRIGGER lab_requests_group_fixed BEFORE UPDATE OF '
            || 'request_group_id ON ehr.lab_requests FOR EACH ROW EXECUTE FUNCTION ehr.lab_request_group_fixed()') <> 1 then
-    raise exception using errcode = '55000', message = '0158: the trigger lab_requests_group_fixed is not as made';
+    raise exception using errcode = '55000', message = '0169: the trigger lab_requests_group_fixed is not as made';
   end if;
   -- The guard function: body, owner, invoker, search_path, and an ACL of exactly the owner's EXECUTE (no PUBLIC, and
   -- not an empty ACL).
@@ -796,7 +802,7 @@ begin
                                                               else acl.grantee::regrole::text end,
                                                   acl.privilege_type, acl.is_grantable::text))
                            from aclexplode(proc.proacl) acl) = array['owner:EXECUTE:false']) then
-    raise exception using errcode = '55000', message = '0158: ehr.lab_request_group_fixed() is not as made';
+    raise exception using errcode = '55000', message = '0169: ehr.lab_request_group_fixed() is not as made';
   end if;
   -- The validator: body, owner, definer, search_path, VOLATILE (lab-session-guards.integration.sql:44-57), and its
   -- ACL unchanged (PUBLIC and the owner, EXECUTE).
@@ -813,9 +819,9 @@ begin
                                                  acl.privilege_type, acl.is_grantable::text) as grant_text
                                     from aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl) entry)
                          = array['PUBLIC:EXECUTE:false', 'owner:EXECUTE:false']) then
-    raise exception using errcode = '55000', message = '0158: lab.validate_work_item() is not as made';
+    raise exception using errcode = '55000', message = '0169: lab.validate_work_item() is not as made';
   end if;
-  -- Section 0's pins unchanged, and 0156's two CHECKs.
+  -- Section 0's pins unchanged, and 0166's two CHECKs.
   select string_agg(expected.signature, ', ') into mismatch
     from (values
       ('lab.validate_work_item_child()', '9bc011f7583332dd3de12ce2a8e45753'),
@@ -827,7 +833,7 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if mismatch is not null then
-    raise exception using errcode = '55000', message = '0158: these functions changed: ' || mismatch;
+    raise exception using errcode = '55000', message = '0169: these functions changed: ' || mismatch;
   end if;
   if (select count(*) from pg_constraint constraint_row
        where constraint_row.contype = 'c' and constraint_row.convalidated
@@ -840,17 +846,17 @@ begin
                   then pg_get_constraintdef(constraint_row.oid)
                        = 'CHECK (((test_code_system IS NULL) = (test_code IS NULL)))'
                   else false end) <> 2 then
-    raise exception using errcode = '55000', message = '0158: 0156''s pair CHECKs changed';
+    raise exception using errcode = '55000', message = '0169: 0166''s pair CHECKs changed';
   end if;
 end
 $$;
 
 -- 7. Comments.
 comment on column ehr.lab_requests.request_group_id is
-  '0158 (ORD-6): the group of tests ordered together in one save; null for a test ordered on its own. Made by ehr-api, never taken from a client; fixed once written (lab_requests_group_fixed).';
+  '0169 (ORD-6): the group of tests ordered together in one save; null for a test ordered on its own. Made by ehr-api, never taken from a client; fixed once written (lab_requests_group_fixed).';
 comment on column lab.work_items.request_group_id is
-  '0158 (ORD-6): the EHR lab request''s group, copied by lab.validate_work_item() for a same-facility work item; always null on a routed one.';
+  '0169 (ORD-6): the EHR lab request''s group, copied by lab.validate_work_item() for a same-facility work item; always null on a routed one.';
 comment on function ehr.lab_request_group_fixed() is
-  '0158 (ORD-6): BEFORE UPDATE OF request_group_id on ehr.lab_requests; 55000 LAB_REQUEST_GROUP_FIXED when the group changes (a SET to the same value passes).';
+  '0169 (ORD-6): BEFORE UPDATE OF request_group_id on ehr.lab_requests; 55000 LAB_REQUEST_GROUP_FIXED when the group changes (a SET to the same value passes).';
 
 reset role;

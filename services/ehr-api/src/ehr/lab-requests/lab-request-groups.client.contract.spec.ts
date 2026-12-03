@@ -13,7 +13,7 @@ import { LAB_REQUEST_GROUP_MAX_TESTS } from './lab-request-groups.dto';
 import { LabRequestsService } from './lab-requests.service';
 
 /*
- * ORD-6 (0158): @hid/api-client's group call against ehr-api's own route
+ * ORD-6 (0169): @hid/api-client's group call against ehr-api's own route
  * (the controller, its body pipe, the global pipe and filter; the
  * service faked), so the client and the route agree on the path, the
  * headers, the body and the answer. A staff call: the user's credentials and

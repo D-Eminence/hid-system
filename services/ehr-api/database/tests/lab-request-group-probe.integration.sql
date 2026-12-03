@@ -1,15 +1,15 @@
 \set ON_ERROR_STOP on
--- 0158 (ORD-6, several tests in one lab request): the guard's temporary-table
--- probe. Rollback-only. The probe left 0158 itself (Rahman's nit on the design
+-- 0169 (ORD-6, several tests in one lab request): the guard's temporary-table
+-- probe. Rollback-only. The probe left 0169 itself (Rahman's nit on the design
 -- note, 7167493074; the clinical owner's note 7214746190): in the file it ran
 -- inside the lock window and needed TEMP on the database. It runs here, beside
 -- the migrations, so the staging rehearsal runs it with every database/tests
 -- suite (on its fresh build, on the non-superuser owner's build and on the
 -- restored copy), as the note asks; test/database/lab-request-groups runs the
 -- same cases (B5) with the data path.
--- 1. 0158's guard trigger on ehr.lab_requests, by its printed form, enabled.
+-- 1. 0169's guard trigger on ehr.lab_requests, by its printed form, enabled.
 -- 2. The guard on a temporary table with the column, through a trigger made as
---    0158 makes its own (BEFORE UPDATE OF request_group_id, FOR EACH ROW), so
+--    0169 makes its own (BEFORE UPDATE OF request_group_id, FOR EACH ROW), so
 --    no real row is written: the same group passes (null included); another
 --    group, null, or a group where there was none is refused 55000
 --    LAB_REQUEST_GROUP_FIXED; a SET that does not name the column does not
@@ -24,7 +24,7 @@ begin
          and trigger_row.tgname = 'lab_requests_group_fixed' and trigger_row.tgenabled = 'O'
          and pg_get_triggerdef(trigger_row.oid) = 'CREATE TRIGGER lab_requests_group_fixed BEFORE UPDATE OF '
            || 'request_group_id ON ehr.lab_requests FOR EACH ROW EXECUTE FUNCTION ehr.lab_request_group_fixed()') <> 1 then
-    raise exception '0158 lab request group probe: the trigger lab_requests_group_fixed is not as 0158 makes it';
+    raise exception '0169 lab request group probe: the trigger lab_requests_group_fixed is not as 0169 makes it';
   end if;
 end
 $$;
@@ -80,14 +80,14 @@ begin
     end if;
   end loop;
   if mismatches <> '' then
-    raise exception '0158 lab request group probe failed:%', mismatches;
+    raise exception '0169 lab request group probe failed:%', mismatches;
   end if;
   if (select string_agg(format('%s %s %s', id, coalesce(request_group_id::text, 'null'), note), '|' order by id)
         from lab_request_group_probe)
      is distinct from '1 e58f0000-0000-4000-8000-000000000001 grouped|2 null alone' then
-    raise exception '0158 lab request group probe: a case was not undone';
+    raise exception '0169 lab request group probe: a case was not undone';
   end if;
-  raise notice '0158 lab request group probe: the trigger as made, and 6 cases passed';
+  raise notice '0169 lab request group probe: the trigger as made, and 6 cases passed';
 end
 $$;
 

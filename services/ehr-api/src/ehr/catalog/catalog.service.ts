@@ -39,7 +39,7 @@ export interface CatalogStatus {
   /** Whether a lab request may be saved by its test name only (0166, LAB_REQUEST_NAME_ONLY_ENABLED). */
   labTestNameOnly: boolean;
   /**
-   * Whether several tests may be saved in one lab request (ORD-6, 0158, LAB_REQUEST_GROUPS_ENABLED): the website
+   * Whether several tests may be saved in one lab request (ORD-6, 0169, LAB_REQUEST_GROUPS_ENABLED): the website
    * offers the multi-test form only when it is true. The group route's 503 LAB_REQUEST_GROUPS_UNAVAILABLE stays as a
    * backstop, but through the gateway it is the gateway's 503 UPSTREAM_UNAVAILABLE, so a screen cannot rely on it.
    */

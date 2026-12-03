@@ -209,7 +209,7 @@ describe('ORD-7 catalogue (0149, first slice)', () => {
           await expect(new CatalogService(database, new NameOnlyCodes(true, true), new LabRequestGroups(enabled)).status())
             .resolves.toMatchObject({ labRequestGroups: enabled, labTestNameOnly: true, diagnosisNameOnly: true });
         }
-        // Off unless the module gives it the setting; on its own, not with 0156's settings.
+        // Off unless the module gives it the setting; on its own, not with 0166's settings.
         const { database } = fakeDatabase([statusRow('lab_test'), statusRow('medicine')]);
         await expect(new CatalogService(database, new NameOnlyCodes(true, true)).status())
           .resolves.toMatchObject({ labRequestGroups: false });

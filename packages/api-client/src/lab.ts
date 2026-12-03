@@ -65,7 +65,7 @@ export interface LabWorkItem {
   acceptedAt: string;
   version: number;
   /**
-   * ORD-6 (0158): the EHR order's group, which Lab's validator copied from
+   * ORD-6 (0169): the EHR order's group, which Lab's validator copied from
    * the EHR row (lab-api sends none and takes none), so the board can show a
    * group's tests together. On this facility's own work items only: null for
    * a request ordered on its own; absent on a routed one.

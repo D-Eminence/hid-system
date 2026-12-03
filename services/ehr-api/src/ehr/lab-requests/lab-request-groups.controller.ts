@@ -11,7 +11,7 @@ export class LabRequestGroupsController {
   constructor(private readonly labRequests: LabRequestsService) {}
 
   /**
-   * ORD-6 (0158): several tests in one lab request, one Save. Anyone who may
+   * ORD-6 (0169): several tests in one lab request, one Save. Anyone who may
    * create a lab request (`ehr.lab-request.write`). The body is checked by
    * CreateLabRequestGroupBodyPipe (each test as the single create checks it;
    * tests by name only while LAB_REQUEST_NAME_ONLY_ENABLED is on). One
