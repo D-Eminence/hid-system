@@ -111,8 +111,10 @@
 --   checks would then go in NOT VALID with a follow-up file
 --   (0166:268-269), and this marker would require that follow-up instead.
 --   0154-0165, 0167 and 0168 are not required. Re-measured on #346's
---   ab3c698e: 0166's objects this file pins did not move (the CHECKs'
---   printed form, the child validator's md5, the validator at efac1507).
+--   ab3c698e, and again on its 7434da01 (staging f1c068f9 and 0166) merged
+--   here: 0166's objects this file pins did not move (the CHECKs' printed
+--   form, the child validator's md5, the validator at efac1507), and
+--   release H and I's 0155-0164 replace none of them.
 -- - The pins, md5 of prosrc (a function missing at its signature is a
 --   mismatch): lab.validate_work_item_child() at
 --   9bc011f7583332dd3de12ce2a8e45753, as 0166:768 pins it. Why: its body
@@ -206,25 +208,25 @@
 --   it after 0166. 0166's undo runs only while 0166 is the newest applied
 --   file that needs it, and takes this file as undone once this file's
 --   undo has run (below, "With 0166's undo").
--- - 0168 ORD-11 (built, #345 at 5857690e, where it is booked as
---   0159_order_notices.sql; the line numbers below are that file's) pins
---   lab.validate_work_item() at efac1507 (0159:428, its section 0f), locks
---   neither ehr.lab_requests nor lab.work_items (0159:189-197, :206-209)
---   and reads ehr.lab_requests by id, never request_group_id (0159:136).
+-- - 0168 ORD-11 (built, #345 at 8359b666, booked as 0159) pins
+--   lab.validate_work_item() at efac1507 (0168:749, its section 0 f),
+--   locks neither ehr.lab_requests nor lab.work_items (0168:950-953) and
+--   reads ehr.lab_requests by id, never request_group_id (0168:1752-1753,
+--   :1911-1912).
 --   It ships first, and its 0168 sorts before this file's 0169, as
 --   Rahman's review of this file asked at integration (otherwise a fresh
 --   install would apply this file first and 0168 would refuse on its pin).
 --   So a fresh install meets 0168's pin before this file replaces the
 --   body, and 0168's file does not move. Its suite
 --   does: database/tests/order-notices.integration.sql takes 0168 away and
---   runs it again (pg_temp.take_0159_away(), then :run0159, from case
---   18b, at 5857690e), and on a build that carries this file too every
---   such run stops at 0168's 0f ("a function this migration relies on
---   differs from 0001-0154: lab.validate_work_item() md5 04504d00...").
---   At integration that suite gets what this branch gave 0166's suite
---   (name-only-codes.integration.sql): this file taken back (the undo
---   below, the two columns dropped too) inside a savepoint before its
---   take-away cases, and restored after them. Were the release order ever
+--   runs it again (pg_temp.take_0168_away(), then :run0168, case 18), and
+--   on a build that carries this file too every such run would stop at
+--   0168's 0 f ("a function this migration relies on differs ...:
+--   lab.validate_work_item() md5 04504d00..."). So, as this branch did for
+--   0166's suite (name-only-codes.integration.sql), #345's 8359b666 takes
+--   this file back (the undo below, the two columns dropped too) inside
+--   savepoint before_0169 before those cases, and 18h rolls back to it
+--   (order-notices.integration.sql:2760-2770). Were the release order ever
 --   changed so that this file shipped before 0168, the numbers would change
 --   with it and 0168's pin would move to this file's md5 (above)
 --   (7192223324); its suite would then need no such step, and this file's
@@ -319,10 +321,16 @@
 --   (0019:129), route result reports (0086:10121-10122), and route updates
 --   at commit (deferred, 0086:10116-10117).
 -- - ehr.order_routes, ACCESS SHARE: DDL only.
--- Re-counted on #346's ab3c698e merged here (policies and the functions
--- they call, by name, four levels): no policy reaches ehr.lab_requests,
--- and the 35 policies on the 16 lab tables above join lab.work_items in
--- their own text; none reaches either table through a function.
+-- Re-counted on #346's ab3c698e merged here, and again on its 7434da01
+-- (staging f1c068f9 and 0166) merged here, 478 policies (policies and the
+-- functions they call, by name, four levels): no other table's policy
+-- reaches ehr.lab_requests, and the 35 policies on the 16 lab tables above
+-- join lab.work_items in their own text; none reaches either table
+-- through a function. Release H and I add no policy that reaches either
+-- (Billing's are on its commercial tables); Billing's 0162 adds an AFTER
+-- INSERT trigger on lab.work_items (above), which runs inside Lab's
+-- acceptance insert, so it waits with that insert and adds nothing that
+-- waits.
 -- Not waiting (Rahman): the outbox, imported evidence and observations,
 -- and reads of route result reports. Nor pharmacy-api's reads and writes
 -- or Lab's imported evidence, whose policies look up ehr.order_routes for
@@ -331,8 +339,10 @@
 -- no read waits for (his review of this file confirms it). A chain-table read by a superuser or
 -- BYPASSRLS role runs no policy, so it does not wait; the runtime roles'
 -- reads do (as 0166 says). They wait; none fails unless its own
--- lock_timeout or statement_timeout is shorter than the hold. 0154 and
--- 0165-0168 add no policy on a lab table.
+-- lock_timeout or statement_timeout is shorter than the hold. 0154-0164
+-- and 0166 add no policy on a lab table, and neither do 0165 (its four
+-- are on ehr.catalog_facility_items; #347 at 871b19c0), 0167 (#357 at
+-- 4f69510a) or 0168 (#345 at 8359b666).
 -- The dry-run window (Rahman's point 3). The apply gives each file its own
 -- transaction (apply-migrations.mjs:162-168); the dry run runs every
 -- pending file in one transaction and rolls back at the end (:132-157). So
