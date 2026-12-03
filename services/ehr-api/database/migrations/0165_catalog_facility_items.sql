@@ -312,6 +312,16 @@
 --    adds ten), and the new code on no role; f. the applier owns
 --    ehr.catalog_versions (as 0153 requires). 0149's searches are neither
 --    called nor changed, so they are not pinned.
+--    Stated limits of b (Rahman's re-check of #347, nit 1): step 8 does not
+--    compare these, so after any of them a run still answers "already
+--    applied": a grant option on SELECT; a DO INSTEAD rule on the table (it
+--    would swallow every add); a child table inheriting from it; the table
+--    set UNLOGGED; LEAKPROOF on the write check; a comment; the table's own
+--    foreign-key check triggers (internal) disabled; and any function c pins
+--    but 0152's status replaced (0149's ehr.catalog_search_query,
+--    auth.membership_has_permission, auth.account_id_for_subject, the four
+--    platform.current_* readers and platform.reject_mutation), since c
+--    compares them only on a database without this file (b answers first).
 -- 2. F1-F3. 3. F5 and F4. 4. F6 and F7. 5. F9. 6. F8. 7. Comments.
 -- Step 8's comparisons are one helper, pg_temp.catalog_facility_items_0165_differs(),
 -- made after step 0 for this transaction (as 0090, 0098 and 0100 make
