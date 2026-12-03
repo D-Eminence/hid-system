@@ -18,6 +18,11 @@ class Probe {
   @Get(':id/missing') missing(): never { throw new NotFoundException('missing'); }
   @Get(':id/broken') broken(): never { throw new Error('provider said +2348000000000'); }
   // As NotificationController answers while emergency-contact delivery is switched off.
+  // A coded 5xx: an HttpException (never sent to crash reporting) that the hid.server_problem line still counts.
+  @Get(':id/token') token(): never {
+    throw new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',
+      code: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE', message: 'Workload token unavailable for +2348000000000' });
+  }
   @Get(':id/off') off(): never {
     throw new ServiceUnavailableException({ statusCode: 503, error: 'Service Unavailable',
       code: 'EMERGENCY_CONTACT_DELIVERY_DISABLED', message: 'Emergency-contact delivery is disabled' });
@@ -93,14 +98,27 @@ describe('ServerErrorReportingFilter', () => {
     });
     const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     try {
-      for (const path of ['guarded', 'off', 'missing', 'broken']) await get(`/api/v1/notifications/8f14e45f/${path}`);
+      for (const path of ['guarded', 'token', 'off', 'missing', 'broken']) {
+        await get(`/api/v1/notifications/8f14e45f/${path}`);
+      }
     } finally {
       write.mockRestore();
       log.mockRestore();
     }
-    expect(lines.filter((line) => line.includes('hid.server_problem'))).toEqual([
+    const problems = lines.filter((line) => line.includes('hid.server_problem'));
+    expect(problems).toEqual([
       '{"event":"hid.server_problem","status":503,"code":"UNCODED_SERVER_PROBLEM"}\n',
+      '{"event":"hid.server_problem","status":503,"code":"NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE"}\n',
       '{"event":"hid.server_problem","status":500,"code":"UNCODED_SERVER_PROBLEM"}\n',
     ]);
+    // The same shape the six ProblemDetailsFilters write (ops-log.ts reportServerProblemLine), so one Terraform
+    // pattern { $.event = "hid.server_problem" && $.status >= 500 } serves notification-api too.
+    for (const line of problems) {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      expect(Object.keys(parsed)).toEqual(['event', 'status', 'code']);
+      expect(parsed.status).toEqual(expect.any(Number));
+      expect(String(parsed.code)).toMatch(/^[A-Z][A-Z0-9_]{1,63}$/);
+    }
+    expect(problems.join('')).not.toContain('2348000000000');
   });
 });
