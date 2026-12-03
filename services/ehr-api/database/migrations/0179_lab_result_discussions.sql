@@ -346,21 +346,27 @@
 -- item 2) and on lab.order_route_result_reports (section 1b prints its pair
 -- CHECK, and printing opens the table); then each of their indexes, by
 -- planning a query on each table under a 10 ms lock_timeout (the runner's
--- restored after; 0148:581-593); ROW SHARE NOWAIT on auth.roles and
--- auth.accounts (the foreign key checks of the role rows and the audit
--- rows); ROW EXCLUSIVE NOWAIT on auth.permissions and audit.events (the new
--- rows); SHARE ROW EXCLUSIVE NOWAIT on auth.role_permissions (as 0150, so the
--- role table cannot change between section 1b and the post-checks),
--- lab.result_releases, identity.facilities,
--- identity.staff_facility_memberships and identity.patients (the new
--- table's foreign keys); and last ACCESS EXCLUSIVE NOWAIT on lab.work_items
--- (CREATE POLICY), held to commit for the whole file, so an attempt that
--- waits never holds it. That list is every existing table pg_locks shows
--- before commit, at the strongest mode held, identical with a superuser
--- applier and a NOSUPERUSER NOBYPASSRLS one (the suite compares pg_locks
--- with this paragraph). The note's ROW SHARE on identity.organizations is
--- not taken: audit.events' only foreign key is to auth.accounts on this
--- tree, and nothing in this file opens identity.organizations (measured).
+-- restored after; 0148:581-593); ROW SHARE NOWAIT on auth.roles,
+-- auth.accounts and identity.organizations (the foreign key checks of the
+-- role rows and the audit rows: as 0150 says, the foreign key checks of an
+-- audit row open every table it references at ROW SHARE, even for a null
+-- key, and audit.events references auth.accounts, identity.organizations,
+-- identity.facilities, identity.staff_facility_memberships and
+-- identity.patients); ROW EXCLUSIVE NOWAIT on auth.permissions and
+-- audit.events (the new rows); SHARE ROW EXCLUSIVE NOWAIT on
+-- auth.role_permissions (as 0150, so the role table cannot change between
+-- section 1b and the post-checks), lab.result_releases,
+-- identity.facilities, identity.staff_facility_memberships and
+-- identity.patients (the new table's foreign keys); and last ACCESS
+-- EXCLUSIVE NOWAIT on lab.work_items (CREATE POLICY), held to commit for the
+-- whole file, so an attempt that waits never holds it. That list is every
+-- existing table pg_locks shows before commit, at the strongest mode held,
+-- identical with a superuser applier and a NOSUPERUSER NOBYPASSRLS one (the
+-- suite compares pg_locks with this paragraph). Without the lock step the
+-- audit rows' checks would open identity.organizations and give it back
+-- before commit, so pg_locks at commit does not show it; a session holding
+-- it would still make them wait, and the suite holds it from another
+-- session to show the lock step's busy refusal instead.
 -- Besides those, the new table, its indexes and its TOAST table (ACCESS
 -- EXCLUSIVE); indexes at ACCESS SHARE or ROW SHARE (planning, the key
 -- checks) and the new rows' index entries; audit.events' identity sequence
@@ -471,9 +477,14 @@
 -- 3. The events table and the functions stay, and so does the ledger row.
 --    lab-api and ehr-api can stay: with no active mark, every sensitive or
 --    critical result is hidden, and the finished-visit gate holds.
--- The block locks the event table (SHARE ROW EXCLUSIVE: reads go on, no
--- event is written meanwhile) and the role table NOWAIT, and takes each
--- version's advisory lock without waiting; busy, it refuses (55P03,
+-- The block locks, NOWAIT and before any change, the event table (SHARE
+-- ROW EXCLUSIVE: reads go on, no event is written meanwhile), the role
+-- table, audit.events, and at ROW SHARE every table its rows' foreign key
+-- checks open (even for a null key): lab.result_releases, identity.patients,
+-- identity.facilities and identity.staff_facility_memberships for the
+-- withdrawals, and identity.organizations and auth.accounts for the audit
+-- rows; it takes each version's advisory lock without waiting. So no
+-- statement after the first waits for a lock; busy, it refuses (55P03,
 -- nothing changed): run it again. A mark command that passed its permission
 -- check before the block committed may still write its mark after it, so
 -- the step after it looks for an active mark once more; if one is there,
@@ -487,6 +498,8 @@
 --   begin
 --     lock table lab.result_discussion_events, auth.role_permissions in share row exclusive mode nowait;
 --     lock table audit.events in row exclusive mode nowait;
+--     lock table lab.result_releases, identity.patients, identity.facilities, identity.staff_facility_memberships,
+--       identity.organizations, auth.accounts in row share mode nowait;
 --     for mark in
 --       select latest.* from (select distinct on (event.result_id, event.result_version) event.*
 --                               from lab.result_discussion_events event
@@ -565,11 +578,29 @@
 -- bootstrap fails with 42883 until it goes), and then 0156's undo. After
 -- 0156 applies again, 0179 applies again as written (section 0 finds
 -- nothing of it).
+-- Its locks, all NOWAIT and all before any change. First, ACCESS EXCLUSIVE
+-- on lab.work_items (DROP POLICY), the event table, and the four tables the
+-- event table references: lab.result_releases, identity.facilities,
+-- identity.staff_facility_memberships and identity.patients (dropping the
+-- table drops its foreign keys, and with them their triggers on those
+-- tables, which takes ACCESS EXCLUSIVE on each). Then SHARE ROW EXCLUSIVE on
+-- auth.role_permissions and auth.permissions (the rows it deletes), ROW
+-- SHARE on auth.accounts and identity.organizations (the audit rows'
+-- foreign key checks open them, even for a null key), and ROW EXCLUSIVE on
+-- audit.events (the audit rows). If any of them is busy, the block refuses
+-- at once (55P03 "could not obtain lock", nothing changed): run it again at
+-- a quiet time. Until it commits, every statement that reads or writes
+-- patients, facilities, staff memberships, result releases or work items
+-- waits for it: registration, every staff request that checks a membership,
+-- every patient session, all Lab work and both chats; so does every change
+-- to roles or permissions, and DDL on auth.accounts or
+-- identity.organizations.
 --   do $remove0179$
 --   begin
---     lock table lab.work_items, lab.result_discussion_events in access exclusive mode nowait;
---     lock table auth.role_permissions, auth.permissions, lab.result_releases, identity.facilities,
---       identity.staff_facility_memberships, identity.patients in share row exclusive mode nowait;
+--     lock table lab.work_items, lab.result_discussion_events, lab.result_releases, identity.facilities,
+--       identity.staff_facility_memberships, identity.patients in access exclusive mode nowait;
+--     lock table auth.role_permissions, auth.permissions in share row exclusive mode nowait;
+--     lock table auth.accounts, identity.organizations in row share mode nowait;
 --     lock table audit.events in row exclusive mode nowait;
 --     if exists (select 1 from lab.result_discussion_events) then
 --       raise exception using errcode = '55000',
@@ -983,7 +1014,7 @@ begin
       execute 'select 1 from ehr.lab_requests where false';
       execute 'select 1 from ehr.order_routes where false';
       perform set_config('lock_timeout', runner_lock_timeout, true);
-      lock table auth.roles, auth.accounts in row share mode nowait;
+      lock table auth.roles, auth.accounts, identity.organizations in row share mode nowait;
       lock table auth.permissions, audit.events in row exclusive mode nowait;
       lock table auth.role_permissions, lab.result_releases, identity.facilities, identity.staff_facility_memberships,
         identity.patients in share row exclusive mode nowait;

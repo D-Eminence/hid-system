@@ -289,7 +289,7 @@ test('0179 locks, NOWAIT, every table it opens before it opens one, and lab.work
   assert.deepEqual(statements, [
     ['access share', ['lab.results', 'lab.test_executions', 'lab.work_item_requested_tests', 'lab.accessions',
       'lab.order_route_result_reports', 'ehr.encounters', 'ehr.lab_requests', 'ehr.order_routes']],
-    ['row share', ['auth.roles', 'auth.accounts']],
+    ['row share', ['auth.roles', 'auth.accounts', 'identity.organizations']],
     ['row exclusive', ['auth.permissions', 'audit.events']],
     ['share row exclusive', ['auth.role_permissions', 'lab.result_releases', 'identity.facilities',
       'identity.staff_facility_memberships', 'identity.patients']],
@@ -328,6 +328,52 @@ test('0179 locks, NOWAIT, every table it opens before it opens one, and lab.work
   assert.match(code, /insert into auth\.role_permissions \(role_code, permission_code\) values\n\s+\('clinician', 'lab\.result\.discuss'\), \('doctor', 'lab\.result\.discuss'\);/);
   assert.match(code, /insert into auth\.permissions \(code, description\) values\n\s+\('lab\.result\.discuss', '[^']+'\);/);
   assert.doesNotMatch(code, /on conflict/i);
+});
+
+// The header's undo and removal take every lock they need first, NOWAIT and before any change, so no statement after
+// the first waits (Ola's calls on the hold). The removal's DROP TABLE drops the event table's foreign key triggers on
+// every table it references (ACCESS EXCLUSIVE on each); the undo's rows' foreign key checks open the same tables at ROW
+// SHARE; and every audit row's checks open auth.accounts and identity.organizations at ROW SHARE, even for a null key
+// (0150's reason for the lock step's row share list).
+test('0179\'s undo and removal lock first, NOWAIT, every table they change or their rows\' checks open', async () => {
+  const sql = await readFile(path.join(scripts, '../database/migrations/0179_lab_result_discussions.sql'), 'utf8');
+  const lines = sql.split('\n');
+  const block = (tag) => lines.slice(lines.indexOf(`--   do $${tag}$`) + 1, lines.indexOf(`--   $${tag}$;`))
+    .map((line) => line.replace(/^-- {3}/, '')).join('\n');
+  const locksOf = (body) => [...body.matchAll(/lock table ([^;]+?) in (row share|row exclusive|share row exclusive|access exclusive) mode nowait;/g)]
+    .map(([, tables, mode]) => [mode, tables.split(',').map((name) => name.trim())]);
+  const undo = block('undo0179');
+  const removal = block('remove0179');
+  assert.deepEqual(locksOf(undo), [
+    ['share row exclusive', ['lab.result_discussion_events', 'auth.role_permissions']],
+    ['row exclusive', ['audit.events']],
+    ['row share', ['lab.result_releases', 'identity.patients', 'identity.facilities',
+      'identity.staff_facility_memberships', 'identity.organizations', 'auth.accounts']],
+  ]);
+  assert.deepEqual(locksOf(removal), [
+    ['access exclusive', ['lab.work_items', 'lab.result_discussion_events', 'lab.result_releases', 'identity.facilities',
+      'identity.staff_facility_memberships', 'identity.patients']],
+    ['share row exclusive', ['auth.role_permissions', 'auth.permissions']],
+    ['row share', ['auth.accounts', 'identity.organizations']],
+    ['row exclusive', ['audit.events']],
+  ]);
+  for (const body of [undo, removal]) {
+    // Between begin and the last lock statement, only lock statements.
+    const first = body.indexOf('\nbegin\n') + '\nbegin\n'.length;
+    const last = body.lastIndexOf(' mode nowait;') + ' mode nowait;'.length;
+    assert.equal(body.slice(first, last).replace(/lock table [^;]+? mode nowait;/g, '').trim(), '');
+  }
+  // Every table the event table references, read from its CREATE TABLE, is locked by both blocks.
+  const code = lines.filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const start = code.indexOf('create table lab.result_discussion_events');
+  const table = code.slice(start, code.indexOf('\n);', start));
+  const referenced = [...new Set([...table.matchAll(/references ([a-z_]+\.[a-z_]+)\(/g)].map((found) => found[1]))].sort();
+  assert.deepEqual(referenced, ['identity.facilities', 'identity.patients', 'identity.staff_facility_memberships',
+    'lab.result_releases']);
+  for (const name of referenced) {
+    assert.ok(locksOf(removal)[0][1].includes(name), `the removal holds ${name} at ACCESS EXCLUSIVE before its DROP TABLE`);
+    assert.ok(locksOf(undo).flatMap(([, tables]) => tables).includes(name), `the undo locks ${name} before its rows`);
+  }
 });
 
 // Who wrote an event row (Ola's addendum 7311399070, taking Rahman's should-fix in 7223557280): the runtime commands

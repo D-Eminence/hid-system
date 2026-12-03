@@ -25,7 +25,10 @@
 --    2. the header's removal (before 0156's undo): with no event recorded it
 --       takes 0179 out whole (policy, functions, table, role rows,
 --       permission, ledger row) and 0156's step 0a no longer stops on 0179;
---       0179 then applies again, as written;
+--       0179 then applies again, as written; and each of the header's two
+--       blocks takes every lock it needs first, NOWAIT: while another
+--       session reads identity.patients the removal refuses at once (A2b),
+--       and while one holds it the undo does (A2c), nothing changed;
 --    3. pg_locks before commit against the header's Locks paragraph: every
 --       table 0179 locks, at the strongest mode held, and nothing else;
 --    4. the preconditions refuse, nothing applied: 0156's pair CHECK gone or
@@ -39,7 +42,9 @@
 --       locks (dblink holds lab.accessions): at once, "... so it does not
 --       wait ...", the runner's busy refusal (the 5-second one is proven by
 --       the runner's dry run in the build, as this transaction always holds
---       the locks of the state before 0179).
+--       the locks of the state before 0179); and the same while another
+--       session holds identity.organizations, which only the audit rows'
+--       foreign key checks open (A5b).
 -- B. The data path (#177's suite, sections 3-9b, and the note's changes):
 --    the patient gate, finished visits only (D-F), with Imported paper
 --    records visits, signed and unsigned, never finished (also under a
@@ -372,9 +377,10 @@ select pg_temp.expect('A1m no runtime path writes a system row: the two commands
 -- it) then no longer stops on 0179, and 0179 applies again as written.
 create function pg_temp.remove_0179() returns void language plpgsql as $remove0179$
 begin
-  lock table lab.work_items, lab.result_discussion_events in access exclusive mode nowait;
-  lock table auth.role_permissions, auth.permissions, lab.result_releases, identity.facilities,
-    identity.staff_facility_memberships, identity.patients in share row exclusive mode nowait;
+  lock table lab.work_items, lab.result_discussion_events, lab.result_releases, identity.facilities,
+    identity.staff_facility_memberships, identity.patients in access exclusive mode nowait;
+  lock table auth.role_permissions, auth.permissions in share row exclusive mode nowait;
+  lock table auth.accounts, identity.organizations in row share mode nowait;
   lock table audit.events in row exclusive mode nowait;
   if exists (select 1 from lab.result_discussion_events) then
     raise exception using errcode = '55000',
@@ -435,6 +441,68 @@ end
 $undo0156$;
 grant execute on function pg_temp.remove_0179() to public;
 grant execute on function pg_temp.undo_0156_step_0a() to public;
+-- The header's undo (run in C), the block's body word for word.
+create function pg_temp.undo_0179() returns void language plpgsql as $undo0179$
+declare
+  mark record;
+  withdrawal uuid;
+  undo_reason constant text := 'Withdrawn by the owner-signed undo of 0179';
+  correlation constant text := 'undo-0179-lab-result-discussions';
+begin
+  lock table lab.result_discussion_events, auth.role_permissions in share row exclusive mode nowait;
+  lock table audit.events in row exclusive mode nowait;
+  lock table lab.result_releases, identity.patients, identity.facilities, identity.staff_facility_memberships,
+    identity.organizations, auth.accounts in row share mode nowait;
+  for mark in
+    select latest.* from (select distinct on (event.result_id, event.result_version) event.*
+                            from lab.result_discussion_events event
+                           order by event.result_id, event.result_version, event.event_no desc) latest
+     where latest.kind = 'discussed'
+     order by latest.result_id, latest.result_version
+  loop
+    if not pg_try_advisory_xact_lock(hashtextextended('lab.result_discussion:' || mark.result_id::text || ':'
+                                       || mark.result_version::text, 0)) then
+      raise exception using errcode = '55P03',
+        message = 'undo 0179: a mark or withdrawal is in flight; nothing changed; run the undo again';
+    end if;
+    insert into lab.result_discussion_events (result_id, result_version, patient_id, result_facility_id,
+      event_no, kind, reason_code, reason, actor_kind, idempotency_key, request_sha256, correlation_id)
+    values (mark.result_id, mark.result_version, mark.patient_id, mark.result_facility_id, mark.event_no + 1,
+      'withdrawn', 'other', undo_reason, 'system', 'undo-0179:' || mark.id::text,
+      encode(sha256(convert_to('undo-0179:' || mark.id::text, 'UTF8')), 'hex'), correlation)
+    returning id into withdrawal;
+    insert into audit.events (correlation_id, actor_type, facility_id, patient_id, action, outcome,
+      resource_type, resource_id, purpose_of_use, reason, provenance, source_system, details)
+    values (correlation, 'system', mark.actor_facility_id, mark.patient_id, 'lab.result.discussion.withdraw',
+      'success', 'lab-result', mark.result_id::text, 'healthcare-operations', 'Owner-signed undo of 0179',
+      'migration', 'hid-0179-undo',
+      jsonb_build_object('resultVersion', mark.result_version, 'reasonCode', 'other', 'eventId', withdrawal,
+        'markEventId', mark.id, 'migration', '0179', 'undo', true));
+  end loop;
+  insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
+    purpose_of_use, reason, provenance, source_system, details)
+  select correlation, 'system', 'auth.role-permission.remove', 'success', 'role-permission',
+         grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
+         'Owner-signed undo of 0179', 'migration', 'hid-0179-undo',
+         jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
+           'migration', '0179', 'undo', true)
+    from auth.role_permissions grant_row
+   where grant_row.permission_code = 'lab.result.discuss'
+   order by grant_row.role_code collate "C";
+  delete from auth.role_permissions where (role_code, permission_code) in (('clinician', 'lab.result.discuss'),
+    ('doctor', 'lab.result.discuss'));
+  if exists (select 1 from auth.role_permissions grant_row
+              where grant_row.permission_code = 'lab.result.discuss')
+     or exists (select 1 from (select distinct on (event.result_id, event.result_version) event.kind
+                                 from lab.result_discussion_events event
+                                order by event.result_id, event.result_version, event.event_no desc) latest
+                 where latest.kind = 'discussed') then
+    raise exception using errcode = '55000',
+      message = 'undo 0179: a role row or an active mark is left; nothing changed';
+  end if;
+end
+$undo0179$;
+grant execute on function pg_temp.undo_0179() to public;
 -- The ledger row as the runner writes it, wherever this suite runs (a database built by the runner has it).
 select exists (select 1 from migration.schema_migrations where version = '0179_lab_result_discussions.sql')
   as q179_ledger_row \gset
@@ -468,6 +536,50 @@ select pg_temp.expect('A2 the removal: 0156''s step 0a stopped on 0179, then 017
   || ' | ' || :'q179_removal_rows' || ' | ' || :'LAST_ERROR_MESSAGE' || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint removal;
+
+-- A2b and A2c. Each of the header's two blocks takes every lock it needs first, NOWAIT, so a busy table refuses it at
+-- once and nothing changes. The removal drops the event table, and with it the foreign key triggers on the four
+-- tables it references (ACCESS EXCLUSIVE on each): while another session reads identity.patients, it refuses at
+-- once. The undo's rows' foreign key checks open identity.patients and the other tables they reference at ROW
+-- SHARE: while another session holds identity.patients (ACCESS EXCLUSIVE, as DDL would), it refuses at once. With
+-- the blocks as they were (f44e264a), the removal waited at its DROP TABLE and the undo at its first row's check.
+\if :q179_dblink_available
+select public.dblink_connect('q179_holder',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+savepoint removal_busy;
+select public.dblink_exec('q179_holder', 'begin') as began \gset
+select public.dblink_exec('q179_holder', 'set local lock_timeout = ''10s''') as timed \gset
+select public.dblink_exec('q179_holder', 'do $r$ begin perform 1 from identity.patients limit 1; end $r$') as reading \gset
+set local role :"q179_owner";
+select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removal_busy \gset
+reset role;
+select pg_temp.made() as q179_made_busy \gset
+select public.dblink_exec('q179_holder', 'rollback') as ended \gset
+rollback to savepoint removal_busy;
+select pg_temp.expect('A2b the removal while another session reads identity.patients: refused at once, nothing changed',
+  '55P03 could not obtain lock on relation "identity.patients" | table lab.result_discussion_events | functions 6 | policy 1 | '
+  || 'permission 1 | role rows 2',
+  :'q179_removal_busy' || ' | ' || :'q179_made_busy');
+savepoint undo_locks;
+select public.dblink_exec('q179_holder', 'begin') as began \gset
+select public.dblink_exec('q179_holder', 'set local lock_timeout = ''10s''') as timed \gset
+select public.dblink_exec('q179_holder', 'lock table identity.patients in access exclusive mode') as holding \gset
+set local role :"q179_owner";
+select pg_temp.outcome('select pg_temp.undo_0179()') as q179_undo_locked \gset
+reset role;
+select pg_temp.made() as q179_made_locked \gset
+select public.dblink_exec('q179_holder', 'rollback') as ended \gset
+rollback to savepoint undo_locks;
+select public.dblink_disconnect('q179_holder') as disconnected \gset
+select pg_temp.expect('A2c the undo while another session holds identity.patients: refused at once, nothing changed',
+  '55P03 could not obtain lock on relation "identity.patients" | table lab.result_discussion_events | functions 6 | policy 1 | '
+  || 'permission 1 | role rows 2',
+  :'q179_undo_locked' || ' | ' || :'q179_made_locked');
+\else
+\echo '0179 suite: dblink is not available on this server, so A2b and A2c (the blocks'' locks) are skipped'
+\endif
 
 -- The state before 0179 for this transaction, for A3-A5, by renames and deletes only (DROP would hold every table
 -- the new table references): the table and its indexes, the six functions and the policy under other names, the
@@ -526,7 +638,8 @@ select pg_temp.expect('A3 the locks: the tables and modes 0179''s Locks paragrap
   'applied | audit.events RowExclusiveLock, auth.accounts RowShareLock, auth.permissions RowExclusiveLock, '
   || 'auth.role_permissions ShareRowExclusiveLock, auth.roles RowShareLock, ehr.encounters AccessShareLock, '
   || 'ehr.lab_requests AccessShareLock, ehr.order_routes AccessShareLock, identity.facilities ShareRowExclusiveLock, '
-  || 'identity.patients ShareRowExclusiveLock, identity.staff_facility_memberships ShareRowExclusiveLock, '
+  || 'identity.organizations RowShareLock, identity.patients ShareRowExclusiveLock, '
+  || 'identity.staff_facility_memberships ShareRowExclusiveLock, '
   || 'lab.accessions AccessShareLock, lab.order_route_result_reports AccessShareLock, '
   || 'lab.result_discussion_events AccessExclusiveLock, lab.result_releases ShareRowExclusiveLock, '
   || 'lab.results AccessShareLock, lab.test_executions AccessShareLock, lab.work_item_requested_tests AccessShareLock, '
@@ -707,8 +820,33 @@ select pg_temp.expect('A5 lab.accessions held by another session, and this trans
   'busy refusal: so it does not wait | as made',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
+-- A5b. The same while another session holds identity.organizations (ACCESS EXCLUSIVE, as DDL would). Only the
+-- audit rows' foreign key checks open it, at ROW SHARE even for a null key, and give it back before commit, so A3
+-- would not show it without the lock step; f44e264a did not lock it there, and its audit rows waited for it.
+savepoint busy;
+select pg_temp.before_0179();
+select public.dblink_connect('q179_blocker',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('q179_blocker', 'begin') as began \gset
+select public.dblink_exec('q179_blocker', 'set local lock_timeout = ''10s''') as timed \gset
+select public.dblink_exec('q179_blocker', 'lock table identity.organizations in access exclusive mode') as blocked \gset
+set local role :"q179_owner";
+\set ON_ERROR_STOP off
+:run0179
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint busy;
+select public.dblink_exec('q179_blocker', 'rollback') as ended \gset
+select public.dblink_disconnect('q179_blocker') as disconnected \gset
+select pg_temp.expect('A5b identity.organizations held by another session: 0179 refuses at once, its own busy refusal; '
+  || 'nothing applied',
+  'busy refusal: so it does not wait | as made',
+  pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+  || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 \else
-\echo '0179 suite: dblink is not available on this server, so A5 (the busy refusal) is skipped'
+\echo '0179 suite: dblink is not available on this server, so A5 and A5b (the busy refusals) are skipped'
 \endif
 
 -- B. The data path. Fixtures (#177's, and patient PC for the note's changes). IDs:
@@ -1726,67 +1864,8 @@ select pg_temp.s2('S2-17 identity.demo_story_install(text)', '42501 permission d
   null, 'hid_lab_runtime', 'select identity.demo_story_install(''lrd-suite'')');
 select pg_temp.lrd_outcome('section 10 (S2)');
 
--- C. The undo of 0179's header, as the tables' owner: the block's body word for word (dry-run-attempts.test.mjs
--- compares them).
-create function pg_temp.undo_0179() returns void language plpgsql as $undo0179$
-declare
-  mark record;
-  withdrawal uuid;
-  undo_reason constant text := 'Withdrawn by the owner-signed undo of 0179';
-  correlation constant text := 'undo-0179-lab-result-discussions';
-begin
-  lock table lab.result_discussion_events, auth.role_permissions in share row exclusive mode nowait;
-  lock table audit.events in row exclusive mode nowait;
-  for mark in
-    select latest.* from (select distinct on (event.result_id, event.result_version) event.*
-                            from lab.result_discussion_events event
-                           order by event.result_id, event.result_version, event.event_no desc) latest
-     where latest.kind = 'discussed'
-     order by latest.result_id, latest.result_version
-  loop
-    if not pg_try_advisory_xact_lock(hashtextextended('lab.result_discussion:' || mark.result_id::text || ':'
-                                       || mark.result_version::text, 0)) then
-      raise exception using errcode = '55P03',
-        message = 'undo 0179: a mark or withdrawal is in flight; nothing changed; run the undo again';
-    end if;
-    insert into lab.result_discussion_events (result_id, result_version, patient_id, result_facility_id,
-      event_no, kind, reason_code, reason, actor_kind, idempotency_key, request_sha256, correlation_id)
-    values (mark.result_id, mark.result_version, mark.patient_id, mark.result_facility_id, mark.event_no + 1,
-      'withdrawn', 'other', undo_reason, 'system', 'undo-0179:' || mark.id::text,
-      encode(sha256(convert_to('undo-0179:' || mark.id::text, 'UTF8')), 'hex'), correlation)
-    returning id into withdrawal;
-    insert into audit.events (correlation_id, actor_type, facility_id, patient_id, action, outcome,
-      resource_type, resource_id, purpose_of_use, reason, provenance, source_system, details)
-    values (correlation, 'system', mark.actor_facility_id, mark.patient_id, 'lab.result.discussion.withdraw',
-      'success', 'lab-result', mark.result_id::text, 'healthcare-operations', 'Owner-signed undo of 0179',
-      'migration', 'hid-0179-undo',
-      jsonb_build_object('resultVersion', mark.result_version, 'reasonCode', 'other', 'eventId', withdrawal,
-        'markEventId', mark.id, 'migration', '0179', 'undo', true));
-  end loop;
-  insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
-    purpose_of_use, reason, provenance, source_system, details)
-  select correlation, 'system', 'auth.role-permission.remove', 'success', 'role-permission',
-         grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
-         'Owner-signed undo of 0179', 'migration', 'hid-0179-undo',
-         jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0179', 'undo', true)
-    from auth.role_permissions grant_row
-   where grant_row.permission_code = 'lab.result.discuss'
-   order by grant_row.role_code collate "C";
-  delete from auth.role_permissions where (role_code, permission_code) in (('clinician', 'lab.result.discuss'),
-    ('doctor', 'lab.result.discuss'));
-  if exists (select 1 from auth.role_permissions grant_row
-              where grant_row.permission_code = 'lab.result.discuss')
-     or exists (select 1 from (select distinct on (event.result_id, event.result_version) event.kind
-                                 from lab.result_discussion_events event
-                                order by event.result_id, event.result_version, event.event_no desc) latest
-                 where latest.kind = 'discussed') then
-    raise exception using errcode = '55000',
-      message = 'undo 0179: a role row or an active mark is left; nothing changed';
-  end if;
-end
-$undo0179$;
-grant execute on function pg_temp.undo_0179() to public;
+-- C. The undo of 0179's header, as the tables' owner: the block's body word for word (pg_temp.undo_0179(), made in
+-- A2; dry-run-attempts.test.mjs compares them).
 -- The active marks, each as (result, version, mark event, actor membership); the step after the undo counts them.
 create function pg_temp.active_marks() returns text language sql as $f$
   select coalesce(string_agg(format('%s:%s', latest.result_id, latest.result_version), ',' order by latest.result_id,

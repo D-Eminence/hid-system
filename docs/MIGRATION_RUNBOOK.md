@@ -502,5 +502,9 @@ new owner; otherwise the patient chat gets no Lab result (every result reads as 
 
 **With 0156's undo.** 0156's undo refuses while 0179's ledger row is there. Before 0156's undo, and only while no mark
 or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
-the ledger row; each change audited); then 0179's lines leave `runtime-grants.sql` before the next role bootstrap
+the ledger row; each change audited), taking every lock first, NOWAIT: `lab.work_items`, the event table,
+`lab.result_releases`, `identity.facilities`, `identity.staff_facility_memberships` and `identity.patients` at ACCESS
+EXCLUSIVE until it commits, so registration, every staff request that checks a membership, every patient session, all
+Lab work and both chats wait for it (run it at a quiet time; busy, it refuses with nothing changed); then 0179's lines
+leave `runtime-grants.sql` before the next role bootstrap
 (which otherwise fails, 42883), and then 0156's undo runs. Once any event is recorded, 0179 stays and 0156 is not undone.
