@@ -4088,16 +4088,20 @@ Today the patient chat leaves every sensitive Lab result out outright, and shows
 
 | Method | Path | Who | Permission |
 |---|---|---|---|
-| GET | `/api/v1/lab/patients/:patientId/result-discussions` | staff with a direct-care read grant for the patient | `lab.result.released.read` |
+| GET | `/api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=` | staff with a direct-care read grant for the patient | `lab.result.released.read` |
 | POST | `/api/v1/lab/patients/:patientId/results/:resultId/discussion` | doctors and clinicians with a direct-care write grant (never break-glass) | `lab.result.discuss` |
 | POST | `/api/v1/lab/patients/:patientId/results/:resultId/discussion/withdrawal` | the same | `lab.result.discuss` |
 
 All routes take `X-Purpose-Of-Use: direct-care`; the two POSTs take an `Idempotency-Key`. No Health ID appears in any path, body or answer.
 
-- The list gives the patient's sensitive and critical results this facility can see, newest first, at most 500, each at its last released version, with `gate`, `finishedVisit`, `visibleToPatient` and the latest `discussion`.
+- The list gives the patient's sensitive and critical results this facility can see, newest released first, each at its last released version, with `gate`, `finishedVisit`, `visibleToPatient` and the latest `discussion`.
+- The list comes a page at a time, as `GET /api/v1/lab/imports` pages:
+  - `limit` is 1-100 (50 when omitted);
+  - `cursor` is the previous page's `nextCursor`.
+  A page reads at most 200 of the patient's results and returns the sensitive and critical ones among them. A page can therefore be short, or empty, while `nextCursor` is set. Follow `nextCursor` until it is `null`.
 - `discussion.actorKind` says who wrote the latest event. `staff`: a clinician, `byMembershipId` set. `system`: the owner-signed undo of 0179, which names no member; it is always a withdrawal with `reasonCode` `other`, and `bySystem` holds the words to show, "Withdrawn by the owner-signed undo of 0179".
 - Mark: body `{ "resultVersion": 2 }`. Withdraw: body `{ "resultVersion": 2, "reasonCode": "marked_in_error | not_yet_discussed | wrong_patient | other", "reason": "8-500 characters" }`. The reason is kept in Lab's record only and is never shown back.
-- The types are `@hid/api-client`'s `LabResultDiscussionList`, `LabResultDiscussionRecorded` and `LabResultDiscussionWithdrawn`.
+- The types are `@hid/api-client`'s `LabResultDiscussionListQuery`, `LabResultDiscussionList`, `LabResultDiscussionRecorded` and `LabResultDiscussionWithdrawn`.
 
 ### Errors
 
@@ -4116,6 +4120,7 @@ The live contract's table. The screen needs these:
 
 - **Before this ships:** no button. Sensitive results stay out of the patient chat as today.
 - **After:**
+  - Load the next page with `nextCursor` while it is set. An empty page with a `nextCursor` is not the end.
   - On each result the list returns, show "Discussed with the patient" until marked, then "Discussed with the patient" with the date and "Withdraw".
   - Withdraw asks for the reason code and a reason of 8-500 characters.
   - When `finishedVisit` is false, say "The patient sees this result once the visit is finished."

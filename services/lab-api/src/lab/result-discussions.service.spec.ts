@@ -4,8 +4,9 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
-import { RecordResultDiscussionDto, WITHDRAWAL_REASON_CODES, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { RESULT_DISCUSSION_LIST_LIMIT, ResultDiscussionsService, resultDiscussionProblem } from './result-discussions.service';
+import { ListResultDiscussionsQueryDto, RecordResultDiscussionDto, RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX,
+  WITHDRAWAL_REASON_CODES, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
+import { RESULT_DISCUSSION_PAGE_READ, ResultDiscussionsService, resultDiscussionProblem } from './result-discussions.service';
 
 // Synthetic identifiers only.
 const PATIENT = '5a000000-0000-4000-8000-000000000001';
@@ -166,9 +167,10 @@ describe('Listing the results a clinician may mark', () => {
 
   it('keeps only sensitive or critical results, and is visible to the patient only when discussed and from a finished visit', async () => {
     const s = setup(rows);
-    const { results, truncated } = await s.service.list(staffRequest(), PATIENT);
-    expect(truncated).toBe(false);
-    expect(s.query.mock.calls[0]).toEqual(['select * from lab.list_result_discussions($1)', [PATIENT]]);
+    const { results, nextCursor } = await s.service.list(staffRequest(), PATIENT);
+    expect(nextCursor).toBeNull();
+    // The first page: no cursor, and the page's read of 200 results with the one more that says more follow.
+    expect(s.query.mock.calls[0]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
     expect(results.map(r => r.resultId)).toEqual(['r-hiv', 'r-k', 'r-psa']);
     expect(results[0]).toEqual({ resultId: 'r-hiv', resultVersion: 1, test: { codeSystem: 'http://loinc.org', code: '75622-1', name: 'HIV 1+2 Ab/Ag' },
       releasedAt: '2026-11-01T08:00:00.000Z', gate: { sensitive: true, critical: false }, finishedVisit: true,
@@ -179,29 +181,65 @@ describe('Listing the results a clinician may mark', () => {
     expect(results[2]).toMatchObject({ discussion: { state: 'withdrawn', actorKind: 'staff', byMembershipId: 'membership-a', bySystem: null,
       reasonCode: 'marked_in_error' }, visibleToPatient: false });
     expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      action: 'lab.result.discussion.list', outcome: 'success', patientId: PATIENT, details: { recordCount: 3, truncated: false } }));
+      action: 'lab.result.discussion.list', outcome: 'success', patientId: PATIENT,
+      details: { recordCount: 3, readCount: 4, limit: RESULT_DISCUSSION_PAGE_DEFAULT, nextPage: false } }));
   });
 
-  it('gates every released row the database lists, so an older sensitive result behind 600 newer ones stays listed', async () => {
-    const newer = Array.from({ length: 600 }, (_, n) => ({ ...base, result_id: `r-hb-${n}`, test_code: '718-7',
-      test_name: 'Haemoglobin', abnormal_flag: 'normal' }));
-    const s = setup([...newer, { ...base, result_id: 'r-hiv-old', test_code: '75622-1', test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal' }]);
-    const { results, truncated } = await s.service.list(staffRequest(), PATIENT);
-    expect(results.map(r => r.resultId)).toEqual(['r-hiv-old']);
-    expect(truncated).toBe(false);
-  });
+  describe('pages, as GET lab/imports pages (Ola\'s call S2)', () => {
+    const hb = (n: number) => ({ ...base, result_id: `r-hb-${n}`, test_code: '718-7', test_name: 'Haemoglobin', abnormal_flag: 'normal' });
+    const k = (n: number) => ({ ...base, result_id: `r-k-${n}`, test_code: '2823-3', test_name: 'Potassium', abnormal_flag: 'critical_candidate' });
+    const CURSOR = '5c000000-0000-4000-8000-000000000001';
 
-  it('keeps at most the newest 500 gated results and says it cut', async () => {
-    const gated = Array.from({ length: RESULT_DISCUSSION_LIST_LIMIT + 1 }, (_, n) => ({ ...base, result_id: `r-k-${n}`,
-      test_code: '2823-3', test_name: 'Potassium', abnormal_flag: 'critical_candidate' }));
-    const s = setup(gated);
-    const { results, truncated } = await s.service.list(staffRequest(), PATIENT);
-    expect(RESULT_DISCUSSION_LIST_LIMIT).toBe(500);
-    expect(results).toHaveLength(500);
-    expect(results[499]!.resultId).toBe('r-k-499');
-    expect(truncated).toBe(true);
-    expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      action: 'lab.result.discussion.list', details: { recordCount: 500, truncated: true } }));
+    it('reads at most 200 results a page, and continues after the last one read when none of them is gated', async () => {
+      expect(RESULT_DISCUSSION_PAGE_READ).toBe(200);
+      const s = setup([...Array.from({ length: 200 }, (_, n) => hb(n)), k(200)]);
+      const page = await s.service.list(staffRequest(), PATIENT, { cursor: CURSOR, limit: 10 });
+      expect((s.query.mock.calls[0] as unknown[])[1]).toEqual([PATIENT, CURSOR, 201]);
+      // The 201st row only says that more follow; it is read again by the next page, after the cursor.
+      expect(page).toEqual({ results: [], nextCursor: 'r-hb-199' });
+      expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        details: { recordCount: 0, readCount: 200, limit: 10, nextPage: true } }));
+    });
+
+    it('stops at the limit and continues after the last result it returns when more gated ones followed', async () => {
+      const s = setup([k(0), hb(1), k(2), hb(3), k(4), k(5)]);
+      const page = await s.service.list(staffRequest(), PATIENT, { limit: 2 });
+      expect(page.results.map(r => r.resultId)).toEqual(['r-k-0', 'r-k-2']);
+      expect(page.nextCursor).toBe('r-k-2');
+    });
+
+    it('ends when the database has no more and the gated ones fit the limit, also at exactly the limit', async () => {
+      const s = setup([k(0), hb(1), k(2)]);
+      await expect(s.service.list(staffRequest(), PATIENT, { limit: 2 })).resolves.toMatchObject({ nextCursor: null });
+      const t = setup([...Array.from({ length: 199 }, (_, n) => hb(n)), k(199), hb(200)]);
+      const page = await t.service.list(staffRequest(), PATIENT, { limit: 1 });
+      expect([page.results.map(r => r.resultId), page.nextCursor]).toEqual([['r-k-199'], 'r-k-199']);
+    });
+
+    it('keeps an older gated result behind many newer ordinary ones reachable by following nextCursor', async () => {
+      const all = [...Array.from({ length: 600 }, (_, n) => hb(n)), { ...k(600), result_id: 'r-hiv-old', test_code: '75622-1',
+        test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal' }];
+      // The database's paging: the rows after the cursor (null: from the start), at most the limit.
+      const query = jest.fn(async (sql: string, values: unknown[]) => {
+        if (sql.includes('insert into audit')) return { rows: [] };
+        const [, cursor, limit] = values as [string, string | null, number];
+        const from = cursor === null ? 0 : all.findIndex(row => row.result_id === cursor) + 1;
+        return { rows: all.slice(from, from + limit) };
+      });
+      const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+      const service = new ResultDiscussionsService({ withTransaction: async (_c: unknown, work: (c: unknown) => unknown) => work({ query }) } as never,
+        audit as never);
+      const seen: string[] = []; let cursor: string | undefined; let pages = 0;
+      do {
+        const page = await service.list(staffRequest(), PATIENT, { cursor });
+        seen.push(...page.results.map(r => r.resultId)); cursor = page.nextCursor ?? undefined; pages++;
+      } while (cursor);
+      expect([seen, pages]).toEqual([['r-hiv-old'], 4]);
+    });
+
+    it('takes 50 results a page by default and at most 100', () => {
+      expect([RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX]).toEqual([50, 100]);
+    });
   });
 
   it('shows no discussion for a result never marked', async () => {
@@ -269,7 +307,7 @@ describe('Listing the results a clinician may mark', () => {
     const s = setup([], Object.assign(new Error('PATIENT_ACCESS_DENIED'), { code: '42501' }));
     await expect(s.service.list(staffRequest(), PATIENT)).rejects.toMatchObject({ status: 403, code: 'PATIENT_ACCESS_DENIED' });
     expect(s.audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.list', outcome: 'denied',
-      details: { code: 'PATIENT_ACCESS_DENIED', status: 403 } }));
+      details: { code: 'PATIENT_ACCESS_DENIED', status: 403, limit: RESULT_DISCUSSION_PAGE_DEFAULT, cursor: false } }));
   });
 });
 
@@ -321,6 +359,17 @@ describe('Request bodies (whitelist, forbidNonWhitelisted)', () => {
     expect(await check(RecordResultDiscussionDto, { resultVersion: 1.5 })).toEqual(['resultVersion']);
     expect(await check(RecordResultDiscussionDto, { resultVersion: '1' })).toEqual(['resultVersion']);
     expect(await check(RecordResultDiscussionDto, { resultVersion: 1, note: 'extra' })).toEqual(['note']);
+  });
+
+  it('takes a v4 cursor and a limit of 1 to 100 written in plain digits for the list, as ListLabImportsQueryDto', async () => {
+    expect(await check(ListResultDiscussionsQueryDto, {})).toEqual([]);
+    expect(await check(ListResultDiscussionsQueryDto, { cursor: '5c000000-0000-4000-8000-000000000001', limit: '100' })).toEqual([]);
+    expect(plainToInstance(ListResultDiscussionsQueryDto, { limit: '7' }).limit).toBe(7);
+    for (const limit of ['0', '101', '1.5', '-1', ' 5', 'ten', '1000'])
+      expect([limit, await check(ListResultDiscussionsQueryDto, { limit })]).toEqual([limit, ['limit']]);
+    expect(await check(ListResultDiscussionsQueryDto, { cursor: 'r-k-1' })).toEqual(['cursor']);
+    expect(await check(ListResultDiscussionsQueryDto, { cursor: '5c000000-0000-1000-8000-000000000001' })).toEqual(['cursor']);
+    expect(await check(ListResultDiscussionsQueryDto, { patientId: PATIENT })).toEqual(['patientId']);
   });
 
   it('requires a known reason code and a reason of 8 to 500 characters after trimming for a withdrawal', async () => {

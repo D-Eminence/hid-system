@@ -13651,15 +13651,31 @@ Staff only, at a facility (`X-Facility-Id`), with `X-Purpose-Of-Use:
 direct-care` (any other purpose, emergency included, answers 400
 `PURPOSE_OF_USE_REQUIRED`), never an internal caller. Each answer is sent
 with `Cache-Control: no-store`. The types are `@hid/api-client`'s
-(`LabResultDiscussionList`, `LabResultDiscussionRecorded`,
-`LabResultDiscussionWithdrawn`).
+(`LabResultDiscussionListQuery`, `LabResultDiscussionList`,
+`LabResultDiscussionRecorded`, `LabResultDiscussionWithdrawn`).
 
-`GET /api/v1/lab/patients/:patientId/result-discussions` needs
-`lab.result.released.read` and a direct-care read grant for the patient. It
-lists the patient's gated results this facility can see (its own, and those
-reported back through routes it ordered), each at its last released version
-that is not entered in error, newest first, at most 500 (`truncated` says
-when there were more):
+`GET /api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=`
+needs `lab.result.released.read` and a direct-care read grant for the
+patient. It lists the patient's gated results this facility can see (its
+own, and those reported back through routes it ordered), each at its last
+released version that is not entered in error, newest released first. The
+list comes one page at a time, paged as `GET /api/v1/lab/imports` is (Ola's
+call S2):
+
+- `cursor`: the previous page's `nextCursor`, the id of a result (a v4
+  UUID). Omit it for the first page. A cursor that is not in the list
+  (another patient's result, or one no longer listed) gives an empty last
+  page.
+- `limit`: the most results a page returns, 1-100, 50 when omitted, written
+  in plain digits.
+- A page reads at most 200 of the patient's results after the cursor, in
+  one call of `lab.list_result_discussions(patient, cursor, 201)` (the
+  201st row only says more follow). It returns the gated ones among them,
+  up to `limit`. A page can hold fewer than `limit` results, or none, while
+  `nextCursor` is set: follow `nextCursor` until it is `null`.
+- `nextCursor` is the last result returned when more gated results followed
+  within the 200 read; otherwise it is the 200th result read when the list
+  goes on; otherwise it is `null`.
 
 ```json
 { "results": [ {
@@ -13671,7 +13687,7 @@ when there were more):
     "discussion": { "state": "discussed", "eventNo": 1, "at": "2026-11-02T08:00:00.000Z",
       "actorKind": "staff", "byMembershipId": "uuid", "bySystem": null, "reasonCode": null },
     "visibleToPatient": true } ],
-  "truncated": false }
+  "nextCursor": null }
 ```
 
 - `test`: a test ordered by its name only (0156) has both codes `null`, and
@@ -13742,9 +13758,11 @@ Withdrawing needs no currency check (the safe direction).
 Every call that reaches the database writes one ids-only row from lab-api
 (`lab.result.discussion.list`, `.record` or `.withdraw`; `sourceSystem`
 `lab-api`): in its transaction on success (the version, event number,
-replay, finished visit or reason code; the list's count and cut), and after
+replay, finished visit or reason code; for a list page, the results
+returned and read, the limit and whether a next page follows), and after
 the rollback on a refusal (`outcome` `denied` for a 403, else `failure`,
-with the code and status). Every call also gets the request interceptor's
+with the code and status; for a list page, also the limit and whether a
+cursor was given). Every call also gets the request interceptor's
 row (`lab.result.discussion.list.request`, `.record.request` or
 `.withdraw.request`), with no body; a refusal before the database (the
 permission, the purpose, the key, the body) is in that row only. The event

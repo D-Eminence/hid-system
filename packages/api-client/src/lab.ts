@@ -56,9 +56,9 @@ export interface PatientLabPage {
  * "Discussed with the patient" (migration 0179; owner Q24 b; not live until
  * 0179 is signed and applied). Browser routes through the gateway, staff only,
  * at a facility, under direct care, never an internal caller:
- * - GET /api/v1/lab/patients/:patientId/result-discussions
- *   (lab.result.released.read and a direct-care read grant): a
- *   LabResultDiscussionList;
+ * - GET /api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=
+ *   (lab.result.released.read and a direct-care read grant): one
+ *   LabResultDiscussionList page (LabResultDiscussionListQuery);
  * - POST /api/v1/lab/patients/:patientId/results/:resultId/discussion
  *   (lab.result.discuss, a direct-care write grant, Idempotency-Key), a
  *   LabRecordResultDiscussionInput: 201 LabResultDiscussionRecorded;
@@ -110,10 +110,26 @@ export interface LabResultDiscussionItem {
   visibleToPatient: boolean;
 }
 
-/** Newest first, at most 500; `truncated` says when there were more. */
+/**
+ * GET .../result-discussions query, as GET lab/imports pages: `cursor` is the
+ * previous page's `nextCursor` (omit it for the first page); `limit` is the
+ * most results a page returns, 1-100 (50 when omitted).
+ */
+export interface LabResultDiscussionListQuery {
+  cursor?: string;
+  limit?: number;
+}
+
+/**
+ * One page, newest released first. A page reads at most 200 of the patient's
+ * results at this facility and returns the sensitive or critical ones among
+ * them, so it may hold fewer than its limit, or none, while `nextCursor` is
+ * set: follow `nextCursor` until it is null. A cursor that is not in the list
+ * (another patient's result, or one no longer listed) gives an empty last page.
+ */
 export interface LabResultDiscussionList {
   results: LabResultDiscussionItem[];
-  truncated: boolean;
+  nextCursor: string | null;
 }
 
 export interface LabResultDiscussionRecorded {

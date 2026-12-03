@@ -7,7 +7,8 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import { requireRequestContext, type DataAccessContext, type HidRequest } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
-import { WITHDRAWAL_REASON_CODES, type RecordResultDiscussionDto, type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
+import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES,
+  type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto, type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
 import { isGatedLabResult } from './patient-results.service';
 
 /**
@@ -40,8 +41,16 @@ interface ListRow { result_id: string; result_version: number | string; test_cod
 
 export type ResultDiscussionItem = LabResultDiscussionItem;
 
-/** The most gated results the list returns (newest first); `truncated` says when there were more. */
-export const RESULT_DISCUSSION_LIST_LIMIT = 500;
+/**
+ * The most of the patient's results one page of the list reads (one call of
+ * lab.list_result_discussions, with the one more row that says more follow).
+ * The gate is lab-api's (D-G), so a page reads this many results whatever
+ * their gate, and returns the gated ones among them: a page may hold fewer
+ * than its limit, or none, and still have a next page. Bounded so a page stays
+ * well under lab-api's 15-second statement timeout for a patient with
+ * thousands of results (Ola's call S2; measured in 0179's header).
+ */
+export const RESULT_DISCUSSION_PAGE_READ = 200;
 
 const iso = (value: Date | string) => (value instanceof Date ? value : new Date(value)).toISOString();
 const unavailable = (cause?: unknown) => new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE',
@@ -86,21 +95,36 @@ export function resultDiscussionProblem(error: unknown): DomainProblem {
 export class ResultDiscussionsService {
   constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
 
-  /** GET lab/patients/:patientId/result-discussions: the patient's gated results this facility can see, with their marks. */
-  async list(request: HidRequest, patientId: string): Promise<LabResultDiscussionList> {
+  /**
+   * GET lab/patients/:patientId/result-discussions: one page of the patient's
+   * gated results this facility can see, with their marks, newest released
+   * first, paged as GET lab/imports pages: the cursor is the last result the
+   * previous page read (its nextCursor), and the limit is the most results it
+   * returns. The page reads at most RESULT_DISCUSSION_PAGE_READ of the
+   * patient's results after the cursor and keeps the gated ones; nextCursor is
+   * the last gated result it returns when more gated ones followed within what
+   * it read, else the last result it read when the list goes on, else null.
+   */
+  async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
     const context = this.context(request);
+    const limit = Math.min(Math.max(query.limit ?? RESULT_DISCUSSION_PAGE_DEFAULT, 1), RESULT_DISCUSSION_PAGE_MAX);
+    const cursor = query.cursor ?? null;
     const resource = { resourceType: 'released-result-collection', resourceId: patientId, patientId };
-    return this.audited(context, 'lab.result.discussion.list', resource, {}, async (client) => {
-      // Every released result, newest first: the gate is applied here, so the cut comes after it
-      // (an older sensitive result must not fall behind newer ungated ones).
-      const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1)', [patientId])).rows;
-      const gated = rows.flatMap((row) => {
+    return this.audited(context, 'lab.result.discussion.list', resource, { limit, cursor: cursor !== null }, async (client) => {
+      const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1,$2,$3)',
+        [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
+      const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);
+      const results: LabResultDiscussionItem[] = [];
+      let nextCursor: string | null = null;
+      for (const row of read) {
         const gate = isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag);
-        return gate.sensitive || gate.critical ? [listItem(row, gate)] : [];
-      });
-      const truncated = gated.length > RESULT_DISCUSSION_LIST_LIMIT;
-      const results = truncated ? gated.slice(0, RESULT_DISCUSSION_LIST_LIMIT) : gated;
-      return { value: { results, truncated }, details: { recordCount: results.length, truncated } };
+        if (!gate.sensitive && !gate.critical) continue;
+        if (results.length === limit) { nextCursor = results.at(-1)!.resultId; break; }
+        results.push(listItem(row, gate));
+      }
+      if (nextCursor === null && rows.length > RESULT_DISCUSSION_PAGE_READ) nextCursor = read.at(-1)!.result_id;
+      return { value: { results, nextCursor },
+        details: { recordCount: results.length, readCount: read.length, limit, nextPage: nextCursor !== null } };
     });
   }
 

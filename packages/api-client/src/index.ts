@@ -107,6 +107,7 @@ export type {
   LabResultDiscussionEvent,
   LabResultDiscussionItem,
   LabResultDiscussionList,
+  LabResultDiscussionListQuery,
   LabResultDiscussionReasonCode,
   LabResultDiscussionRecorded,
   LabResultDiscussionWithdrawn,

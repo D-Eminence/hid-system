@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import { AuditAction, RequirePermissions } from '../common/decorators';
 import { requireIdempotencyKey } from '../common/idempotency';
 import type { HidRequest } from '../common/request-context';
-import { RecordResultDiscussionDto, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
+import { ListResultDiscussionsQueryDto, RecordResultDiscussionDto, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
 import { ResultDiscussionsService } from './result-discussions.service';
 
 const uuid = () => new ParseUUIDPipe({ version: '4' });
@@ -20,10 +20,11 @@ const uuid = () => new ParseUUIDPipe({ version: '4' });
 export class ResultDiscussionsController {
   constructor(private readonly discussions: ResultDiscussionsService) {}
 
+  /** One page, paged by cursor and limit as GET lab/imports is (?cursor=<the last page's nextCursor>&limit=1-100). */
   @Get('result-discussions') @Header('Cache-Control', 'no-store')
   @RequirePermissions('lab.result.released.read') @AuditAction('lab.result.discussion.list.request')
-  list(@Param('patientId', uuid()) patientId: string, @Req() request: HidRequest) {
-    return this.discussions.list(request, patientId);
+  list(@Param('patientId', uuid()) patientId: string, @Query() query: ListResultDiscussionsQueryDto, @Req() request: HidRequest) {
+    return this.discussions.list(request, patientId, query);
   }
 
   @Post('results/:resultId/discussion') @HttpCode(201) @Header('Cache-Control', 'no-store')
