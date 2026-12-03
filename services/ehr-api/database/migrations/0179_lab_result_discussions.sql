@@ -158,7 +158,8 @@
 --    owner-signed undo (UNDO, step 1), naming no member, never the mark's
 --    actor ids. No runtime path can write a system row: no role but the
 --    owner holds any privilege on the table and no runtime role is a member
---    of the owner (both post-checked, section 7), the two commands are the
+--    of the owner, with or without INHERIT (a member may SET ROLE to it;
+--    both post-checked, section 7), the two commands are the
 --    only function bodies on this tree that write the table, each writing
 --    'staff' (the suite reads every function body in the database, and
 --    dry-run-attempts.test.mjs every insert in this file), and no trigger
@@ -681,8 +682,8 @@
 --    order_routes_command_read by name, command and roles, and
 --    lab.work_items' forced row-level security; e. one owner of the eleven
 --    tables, an applier that is it or inherits it and may SET ROLE to it,
---    no runtime role a member of it, and that owner's privileges; f. the
---    one-transaction mark.
+--    no runtime role a member of it (with or without INHERIT), and that
+--    owner's privileges; f. the one-transaction mark.
 -- 1. The locks.   1b. Under the locks: order_routes_command_read and 0156's
 --    two pair CHECKs by their printed definitions; the roles and
 --    lab.result.released.read active; no row of lab.result.discuss; both
@@ -907,8 +908,9 @@ begin
     raise exception using errcode = '55000',
       message = format('0179: an object this migration relies on differs from 0001-0154 and 0156: %s', mismatch);
   end if;
-  -- e. One owner, an applier that may act as it, no runtime role a member of it, and that owner's privileges,
-  -- never through a superuser's bypass (production's migrator has none).
+  -- e. One owner, an applier that may act as it, no runtime role a member of it (MEMBER: with or without INHERIT,
+  -- since a member may SET ROLE to it), and that owner's privileges, never through a superuser's bypass (production's
+  -- migrator has none).
   table_owner := (select relation.relowner from pg_class relation where relation.oid = 'lab.results'::regclass);
   select string_agg(missing.what, '; ') into mismatch
     from (
@@ -931,7 +933,7 @@ begin
          and (role_row.rolname like 'hid\_%\_runtime' or role_row.rolname in ('hid_schema_test_runtime',
                 'hid_document_scanner', 'hid_ocr_worker', 'hid_audit_writer', 'hid_event_dispatcher',
                 'hid_event_delivery_commands', 'hid_notification_worker'))
-         and pg_has_role(role_row.oid, table_owner, 'USAGE')
+         and pg_has_role(role_row.oid, table_owner, 'MEMBER')
       union all
       select format('%s lacks %s on schema %s', pg_get_userbyid(table_owner), wanted.privilege, namespace.nspname)
         from (values ('lab', 'CREATE'), ('lab', 'USAGE'), ('ehr', 'USAGE'), ('identity', 'USAGE'),
@@ -1971,14 +1973,15 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = format('0179: an ACL is not this file''s: %s', mismatch);
   end if;
-  -- g. The S2 premise: no runtime role is a member of the owner, so the owner-only policy stays the owner's.
+  -- g. The S2 premise: no runtime role is a member of the owner (MEMBER: a membership without INHERIT still lets a
+  -- role SET ROLE to the owner), so the policy admits the owner alone.
   select string_agg(role_row.rolname, ', ' order by role_row.rolname) into mismatch
     from pg_roles role_row
    where role_row.oid <> table_owner
      and (role_row.rolname like 'hid\_%\_runtime' or role_row.rolname in ('hid_schema_test_runtime',
             'hid_document_scanner', 'hid_ocr_worker', 'hid_audit_writer', 'hid_event_dispatcher',
             'hid_event_delivery_commands', 'hid_notification_worker'))
-     and pg_has_role(role_row.oid, table_owner, 'USAGE');
+     and pg_has_role(role_row.oid, table_owner, 'MEMBER');
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0179: a runtime role is a member of the owner: ' || mismatch;
   end if;

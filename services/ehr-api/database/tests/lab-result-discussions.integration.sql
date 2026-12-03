@@ -21,7 +21,9 @@
 --       default 'staff', the three actor ids nullable, the actor CHECK by
 --       its printed definition; and no runtime path that can write a system
 --       row (every function body in the database that names the table, the
---       two that write it writing 'staff'; no runtime role may insert);
+--       two that write it writing 'staff'; no runtime role may insert, and
+--       none is a MEMBER of the owner, with or without INHERIT, so none may
+--       SET ROLE to it);
 --    2. the header's removal (before 0156's undo): with no event recorded it
 --       takes 0179 out whole (policy, functions, table, role rows,
 --       permission, ledger row) and 0156's step 0a no longer stops on 0179;
@@ -35,7 +37,9 @@
 --       printed otherwise, a code column NOT NULL again, the encounter's
 --       imported_paper_records nullable, a pinned body replaced, a row of
 --       lab.result.discuss (inactive) already there, a doctor code
---       missing; a code another file adds to both roles passes (the tolerant
+--       missing, a runtime role that may SET ROLE to the owner without
+--       inheriting it (A4j: pg_has_role's USAGE misses it, MEMBER does not);
+--       a code another file adds to both roles passes (the tolerant
 --       check), and the roles' codes after are theirs before plus
 --       lab.result.discuss; a second run answers "0179: already applied";
 --    5. the busy refusal while this transaction holds an earlier file's
@@ -276,12 +280,13 @@ select pg_temp.expect('A1f the foreign keys: the one to identity.patients kept (
             constraint_row.confdeltype), ' | ' order by constraint_row.conname)
      from pg_constraint constraint_row
     where constraint_row.conrelid = 'lab.result_discussion_events'::regclass and constraint_row.contype = 'f'));
-select pg_temp.expect('A1g no runtime role is a member of the owner, so the owner-only policy stays the owner''s',
+select pg_temp.expect('A1g no runtime role is a member of the owner (MEMBER: with or without INHERIT, since a member '
+  || 'may SET ROLE to it), so the owner''s policy admits the owner alone',
   'none',
   coalesce((select string_agg(role_row.rolname, ', ') from pg_roles role_row
              where (role_row.rolname like 'hid\_%\_runtime' or role_row.rolname = 'hid_schema_test_runtime')
                and pg_has_role(role_row.oid, (select relowner from pg_class where oid = 'lab.work_items'::regclass),
-                               'USAGE')), 'none'));
+                               'MEMBER')), 'none'));
 select pg_temp.expect('A1h lab.result.discuss: active, for clinician and doctor only; each role''s codes those '
   || '0001-0153 give it plus lab.result.discuss',
   'true | clinician,doctor | clinician 43 doctor 37',
@@ -347,13 +352,14 @@ select pg_temp.expect('A1l who wrote a row: actor_kind text not null default sta
 -- No runtime path can write a system row. Every function in the database (this transaction's own pg_temp helpers
 -- aside) whose body names the table, and what it does with it: only the two commands write it, each writing 'staff'
 -- and never 'system'; no trigger function or other code writes it. No runtime role may insert into it directly (no
--- privilege, A1c; not a member of the owner, A1g), so a system row comes only from code run as the owner by hand:
--- the header's undo (C2).
+-- privilege, A1c) or act as the owner (no runtime role is a MEMBER of it, with or without INHERIT, so none may SET
+-- ROLE to it; A1g), so a system row comes only from code run as the owner by hand: the header's undo (C2).
 select pg_temp.expect('A1m no runtime path writes a system row: the two commands are the only writers, each writing '
-  || 'staff; no runtime role may insert',
+  || 'staff; no runtime role may insert, or SET ROLE to the owner',
   'lab.list_result_discussions(uuid) reads | lab.patient_self_result_gates(uuid) reads | '
   || 'lab.record_result_discussion(uuid,uuid,bigint,text,text) writes staff | '
-  || 'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text) writes staff | insert for none',
+  || 'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text) writes staff | insert for none | '
+  || 'members of the owner: none',
   (select string_agg(proc.oid::regprocedure::text || ' '
             || case when proc.prosrc !~* '(insert\s+into|update|delete\s+from|copy|merge\s+into)\s+lab\.result_discussion_events'
                     then 'reads'
@@ -370,7 +376,16 @@ select pg_temp.expect('A1m no runtime path writes a system row: the two commands
                                              'hid_audit_writer', 'hid_event_dispatcher', 'hid_event_delivery_commands',
                                              'hid_notification_worker'))
                                       and has_table_privilege(role_row.oid, 'lab.result_discussion_events', 'INSERT')),
-                                  'none'));
+                                  'none')
+  || ' | members of the owner: '
+  || coalesce((select string_agg(role_row.rolname, ',' order by role_row.rolname) from pg_roles role_row
+                where (role_row.rolname like 'hid\_%\_runtime' or role_row.rolname in (
+                         'hid_schema_test_runtime', 'hid_document_scanner', 'hid_ocr_worker', 'hid_audit_writer',
+                         'hid_event_dispatcher', 'hid_event_delivery_commands', 'hid_notification_worker'))
+                  and role_row.oid <> (select relowner from pg_class where oid = 'lab.result_discussion_events'::regclass)
+                  and pg_has_role(role_row.oid, (select relowner from pg_class
+                                                  where oid = 'lab.result_discussion_events'::regclass), 'MEMBER')),
+              'none'));
 
 -- A2. The header's removal, before 0156's undo (as the tables' owner, the block's body word for word). With no
 -- event recorded it takes 0179 out whole; 0156's step 0a (its header's block, word for word as 0156's suite runs
@@ -762,6 +777,33 @@ rollback to savepoint tamper;
 select pg_temp.expect('A4g a doctor code 0001-0153 give (ocr.job.start, 0150) missing',
   '55000 0179: the role table is not in the reviewed state (doctor lacks a code 0001-0153 give it); nothing applied',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- A runtime role granted the owner WITH INHERIT FALSE, SET TRUE: it may SET ROLE to the owner, so it may act as it,
+-- though pg_has_role's USAGE (inherited privileges) says no. MEMBER says yes, and 0179 refuses (section 0e; with
+-- USAGE, as f44e264a had it, the check passed).
+savepoint tamper;
+select pg_temp.before_0179();
+grant :"q179_owner" to hid_lab_runtime with inherit false, set true;
+select 'USAGE ' || pg_has_role('hid_lab_runtime', :'q179_owner', 'USAGE') || ', MEMBER '
+       || pg_has_role('hid_lab_runtime', :'q179_owner', 'MEMBER') as q179_usage_member \gset
+set local role :"q179_owner";
+\set ON_ERROR_STOP off
+:run0179
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint tamper;
+-- (hid_lab_api_runtime, the Lab API's login role, is a member of hid_lab_runtime, so of the owner too; the list is
+-- sorted here.)
+select pg_temp.expect('A4j a runtime role that may SET ROLE to the owner without inheriting it: USAGE misses it, '
+  || 'MEMBER does not, and 0179 refuses',
+  format('USAGE false, MEMBER true | 42501 0179: missing privileges: runtime role hid_lab_api_runtime is a member of '
+    || '%1$s; runtime role hid_lab_runtime is a member of %1$s', :'q179_owner'),
+  :'q179_usage_member' || ' | '
+  || (select case when outcome like '42501 0179: missing privileges: %'
+                  then '42501 0179: missing privileges: '
+                       || (select string_agg(item, '; ' order by item)
+                             from regexp_split_to_table(substr(outcome, 33), '; ') item)
+                  else outcome end
+        from pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') outcome));
 -- The tolerant check: a code a later file adds to both roles (as 0160, 0162, 0169, 0173 and 0177 do), here a
 -- stand-in code; 0179 applies, and each role's codes after are its codes before plus lab.result.discuss.
 savepoint tamper;
