@@ -181,7 +181,7 @@ const acceptedMigrations = new Map([
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
-  ['0165_catalog_facility_items.sql', 'c234a4cbabdc96719546363a3d45cd2773414b19f65612240a488d9d5975191e'],
+  ['0165_catalog_facility_items.sql', '657182b016ed201ccb89d667967c40d4d365e81ace22555df1add350fd05efbb'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

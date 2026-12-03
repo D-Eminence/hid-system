@@ -12,6 +12,14 @@
 -- (0163-0164), on staging f1c068f9 (0001-0164). No body this file leaves
 -- or pins names a migration number (only the step 8 helper, dropped at the
 -- end, names the correlation id), so renumbering leaves every pinned md5.
+-- The number is written here in the "0165: " prefix of both busy refusals
+-- (the dry run retries only a file's own number) and of every other
+-- message, the audit rows' correlation id (0165-catalog-facility-items),
+-- source_system (hid-0165) and details.migration, the comments on the
+-- objects and the step 8 helper's name; outside this file in the ledger,
+-- components.json, runtime-grants.sql, the suite, dry-run-attempts.test.mjs
+-- and the rehearsal's audit count (two rows from this file). Release H's
+-- 0155 (Appointments) writes its own hid-0155 rows.
 -- Of the files since 0149 it uses only 0149's and 0152's objects: 0153 to
 -- 0164 are not required. The declaration is signed separately.
 --
