@@ -36,7 +36,7 @@
 --      still loading takes rows (Rahman, #318 finding 2); a diagnosis row
 --      for a medicine list's version is refused (nit 7);
 --   4. the EHR runtime may search and read no table;
---   5. 0157 (Rahman's two ranking fixes after his last look at #320), on a
+--   5. 0167 (Rahman's two ranking fixes after his last look at #320), on a
 --      release of its own: a word whose final s the second attempt drops is
 --      accepted when it or the word as typed is a whole word (fix 1); entries
 --      naming more of q's words, every word and never a code part, come
@@ -52,7 +52,7 @@
 --      "without ..." clause (with starts without), which runs to the next
 --      comma or semicolon or the next word with; any other q counts every
 --      word; and a q shaped like an ICD-11 code (a digit third) counts
---      nothing, so it keeps 0152's order. Cases 5h and 5j fail on 0157's
+--      nothing, so it keeps 0152's order. Cases 5h and 5j fail on 0167's
 --      first body (7ad367c1), and 5h on 0152's; 5i holds on both addenda's
 --      bodies and 7ad367c1's (its last q fails on 0152's), and fails when
 --      the clause is taken out even for a q with the word without; 5k fails
@@ -314,7 +314,7 @@ select pg_temp.expect('2ua the second attempt keeps only entries where each shor
   pg_temp.found('fits', 10) || '|' || pg_temp.found('sweats', 10) || '|' || pg_temp.found('fit', 10) || '|'
   || pg_temp.found('sweat', 10));
 -- A title with its own apostrophe-s is compared as q is, its 's dropped too: typed as written it is still q, and q
--- cut at 100 characters (the first 6 words match all three) still starts it. Since 0157 (fix 2) every word of q
+-- cut at 100 characters (the first 6 words match all three) still starts it. Since 0167 (fix 2) every word of q
 -- ranks, not only the first 6: the other title, which names 14 or 15 of q's words, now comes before QC10, which
 -- names 6 or 7 (before, the shorter QC10 came second).
 select pg_temp.expect('2z a title with its own apostrophe-s, typed as written or cut at 100 characters, comes first',
@@ -411,7 +411,7 @@ select pg_temp.expect('4b the EHR runtime reads no table', '42501',
   left(pg_temp.refusal('select count(*) from ehr.catalog_diagnoses'), 5));
 reset role;
 
--- 5. 0157: Rahman's two ranking fixes (his last look at #320). A release of its own (2026-02, loaded while still
+-- 5. 0167: Rahman's two ranking fixes (his last look at #320). A release of its own (2026-02, loaded while still
 -- loading, then switched live), so the rows above keep their answers. WHO's titles verbatim; the other names of
 -- 2E86.0 are ours, as the seed gives them.
 insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
@@ -500,7 +500,7 @@ select pg_temp.expect('5g a code typed with a space at its dot comes first, thou
   '2A80.1 2A80.0 more=false|2A80.1 2A80.0 more=false',
   pg_temp.found('2A80 1', 10) || '|' || pg_temp.found('2a80.1', 10));
 
--- Ola's addendum to 0157 (#258, from its clinical review): two changes to fix 2's count, which her second addendum
+-- Ola's addendum to 0167 (#258, from its clinical review): two changes to fix 2's count, which her second addendum
 -- narrows (5n-5t, below). A release of its own (2026-03), so the rows above keep their answers. WHO's titles verbatim.
 insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
   values ('c1500000-0000-4000-8000-000000000006', 'diagnosis', '2026-03', repeat('6', 64),
@@ -1045,7 +1045,7 @@ update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-800
 -- NC31.0, the entry meant, 3 (laceration, and foreign and body in its clause), and NC31.1 4 (laceration, of, forearm
 -- and with): NC31.1 comes first, as on 0152 (by its shorter title). Without the "with ..." tail, q has no word with,
 -- so its positive words count in all of each entry's words and NC31.0 comes first (5ae). On 9d770116's body every
--- word counted, and NC31.0 came first for all three. A rule for it is for a later file (Ola: no further 0157 rules).
+-- word counted, and NC31.0 came first for all three. A rule for it is for a later file (Ola: no further 0167 rules).
 select pg_temp.expect('5ag "laceration of forearm w/o foreign body with infection": NC31.1 first (known effect)',
   'NC31.1 NC31.0 more=false|NC31.1 NC31.0 more=false|NC31.0 NC31.1 more=false',
   pg_temp.found('laceration of forearm w/o foreign body with infection', 10) || '|'

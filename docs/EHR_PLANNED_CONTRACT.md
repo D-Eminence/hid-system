@@ -2011,7 +2011,7 @@ first 6, with "w/o", "w.o" and "w/out" read as without and "w/" as with,
 that starts a word of the title or of one of our other names, never a
 part of the code, nor, when `q` has the word with, a word of a "without
 ..." clause; a word of `q`'s own "without ..." clause counts only in such
-a clause of the entry, and the word without itself not at all; 0157),
+a clause of the entry, and the word without itself not at all; 0167),
 then shorter titles.
 
 Example for `q=falciparum`:
@@ -2255,7 +2255,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     disease first, and "fits" finds nothing: fit only starts "Fitting or
     adjustment of ..." entries, which it used to offer, and neither fit nor
     fits is a word of them. "gallstones" finds what "gallstone" finds.
-  - A word that ends in s by itself is kept as typed (0157, Rahman's first
+  - A word that ends in s by itself is kept as typed (0167, Rahman's first
     minor): before, the second attempt cut it to a word no title has
     (thyroiditi, sclerosi, site, uteru), so "hashimotos thyroiditis",
     "hodgkins lymphoma nodular sclerosis", "crohns disease of anastomotic
@@ -2273,7 +2273,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     words not shaped like a code, entries that name more of `q`'s words;
     then shorter titles. A title's own apostrophe-s is compared as `q`'s
     is.
-  - Naming `q`'s words (0157, Rahman's second minor): each word of `q` as
+  - Naming `q`'s words (0167, Rahman's second minor): each word of `q` as
     searched (lower case, split as `q` is, each cut to 40 characters, and
     every word, not only the first 6 that narrow the search) counts when it
     starts a word of the title or of one of our other names, never a part
@@ -2288,7 +2288,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     and the first three keys come before it, so a code typed in any form,
     and a title typed as written, still come first.
   - When `q` has the word with, words in a "without ..." clause do not
-    count (0157, Ola's addenda on hid-system#258, 27 Nov 2026): for a
+    count (0167, Ola's addenda on hid-system#258, 27 Nov 2026): for a
     `q` with the word with (since the fourth addendum, with or without the
     word without), the count reads the entry's words with each "without
     ..." clause taken out first, from the title and from our other names,
@@ -2318,7 +2318,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     JA00.09 (without complication) first. Which entries match, how many
     and `more` do not change, and fix 1's whole-word rule still reads
     every word of the entry.
-  - Words `q` excludes count by polarity (0157, Ola's fourth and last
+  - Words `q` excludes count by polarity (0167, Ola's fourth and last
     addendum, 28 Nov 2026): `q`'s own "without ..." clauses (the word
     without, or "w/o", "w.o" or "w/out" as read below, up to the next `,`
     or `;`, or the next word with, or the end) hold the words the
@@ -2348,7 +2348,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
     word without does not count for it). A `q` with no word without has
     no excluded word, and its count is as before. Which entries match, how
     many and `more` do not change.
-  - Shorthand counts as the word it stands for (0157, Ola's third
+  - Shorthand counts as the word it stands for (0167, Ola's third
     addendum, 27 Nov 2026): for the count only, the text `q`'s words are
     split from (in lower case) reads "w/o", "w.o" and "w/out", with or
     without spaces around the mark and with no letter or digit just
@@ -2576,7 +2576,7 @@ live table is altered.
 - **Not in this slice:** diagnoses by name only and `codeStatus` (with
   the recent read's change for a release switch, above).
 
-### First slice, ranking fixes: Rahman's two minors (0157, draft, not live)
+### First slice, ranking fixes: Rahman's two minors (0167, draft, not live)
 
 Built on 27 Nov 2026 (lane D), on 0152, as the design note on
 hid-system#258 (Ola, 26 Nov 2026, 13:20 UTC) set out, with Ola's addendum
@@ -2597,9 +2597,12 @@ Rahman's last look
 at #320 cleared 0152 to sign and left two ranking minors, to fix before any
 ICD-11 release is activated: the whole-word rule of the second attempt, and
 the count of `q`'s words named (both described in the first slice, above).
-The number 0157 is a booking, given at integration in release order.
+The number was booked as 0157 and is given at integration in release
+order: release J's map (hid-system#258, 7376330388) makes it 0167, after
+0001-0164 (through release I) and lane D's 0165 (ORD-7's facility items)
+and 0166 (names only).
 
-- **Database (0157):** one `create or replace` of
+- **Database (0167):** one `create or replace` of
   `ehr.search_catalog_diagnoses(q, limit)`, with the same columns,
   PL/pgSQL, STABLE, SECURITY DEFINER and `search_path`, all restated, so
   its owner, grants and oid are kept. The body is 0152's but for the two
@@ -2644,12 +2647,12 @@ The number 0157 is a booking, given at integration in release order.
   changes, and no table is locked (PL/pgSQL's body check is syntax only);
   a search in progress finishes on the old body, and the next one uses the
   new.
-  - Preconditions (55000 "0157: …", nothing applied): 0149's versions
-    table and 0152's list and search; "0157: already applied" when the
-    search's body is 0157's (md5 `56ebc86e…`); otherwise the search as
+  - Preconditions (55000 "0167: …", nothing applied): 0149's versions
+    table and 0152's list and search; "0167: already applied" when the
+    search's body is 0167's (md5 `56ebc86e…`); otherwise the search as
     0152 made it (the md5 of its body, `43f331b7…`, PL/pgSQL, SECURITY
     DEFINER, STABLE, its `search_path`, its owner and its columns), and
-    0149's query helper as 0152 pins it. 0153-0156 and 0159 are not
+    0149's query helper as 0152 pins it. 0153-0166 and 0168 are not
     required.
   - Post-checks: the new body's md5, SECURITY DEFINER, STABLE,
     `search_path` and owner; EXECUTE for the owner, the EHR runtime and
@@ -2663,7 +2666,7 @@ The number 0157 is a booking, given at integration in release order.
   check the md5 `43f331b7…`, STABLE, SECURITY DEFINER, `search_path`, owner
   and grants. No table lock.
 - **Known limits** (Ola's addenda: accepted):
-  - Fix 1 and "mumps complications": 0152 found nothing; 0157 offers only
+  - Fix 1 and "mumps complications": 0152 found nothing; 0167 offers only
     1D80.0 Mumps without complication. It is the negation blindness 0152
     already has for "varicella complications", which again puts 1E90.0
     Varicella without complication first, as on 0152 (it has no word with;
@@ -2710,7 +2713,7 @@ The number 0157 is a booking, given at integration in release order.
     (255 on the third addendum's body), and lower than on 0152 in 12;
     without the tail, first in all 85 that match (15 on 0152). The suite's
     case 5ag holds it. A rule for it is for a later file: the fourth
-    addendum is the last 0157 rule.
+    addendum is the last 0167 rule.
   - The word without of `q` never counts (the fourth addendum), so a `q`
     that ends in it or in "w/o", as while typing, loses the third
     addendum's lift: "bipolar type i disorder current episode manic
@@ -2722,7 +2725,7 @@ The number 0157 is a booking, given at integration in release order.
     in 198 (211 on the third addendum's body, 197 on 0152); ending in
     "w/o" (254), in 102 of the 226 that match (162, and 97 on 0152). None
     comes lower than on 0152. No screen calls the search yet.
-  - Four problems 0152 already has in which entries match, outside 0157,
+  - Four problems 0152 already has in which entries match, outside 0167,
     which never changes which entries match (Ola tracks them separately;
     the fix is our other names in #342, or reading `q`'s shorthand in a
     later file):
@@ -2735,10 +2738,10 @@ The number 0157 is a booking, given at integration in release order.
       Calculus in bladder and GB70.0 Calculus of kidney first, and "ca of
       prostate" offers only GA91.3 Calculus of prostate;
     - "1C62.3 hiv", a code and a word, is not a code, so 1C62.2 comes
-      first (the same answer on 0152 and 0157);
+      first (the same answer on 0152 and 0167);
     - "gestational hypertension with proteinuria" matches only "...
       without hypertension" entries (JA22.0, JA22, JA22.2, KA00.1). It has
-      the word with, so 0157 puts JA22.2 Gestational oedema with
+      the word with, so 0167 puts JA22.2 Gestational oedema with
       proteinuria without hypertension first, where 0152 put JA22.0;
       neither is pre-eclampsia.
 - **The first addendum's known effects, as the second addendum resolves
@@ -2779,7 +2782,7 @@ The number 0157 is a booking, given at integration in release order.
   - The code shape took two-word queries such as "type 1", "lung ca",
     "type 3", "type 4", "nose ca" and "cord ca", which kept 0152's order.
     Now only an ICD-11 code's shape does, and those are counted (above).
-- **Known effects of the second addendum's rules** (listed in 0157's PR;
+- **Known effects of the second addendum's rules** (listed in 0167's PR;
   the 2026-01 release, the same on #342's seed; the first two open, the
   third resolved by the third addendum). A `q` with the word with still
   has the clauses taken out, so an entry whose clause names what was
@@ -2827,7 +2830,7 @@ The number 0157 is a booking, given at integration in release order.
     aura" 8A80.0 Migraine without aura second. Now each puts an entry with
     first (1E90.Y, 1F41.Y, PK81.F, 8A80.1), and 8A80.0 comes 4th.
 - **Release:** before the first ICD-11 release is activated. It rides
-  alone, or only with files of 0155-0159 (not 0156, which goes alone),
+  alone, or only with files of 0165-0169 (not 0166, which goes alone),
   never with the sprint's files or 0178-0180 (Rahman's rule for lane D's
   batch, 7167493074 point 3, as Ola's first addendum narrows it). It needs
   no lock.

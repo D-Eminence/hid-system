@@ -1,4 +1,4 @@
--- 0157 Diagnosis search ranking: Rahman's two fixes in the ICD-11 search
+-- 0167 Diagnosis search ranking: Rahman's two fixes in the ICD-11 search
 -- (ORD-9 of the Akos EHR plan, lane D). The planned contract's section
 -- "ORD-9: Diagnosis search on ICD-11, recent diagnoses, and diagnoses by
 -- name only", first slice. Rahman's last look at #320 (hid-system#320, 24
@@ -12,11 +12,13 @@
 -- in the count, and her fourth and last (28 November 2026, 18:50 UTC, from
 -- the third's build) counts the words q excludes by polarity (below).
 -- Written on 0152 (#320).
--- The number is a booking, given at integration in release order; neither
--- function body names 0152 or 0157 (both name only 0149, the helper's file,
--- in comments), so renumbering leaves both md5s. This file requires 0149
--- and 0152 applied (0153-0156 and 0159 are not required). The declaration
--- is signed separately.
+-- The number was booked as 0157 and is given at integration in release
+-- order: release J's map (#258, 7376330388) makes it 0167, after 0001-0164
+-- (through release I) and lane D's 0165 (ORD-7's facility items) and 0166
+-- (names only). Neither function body names 0152 or 0167 (both name only
+-- 0149, the helper's file, in comments), so renumbering leaves both md5s.
+-- This file requires 0149 and 0152 applied (0153-0166 and 0168 are not
+-- required). The declaration is signed separately.
 --
 -- THE GAP. Rahman's two minors, both in ehr.search_catalog_diagnoses only:
 -- 1. The second attempt (when nothing matched) drops a final s from every
@@ -168,13 +170,13 @@
 --    code), but the words' index finds every kept release's matches, and
 --    the scan drops those of the other releases. (0152's header, line 52,
 --    still says "only that release's rows are read"; it stays as signed.)
--- 5. The function's comment names 0152 and 0157 and the new order.
+-- 5. The function's comment names 0152 and 0167 and the new order.
 --
 -- What it does not do: no table, index, trigger, grant or row changes.
 -- 0152's tables, its sealed-release function and ehr.catalog_status() (which
--- 0155 replaces), 0149's helper and its medicine and lab-test searches (so
+-- 0165 replaces), 0149's helper and its medicine and lab-test searches (so
 -- words after the 6th still do not narrow; they only rank), 0153's and
--- 0156's functions (which never call the search), the seed, ehr-api
+-- 0166's functions (which never call the search), the seed, ehr-api
 -- (DIAGNOSES_SQL) and runtime-grants.sql are unchanged.
 --
 -- Known limits (Ola's addenda: accepted, and named in the contract):
@@ -212,8 +214,8 @@
 -- <site> w/o foreign body with ...", with four forms of w/o and three
 -- tails), the entry meant comes first in 45, as on 0152 (255 on
 -- 9d770116), and lower than on 0152 in 12. A rule for it is for a later
--- file (the fourth addendum is the last 0157 rule). Four problems 0152
--- already has in which entries match, outside 0157 (Ola tracks them
+-- file (the fourth addendum is the last 0167 rule). Four problems 0152
+-- already has in which entries match, outside 0167 (Ola tracks them
 -- separately; the fix is our other names in #342, or reading q's shorthand
 -- in a later file): "w/o" makes o a word that must match; ca matches
 -- calculus, so "bladder ca" puts a stone first; "1C62.3 hiv", a code and a
@@ -230,7 +232,7 @@
 -- change (the function's pg_proc row and its comment). A search does not
 -- wait: a call in progress finishes on the old body, and the next call
 -- after the commit uses the new one. Busy refusals: none; every refusal
--- starts with "0157: ".
+-- starts with "0167: ".
 --
 -- Old and new services on this schema: the answer's shape does not change,
 -- and ehr-api is not changed, so either image may run on either schema.
@@ -245,13 +247,13 @@
 --
 -- 0. Preconditions (catalog reads only; 55000 and nothing applied): 0149's
 --    ehr.catalog_versions, 0152's ehr.catalog_diagnoses and the search;
---    "0157: already applied" when the search's body is this file's (its
+--    "0167: already applied" when the search's body is this file's (its
 --    md5); otherwise the search as 0152 made it (the md5 of its body,
 --    PL/pgSQL, SECURITY DEFINER, STABLE, its search_path, the owner of
 --    ehr.catalog_versions and its columns), and 0149's query helper, which
 --    the body calls, as 0152 pins it (the md5 of its body, its owner and its
 --    search_path). Nothing else is required, and other lanes' additions
---    pass. If a file released before 0157 ever replaces the search, the
+--    pass. If a file released before 0167 ever replaces the search, the
 --    first md5 moves to its body's at integration.
 -- 1. The search. 2. Its comment. 3. Post-checks: the body's md5 (this
 --    file's), SECURITY DEFINER, STABLE, its search_path and its owner;
@@ -263,12 +265,12 @@ do $$
 begin
   if to_regclass('ehr.catalog_versions') is null or to_regclass('ehr.catalog_diagnoses') is null
      or to_regprocedure('ehr.search_catalog_diagnoses(text,integer)') is null then
-    raise exception using errcode = '55000', message = '0157: 0149 and 0152 must be applied first';
+    raise exception using errcode = '55000', message = '0167: 0149 and 0152 must be applied first';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure)
      = '56ebc86e8df1db023c9ff6d6dacda94d' then
-    raise exception using errcode = '55000', message = '0157: already applied';
+    raise exception using errcode = '55000', message = '0167: already applied';
   end if;
   -- The search as 0152 made it: its body, language, SECURITY DEFINER, STABLE, search_path, owner and columns.
   if not exists (select 1 from pg_proc proc
@@ -283,7 +285,7 @@ begin
                     and pg_get_function_result(proc.oid)
                         = 'TABLE(code text, title text, matched_name text, list_version text, more boolean)') then
     raise exception using errcode = '55000',
-      message = '0157: ehr.search_catalog_diagnoses is not as 0152 made it';
+      message = '0167: ehr.search_catalog_diagnoses is not as 0152 made it';
   end if;
   -- The body still calls 0149's query helper (the first 6 words, 40 characters, prefix matching, never raw
   -- to_tsquery): its body, owner and search_path, as 0152 pins them.
@@ -294,7 +296,7 @@ begin
                        and proc.proowner = (select relation.relowner from pg_class relation
                                              where relation.oid = 'ehr.catalog_versions'::regclass)
                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
-    raise exception using errcode = '55000', message = '0157: 0149''s query helper is not as made';
+    raise exception using errcode = '55000', message = '0167: 0149''s query helper is not as made';
   end if;
 end
 $$;
@@ -536,7 +538,7 @@ $$;
 
 -- 2. Its comment.
 comment on function ehr.search_catalog_diagnoses(text, integer) is
-  '0152 (ORD-9), 0157 (ORD-9, Rahman''s two ranking fixes, with Ola''s four addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with, a word of a "without ..." clause, which ends at the next comma, semicolon or word with; a word of a "without ..." clause of q itself counts only when it starts a word of such a clause of the entry, and the word without of q not at all), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
+  '0152 (ORD-9), 0167 (ORD-9, Rahman''s two ranking fixes, with Ola''s four addenda): the active ICD-11 release''s entries whose code and title or one other name has a word starting with each word of q (a word-final ''s dropped from q; when nothing matched, once more with a final s dropped from words of 4 or more letters, each word so shortened, or the word as typed, then a whole word of the title or of one other name); the entry whose code q is (with or without its dot, or with spaces at its dot, and with any run of characters that are neither letters nor digits taken off both ends; its own dot stays) first, then a title or other name that is q, then names starting with q, then, for q of 2 or more words (w/o, w.o and w/out read as the word without, and w/ as the word with) not shaped like an ICD-11 code, entries naming more of q''s words (every word of q, not only the first 6, that starts a word of the title or of one other name, never a code part, nor, when q has the word with, a word of a "without ..." clause, which ends at the next comma, semicolon or word with; a word of a "without ..." clause of q itself counts only when it starts a word of such a clause of the entry, and the word without of q not at all), then shorter titles, then A to Z; at most limit (1-25) and whether more matched. 22023 CATALOG_SEARCH_INVALID for q outside 2-100 characters or a limit outside 1-25.';
 
 -- 3. Post-checks.
 do $$
@@ -548,13 +550,13 @@ begin
                     and md5(proc.prosrc) = '56ebc86e8df1db023c9ff6d6dacda94d'
                     and proc.prosecdef and proc.provolatile = 's' and proc.proowner = owner_oid
                     and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
-    raise exception using errcode = '55000', message = '0157: the diagnosis search is not as made';
+    raise exception using errcode = '55000', message = '0167: the diagnosis search is not as made';
   end if;
   if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure
                 and acl.grantee <> proc.proowner
                 and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) not in ('hid_ehr_runtime', 'hid_schema_test_runtime'))) then
-    raise exception using errcode = '55000', message = '0157: the diagnosis search is granted to a role other than the EHR and schema test runtimes';
+    raise exception using errcode = '55000', message = '0167: the diagnosis search is granted to a role other than the EHR and schema test runtimes';
   end if;
   -- CREATE OR REPLACE keeps the grants: each runtime that exists holds EXECUTE (0152 granted it; the preconditions do
   -- not check it, so a runtime that never held it is refused here too, and nothing is applied).
@@ -563,13 +565,13 @@ begin
                 and not exists (select 1 from pg_proc proc, lateral aclexplode(proc.proacl) acl
                                  where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure
                                    and acl.grantee = runtime_role.oid and acl.privilege_type = 'EXECUTE')) then
-    raise exception using errcode = '55000', message = '0157: a runtime does not hold EXECUTE on the diagnosis search';
+    raise exception using errcode = '55000', message = '0167: a runtime does not hold EXECUTE on the diagnosis search';
   end if;
   if not exists (select 1 from pg_proc proc
                   where proc.oid = 'ehr.catalog_search_query(text)'::regprocedure
                     and md5(proc.prosrc) = '8b3c964d6b9f34c557210acfe1f986ff'
                     and proc.proowner = owner_oid and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
-    raise exception using errcode = '55000', message = '0157: 0149''s query helper is not as made';
+    raise exception using errcode = '55000', message = '0167: 0149''s query helper is not as made';
   end if;
 end
 $$;

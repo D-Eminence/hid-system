@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0164",
+    "last": "0167",
     "count": 166,
     "files": [
       {
@@ -731,10 +731,6 @@
         "sha256": "def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa"
       },
       {
-        "name": "0157_diagnosis_search_ranking.sql",
-        "sha256": "a3e5bac7cc14e784a2a36964aaba14e566a1f35a43fb2584afb7bff914ec9866"
-      },
-      {
         "name": "0158_billing_settings_and_price_list.sql",
         "sha256": "c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e"
       },
@@ -761,6 +757,10 @@
       {
         "name": "0164_emergency_department_board_access.sql",
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0167_diagnosis_search_ranking.sql",
+        "sha256": "0a9294ee2672e5c36e37b70ac20fdf90df9f71e3e25437025895fc1fd99f93fc"
       }
     ]
   },
