@@ -1,14 +1,14 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://healthidentitydirectory.com/security/assessments/gateway-alpine-3.24.2-openssl-3.5.9-r1",
+  "@id": "https://healthidentitydirectory.com/security/assessments/gateway-alpine-3.24.2-openssl-3.5.9-r2",
   "author": "HID production runtime applicability assessment",
-  "timestamp": "2026-11-25T00:00:00Z",
-  "version": 2,
-  "hid_expires_at": "2026-12-01T00:00:00Z",
-  "hid_scope": "gateway image only; exact libssl3 and libcrypto3 3.5.9-r1 aarch64 Alpine 3.24.2 purls; original findings retained in grype.raw.json; no risk-acceptance waiver",
+  "timestamp": "2026-12-01T00:00:00Z",
+  "version": 8,
+  "hid_expires_at": "2026-12-12T00:00:00Z",
+  "hid_scope": "gateway image only; exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine 3.24.2 purls; three not_affected statements and two fixed statements (the Alpine 3.5.9-r2 secfixes, which grype's Alpine data does not yet carry); original findings retained in grype.raw.json; no risk-acceptance waiver",
   "hid_bound_files": {
-    "gateway/Dockerfile": "cdd5d45ffa924a0bf7d2d03a2636805884568e66e993d93d8d97d15bf1f4828a",
-    "gateway/nginx.conf.template": "058bffd804832b70daff36d57d6ad71528d2943d8a29e1c24e6a9c6c684691fb",
+    "gateway/Dockerfile": "72b992858f125742fabe12e55f4a3c7781df6754843f6409e962f04a86db0902",
+    "gateway/nginx.conf.template": "f6489c54298dfb8fad8cf73c9a436bee1c84311d19184b62a6d4a201ab9464d1",
     "gateway/proxy-headers.conf": "17f90e70dedbc21f01e24a40f721541e234e91b0dd1907b3e0c9428957ed273e"
   },
   "statements": [
@@ -18,47 +18,15 @@
       },
       "products": [
         {
-          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         },
         {
-          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The affected code is OpenSSL's DANE verification in a TLS client (SSL_dane_enable and SSL_dane_tlsa_add). nginx has no DANE support and never acts as a TLS client here (every upstream is http://), and libapk's manifest run enables no DANE. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25."
-    },
-    {
-      "vulnerability": {
-        "name": "CVE-2026-107493"
-      },
-      "products": [
-        {
-          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
-        },
-        {
-          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
-        }
-      ],
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The affected PEM_X509_INFO_read_bio_ex() failure path is reached only by a caller that passes an existing stack; OpenSSL's own callers pass NULL, and no gateway ELF imports PEM_X509_INFO_*. With no ssl directive nginx loads no certificate file. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25."
-    },
-    {
-      "vulnerability": {
-        "name": "CVE-2026-124709"
-      },
-      "products": [
-        {
-          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
-        },
-        {
-          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
-        }
-      ],
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The affected code is the OpenSSL QUIC server's stream handling (OSSL_QUIC_server_method or SSL_new_listener). nginx has no listen ... quic here and no gateway ELF imports OSSL_QUIC_* or SSL_new_listener. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25."
+      "impact_statement": "The affected code is OpenSSL's DANE verification in a TLS client (SSL_dane_enable and SSL_dane_tlsa_add). nginx has no DANE support and never acts as a TLS client here (every upstream is http://), and libapk's manifest run enables no DANE. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25. Rechecked 2026-12-01 for libssl3 and libcrypto3 3.5.9-r2 (Alpine v3.24/main, built 2026-12-01 06:11 UTC, aports 451182c954b0; aarch64 and x86_64 APKINDEX), pinned in gateway/Dockerfile after Alpine replaced 3.5.9-r1: its secfixes add only CVE-2026-107493 and CVE-2026-124709, its only new patches change crypto/pem/pem_info.c and ssl/quic/quic_stream_map.c and leave this code unchanged, and this CVE stays unfixed in Alpine 3.24. gateway/nginx.conf.template and gateway/proxy-headers.conf are unchanged (one plain-HTTP listen 3000 with no ssl or quic parameter, http:// upstreams only, no load_module), and the nginx 1.30.7-r1, module, njs, apk-tools and ssl_client packages are the same, so their OpenSSL imports are unchanged; moved to 3.5.9-r2 and extended to 2026-12-12, the production runtime assessment policy's own expiry and the latest any finding may carry, as approved by the owner, Q296 A, 2026-12-01."
     },
     {
       "vulnerability": {
@@ -66,15 +34,15 @@
       },
       "products": [
         {
-          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         },
         {
-          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The affected code is OpenSSL's QUIC stack, which queues RETIRE_CONNECTION_ID frames without a limit (upstream openssl/openssl pull 33544). It needs a QUIC connection; nginx has no listen ... quic here, makes no QUIC connection, and no gateway ELF imports OSSL_QUIC_*. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25."
+      "impact_statement": "The affected code is OpenSSL's QUIC stack, which queues RETIRE_CONNECTION_ID frames without a limit (upstream openssl/openssl pull 33544). It needs a QUIC connection; nginx has no listen ... quic here, makes no QUIC connection, and no gateway ELF imports OSSL_QUIC_*. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25. Rechecked 2026-12-01 for libssl3 and libcrypto3 3.5.9-r2 (Alpine v3.24/main, built 2026-12-01 06:11 UTC, aports 451182c954b0; aarch64 and x86_64 APKINDEX), pinned in gateway/Dockerfile after Alpine replaced 3.5.9-r1: its secfixes add only CVE-2026-107493 and CVE-2026-124709, its only new patches change crypto/pem/pem_info.c and ssl/quic/quic_stream_map.c and leave this code unchanged, and this CVE stays unfixed in Alpine 3.24. gateway/nginx.conf.template and gateway/proxy-headers.conf are unchanged (one plain-HTTP listen 3000 with no ssl or quic parameter, http:// upstreams only, no load_module), and the nginx 1.30.7-r1, module, njs, apk-tools and ssl_client packages are the same, so their OpenSSL imports are unchanged; moved to 3.5.9-r2 and extended to 2026-12-12, the production runtime assessment policy's own expiry and the latest any finding may carry, as approved by the owner, Q296 A, 2026-12-01."
     },
     {
       "vulnerability": {
@@ -82,16 +50,46 @@
       },
       "products": [
         {
-          "@id": "pkg:apk/alpine/libssl3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         },
         {
-          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r1?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
         }
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The affected code is CMS and PKCS#7 SignedData verification with CRL checking (upstream openssl/openssl pull 33546). No gateway ELF imports CMS_* or PKCS7_verify, and nothing in the image verifies SignedData. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25."
+      "impact_statement": "The affected code is CMS and PKCS#7 SignedData verification with CRL checking (upstream openssl/openssl pull 33546). No gateway ELF imports CMS_* or PKCS7_verify, and nothing in the image verifies SignedData. The gateway image (nginxinc/nginx-unprivileged@sha256:782bb897..., Alpine 3.24.2, arm64) serves through nginx 1.30.7-r1 with gateway/nginx.conf.template: one plain-HTTP listen 3000 with no ssl or quic parameter, and every proxy_pass target is an http:// *_UPSTREAM value, so nginx never creates a TLS or QUIC session. No load_module directive exists, so the njs, xslt, geoip and image-filter modules are never loaded. The only other OpenSSL user that runs is the entrypoint's apk manifest (libapk imports only digest, PEM key and TLS-client symbols, and makes no network connection there); the wget health check is plain http://127.0.0.1:3000. As rechecked on 2026-11-19, no nginx, module or njs ELF imports OSSL_QUIC_*, CMS_*, PEM_X509_INFO_* or SSL_new_listener. Assessed 2026-11-22; approved by the owner, Q136 A, 2026-11-22. Rechecked 2026-11-25 for libssl3 and libcrypto3 3.5.9-r1 (Alpine v3.24/main, built 2026-11-18, aports 0f4c7e8d0f5f), pinned in gateway/Dockerfile: its only patches fix CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 and CVE-2026-107496 (bss_dgram, AES-GCM-SIV, QUIC CRYPTO frame reassembly, EC key generation) and leave this code unchanged, and the nginx, module, njs, libapk and ssl_client imports are unchanged; moved to 3.5.9-r1 as approved by the owner, Q292 A, 2026-11-25. Rechecked 2026-12-01 for libssl3 and libcrypto3 3.5.9-r2 (Alpine v3.24/main, built 2026-12-01 06:11 UTC, aports 451182c954b0; aarch64 and x86_64 APKINDEX), pinned in gateway/Dockerfile after Alpine replaced 3.5.9-r1: its secfixes add only CVE-2026-107493 and CVE-2026-124709, its only new patches change crypto/pem/pem_info.c and ssl/quic/quic_stream_map.c and leave this code unchanged, and this CVE stays unfixed in Alpine 3.24. gateway/nginx.conf.template and gateway/proxy-headers.conf are unchanged (one plain-HTTP listen 3000 with no ssl or quic parameter, http:// upstreams only, no load_module), and the nginx 1.30.7-r1, module, njs, apk-tools and ssl_client packages are the same, so their OpenSSL imports are unchanged; moved to 3.5.9-r2 and extended to 2026-12-12, the production runtime assessment policy's own expiry and the latest any finding may carry, as approved by the owner, Q296 A, 2026-12-01."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-107493"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+        },
+        {
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in Alpine libssl3 and libcrypto3 3.5.9-r2, the exact packages gateway/Dockerfile pins: aports 3.24-stable commit 451182c954b0df3bb2cfa3072612dddd3563dbe1 (main/openssl: add security patches, 2026-12-01 06:11 UTC) sets pkgrel=2, adds CVE-2026-107493.patch (OpenSSL Project, \"Fix PEM_X509_INFO_read_bio_ex() failure with a caller-supplied stack\", changing only crypto/pem/pem_info.c) and lists CVE-2026-107493 under secfixes 3.5.9-r2; https://secdb.alpinelinux.org/v3.24/main.json (last modified 2026-12-01 09:56:30 UTC) lists it fixed in 3.5.9-r2. Grype 0.120.0 with vulnerability database v6.1.10 built 2026-12-01T06:28:10Z (the latest published at 2026-12-01 10:46 UTC) still reports it on these two packages, only from NVD's CPE range for upstream openssl (>= 3.5.0, < 3.5.10; namespace nvd:cpe, fix state unknown). That database's Alpine data was captured at 2026-12-01 00:28:59 UTC, before the 3.5.9-r2 commit, and has a fixed record for this CVE only for Alpine 3.22 and edge, so no Alpine 3.24 record overrides the CPE match (Alpine 3.24 records such as CVE-2026-107496, fixed in 3.5.9-r1, do override it). This statement records the distribution's fix; it is not an applicability assessment and accepts no risk. It is needed only until grype's Alpine 3.24 data lists the 3.5.9-r2 fix, and it lapses with hid_expires_at in any case. Recorded 2026-12-01 under the owner's Q296 A (pin the fixed OpenSSL where served)."
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-124709"
+      },
+      "products": [
+        {
+          "@id": "pkg:apk/alpine/libssl3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+        },
+        {
+          "@id": "pkg:apk/alpine/libcrypto3@3.5.9-r2?arch=aarch64&distro=alpine-3.24.2&upstream=openssl"
+        }
+      ],
+      "status": "fixed",
+      "status_notes": "Fixed in Alpine libssl3 and libcrypto3 3.5.9-r2, the exact packages gateway/Dockerfile pins: aports 3.24-stable commit 451182c954b0df3bb2cfa3072612dddd3563dbe1 (main/openssl: add security patches, 2026-12-01 06:11 UTC) sets pkgrel=2, adds CVE-2026-124709.patch (OpenSSL Project, \"QUIC: garbage collect deleted streams whose receive part is terminal\", changing only ssl/quic/quic_stream_map.c) and lists CVE-2026-124709 under secfixes 3.5.9-r2; https://secdb.alpinelinux.org/v3.24/main.json (last modified 2026-12-01 09:56:30 UTC) lists it fixed in 3.5.9-r2. Grype 0.120.0 with vulnerability database v6.1.10 built 2026-12-01T06:28:10Z (the latest published at 2026-12-01 10:46 UTC) still reports it on these two packages, only from NVD's CPE range for upstream openssl (>= 3.5.0, < 3.5.10; namespace nvd:cpe, fix state unknown). That database's Alpine data was captured at 2026-12-01 00:28:59 UTC, before the 3.5.9-r2 commit, and has a fixed record for this CVE only for Alpine 3.22 and edge, so no Alpine 3.24 record overrides the CPE match (Alpine 3.24 records such as CVE-2026-107496, fixed in 3.5.9-r1, do override it). This statement records the distribution's fix; it is not an applicability assessment and accepts no risk. It is needed only until grype's Alpine 3.24 data lists the 3.5.9-r2 fix, and it lapses with hid_expires_at in any case. Recorded 2026-12-01 under the owner's Q296 A (pin the fixed OpenSSL where served)."
     }
   ],
-  "hid_owner_approval": "D-Eminence, verbatim in chat on 2026-11-18 at about 12:57 UTC: \"Q99 A\"; D-Eminence, verbatim in chat on 2026-11-22 at about 20:58 UTC: \"Q136 A: approve the gateway OpenVEX for CVE-2026-84786, CVE-2026-107493, CVE-2026-124709, CVE-2026-107494 and CVE-2026-121482 (Alpine libssl3/libcrypto3 3.5.9-r0) in #313, expiring 2026-12-01\"; D-Eminence, verbatim in chat on 2026-11-25 at about 14:15 UTC: \"Q291 A, Q292 A\" (Owner Queue Q291: re-bind the gateway OpenVEX to #339's Dockerfile, and to #336's nginx routes after the coordinator's re-review; Q292: pin libssl3/libcrypto3 3.5.9-r1, retire the statements it fixes and move the rest to 3.5.9-r1, expiring 2026-12-01)"
+  "hid_owner_approval": "D-Eminence, verbatim in chat on 2026-11-18 at about 12:57 UTC: \"Q99 A\"; D-Eminence, verbatim in chat on 2026-11-22 at about 20:58 UTC: \"Q136 A: approve the gateway OpenVEX for CVE-2026-84786, CVE-2026-107493, CVE-2026-124709, CVE-2026-107494 and CVE-2026-121482 (Alpine libssl3/libcrypto3 3.5.9-r0) in #313, expiring 2026-12-01\"; D-Eminence, verbatim in chat on 2026-11-25 at about 14:15 UTC: \"Q291 A, Q292 A\" (Owner Queue Q291: re-bind the gateway OpenVEX to #339's Dockerfile, and to #336's nginx routes after the coordinator's re-review; Q292: pin libssl3/libcrypto3 3.5.9-r1, retire the statements it fixes and move the rest to 3.5.9-r1, expiring 2026-12-01); Q294 A (owner D-Eminence, verbatim in the coordinator's chat, 28 Nov): pin libxml2 2.13.9-r5 and re-bind the gateway OpenVEX; Q296 A (owner D-Eminence, verbatim in the coordinator's chat, 1 Dec): pin the fixed OpenSSL where served; re-review and extend what remains to the policy limit (the owner named 15 Dec; capped at 2026-12-12, the runtime policy's expiry); Q291 A (owner, 25 Nov ~14:15 UTC): re-bound to hid-system#336's nginx.conf.template (c7278db2..., the billing and pharmacy-stock routes) on top of #353's version 5, in backend release I; the statements, purls and expiry are #353's, unchanged; Q300 A (owner D-Eminence, verbatim in the coordinator's chat, 1 Dec ~20:05 UTC): \"Q300 A: approve pinning OpenSSL 3.5.10-r0 in the gateway and re-binding the gateway OpenVEX (v7) to that Dockerfile in release I; the statements stay unchanged until retired.\" Re-bound to the gateway/Dockerfile that pins libssl3 and libcrypto3 3.5.10-r0 (Alpine 3.24 replaced 3.5.9-r2 with 3.5.10-r0 on 2026-12-01; its secfixes list all five CVEs below), in backend release I; the statements, purls and expiry are unchanged and no longer match an installed package; Q299 A (owner D-Eminence, verbatim in the coordinator's chat, 1 Dec ~20:05 UTC): \"Q299 A: approve the gateway passing services' own 503s through on the ehr-api routes (including patient chat and Billing), with the security headers on the gateway's own 503, and re-binding the gateway OpenVEX to the new nginx.conf.template; ship it as a gateway-only release right after release I.\" Re-bound (v8) to the gateway/nginx.conf.template (f6489c54...) in which every location that proxies to ehr-api (= /api/v1/ehr, ^~ /api/v1/ehr/ with its nested staff chat, = /api/v1/ehr/me/chat and Billing's seven ^~ /api/v1/commercial/ locations) sets error_page 502 504 = @upstream_unavailable and @upstream_unavailable repeats the server's four security headers, in a gateway-only release after release I; it still has one plain-HTTP listen 3000 with no ssl or quic parameter, http:// upstreams only and no load_module, so no statement's assessment changes; gateway/Dockerfile and gateway/proxy-headers.conf are unchanged, and the statements, purls and expiry are unchanged"
 }

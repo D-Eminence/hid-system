@@ -225,11 +225,10 @@ begin
   -- ehr.prescriptions), and, once 0159 (ORD-11) is applied, its list and
   -- Seen, ehr.list_order_notices and ehr.mark_order_notice_seen (they read
   -- an order only for the session's own notices: the order-notices suite).
-  -- Where Billing's 0167 is applied too (its zz_billing_stock_and_gate on
-  -- pharmacy.dispensings is there), its acceptance hook,
-  -- commercial.hook_pharmacy_acceptance(), is on the list as well, as
-  -- 0154's 1d accepts it (each lane pinned its own list unconditionally
-  -- before, so 1g failed with both applied; Rahman, 7230720975).
+  -- Billing's 0162 adds its acceptance hook,
+  -- commercial.hook_pharmacy_acceptance(), which reads only the accepted
+  -- prescription's quantity and unit to price its bill line (its suite,
+  -- patient-billing, case 8), as 0154's 1d accepts it.
   perform pg_temp.expect('1g no 0148 body names ehr.prescriptions or the sends table; 0133''s S7 list (with 0154''s readers)',
     (select count(*) from pg_proc proc
       where proc.oid in ('pharmacy.work_item_changes_after_dispensing(uuid[])'::regprocedure,
@@ -237,10 +236,7 @@ begin
         and (proc.prosrc ~* 'ehr\.prescriptions' or proc.prosrc ~* 'own_prescription_sends' or proc.prosrc ~ '0148'))
     || ' | ' || (select string_agg(proc.oid::regprocedure::text, ' ' order by proc.oid::regprocedure::text) from pg_proc proc
                   where proc.prosecdef and proc.prosrc ~* 'ehr\.prescriptions' and proc.proowner = validator_owner),
-    '0 | ' || case when exists (select 1 from pg_trigger trigger_row
-                                 where trigger_row.tgrelid = 'pharmacy.dispensings'::regclass
-                                   and trigger_row.tgname = 'zz_billing_stock_and_gate')
-                   then 'commercial.hook_pharmacy_acceptance() ' else '' end
+    '0 | commercial.hook_pharmacy_acceptance() '
     || 'ehr.list_my_orders(text[],boolean,date,timestamp with time zone,text,uuid,integer) '
     || 'ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer) '
     || 'ehr.mark_order_notice_seen(uuid) '

@@ -236,7 +236,7 @@ begin
   -- (the validator was on it already). Cases 13 and 14 show the readers give
   -- the pharmacist nothing the Pharmacy runtime may not select itself, and
   -- own-facility-pharmacy-lab-work's case 8 that the EHR runtime may not run
-  -- them. Where Billing's 0167 is applied too (its hook on
+  -- them. Where Billing's 0162 is applied too (its hook on
   -- pharmacy.dispensings, zz_billing_stock_and_gate, is there; Rahman's
   -- release-order review of 25 November 2026), its acceptance hook,
   -- commercial.hook_pharmacy_acceptance(), which reads a prescription's
@@ -264,7 +264,7 @@ begin
   -- immutability guard and 0086's route return in origin mode; 0133's claim
   -- and key guard always; 0159's notice to the ordering doctor (AFTER
   -- INSERT, origin), named to fire after the route return; and, only where
-  -- Billing's 0167 is applied, exactly its zz_billing_stock_and_gate as a
+  -- Billing's 0162 is applied, exactly its zz_billing_stock_and_gate as a
   -- seventh (BEFORE INSERT FOR EACH ROW, origin mode; it sorts last of the
   -- BEFORE triggers, so it fires after the validator), which 0154's
   -- precondition g and post-check and 0159's precondition accept, and
