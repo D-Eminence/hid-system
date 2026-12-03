@@ -665,6 +665,34 @@ build role's trust to its own workflows (for example by adding
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
 it).
 
+### Status record for the admin page (AWS)
+
+After the issue, the report job writes a counts-only status record to the SSM
+String parameter `/hid/production/ops/daily-image-rescan`, which the admin
+System health page reads, and puts the CloudWatch metric `HID/Ops`
+`DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
+data as breaching over 36 hours. The record is
+`{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
+no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
+expiry among the approvals the gates enforce: the production runtime
+assessment's `expires_at` and any per-finding `expires_at` still ahead, the
+gateway OpenVEX `hid_expires_at`, and each npm audit exception's `expires_at`.
+The uncovered High and Critical counts travel from the rescan job in its
+published summary, so they are visible in the public run log like the status;
+the issue does not show them.
+
+The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
+(Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
+put that parameter and that metric, and trusts only this workflow's
+`job_workflow_ref` on `staging-novu-ci-20261005`). While the variable is empty,
+the step is skipped with a notice. A failed write is a warning and does not fail
+the report job, so the hand-off check is not affected; the heartbeat alarm
+notices it instead. The report job therefore also has `id-token: write`, with
+the same OIDC-free `run` shell as the rescan job. Its steps run only this
+repository's script and pinned actions, not scanners or image content, but
+its token carries the same branch subject, so the build-role trust narrowing
+above applies to it too.
+
 ### Schedule and gaps
 
 GitHub runs schedules only from the default branch, `main`. The scheduled run

@@ -21,6 +21,8 @@
 //                                   in results.json and the private report.md
 //   publish <dir>                   the public status: run summary and job outputs
 //   issue                           open, update or close the one tracking issue (PUBLIC_SUMMARY)
+//   status-record <file>            the counts-only status for SSM STATUS_PARAMETER (PUBLIC_SUMMARY
+//                                   and the approval expiries in security/)
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -183,13 +185,75 @@ export function renderReport(results, { limit = 60000 } = {}) {
   return lines.join('\n');
 }
 
+// Uncovered findings of one severity across every image, each component, CVE,
+// package and version once. A number only: it never says which.
+export function severityCount(results, severity) {
+  return new Set((results.images ?? []).flatMap(i => (i.uncovered ?? []).filter(f => f.severity === severity)
+    .map(f => [i.component, f.id, f.package, f.version].join('\n')))).size;
+}
+
 // The public status: no component-level findings, CVEs, packages, versions or digests.
 export function publicSummary(results, { detail = 'withheld', key = null, artifact = null } = {}) {
   return { status: overallStatus(results), run_url: results.run_url ?? null, generated_at: results.generated_at ?? null,
     grype_version: results.grype_version ?? null, grype_db_built: results.grype_db_built ?? null,
     scanned: (results.images ?? []).filter(i => !i.error).map(i => i.component),
     not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: i.error })),
-    errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key) };
+    errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key),
+    findings_high: severityCount(results, 'High'), findings_critical: severityCount(results, 'Critical') };
+}
+
+// --- The status record the admin System health page reads (AWS SSM) -----------
+
+// Written by the report job through the single-purpose role in repository variable
+// RESCAN_STATUS_ROLE_ARN. Counts and dates only: no image names, digests, CVEs or reasons.
+export const STATUS_PARAMETER = '/hid/production/ops/daily-image-rescan';
+export const STATUS_METRIC = { namespace: 'HID/Ops', name: 'DailyImageRescanCompleted' };
+const RECORD_STATUSES = new Set(['clean', 'findings', 'incomplete']);
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '../..');
+export const APPROVAL_FILES = { assessment: 'security/production-runtime-assessment.json',
+  vex: 'security/gateway-runtime.vex.json', audit: 'security/npm-audit-exceptions.json' };
+
+// The earliest expiry among the approvals the release gates enforce, so the admin
+// page can warn before the gate starts refusing:
+// - the production runtime assessment's expires_at (the gate refuses every assessed
+//   image after it) and each finding's own expires_at that is still ahead (one already
+//   passed no longer covers its finding, which the rescan then reports itself);
+// - the gateway OpenVEX hid_expires_at;
+// - each npm audit exception's expires_at (00:00 UTC that day; an expired entry fails the audit).
+// A document-level expiry that is missing or unreadable counts as expired now, as the
+// gate refuses it. An absent file approves nothing and is skipped. Null when nothing expires.
+export function approvalsExpireAt({ root = REPO, now = Date.now(), read = file => readFileSync(join(root, file), 'utf8') } = {}) {
+  const load = file => { let text; try { text = read(file); } catch { return undefined; } try { return JSON.parse(text); } catch { return null; } };
+  const instant = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? t : null; };
+  const times = [];
+  const assessment = load(APPROVAL_FILES.assessment);
+  if (assessment !== undefined) {
+    times.push(instant(assessment?.expires_at) ?? now);
+    for (const f of assessment?.findings ?? []) {
+      const t = f && typeof f === 'object' && 'expires_at' in f && f.expires_at !== null ? instant(f.expires_at) : null;
+      if (t !== null && t > now) times.push(t);
+    }
+  }
+  const vex = load(APPROVAL_FILES.vex);
+  if (vex !== undefined) times.push(instant(vex?.hid_expires_at) ?? now);
+  const audit = load(APPROVAL_FILES.audit);
+  if (audit === null) times.push(now);
+  for (const e of audit?.exceptions ?? [])
+    times.push(/^\d{4}-\d{2}-\d{2}$/.test(e?.expires_at ?? '') ? (instant(`${e.expires_at}T00:00:00Z`) ?? now) : now);
+  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+}
+
+const isoOrNull = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+// Exactly the fields of the SSM contract, built from publicSummary(); nothing else passes.
+export function statusRecord(summary, { approvalsExpireAt: expires = null, now = Date.now() } = {}) {
+  return { status: RECORD_STATUSES.has(summary?.status) ? summary.status : 'incomplete',
+    generatedAt: isoOrNull(summary?.generated_at) ?? new Date(now).toISOString(),
+    scannedCount: Array.isArray(summary?.scanned) ? summary.scanned.length : 0,
+    notScannedCount: Array.isArray(summary?.not_scanned) ? summary.not_scanned.length : 0,
+    grypeDbBuilt: isoOrNull(summary?.grype_db_built), approvalsExpireAt: isoOrNull(expires),
+    findingsHigh: count(summary?.findings_high), findingsCritical: count(summary?.findings_critical) };
 }
 
 export const marker = summary => `<!-- daily-image-rescan status:${summary.status} findings:${summary.findings_mac ?? 'unkeyed'} -->`;
@@ -423,6 +487,13 @@ export async function reconcileIssue(summary, api) {
   return { action };
 }
 
+// The summary the rescan job published (PUBLIC_SUMMARY), or, when it died before
+// publishing, an incomplete one.
+export function reportedSummary(env = process.env) {
+  try { const pub = JSON.parse(env.PUBLIC_SUMMARY); if (pub?.status) return pub; } catch {}
+  return publicSummary({ run_url: runUrl(env), images: [], errors: ['the rescan job produced no results'] });
+}
+
 async function main() {
   const [mode, ...args] = process.argv.slice(2);
   if (mode === 'scan') return scan(args[0], args[1]);
@@ -440,11 +511,14 @@ async function main() {
     return;
   }
   if (mode === 'issue') {
-    let pub;
-    try { pub = JSON.parse(process.env.PUBLIC_SUMMARY); if (!pub?.status) throw Error(); }
-    catch { pub = publicSummary({ run_url: runUrl(), images: [], errors: ['the rescan job produced no results'] }); }
-    const outcome = await reconcileIssue(pub, github());
+    const outcome = await reconcileIssue(reportedSummary(), github());
     console.log(`Issue: ${outcome.action}${outcome.number ? ` #${outcome.number}` : ''}`);
+    return;
+  }
+  if (mode === 'status-record') {
+    const record = statusRecord(reportedSummary(), { approvalsExpireAt: approvalsExpireAt() });
+    writeFileSync(args[0], JSON.stringify(record) + '\n');
+    console.log(`Status record: ${JSON.stringify(record)}`);
     return;
   }
   throw Error('Unknown mode');
