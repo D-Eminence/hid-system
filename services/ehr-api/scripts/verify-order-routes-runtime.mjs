@@ -2049,20 +2049,9 @@ try {
     body, key === null ? {} : { key });
   const routeVersion = async (who, base, routeId) => expectStatus(await call(base, who, 'GET',
     `/${base === lab ? 'lab' : 'pharmacy'}/order-routes/${routeId}`), 200, 'route').version;
-  const myLabResultsNow = async () => expectStatus(await http(lab, 'GET', '/lab/internal/me/released-results', {
+  const myLabResults = async () => expectStatus(await http(lab, 'GET', '/lab/internal/me/released-results', {
     cookie: patientSession.cookie, headers: { 'x-hid-internal-caller': 'ehr-api', 'x-hid-service-token': tokens.lab } }), 200,
   'the patient\'s released results').records.map(record => record.id);
-  // "Discussed with the patient" (0179, D-F): the patient reads a released Lab result only from a finished visit. The
-  // doctor's visit stays open for this verifier's later orders, so each read of the patient's results finishes it for
-  // that read only (owner SQL, triggers off, as the expiry above) and then puts its status and end back.
-  const myLabResults = async () => {
-    const visit = await one('select status, ended_at from ehr.encounters where id = $1', [encounter.id]);
-    await age(`update ehr.encounters set status = 'completed', ended_at = greatest(started_at, clock_timestamp())
-      where id = $1`, [encounter.id]);
-    try { return await myLabResultsNow(); } finally {
-      await age('update ehr.encounters set status = $2, ended_at = $3 where id = $1', [encounter.id, visit.status, visit.ended_at]);
-    }
-  };
   const wpCounts = async routeId => one(`select
       (select count(*)::int from ehr.order_route_wrong_patient_reports where route_id = $1) as reports,
       (select state from ehr.order_routes where id = $1) as state,
@@ -2101,7 +2090,16 @@ try {
     reason: 'Verified by a second laboratory member' }, { key: freshKey('verify') }), 201, 'verify W1');
   expectStatus(await labCall(wpLabAdmin, 'POST', `/results/${wpResultId}/release`, { expectedResultVersion: 1, occurredAt: now(),
     reason: 'Released to the ordering facility' }, { key: freshKey('release') }), 201, 'release W1');
-  assert(!(await myLabResultsNow()).includes(wpResultId), 'a result from a visit still in progress reached the patient');
+  // "Discussed with the patient" (0179, D-F): the patient reads a released Lab result only from a finished visit.
+  // While the doctor's visit is in progress the result is withheld; the doctor then finishes the visit through the
+  // product (in progress to completed, with its end time, the fixed reason). Orders may still be added to and sent
+  // from a completed visit (visit-guard refuses only a visit entered in error), so this verifier's later orders go on.
+  assert(!(await myLabResults()).includes(wpResultId), 'a result from a visit still in progress reached the patient');
+  const openVisit = expectStatus(await ehrCall(doctor, 'GET', enc), 200, 'the doctor\'s visit');
+  assert.equal(openVisit.status, 'in_progress');
+  const finishedVisit = expectStatus(await ehrCall(doctor, 'PATCH', enc, { expectedRowVersion: Number(openVisit.rowVersion),
+    status: 'completed', endedAt: now() }), 200, 'finish the doctor\'s visit');
+  assert.equal(finishedVisit.status, 'completed');
   assert(await myLabResults().then(ids => ids.includes(wpResultId)), 'the released result is not in the patient\'s record');
   // Refusals, each writing nothing: a stale version (the release moved it), the receive-only member with a
   // result to withdraw, no Idempotency-Key, a note too short once trimmed, another laboratory.
