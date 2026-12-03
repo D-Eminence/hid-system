@@ -7,6 +7,9 @@
 // dpkg records, and fails if any of their libraries is left. It executes the pinned
 // Distroless busybox from a read-only bind mount with no network, so nothing from the
 // busybox image enters the image and the base layers stay byte-identical to the digest.
+// distrolessBusybox is the static-debian13 :debug tag as resolved on 2026-12-03 (the
+// only static-debian13 variant with /busybox; :latest was sha256:4c2cd1de... and has
+// none), so a repin must take the :debug digest again and be re-reviewed.
 import assert from 'node:assert/strict'
 
 export const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34'
@@ -28,12 +31,28 @@ export const nodeRuntimeServices = Object.freeze(['ehr-api', 'event-dispatcher',
 // Each image target and the Dockerfile stages it may have: the build stages run on the
 // Node build image; the shipped targets start FROM node-runtime.
 const allowedStage = /^FROM (?:node:22-bookworm-slim AS (?:build|production-dependencies)|node-runtime AS (?:runtime|migration))$/
+// The only stages any COPY --from may name: nothing is copied from a registry image,
+// from node-runtime or from the busybox stage (that is used only by the strip RUN mount).
+const allowedCopyFrom = /^--from=(?:build|production-dependencies)$/
+const instruction = line => line !== '' && !line.startsWith('#')
 
 // Holds one service Dockerfile to the reviewed node-runtime base and returns the text
 // of the stage named target (from its FROM line up to the next FROM, or the end).
 export function nodeRuntimeStage(service, dockerfile, target) {
   const count = text => dockerfile.split(text).length - 1
   assert.equal(count(nodeRuntimeStages), 1, `${service} must build node-runtime exactly as reviewed (Q304 A)`)
+  // node-runtime is exactly its FROM line and the strip RUN: the reviewed lines start
+  // an instruction (nothing before them continues onto them) and the next instruction
+  // after them, past blank and comment lines only, starts the next stage.
+  const base = dockerfile.indexOf(nodeRuntimeStages)
+  const before = dockerfile.slice(0, base).split('\n')
+  assert.equal(before.pop(), '', `${service} must start the node-runtime stages on their own line`)
+  assert.ok(!/\\\s*$/.test(before.filter(instruction).at(-1) ?? ''), `${service} must not continue an instruction into the node-runtime stages`)
+  const after = dockerfile.slice(base + nodeRuntimeStages.length).split('\n').find(instruction)
+  assert.match(after ?? '', /^FROM /, `${service} node-runtime must hold nothing but the reviewed strip step (Q304 A)`)
+  for (const from of dockerfile.match(/--from\S*/gi) ?? []) {
+    assert.match(from, allowedCopyFrom, `${service} may copy only from its build stages, not ${from}`)
+  }
   assert.equal(count('gcr.io/'), 2, `${service} must name a registry image only in the node-runtime stages`)
   assert.equal(count('distroless-busybox'), 2, `${service} must use the busybox image only for the node-runtime RUN`)
   assert.equal(count('--mount'), 1, `${service} must not mount anything else into a build step`)
@@ -51,5 +70,6 @@ export function nodeRuntimeStage(service, dockerfile, target) {
   assert.doesNotMatch(stage, /^\s*(?:RUN|ADD|SHELL)\s/im, `${service} ${target} must not run commands, fetch files or set a shell`)
   assert.doesNotMatch(stage, /--from=(?:distroless-busybox|node-runtime)\b/, `${service} ${target} must not copy from the base stages`)
   assert.match(stage, /^USER 65532:65532$/m, `${service} ${target} must run as the Distroless nonroot UID`)
+  assert.equal([...stage.matchAll(/^\s*USER\s+(.*)$/gim)].at(-1)?.[1], '65532:65532', `${service} ${target} must end as the Distroless nonroot UID`)
   return stage
 }

@@ -31,7 +31,10 @@ RUN cd services/outreach-api && npm ci --omit=dev && npm cache clean --force
 # and its dpkg record, and fails if any of their libraries is left. It runs the
 # pinned Distroless busybox from a read-only mount with no network, so the image
 # gains no shell, and every other file keeps the base layers' bytes, owner and
-# mode. scripts/verify-node-runtime-base.mjs holds these three lines exactly.
+# mode. The busybox digest is static-debian13:debug as resolved on 2026-12-03
+# (plain static-debian13, :latest, has no busybox), so a repin takes the :debug
+# digest again. scripts/verify-node-runtime-base.mjs holds these three lines
+# exactly, and nothing else may follow them in node-runtime.
 FROM gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f AS distroless-busybox
 FROM gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 AS node-runtime
 RUN --mount=type=bind,from=distroless-busybox,source=/busybox,target=/busybox --network=none ["/busybox/sh", "-c", "set -eu; PATH=/busybox; cd /; for p in libssl3t64 libzstd1 zlib1g; do s=var/lib/dpkg/status.d/$p; for f in $(sed 's/^[0-9a-f]*  //' $s.md5sums); do rm -- $f; done; rm -- $s $s.md5sums; rmdir -- usr/share/doc/$p; done; rm -- usr/lib/*-linux-gnu/libz.so.1 usr/lib/*-linux-gnu/libzstd.so.1; rmdir -- usr/lib/*-linux-gnu/engines-3; if ls usr/lib/*-linux-gnu | grep -E '^(engines-3$|lib(ssl|crypto|z|zstd)[.]so)'; then exit 1; fi"]

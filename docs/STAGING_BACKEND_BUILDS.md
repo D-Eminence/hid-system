@@ -233,8 +233,11 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   three dpkg records (`var/lib/dpkg/status.d`), so Syft and Grype no longer see the
   packages; it fails the build if any of those libraries is left. It runs the
   statically linked busybox of
-  `gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f`
-  from a read-only bind mount with `--network=none`, so nothing from that image
+  `gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f`,
+  the `static-debian13:debug` tag as resolved on 2026-12-03 (plain
+  `static-debian13`, `:latest` `sha256:4c2cd1de...` that day, has no busybox, so a
+  repin must take the `:debug` digest again), from a read-only bind mount with
+  `--network=none`, so nothing from that image
   enters the result and the image still has no shell. The 22 base layers are kept
   unchanged and the step adds one layer of whiteouts only, so every kept file keeps
   its bytes, owner and mode (`/tmp` 1777, `/home/nonroot` 0700 65532:65532), the CA
@@ -251,8 +254,12 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
 - Enforcement: `scripts/verify-node-runtime-base.mjs` holds the three
   `node-runtime` lines exactly (both digests, the removed-package list
   `libssl3t64 libzstd1 zlib1g`, the read-only mount, no network) and refuses any
-  other stage, any other registry image, any other `--mount`, and any `RUN`, `ADD`,
-  `SHELL` or busybox copy in the runtime and migration stages;
+  other stage, any other registry image, any other `--mount`, any instruction after
+  the strip step in `node-runtime` (only blank and comment lines may come before the
+  next `FROM`, and no instruction may continue into the reviewed lines), any
+  `COPY --from` other than the `build` and `production-dependencies` stages in any
+  stage, any `RUN`, `ADD` or `SHELL` in the runtime and migration stages, and a
+  runtime or migration stage whose last `USER` is not `65532:65532`;
   `verify-container-platform.mjs` and `verify-platform-graph.mjs` use it, and
   `scripts/tests/node-runtime-base.test.mjs` checks that each such change is refused.
 - Assessment: `security/production-runtime-assessment.json` drops the nine
@@ -284,7 +291,16 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   image-level re-check: it builds and scans all twelve Node images and the gate
   refuses any changed ELF or any High row the three entries do not cover. Once it
   merges, live images still on `af2e7dd3...` no longer match the assessment, so the
-  daily rescan reports them until the release deploys the new images.
+  daily rescan reports them until the release deploys the new images. A staging
+  deploy must also pass the ECS health checks and a migration `RunTask` with the
+  new images (the production task definitions are in `infra/terraform` on `dev`,
+  not in this tree).
+- Scanners that read every layer: the deleted packages' files and dpkg records are
+  still inside base layers 15 to 17 (numbered from 1 as in the evidence file), so
+  ECR scan-on-push or any scanner set to scan all layers rather than the squashed
+  filesystem may still list libssl3t64, zlib1g and libzstd1. Those rows are
+  not in the image filesystem and nothing loads them at run time; the release gate's
+  Syft and Grype scan the squashed filesystem.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node

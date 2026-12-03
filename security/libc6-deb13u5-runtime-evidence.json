@@ -65,11 +65,11 @@
   },
   "strip_step": {
     "dockerfile": "services/*/Dockerfile, stage node-runtime; the exact lines are held by scripts/verify-node-runtime-base.mjs.",
-    "helper_image": "gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f (arm64 manifest sha256:22fec5604926368cbbdc935020fffa93a1d018f14b38f3e86d21b55658f87c47)",
+    "helper_image": "gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f, the static-debian13:debug tag as resolved on 2026-12-03 (arm64 manifest sha256:22fec5604926368cbbdc935020fffa93a1d018f14b38f3e86d21b55658f87c47); plain static-debian13 (:latest, sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a that day) has no /busybox, so a repin must take the :debug digest again",
     "helper_binary": "/busybox/busybox, statically linked aarch64 ELF, sha256 8123105d5f37030a8fd661820b6becd5db7fef4be4b08813391923d7859ada5b; bind-mounted read-only at /busybox for that RUN only, with --network=none.",
     "layer_added": "One layer of whiteouts and nothing else: usr/lib/aarch64-linux-gnu/.wh.{engines-3,libcrypto.so.3,libssl.so.3,libz.so.1,libz.so.1.3.1,libzstd.so.1,libzstd.so.1.5.7}, usr/share/doc/.wh.{libssl3t64,libzstd1,zlib1g}, usr/share/lintian/overrides/.wh.libssl3t64 and var/lib/dpkg/status.d/.wh.{libssl3t64,libzstd1,zlib1g}{,.md5sums}, plus the records of their eight parent directories with the base mode 0755 and owner 0:0. No /busybox mount point, /etc/hosts or /etc/resolv.conf is left in it.",
     "kept_files": "The 22 base layers are carried unchanged (the built image's first 22 diff_ids equal the base config's). Every path of the base other than the 29 deleted has the same type, mode, owner, group, content or link target in the exported image; /tmp stays 1777 0:0, /home/nonroot 0700 65532:65532, /root 0700 0:0 and the CA bundle 0555 0:0.",
-    "not_removed_from_blobs": "Deletion is by whiteout: the image filesystem, docker export, Syft and Grype (default squashed scope) no longer contain the packages, but the compressed base layers 15 to 17 are still pulled with the image."
+    "not_removed_from_blobs": "Deletion is by whiteout: the image filesystem, docker export, Syft and Grype (default squashed scope) no longer contain the packages, but the compressed base layers 15 to 17 are still pulled with the image, so ECR scan-on-push or any scanner set to scan all layers may still list libssl3t64, libzstd1 and zlib1g; those files are not in the image filesystem and nothing loads them."
   },
   "elf_diff": {
     "elf_count": 277,
