@@ -476,11 +476,13 @@ evidence.
 row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
 Lab queries), `lab.result_releases`, `identity.patients`, `identity.facilities` and
 `identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait), and `auth.role_permissions` at SHARE
-ROW EXCLUSIVE (role changes wait; permission checks go on). Measured at build (0179's header, "The hold"): p95 82 ms
-under load with a NOSUPERUSER NOBYPASSRLS applier (35 ms with a superuser applier), against a bound of 500 ms at
-p95. The release plan quotes the dry run's hold. 0179 takes its locks NOWAIT at the start: a busy
-table makes it try again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run
-tries again, the apply does not, so run the release again.
+ROW EXCLUSIVE (role changes wait; permission checks go on); `auth.roles`, `auth.accounts` and `identity.organizations`
+at ROW SHARE (DDL on them waits). Measured at build (0179's header, "The hold"; ten runs each, the window in which
+`lab.work_items` is held): p95 24 ms under load with a NOSUPERUSER NOBYPASSRLS applier, apply and dry run alike, and
+31 ms (apply) and 28 ms (dry run) with a superuser applier, against a bound of 500 ms at p95. The release plan quotes
+the dry run's hold. 0179 takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5
+seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the
+release again.
 
 0179 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
 plain `psql -f` it refuses before any lock.

@@ -432,21 +432,30 @@
 -- hold is its own.
 -- THE HOLD (decision 5). Rahman measured #177's unchanged 0107 at 45-88 ms.
 -- The bound: under load, with lab.accessions in the block, under 500 ms at
--- p95, and the release plan quotes the dry-run hold. Measured on the
--- runner's builds of ab3c698e (no lab rows: the file scans no table and
--- reads only the role table, the permission and its own audit rows), from
--- section 1's lock to the end of the file, twenty runs each, rolled back
--- (COMMIT adds the commit record's flush): with a superuser applier 20.3-37.8
--- ms (p50 21.8, p95 33.5), and 21.9-50.6 ms (p50 26.7, p95 34.5) under load;
--- with a NOSUPERUSER NOBYPASSRLS applier 21.1-54.1 ms (p50 36.5, p95 51.1),
--- and 31.0-99.5 ms (p50 48.6, p95 81.5) under load. The load: four sessions
--- reading lab.work_items, the requested tests, executions, results,
--- encounters and accessions, and two writing audit.events and taking a write
--- lock on identity.facilities, over and over, each with a 2 s lock_timeout.
--- Under load the whole file took up to 571 ms: its NOWAIT attempt met the
--- sessions' locks and tried again (each 100 ms), which is the wait the lock
--- step is for; nothing queued behind 0179 while it waited. The release plan
--- quotes the dry run's hold at release.
+-- p95, and the release plan quotes the dry-run hold. Measured after this
+-- file's lock changes (identity.organizations in the lock step), through
+-- the runner on fresh copies of its builds of ab3c698e (no lab rows: the
+-- file scans no table and reads only the role table, the permission and its
+-- own audit rows), as the window in which lab.work_items is held at ACCESS
+-- EXCLUSIVE, seen from another session polling pg_locks every millisecond;
+-- ten runs each, the apply (to its commit) and the dry run (to its
+-- rollback), p50 / p95 / max in ms:
+-- | Applier                 | Run     | No load            | Under load         |
+-- | superuser               | apply   | 19.6 / 28.3 / 28.3 | 18.9 / 31.3 / 31.3 |
+-- | superuser               | dry run | 17.4 / 19.5 / 19.5 | 17.1 / 28.2 / 28.2 |
+-- | NOSUPERUSER NOBYPASSRLS | apply   | 17.5 / 20.1 / 20.1 | 19.0 / 24.2 / 24.2 |
+-- | NOSUPERUSER NOBYPASSRLS | dry run | 17.5 / 19.9 / 19.9 | 17.6 / 24.0 / 24.0 |
+-- The load: four sessions reading lab.work_items, the requested tests,
+-- executions, results, encounters and accessions, and two writing
+-- audit.events and taking a write lock on identity.facilities, over and
+-- over, each with a 2 s lock_timeout; and two Lab API readers
+-- (hid_lab_runtime, lab.results through row-level security, every 20 ms),
+-- whose longest statement was 40 ms (superuser applier) and 30 ms
+-- (NOSUPERUSER), p95. Under load the whole file took up to 1.8 s (the
+-- ledger's execution_ms): its NOWAIT attempt met the sessions' locks and
+-- tried again (each 100 ms), which is the wait the lock step is for;
+-- nothing queued behind 0179 while it waited. The release plan quotes the
+-- dry run's hold at release.
 --
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
@@ -667,7 +676,7 @@
 --
 -- Measured on throwaway PostgreSQL 16 databases built by the runner from
 -- ab3c698e (0001-0154 and 0156), with a superuser applier and with a
--- NOSUPERUSER NOBYPASSRLS applier that owns the tables (1 December 2026):
+-- NOSUPERUSER NOBYPASSRLS applier that owns the tables (3 December 2026):
 -- - the ten md5 pins, the column pins (with 0156's nullable pairs and the
 --   encounter's imported_paper_records), and the policy pins hold on both;
 -- - pg_locks before commit: exactly the Locks paragraph's tables and modes,
@@ -683,18 +692,34 @@
 --   default system, the record command writing 'system', the list
 --   returning every reason) is refused, nothing applied, with both
 --   appliers; each copy without section 7 applies;
--- - after an ownership transfer of every object to a NOLOGIN NOSUPERUSER
---   NOBYPASSRLS owner (the rehearsal's non-superuser ownership check), the
---   policy stays on the old owner; moved with the tables, the suite passes
---   whole (S2, "An ownership transfer");
+-- - after an ownership transfer of the tables and the functions to a
+--   NOLOGIN NOSUPERUSER NOBYPASSRLS owner, with no step for the policy, the
+--   new owner reads the patient's work items through it, no runtime role
+--   gets a row, and the gate and the list answer as before (the suite's
+--   section 9, with both appliers); with f44e264a's policy (TO the owner of
+--   the day) and no ALTER POLICY, the same cases got no gate row;
+-- - the header's two blocks while another session holds a table they need
+--   (each with a 4 s lock_timeout): the removal, a reader on
+--   identity.patients, refuses at once (f44e264a's waited at its DROP TABLE
+--   for the 4 s); the undo, identity.patients or identity.organizations
+--   held, refuses at once (f44e264a's waited at its first row's check);
+--   0179 itself, identity.organizations held, gives its busy refusal from
+--   the lock step (f44e264a's waited at its audit rows, holding
+--   lab.work_items);
 -- - the hold (THE HOLD, above);
--- - for the owner to weigh (#177's functions, unchanged here): as a
---   NOSUPERUSER owner, lab.list_result_discussions for a patient with 211
---   released results took 3.6 s, and lab.patient_self_result_gates for 214
---   took 1.4 s, with the tables analysed (every joined table's policies run
---   per row); on the suite's tables, never analysed, the planner joined the
---   executions by patient and the list took 41 s for 111 results and 152 s
---   for 211. A superuser owner runs no policy: 13 ms and 4 ms.
+-- - the gate and the list, as a NOSUPERUSER owner (every joined table's
+--   policies run per row), for one patient with 215, 615 and 2,015 released
+--   results (211, 611 and 2,011 of them seen by the facility), tables
+--   analysed: the gate for a page's 201 ids 0.62-0.65 s at each size (#177's
+--   gate over every result 0.81, 2.23 and 7.67 s); the list's first page of
+--   101 rows 1.13, 1.55 and 2.86 s, and of 500 rows 2.10, 5.10 and 6.21 s
+--   (#177's whole list 1.89, 5.46 and 16.9 s). Never analysed (the suite's
+--   tables): the gate for 201 ids 0.79 s (215) and 0.99 s (615), the list's
+--   page of 101 rows 1.11 and 1.54 s; each step from a release to its visit
+--   is a lookup by its key (limit 1), so the plan does not turn on the
+--   statistics (#177's list took 41 s for 111 results and 152 s for 211
+--   there). lab-api's patient page with the gate is measured with lab-api's
+--   query in its own step. A superuser owner runs no policy.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): a. 0001-0154 and 0156 (0156's two
