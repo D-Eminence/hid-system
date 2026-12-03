@@ -33,8 +33,29 @@ const lowAdvisory = (severity = 'low') => ({ name: 'tiny-glob', severity, isDire
   title: 'Lower-severity advisory', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', severity, cwe: [], cvss: { score: 0, vectorString: null }, range: '<2.0.0' }],
   effects: [], range: '<2.0.0', nodes: ['node_modules/tiny-glob'], fixAvailable: true })
 const withEntries = (...entries) => ({ ...reviewed, exceptions: entries })
-const entry = (changes = {}) => ({ ...structuredClone(reviewed.exceptions.find(item => item.id === 'GHSA-g3hv-75wg-m249')), ...changes })
-function evaluate(auditReport, file = reviewed, now = NOW, directory = 'infra/aws') {
+// The withdrawn infra/aws minimatch entry, kept as a fixture. It was the only
+// entry in security/npm-audit-exceptions.json from 18 November until 1 December,
+// when it expired and failed every audit through the gate; it was removed once
+// infra/aws moved to aws-cdk-lib 2.278.0, which bundles minimatch 11.0.9 (outside
+// >=7.0.0 <11.0.1). These tests use it, exactly as it was, to keep covering the
+// gate with a real reviewed entry.
+const WITHDRAWN_MINIMATCH_ENTRY = Object.freeze({
+  directory: 'infra/aws',
+  id: 'GHSA-g3hv-75wg-m249',
+  package: 'minimatch',
+  vulnerable_range: '>=7.0.0 <11.0.1',
+  severity: 'moderate',
+  paths: ['node_modules/aws-cdk-lib/node_modules/minimatch'],
+  justification: "Denial of service through crafted glob patterns (globparts amplification, CWE-405). This minimatch (10.2.5) is bundled inside aws-cdk-lib 2.273.0 and runs only while CDK synthesizes infra/aws, in three places: asset exclude patterns (IgnoreStrategy), the bundling-stacks context patterns (Stack.bundlingRequired) and construct-id selectors. The patterns come from this repository's source and CDK context, and the strings matched are this repository's construct paths and asset file paths, so no outside input reaches minimatch. infra/aws is not copied into any runtime image, its node_modules are not in the TUF publication tooling archive, and its one Lambda asset (runtime/workload-issuer) is two source files with no CDK code. The worst case is a slow synth on a developer or CI machine.",
+  fix_status: 'No fix available. aws-cdk-lib 2.273.0 (pinned), 2.274.0 and 2.275.0 (latest on 2026-11-01) bundle minimatch ^10.2.5 or ^10.2.6, below the fixed 11.0.1, and npm overrides cannot replace a bundled dependency. Remove this entry when infra/aws moves to an aws-cdk-lib release that bundles minimatch 11.0.1 or later.',
+  approved_by: 'D-Eminence (in chat, 2026-11-01; re-approved for the reworded range in chat, 2026-11-04: "Q32 yes")',
+  approved_at: '2026-11-04',
+  expires_at: '2026-12-01',
+})
+const entry = (changes = {}) => ({ ...structuredClone(WITHDRAWN_MINIMATCH_ENTRY), ...changes })
+// The reviewed file as it was from 18 November to 1 December: the minimatch entry alone.
+const minimatchFile = () => withEntries(entry())
+function evaluate(auditReport, file = minimatchFile(), now = NOW, directory = 'infra/aws') {
   const status = Object.keys(auditReport.vulnerabilities).length > 0 ? 1 : 0
   return evaluateAudit({ report: parseAuditResult({ status, stdout: JSON.stringify(auditReport) }),
     exceptions: parseExceptions(json(file), now), directory, now })
@@ -42,22 +63,30 @@ function evaluate(auditReport, file = reviewed, now = NOW, directory = 'infra/aw
 const failuresOf = result => result.failures.join('\n')
 const json = value => `${JSON.stringify(value, null, 2)}\n`
 
-test('the reviewed exception covers the real infra/aws minimatch advisory', () => {
+test('the reviewed file has no exceptions: minimatch was removed on 1 December, picomatch on 18 November', () => {
+  // Both withdrawn entries are kept in this file as fixtures (WITHDRAWN_MINIMATCH_ENTRY
+  // and WITHDRAWN_PICOMATCH_ENTRY).
+  assert.deepEqual(reviewed.exceptions, [])
+  assert.doesNotThrow(() => parseExceptions(reviewedText, NOW))
+  // With no entries nothing can expire, so the file passes on any date.
+  for (const now of [new Date('2026-12-01T00:00:00Z'), new Date('2027-12-01T00:00:00Z')]) {
+    assert.equal(evaluate(report({}), reviewed, now).ok, true)
+  }
+  // infra/aws stays on the gate with no entry, so a future exception needs no workflow change.
+  assert.ok(EXCEPTION_GATE_DIRECTORIES.includes('infra/aws'))
+})
+
+test('the withdrawn minimatch entry covered the infra/aws minimatch advisory as npm reported it on the 2026-11-01 lockfile', () => {
   const result = evaluate(awsReport())
   assert.equal(result.ok, true, failuresOf(result))
   assert.deepEqual(result.covered.map(({ finding, path }) => [finding.id, finding.package, path]), [['GHSA-g3hv-75wg-m249', 'minimatch', MINIMATCH_PATH]])
-  const only = reviewed.exceptions.find(item => item.directory === 'infra/aws')
-  // The infra/aws minimatch entry is the only one: the apps/ehr picomatch entry
-  // was removed on 18 November once npm audit stopped reporting its advisory
-  // (it is kept below as WITHDRAWN_PICOMATCH_ENTRY).
-  assert.equal(reviewed.exceptions.length, 1)
-  assert.deepEqual(reviewed.exceptions.map(item => [item.directory, item.id, item.package]), [['infra/aws', 'GHSA-g3hv-75wg-m249', 'minimatch']])
+  const only = entry()
   assert.deepEqual({ directory: only.directory, id: only.id, package: only.package, vulnerable_range: only.vulnerable_range, severity: only.severity,
     paths: only.paths, approved_by: only.approved_by, approved_at: only.approved_at, expires_at: only.expires_at },
   { directory: 'infra/aws', id: 'GHSA-g3hv-75wg-m249', package: 'minimatch', vulnerable_range: '>=7.0.0 <11.0.1', severity: 'moderate',
     paths: [MINIMATCH_PATH], approved_by: 'D-Eminence (in chat, 2026-11-01; re-approved for the reworded range in chat, 2026-11-04: "Q32 yes")', approved_at: '2026-11-04', expires_at: '2026-12-01' })
   // Exceptions may name only the directories audited through the gate.
-  assert.ok(reviewed.exceptions.every(item => EXCEPTION_GATE_DIRECTORIES.includes(item.directory)))
+  assert.ok(EXCEPTION_GATE_DIRECTORIES.includes(only.directory))
 })
 
 test('advisories without a matching exception fail: new advisory, new path, changed range, raised severity, other directory', () => {
@@ -76,15 +105,15 @@ test('advisories without a matching exception fail: new advisory, new path, chan
     assert.equal(result.ok, false, name)
     assert.match(failuresOf(result), /no reviewed exception/, name)
   }
-  const elsewhere = evaluate(awsReport(), reviewed, NOW, 'infra/cloudflare')
+  const elsewhere = evaluate(awsReport(), minimatchFile(), NOW, 'infra/cloudflare')
   assert.equal(elsewhere.ok, false)
   assert.match(failuresOf(elsewhere), /no reviewed exception: GHSA-g3hv-75wg-m249 minimatch >=7\.0\.0 <11\.0\.1 \(moderate\) at .* in infra\/cloudflare/)
 })
 
 test('an expired exception fails from 00:00 UTC on expires_at, whichever directory it names', () => {
-  assert.equal(evaluate(awsReport(), reviewed, new Date('2026-11-30T23:59:59Z')).ok, true)
+  assert.equal(evaluate(awsReport(), minimatchFile(), new Date('2026-11-30T23:59:59Z')).ok, true)
   for (const now of [new Date('2026-12-01T00:00:00Z'), new Date('2027-03-01T00:00:00Z')]) {
-    const result = evaluate(awsReport(), reviewed, now)
+    const result = evaluate(awsReport(), minimatchFile(), now)
     assert.equal(result.ok, false)
     assert.match(failuresOf(result), /expired exception: GHSA-g3hv-75wg-m249 minimatch .* expired on 2026-12-01/)
   }
@@ -148,12 +177,13 @@ test('malformed exception files fail closed', () => {
     'longer than the limit': json(withEntries(entry({ expires_at: '2027-02-05' }))),
     'approved in the future': json(withEntries(entry({ approved_at: '2026-11-20', expires_at: '2026-12-20' }))),
     'duplicate exception': json(withEntries(entry(), entry({ paths: ['node_modules/minimatch'] }))),
-    'duplicate key': json(reviewed).replace('"expires_at": "2026-12-01"', '"expires_at": "2026-11-20",\n      "expires_at": "2026-12-01"'),
-    'not canonical': json(reviewed).replace('\n  "exceptions"', '\n  "exceptions" '),
-    'no trailing newline': json(reviewed).trimEnd(),
+    'duplicate key': json(minimatchFile()).replace('"expires_at": "2026-12-01"', '"expires_at": "2026-11-20",\n      "expires_at": "2026-12-01"'),
+    'not canonical': json(minimatchFile()).replace('\n  "exceptions"', '\n  "exceptions" '),
+    'no trailing newline': json(minimatchFile()).trimEnd(),
   }
   for (const [name, text] of Object.entries(bad)) assert.throws(() => parseExceptions(text, NOW), AuditGateError, name)
   assert.doesNotThrow(() => parseExceptions(json(withEntries(entry({ expires_at: '2027-02-04' }))), NOW))
+  assert.doesNotThrow(() => parseExceptions(json(minimatchFile()), NOW))
   assert.doesNotThrow(() => parseExceptions(reviewedText, NOW))
 })
 
@@ -187,7 +217,7 @@ test('npm errors and anything but a version 2 audit report fail closed', () => {
 })
 
 test('main audits the named directory with npm audit --json and fails closed', () => {
-  const run = (argv, spawnResult, file = reviewedText, now = NOW) => {
+  const run = (argv, spawnResult, file = json(minimatchFile()), now = NOW) => {
     const calls = [], out = [], err = []
     const code = main(argv, { now, cwd: REPOSITORY_ROOT, readText: () => file, out: text => out.push(text), err: text => err.push(text),
       spawn: (command, args) => { calls.push([command, ...args]); return spawnResult } })
@@ -198,7 +228,7 @@ test('main audits the named directory with npm audit --json and fails closed', (
   assert.deepEqual(passed.calls, [['npm', '--prefix', resolve(REPOSITORY_ROOT, 'infra/aws'), 'audit', '--json']])
   assert.match(passed.out, /covered: GHSA-g3hv-75wg-m249 minimatch >=7\.0\.0 <11\.0\.1 \(moderate\) at node_modules\/aws-cdk-lib\/node_modules\/minimatch; approved by D-Eminence/)
   assert.match(passed.out, /npm audit gate passed for infra\/aws/)
-  const expired = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) }, reviewedText, new Date('2026-12-01T00:00:00Z'))
+  const expired = run(['infra/aws'], { status: 1, stdout: JSON.stringify(awsReport()) }, json(minimatchFile()), new Date('2026-12-01T00:00:00Z'))
   assert.equal(expired.code, 1)
   assert.match(expired.err, /expired exception/)
   const npmFailed = run(['infra/aws'], { status: 1, stdout: '{"error":{"code":"E503","summary":"registry unavailable"}}' })
@@ -517,6 +547,26 @@ test('the withdrawn picomatch entry fails as stale against the empty apps/ehr au
   assert.deepEqual(failed.calls, [['npm', '--prefix', resolve(REPOSITORY_ROOT, 'apps/ehr'), 'audit', '--json']])
   assert.equal(failed.out, '')
   assert.equal(failed.err, `${CI_STALE_FAILURE}\nnpm audit gate failed for apps/ehr\n`)
+})
+
+// `npm --prefix infra/aws audit --json` on 1 December 2026 after the move to
+// aws-cdk-lib 2.278.0 (bundled minimatch 11.0.9) and aws-cdk 2.1149.0.
+const AWS_AUDIT_1_DEC = { auditReportVersion: 2, vulnerabilities: {}, metadata: {
+  vulnerabilities: { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 },
+  dependencies: { prod: 28, dev: 33, optional: 27, peer: 0, peerOptional: 0, total: 60 } } }
+
+test('the real infra/aws audit of 1 December passes with the real reviewed file; the withdrawn minimatch entry would fail as stale', () => {
+  const now = new Date('2026-12-01T12:00:00Z')
+  const result = evaluate(AWS_AUDIT_1_DEC, reviewed, now)
+  assert.equal(result.ok, true, failuresOf(result))
+  assert.deepEqual([result.failures, result.covered, result.belowLevel, result.notes], [[], [], [], []])
+  // If npm reports the old minimatch again (a downgrade), the real file fails closed on it.
+  const back = evaluate(awsReport(), reviewed, now)
+  assert.equal(back.ok, false)
+  assert.deepEqual(back.failures, ['no reviewed exception: GHSA-g3hv-75wg-m249 minimatch >=7.0.0 <11.0.1 (moderate) at node_modules/aws-cdk-lib/node_modules/minimatch in infra/aws'])
+  // Before it expired, the withdrawn entry would already have failed as stale against this audit.
+  const stale = evaluate(AWS_AUDIT_1_DEC, minimatchFile(), new Date('2026-11-30T12:00:00Z'))
+  assert.deepEqual(stale.failures, ['stale exception: GHSA-g3hv-75wg-m249 minimatch >=7.0.0 <11.0.1 (moderate) in infra/aws no longer matches npm audit at node_modules/aws-cdk-lib/node_modules/minimatch; correct or remove it'])
 })
 
 test('ranges', () => {
