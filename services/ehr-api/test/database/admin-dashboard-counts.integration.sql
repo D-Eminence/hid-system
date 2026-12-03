@@ -1,10 +1,10 @@
 \set ON_ERROR_STOP on
--- The super admin's dashboard counts (0215, provisional number; monitoring
+-- The super admin's dashboard counts (0165, provisional number; monitoring
 -- plan of 3 December 2026), through the exact Identity API runtime role.
 -- Rollback-only.
 --   1. the code and its two role rows (platform_super_admin, platform_admin;
 --      not platform_operations_admin, not security_auditor), the two audit
---      rows, and both functions' security properties: SECURITY DEFINER, the
+--      rows, and the three functions' security properties: SECURITY DEFINER, the
 --      exact search_path, identity.patients' owner, EXECUTE for nobody but
 --      the owner, hid_identity_runtime and hid_schema_test_runtime;
 --   2. who may call them: no session account, an operations admin and a
@@ -19,11 +19,14 @@
 --      account and a service session are not counted); failed messages in
 --      the window by upper-case code, from delivery attempts, appointment
 --      emails and SMS and emergency-contact alerts (a delivery accepted and
---      one older than the window are not counted);
---   4. the answers carry counts only: no column of either result is an id.
+--      one older than the window are not counted); the period's People, Care
+--      activity and Migrate totals (a deleted patient is not an account but
+--      was created in the period before; an own-facility grant and an expired
+--      one are not sharing; a disabled PIN is not counted);
+--   4. the answers carry counts only: no column of any result is an id.
 begin;
 
--- 1. The rows 0215 adds, and the functions' properties.
+-- 1. The rows 0165 adds, and the functions' properties.
 do $$
 declare
   mismatch text;
@@ -31,30 +34,32 @@ begin
   if (select string_agg(role_code, ',' order by role_code collate "C") from auth.role_permissions
        where permission_code = 'platform.dashboard.read') is distinct from 'platform_admin,platform_super_admin'
      or not exists (select 1 from auth.permissions where code = 'platform.dashboard.read' and active)
-     or (select count(*) from audit.events where correlation_id = '0215-admin-dashboard-counts'
+     or (select count(*) from audit.events where correlation_id = '0165-admin-dashboard-counts'
            and action = 'auth.role-permission.add' and actor_type = 'system') <> 2 then
-    raise exception '0215 rows are not as reviewed';
+    raise exception '0165 rows are not as reviewed';
   end if;
   select string_agg(format('%s definer=%s config=%s owner=%s', p.oid::regprocedure, p.prosecdef, p.proconfig,
                            p.proowner::regrole), '; ')
     into mismatch
     from pg_proc p
-   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure)
+   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure,
+                   'identity.admin_activity_summary(integer)'::regprocedure)
      and (not p.prosecdef or p.provolatile <> 's' or p.proconfig is distinct from '{"search_path=pg_catalog, pg_temp"}'::text[]
        or p.proowner <> (select relowner from pg_class where oid = 'identity.patients'::regclass));
   if mismatch is not null then
-    raise exception '0215 function properties differ: %', mismatch;
+    raise exception '0165 function properties differ: %', mismatch;
   end if;
   select string_agg(p.oid::regprocedure || ' ' || coalesce(nullif(privilege.grantee::regrole::text, '-'), 'public'), ', ')
     into mismatch
     from pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) privilege
-   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure)
+   where p.oid in ('identity.admin_activity_counts(integer)'::regprocedure, 'identity.admin_message_failures(integer)'::regprocedure,
+                   'identity.admin_activity_summary(integer)'::regprocedure)
      and privilege.privilege_type = 'EXECUTE'
      and privilege.grantee <> p.proowner
      and (privilege.grantee = 0
           or privilege.grantee::regrole::text not in ('hid_identity_runtime', 'hid_schema_test_runtime'));
   if mismatch is not null then
-    raise exception '0215 functions are executable by more than the Identity runtime: %', mismatch;
+    raise exception '0165 functions are executable by more than the Identity runtime: %', mismatch;
   end if;
 end $$;
 
@@ -82,6 +87,8 @@ select 'activity'::text as kind, null::text as code, day, signups, registrations
   from identity.admin_activity_counts(7)
  where false;
 grant all on dashboard_before to public;
+create temporary table summary_before on commit drop as select * from identity.admin_activity_summary(7) where false;
+grant all on summary_before to public;
 
 set local role hid_identity_api_runtime;
 select set_config('app.actor_subject', 'synthetic:dashboard:super', true),
@@ -94,6 +101,7 @@ select 'activity', null, day, signups, registrations_completed, appointments_boo
   from identity.admin_activity_counts(7);
 insert into dashboard_before
 select 'messages', code, null, null, null, null, null, failures from identity.admin_message_failures(24);
+insert into summary_before select * from identity.admin_activity_summary(7);
 
 -- 2. Who may call them.
 do $$
@@ -114,10 +122,19 @@ begin
     exception when insufficient_privilege then
       if sqlerrm <> 'PLATFORM_DASHBOARD_REQUIRED' then raise; end if;
     end;
+    begin
+      perform identity.admin_activity_summary(7);
+      raise exception 'admin_activity_summary answered for "%"', subject;
+    exception when insufficient_privilege then
+      if sqlerrm <> 'PLATFORM_DASHBOARD_REQUIRED' then raise; end if;
+    end;
   end loop;
   perform set_config('app.actor_subject', 'synthetic:dashboard:legacy-admin', true);
   if (select count(*) from identity.admin_activity_counts(30)) <> 30 then
     raise exception 'a legacy platform admin did not get 30 days';
+  end if;
+  if (select count(*) from identity.admin_activity_summary(90)) <> 1 then
+    raise exception 'a legacy platform admin did not get one row of totals';
   end if;
   perform set_config('app.actor_subject', 'synthetic:dashboard:super', true);
   begin
@@ -128,6 +145,11 @@ begin
   begin
     perform identity.admin_activity_counts(367);
     raise exception 'a period of 367 days was accepted';
+  exception when invalid_parameter_value then null;
+  end;
+  begin
+    perform identity.admin_activity_summary(0);
+    raise exception 'a summary period of 0 days was accepted';
   exception when invalid_parameter_value then null;
   end;
   begin
@@ -144,13 +166,25 @@ insert into identity.organizations (id, name, slug) values
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
   ('d2150200-0000-4000-8000-000000000002', 'd2150200-0000-4000-8000-000000000001', 'Dashboard Counts Clinic',
    'DASH-COUNTS-A', 'Africa/Lagos', true, 'verified');
-insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, created_at) values
+insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, status, profile_percent,
+  created_at) values
   ('d2150300-0000-4000-8000-000000000001', 'd2150000-0000-4000-8000-000000000005', 'HID-DSHCA2', 'Ada', 'Counts',
-   'Ada Counts', 'active', clock_timestamp()),
+   'Ada Counts', 'active', 100, clock_timestamp()),
   ('d2150300-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000006', 'HID-DSHCB3', 'Bola', 'Counts',
-   'Bola Counts', 'active', clock_timestamp()),
-  ('d2150300-0000-4000-8000-000000000003', null, 'HID-DSHCC4', 'Chidi', 'Counts', 'Chidi Counts', 'active',
-   clock_timestamp() - interval '2 days');
+   'Bola Counts', 'active', 80, clock_timestamp()),
+  ('d2150300-0000-4000-8000-000000000003', null, 'HID-DSHCC4', 'Chidi', 'Counts', 'Chidi Counts', 'active', 40,
+   clock_timestamp() - interval '2 days'),
+  ('d2150300-0000-4000-8000-000000000004', null, 'HID-DSHCD5', 'Dupe', 'Counts', 'Dupe Counts', 'deleted', 100,
+   clock_timestamp() - interval '10 days');
+insert into identity.patient_assurance_states (patient_id, account_id, state, source_system, verified_provider,
+  nin_verified_at) values
+  ('d2150300-0000-4000-8000-000000000001', 'd2150000-0000-4000-8000-000000000005', 'NIN_VERIFIED', 'hid', 'synthetic',
+   clock_timestamp()),
+  ('d2150300-0000-4000-8000-000000000002', 'd2150000-0000-4000-8000-000000000006', 'CONTACT_VERIFIED', 'hid', null, null);
+insert into identity.patient_access_pins (patient_id, pin_hash, status, disabled_at, disabled_reason) values
+  ('d2150300-0000-4000-8000-000000000002', '$2b$12$' || repeat('A', 53), 'active', null, null),
+  ('d2150300-0000-4000-8000-000000000003', '$2b$12$' || repeat('B', 53), 'disabled', clock_timestamp(),
+   'Fictional PIN switched off for the suite');
 
 -- Sessions: patient A twice today and once yesterday, patient B once today, and a service session today.
 insert into auth.sessions (id, account_id, family_id, refresh_token_sha256, access_jti, account_token_version,
@@ -203,6 +237,34 @@ insert into identity.emergency_contact_notifications (id, consent_grant_id, cont
   ('d2150900-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(), 'd2150300-0000-4000-8000-000000000002',
    'd2150200-0000-4000-8000-000000000002', 'sms', clock_timestamp() - interval '1 hour', 'expired',
    clock_timestamp() - interval '10 minutes', 'delivery_window_elapsed', 'dashboard-alert-0001');
+-- Consent grants: Ada shares with the clinic (counted); Bola's own-facility grant and Chidi's expired share are not
+-- sharing; Bola's break-glass grant today is one emergency access.
+insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope, status,
+  reason, starts_at, expires_at, break_glass, purpose_of_use, authorization_method, source_system, created_at)
+select id::uuid, patient::uuid, gen_random_uuid(), 'd2150000-0000-4000-8000-000000000001', gen_random_uuid(),
+  'd2150200-0000-4000-8000-000000000002', scope, 'active', 'Fictional grant for the suite', starts, expires, glass,
+  'direct-care', method, 'hid', clock_timestamp()
+  from (values ('d2151000-0000-4000-8000-000000000001', 'd2150300-0000-4000-8000-000000000001', 'read_records', false, null,
+                clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days'),
+               ('d2151000-0000-4000-8000-000000000002', 'd2150300-0000-4000-8000-000000000002', 'write_records', false,
+                'own_facility', clock_timestamp() - interval '1 hour', clock_timestamp() + interval '30 days'),
+               ('d2151000-0000-4000-8000-000000000003', 'd2150300-0000-4000-8000-000000000003', 'read_records', false, null,
+                clock_timestamp() - interval '2 days', clock_timestamp() - interval '1 day'),
+               ('d2151000-0000-4000-8000-000000000004', 'd2150300-0000-4000-8000-000000000002', 'break_glass', true, null,
+                clock_timestamp() - interval '5 minutes', clock_timestamp() + interval '1 hour'))
+       fixture(id, patient, scope, glass, method, starts, expires);
+insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+  started_at, created_at) values
+  ('d2151100-0000-4000-8000-000000000001', 'd2150300-0000-4000-8000-000000000001', 'd2150200-0000-4000-8000-000000000002',
+   'd2150000-0000-4000-8000-000000000001', 'd2150500-0000-4000-8000-0000000000aa', 'ambulatory', 'in_progress',
+   clock_timestamp(), clock_timestamp());
+insert into identity.outreach_registration_health_ids (registration_case_id, facility_id, patient_id, hid_code,
+  created_by_account_id, created_by_membership_id, created_via, created_at) values
+  (gen_random_uuid(), 'd2150200-0000-4000-8000-000000000002', 'd2150300-0000-4000-8000-000000000003', 'HID-DSHCC4',
+   'd2150000-0000-4000-8000-000000000001', 'd2150500-0000-4000-8000-0000000000aa', 'unclaimed', clock_timestamp());
+insert into ocr.page_usage (job_id, facility_id, usage_month, pages, recorded_at) values
+  (gen_random_uuid(), 'd2150200-0000-4000-8000-000000000002', date_trunc('month', clock_timestamp())::date, 7,
+   clock_timestamp());
 set local session_replication_role = origin;
 insert into notification.delivery_attempts (event_id, idempotency_key, workflow_id, channel, provider, outcome, safe_code,
   correlation_id, attempted_at)
@@ -248,6 +310,20 @@ begin
   if failures is distinct from 'DELIVERY_WINDOW_ELAPSED=1,PROVIDER_REJECTED=2,PROVIDER_TIMEOUT=1,SMS_REJECTED=1,UNSPECIFIED=1' then
     raise exception 'admin_message_failures differences are not the fixtures: %', failures;
   end if;
+
+  select after.accounts - before.accounts as accounts, after.verified_accounts - before.verified_accounts as verified,
+         after.profiles_complete - before.profiles_complete as complete, after.active_in_period - before.active_in_period as active,
+         after.shared_with_facility - before.shared_with_facility as shared, after.access_pins - before.access_pins as pins,
+         after.new_in_period - before.new_in_period as new_now, after.prev_new_in_period - before.prev_new_in_period as new_before,
+         after.visits - before.visits as visits, after.emergency_access - before.emergency_access as emergency,
+         after.outreach_signups - before.outreach_signups as outreach, after.pages_read - before.pages_read as pages
+    into delta
+    from identity.admin_activity_summary(7) after, summary_before before;
+  if delta.accounts <> 3 or delta.verified <> 1 or delta.complete <> 1 or delta.active <> 2 or delta.shared <> 1
+     or delta.pins <> 1 or delta.new_now <> 3 or delta.new_before <> 1 or delta.visits <> 1 or delta.emergency <> 1
+     or delta.outreach <> 1 or delta.pages <> 7 then
+    raise exception 'admin_activity_summary differences are not the fixtures: %', row_to_json(delta);
+  end if;
 end $$;
 
 -- 4. Counts only: the result columns are dates, codes and numbers.
@@ -260,7 +336,11 @@ begin
      or (select string_agg(format_type(type_oid, null), ',' order by ordinality)
            from pg_proc p, unnest(p.proallargtypes) with ordinality as argument(type_oid, ordinality)
           where p.oid = 'identity.admin_message_failures(integer)'::regprocedure and ordinality > 1)
-       is distinct from 'text,bigint' then
+       is distinct from 'text,bigint'
+     or (select string_agg(format_type(type_oid, null), ',' order by ordinality)
+           from pg_proc p, unnest(p.proallargtypes) with ordinality as argument(type_oid, ordinality)
+          where p.oid = 'identity.admin_activity_summary(integer)'::regprocedure and ordinality > 1)
+       is distinct from rtrim(repeat('bigint,', 12), ',') then
     raise exception 'a dashboard count function returns more than counts';
   end if;
 end $$;

@@ -1,17 +1,18 @@
--- 0215 Admin dashboard counts: the super admin's activity figures and the
+-- 0165 Admin dashboard counts: the super admin's activity figures and the
 -- System health page's message failures (monitoring plan, owner-approved
 -- 3 December 2026, "approve the monitoring plan"). Written on
--- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied). It reads nothing
--- 0165-0214 create or change.
+-- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied).
 --
--- The number is PROVISIONAL: 0215 is the next number after the highest one
--- booked or held provisionally in the docs (EARN-1's 0210-0214, Partner Hub;
--- 0205-0209 held by Rahman's drafts; the department lanes from 0165).
--- Numbers are given at merge, in release order, and only the number then
--- changes (its messages, correlation id and source_system name it). The
--- declaration in config/production-schema-compatibility.json stays as it is
--- until the owner signs this file; until then the deploy controller refuses
--- it as an unreviewed pending migration.
+-- The number is PROVISIONAL: 0165 is the next contiguous number on this
+-- base, so the release contract (every prefix from 0001 to the last one) and
+-- the ledger accept it. Other branches hold 0165 onwards provisionally too
+-- (the department lanes, EARN-1's 0210-0214); numbers are given at merge, in
+-- release order, and only the number then changes (its messages,
+-- correlation id and source_system name it). It reads nothing another
+-- pending migration creates. The declaration in
+-- config/production-schema-compatibility.json stays as it is until the owner
+-- signs this file; until then the deploy controller refuses it as an
+-- unreviewed pending migration.
 --
 -- Why a migration at all: identity-api's runtime role has no rights on the
 -- notification and ehr schemas, nor on auth.sessions' history beyond its own
@@ -55,7 +56,26 @@
 --    safe code, else their closing reason). Codes are upper-cased; a missing
 --    one is UNSPECIFIED. Sealed facilities are left out of the appointment
 --    and emergency-contact counts (delivery attempts carry no facility).
--- Both functions: plpgsql, STABLE, SECURITY DEFINER, search_path pg_catalog,
+-- D6 identity.admin_activity_summary(requested_days integer): one row of
+--    totals for the dashboard's People, Care activity and Migrate cards, so
+--    the activity answer keeps the shape the website already reads. People
+--    (patients not deleted, sealed members left out): accounts; of those,
+--    NIN verified (patient_assurance_states NIN_VERIFIED), profiles complete
+--    (profile_percent 100), with an active sign-in or refresh in the period,
+--    sharing with a facility now (an active, unexpired, unrevoked consent
+--    grant that is neither break-glass nor the facility's own-patient
+--    grant), with an active access PIN; patients created in the period and
+--    in the period before it. Care and Migrate, in the period, sealed
+--    facilities left out: encounters started (visits), break-glass grants
+--    (emergency access), Health IDs created at outreach, OCR pages read.
+--    A figure the function cannot read whole is NULL ("not measured"), never
+--    a short count: encounters only when the caller is a member of
+--    ehr.encounters' owner (its encounters_owner_read policy), OCR pages
+--    only when the caller is ocr.page_usage's owner (its page_usage_owner
+--    policy). Health records, lab requests, prescriptions, records moved and
+--    Ask answers are not counted here: their tables force row-level security
+--    with no owner policy, and this migration adds no policy.
+-- All three functions: plpgsql, STABLE, SECURITY DEFINER, search_path pg_catalog,
 -- pg_temp, owned by identity.patients' owner (as 0120), EXECUTE for
 -- hid_identity_runtime and hid_schema_test_runtime only (here and in
 -- runtime-grants.sql). Each first refuses 42501 PLATFORM_DASHBOARD_REQUIRED
@@ -64,7 +84,9 @@
 -- Row-level security: identity.patients, ehr.appointments and the two
 -- appointment outboxes enable it without FORCE, and notification.delivery_
 -- attempts, identity.emergency_contact_notifications and auth.sessions have
--- none, so the owner reads them whole. identity.registration_cases forces it:
+-- none, so the owner reads them whole; identity.consent_grants enables it
+-- without FORCE, and identity.patient_access_pins and
+-- identity.patient_assurance_states have none. identity.registration_cases forces it:
 -- its rows are read through 0027's registration_cases_platform_review_read
 -- policy (platform.identity-review.read), which both roles above hold. No
 -- table, column, policy or index changes.
@@ -75,21 +97,21 @@
 -- auth.permissions and audit.events, ROW SHARE on auth.roles and on the
 -- tables audit.events' foreign keys open. The attempt is made 50 times, 100 ms
 -- apart; when this transaction already holds an earlier migration's locks,
--- once. Both refusals begin "0215: " and end "run the release again at a
+-- once. Both refusals begin "0165: " and end "run the release again at a
 -- quieter time" (55P03, nothing applied).
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): drop the
--- two functions, take the two rows out of auth.role_permissions (or mark the
+-- three functions, take the two rows out of auth.role_permissions (or mark the
 -- code inactive). The dashboard cards then say they cannot be read.
 --
 -- 0. Locks. 1. Preconditions (55000, nothing applied): 0164 applied; every
---    table the functions read is there; "0215: already applied" when the
---    code, exactly the two rows and both functions are there; "0215: the role
+--    table the functions read is there; "0165: already applied" when the
+--    code, exactly the two rows and the three functions are there; "0165: the role
 --    table is not in the reviewed state" when the code or a row is there
 --    otherwise; both roles exist and are active. 2. D1-D3. 3. Post-checks.
---    4. D4-D5 and their owners and grants.
+--    4. D4-D6 and their owners and grants.
 
-do $hid0215$
+do $hid0165$
 declare
   v_attempt integer := 0;
   v_holding boolean := exists (
@@ -103,7 +125,7 @@ declare
        and namespace.nspname <> 'migration');
   v_missing text;
   v_reason constant text := 'Monitoring plan: super-admin dashboard figures (owner, 3 December 2026)';
-  v_correlation constant text := '0215-admin-dashboard-counts';
+  v_correlation constant text := '0165-admin-dashboard-counts';
   v_rows_expected constant text := 'platform_admin platform.dashboard.read,platform_super_admin platform.dashboard.read';
   v_rows_before text;
   v_audited integer;
@@ -121,13 +143,13 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0215: auth.role_permissions, auth.permissions, audit.events or a table their rows reference is '
+        message = '0165: auth.role_permissions, auth.permissions, audit.events or a table their rows reference is '
           || 'busy, and this transaction already holds an earlier migration''s locks, so it does not wait; nothing '
           || 'applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0215: auth.role_permissions, auth.permissions, audit.events or a table their rows reference '
+        message = '0165: auth.role_permissions, auth.permissions, audit.events or a table their rows reference '
           || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
     end if;
     perform pg_sleep(0.1);
@@ -137,16 +159,18 @@ begin
   -- 1. Preconditions.
   if to_regclass('ehr.ed_attendances') is null
      or not exists (select 1 from auth.permissions where code = 'ehr.ed.read') then
-    raise exception using errcode = '55000', message = '0215: 0001-0164 must be applied first';
+    raise exception using errcode = '55000', message = '0165: 0001-0164 must be applied first';
   end if;
   select string_agg(wanted.name, ', ' order by wanted.name) into v_missing
     from (values ('identity.patients'), ('identity.registration_cases'), ('ehr.appointments'),
                  ('auth.sessions'), ('notification.delivery_attempts'), ('ehr.appointment_email_outbox'),
-                 ('ehr.appointment_sms_outbox'), ('identity.emergency_contact_notifications'))
+                 ('ehr.appointment_sms_outbox'), ('identity.emergency_contact_notifications'),
+                 ('identity.patient_assurance_states'), ('identity.patient_access_pins'), ('identity.consent_grants'),
+                 ('ehr.encounters'), ('identity.outreach_registration_health_ids'), ('ocr.page_usage'))
          wanted(name)
    where to_regclass(wanted.name) is null;
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0215: tables missing: ' || v_missing;
+    raise exception using errcode = '55000', message = '0165: tables missing: ' || v_missing;
   end if;
   select string_agg(wanted.name, ', ' order by wanted.name) into v_missing
     from (values ('auth.account_has_platform_permission(uuid,text)'), ('platform.current_account_id()'),
@@ -155,7 +179,7 @@ begin
          wanted(name)
    where to_regprocedure(wanted.name) is null;
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0215: functions missing: ' || v_missing;
+    raise exception using errcode = '55000', message = '0165: functions missing: ' || v_missing;
   end if;
 
   if (select count(*) from auth.permissions where code = 'platform.dashboard.read' and active) = 1
@@ -164,22 +188,24 @@ begin
             from auth.role_permissions grant_row where grant_row.permission_code = 'platform.dashboard.read')
          is not distinct from v_rows_expected
      and to_regprocedure('identity.admin_activity_counts(integer)') is not null
-     and to_regprocedure('identity.admin_message_failures(integer)') is not null then
-    raise exception using errcode = '55000', message = '0215: already applied';
+     and to_regprocedure('identity.admin_message_failures(integer)') is not null
+     and to_regprocedure('identity.admin_activity_summary(integer)') is not null then
+    raise exception using errcode = '55000', message = '0165: already applied';
   end if;
   if exists (select 1 from auth.permissions where code = 'platform.dashboard.read')
      or exists (select 1 from auth.role_permissions where permission_code = 'platform.dashboard.read')
      or to_regprocedure('identity.admin_activity_counts(integer)') is not null
-     or to_regprocedure('identity.admin_message_failures(integer)') is not null then
+     or to_regprocedure('identity.admin_message_failures(integer)') is not null
+     or to_regprocedure('identity.admin_activity_summary(integer)') is not null then
     raise exception using errcode = '55000',
-      message = '0215: the role table is not in the reviewed state (platform.dashboard.read, one of its rows or '
-        || 'one of the two count functions is there, but not exactly what 0215 leaves); nothing applied';
+      message = '0165: the role table is not in the reviewed state (platform.dashboard.read, one of its rows or '
+        || 'one of the three count functions is there, but not exactly what 0165 leaves); nothing applied';
   end if;
   select string_agg(code, ', ' order by code) into v_missing
     from (values ('platform_super_admin'), ('platform_admin')) wanted(code)
    where not exists (select 1 from auth.roles role_row where role_row.code = wanted.code and role_row.active);
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0215: role missing or inactive: ' || v_missing;
+    raise exception using errcode = '55000', message = '0165: role missing or inactive: ' || v_missing;
   end if;
 
   select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text, ','
@@ -189,7 +215,7 @@ begin
   -- 2. D1. The code.
   insert into auth.permissions (code, description) values
     ('platform.dashboard.read',
-     'Read the super-admin dashboard figures: activity counts, public-site visits and System health (0215)');
+     'Read the super-admin dashboard figures: activity counts, public-site visits and System health (0165)');
 
   -- D2. The two rows.
   insert into auth.role_permissions (role_code, permission_code) values
@@ -202,9 +228,9 @@ begin
   )
   select v_correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', v_reason, 'migration',
-         'hid-0215',
+         'hid-0165',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0215', 'decision', 'monitoring plan approved 3 December 2026')
+           'migration', '0165', 'decision', 'monitoring plan approved 3 December 2026')
     from auth.role_permissions grant_row
    where grant_row.permission_code = 'platform.dashboard.read'
    order by grant_row.role_code collate "C";
@@ -220,10 +246,10 @@ begin
            from auth.role_permissions grant_row where grant_row.permission_code <> 'platform.dashboard.read')
         is distinct from v_rows_before
      or v_audited <> 2 then
-    raise exception using errcode = '55000', message = '0215: post-check failed';
+    raise exception using errcode = '55000', message = '0165: post-check failed';
   end if;
 end
-$hid0215$;
+$hid0165$;
 
 -- 4. D4. Activity per UTC day.
 create function identity.admin_activity_counts(requested_days integer)
@@ -291,7 +317,7 @@ end
 $$;
 
 comment on function identity.admin_activity_counts(integer) is
-  '0215: the super-admin dashboard''s activity, one row per UTC day for the last 1-366 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0165: the super-admin dashboard''s activity, one row per UTC day for the last 1-366 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- D5. Failed messages by fixed code.
 create function identity.admin_message_failures(requested_hours integer)
@@ -343,10 +369,107 @@ end
 $$;
 
 comment on function identity.admin_message_failures(integer) is
-  '0215: failed messages in the last 1-168 hours by fixed upper-case code (UNSPECIFIED when none): notification delivery attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts (sealed facilities left out). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0165: failed messages in the last 1-168 hours by fixed upper-case code (UNSPECIFIED when none): notification delivery attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts (sealed facilities left out). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+
+-- D6. The People, Care activity and Migrate totals for the period.
+create function identity.admin_activity_summary(requested_days integer)
+returns table (accounts bigint, verified_accounts bigint, profiles_complete bigint, active_in_period bigint,
+  shared_with_facility bigint, access_pins bigint, new_in_period bigint, prev_new_in_period bigint,
+  visits bigint, emergency_access bigint, outreach_signups bigint, pages_read bigint)
+language plpgsql stable security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  window_start timestamptz;
+  previous_start timestamptz;
+  checked_at timestamptz := clock_timestamp();
+  demo_patients uuid[];
+  qa_patients uuid[];
+  reads_encounters boolean;
+  reads_pages boolean;
+begin
+  if platform.current_account_id() is null
+     or not auth.account_has_platform_permission(platform.current_account_id(), 'platform.dashboard.read') then
+    raise exception using errcode = '42501', message = 'PLATFORM_DASHBOARD_REQUIRED';
+  end if;
+  if requested_days is null or requested_days not between 1 and 366 then
+    raise exception using errcode = '22023', message = 'Invalid activity period';
+  end if;
+  -- The same period as admin_activity_counts: the last requested_days UTC days, today included.
+  window_start := (((checked_at at time zone 'UTC')::date - (requested_days - 1))::timestamp) at time zone 'UTC';
+  previous_start := window_start - make_interval(days => requested_days);
+  demo_patients := (select identity.sealed_demo_ids('patient'))::uuid[];
+  qa_patients := (select identity.sealed_qa_ids('patient'))::uuid[];
+  -- Forced row-level security hides rows rather than refusing: read a table only where its owner policy admits
+  -- this function's owner, and answer NULL otherwise, never a short count.
+  reads_encounters := pg_has_role(current_user,
+    (select relation.relowner from pg_class relation where relation.oid = 'ehr.encounters'::regclass), 'USAGE');
+  reads_pages := current_user = (select pg_get_userbyid(relation.relowner) from pg_class relation
+                                  where relation.oid = 'ocr.page_usage'::regclass);
+  return query
+  with people as (
+    select patient.id, patient.account_id, patient.profile_percent
+      from identity.patients patient
+     where patient.status <> 'deleted'
+       and (patient.id = any (demo_patients)) is not true
+       and (patient.id = any (qa_patients)) is not true
+  ), created as (
+    select count(*) filter (where patient.created_at >= window_start) as in_period,
+           count(*) filter (where patient.created_at >= previous_start and patient.created_at < window_start) as before
+      from identity.patients patient
+     where patient.created_at >= previous_start
+       and (patient.id = any (demo_patients)) is not true
+       and (patient.id = any (qa_patients)) is not true
+  )
+  select
+    (select count(*) from people)::bigint,
+    (select count(*) from people join identity.patient_assurance_states assurance on assurance.patient_id = people.id
+      where assurance.state = 'NIN_VERIFIED')::bigint,
+    (select count(*) from people where people.profile_percent >= 100)::bigint,
+    (select count(distinct people.account_id) from people
+      where people.account_id is not null
+        and exists (select 1 from auth.sessions session_row
+                     where session_row.account_id = people.account_id and session_row.issued_at >= window_start
+                       and session_row.authentication_method <> 'service'))::bigint,
+    (select count(distinct grant_row.patient_id) from identity.consent_grants grant_row
+      where grant_row.patient_id in (select people.id from people)
+        and grant_row.status = 'active' and grant_row.revoked_at is null and not grant_row.break_glass
+        and grant_row.authorization_method is distinct from 'own_facility'
+        and grant_row.starts_at <= checked_at and (grant_row.expires_at is null or grant_row.expires_at > checked_at)
+        and not identity.sealed_demo_facility(grant_row.facility_id)
+        and not identity.sealed_qa_facility(grant_row.facility_id))::bigint,
+    (select count(*) from people join identity.patient_access_pins pin on pin.patient_id = people.id
+      where pin.status = 'active')::bigint,
+    (select created.in_period from created)::bigint,
+    (select created.before from created)::bigint,
+    case when reads_encounters then
+      (select count(*) from ehr.encounters encounter
+        where encounter.created_at >= window_start
+          and not identity.sealed_demo_facility(encounter.facility_id)
+          and not identity.sealed_qa_facility(encounter.facility_id))::bigint
+    end,
+    (select count(*) from identity.consent_grants grant_row
+      where grant_row.break_glass and grant_row.created_at >= window_start
+        and not identity.sealed_demo_facility(grant_row.facility_id)
+        and not identity.sealed_qa_facility(grant_row.facility_id))::bigint,
+    (select count(*) from identity.outreach_registration_health_ids link
+      where link.created_at >= window_start
+        and not identity.sealed_demo_facility(link.facility_id)
+        and not identity.sealed_qa_facility(link.facility_id))::bigint,
+    case when reads_pages then
+      (select coalesce(sum(usage.pages), 0) from ocr.page_usage usage
+        where usage.recorded_at >= window_start
+          and not identity.sealed_demo_facility(usage.facility_id)
+          and not identity.sealed_qa_facility(usage.facility_id))::bigint
+    end;
+end
+$$;
+
+comment on function identity.admin_activity_summary(integer) is
+  '0165: the super-admin dashboard''s People, Care activity and Migrate totals for the last 1-366 UTC days (today included): patient accounts (not deleted), NIN verified, profiles complete, signed in during the period, sharing with a facility now, with an active access PIN, created in the period and the period before; encounters, break-glass grants, Health IDs created at outreach and OCR pages in the period. Sealed demo and QA members left out. NULL where a forced row-level security policy does not admit the owner (never a short count). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- Owners, ACLs and grants (here and in runtime-grants.sql).
-do $hid0215owners$
+do $hid0165owners$
 declare
   owner_name name := (select pg_get_userbyid(relowner) from pg_class where oid = 'identity.patients'::regclass);
   role_name text;
@@ -354,18 +477,20 @@ begin
   if owner_name <> current_user then
     if not (pg_has_role(current_user, owner_name, 'USAGE') and pg_has_role(current_user, owner_name, 'SET')) then
       raise exception using errcode = '42501', message = format(
-        '0215: the applier (%s) must INHERIT and SET ROLE to the owner of identity.patients (%s)', current_user, owner_name);
+        '0165: the applier (%s) must INHERIT and SET ROLE to the owner of identity.patients (%s)', current_user, owner_name);
     end if;
     execute format('alter function identity.admin_activity_counts(integer) owner to %I', owner_name);
     execute format('alter function identity.admin_message_failures(integer) owner to %I', owner_name);
+    execute format('alter function identity.admin_activity_summary(integer) owner to %I', owner_name);
   end if;
-  revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer) from public;
+  revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+    identity.admin_activity_summary(integer) from public;
   foreach role_name in array array['hid_identity_runtime', 'hid_schema_test_runtime'] loop
     if exists (select 1 from pg_roles where rolname = role_name) then
       execute format('grant execute on function identity.admin_activity_counts(integer), '
-        || 'identity.admin_message_failures(integer) to %I', role_name);
+        || 'identity.admin_message_failures(integer), identity.admin_activity_summary(integer) to %I', role_name);
     end if;
   end loop;
-  raise notice '0215: platform.dashboard.read is given to platform_super_admin and platform_admin (two role rows, two audit rows); identity.admin_activity_counts and identity.admin_message_failures are installed (counts only).';
+  raise notice '0165: platform.dashboard.read is given to platform_super_admin and platform_admin (two role rows, two audit rows); identity.admin_activity_counts, identity.admin_message_failures and identity.admin_activity_summary are installed (counts only).';
 end
-$hid0215owners$;
+$hid0165owners$;

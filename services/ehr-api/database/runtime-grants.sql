@@ -2264,10 +2264,13 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 -- count of ED history events, and nextval. Taken back here, after them.
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
--- The super admin's dashboard counts (0215, provisional number; monitoring
+-- The super admin's dashboard counts (0165, provisional number; monitoring
 -- plan of 3 December 2026), as that migration grants them: the Identity
--- runtime's activity counts per day and failed messages by code. Counts only;
--- each refuses unless the session account holds platform.dashboard.read.
-grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer)
+-- runtime's activity counts per day, failed messages by code and the
+-- People, Care activity and Migrate totals. Counts only; each refuses unless
+-- the session account holds platform.dashboard.read.
+grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer)
   to hid_identity_runtime, hid_schema_test_runtime;
-revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer) from public;
+revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer) from public;

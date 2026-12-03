@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0215",
+    "last": "0165",
     "count": 166,
     "files": [
       {
@@ -759,8 +759,8 @@
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
       },
       {
-        "name": "0215_admin_dashboard_counts.sql",
-        "sha256": "791d91691d070744aa4d17e647ec4a25819062cea9088064073e0bdc5dba5b5c"
+        "name": "0165_admin_dashboard_counts.sql",
+        "sha256": "bdba6d1659fd43e89710c1c1b192995884d1de57d93c095d78a245a6e86b6110"
       }
     ]
   },
