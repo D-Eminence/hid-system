@@ -4132,7 +4132,7 @@ The live contract's table. The screen needs these:
 ### Depends on
 
 - 0156 (#346, names only): a name-only test is held back by its name.
-- 0155 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list.
+- 0155 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list. It releases before 0179, and once it is merged the two services read a test's code alike. Until then ehr-api holds back a superset (a facility test whose UUID code reads as a sensitive name), the safe direction: such a result is not offered for a mark. "R.V.S." and other dotted initialisms are gated by name only once 0155's list is live, and `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then.
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4); should the patient chat stay off in production until 0179 ships (6).
 
