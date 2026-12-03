@@ -131,7 +131,7 @@ const environmentSchema = z
     // production until the clinical lead's checklist (the triage scale first) and the owner's go-live; on only for
     // local development and tests.
     ED_BOARD_ENABLED: booleanString,
-    // Notices to the ordering doctor (ORD-11, needs 0159): off by default. Off, the four routes answer 503
+    // Notices to the ordering doctor (ORD-11, needs 0168): off by default. Off, the four routes answer 503
     // ORDER_NOTICES_UNAVAILABLE without reading the database, and the sweep does not run.
     ORDER_NOTICES_ENABLED: booleanString,
   })

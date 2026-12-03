@@ -23,7 +23,7 @@ import {
   OrderNoticeSweeper, OrderNoticesService, OrderNoticesSwitch, noticeMessage, translate,
 } from './order-notices.service';
 
-// ORD-11 (0159): the ordering doctor's notices. Who sees what, the order
+// ORD-11 (0168): the ordering doctor's notices. Who sees what, the order
 // reads and the definers' audit rows are the database's
 // (services/ehr-api/database/tests/order-notices.integration.sql); this is
 // the route around them. Fictional identifiers and names only.

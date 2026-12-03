@@ -222,7 +222,7 @@ begin
   -- pharmacy.open_refill_work_items (the prescription-refills suite, cases
   -- 13, 14 and 16: they read ehr.prescriptions under 0154's refill scan
   -- marker; its test, pharmacy.refill_scan_open, names no
-  -- ehr.prescriptions), and, once 0159 (ORD-11) is applied, its list and
+  -- ehr.prescriptions), and, once 0168 (ORD-11) is applied, its list and
   -- Seen, ehr.list_order_notices and ehr.mark_order_notice_seen (they read
   -- an order only for the session's own notices: the order-notices suite).
   -- Billing's 0162 adds its acceptance hook,

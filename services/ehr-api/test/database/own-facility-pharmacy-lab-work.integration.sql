@@ -40,7 +40,7 @@
 --      prescriptions_scan_refills: while the marker is held, the owner reads
 --      every row, so their own conditions decide what they answer); its
 --      marker test, pharmacy.refill_scan_open, is an owner-run definer that
---      names no ehr.prescriptions, so S7 is otherwise unchanged. 0159
+--      names no ehr.prescriptions, so S7 is otherwise unchanged. 0168
 --      (ORD-11, notices to the ordering doctor) adds two more, the EHR
 --      runtime's ehr.list_order_notices and ehr.mark_order_notice_seen
 --      (S7's thirteenth and fourteenth; case 8): each reads an order by id
@@ -163,7 +163,7 @@
 --      trigger answers the step of an item the session may not read (a held
 --      one: changed) before the policies refuse the row, as 0101's dispensing
 --      validator does (its own suite, pharmacy-work-item-acceptance, shows
---      each refusal, and both kinds of owner); 0159's notice list and Seen
+--      each refusal, and both kinds of owner); 0168's notice list and Seen
 --      answer only for the session's own notices: PH lists none, and Seen
 --      and mark read do not find a notice of DR's;
 --  10. D15, the own-work list (owner's Q122 A): the patients with own work
@@ -506,7 +506,7 @@ begin
   -- ehr.prescriptions under 0154's refill scan marker, so in their one
   -- statement that reads it the owner sees every row and their own
   -- conditions decide, as under a superuser owner, which that suite's case
-  -- 16 shows changes no answer and no other read; 0159 added
+  -- 16 shows changes no answer and no other read; 0168 added
   -- ehr.list_order_notices and ehr.mark_order_notice_seen, the EHR
   -- runtime's notices to the ordering doctor, which read an order by id
   -- only for a notice whose stored recipient is the session's account at
@@ -2280,7 +2280,7 @@ select pg_temp.expect('PH: the EHR runtime may not run the refills readers', pg_
   || pg_temp.try('select * from pharmacy.open_refill_work_items()'),
   '42501 permission denied for schema pharmacy | 42501 permission denied for schema pharmacy');
 reset role;
--- 0159's list and Seen (the thirteenth and fourteenth) answer only for the
+-- 0168's list and Seen (the thirteenth and fourteenth) answer only for the
 -- session's own notices: PH (who may read prescriptions) lists none of the
 -- notices DR's orders wrote, and DR's notice is not found for PH.
 select set_config('own_work.dr_notice', (select notice.id::text from ehr.order_notices notice

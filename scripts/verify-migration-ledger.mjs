@@ -174,13 +174,14 @@ const acceptedMigrations = new Map([
   ['0157_billing_roles_and_codes.sql', 'def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa'],
   ['0158_billing_settings_and_price_list.sql', 'c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e'],
   ['0159_bills_payments_and_hmo_cover.sql', '75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288'],
-  ['0159_order_notices.sql', '7c764ff6a921933f660c0f2d8c28f5a07c62a8ddf5282455a526f42e62af8efa'],
   ['0160_till_days_and_end_of_day.sql', '7c6e1847f1c8d518d35acc4016dd8d4a723c82a92ebcb1de5c7d62782bd78d9f'],
   ['0161_pharmacy_point_of_care_stock.sql', '0796cff9382e192d7fb3cd69ccd714388fe2aec651e92d21644193590347531a'],
   ['0162_billing_and_stock_hooks.sql', '246c59e2f489d951178eb1c845f9409dead29c2c89cb4c60e955277ac420983e'],
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
+  ['0168_order_notices.sql', 'ed581c97a2faae506e706e4bd794f72c510e0929cd5dc164923d299e02bf82e8'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -9,19 +9,19 @@ import type { ListOrderNoticesQueryDto, MarkOrderNoticesReadDto } from './order-
 /**
  * ORD-11's setting, ORDER_NOTICES_ENABLED (off by default). Off, every route
  * answers 503 ORDER_NOTICES_UNAVAILABLE without opening a transaction, and
- * the sweep does not run. The database writes notices either way (0159's
+ * the sweep does not run. The database writes notices either way (0168's
  * own switch row is the owner's, not this).
  */
 export class OrderNoticesSwitch {
   constructor(readonly enabled: boolean) {}
 }
 
-/** The six kinds 0159 writes, in the order the summary lists them. */
+/** The six kinds 0168 writes, in the order the summary lists them. */
 export const ORDER_NOTICE_KINDS = ['lab_result_critical', 'lab_result_corrected', 'lab_result_ready',
   'lab_result_withdrawn', 'prescription_dispensed', 'dispensing_reversed'] as const;
 export type OrderNoticeKind = typeof ORDER_NOTICE_KINDS[number];
 
-// Each call is one of 0159's definers, run in the doctor's own transaction
+// Each call is one of 0168's definers, run in the doctor's own transaction
 // (withTransaction: the session's account, facility, membership and purpose).
 // Nothing here reads an order table: the list and Seen definers read the
 // order by id under its row-level security in that same session.
@@ -100,7 +100,7 @@ export interface OrderNotice {
   /** Sent back with mark read; it changes when the notice does (a merged event, read, Seen). */
   version: number;
   /**
-   * When the notice was written: the database's clock (0159), never the event's own time, which a workstation
+   * When the notice was written: the database's clock (0168), never the event's own time, which a workstation
    * sets (a release's occurredAt) and which stays on the result or dispensing it points to.
    */
   createdAt: string;
@@ -123,7 +123,7 @@ export interface OrderNoticePage {
 }
 
 /**
- * ORD-11 (0159): the doctor's notices about their own orders. Every call is
+ * ORD-11 (0168): the doctor's notices about their own orders. Every call is
  * one definer in the doctor's own transaction; the database decides what this
  * session may see (its account and facility, an active membership with the
  * kind's read permission, direct care) and writes the list, read and Seen
@@ -372,7 +372,7 @@ function invalid(field: string, message: string): DomainProblem {
 }
 
 /**
- * The definers' refusals, in the contract's words. A schema without 0159
+ * The definers' refusals, in the contract's words. A schema without 0168
  * (42883, 42P01) or any other failure: notices are not available (as MY-1).
  */
 export function translate(error: unknown): DomainProblem {
@@ -401,7 +401,7 @@ export function translate(error: unknown): DomainProblem {
 }
 
 /**
- * Removes notices past their time every 10 minutes, through 0159's sweeper
+ * Removes notices past their time every 10 minutes, through 0168's sweeper
  * (90 days after reading or Seen, or after the last event while unread, all
  * by the database's clock; a critical notice never Seen stays; anything under
  * a legal hold stays), with one expire audit row each. A stated limit: each

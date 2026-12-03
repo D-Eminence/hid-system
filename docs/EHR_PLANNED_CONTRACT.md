@@ -2941,7 +2941,7 @@ Answer `201`:
 What a merge does (ID-8b):
 
 - **Rows that move:** every row that names the source patient in the clinical, order, lab, pharmacy, waiting-list and document tables moves to the target, and each moved row is recorded in the manifest.
-  - ORD-11's order notices (`ehr.order_notices`, 0159) follow the owner's A/B choice for how a merge moves records (the clinical owner, #258 7192468568). The table's foreign key to `identity.patients` is how the check below finds it. Under B (link, don't rewrite) nothing more is needed: the notice list reads each order through the doctor's own session, so it follows whatever the merge helper does for orders. Under A they are on the "moved" list (owner decision Q127 A: notices follow the kept record): a notice moves with its order and is recorded in the manifest, so an undo moves it back; legal holds follow it. Either way the doctor sees it again once they have a basis on the target (the merge creates none).
+  - ORD-11's order notices (`ehr.order_notices`, 0168) follow the owner's A/B choice for how a merge moves records (the clinical owner, #258 7192468568). The table's foreign key to `identity.patients` is how the check below finds it. Under B (link, don't rewrite) nothing more is needed: the notice list reads each order through the doctor's own session, so it follows whatever the merge helper does for orders. Under A they are on the "moved" list (owner decision Q127 A: notices follow the kept record): a notice moves with its order and is recorded in the manifest, so an undo moves it back; legal holds follow it. Either way the doctor sees it again once they have a basis on the target (the merge creates none).
 - **The table list is checked:** the migration and a test both read pg_catalog. Every foreign key to `identity.patients(id)` must be on the "moved" list or the "kept" list, or the migration fails.
 - **Rows that never move:** consent grants, access requests, break-glass grants, Access PINs, shares, audit rows, identifiers and the source's Health ID.
   - The source's active grants and open access requests are ended with the words "Record merged".
@@ -3636,7 +3636,7 @@ Release C (lane C). Size **L**: three tables (sets, templates, favourites), ten 
 Akos items:
 - P1-6 (new lab result, critical value, prescription dispensed; a results list with read and unread)
 
-Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's design note on #258 (26 Nov 2026), after Rahman's review: migration 0159 (its number is a booking, given at integration after 0154 and below 0158's, since 0158 replaces `lab.validate_work_item()`, which 0159 pins), the four ehr-api routes below and their `@hid/api-client` calls. lab-api and pharmacy-api do not change.
+Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's design note on #258 (26 Nov 2026), after Rahman's review: migration 0168 (booked as 0159; numbered at integration in release order, #258 7376330388: after lane D's 0167 and below ORD-6's 0169, which replaces `lab.validate_work_item()`, which 0168 pins), the four ehr-api routes below and their `@hid/api-client` calls. lab-api and pharmacy-api do not change.
 
 Today staff see only access requests as notifications (Akos P1-6). Lab writes a `LabResultReleased` outbox event when a result is released (`lab-executions.service.ts:167`), and Pharmacy writes `MedicationDispensed` for every fill (`pharmacy.service.ts:828`). Both reach only the patient, as generic text. A reversal, a corrected result and a withdrawn result reach nobody. Lab's README says there is no critical-result acknowledgement today (`services/lab-api/src/lab/README.md:38`).
 
@@ -3649,10 +3649,10 @@ Who gets a notice:
 - Nobody else sees a notice: not colleagues, admins, the laboratory, the pharmacy or the patient.
 
 When a notice is written:
-- By five database triggers (0159), after each insert into `lab.result_releases`, `lab.result_invalidations`, `lab.order_route_result_reports`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals, invalidations and route reports in SQL.
+- By five database triggers (0168), after each insert into `lab.result_releases`, `lab.result_invalidations`, `lab.order_route_result_reports`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals, invalidations and route reports in SQL.
 - Routed work is found through the route reports that 0086's return triggers write just before, so 0090's late corrections write notices too.
-- A withdrawn result is told from what the ordering side is told: on a route, every `entered_in_error` route report, whoever writes it (0086's invalidation return, 0088 and 0090). Those two commands invalidate only each result's current version, and lab-api raises the current version as soon as a correction of a released result is entered, before it is checked or released; so with version 1 released and version 2 entered, the doctor is told from version 1's report (Rahman's review of 0159, 7230720975).
-- One withdrawn result counts once. 0088 and 0090 write a report for every version released on the route, so with version 1 and a correction, version 2, both released, one command writes two reports for one test. The doctor is told once, from the latest released version's report: a report is not counted when the latest version of its result released on the route before it already has another `entered_in_error` report (Rahman's re-check of 0159, 7246717864). A version released after a withdrawal and then withdrawn is told again.
+- A withdrawn result is told from what the ordering side is told: on a route, every `entered_in_error` route report, whoever writes it (0086's invalidation return, 0088 and 0090). Those two commands invalidate only each result's current version, and lab-api raises the current version as soon as a correction of a released result is entered, before it is checked or released; so with version 1 released and version 2 entered, the doctor is told from version 1's report (Rahman's review of 0168, 7230720975).
+- One withdrawn result counts once. 0088 and 0090 write a report for every version released on the route, so with version 1 and a correction, version 2, both released, one command writes two reports for one test. The doctor is told once, from the latest released version's report: a report is not counted when the latest version of its result released on the route before it already has another `entered_in_error` report (Rahman's re-check of 0168, 7246717864). A version released after a withdrawal and then withdrawn is told again.
 - The notice's times are the database's: `createdAt` when the notice was written, `lastEventAt` when an event last changed it. An event's own time (a release's `occurredAt`, set by the workstation) is never used, so a workstation clock behind or ahead can neither bring a notice to the sweep early nor pin it to the top. The event's own time stays on the result or dispensing, which the result page shows.
 - A notice never stops the event. One that cannot be written leaves a row in an owner-only gaps table and a warning, with no patient id; the count check before switch-on must find none.
 - The owner can stop the triggers with a switch row in the database, without DDL.
@@ -3685,7 +3685,7 @@ So no notice is lost, and no event bus is needed. This works for the hospital's 
 - All routes take `X-Purpose-Of-Use: direct-care` and `X-Facility-ID`. Staff only. No Health ID appears in any path, body or answer. The only ids are UUIDs.
 - Lab notices need `ehr.lab-request.read` and dispensing notices `ehr.prescription.read`, as MY-1. A member with neither is 403 `PERMISSION_DENIED`.
 - The answers are not cached (`Cache-Control: no-store`).
-- ehr-api serves them only while its setting `ORDER_NOTICES_ENABLED` is on. It is off by default; off, every route answers 503 `ORDER_NOTICES_UNAVAILABLE` and the sweep does not run. The database writes notices either way. Switch it on only after 0159 is applied and the count check has passed.
+- ehr-api serves them only while its setting `ORDER_NOTICES_ENABLED` is on. It is off by default; off, every route answers 503 `ORDER_NOTICES_UNAVAILABLE` and the sweep does not run. The database writes notices either way. Switch it on only after 0168 is applied and the count check has passed.
 
 Notice:
 
@@ -3779,7 +3779,7 @@ Audit:
 | 403 | `PERMISSION_DENIED` | As today. |
 | 403 | `CONSENT_REQUIRED` | Ask the patient for access to see this result first. (Seen only.) |
 | 404 | `ORDER_NOTICE_NOT_FOUND` | This notice is not available. (Also for someone else's notice.) |
-| 503 | `ORDER_NOTICES_UNAVAILABLE` | sent as "The service could not complete the request." (`ORDER_NOTICES_ENABLED` off, a database without 0159, or any other database failure, such as a statement timeout or a deadlock, as MY-1. Every 5xx detail is replaced by that text, so a screen reads the status and the code, never the words, and uses its own. The request may be tried again.) |
+| 503 | `ORDER_NOTICES_UNAVAILABLE` | sent as "The service could not complete the request." (`ORDER_NOTICES_ENABLED` off, a database without 0168, or any other database failure, such as a statement timeout or a deadlock, as MY-1. Every 5xx detail is replaced by that text, so a screen reads the status and the code, never the words, and uses its own. The request may be tried again.) |
 
 ### Screen notes
 
@@ -3787,7 +3787,7 @@ Audit:
   - Keep the bell for access requests only.
   - On the doctor's Home, show "Notices about your orders are not available yet. Check each order's progress." Link to each visit's order rows, which already show `ownProgress` (ORD-3): "Results ready 11:05", "Dispensed 11:05".
   - When MY-1 (0143, Release B) ships, use "Ordered by me" for this.
-- **How the website tells whether notices are served:** a 200 from `summary` or the list, or a 404 `ORDER_NOTICE_NOT_FOUND`, means served. A 404 with another code (an unknown route answers `NOT_FOUND`) means not served. 503 `ORDER_NOTICES_UNAVAILABLE` means not available right now: the setting is off, the database lacks 0159, or a passing database failure. Keep asking (see the polling note below), and never remember "not served" from a 503: once notices have been shown, a 503 keeps the last list and the critical ones on screen and says they could not be refreshed.
+- **How the website tells whether notices are served:** a 200 from `summary` or the list, or a 404 `ORDER_NOTICE_NOT_FOUND`, means served. A 404 with another code (an unknown route answers `NOT_FOUND`) means not served. 503 `ORDER_NOTICES_UNAVAILABLE` means not available right now: the setting is off, the database lacks 0168, or a passing database failure. Keep asking (see the polling note below), and never remember "not served" from a 503: once notices have been shown, a 503 keeps the last list and the critical ones on screen and says they could not be refreshed.
 - **While `summary` answers 503:** ask again slowly, once when the doctor signs in and then at most every 15 minutes, not once a minute. The summary writes an audit row only when it fails, so each 503 writes one failure row (`api.get./api/v1/ehr/me/order-notices/summary`); at once a minute that would be one row per signed-in doctor per minute until switch-on, which comes only after the count check. Go back to once a minute after the first 200.
 - **After:**
   - Poll `summary` at most once a minute and put it on the bell: "4 new, 1 critical".
@@ -3807,7 +3807,7 @@ Audit:
 ### Target
 
 Release C (lane D); Phase 1 (Q162). Size **L**:
-- five triggers in the database (0159) on Lab's releases, invalidations and route result reports and Pharmacy's dispensings and reversals, inside the event's own transaction;
+- five triggers in the database (0168) on Lab's releases, invalidations and route result reports and Pharmacy's dispensings and reversals, inside the event's own transaction;
 - one ehr table with a per-read consent filter, a gaps table and a switch row;
 - four routes;
 - audit;

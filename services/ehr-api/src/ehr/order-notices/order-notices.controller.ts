@@ -6,7 +6,7 @@ import { ListOrderNoticesQueryDto, MarkOrderNoticesReadDto } from './order-notic
 import { OrderNoticesService } from './order-notices.service';
 
 /**
- * ORD-11 (0159, owner decision Q128 A): the ordering doctor's notices about
+ * ORD-11 (0168, owner decision Q128 A): the ordering doctor's notices about
  * their own orders, at the session facility. Staff only (not
  * @PatientAllowed), a facility required, X-Purpose-Of-Use direct-care, and
  * either read permission; the database then shows lab notices only with

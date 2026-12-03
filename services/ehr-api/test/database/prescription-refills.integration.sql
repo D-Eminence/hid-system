@@ -29,9 +29,9 @@
 --      and CHECKs (validated); the new key exactly and 0023's gone; the two
 --      replaced functions (md5, owner, attributes, ACL), the claim function
 --      naming no ehr.prescriptions and 0148's recorder unchanged; 0133's S7
---      list with the reader added and nothing else (and, once 0159 is
+--      list with the reader added and nothing else (and, once 0168 is
 --      applied, its two notice readers); the five triggers on
---      pharmacy.dispensings and their modes (six with 0159's
+--      pharmacy.dispensings and their modes (six with 0168's
 --      zz_order_notice); what the runtimes may do with
 --      the new columns; the two readers exactly (md5, owner, attributes,
 --      result) and who may execute them (the Pharmacy and schema test
@@ -240,7 +240,7 @@ begin
   -- pharmacy.dispensings, zz_billing_stock_and_gate, is there; Rahman's
   -- release-order review of 25 November 2026), its acceptance hook,
   -- commercial.hook_pharmacy_acceptance(), which reads a prescription's
-  -- price, is on the list as well. 0159 (ORD-11) adds its list and Seen,
+  -- price, is on the list as well. 0168 (ORD-11) adds its list and Seen,
   -- which read an order only for the session's own notices (the
   -- order-notices suite, and that case 8). Nothing else is on the list.
   perform pg_temp.expect('1d the claim function names no ehr.prescriptions; 0133''s S7 list gains the two readers alone',
@@ -262,12 +262,12 @@ begin
     || 'pharmacy.validate_work_item() pharmacy.validate_work_item_acceptance() pharmacy.work_item_refills(uuid[])');
   -- 1e. The six triggers on pharmacy.dispensings: the validator, the
   -- immutability guard and 0086's route return in origin mode; 0133's claim
-  -- and key guard always; 0159's notice to the ordering doctor (AFTER
+  -- and key guard always; 0168's notice to the ordering doctor (AFTER
   -- INSERT, origin), named to fire after the route return; and, only where
   -- Billing's 0162 is applied, exactly its zz_billing_stock_and_gate as a
   -- seventh (BEFORE INSERT FOR EACH ROW, origin mode; it sorts last of the
   -- BEFORE triggers, so it fires after the validator), which 0154's
-  -- precondition g and post-check and 0159's precondition accept, and
+  -- precondition g and post-check and 0168's precondition accept, and
   -- nothing else.
   perform pg_temp.expect('1e the triggers on pharmacy.dispensings and their modes',
     (select string_agg(trigger_row.tgname || ':' || trigger_row.tgfoid::regprocedure::text || ':' || trigger_row.tgtype

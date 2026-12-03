@@ -1,4 +1,4 @@
--- 0159 (ORD-11, owner decision Q128 A): notices to the doctor who ordered a
+-- 0168 (ORD-11, owner decision Q128 A): notices to the doctor who ordered a
 -- lab request or a prescription, written by the zz_order_notice triggers and
 -- read through the EHR runtime's definers (the clinical owner's design note
 -- on hid-system#258, 26 November 2026). Rollback-only, apart from this
@@ -8,7 +8,7 @@
 -- runtime. Rahman's review of 28 November (#345, 7230720975) and the
 -- clinical owner's calls on it (#258, 7241746749) added 2g, 7g-7j, 12k,
 -- 12l, 14's count check as the release notes run it, 17h and case 18's
--- 0158 step; his re-check (#345, 7246717864) added 7k-7n. It passes on
+-- 0169 step; his re-check (#345, 7246717864) added 7k-7n. It passes on
 -- a superuser owner and on a NOSUPERUSER NOBYPASSRLS one (production's);
 -- 17a shows the difference that matters. It passes too in the rehearsal's
 -- copy given to a new NOSUPERUSER owner, where 17 first points 0096's holds
@@ -85,7 +85,7 @@
 --  13. access ended (DA's consents for Q end): Q's notices are listed with
 --      no patient, card, visit or display, the critical one in its place;
 --      mark read works; Seen is refused (42501 ORDER_NOTICE_CONSENT_REQUIRED);
---  14. the release notes' count check, as 0159's header writes it (the
+--  14. the release notes' count check, as 0168's header writes it (the
 --      suite's start in place of applied_at; releases timed by their
 --      lab.result.release audit rows, withdrawals counted as entered_in_error
 --      reports and own invalidations of released results): per key, source
@@ -105,12 +105,12 @@
 --      into an unread notice at the database's time, so the sweep keeps it;
 --      one a day ahead is at the database's time, so a later one lists
 --      above it;
---  18. other lanes' triggers: 0159 taken away, then the file run as
+--  18. other lanes' triggers: 0168 taken away, then the file run as
 --      written (psql \ir): with Billing's two it applies; another lane's
 --      trigger, Billing's name with another type, and Billing's reversal
 --      trigger on the other table are each refused by section 0 (and by the
---      post-check when left in place). On a build with 0158 (which replaces
---      lab.validate_work_item(), pinned by 0159, and comes after it), 0158
+--      post-check when left in place). On a build with 0169 (which replaces
+--      lab.validate_work_item(), pinned by 0168, and comes after it), 0169
 --      is taken back first inside a savepoint and put back after;
 --  19. SERIALIZABLE (a second transaction with a small fixture of its own):
 --      after a new notice, a merge, a critical notice, a dispensing and a
@@ -121,8 +121,8 @@
 -- A concurrent pair (two releases on different orders, both committing)
 -- needs committed rows, which a rollback-only suite cannot hold; 19 checks
 -- what it rests on.
--- When 0159 takes its final number, case 18's \ir path and the refusal
--- texts it expects change with it.
+-- 0168 is the number given at integration (#258, 7376330388; booked as
+-- 0159): case 18's \ir path and the refusal texts it expects carry it.
 -- Fixture: the P4c suites' shared fixture (each suite carries its own copy,
 -- so it runs alone; synthetic values only, uuid prefix e4c):
 --   Platform: SA (platform_super_admin), SU (support_admin), FR
@@ -1150,9 +1150,9 @@ begin
   return entered;
 end
 $f$;
--- The release notes' count check, as 0159's header writes it, word for word
+-- The release notes' count check, as 0168's header writes it, word for word
 -- but for its first line: the suite's start (hid.test.count_since) stands in
--- for 0159's applied_at. As the owner (a superuser here, as on the
+-- for 0168's applied_at. As the owner (a superuser here, as on the
 -- rehearsal copy). One line.
 create function pg_temp.count_check()
 returns table (source_rows bigint, events numeric, unbalanced_keys bigint, gaps bigint,
@@ -2339,8 +2339,8 @@ reset role;
 select pg_temp.same('13e the refused Seen changed nothing', pg_temp.notices(pg_temp.id('lr_q')) || ' | '
   || pg_temp.notices(pg_temp.id('rx_q')), 'lab_result_critical:1:1:needs-seen | prescription_dispensed:1:2:read');
 
--- 14. The release notes' count check, run as 0159's header writes it, with
--- the suite's start in place of 0159's applied_at (pg_temp.count_check):
+-- 14. The release notes' count check, run as 0168's header writes it, with
+-- the suite's start in place of 0168's applied_at (pg_temp.count_check):
 -- per (order kind, order id, kind), the source rows equal the events in the
 -- notices; no gap; no own pharmacy item names a prescriber other than its
 -- prescription's creator. A release is timed by its lab.result.release
@@ -2494,7 +2494,7 @@ $f$;
 -- 0096 wrote legal_holds_owner naming the holds' owner at the time. The
 -- rehearsal's re-owned copy gives every object to a new owner but keeps that
 -- policy, so the holds' new owner, and with it ehr.order_notice_held, reads
--- no hold, and 0159's post-check refuses when case 18 runs the file again. A
+-- no hold, and 0168's post-check refuses when case 18 runs the file again. A
 -- database built by its own owner never looks like that. There, and only
 -- there, the policy is pointed at the holds' current owner, as 0096 would
 -- have written it; the transaction's ROLLBACK undoes it.
@@ -2623,15 +2623,15 @@ select pg_temp.same('17h the sweep keeps A''s ready notice (its last event is no
 rollback to savepoint sweep_case;
 
 -- 18. Other lanes' triggers on the four tables (the file's section 0 g and
--- its post-check). 0159 is taken away for this transaction (its triggers,
+-- its post-check). 0168 is taken away for this transaction (its triggers,
 -- functions and tables dropped; owner SQL), the case's triggers are added,
 -- and the file is run as written (psql \ir), each in a savepoint undone
 -- afterwards. The file's busy check sees this transaction's own locks and
 -- makes one attempt, which succeeds. psql's ON_ERROR_ROLLBACK undoes only
 -- the statement that fails and runs the rest of the file (the runner, which
 -- runs the file as one transaction, would apply nothing).
-\set run0159 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../migrations/0159_order_notices.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
-create function pg_temp.take_0159_away() returns void language plpgsql as $f$
+\set run0168 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../migrations/0168_order_notices.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
+create function pg_temp.take_0168_away() returns void language plpgsql as $f$
 declare proc record;
 begin
   drop trigger zz_order_notice on lab.result_releases;
@@ -2649,8 +2649,8 @@ begin
   drop table ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch;
 end
 $f$;
--- What 0159 leaves: its tables, functions and triggers, and the switch.
-create function pg_temp.made_0159() returns text language plpgsql as $f$
+-- What 0168 leaves: its tables, functions and triggers, and the switch.
+create function pg_temp.made_0168() returns text language plpgsql as $f$
 declare switch_state text := 'none';
 begin
   if to_regclass('ehr.order_notice_switch') is not null then
@@ -2675,7 +2675,7 @@ create function pg_temp.triggers_on(table_name text) returns text language sql a
            || trigger_row.tgenabled::text, ' ' order by trigger_row.tgname::text collate "C")
     from pg_trigger trigger_row where trigger_row.tgrelid = table_name::regclass and not trigger_row.tgisinternal
 $f$;
--- Stand-ins for Billing's two trigger functions (#336, 0167), when Billing
+-- Stand-ins for Billing's two trigger functions (#336, 0162), when Billing
 -- is not applied here, and another lane's trigger function.
 create schema if not exists commercial;
 do $$
@@ -2691,18 +2691,18 @@ end $$;
 create schema order_notices_suite;
 create function order_notices_suite.other_lane() returns trigger language plpgsql as $b$ begin return null; end $b$;
 
--- 0158 (ORD-6, #350) comes after 0159 and replaces lab.validate_work_item(),
--- which 0159's section 0 f pins at 0086's body (efac1507), so on a build with
--- 0158 the file would refuse there. Where the build has 0158 (its
+-- 0169 (ORD-6, #350) comes after 0168 and replaces lab.validate_work_item(),
+-- which 0168's section 0 f pins at 0086's body (efac1507), so on a build with
+-- 0169 the file would refuse there. Where the build has 0169 (its
 -- ehr.lab_request_group_fixed()), the cases below take it back first, as its
 -- header's undo does (the trigger and function dropped, 0086's validator
 -- body back, the two request_group_id columns dropped), as the tables'
--- owner, inside savepoint before_0158; 18h rolls back to it, so the rest of
--- the suite and later lanes' files run on this tree's state, 0158 included
+-- owner, inside savepoint before_0169; 18h rolls back to it, so the rest of
+-- the suite and later lanes' files run on this tree's state, 0169 included
 -- (#350's 260900d6 does the same for name-only-codes). On a build without
--- 0158 nothing is taken back.
-savepoint before_0158;
-select md5(proc.prosrc) as o159_validator_before from pg_proc proc
+-- 0169 nothing is taken back.
+savepoint before_0169;
+select md5(proc.prosrc) as o168_validator_before from pg_proc proc
  where proc.oid = 'lab.validate_work_item()'::regprocedure \gset
 do $$
 declare
@@ -2713,7 +2713,7 @@ begin
   if to_regprocedure('ehr.lab_request_group_fixed()') is null then
     return;
   end if;
-  -- 0086's body: 0158's body without its two additions.
+  -- 0086's body: 0169's body without its two additions.
   body_0086 := (select replace(replace(proc.prosrc,
                   E'\n       or new.request_group_id is not null then', ' then'),
                   E'  if new.request_group_id is not null and new.request_group_id is distinct from source_row.request_group_id then\n'
@@ -2721,7 +2721,7 @@ begin
                   || E'  end if;\n  new.request_group_id := source_row.request_group_id;\n', '')
                   from pg_proc proc where proc.oid = 'lab.validate_work_item()'::regprocedure);
   if md5(body_0086) is distinct from 'efac15072e0a6e68dff199026ff6f73e' then
-    raise exception 'ORD-11 order notices suite: lab.validate_work_item() is not 0158''s body, so 0086''s cannot be '
+    raise exception 'ORD-11 order notices suite: lab.validate_work_item() is not 0169''s body, so 0086''s cannot be '
       'rebuilt for case 18';
   end if;
   execute format('set local role %I', owner_name);
@@ -2732,11 +2732,11 @@ begin
   alter table ehr.lab_requests drop column request_group_id;
   alter table lab.work_items drop column request_group_id;
   execute 'reset role';
-  raise notice 'ORD-11 order notices suite: 0158 taken back for case 18';
+  raise notice 'ORD-11 order notices suite: 0169 taken back for case 18';
 end $$;
 savepoint other_lanes;
-select pg_temp.take_0159_away();
-select pg_temp.same('18a 0159 taken away for the cases below', pg_temp.made_0159(),
+select pg_temp.take_0168_away();
+select pg_temp.same('18a 0168 taken away for the cases below', pg_temp.made_0168(),
   '0 tables, 0 functions, 0 triggers, switch none');
 drop trigger if exists zz_billing_stock_and_gate on pharmacy.dispensings;
 drop trigger if exists zz_billing_reversal on pharmacy.dispensing_reversals;
@@ -2744,9 +2744,9 @@ create trigger zz_billing_stock_and_gate before insert on pharmacy.dispensings
   for each row execute function commercial.hook_dispensing();
 create trigger zz_billing_reversal before insert on pharmacy.dispensing_reversals
   for each row execute function commercial.hook_dispensing_reversal();
-:run0159
+:run0168
 select pg_temp.same('18b Billing''s two triggers (BEFORE INSERT, origin): the file applies as written',
-  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made_0159(),
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made_0168(),
   '00000 applied | 3 tables, 14 functions, 5 triggers, switch true');
 select pg_temp.same('18c the two dispensing tables then: Release E''s and 0154''s, Billing''s and zz_order_notice',
   pg_temp.triggers_on('pharmacy.dispensings') || ' | ' || pg_temp.triggers_on('pharmacy.dispensing_reversals'),
@@ -2766,7 +2766,7 @@ rollback to savepoint other_lanes;
 -- case's trigger when the file makes its first trigger (section 4), so the
 -- rest of the file runs clean and psql keeps section 0's refusal as the
 -- last error; without it (18g) the post-check refuses too.
-select pg_temp.take_0159_away();
+select pg_temp.take_0168_away();
 drop trigger if exists zz_billing_stock_and_gate on pharmacy.dispensings;
 drop trigger if exists zz_billing_reversal on pharmacy.dispensing_reversals;
 create trigger zz_other_lane after insert on lab.result_releases
@@ -2774,24 +2774,24 @@ create trigger zz_other_lane after insert on lab.result_releases
 create event trigger order_notices_suite_drop on ddl_command_end when tag in ('CREATE TRIGGER')
   execute function pg_temp.drop_extra_trigger();
 select set_config('order_notices.drop_extra', 'drop trigger zz_other_lane on lab.result_releases', true);
-:run0159
+:run0168
 select pg_temp.same('18d another lane''s trigger on lab.result_releases: section 0 refuses',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE',
-  '55000 0159: the triggers on lab.result_releases are not the ones Release E and 0154 left (Billing''s two aside)');
+  '55000 0168: the triggers on lab.result_releases are not the ones Release E and 0154 left (Billing''s two aside)');
 rollback to savepoint other_lanes;
-select pg_temp.take_0159_away();
+select pg_temp.take_0168_away();
 drop trigger if exists zz_billing_stock_and_gate on pharmacy.dispensings;
 create trigger zz_billing_stock_and_gate after insert on pharmacy.dispensings
   for each row execute function commercial.hook_dispensing();
 create event trigger order_notices_suite_drop on ddl_command_end when tag in ('CREATE TRIGGER')
   execute function pg_temp.drop_extra_trigger();
 select set_config('order_notices.drop_extra', 'drop trigger zz_billing_stock_and_gate on pharmacy.dispensings', true);
-:run0159
+:run0168
 select pg_temp.same('18e Billing''s name on pharmacy.dispensings but AFTER INSERT: refused',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE',
-  '55000 0159: the triggers on pharmacy.dispensings are not the ones Release E and 0154 left (Billing''s two aside)');
+  '55000 0168: the triggers on pharmacy.dispensings are not the ones Release E and 0154 left (Billing''s two aside)');
 rollback to savepoint other_lanes;
-select pg_temp.take_0159_away();
+select pg_temp.take_0168_away();
 drop trigger if exists zz_billing_stock_and_gate on pharmacy.dispensings;
 drop trigger if exists zz_billing_reversal on pharmacy.dispensing_reversals;
 create trigger zz_billing_reversal before insert on pharmacy.dispensings
@@ -2799,24 +2799,24 @@ create trigger zz_billing_reversal before insert on pharmacy.dispensings
 create event trigger order_notices_suite_drop on ddl_command_end when tag in ('CREATE TRIGGER')
   execute function pg_temp.drop_extra_trigger();
 select set_config('order_notices.drop_extra', 'drop trigger zz_billing_reversal on pharmacy.dispensings', true);
-:run0159
+:run0168
 select pg_temp.same('18f Billing''s reversal trigger on the dispensings table: refused',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE',
-  '55000 0159: the triggers on pharmacy.dispensings are not the ones Release E and 0154 left (Billing''s two aside)');
+  '55000 0168: the triggers on pharmacy.dispensings are not the ones Release E and 0154 left (Billing''s two aside)');
 rollback to savepoint other_lanes;
-select pg_temp.take_0159_away();
+select pg_temp.take_0168_away();
 create trigger zz_other_lane after insert on lab.result_releases
   for each row execute function order_notices_suite.other_lane();
-:run0159
+:run0168
 select pg_temp.same('18g with the other trigger left in place the post-check refuses as well',
   :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE',
-  '55000 0159: the triggers on lab.result_releases are not as this file leaves them, or zz_order_notice does not fire '
+  '55000 0168: the triggers on lab.result_releases are not as this file leaves them, or zz_order_notice does not fire '
   || 'after the route return');
 rollback to savepoint other_lanes;
-rollback to savepoint before_0158;
-select pg_temp.same('18h 0159 is back as it was, and lab.validate_work_item() as built (0158''s where it is applied)',
-  pg_temp.made_0159() || ' | ' || ((select md5(proc.prosrc) from pg_proc proc
-    where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o159_validator_before')::text,
+rollback to savepoint before_0169;
+select pg_temp.same('18h 0168 is back as it was, and lab.validate_work_item() as built (0169''s where it is applied)',
+  pg_temp.made_0168() || ' | ' || ((select md5(proc.prosrc) from pg_proc proc
+    where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o168_validator_before')::text,
   '3 tables, 14 functions, 5 triggers, switch true | true');
 
 do $$

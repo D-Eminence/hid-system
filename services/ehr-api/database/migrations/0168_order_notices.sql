@@ -1,4 +1,4 @@
--- 0159 Notices to the ordering doctor (ORD-11, lane D). Owner decision Q128 A
+-- 0168 Notices to the ordering doctor (ORD-11, lane D). Owner decision Q128 A
 -- (19 November 2026): an in-app list first, and critical results must be
 -- marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's
 -- design note on hid-system#258 (Ola, 26 November 2026, 12:34 UTC), which
@@ -9,13 +9,25 @@
 -- 0154 as signed); after his re-check (#345, 7246717864), one withdrawn
 -- result counts once (N4).
 --
--- The number is a booking. The final number is given at integration, in
--- release order: after 0154, and below 0158's. 0158 (ORD-6, #350) replaces
--- lab.validate_work_item(), which section 0 f pins at its 0086 body, so this
--- file must be applied before 0158 (0158 applies after it). No migration
--- number appears inside a function body, a CHECK or a key, so renumbering
--- changes this header, the messages of the DO blocks (the busy refusals
--- among them) and nothing else. The owner signs the sha256 after
+-- Numbers are given in release order at integration (#258, 7376330388):
+-- booked as 0159, this file is 0168, after release H's Appointments
+-- (0155-0156), release I's Billing (0157-0162) and Emergency (0163-0164)
+-- and lane D's 0165-0167, on staging f1c068f9 (0001-0164). ORD-6's 0169
+-- (#350) replaces lab.validate_work_item(), which section 0 f pins at its
+-- 0086 body, so this file must be applied before 0169 (0169 applies after
+-- it). No migration number appears inside a function body, a CHECK or a
+-- key, so renumbering changed this header, the messages of the DO blocks
+-- (the busy refusals among them) and the comments on the objects, and
+-- nothing else: every md5 is as before. The number is written here in the
+-- "0168: " prefix of both busy refusals (the dry run retries only a file's
+-- own number), of "already applied" and of every other message, and in the
+-- comments on the three tables and the definers; outside this file in the
+-- ledger, components.json, runtime-grants.sql, the order-notices suite (its
+-- \ir path and the refusals it expects), the S7 suites (own-facility,
+-- changes after dispensing, refills), dry-run-attempts.test.mjs, the
+-- planned contract and ehr-api. This file writes no audit row when it is
+-- applied, so the rehearsal counts none for it. Release I's 0159 (Billing's
+-- bills and payments) is another file. The owner signs the sha256 after
 -- renumbering.
 --
 -- THE GAP. A released result, a dispensing, a reversal and a withdrawn
@@ -308,11 +320,11 @@
 -- identity.patients (the new foreign key), so an attempt that fails never
 -- holds the strong locks. A busy table fails the attempt at once and its
 -- subtransaction releases what it took; the attempt is made again every
--- 100 ms for at most 5 seconds, then 55P03 "0159: ... stayed busy for 5
+-- 100 ms for at most 5 seconds, then 55P03 "0168: ... stayed busy for 5
 -- seconds; nothing applied; run the release again at a quieter time". When
 -- this transaction already holds an earlier migration's locks (the runner's
 -- dry run of every pending file; its own ledger table aside), one attempt
--- and no sleep: 55P03 "0159: ... so it does not wait; nothing applied; ..."
+-- and no sleep: 55P03 "0168: ... so it does not wait; nothing applied; ..."
 -- at once. Both texts end as the runner's busy-refusal pattern wants
 -- (services/ehr-api/scripts/dry-run-attempts.mjs). Not auth.permissions:
 -- section 0 reads it, before any lock (above). Not ehr.lab_requests or
@@ -395,58 +407,48 @@
 -- row, so it is not run on their data.
 --
 -- Other lanes.
--- - Billing (#336, 0162-0167). The trigger preconditions and post-checks
---   accept exactly these additions when present, and refuse anything else:
+-- - Billing (#336; release I's 0157-0162, booked then as 0162-0167). The
+--   trigger preconditions and post-checks accept exactly these additions
+--   when present, and refuse anything else:
 --   Billing's zz_billing_stock_and_gate (commercial.hook_dispensing(),
 --   BEFORE INSERT, origin) on pharmacy.dispensings and zz_billing_reversal
 --   (commercial.hook_dispensing_reversal(), BEFORE INSERT, origin) on
 --   pharmacy.dispensing_reversals. Billing's BEFORE triggers always fire
 --   before these AFTER ones; when they refuse, nothing is inserted, so no
 --   notice and no gap.
---   Billing first (0162-0167, then this file) works with no change: this
---   file accepts Billing's real triggers exactly (Rahman, #258 7229816855
---   and 7230722828, on production copies).
---   This file first (the owner's order; the clinical owner prefers it,
---   since notices to the ordering doctor are a safety feature and Billing
---   is off at real facilities) needs a change in #336, not here: 0167
---   compares the full trigger lists of pharmacy.dispensings and
---   pharmacy.dispensing_reversals with Release C's, in its precondition and
---   its post-check (exact pins since #336's f4330425), so it refuses after
---   this file. Both of 0167's comparisons must also accept
---   target.value || ',zz_order_notice:5:ehr.order_notice_from_dispensing'
---   on pharmacy.dispensings and
---   target.value || ',zz_order_notice:5:ehr.order_notice_from_reversal' on
---   pharmacy.dispensing_reversals, as 0167 already accepts the Emergency
---   board's two triggers. With that change the whole open wave applied
---   with this file first in Rahman's check. #336's aad490b3 (28 November)
---   makes that change, and the coordinator has sent it to Rahman for his
---   re-check (#258, 7242444154). With it, this file and then aad490b3's
---   0162-0167 applied here on both owner kinds, and the order-notices,
---   own-facility, changes-after-dispensing and refills suites passed (as
---   they did with Billing first). Which order is the coordinator's call.
---   (An earlier version of this header said Billing applied after this
---   file accepts other lanes' triggers; that described Billing's file
---   before f4330425.)
---   Either order needs the union runtime-grants.sql at integration:
---   Billing's file alone revokes this file's summary and sweep, and this
---   branch's file alone revokes eight of Billing's pharmacy functions.
--- - 0158 (ORD-6, #350) replaces lab.validate_work_item(), pinned by section
---   0 f, so this file takes a number below 0158's (above). The
---   order-notices suite's case 18 runs this file again; on a build with
---   0158 it first takes 0158's validator back to 0086's body inside a
---   savepoint, and puts it back after.
+--   Billing first (0157-0162, then this file), the release order, works
+--   with no change: this file accepts Billing's real triggers exactly
+--   (Rahman, #258 7229816855 and 7230722828, on production copies).
+--   This file first was the other order the coordinator weighed: Billing's
+--   hooks file (booked as 0167, released as 0162) compares the full trigger
+--   lists of pharmacy.dispensings and pharmacy.dispensing_reversals in its
+--   precondition and its post-check, and since #336's aad490b3 (28
+--   November; Rahman's re-check, #258 7242444154) both also accept this
+--   file's zz_order_notice on the two tables, as released in 0162. With it,
+--   this file and then Billing applied here on both owner kinds, and the
+--   order-notices, own-facility, changes-after-dispensing and refills
+--   suites passed (as they did with Billing first).
+--   runtime-grants.sql is the union: Billing's block, then this file's.
+--   Billing's block alone would revoke this file's summary and sweep, and
+--   this file's alone eight of Billing's pharmacy functions.
+-- - ORD-6's 0169 (#350, booked as 0158) replaces lab.validate_work_item(),
+--   pinned by section 0 f, so this file takes a number below 0169's
+--   (above). The order-notices suite's case 18 runs this file again; on a
+--   build with 0169 it first takes 0169's validator back to 0086's body
+--   inside a savepoint, and puts it back after.
 -- - No other open lane adds a trigger to the four event tables (Rahman
---   applied 0155-0158 and 0160-0177 with this file). None of 0155, 0156,
---   0158 or 0162-0167, at their heads of 28 November, adds a trigger to
---   lab.order_route_result_reports; 0156 changes only its test-code
---   columns' nullability and adds a CHECK, which this file does not read.
--- - Appointments (#354 at 96d73c38, Release H) is now 0155 and 0156, on
---   top of 0154 and released before this file. Applied first here on
---   both owner kinds, it leaves this file applying, and the order-notices,
+--   applied, with this file, every file open on 28 November: lane D's
+--   others, now 0165-0167 and 0169; Appointments, Billing and Emergency,
+--   now 0155-0164; and 0170-0177). None of ORD-7's 0165, the names-only
+--   0166, ORD-6's 0169 or Billing's 0157-0162, at their heads of 28
+--   November, adds a trigger to lab.order_route_result_reports; 0166
+--   changes only its test-code columns' nullability and adds a CHECK, which
+--   this file does not read.
+-- - Appointments (#354 at 96d73c38, release H) is 0155 and 0156, on top of
+--   0154 and released before this file. Applied first here on both owner
+--   kinds, it leaves this file applying, and the order-notices,
 --   own-facility, changes-after-dispensing, refills and Appointments' own
---   three suites pass. The 0155-0158 named above are other open files'
---   bookings, which move up as well; the union runtime-grants.sql takes
---   Appointments' block too.
+--   three suites pass. runtime-grants.sql takes Appointments' block too.
 --
 -- Old services on this schema. Nothing they call changes. A notice is
 -- written inside their own transactions: lab-api's release (SERIALIZABLE),
@@ -455,10 +457,11 @@
 -- same order at once may meet 40001 on the merge key, which both services
 -- already retry. No lab-api or pharmacy-api change.
 --
--- Release notes. Order: this file alone, at its final number (after 0154
--- and below 0158's), then ehr-api (the routes; 42883 from a definer means
--- this file is not applied: 503 ORDER_NOTICES_UNAVAILABLE), then the
--- website. Either service may roll back; notices wait in the table.
+-- Release notes. Order: this file alone, as 0168 (after lane D's 0167 and
+-- below ORD-6's 0169, which comes after it), then ehr-api (the routes;
+-- 42883 from a definer means this file is not applied: 503
+-- ORDER_NOTICES_UNAVAILABLE), then the website. Either service may roll
+-- back; notices wait in the table.
 -- The count check runs as the superuser (every source table forces
 -- row-level security) on the rehearsal copy, read-only, before switch-on
 -- and before the first sweep, with the switch never turned off since this
@@ -604,7 +607,7 @@ begin
                     and attribute_row.attname = 'fill_number' and not attribute_row.attisdropped
                     and attribute_row.attnotnull
                     and format_type(attribute_row.atttypid, attribute_row.atttypmod) = 'smallint') then
-    raise exception using errcode = '55000', message = '0159: 0001-0154 must be applied first';
+    raise exception using errcode = '55000', message = '0168: 0001-0154 must be applied first';
   end if;
   -- b. Already applied: the three tables, the switch row's table and the
   -- five triggers are there. Nothing changes.
@@ -615,7 +618,7 @@ begin
              and trigger_row.tgrelid in (to_regclass('lab.result_releases'), to_regclass('lab.result_invalidations'),
                    to_regclass('pharmacy.dispensings'), to_regclass('pharmacy.dispensing_reversals'),
                    to_regclass('lab.order_route_result_reports'))) = 5 then
-    raise exception using errcode = '55000', message = '0159: already applied';
+    raise exception using errcode = '55000', message = '0168: already applied';
   end if;
   -- c. None of this file's names is in use (a hand-made or half-undone
   -- schema): no relation of its names in ehr, no function in ehr named
@@ -634,7 +637,7 @@ begin
      or exists (select 1 from pg_trigger trigger_row
                  where not trigger_row.tgisinternal and trigger_row.tgname = 'zz_order_notice') then
     raise exception using errcode = '55000',
-      message = '0159: a table, function or trigger of this file''s names exists already, but this file is not '
+      message = '0168: a table, function or trigger of this file''s names exists already, but this file is not '
         || 'applied as a whole; nothing applied';
   end if;
   -- d. 0096's legal holds, which only their owner may read (as 0141).
@@ -642,7 +645,7 @@ begin
      or not exists (select 1 from pg_policy policy_row
                      where policy_row.polrelid = 'platform.legal_holds'::regclass
                        and policy_row.polname = 'legal_holds_owner') then
-    raise exception using errcode = '55000', message = '0159: platform.legal_holds (0096) is not as this file reads it';
+    raise exception using errcode = '55000', message = '0168: platform.legal_holds (0096) is not as this file reads it';
   end if;
   -- e. Every column the new bodies read, by name and type. The decision is
   -- an EXISTS over the absent columns (never null); the list only names them.
@@ -690,7 +693,7 @@ begin
     into found_absent, missing;
   if found_absent then
     raise exception using errcode = '55000',
-      message = format('0159: a column this migration relies on is missing or of another type: %s', missing);
+      message = format('0168: a column this migration relies on is missing or of another type: %s', missing);
   end if;
   -- f. Every function the new bodies call, both work-item validators (they
   -- make the stored account the order's creator) and the four return
@@ -734,7 +737,7 @@ begin
     into found_absent, missing;
   if found_absent then
     raise exception using errcode = '55000',
-      message = format('0159: a function this migration relies on differs from 0001-0154: %s', missing);
+      message = format('0168: a function this migration relies on differs from 0001-0154: %s', missing);
   end if;
   -- g. The five tables' triggers, by name, function, type and mode (0154 g's
   -- form), exactly as Release E and 0154 left them; Billing's one trigger on
@@ -778,7 +781,7 @@ begin
   select string_agg(differing.relation_name, ', ') into missing from differing;
   if missing is not null then
     raise exception using errcode = '55000',
-      message = format('0159: the triggers on %s are not the ones Release E and 0154 left (Billing''s two aside)',
+      message = format('0168: the triggers on %s are not the ones Release E and 0154 left (Billing''s two aside)',
         missing);
   end if;
   -- h. One owner (0148's e and f), never through a superuser's bypass
@@ -824,13 +827,13 @@ begin
     into found_absent, missing;
   if owner_oid is null or holds_owner is null or found_absent then
     raise exception using errcode = '42501',
-      message = format('0159: these are not owned by %s, the owner of pharmacy.work_items: %s',
+      message = format('0168: these are not owned by %s, the owner of pharmacy.work_items: %s',
         coalesce(pg_get_userbyid(owner_oid), 'nobody'), coalesce(missing, 'platform.legal_holds has no owner'));
   end if;
   if not (applier = owner_oid
           or (pg_has_role(applier, owner_oid, 'USAGE') and pg_has_role(applier, owner_oid, 'SET'))) then
     raise exception using errcode = '42501',
-      message = format('0159: %s must own, or inherit from and be able to SET ROLE to, %s, the owner of the tables '
+      message = format('0168: %s must own, or inherit from and be able to SET ROLE to, %s, the owner of the tables '
         || 'this file reads and of the four it adds triggers to', current_user, pg_get_userbyid(owner_oid));
   end if;
   with wanted(schema_name, privilege) as (values
@@ -845,7 +848,7 @@ begin
          (select string_agg(format('%s on schema %s', lacking.privilege, lacking.schema_name), ', ') from lacking)
     into found_absent, missing;
   if found_absent then
-    raise exception using errcode = '42501', message = format('0159: %s lacks %s', pg_get_userbyid(owner_oid), missing);
+    raise exception using errcode = '42501', message = format('0168: %s lacks %s', pg_get_userbyid(owner_oid), missing);
   end if;
   -- i. No hid_ role is a member of that owner (0133's form): the owner's
   -- functions are not reachable by a runtime role except through EXECUTE.
@@ -856,7 +859,7 @@ begin
      and pg_has_role(role_row.oid, owner_oid, 'MEMBER');
   if missing is not null then
     raise exception using errcode = '55000',
-      message = format('0159: these roles are members of %s, the owner of the tables this file reads: %s',
+      message = format('0168: these roles are members of %s, the owner of the tables this file reads: %s',
         pg_get_userbyid(owner_oid), missing);
   end if;
   -- j. The two permission codes the definers ask for exist and are active
@@ -867,9 +870,9 @@ begin
   if (select count(*) from auth.permissions permission_row
        where permission_row.code in ('ehr.lab-request.read', 'ehr.prescription.read') and permission_row.active) <> 2 then
     raise exception using errcode = '55000',
-      message = '0159: the permissions ehr.lab-request.read and ehr.prescription.read are not both active';
+      message = '0168: the permissions ehr.lab-request.read and ehr.prescription.read are not both active';
   end if;
-  raise notice '0159: preconditions checked; applier %; owner %', current_user, pg_get_userbyid(owner_oid);
+  raise notice '0168: preconditions checked; applier %; owner %', current_user, pg_get_userbyid(owner_oid);
 end
 $$;
 
@@ -919,13 +922,13 @@ begin
     exception when lock_not_available then
       if holding then
         raise exception using errcode = '55P03',
-          message = '0159: a lab result, result report, dispensing or patient table, or a table 0159 reads (the order '
+          message = '0168: a lab result, result report, dispensing or patient table, or a table 0168 reads (the order '
             || 'routes, the dispensing reports or the legal holds), is busy, and this transaction already holds an earlier '
             || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
-          message = '0159: a lab result, result report, dispensing or patient table, or a table 0159 reads (the order '
+          message = '0168: a lab result, result report, dispensing or patient table, or a table 0168 reads (the order '
             || 'routes, the dispensing reports or the legal holds), stayed busy for 5 seconds; nothing applied; run the '
             || 'release again at a quieter time';
       end if;
@@ -953,7 +956,7 @@ begin
                     and pg_get_constraintdef(constraint_row.oid)
                         = 'CHECK (((fill_number >= 1) AND (fill_number <= 12)))') then
     raise exception using errcode = '55000',
-      message = '0159: pharmacy.dispensings does not have 0154''s CHECK dispensings_fill_number_ck';
+      message = '0168: pharmacy.dispensings does not have 0154''s CHECK dispensings_fill_number_ck';
   end if;
   -- b. Every policy of the three route tables, each by name and the md5 of
   -- its command, permissive flag, roles (PUBLIC, or the owner alone) and
@@ -1004,7 +1007,7 @@ begin
   select string_agg(differing.what, ', ' order by differing.what) into mismatch from differing;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0159: the policies of ehr.order_routes, lab.order_route_result_reports or '
+      message = format('0168: the policies of ehr.order_routes, lab.order_route_result_reports or '
         || 'pharmacy.order_route_dispensing_reports are not 0086''s: %s', mismatch);
   end if;
 end
@@ -2021,23 +2024,23 @@ end
 $$;
 
 comment on table ehr.order_notices is
-  '0159 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result (an entered_in_error route report, or an own invalidation of a released result), a first fill dispensed, a reversal. Ids and times only; the times are the database''s (written, last changed), never an event''s own. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
+  '0168 ORD-11 (Q128 A): notices to the doctor who ordered a lab request or a prescription, written by the zz_order_notice triggers: a released result (critical, corrected or ready), a withdrawn result (an entered_in_error route report, or an own invalidation of a released result), a first fill dispensed, a reversal. Ids and times only; the times are the database''s (written, last changed), never an event''s own. The recipient (account and ordering facility) is stored when the notice is written. Critical notices need Seen and never merge; the rest merge per order while unread. The owner''s only.';
 comment on table ehr.order_notice_gaps is
-  '0159 ORD-11: one row for each notice a trigger could not write (time, source table and row, SQLSTATE or reason, kind and order kind when known). No patient id. Must stay empty; kept 90 days. The owner''s only.';
+  '0168 ORD-11: one row for each notice a trigger could not write (time, source table and row, SQLSTATE or reason, kind and order kind when known). No patient id. Must stay empty; kept 90 days. The owner''s only.';
 comment on table ehr.order_notice_switch is
-  '0159 ORD-11: one row. Off (enabled false), the zz_order_notice triggers write no notice and no gap. The owner''s only.';
+  '0168 ORD-11: one row. Off (enabled false), the zz_order_notice triggers write no notice and no gap. The owner''s only.';
 comment on function ehr.order_notice_summary() is
-  '0159 ORD-11: per kind, the session''s unread notices and critical notices not Seen at the session facility (a critical notice read but not Seen still counts). Needs ehr.lab-request.read for lab notices and ehr.prescription.read for dispensing notices. Not audited.';
+  '0168 ORD-11: per kind, the session''s unread notices and critical notices not Seen at the session facility (a critical notice read but not Seen still counts). Needs ehr.lab-request.read for lab notices and ehr.prescription.read for dispensing notices. Not audited.';
 comment on function ehr.list_order_notices(text, integer, timestamptz, uuid, integer) is
-  '0159 ORD-11: the session''s notices at the session facility (state unread or all), critical not Seen first, then newest; 1-50 a page. The next page starts after the position (tier, last event, id) the page before was cut at, which each row of a page that has more answers as resume_*. The patient card, visit and display come from the order, read now under its row-level security and ehr.context_allows; when the session may not read it, access_ended and no patient. Audited: ehr.order-notice.list and one .list.shown row per patient shown.';
+  '0168 ORD-11: the session''s notices at the session facility (state unread or all), critical not Seen first, then newest; 1-50 a page. The next page starts after the position (tier, last event, id) the page before was cut at, which each row of a page that has more answers as resume_*. The patient card, visit and display come from the order, read now under its row-level security and ehr.context_allows; when the session may not read it, access_ended and no patient. Audited: ehr.order-notice.list and one .list.shown row per patient shown.';
 comment on function ehr.mark_order_notices_read(uuid[], bigint[]) is
-  '0159 ORD-11: marks the session''s notices read, for 1-100 (notice id, version) pairs; only rows at that version and unread change. Never needs access; never clears needs_seen. Answers how many changed. Audited: one ehr.order-notice.read row per patient.';
+  '0168 ORD-11: marks the session''s notices read, for 1-100 (notice id, version) pairs; only rows at that version and unread change. Never needs access; never clears needs_seen. Answers how many changed. Audited: one ehr.order-notice.read row per patient.';
 comment on function ehr.mark_order_notice_seen(uuid) is
-  '0159 ORD-11: marks one of the session''s notices Seen (final; a critical notice is marked read too, an ordinary one only by mark read), only while the session may read the order now (42501 ORDER_NOTICE_CONSENT_REQUIRED). P0002 ORDER_NOTICE_NOT_FOUND for a notice that is not the session''s. Audited: ehr.order-notice.seen naming the patient.';
+  '0168 ORD-11: marks one of the session''s notices Seen (final; a critical notice is marked read too, an ordinary one only by mark read), only while the session may read the order now (42501 ORDER_NOTICE_CONSENT_REQUIRED). P0002 ORDER_NOTICE_NOT_FOUND for a notice that is not the session''s. Audited: ehr.order-notice.seen naming the patient.';
 comment on function ehr.sweep_order_notices(integer) is
-  '0159 ORD-11: deletes up to batch (1-1000) notices past their time (read: 90 days after reading; critical: 90 days after Seen; unread ordinary: 90 days after the last event; critical never Seen: kept), none under a legal hold on the recipient, the Seen account or the patient, with one ehr.order-notice.expire audit row each; then up to batch gap rows older than 90 days. Answers how many rows went.';
+  '0168 ORD-11: deletes up to batch (1-1000) notices past their time (read: 90 days after reading; critical: 90 days after Seen; unread ordinary: 90 days after the last event; critical never Seen: kept), none under a legal hold on the recipient, the Seen account or the patient, with one ehr.order-notice.expire audit row each; then up to batch gap rows older than 90 days. Answers how many rows went.';
 comment on function ehr.order_notice_held(uuid, uuid, uuid) is
-  '0159 ORD-11: whether an unreleased legal hold names the patient or one of the two accounts. Owned by platform.legal_holds'' owner.';
+  '0168 ORD-11: whether an unreleased legal hold names the patient or one of the two accounts. Owned by platform.legal_holds'' owner.';
 
 -- 7. Post-checks (still under the locks).
 do $$
@@ -2126,7 +2129,7 @@ begin
             from differing)
     into found_absent, mismatch;
   if found_absent then
-    raise exception using errcode = '55000', message = format('0159: functions are not as this file makes them: %s', mismatch);
+    raise exception using errcode = '55000', message = format('0168: functions are not as this file makes them: %s', mismatch);
   end if;
   -- The trigger functions and their two helpers name no EHR order table
   -- (0133's S7 list gains only the list and Seen), and never read
@@ -2140,7 +2143,7 @@ begin
                   or (select count(*) from regexp_matches(proc.prosrc, 'ehr\.order_notices\M', 'gi'))
                      <> (select count(*) from regexp_matches(proc.prosrc, 'insert into ehr\.order_notices\M', 'gi')))) then
     raise exception using errcode = '55000',
-      message = '0159: a trigger function or its helper names an EHR order table or reads the notices';
+      message = '0168: a trigger function or its helper names an EHR order table or reads the notices';
   end if;
   -- Each new trigger as 0152 pins its own: AFTER INSERT FOR EACH ROW (tgtype
   -- 5), its function, origin mode, no WHEN, no column list, no arguments.
@@ -2155,7 +2158,7 @@ begin
                ('pharmacy.dispensings'::regclass, 'ehr.order_notice_from_dispensing()'::regprocedure),
                ('pharmacy.dispensing_reversals'::regclass, 'ehr.order_notice_from_reversal()'::regprocedure))) <> 5
      or (select count(*) from pg_trigger trigger_row where trigger_row.tgname = 'zz_order_notice') <> 5 then
-    raise exception using errcode = '55000', message = '0159: the five zz_order_notice triggers are not as this file makes them';
+    raise exception using errcode = '55000', message = '0168: the five zz_order_notice triggers are not as this file makes them';
   end if;
   -- Each table's triggers exactly: section 0's set (Billing's one accepted)
   -- and zz_order_notice; and on the four event tables zz_order_notice fires
@@ -2216,7 +2219,7 @@ begin
   select string_agg(differing.relation_name, ', ') into mismatch from differing;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0159: the triggers on %s are not as this file leaves them, or zz_order_notice does not fire '
+      message = format('0168: the triggers on %s are not as this file leaves them, or zz_order_notice does not fire '
         || 'after the route return', mismatch);
   end if;
   -- The three tables exactly: columns, constraints and indexes; the owner's,
@@ -2258,7 +2261,7 @@ begin
           || 'order_notices_merge_key ON ehr.order_notices USING btree (order_kind, order_id, kind) WHERE ((read_at IS '
           || 'NULL) AND (NOT needs_seen)) true; CREATE UNIQUE INDEX order_notices_pkey ON ehr.order_notices USING btree '
           || '(id) true' then
-    raise exception using errcode = '55000', message = '0159: ehr.order_notices is not as this file makes it';
+    raise exception using errcode = '55000', message = '0168: ehr.order_notices is not as this file makes it';
   end if;
   if (select string_agg(attribute_row.attname || ' ' || format_type(attribute_row.atttypid, attribute_row.atttypmod)
                 || ' ' || attribute_row.attnotnull::text, ', ' order by attribute_row.attnum)
@@ -2280,7 +2283,7 @@ begin
            from pg_constraint constraint_row where constraint_row.conrelid = 'ehr.order_notice_switch'::regclass)
         is distinct from 'CHECK (singleton); PRIMARY KEY (singleton)'
      or (select count(*) from pg_index index_row where index_row.indrelid = 'ehr.order_notice_switch'::regclass) <> 1 then
-    raise exception using errcode = '55000', message = '0159: the gaps or the switch table is not as this file makes it';
+    raise exception using errcode = '55000', message = '0168: the gaps or the switch table is not as this file makes it';
   end if;
   if (select count(*) from pg_class relation
        where relation.oid in ('ehr.order_notices'::regclass, 'ehr.order_notice_gaps'::regclass,
@@ -2300,13 +2303,13 @@ begin
                  where policy_row.polrelid in ('ehr.order_notices'::regclass, 'ehr.order_notice_gaps'::regclass,
                          'ehr.order_notice_switch'::regclass)) then
     raise exception using errcode = '55000',
-      message = '0159: the three tables must be the owner''s alone, with row-level security on and not forced, no '
+      message = '0168: the three tables must be the owner''s alone, with row-level security on and not forced, no '
         || 'policy and no grant';
   end if;
   if (select count(*) from ehr.order_notice_switch switch_row where switch_row.singleton and switch_row.enabled) <> 1
      or (select count(*) from ehr.order_notice_switch) <> 1
      or exists (select 1 from ehr.order_notices) or exists (select 1 from ehr.order_notice_gaps) then
-    raise exception using errcode = '55000', message = '0159: the switch row is not there and on, or a notice or gap row exists';
+    raise exception using errcode = '55000', message = '0168: the switch row is not there and on, or a notice or gap row exists';
   end if;
   -- The hold test can read the holds: its owner is the holds' owner, whose
   -- policy alone reads them (or that owner bypasses row-level security).
@@ -2319,7 +2322,7 @@ begin
                         and pg_get_expr(policy_row.polqual, policy_row.polrelid)
                             = format('(CURRENT_USER = %L::name)', pg_get_userbyid(holds_owner))))
      or not has_function_privilege(owner_oid, 'ehr.order_notice_held(uuid,uuid,uuid)', 'EXECUTE') then
-    raise exception using errcode = '55000', message = '0159: ehr.order_notice_held cannot read platform.legal_holds';
+    raise exception using errcode = '55000', message = '0168: ehr.order_notice_held cannot read platform.legal_holds';
   end if;
   -- The probe, undone (its own subtransaction): mark read refuses 101 pairs
   -- before it reads anything (it opens no table to do so).
@@ -2332,7 +2335,7 @@ begin
   end;
   if error_state is distinct from '22023' or error_message is distinct from 'ORDER_NOTICES_READ_INVALID' then
     raise exception using errcode = '55000',
-      message = format('0159: mark read must refuse 101 pairs with 22023 ORDER_NOTICES_READ_INVALID; it answered %s %s',
+      message = format('0168: mark read must refuse 101 pairs with 22023 ORDER_NOTICES_READ_INVALID; it answered %s %s',
         error_state, coalesce(error_message, ''));
   end if;
 end

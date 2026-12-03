@@ -255,10 +255,10 @@ test('0154 locks, NOWAIT and before it prints them, every table whose policies o
   for (const table of printed) assert.ok(locked.has(table), `section 3 prints for ${table}, which section 2 does not lock`);
 });
 
-// ORD-11 (0159, number booked; the final number is given at integration): the file's two busy refusals, read from the
-// file itself, are ones the dry run retries.
-test('0159\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
-  const file = '0159_order_notices.sql';
+// ORD-11 (0168, booked as 0159 and numbered at integration in release order, #258): the file's two busy refusals, read
+// from the file itself, are ones the dry run retries.
+test('0168\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0168_order_notices.sql';
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
   const messages = [];
   for (const raised of sql.split("errcode = '55P03',").slice(1)) {
@@ -266,12 +266,12 @@ test('0159\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.ok(literals, `a 55P03 in ${file} has no literal message`);
     messages.push([...literals[1].matchAll(/'((?:[^']|'')*)'/g)].map((part) => part[1].replaceAll("''", "'")).join(''));
   }
-  const tables = 'a lab result, result report, dispensing or patient table, or a table 0159 reads (the order routes, '
+  const tables = 'a lab result, result report, dispensing or patient table, or a table 0168 reads (the order routes, '
     + 'the dispensing reports or the legal holds)';
   assert.deepEqual(messages, [
-    `0159: ${tables}, is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0168: ${tables}, is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0159: ${tables}, stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0168: ${tables}, stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of messages) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);

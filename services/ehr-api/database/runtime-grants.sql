@@ -2264,14 +2264,14 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 -- count of ED history events, and nextval. Taken back here, after them.
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
--- Notices to the ordering doctor (0159, ORD-11: owner decision Q128 A of 19
+-- Notices to the ordering doctor (0168, ORD-11: owner decision Q128 A of 19
 -- November 2026; the clinical owner's design note on hid-system#258, 26
--- November 2026), exactly as 0159 grants them: the summary, the list, mark
+-- November 2026), exactly as 0168 grants them: the summary, the list, mark
 -- read, Seen and the sweep to the EHR runtime only. No runtime has a
 -- privilege on the notices, the gaps or the switch (the owner's only), on the
 -- five trigger functions and their two helpers (the triggers run them as
 -- their owner) or on the session check; the hold test is platform.legal_holds'
--- owner's, with EXECUTE for 0159's owner alone.
+-- owner's, with EXECUTE for 0168's owner alone.
 grant execute on function ehr.order_notice_summary(),
   ehr.list_order_notices(text, integer, timestamptz, uuid, integer), ehr.mark_order_notices_read(uuid[], bigint[]),
   ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer)
