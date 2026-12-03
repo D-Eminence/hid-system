@@ -1,5 +1,5 @@
 import { DeleteMessageCommand, ReceiveMessageCommand, SQSClient, type Message } from '@aws-sdk/client-sqs';
-import { captureServerError, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
+import { captureServerError, isProgrammingError, reportAbnormality, sqlStateOf } from '@hid/server-telemetry';
 import type { NotificationWorkerConfig } from './config';
 import { parseSqsEvent } from './event';
 import type { NotificationOrchestrator } from './novu.orchestrator';
@@ -90,14 +90,4 @@ export class NotificationWorker {
       QueueUrl: this.config.NOTIFICATION_WORKER_QUEUE_URL, ReceiptHandle: message.ReceiptHandle,
     }));
   }
-}
-
-/**
- * A code defect (TypeError, ReferenceError, RangeError, SyntaxError), as
- * opposed to a database or network failure, which is counted from the log
- * line and the delivery attempt instead of being sent to crash reporting.
- */
-export function isProgrammingError(error: unknown): boolean {
-  return error instanceof TypeError || error instanceof ReferenceError || error instanceof RangeError
-    || error instanceof SyntaxError;
 }

@@ -4,7 +4,7 @@ import { readConfig } from './config';
 import type { NotificationOrchestrator } from './novu.orchestrator';
 import type { NotificationRepository } from './repository';
 import { startupFailureCode } from './startup';
-import { isProgrammingError, NotificationWorker } from './worker';
+import { NotificationWorker } from './worker';
 
 const event = {
   schema: 'ng.hid.event-envelope', schemaVersion: 1,
@@ -92,11 +92,11 @@ describe('ordinary notification worker', () => {
   });
 
   it('tells a programming error from a database or network failure', () => {
-    expect(isProgrammingError(new TypeError('x'))).toBe(true);
-    expect(isProgrammingError(new ReferenceError('x'))).toBe(true);
-    expect(isProgrammingError(new Error('x'))).toBe(false);
-    expect(isProgrammingError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
-    expect(isProgrammingError('x')).toBe(false);
+    expect(telemetry.isProgrammingError(new TypeError('x'))).toBe(true);
+    expect(telemetry.isProgrammingError(new ReferenceError('x'))).toBe(true);
+    expect(telemetry.isProgrammingError(new Error('x'))).toBe(false);
+    expect(telemetry.isProgrammingError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' }))).toBe(false);
+    expect(telemetry.isProgrammingError('x')).toBe(false);
   });
 
   it('names a failed start by a fixed code: a configuration refusal or STARTUP_FAILED', () => {
