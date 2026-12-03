@@ -931,7 +931,7 @@ begin
   if mismatch is not null then
     raise exception using errcode = '42501', message = format('0179: missing privileges: %s', mismatch);
   end if;
-  -- f. The mark for sections 1 and 8: set for this transaction only, it is gone in a later statement that runs in a
+  -- f. The mark for sections 1 and 7: set for this transaction only, it is gone in a later statement that runs in a
   -- transaction of its own (plain psql -f), which section 1 then refuses before any lock or change.
   perform set_config('hid.m0179_section0', 'checked', true);
   raise notice '0179: preconditions checked; lab.results owner %, applier %', pg_get_userbyid(table_owner), current_user;
