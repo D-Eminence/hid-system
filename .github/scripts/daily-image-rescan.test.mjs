@@ -285,7 +285,7 @@ test('the status record has exactly the SSM contract fields: counts and dates, n
   assert.equal(severityCount(results, 'Critical'), 1);
   const record = statusRecord(results, { approvalsExpireAt: '2026-12-12T00:00:00.000Z' });
   assert.deepEqual(record, { status: 'incomplete', generatedAt: '2026-12-03T02:41:07.123Z', scannedCount: 3, notScannedCount: 1,
-    grypeDbBuilt: '2026-12-02T00:28:53.000Z', approvalsExpireAt: '2026-12-12T00:00:00.000Z', findingsHigh: 2, findingsCritical: 1 });
+    grypeDbBuilt: '2026-12-02T00:28:53.000Z', approvalsExpireAt: '2026-12-12', findingsHigh: 2, findingsCritical: 1 });
   assert.equal(record.status, publicSummary(results).status);
   const text = JSON.stringify(record);
   for (const secret of ['ehr-api', 'lab-api', 'gateway', 'identity-api', 'CVE', 'zlib1g', 'sha256', 'ECR refused', 'run'])

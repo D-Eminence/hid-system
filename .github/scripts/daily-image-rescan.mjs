@@ -261,7 +261,9 @@ export function statusRecord(results, { approvalsExpireAt: expires = null, now =
   return { status: RECORD_STATUSES.has(status) ? status : 'incomplete',
     generatedAt: isoOrNull(r.generated_at) ?? new Date(now).toISOString(),
     scannedCount: images.filter(i => !i.error).length, notScannedCount: images.filter(i => i.error).length,
-    grypeDbBuilt: isoOrNull(r.grype_db_built), approvalsExpireAt: isoOrNull(expires),
+    // The record carries the approval expiry as a day (YYYY-MM-DD), as the status contract says; the instant stays in
+    // approvalsExpireAt() for the summary.
+    grypeDbBuilt: isoOrNull(r.grype_db_built), approvalsExpireAt: isoOrNull(expires)?.slice(0, 10) ?? null,
     findingsHigh: severityCount({ images }, 'High'), findingsCritical: severityCount({ images }, 'Critical') };
 }
 
