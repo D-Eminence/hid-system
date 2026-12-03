@@ -473,9 +473,10 @@ analysed. No migration file before 0166 needs to end with ANALYZE either. On a n
 own after 0102, as everywhere: a dry run of 0102 and 0166 in one transaction stops at 0166 (55006, "pending trigger
 events" on `ehr.order_routes` from 0102's demo orders). ANALYZE is still recommended: it gives each table its row
 count, so the row bound applies (autovacuum analyses a table only after about 50 changes, so a small table, the routed
-result reports say, may never have been analysed), and it gives the figures the schema declaration records. If 0166
-refuses a never-analysed table for its size, ANALYZE it and run the release again; if 0166 then refuses it for its
-rows, the pair checks go in NOT VALID with a follow-up file.
+result reports say, may never have been analysed), and it gives the figures the schema declaration records. It does
+not get a never-analysed table that 0166 refuses for its size through: 2 GiB is 262,144 pages, above the 170,000 pages
+the six may hold together, so the page bound refuses that table before or after an ANALYZE. Above any bound the pair
+checks go in NOT VALID with a follow-up file.
 
 The deploy tool runs only the plan, dry run and apply tasks of the migration runner, so this step, when it is run, is
 by hand:

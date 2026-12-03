@@ -291,7 +291,10 @@
 -- analysed a small table (the routed result reports, say: it analyses after
 -- about 50 changes), which leaves reltuples at -1; section 2 then bounds it
 -- by its size on disk. ANALYZE gives it its row count, so the row bound
--- applies, and gives the figures the declaration records. ANALYZE samples
+-- applies, and gives the figures the declaration records. It cannot get a
+-- table the 2 GiB bound refuses through: 2 GiB is 262,144 pages, above the
+-- page bound's 170,000, which refuses that table before or after an
+-- ANALYZE (Rahman's 7246723218, nit). ANALYZE samples
 -- pages without the policies and takes SHARE UPDATE EXCLUSIVE, which no read
 -- or write waits for. The deploy tool runs only the runner's plan, dry run
 -- and apply tasks (scripts/production_deployment.py, no shell in the task),
@@ -934,8 +937,9 @@ begin
     raise exception using errcode = '55000',
       message = '0166: too large to validate here: ' || too_large || '; nothing applied',
       hint = 'The bound is 5,000,000 rows for an analysed table and 2 GiB (2147483648 bytes) on disk for one never '
-        || 'analysed (reltuples -1); ANALYZE gives a never-analysed table its row count (docs/MIGRATION_RUNBOOK.md, '
-        || '"Before 0166"). Above the bound the pair checks go in NOT VALID with a follow-up file.';
+        || 'analysed (reltuples -1). An ANALYZE does not get a never-analysed table this size through: 2 GiB is '
+        || '262,144 pages, above the 170,000 pages the six may hold together (the hold''s 1 s rule). Above the bound '
+        || 'the pair checks go in NOT VALID with a follow-up file.';
   end if;
   -- The hold's 1 s rule: the six scans run in one hold, and each takes time by its heap's pages. Each table's pages
   -- are the larger of pg_class.relpages and its file's size now (relpages lags as reltuples does; the file's size
