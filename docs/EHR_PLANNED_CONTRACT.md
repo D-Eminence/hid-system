@@ -2649,7 +2649,7 @@ and 0166 (names only).
   new.
   - Preconditions (55000 "0167: …", nothing applied): 0149's versions
     table and 0152's list and search; "0167: already applied" when the
-    search's body is 0167's (md5 `56ebc86e…`); otherwise the search as
+    search's body is 0167's (md5 `e112b39f…`); otherwise the search as
     0152 made it (the md5 of its body, `43f331b7…`, PL/pgSQL, SECURITY
     DEFINER, STABLE, its `search_path`, its owner and its columns), and
     0149's query helper as 0152 pins it. 0153-0166 and 0168 are not
@@ -2679,13 +2679,26 @@ and 0166 (names only).
     1D80.1-1D80.Y.
   - The cost of queries of many short words, as each word is counted for
     each of thousands of entries: a junk `q` of 50 one-letter words that
-    start words of most entries takes about 420 ms, against about 180 ms
-    on 0152 (about 2.3 times). The worst found (the third review): 6 such
-    words, which decide the matches, then 44 one-letter words that start
-    no word, each of which reads every word of every row, take about 3.4
-    to 3.7 times 0152's, about 700 ms against about 190 ms; Ola's third
-    addendum accepts that figure. Real queries are unchanged within noise.
-    The 100-character limit and the 429 rate limit bound both.
+    start words of most entries takes about 280 ms, against about 125 ms
+    on 0152 (about 2.2 to 2.3 times). The worst found (the third review):
+    6 such words, which decide the matches, then 44 one-letter words that
+    start no word, each of which reads every word of every row, take about
+    3.4 times 0152's, about 430 ms against about 125 ms (Ola's third
+    addendum accepted 3.4 to 3.7 times, measured then as about 700 ms
+    against about 190 ms on another machine). A junk `q` with "w/o" ("o o
+    o o o o w/o o ..." to 99 characters), or with without, takes about 195
+    to 220 ms, 1.6 to 1.8 times 0152's: the words of each row's clauses
+    are made once, as the search's `found` is materialized. Inlined (the
+    coordinator's review, 4 Dec 2026), they were made again for each
+    excluded word, and such a `q` took about 750 ms, 6 times 0152's, in a
+    session's first five calls. Real queries are unchanged within noise;
+    a one-word `q` that matches thousands of entries ("in", "di", "of",
+    "o.") can take up to about 9% (3 to 9 ms) longer, as each candidate's
+    row is now kept. Measured on 4 Dec 2026 on the 2026-01 seed, limit 25,
+    warm, medians of 20 calls of each body in turn, both in a session's
+    first five calls (each planned for its own `q`) and in later ones (one
+    plan kept). The 100-character limit and the 429 rate limit bound them
+    all.
   - An excluded word never counts against an entry; it only no longer
     counts for it (the fourth addendum). So "hiv disease clinical stage 4
     with tb w/o malaria" puts 1C61.3 (associated with malaria) first and

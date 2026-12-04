@@ -185,15 +185,25 @@
 -- has for "varicella complications"; the fix is an other name in the seed
 -- follow-up (#342). A junk q of many one-letter words costs more than on
 -- 0152, as each word is counted for each candidate: 50 that start words
--- of most entries take about 2.3 times as long (about 420 ms against 180
--- ms), and the worst found, 6 such words (which decide the matches) then
--- 44 that start no word (each reads every word of every row), about 3.4 to
--- 3.7 times (about 700 ms against 190 ms; accepted at that figure by the
--- third addendum). Real queries are unchanged within noise. Both are
--- bounded by the 100-character limit and the 429 rate limit. The fourth
--- addendum leaves these: with no excluded word the count is as before, and
--- excluded words are counted only in the clauses of the entries with the
--- letters without, so a junk q with "w/o" costs less. An excluded word
+-- of most entries take about 2.2 to 2.3 times as long (about 280 ms
+-- against 125 ms), and the worst found, 6 such words (which decide the
+-- matches) then 44 that start no word (each reads every word of every
+-- row), about 3.4 times (about 430 ms against 125 ms; the third addendum
+-- accepted 3.4 to 3.7 times, measured then as about 700 ms against 190 ms
+-- on another machine). A junk q with "w/o" ("o o o o o o w/o o ..." to 99
+-- characters), or with without, takes about 195 to 220 ms, 1.6 to 1.8
+-- times 0152's: its excluded words are counted only in the clauses of the
+-- entries with the letters without, and each row's clause words are made
+-- once, as found is materialized. Inlined (the coordinator's review, 4
+-- December 2026), they were made again for each excluded word, and such a
+-- q took about 750 ms, 6 times 0152's, in a session's first five calls.
+-- Real queries are unchanged within noise; a one-word q that matches
+-- thousands of entries ("in", "di", "of", "o.") can take up to about 9%
+-- (3 to 9 ms) longer, as each candidate's row is now kept. Measured on 4
+-- December 2026 on the 2026-01 seed, limit 25, warm, medians of 20 calls
+-- of each body in turn, both in a session's first five calls (each planned
+-- for its own q) and in later ones (one plan kept). All are bounded by the
+-- 100-character limit and the 429 rate limit. An excluded word
 -- never counts against an entry, only no longer for it (the fourth
 -- addendum): "hiv disease clinical stage 4 with tb w/o malaria" puts 1C61.3
 -- (associated with malaria) first and 1C60.3 second, as 0152 does (tb
@@ -269,7 +279,7 @@ begin
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure)
-     = '56ebc86e8df1db023c9ff6d6dacda94d' then
+     = 'e112b39f4bb730d5ab756f93946e4ede' then
     raise exception using errcode = '55000', message = '0167: already applied';
   end if;
   -- The search as 0152 made it: its body, language, SECURITY DEFINER, STABLE, search_path, owner and columns.
@@ -407,7 +417,9 @@ begin
           from ehr.catalog_diagnoses diagnosis
          where diagnosis.version_id = release_id
            and (diagnosis.search_terms @@ query or diagnosis.code = typed_code)),
-      found as (
+      found as materialized (
+        -- Kept, not inlined: found is read once, so PostgreSQL would otherwise fold it into the count below, and make
+        -- each row's counted_words and clause_words again for each word of q, inside the count's subqueries.
         select candidate.code, candidate.title, candidate.title_words, candidate.other_names,
                compared.title as compared_title,
                -- The entry's own words: its title's and our other names', each split as q is; never the code's.
@@ -547,7 +559,7 @@ declare
 begin
   if not exists (select 1 from pg_proc proc
                   where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure
-                    and md5(proc.prosrc) = '56ebc86e8df1db023c9ff6d6dacda94d'
+                    and md5(proc.prosrc) = 'e112b39f4bb730d5ab756f93946e4ede'
                     and proc.prosecdef and proc.provolatile = 's' and proc.proowner = owner_oid
                     and proc.proconfig = array['search_path=pg_catalog, pg_temp']) then
     raise exception using errcode = '55000', message = '0167: the diagnosis search is not as made';

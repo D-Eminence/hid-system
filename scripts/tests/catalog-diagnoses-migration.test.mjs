@@ -219,6 +219,12 @@ test('0167\'s body is 0152\'s but for the two fixes, the new key, Ola\'s four ad
       ],
     },
     {
+      // The coordinator's review of 4 Dec 2026: found is read once, so PostgreSQL inlined it and made each row's
+      // counted_words and clause_words again for each word of q inside the count's subqueries; kept, they are made once.
+      find: ['      found as ('],
+      put: ['      found as materialized ('],
+    },
+    {
       find: ['               compared.title as compared_title,'],
       put: [
         '               compared.title as compared_title,',
