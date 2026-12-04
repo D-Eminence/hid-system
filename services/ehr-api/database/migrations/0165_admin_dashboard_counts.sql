@@ -1,7 +1,8 @@
 -- 0165 Admin dashboard counts: the super admin's activity figures and the
 -- System health page's message failures (monitoring plan, owner-approved
 -- 3 December 2026, "approve the monitoring plan"). Written on
--- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied).
+-- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied); release K
+-- (ed7cbf7b) adds no migration, so 0164 is still the last.
 --
 -- The number is PROVISIONAL: 0165 is the next contiguous number on this
 -- base, so the release contract (every prefix from 0001 to the last one) and
@@ -37,8 +38,8 @@
 --                           (as 0164 F3): auth.role-permission.add, resource
 --                           role-permission "<role>/platform.dashboard.read".
 -- D4 identity.admin_activity_counts(requested_days integer): one row per UTC
---    day for the last requested_days days (1-366, today included, oldest
---    first, zero-filled): signups (identity.patients created that day),
+--    day for the last requested_days days (1-90, the API's longest period;
+--    today included, oldest first, zero-filled): signups (identity.patients created that day),
 --    registrations_completed (identity.registration_cases created that day
 --    that ended with a Health ID: approved_new_identity,
 --    resolved_existing_identity or linked_existing), appointments_booked
@@ -46,7 +47,7 @@
 --    (distinct accounts with a sign-in or refresh that day: auth.sessions
 --    issued that day, service sessions left out). Sealed demo and sealed QA
 --    patients, facilities and accounts are left out, as the platform overview
---    leaves them out.
+--    leaves them out. The clock is read once per call.
 -- D5 identity.admin_message_failures(requested_hours integer): failed
 --    messages in the last requested_hours hours (1-168) by fixed code:
 --    notification.delivery_attempts with outcome definitive_failure (its
@@ -59,15 +60,20 @@
 -- D6 identity.admin_activity_summary(requested_days integer): one row of
 --    totals for the dashboard's People, Care activity and Migrate cards, so
 --    the activity answer keeps the shape the website already reads. People
---    (patients not deleted, sealed members left out): accounts; of those,
---    NIN verified (patient_assurance_states NIN_VERIFIED), profiles complete
---    (profile_percent 100), with an active sign-in or refresh in the period,
---    sharing with a facility now (an active, unexpired, unrevoked consent
---    grant that is neither break-glass nor the facility's own-patient
---    grant), with an active access PIN; patients created in the period and
---    in the period before it. Care and Migrate, in the period, sealed
---    facilities left out: encounters started (visits), break-glass grants
---    (emergency access), Health IDs created at outreach, OCR pages read.
+--    (patients not deleted, sealed members left out): accounts (patients
+--    with a sign-in account, account_id not null; identity-api divides by
+--    it for its two percentages); of those, NIN verified
+--    (patient_assurance_states NIN_VERIFIED), profiles complete
+--    (profile_percent 100) and with a sign-in or refresh in the period;
+--    patients sharing with a facility now (an active, unexpired, unrevoked
+--    consent grant that is neither break-glass nor the facility's
+--    own-patient grant), with an active access PIN; patients created in the
+--    period and in the period before it. Care and Migrate, in the period
+--    (1-90 days), sealed facilities left out: visits (encounters started in
+--    the period, leaving out Migrate's "Imported paper records" encounter,
+--    0113's imported_paper_records, and cancelled and entered-in-error
+--    ones), break-glass grants (emergency access), Health IDs created at
+--    outreach, OCR pages read.
 --    A figure the function cannot read whole is NULL ("not measured"), never
 --    a short count: encounters only when the caller is a member of
 --    ehr.encounters' owner (its encounters_owner_read policy), OCR pages
@@ -80,7 +86,14 @@
 -- hid_identity_runtime and hid_schema_test_runtime only (here and in
 -- runtime-grants.sql). Each first refuses 42501 PLATFORM_DASHBOARD_REQUIRED
 -- unless the session account (platform.current_account_id()) holds
--- platform.dashboard.read; then 22023 for an argument out of range.
+-- platform.dashboard.read; then 22023 for an argument out of range. Each
+-- reads the sealed demo and QA ids once per call (identity.sealed_*_ids)
+-- and leaves them out with one anti-join per table, not a SECURITY DEFINER
+-- helper call per row; auth.sessions is read once per function, bounded to
+-- the period. auth.sessions has no index on issued_at, so that read is
+-- still a sequential scan; an index is a separate step (CREATE INDEX
+-- CONCURRENTLY cannot run inside this file's transaction), not part of
+-- this migration.
 -- Row-level security: identity.patients, ehr.appointments and the two
 -- appointment outboxes enable it without FORCE, and notification.delivery_
 -- attempts, identity.emergency_contact_notifications and auth.sessions have
@@ -108,8 +121,16 @@
 --    table the functions read is there; "0165: already applied" when the
 --    code, exactly the two rows and the three functions are there; "0165: the role
 --    table is not in the reviewed state" when the code or a row is there
---    otherwise; both roles exist and are active. 2. D1-D3. 3. Post-checks.
---    4. D4-D6 and their owners and grants.
+--    otherwise; both roles exist and are active;
+--    auth.account_has_platform_permission and platform.current_account_id,
+--    the gate every function calls first, are as 0001-0164 leave them (md5
+--    of their bodies pinned, as 0164 pins its dependency). 2. D1-D3.
+--    3. Post-checks. 4. D4-D6 and their owners and grants, then a post-check
+--    (55000, nothing applied): each function is plpgsql, STABLE, SECURITY
+--    DEFINER, with exactly search_path pg_catalog, pg_temp, owned by
+--    identity.patients' owner, and EXECUTE is held by the owner and each of
+--    hid_identity_runtime and hid_schema_test_runtime that exists, and by
+--    nobody else (PUBLIC included; grantees read from pg_roles by oid).
 
 do $hid0165$
 declare
@@ -129,6 +150,9 @@ declare
   v_rows_expected constant text := 'platform_admin platform.dashboard.read,platform_super_admin platform.dashboard.read';
   v_rows_before text;
   v_audited integer;
+  -- The gate every function calls first, as 0001-0164 leave it (0164 pins its own dependency the same way).
+  v_permission_check_md5 constant text := '2145c72b864abf1b69d23d96265e5ba7';
+  v_current_account_md5 constant text := 'b715ffe72856836d13ab16656fa6e94a';
 begin
   -- 0. The locks, NOWAIT.
   loop
@@ -180,6 +204,15 @@ begin
    where to_regprocedure(wanted.name) is null;
   if v_missing is not null then
     raise exception using errcode = '55000', message = '0165: functions missing: ' || v_missing;
+  end if;
+  if (select md5(proc.prosrc) from pg_proc proc
+       where proc.oid = to_regprocedure('auth.account_has_platform_permission(uuid,text)'))
+       is distinct from v_permission_check_md5
+     or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('platform.current_account_id()'))
+       is distinct from v_current_account_md5 then
+    raise exception using errcode = '55000',
+      message = '0165: auth.account_has_platform_permission or platform.current_account_id is not as 0001-0164 leave '
+        || 'it; nothing applied';
   end if;
 
   if (select count(*) from auth.permissions where code = 'platform.dashboard.read' and active) = 1
@@ -259,50 +292,59 @@ language plpgsql stable security definer
 set search_path = pg_catalog, pg_temp
 as $$
 declare
+  -- The clock is read once, so the days and the window always agree (also across 00:00 UTC).
+  checked_at timestamptz := clock_timestamp();
+  last_day date;
   first_day date;
   window_start timestamptz;
+  sealed_patients uuid[];
+  sealed_accounts uuid[];
+  sealed_facilities uuid[];
 begin
   if platform.current_account_id() is null
      or not auth.account_has_platform_permission(platform.current_account_id(), 'platform.dashboard.read') then
     raise exception using errcode = '42501', message = 'PLATFORM_DASHBOARD_REQUIRED';
   end if;
-  if requested_days is null or requested_days not between 1 and 366 then
+  if requested_days is null or requested_days not between 1 and 90 then
     raise exception using errcode = '22023', message = 'Invalid activity period';
   end if;
-  first_day := (clock_timestamp() at time zone 'UTC')::date - (requested_days - 1);
+  last_day := (checked_at at time zone 'UTC')::date;
+  first_day := last_day - (requested_days - 1);
   window_start := first_day::timestamp at time zone 'UTC';
+  -- The sealed demo and QA members, read once per call (each table below leaves them out with one anti-join, not a
+  -- helper call per row).
+  sealed_patients := identity.sealed_demo_ids('patient') || identity.sealed_qa_ids('patient');
+  sealed_accounts := identity.sealed_demo_ids('account') || identity.sealed_qa_ids('account');
+  sealed_facilities := identity.sealed_demo_ids('facility') || identity.sealed_qa_ids('facility');
   return query
   with days as (
-    select generate_series(first_day, (clock_timestamp() at time zone 'UTC')::date, interval '1 day')::date as day
+    select generate_series(first_day, last_day, interval '1 day')::date as day
   ), patient_days as (
     select (patient.created_at at time zone 'UTC')::date as day, count(*) as total
       from identity.patients patient
-     where patient.created_at >= window_start
-       and (patient.id = any ((select identity.sealed_demo_ids('patient'))::uuid[])) is not true
-       and (patient.id = any ((select identity.sealed_qa_ids('patient'))::uuid[])) is not true
+     where patient.created_at >= window_start and patient.created_at <= checked_at
+       and not exists (select 1 from unnest(sealed_patients) sealed(id) where sealed.id = patient.id)
      group by 1
   ), registration_days as (
     select (registration.created_at at time zone 'UTC')::date as day, count(*) as total
       from identity.registration_cases registration
-     where registration.created_at >= window_start
+     where registration.created_at >= window_start and registration.created_at <= checked_at
        and registration.status in ('approved_new_identity', 'resolved_existing_identity', 'linked_existing')
-       and not identity.sealed_demo_facility(registration.facility_id)
-       and not identity.sealed_qa_facility(registration.facility_id)
+       and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = registration.facility_id)
      group by 1
   ), appointment_days as (
     select (appointment.booked_at at time zone 'UTC')::date as day, count(*) as total
       from ehr.appointments appointment
-     where appointment.booked_at >= window_start
-       and not identity.sealed_demo_facility(appointment.facility_id)
-       and not identity.sealed_qa_facility(appointment.facility_id)
+     where appointment.booked_at >= window_start and appointment.booked_at <= checked_at
+       and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = appointment.facility_id)
      group by 1
   ), active_days as (
+    -- One pass over the period's sessions.
     select (session_row.issued_at at time zone 'UTC')::date as day, count(distinct session_row.account_id) as total
       from auth.sessions session_row
-     where session_row.issued_at >= window_start
+     where session_row.issued_at >= window_start and session_row.issued_at <= checked_at
        and session_row.authentication_method <> 'service'
-       and (session_row.account_id = any ((select identity.sealed_demo_ids('account'))::uuid[])) is not true
-       and (session_row.account_id = any ((select identity.sealed_qa_ids('account'))::uuid[])) is not true
+       and not exists (select 1 from unnest(sealed_accounts) sealed(id) where sealed.id = session_row.account_id)
      group by 1
   )
   select days.day, coalesce(patient_days.total, 0)::bigint, coalesce(registration_days.total, 0)::bigint,
@@ -317,7 +359,7 @@ end
 $$;
 
 comment on function identity.admin_activity_counts(integer) is
-  '0165: the super-admin dashboard''s activity, one row per UTC day for the last 1-366 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0165: the super-admin dashboard''s activity, one row per UTC day for the last 1-90 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- D5. Failed messages by fixed code.
 create function identity.admin_message_failures(requested_hours integer)
@@ -327,6 +369,7 @@ set search_path = pg_catalog, pg_temp
 as $$
 declare
   window_start timestamptz;
+  sealed_facilities uuid[];
 begin
   if platform.current_account_id() is null
      or not auth.account_has_platform_permission(platform.current_account_id(), 'platform.dashboard.read') then
@@ -336,6 +379,7 @@ begin
     raise exception using errcode = '22023', message = 'Invalid message failure window';
   end if;
   window_start := clock_timestamp() - make_interval(hours => requested_hours);
+  sealed_facilities := identity.sealed_demo_ids('facility') || identity.sealed_qa_ids('facility');
   return query
   with failed as (
     select coalesce(attempt.safe_code, 'UNSPECIFIED') as failure_code
@@ -345,20 +389,17 @@ begin
     select coalesce(upper(email.last_error_code), 'UNSPECIFIED')
       from ehr.appointment_email_outbox email
      where email.state = 'failed' and email.finished_at >= window_start
-       and not identity.sealed_demo_facility(email.facility_id)
-       and not identity.sealed_qa_facility(email.facility_id)
+       and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = email.facility_id)
     union all
     select coalesce(sms.last_error_code, 'UNSPECIFIED')
       from ehr.appointment_sms_outbox sms
      where sms.state = 'failed' and sms.created_at >= window_start
-       and not identity.sealed_demo_facility(sms.facility_id)
-       and not identity.sealed_qa_facility(sms.facility_id)
+       and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = sms.facility_id)
     union all
     select coalesce(upper(alert.last_safe_code), upper(alert.closed_reason), 'UNSPECIFIED')
       from identity.emergency_contact_notifications alert
      where alert.status in ('failed', 'expired') and alert.updated_at >= window_start
-       and (alert.facility_id is null or (not identity.sealed_demo_facility(alert.facility_id)
-                                          and not identity.sealed_qa_facility(alert.facility_id)))
+       and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = alert.facility_id)
   )
   select case when failed.failure_code ~ '^[A-Z][A-Z0-9_]{1,79}$' then failed.failure_code else 'UNSPECIFIED' end,
          count(*)::bigint
@@ -383,8 +424,8 @@ declare
   window_start timestamptz;
   previous_start timestamptz;
   checked_at timestamptz := clock_timestamp();
-  demo_patients uuid[];
-  qa_patients uuid[];
+  sealed_patients uuid[];
+  sealed_facilities uuid[];
   reads_encounters boolean;
   reads_pages boolean;
 begin
@@ -392,14 +433,15 @@ begin
      or not auth.account_has_platform_permission(platform.current_account_id(), 'platform.dashboard.read') then
     raise exception using errcode = '42501', message = 'PLATFORM_DASHBOARD_REQUIRED';
   end if;
-  if requested_days is null or requested_days not between 1 and 366 then
+  if requested_days is null or requested_days not between 1 and 90 then
     raise exception using errcode = '22023', message = 'Invalid activity period';
   end if;
   -- The same period as admin_activity_counts: the last requested_days UTC days, today included.
   window_start := (((checked_at at time zone 'UTC')::date - (requested_days - 1))::timestamp) at time zone 'UTC';
   previous_start := window_start - make_interval(days => requested_days);
-  demo_patients := (select identity.sealed_demo_ids('patient'))::uuid[];
-  qa_patients := (select identity.sealed_qa_ids('patient'))::uuid[];
+  -- The sealed demo and QA members, read once per call.
+  sealed_patients := identity.sealed_demo_ids('patient') || identity.sealed_qa_ids('patient');
+  sealed_facilities := identity.sealed_demo_ids('facility') || identity.sealed_qa_ids('facility');
   -- Forced row-level security hides rows rather than refusing: read a table only where its owner policy admits
   -- this function's owner, and answer NULL otherwise, never a short count.
   reads_encounters := pg_has_role(current_user,
@@ -411,68 +453,73 @@ begin
     select patient.id, patient.account_id, patient.profile_percent
       from identity.patients patient
      where patient.status <> 'deleted'
-       and (patient.id = any (demo_patients)) is not true
-       and (patient.id = any (qa_patients)) is not true
+       and not exists (select 1 from unnest(sealed_patients) sealed(id) where sealed.id = patient.id)
+  ), account_holders as (
+    -- accounts, and the denominator of the website's verified and profile-complete percentages: patients with a
+    -- sign-in account only.
+    select people.id, people.account_id, people.profile_percent from people where people.account_id is not null
   ), created as (
     select count(*) filter (where patient.created_at >= window_start) as in_period,
            count(*) filter (where patient.created_at >= previous_start and patient.created_at < window_start) as before
       from identity.patients patient
      where patient.created_at >= previous_start
-       and (patient.id = any (demo_patients)) is not true
-       and (patient.id = any (qa_patients)) is not true
+       and not exists (select 1 from unnest(sealed_patients) sealed(id) where sealed.id = patient.id)
   )
   select
-    (select count(*) from people)::bigint,
-    (select count(*) from people join identity.patient_assurance_states assurance on assurance.patient_id = people.id
+    (select count(*) from account_holders)::bigint,
+    (select count(*) from account_holders
+       join identity.patient_assurance_states assurance on assurance.patient_id = account_holders.id
       where assurance.state = 'NIN_VERIFIED')::bigint,
-    (select count(*) from people where people.profile_percent >= 100)::bigint,
-    (select count(distinct people.account_id) from people
-      where people.account_id is not null
-        and exists (select 1 from auth.sessions session_row
-                     where session_row.account_id = people.account_id and session_row.issued_at >= window_start
-                       and session_row.authentication_method <> 'service'))::bigint,
+    (select count(*) from account_holders where account_holders.profile_percent >= 100)::bigint,
+    -- One pass over the period's sessions, joined once to the account holders.
+    (select count(distinct session_row.account_id) from auth.sessions session_row
+      where session_row.issued_at >= window_start and session_row.issued_at <= checked_at
+        and session_row.authentication_method <> 'service'
+        and session_row.account_id in (select account_holders.account_id from account_holders))::bigint,
     (select count(distinct grant_row.patient_id) from identity.consent_grants grant_row
       where grant_row.patient_id in (select people.id from people)
         and grant_row.status = 'active' and grant_row.revoked_at is null and not grant_row.break_glass
         and grant_row.authorization_method is distinct from 'own_facility'
         and grant_row.starts_at <= checked_at and (grant_row.expires_at is null or grant_row.expires_at > checked_at)
-        and not identity.sealed_demo_facility(grant_row.facility_id)
-        and not identity.sealed_qa_facility(grant_row.facility_id))::bigint,
+        and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = grant_row.facility_id))::bigint,
     (select count(*) from people join identity.patient_access_pins pin on pin.patient_id = people.id
       where pin.status = 'active')::bigint,
     (select created.in_period from created)::bigint,
     (select created.before from created)::bigint,
+    -- Visits: encounters that started in the period. Migrate's "Imported paper records" encounter (0113) is not a
+    -- visit, nor is a cancelled or entered-in-error one.
     case when reads_encounters then
       (select count(*) from ehr.encounters encounter
-        where encounter.created_at >= window_start
-          and not identity.sealed_demo_facility(encounter.facility_id)
-          and not identity.sealed_qa_facility(encounter.facility_id))::bigint
+        where encounter.started_at >= window_start and encounter.started_at <= checked_at
+          and not encounter.imported_paper_records
+          and encounter.status not in ('cancelled', 'entered_in_error')
+          and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = encounter.facility_id))::bigint
     end,
     (select count(*) from identity.consent_grants grant_row
       where grant_row.break_glass and grant_row.created_at >= window_start
-        and not identity.sealed_demo_facility(grant_row.facility_id)
-        and not identity.sealed_qa_facility(grant_row.facility_id))::bigint,
+        and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = grant_row.facility_id))::bigint,
     (select count(*) from identity.outreach_registration_health_ids link
       where link.created_at >= window_start
-        and not identity.sealed_demo_facility(link.facility_id)
-        and not identity.sealed_qa_facility(link.facility_id))::bigint,
+        and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = link.facility_id))::bigint,
     case when reads_pages then
       (select coalesce(sum(usage.pages), 0) from ocr.page_usage usage
         where usage.recorded_at >= window_start
-          and not identity.sealed_demo_facility(usage.facility_id)
-          and not identity.sealed_qa_facility(usage.facility_id))::bigint
+          and not exists (select 1 from unnest(sealed_facilities) sealed(id) where sealed.id = usage.facility_id))::bigint
     end;
 end
 $$;
 
 comment on function identity.admin_activity_summary(integer) is
-  '0165: the super-admin dashboard''s People, Care activity and Migrate totals for the last 1-366 UTC days (today included): patient accounts (not deleted), NIN verified, profiles complete, signed in during the period, sharing with a facility now, with an active access PIN, created in the period and the period before; encounters, break-glass grants, Health IDs created at outreach and OCR pages in the period. Sealed demo and QA members left out. NULL where a forced row-level security policy does not admit the owner (never a short count). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0165: the super-admin dashboard''s People, Care activity and Migrate totals for the last 1-90 UTC days (today included): patients with a sign-in account (not deleted), of those NIN verified, profiles complete and signed in during the period; patients sharing with a facility now, with an active access PIN, created in the period and the period before; visits (encounters started, not imported paper records, not cancelled or entered in error), break-glass grants, Health IDs created at outreach and OCR pages in the period. Sealed demo and QA members left out. NULL where a forced row-level security policy does not admit the owner (never a short count). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
--- Owners, ACLs and grants (here and in runtime-grants.sql).
+-- Owners, ACLs and grants (here and in runtime-grants.sql), then their post-check.
 do $hid0165owners$
 declare
   owner_name name := (select pg_get_userbyid(relowner) from pg_class where oid = 'identity.patients'::regclass);
   role_name text;
+  v_functions constant regprocedure[] := array['identity.admin_activity_counts(integer)'::regprocedure,
+    'identity.admin_message_failures(integer)'::regprocedure, 'identity.admin_activity_summary(integer)'::regprocedure];
+  v_mismatch text;
 begin
   if owner_name <> current_user then
     if not (pg_has_role(current_user, owner_name, 'USAGE') and pg_has_role(current_user, owner_name, 'SET')) then
@@ -491,6 +538,46 @@ begin
         || 'identity.admin_message_failures(integer), identity.admin_activity_summary(integer) to %I', role_name);
     end if;
   end loop;
+
+  -- Post-check (55000, nothing applied): each function is plpgsql, STABLE, SECURITY DEFINER, with exactly
+  -- search_path pg_catalog, pg_temp and no other setting, owned by identity.patients' owner; EXECUTE is held by the
+  -- owner and by each of the two runtimes that exists, and by nobody else (PUBLIC included).
+  select string_agg(proc.oid::regprocedure::text, ', ' order by proc.oid::regprocedure::text) into v_mismatch
+    from unnest(v_functions) wanted(oid)
+    left join pg_proc proc on proc.oid = wanted.oid
+   where proc.oid is null
+      or proc.proowner is distinct from (select relowner from pg_class where oid = 'identity.patients'::regclass)
+      or not proc.prosecdef or proc.provolatile <> 's'
+      or proc.prolang is distinct from (select language_row.oid from pg_language language_row where language_row.lanname = 'plpgsql')
+      or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']::text[];
+  if v_mismatch is not null then
+    raise exception using errcode = '55000',
+      message = '0165: post-check failed: owner, SECURITY DEFINER, volatility or settings of ' || v_mismatch;
+  end if;
+  select string_agg(holder.function_name || ' ' || holder.grantee_name, ', ' order by holder.function_name, holder.grantee_name)
+    into v_mismatch
+    from (select proc.oid::regprocedure::text as function_name,
+                 case when privilege.grantee = 0 then 'PUBLIC' else coalesce(grantee_role.rolname::text, 'unknown role') end
+                   as grantee_name
+            from pg_proc proc
+           cross join lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) privilege
+            left join pg_roles grantee_role on grantee_role.oid = privilege.grantee
+           where proc.oid = any (v_functions) and privilege.privilege_type = 'EXECUTE'
+             and privilege.grantee <> proc.proowner
+             and (privilege.grantee = 0 or grantee_role.rolname is null
+                  or grantee_role.rolname not in ('hid_identity_runtime', 'hid_schema_test_runtime'))
+          union all
+          select wanted.oid::regprocedure::text, runtime.rolname || ' (missing)'
+            from unnest(v_functions) wanted(oid)
+           cross join pg_roles runtime
+           where runtime.rolname in ('hid_identity_runtime', 'hid_schema_test_runtime')
+             and not exists (select 1 from pg_proc proc
+                              cross join lateral aclexplode(proc.proacl) privilege
+                              where proc.oid = wanted.oid and privilege.privilege_type = 'EXECUTE'
+                                and privilege.grantee = runtime.oid)) holder;
+  if v_mismatch is not null then
+    raise exception using errcode = '55000', message = '0165: post-check failed: EXECUTE is not as reviewed: ' || v_mismatch;
+  end if;
   raise notice '0165: platform.dashboard.read is given to platform_super_admin and platform_admin (two role rows, two audit rows); identity.admin_activity_counts, identity.admin_message_failures and identity.admin_activity_summary are installed (counts only).';
 end
 $hid0165owners$;

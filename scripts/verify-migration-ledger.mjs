@@ -181,7 +181,7 @@ const acceptedMigrations = new Map([
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // Admin dashboard counts (monitoring plan, owner 3 December 2026): provisional number 0165 (renumbered at merge), unsigned.
-  ['0165_admin_dashboard_counts.sql', 'bdba6d1659fd43e89710c1c1b192995884d1de57d93c095d78a245a6e86b6110'],
+  ['0165_admin_dashboard_counts.sql', 'a9afa584ce46968f31cc4b745106f2f5d006e2e03d3394f829207eaabfe35f82'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

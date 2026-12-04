@@ -14298,23 +14298,32 @@ prefix from 0001 to the last) accepts it; other branches hold 0165 onwards provi
 merge and only the number then changes. It adds the code, its two role rows with two system audit rows, and three
 counting functions, SECURITY DEFINER, search_path `pg_catalog, pg_temp`, owned by
 `identity.patients`' owner, EXECUTE for `hid_identity_runtime` and `hid_schema_test_runtime` only (also in
-runtime-grants.sql); each refuses 42501 `PLATFORM_DASHBOARD_REQUIRED` unless the session account holds the code:
-- `identity.admin_activity_counts(days 1-366)` returns one row per UTC day, zero-filled: patients created
+runtime-grants.sql); each refuses 42501 `PLATFORM_DASHBOARD_REQUIRED` unless the session account holds the code,
+then 22023 for an argument out of range or NULL. 0165 refuses (55000, nothing applied) unless
+`auth.account_has_platform_permission` and `platform.current_account_id` are as 0001-0164 leave them (md5 of their
+bodies pinned), and checks after its grants that each function's owner, SECURITY DEFINER, volatility and exact
+search_path are as above and that EXECUTE is held by nobody else (55000 otherwise). Each function reads the sealed
+demo and QA ids once per call and leaves them out with one anti-join per table, and reads `auth.sessions` once,
+bounded to the period:
+- `identity.admin_activity_counts(days 1-90)` returns one row per UTC day, zero-filled: patients created
   (signups), facility registrations created that day that ended with a Health ID (approved_new_identity,
   resolved_existing_identity, linked_existing), appointments booked (any status), distinct accounts with a session
   issued that day (service sessions left out). Sealed demo and QA members are left out.
 - `identity.admin_message_failures(hours 1-168)` returns failed messages by upper-case code: notification delivery
   attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts;
   a missing or malformed code is `UNSPECIFIED`.
-- `identity.admin_activity_summary(days 1-366)` returns one row of totals for the website's People, Care activity
-  and Migrate cards: patient accounts (not deleted), NIN verified, profiles 100% complete, signed in during the
-  period, sharing with a facility now (an active, unexpired, unrevoked consent grant that is neither break-glass nor
+- `identity.admin_activity_summary(days 1-90)` returns one row of totals for the website's People, Care activity
+  and Migrate cards: accounts (patients, not deleted, with a sign-in account) and, of those, NIN verified, profiles
+  100% complete and signed in during the period; patients sharing with a facility now (an active, unexpired, unrevoked consent grant that is neither break-glass nor
   the facility's own-patient grant), with an active access PIN, created in the period and in the period before;
-  encounters started, break-glass grants, Health IDs created at outreach and OCR pages read in the period. Sealed
+  visits (encounters started in the period, leaving out Migrate's "Imported paper records" encounter, 0113's
+  `imported_paper_records`, and cancelled and entered-in-error encounters), break-glass grants, Health IDs created at outreach and OCR pages read in the period. Sealed
   demo and QA members are left out. A figure whose table forces row-level security with an owner policy that does
   not admit the function's owner is NULL, never a short count (encounters: `encounters_owner_read`; OCR pages:
   `page_usage_owner`).
-No table, column, policy or index changes. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
+No table, column, policy or index changes. `auth.sessions` has no index on `issued_at`, so its one read per function
+is still a sequential scan; an index (`CREATE INDEX CONCURRENTLY`, which cannot run inside a migration's
+transaction) is a separate release step, not part of 0165. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
 Until 0165 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` and the messages card is
 `DATABASE_NOT_MIGRATED`.
 
@@ -14464,7 +14473,7 @@ three missing), `INVALID_CONFIGURATION` (a tag that is not 32 hex characters), `
 The answer is a superset of the website's `PlatformActivityBase` (people, care, migrateAsk, daily, recentSignups,
 recentUploads), so the existing People, Care, Migrate and recent-rows sections keep working. `people` and the
 counted `care` and `migrateAsk` figures come from `identity.admin_activity_summary` (0165); `verifiedPct` and
-`profilesCompletePct` are whole percentages of `accounts` (null with no accounts). `daily` repeats `signups` and
+`profilesCompletePct` are whole percentages of `accounts`, the patients with a sign-in account (null with none). `daily` repeats `signups` and
 `activeAccounts` by day (`date` instead of `day`). Not measured, so always null: `care.healthRecords`,
 `care.labRequests`, `care.prescriptions` (their tables force row-level security with no owner policy),
 `migrateAsk.recordsMoved` (ocr.publications, likewise), `migrateAsk.questionsAnswered` and
