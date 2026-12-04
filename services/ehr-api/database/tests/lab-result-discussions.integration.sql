@@ -92,7 +92,11 @@
 --    Hospital's doctor, through QA Patient One's own share, lists, marks and
 --    withdraws a sensitive result, and QA Patient One's gate reads it
 --    discussed only while it is marked; the seal holds (no crossing to a
---    real facility or patient).
+--    real facility or patient). It also runs after an ownership transfer
+--    (the rehearsal's non-superuser ownership check): staging's owner
+--    policies that name the owner at migration time (0095's and its family,
+--    0061 to 0137; not 0179's) are re-pointed to the table's current owner
+--    inside its rolled-back savepoint first.
 --
 -- Fixtures are inserted with session_replication_role = replica (no triggers
 -- or foreign-key checks; CHECK constraints still apply). Every data case then
@@ -2598,6 +2602,44 @@ select pg_temp.expect('C4 the removal with events recorded: refused, nothing cha
 -- rows naming the QA Clinician. No crossing: a real facility's doctor cannot list QA Patient One, and the QA
 -- Clinician cannot list a real patient. Rolled back.
 savepoint qa_tenant;
+-- After an ownership transfer, staging's owner policies stop admitting the owner, and 0123's install is refused (Ola's
+-- call of 4 December 2026, question 5). Staging's 0095 and a family of other files (0061 to 0137: 29 policies on this
+-- tree) name the owner at migration time: USING and WITH CHECK exactly (CURRENT_USER = '<the owner then>'::name), as
+-- 0095's patient_consent_shares_owner does. Once the tables move to another owner (as the rehearsal's non-superuser
+-- ownership check moves every object to a NOLOGIN NOSUPERUSER NOBYPASSRLS owner), those policies no longer match it,
+-- and identity.sealed_qa_install(), a SECURITY DEFINER function now running as the new owner, is refused by row-level
+-- security ("new row violates row-level security policy for table patient_consent_shares"). Those policies are
+-- staging's, not 0179's, and an ownership transfer in production would strand them too; that is outside 0179. So here,
+-- inside this savepoint and nowhere else, each policy whose USING is exactly (CURRENT_USER = '<x>'::name), with <x> not
+-- the table's current owner, is re-pointed to the current owner, with its WITH CHECK re-pointed when it is the same
+-- clause and kept as it is otherwise. With the owner the policies name (any build the runner made), nothing matches and
+-- nothing changes. The rollback below undoes it with the rest of section D.
+do $repoint$
+declare
+  stranded record;
+  repointed integer := 0;
+begin
+  for stranded in
+    select policy_row.polname, policy_row.polrelid::regclass::text as relation_name, owner_row.rolname as owner_name,
+           pg_get_expr(policy_row.polqual, policy_row.polrelid) as using_clause,
+           pg_get_expr(policy_row.polwithcheck, policy_row.polrelid) as check_clause
+      from pg_policy policy_row
+      join pg_class relation on relation.oid = policy_row.polrelid
+      join pg_roles owner_row on owner_row.oid = relation.relowner
+     where pg_get_expr(policy_row.polqual, policy_row.polrelid) ~ '^\(CURRENT_USER = ''[a-z0-9_]+''::name\)$'
+       and pg_get_expr(policy_row.polqual, policy_row.polrelid) <> format('(CURRENT_USER = %L::name)', owner_row.rolname)
+     order by 2, 1
+  loop
+    execute format('alter policy %I on %s using (current_user = %L::name)%s', stranded.polname,
+      stranded.relation_name, stranded.owner_name,
+      case when stranded.check_clause = stranded.using_clause
+           then format(' with check (current_user = %L::name)', stranded.owner_name) else '' end);
+    repointed := repointed + 1;
+  end loop;
+  raise notice '0179 suite, section D: % stranded owner policies re-pointed to the current owner, inside the savepoint',
+    repointed;
+end
+$repoint$;
 update platform.control_settings set enabled = true where control_key = 'outreach_organiser_signup_enabled';
 select identity.sealed_qa_install() is not null as q179_qa_installed \gset
 select identity.sealed_qa_hospital_work_staff_install() is not null as q179_qa_staff \gset
