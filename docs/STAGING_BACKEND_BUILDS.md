@@ -775,7 +775,8 @@ the issue carry the status alone, as before.
 
 The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
 (Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
-put that parameter and that metric, and trusts only this workflow's
+put that parameter and metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name), and trusts only this workflow's
 `job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
 outputs held only by the write step. While the variable is empty, the step is
 skipped with a notice. A failed write is a warning and does not change the

@@ -99,7 +99,8 @@ jobs:
     # scan uses only the read-only release-read role: the release index read (S3
     # and KMS through S3) and image pulls from ECR, no push, write or deploy.
     # After publish, the status-writer role (RESCAN_STATUS_ROLE_ARN) may only put
-    # the admin page's counts-only SSM record and heartbeat metric; it is written
+    # the admin page's counts-only SSM record and metric data in the HID/Ops
+    # namespace (the heartbeat); it is written
     # here so the counts never leave this job in an output or log, and no other
     # job needs a token. Every run step, the scanners included, starts without the OIDC
     # request variables (the default shell below), so a tool cannot pick up the
@@ -263,7 +264,7 @@ jobs:
         if: always() && vars.RESCAN_STATUS_ROLE_ARN == ''
         run: echo '::notice::Repository variable RESCAN_STATUS_ROLE_ARN is not set, so the rescan status was not written to AWS for the admin page.'
       - id: status-role
-        name: Assume the status-writer role (one SSM parameter and one metric only)
+        name: Assume the status-writer role (one SSM parameter and HID/Ops metrics only)
         if: always() && vars.RESCAN_STATUS_ROLE_ARN != '' && steps.status-record.outcome == 'success'
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
