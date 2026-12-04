@@ -87,6 +87,12 @@
 --    after it finds no active mark, and a second run writes nothing. The
 --    other order is why: with the role rows gone first, a clinician cannot
 --    withdraw. The removal refuses once an event is recorded.
+-- D. The QA tenant is a real facility (Ola's call A5; the owner rule of
+--    2 December 2026, #258 7348046670): on 0123's sealed QA fixtures, QA
+--    Hospital's doctor, through QA Patient One's own share, lists, marks and
+--    withdraws a sensitive result, and QA Patient One's gate reads it
+--    discussed only while it is marked; the seal holds (no crossing to a
+--    real facility or patient).
 --
 -- Fixtures are inserted with session_replication_role = replica (no triggers
 -- or foreign-key checks; CHECK constraints still apply). Every data case then
@@ -2456,11 +2462,182 @@ select pg_temp.expect('C4 the removal with events recorded: refused, nothing cha
   || 'undone | table lab.result_discussion_events | functions 6 | policy 1 | permission 1 | role rows 2',
   :'q179_removal_refused' || ' | ' || pg_temp.made());
 
+-- D. The QA tenant is a real facility (Ola's call A5; the owner rule of 2 December 2026, #258 7348046670: acceptance
+-- happens at QA Hospital with the QA logins, and nothing skips or degrades there; the seal stays). On 0123's sealed
+-- QA fixtures, installed as 0123's and 0134's suites install them (as the suite owner; inserts only, so nothing on a
+-- database that has them), with the QA Clinician (doctor at QA Hospital) and QA Patient One active as after their
+-- first sign-in: a finished QA Hospital visit with a name-only "Retroviral screening" result, released by 0134's QA
+-- Lab Scientist at QA Hospital. As hid_lab_runtime, with the app.* settings as lab-api sets them, the QA Clinician,
+-- through QA Patient One's own share (0123's direct-care write grant), lists, marks and withdraws it, and QA Patient
+-- One's gate reads it not discussed, then discussed while it is marked, then not discussed again; both rows are staff
+-- rows naming the QA Clinician. No crossing: a real facility's doctor cannot list QA Patient One, and the QA
+-- Clinician cannot list a real patient. Rolled back.
+savepoint qa_tenant;
+update platform.control_settings set enabled = true where control_key = 'outreach_organiser_signup_enabled';
+select identity.sealed_qa_install() is not null as q179_qa_installed \gset
+select identity.sealed_qa_hospital_work_staff_install() is not null as q179_qa_staff \gset
+update auth.accounts set status = 'active'
+ where id in ('c0a00003-0000-4000-8000-000000000001', 'c0a00008-0000-4000-8000-000000000001');
+-- 0123's direct-care code is seeded by its suites, not by 0123.
+insert into identity.purpose_of_use_codes (code, display, source_system) values
+  ('direct-care', 'Direct patient care', 'lab-result-discussions-suite')
+on conflict (code) do update set active = true;
+set local session_replication_role = replica;
+-- QA Patient One's share was written in this transaction (starts_at its clock time); the consent test reads the
+-- transaction's time, so it starts an hour back.
+update identity.consent_grants set starts_at = starts_at - interval '1 hour'
+ where patient_id = 'c0a00009-0000-4000-8000-000000000001'
+   and membership_id = 'c0a00005-0000-4000-8000-000000000011';
+insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+  started_at, ended_at)
+values (pg_temp.lrd_id(1040, 1), 'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001',
+  'c0a00003-0000-4000-8000-000000000001', 'c0a00005-0000-4000-8000-000000000011', 'ambulatory', 'completed',
+  clock_timestamp() - interval '2 days', clock_timestamp() - interval '1 day');
+insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  test_code_system, test_code, test_display, priority, status, clinical_information, created_at)
+values (pg_temp.lrd_id(1040, 2), pg_temp.lrd_id(1040, 1), 'c0a00009-0000-4000-8000-000000000001',
+  'c0a00002-0000-4000-8000-000000000001', 'c0a00003-0000-4000-8000-000000000001',
+  'c0a00005-0000-4000-8000-000000000011', null, null, 'Retroviral screening', 'routine', 'active',
+  'Synthetic QA acceptance order', clock_timestamp() - interval '2 days');
+insert into lab.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_order_id,
+  source_ehr_order_version, source_encounter_id, priority, test_code_system, test_code, test_name, requested_by,
+  requested_at, accepted_by, accepted_by_membership_id, idempotency_key, request_sha256, correlation_id, order_route_id)
+values (pg_temp.lrd_id(1040, 3), 'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001',
+  'c0a00002-0000-4000-8000-000000000001', pg_temp.lrd_id(1040, 2), 1, pg_temp.lrd_id(1040, 1), 'routine', null, null,
+  'Retroviral screening', 'c0a00003-0000-4000-8000-000000000001', clock_timestamp() - interval '2 days',
+  'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', 'lrd-qa-work-0001', repeat('a', 64),
+  'lrd-qa-fixture', null);
+insert into lab.work_item_requested_tests (id, work_item_id, facility_id, patient_id, ordinal, code_system, code, name)
+values (pg_temp.lrd_id(1040, 4), pg_temp.lrd_id(1040, 3), 'c0a00002-0000-4000-8000-000000000001',
+  'c0a00009-0000-4000-8000-000000000001', 1, null, null, 'Retroviral screening');
+insert into lab.test_executions (id, accession_id, specimen_id, requested_test_id, patient_id, facility_id, status,
+  started_by, started_by_membership_id, started_at, completed_by, completed_by_membership_id, completed_at,
+  idempotency_key, request_sha256, correlation_id, row_version)
+values (pg_temp.lrd_id(1040, 5), gen_random_uuid(), gen_random_uuid(), pg_temp.lrd_id(1040, 4),
+  'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', 'completed',
+  'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', clock_timestamp(),
+  'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', clock_timestamp(),
+  'lrd-qa-execution-0001', repeat('a', 64), 'lrd-qa-fixture', 2);
+insert into lab.results (id, execution_id, patient_id, facility_id, created_by, created_by_membership_id,
+  current_version)
+values (pg_temp.lrd_id(1040, 6), pg_temp.lrd_id(1040, 5), 'c0a00009-0000-4000-8000-000000000001',
+  'c0a00002-0000-4000-8000-000000000001', 'c0a00003-0000-4000-8000-000000000003',
+  'c0a00005-0000-4000-8000-000000000032', 1);
+insert into lab.result_revisions (id, result_id, execution_id, patient_id, facility_id, version, result_type,
+  numeric_value, unit, abnormal_flag, entered_by, entered_by_membership_id, idempotency_key, request_sha256,
+  correlation_id, revision_kind, supersedes_version, correction_reason)
+values (pg_temp.lrd_id(1040, 7), pg_temp.lrd_id(1040, 6), pg_temp.lrd_id(1040, 5),
+  'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', 1, 'numeric', 0.4, 'index',
+  'normal', 'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', 'lrd-qa-revision-0001',
+  repeat('a', 64), 'lrd-qa-fixture', 'original', null, null);
+insert into lab.result_verifications (id, result_id, execution_id, patient_id, facility_id, result_version,
+  verified_by, verified_by_membership_id, verified_at, reason, idempotency_key, request_sha256, correlation_id)
+values (pg_temp.lrd_id(1040, 8), pg_temp.lrd_id(1040, 6), pg_temp.lrd_id(1040, 5),
+  'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', 1,
+  'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', clock_timestamp(),
+  'Synthetic verification', 'lrd-qa-verify-0001', repeat('a', 64), 'lrd-qa-fixture');
+insert into lab.result_releases (id, verification_id, result_id, execution_id, patient_id, facility_id,
+  result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key, request_sha256,
+  correlation_id)
+values (pg_temp.lrd_id(1040, 9), pg_temp.lrd_id(1040, 8), pg_temp.lrd_id(1040, 6), pg_temp.lrd_id(1040, 5),
+  'c0a00009-0000-4000-8000-000000000001', 'c0a00002-0000-4000-8000-000000000001', 1,
+  'c0a00003-0000-4000-8000-000000000003', 'c0a00005-0000-4000-8000-000000000032', clock_timestamp(),
+  'Synthetic release', 'lrd-qa-release-0001', repeat('b', 64), 'lrd-qa-fixture');
+insert into auth.sessions (id, account_id, family_id, refresh_token_sha256, access_jti, account_token_version,
+  authentication_method, issued_at, expires_at, absolute_expires_at, session_kind, patient_id)
+select pg_temp.lrd_id(1040, 10), account.id, pg_temp.lrd_id(1040, 10), md5('lrd-qa-session') || md5('lrd-qa-session'),
+       gen_random_uuid(), account.token_version, 'password', clock_timestamp() - interval '1 minute',
+       clock_timestamp() + interval '1 hour', clock_timestamp() + interval '2 hours', 'patient',
+       'c0a00009-0000-4000-8000-000000000001'
+  from auth.accounts account where account.id = 'c0a00008-0000-4000-8000-000000000001';
+set local session_replication_role = origin;
+-- lab-api's settings for the QA Clinician at QA Hospital, and for QA Patient One's own session.
+create function pg_temp.as_qa_doctor() returns void language sql as $f$
+  select set_config('app.actor_subject', 'sealed-qa:c0a00003-0000-4000-8000-000000000001', true),
+    set_config('app.facility_id', 'c0a00002-0000-4000-8000-000000000001', true),
+    set_config('app.correlation_id', 'lrd-suite-qa-doctor', true),
+    set_config('app.membership_id', 'c0a00005-0000-4000-8000-000000000011', true),
+    set_config('app.purpose_of_use', 'direct-care', true),
+    set_config('app.account_id', '', true), set_config('app.patient_id', '', true),
+    set_config('app.session_id', '', true), set_config('app.self_authorized_until', '', true);
+$f$;
+create function pg_temp.as_qa_patient() returns void language sql as $f$
+  select set_config('app.actor_subject', 'patient:c0a00008-0000-4000-8000-000000000001', true),
+    set_config('app.account_id', 'c0a00008-0000-4000-8000-000000000001', true),
+    set_config('app.patient_id', 'c0a00009-0000-4000-8000-000000000001', true),
+    set_config('app.session_id', pg_temp.lrd_id(1040, 10)::text, true),
+    set_config('app.self_authorized_until', (clock_timestamp() + interval '1 minute')::text, true),
+    set_config('app.correlation_id', 'lrd-suite-qa-patient', true),
+    set_config('app.purpose_of_use', 'patient-self', true),
+    set_config('app.facility_id', '', true), set_config('app.membership_id', '', true);
+$f$;
+-- QA Patient One's gate row for the result: (released version, finished visit, discussed), or none.
+create function pg_temp.qa_gate() returns text language sql as $f$
+  select coalesce(string_agg(format('(%s,%s,%s)', g.released_version, g.finished_visit, g.discussed), ','), 'none')
+    from lab.patient_self_result_gates('c0a00009-0000-4000-8000-000000000001', array[pg_temp.lrd_id(1040, 6)]) g
+$f$;
+grant execute on function pg_temp.as_qa_doctor(), pg_temp.as_qa_patient(), pg_temp.qa_gate() to public;
+set local role hid_lab_runtime;
+select pg_temp.as_qa_patient();
+select pg_temp.qa_gate() as q179_qa_gate_before \gset
+select pg_temp.as_qa_doctor();
+select coalesce(string_agg(format('%s|%s|%s|%s|%s', l.test_name, l.test_code_system is null and l.test_code is null,
+         l.finished_visit, coalesce(l.discussion_state, 'none'), l.result_id = pg_temp.lrd_id(1040, 6)), ','), 'none')
+  as q179_qa_listed
+  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 501) l \gset
+select format('%s|%s|%s|%s', r.state, r.event_no, r.finished_visit, r.replayed) as q179_qa_marked
+  from lab.record_result_discussion('c0a00009-0000-4000-8000-000000000001', pg_temp.lrd_id(1040, 6), 1,
+    'lrd-qa-key-0001-record', repeat('7', 64)) r \gset
+select pg_temp.as_qa_patient();
+select pg_temp.qa_gate() as q179_qa_gate_marked \gset
+select pg_temp.as_qa_doctor();
+select format('%s|%s|%s', w.state, w.event_no, w.replayed) as q179_qa_withdrawn
+  from lab.withdraw_result_discussion('c0a00009-0000-4000-8000-000000000001', pg_temp.lrd_id(1040, 6), 1,
+    'not_yet_discussed', 'Fictional QA acceptance withdrawal', 'lrd-qa-key-0002-withdraw', repeat('8', 64)) w \gset
+select format('%s|%s|%s', l.discussion_state, l.withdrawal_reason_code,
+         l.discussion_by_membership_id = 'c0a00005-0000-4000-8000-000000000011') as q179_qa_listed_after
+  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 501) l
+ where l.result_id = pg_temp.lrd_id(1040, 6) \gset
+select pg_temp.as_qa_patient();
+select pg_temp.qa_gate() as q179_qa_gate_after \gset
+-- No crossing: a real facility's doctor (staff 1 at FA, grants for PA, PB and PC only) and the QA Clinician (a grant
+-- for QA Patient One only) each list only their own patient.
+reset role;
+select pg_temp.as_staff(1);
+set local role hid_lab_runtime;
+select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 501)',
+  'c0a00009-0000-4000-8000-000000000001')) as q179_qa_real_doctor \gset
+select pg_temp.as_qa_doctor();
+select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 501)', pg_temp.lrd_id(1006, 1)))
+  as q179_qa_real_patient \gset
+reset role;
+select pg_temp.as_nobody();
+select string_agg(format('%s|%s|%s|%s|%s', e.event_no, e.kind, e.actor_kind,
+         e.actor_account_id = 'c0a00003-0000-4000-8000-000000000001'
+           and e.actor_membership_id = 'c0a00005-0000-4000-8000-000000000011'
+           and e.actor_facility_id = 'c0a00002-0000-4000-8000-000000000001', e.result_facility_id
+           = 'c0a00002-0000-4000-8000-000000000001'), ',' order by e.event_no) as q179_qa_events
+  from lab.result_discussion_events e where e.result_id = pg_temp.lrd_id(1040, 6) \gset
+rollback to savepoint qa_tenant;
+select pg_temp.expect('D1 the QA tenant: QA Hospital''s doctor lists a name-only sensitive result of QA Patient One '
+  || 'from a finished QA Hospital visit, marks it and withdraws the mark; QA Patient One''s gate reads it discussed '
+  || 'only while it is marked; both rows are staff rows naming the QA Clinician',
+  'listed Retroviral screening|t|t|none|t | gate before (1,t,f) | marked discussed|1|t|f | gate marked (1,t,t) | '
+  || 'withdrawn withdrawn|2|f | listed after withdrawn|not_yet_discussed|t | gate after (1,t,f) | '
+  || 'events 1|discussed|staff|t|t,2|withdrawn|staff|t|t',
+  'listed ' || :'q179_qa_listed' || ' | gate before ' || :'q179_qa_gate_before' || ' | marked ' || :'q179_qa_marked'
+  || ' | gate marked ' || :'q179_qa_gate_marked' || ' | withdrawn ' || :'q179_qa_withdrawn' || ' | listed after '
+  || :'q179_qa_listed_after' || ' | gate after ' || :'q179_qa_gate_after' || ' | events ' || :'q179_qa_events');
+select pg_temp.expect('D2 the seal holds: a real facility''s doctor cannot list QA Patient One, nor the QA Clinician '
+  || 'a real patient',
+  '42501 PATIENT_ACCESS_DENIED | 42501 PATIENT_ACCESS_DENIED',
+  :'q179_qa_real_doctor' || ' | ' || :'q179_qa_real_patient');
+
 -- 11. The outcome.
 select pg_temp.lrd_outcome('lab result discussion suite');
 do $$
 begin
-  raise notice '0179 lab result discussions suite: % part A and C cases passed', currval('pg_temp.q179_passed');
+  raise notice '0179 lab result discussions suite: % part A, C and D cases passed', currval('pg_temp.q179_passed');
 end $$;
 
 rollback;

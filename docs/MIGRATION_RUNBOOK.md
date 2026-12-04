@@ -528,7 +528,10 @@ roles. It ships in a release of its own, after 0165-0169, then lab-api (its pati
 0179 that query fails and the patient chat treats Lab as unavailable), then ehr-api, then the health website.
 
 **Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
-may do, so the owner signs that count. On production, as any role that may read the membership and role tables:
+may do, so the owner signs that count. The QA tenant (0123: QA Hospital, QA Laboratory, QA Pharmacy) counts as a real
+facility (the owner rule of 2 December 2026, #258 7348046670: acceptance happens there with the QA logins), so its
+doctors and clinicians are counted like any real facility's; only the sealed demo tenant is left out. On production,
+as any role that may read the membership and role tables:
 
 ```sql
 select assignment.role_code, count(distinct membership.id) as members
@@ -537,7 +540,6 @@ select assignment.role_code, count(distinct membership.id) as members
    and assignment.revoked_at is null and assignment.scope_type = 'facility'
  where membership.active and assignment.role_code in ('doctor', 'clinician')
    and not identity.sealed_demo_facility(membership.facility_id)
-   and not identity.sealed_qa_facility(membership.facility_id)
  group by rollup (assignment.role_code)
  order by assignment.role_code nulls last;
 ```

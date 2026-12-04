@@ -528,7 +528,15 @@
 -- Before signing (the pre-sign query, docs/MIGRATION_RUNBOOK.md, "Before
 -- 0179"): the real-facility doctors and clinicians who gain
 -- lab.result.discuss, counted on production, a widening for the owner to
--- sign. 0180 (ORD-8) then pins both roles' codes, this file's row included.
+-- sign. The QA tenant (0123: QA Hospital, QA Laboratory, QA Pharmacy) is a
+-- real facility (the owner rule of 2 December 2026, #258 7348046670:
+-- acceptance happens there, with the QA logins): its doctors and clinicians
+-- are counted, and only the sealed demo tenant is left out. Nothing in this
+-- file or in the services skips or degrades at QA: the suite's section D
+-- shows QA Hospital's doctor, through QA Patient One's own share, listing,
+-- marking and withdrawing a sensitive result, and QA Patient One's gate
+-- reading it discussed only while it is marked. 0180 (ORD-8) then pins both
+-- roles' codes, this file's row included.
 -- Open for the owner (the note's owner questions): 3, should nurses mark
 -- results as discussed (not in this file); 4, is own-facility write access
 -- enough to mark and withdraw (today withdrawing needs a write grant, so a
