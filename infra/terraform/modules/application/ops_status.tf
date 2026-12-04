@@ -35,7 +35,6 @@ locals {
   operations_account_id     = var.deployment_account_id
 
   rescan_status_parameter_name = "/hid/${local.runtime_environment}/ops/daily-image-rescan"
-  rescan_status_parameter_arn  = "arn:aws:ssm:${var.aws_region}:${local.operations_account_id}:parameter${local.rescan_status_parameter_name}"
   rescan_status_role_name      = "hid-${local.runtime_environment}-rescan-status-writer"
   rescan_metric_namespace      = "HID/Ops"
   # The only workflow that may write the status: the daily rescan on the
@@ -120,7 +119,8 @@ resource "aws_iam_role_policy" "rescan_status_writer" {
       { Sid = "WriteRescanStatus", Effect = "Allow", Action = ["ssm:PutParameter"],
       Resource = aws_ssm_parameter.rescan_status[0].arn },
       # PutMetricData has no resource-level permission; the namespace condition
-      # keeps it to HID/Ops (metric DailyImageRescanCompleted).
+      # keeps it to HID/Ops. IAM cannot limit the metric name: any metric in
+      # HID/Ops is allowed, and the job puts only DailyImageRescanCompleted.
       { Sid = "RescanHeartbeat", Effect = "Allow", Action = ["cloudwatch:PutMetricData"], Resource = "*",
       Condition = { StringEquals = { "cloudwatch:namespace" = local.rescan_metric_namespace } } }
     ]

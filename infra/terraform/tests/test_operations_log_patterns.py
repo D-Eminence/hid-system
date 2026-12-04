@@ -6,8 +6,8 @@ and its alarm never fires. The lines below are copied verbatim from the
 writers' own tests in the backend: @hid/server-telemetry
 test/ops-log.spec.ts (hid.abnormality, hid.sweep.*, hid.server_problem) and
 notification-api server-error-reporting.filter.spec.ts. They are written with
-process.stdout.write, one JSON object per log event, not through the Nest
-logger. event-dispatcher and ocr-worker write
+process.stderr.write (awslogs ships stderr to the same log group), one JSON
+object per log event, not through the Nest logger. event-dispatcher and ocr-worker write
 {"timestamp":...,"level":...,"event":...,...} with JSON.stringify (ocr-worker's
 startup failure and errors go to stderr, which awslogs also ships).
 
