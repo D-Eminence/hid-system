@@ -196,10 +196,13 @@
 -- every row), about 3.4 times (about 430 ms against 125 ms; the third
 -- addendum accepted 3.4 to 3.7 times, measured then as about 700 ms against
 -- 190 ms on another machine). A junk q with "w/o" ("o o o o o o w/o o ..."
--- to 99 characters), or with without, takes about 195 to 220 ms, 1.6 to 1.8
--- times 0152's: its excluded words are counted only in the clauses of the
--- entries with the letters without, and each row's clause words are made
--- once, as found is materialized. Inlined (the coordinator's review, 4
+-- to 99 characters), or with without, takes about 200 to 240 ms, 1.6 to 1.9
+-- times 0152's (the higher end on a session's first call): its excluded
+-- words are counted only in the clauses of the entries with the letters
+-- without, and each row's clause words are made once, as found is
+-- materialized. A q whose candidates are most of the list (these junk q's
+-- and "o.") writes one temporary file of about 3 MB per call at the default
+-- work_mem of 4 MB; the times above include it. Inlined (the coordinator's review, 4
 -- December 2026), they were made again for each excluded word, and such a q
 -- took about 750 ms, 6 times 0152's, in a session's first five calls. Real
 -- queries are unchanged within noise; a one-word q that matches thousands
