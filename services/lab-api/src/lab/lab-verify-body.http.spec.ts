@@ -89,6 +89,28 @@ describe('POST lab/results/:id/verify and /release bodies (owner decision 33.3, 
     expect(executions.verifyResult).toHaveBeenCalledTimes(1);
   });
 
+  // The check's own rule counts its 3 after trimming and its 500 before trimming (as class-validator counts, without
+  // the variation selectors), so a self-check reason of only whitespace, or of 2 characters in 10 with the spaces, is
+  // VALIDATION_FAILED here and never reaches the service's 10 to 500 (LAB_RESULT_SELF_CHECK_REASON_INVALID).
+  it.each([['ten spaces', ' '.repeat(10)], ['ab in spaces', '    ab    '], ['whitespace of every kind', '\t\n 　﻿    '],
+    ['500 letters and a space', `${'r'.repeat(500)} `]])(
+    'a self-check reason of %s is 400 VALIDATION_FAILED before the service', async (_name, reason) => {
+      const answer = await post('verify', { ...base, reason, selfCheck: true });
+      expect([answer.status, answer.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(JSON.stringify(answer.body)).toContain('reason');
+      expect(executions.verifyResult).not.toHaveBeenCalled();
+    });
+
+  it('a self-check reason the check\'s own rule counts as 500 or fewer reaches the service, which counts code points', async () => {
+    // 300 "✔️" are 600 code points; class-validator's MaxLength counts 300, so the body passes and the service's
+    // 10 to 500 (in code points) is what refuses it, with LAB_RESULT_SELF_CHECK_REASON_INVALID.
+    const reason = '✔️'.repeat(300);
+    const answer = await post('verify', { ...base, reason, selfCheck: true });
+    expect(answer.status).toBe(201);
+    expect(executions.verifyResult).toHaveBeenCalledTimes(1);
+    expect(((executions.verifyResult.mock.calls[0] as unknown[])[2] as Record<string, unknown>).reason).toBe(reason);
+  });
+
   it('answers the service\'s refusals as problems with their codes', async () => {
     for (const [status, code] of [[400, 'LAB_RESULT_SELF_CHECK_REASON_INVALID'], [409, 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED'],
       [409, 'LAB_RESULT_SECOND_CHECK_REQUIRED'], [409, 'LAB_RESULT_SELF_CHECK_NOT_YOURS'],

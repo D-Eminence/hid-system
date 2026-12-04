@@ -14284,7 +14284,7 @@ When the person checking entered the version:
 | off | absent or `false` | 23514, 0077's words | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | the same |
 | on | absent or `false` | 23514, 0077's words, DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` (it reads no DETAIL) | 409 `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` |
 | off | `true` | 23514 `LAB_RESULT_SECOND_CHECK_REQUIRED` | cannot send it | 409 `LAB_RESULT_SECOND_CHECK_REQUIRED` |
-| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason under 3 or over 500 characters before trimming is 400 `VALIDATION_FAILED` first, as for every check) |
+| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason of fewer than 3 characters after trimming, one of only whitespace included, or of more than 500 before trimming is 400 `VALIDATION_FAILED` first, as for every check) |
 
 Someone else's version with `selfCheck: true`: 23514
 `LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
@@ -14321,10 +14321,12 @@ Lab API:
   "selfCheck"?: boolean }`. Send `selfCheck: true` only for a self-check,
   with exactly the reason the person typed (never an automatic default
   reason); a self-check's reason must be 10 to 500 characters after trimming,
-  counted in characters, and a reason of only whitespace is refused (400
-  `LAB_RESULT_SELF_CHECK_REASON_INVALID`; a reason under 3 or over 500
-  characters before trimming is 400 `VALIDATION_FAILED` first, as for every
-  check).
+  counted in characters (code points). The check's own rule comes first, as
+  for every check: a reason of fewer than 3 characters after trimming (one of
+  only whitespace included), or of more than 500 before trimming as that rule
+  counts them (it does not count the variation selectors U+FE0E and U+FE0F),
+  is 400 `VALIDATION_FAILED`. Any other self-check reason outside 10 to 500
+  characters after trimming is 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID`.
   `selfCheck` must be `true`, `false` or absent; `null`, a string or a number
   is 400 `VALIDATION_FAILED`, and so is `selfCheck` on the release route. Both
   routes answer 201, as before. An image before 0178's Lab API refuses the
