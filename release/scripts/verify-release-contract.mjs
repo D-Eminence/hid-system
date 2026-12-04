@@ -637,12 +637,15 @@ export async function loadConfiguration() {
 }
 
 // Release J (#258): ORD-7's 0165 (#347) and the names-only 0166 (#346) come before 0167 in release order and may be
-// absent until their pull requests merge. Each is skipped only while no configured migration file has its prefix, so
-// the exception ends by itself as each lands: from then on its number is required like any other.
+// absent until their pull requests merge. They are skipped only while 0167 is the newest configured prefix, as the
+// 0119 allowance once was (55c13f86): as soon as any later file is configured (release J's integration brings 0168
+// and 0169), a missing 0165 or 0166 is refused like any other gap, so the exception ends by itself.
 const RELEASE_J_AWAITED_PREFIXES = Object.freeze(['0165', '0166'])
+const RELEASE_J_AWAITED_WHILE_LAST = '0167'
 
-/** The awaited prefixes the contiguity check skips for these configured prefixes: those not yet among them. */
-export function awaitedMigrationPrefixes(numbers) {
+/** The awaited prefixes the contiguity check skips: none unless 0167 is the newest prefix, then those not yet configured. */
+export function awaitedMigrationPrefixes(numbers, expectedLast) {
+  if (expectedLast !== RELEASE_J_AWAITED_WHILE_LAST) return []
   return RELEASE_J_AWAITED_PREFIXES.filter((prefix) => !numbers.includes(prefix))
 }
 
@@ -676,7 +679,7 @@ export async function verifyMachineConfiguration(configuration) {
   if (numbers.some(number => !number)) fail('components config.migration.files', 'invalid migration filename')
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
-  const awaited = awaitedMigrationPrefixes(numbers)
+  const awaited = awaitedMigrationPrefixes(numbers, expectedLast)
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
