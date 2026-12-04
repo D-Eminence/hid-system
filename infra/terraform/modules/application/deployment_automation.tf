@@ -172,6 +172,63 @@ resource "aws_iam_role_policy" "release_read" {
   })
 }
 
+# The website's automatic re-pin (owner decision Q94 5): health's
+# .github/workflows/production-backend-repin.yml on main reads which backend
+# production runs and pins the website to it. It needs exactly what
+# scripts/production_deployment_repin.py reads: the release index, the two
+# release receipts the index names (each <id>/complete.json), and the
+# production row of the deployment lease, all through GetObject and GetItem
+# (sts:GetCallerIdentity needs no permission). It is its own role so that the
+# release-read role's image pulls never reach health's main (#258, 4 Dec):
+# - sub follows the frontend subject (the immutable-ID prefix GitHub's OIDC
+#   customization API returns, as the deploy and release-read roles use);
+# - ref and job_workflow_ref pin the branch and that one workflow file, as the
+#   rescan status writer's trust does. StringEquals on a key the token lacks
+#   fails, so the role fails closed.
+# No ListBucket: a receipt that is not there answers AccessDenied, which the
+# script reads as "not yet". No write, no ECR, no version reads.
+locals {
+  repin_workflow_ref = "D-Eminence/health/.github/workflows/production-backend-repin.yml@refs/heads/${local.deployment_branches.frontend}"
+}
+
+resource "aws_iam_role" "repin_read" {
+  count                = local.automation_enabled ? 1 : 0
+  name                 = "${var.name_prefix}-github-repin-read"
+  description          = "Website automatic re-pin: read the production release index, its receipts and the lease row only"
+  max_session_duration = 3600
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow", Action = "sts:AssumeRoleWithWebIdentity",
+      Principal = { Federated = "arn:aws:iam::${var.deployment_account_id}:oidc-provider/token.actions.githubusercontent.com" },
+      Condition = { StringEquals = {
+        "token.actions.githubusercontent.com:aud"              = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub"              = "${local.github_subject_prefixes.frontend}:ref:refs/heads/${local.deployment_branches.frontend}"
+        "token.actions.githubusercontent.com:ref"              = "refs/heads/${local.deployment_branches.frontend}"
+        "token.actions.githubusercontent.com:job_workflow_ref" = local.repin_workflow_ref
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "repin_read" {
+  count = local.automation_enabled ? 1 : 0
+  name  = "website-repin-read"
+  role  = aws_iam_role.repin_read[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Sid = "ReleaseIndexAndReceipts", Effect = "Allow", Action = ["s3:GetObject"],
+        Resource = ["${aws_s3_bucket.deployment_releases[0].arn}/${local.release_environment}/current.json",
+      "${aws_s3_bucket.deployment_releases[0].arn}/${local.release_environment}/releases/*/complete.json"] },
+      { Sid = "DecryptThroughS3", Effect = "Allow", Action = ["kms:Decrypt"], Resource = aws_kms_key.deployment_releases[0].arn,
+      Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } } },
+      { Sid = "ProductionLeaseRow", Effect = "Allow", Action = ["dynamodb:GetItem"], Resource = aws_dynamodb_table.deployment_lease[0].arn,
+      Condition = { "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = ["hid-${local.release_environment}"] } } }
+    ]
+  })
+}
+
 resource "aws_iam_role_policy" "deployment_shared" {
   for_each = local.deployment_roles
   name     = "staging-release-state"
@@ -263,6 +320,7 @@ output "deployment_automation_configuration" {
     index_key                 = "${local.release_environment}/current.json"
     alert_topic_arn           = var.alarm_topic_arn
     read_role_arn             = aws_iam_role.release_read[0].arn
+    repin_read_role_arn       = aws_iam_role.repin_read[0].arn
     deploy_role_arns          = { for kind, role in aws_iam_role.deployment : kind => role.arn }
     environments              = local.deployment_environments
     approval_mode             = var.production_deployment_approval_mode
