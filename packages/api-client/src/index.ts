@@ -1,5 +1,9 @@
+import { startRequestDeadline } from './request-deadline';
+
 export { createPlatformControlsApi, platformControlKeys } from './platform-controls';
 export type { PlatformControl, PlatformControlKey } from './platform-controls';
+export { startRequestDeadline } from './request-deadline';
+export type { HidRequestDeadline, HidRequestFailure } from './request-deadline';
 
 export interface HidHttpRequestOptions {
   baseUrl: string;
@@ -72,15 +76,30 @@ export async function fetchWithTimeout(
 }
 
 export async function requestJson(options: HidHttpRequestOptions): Promise<HidHttpResponse> {
-  const response = await fetchWithTimeout(apiUrl(options.baseUrl, options.path), {
-    method: options.method ?? 'GET',
-    headers: options.headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    credentials: options.credentials ?? 'include',
-    cache: 'no-store',
-    signal: options.signal,
-  }, options.timeoutMs);
-  const payload = await readJson(response);
+  const timeoutMs = options.timeoutMs ?? 20_000;
+  // The body is read under the same deadline: a read that fails once it has
+  // passed is the same HidRequestTimeoutError as a fetch that timed out (in
+  // Chromium a stalled body fails as "TypeError: Failed to fetch"), and one
+  // stopped by the caller's signal fails with the caller's reason.
+  const deadline = startRequestDeadline(timeoutMs, options.signal);
+  let response: Response;
+  let payload: unknown;
+  try {
+    response = await fetchWithTimeout(apiUrl(options.baseUrl, options.path), {
+      method: options.method ?? 'GET',
+      headers: options.headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      credentials: options.credentials ?? 'include',
+      cache: 'no-store',
+      signal: options.signal,
+    }, timeoutMs);
+    payload = await readJson(response);
+  } catch (error) {
+    if (error instanceof HidInvalidJsonError) throw error;
+    throw deadline.toError(error, () => error instanceof HidRequestTimeoutError ? error : new HidRequestTimeoutError());
+  } finally {
+    deadline.stop();
+  }
   return { response, payload };
 }
 
@@ -126,6 +145,9 @@ export type {
   PharmacyWorkItemMedication,
   PharmacyWorkItemOrderRoute,
   PharmacyWorkItemPatient,
+  PharmacyWorkItemRefills,
+  PharmacyWorkQueue,
+  PharmacyRefillsClosedReason,
   ReversePharmacyDispensingInput,
 } from './pharmacy';
 export { EhrApiClient, EhrApiProblem } from './ehr';

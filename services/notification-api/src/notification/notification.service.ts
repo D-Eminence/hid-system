@@ -3,7 +3,7 @@ import { getEnvironment, type Environment } from '../config/environment';
 import { BrevoFallbackProvider } from '../providers/brevo.provider';
 import { MetaWhatsAppProvider } from '../providers/meta.provider';
 import { emergencyContactAlertContent, outreachHealthIdCodeContent, type OtpMessage, type OtpProvider, type ProviderResult, staffInvitationContent,
-  type StaffInvitationRole, staffSiteForRole, staffSiteOrigin } from '../providers/provider.types';
+  type StaffInvitationRole, staffInvitationSite, type StaffInvitationSite, staffSiteOrigin } from '../providers/provider.types';
 import { contactChangedContent, emailChangeCodeContent, passwordResetCodeContent, passwordUpdatedContent,
   staffPasswordResetCodeContent,
   patientWelcomeContent } from '../providers/patient-emails';
@@ -12,6 +12,8 @@ import { patientShareInvitationContent, recordAccessAlertContent, shareReceivedC
   type ShareLevel } from '../providers/sharing-emails';
 import { SesEmailProvider } from '../providers/ses.provider';
 import { TermiiSmsProvider } from '../providers/termii.provider';
+import { appointmentReminderSmsText, appointmentUpdateEmailContent, type AppointmentNoticeKind }
+  from '../providers/appointment-notices';
 
 const NOTIFICATION_PROVIDER_OVERRIDES = Symbol('NOTIFICATION_PROVIDER_OVERRIDES');
 type ProviderName = 'ses' | 'termii' | 'meta-whatsapp' | 'brevo';
@@ -106,13 +108,16 @@ export class NotificationService {
    * set, so no WhatsApp OTP template is ever used. The link opens on the
    * staff site the role works on in this deployment (HID_DEPLOYMENT_ENV):
    * lab for a laboratory scientist, pharmacy for a pharmacist, ehr for the
-   * others; never the patient portal. Health ID support's address is the
-   * alerts' EMERGENCY_CONTACT_SUPPORT_EMAIL.
+   * others, and for a cashier or billing officer the site Identity names
+   * from its facility's kind (staffInvitationSite); never the patient
+   * portal. Health ID support's address is the alerts'
+   * EMERGENCY_CONTACT_SUPPORT_EMAIL.
    */
   deliverStaffInvitation(input: {
     recipient: string;
     facilityName: string | null;
     roleCode: StaffInvitationRole;
+    site?: StaffInvitationSite;
     invitationId: string;
     token: string;
     code: string;
@@ -125,7 +130,7 @@ export class NotificationService {
       content: staffInvitationContent({
         facilityName: input.facilityName, roleCode: input.roleCode, invitationId: input.invitationId,
         token: input.token, code: input.code, expiresAt: input.expiresAt,
-        origin: staffSiteOrigin(this.environment.HID_DEPLOYMENT_ENV, staffSiteForRole(input.roleCode)),
+        origin: staffSiteOrigin(this.environment.HID_DEPLOYMENT_ENV, staffInvitationSite(input.roleCode, input.site)),
         supportEmail: this.environment.EMERGENCY_CONTACT_SUPPORT_EMAIL,
       }),
     }, rawPlan);
@@ -236,6 +241,23 @@ export class NotificationService {
       content: recordAccessAlertContent({ occurredAt: input.occurredAt,
         supportEmail: this.environment.EMERGENCY_CONTACT_SUPPORT_EMAIL }),
     }, rawPlan);
+  }
+
+  /**
+   * APPT-1 (0156): an appointment notice. The email is generic for every kind
+   * (no time, facility, clinic or reason); the SMS is the reminder only, with
+   * the facility's name and the start time in Lagos (Identity sends none while
+   * the Platform control appointment_sms_reminders_enabled is off).
+   */
+  deliverAppointmentNotice(input: { channel: 'email' | 'sms'; recipient: string; kind: AppointmentNoticeKind;
+    facilityName?: string; startsAt?: Date; idempotencyKey: string }, rawPlan?: unknown): Promise<DeliveryResult> {
+    if (input.channel === 'sms') {
+      const text = appointmentReminderSmsText({ facilityName: input.facilityName!, startsAt: input.startsAt! });
+      return this.deliver({ channel: 'sms', recipient: input.recipient, code: '', purpose: 'APPOINTMENT_REMINDER',
+        idempotencyKey: input.idempotencyKey, content: { subject: 'Appointment reminder', text } }, rawPlan);
+    }
+    return this.deliver({ channel: 'email', recipient: input.recipient, code: '', purpose: 'APPOINTMENT_NOTICE',
+      idempotencyKey: input.idempotencyKey, content: appointmentUpdateEmailContent() }, rawPlan);
   }
 
   /** E4 (0096): the account deletion was scheduled (with its date), cancelled or completed; nothing else. */

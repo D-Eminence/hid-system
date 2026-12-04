@@ -15,6 +15,7 @@ import { quotaNetwork } from './provider-enrollment.service';
 import { assertStaffInvitationsOpen } from './staff-invitation-gate';
 import { acceptancePreCheckProblem, invitationResultProblem, staffCommandProblem, staffRefusal,
   unavailableFor, type StaffCommandScope } from './staff-invitation-problems';
+import { staffInvitationSite } from './staff-invitation-site';
 import { normalizeLicenceNumber } from './staff-licence';
 import { emailFacilityName, shownInviterName } from './staff-names';
 import { StaffReauthenticationService } from './staff-reauthentication.service';
@@ -454,9 +455,10 @@ export class StaffInvitationsService {
   private async send(context: DataAccessContext, row: CreateRow | ResendRow, invitationId: string, token: string,
     code: string): Promise<StaffInvitationDeliveryOutcome> {
     const facilityName = emailFacilityName(row.facility_name);
+    const site = staffInvitationSite(row.role_code, context.actor.facility);
     const delivered = await this.notification.deliverStaffInvitation({
       sendId: row.send_id, invitationId, recipient: row.invitee_email,
-      ...(facilityName ? { facilityName } : {}), roleCode: row.role_code, token, code,
+      ...(facilityName ? { facilityName } : {}), roleCode: row.role_code, ...(site ? { site } : {}), token, code,
       expiresAt: new Date(iso(row.expires_at) as string), correlationId: context.correlationId,
     }).catch(() => ({ outcome: 'unknown' as const }));
     try {

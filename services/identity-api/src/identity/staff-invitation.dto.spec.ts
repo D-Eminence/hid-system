@@ -34,9 +34,11 @@ const token = 'Ab3_-Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LzXcVbNm';
 const invitationId = '3f2a9c1b-7d4e-4a5b-8c6d-0e1f2a3b4c5d';
 
 describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
+  // BILL-5 (0157): cashier and billing_officer for hospitals and clinics; cashier for laboratories and pharmacies.
   // CHW-1 (0209): the community health worker last at hospitals and clinics (and 'other' with ehr or migrate), as the
   // database's identity.staff_invitable_roles; never at a laboratory or a pharmacy.
-  const HOSPITAL_ROLES = ['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'community_health_worker'];
+  const HOSPITAL_ROLES = ['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer',
+    'community_health_worker'];
   it('invitable roles by organization type and product', () => {
     for (const type of ['hospital', 'clinic']) {
       for (const product of ['ehr', 'migrate', 'laboratory', 'pharmacy']) {
@@ -44,13 +46,13 @@ describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
       }
     }
     for (const product of ['ehr', 'migrate', 'laboratory', 'pharmacy']) {
-      expect(staffInvitableRoles('laboratory', product)).toEqual(['lab', 'receptionist']);
-      expect(staffInvitableRoles('pharmacy', product)).toEqual(['pharmacist', 'receptionist']);
+      expect(staffInvitableRoles('laboratory', product)).toEqual(['lab', 'receptionist', 'cashier']);
+      expect(staffInvitableRoles('pharmacy', product)).toEqual(['pharmacist', 'receptionist', 'cashier']);
     }
     expect(staffInvitableRoles('other', 'ehr')).toEqual(HOSPITAL_ROLES);
     expect(staffInvitableRoles('other', 'migrate')).toEqual(HOSPITAL_ROLES);
-    expect(staffInvitableRoles('other', 'laboratory')).toEqual(['lab', 'receptionist']);
-    expect(staffInvitableRoles('other', 'pharmacy')).toEqual(['pharmacist', 'receptionist']);
+    expect(staffInvitableRoles('other', 'laboratory')).toEqual(['lab', 'receptionist', 'cashier']);
+    expect(staffInvitableRoles('other', 'pharmacy')).toEqual(['pharmacist', 'receptionist', 'cashier']);
     expect(staffInvitableRoles('dental', 'ehr')).toEqual([]);
   });
 
@@ -72,12 +74,14 @@ describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
   });
 
   it('licence body and labels by role; no clinician, admin or platform role', () => {
-    expect(STAFF_ROLES).toEqual(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'community_health_worker']);
-    expect(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'community_health_worker', 'clinician', 'org_admin']
-      .map(staffRoleLicenceBody)).toEqual(['MDCN', 'NMCN', 'MLSCN', 'PCN', null, null, null, null]);
+    expect(STAFF_ROLES).toEqual(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer',
+      'community_health_worker']);
+    expect(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer', 'community_health_worker',
+      'clinician', 'org_admin'].map(staffRoleLicenceBody))
+      .toEqual(['MDCN', 'NMCN', 'MLSCN', 'PCN', null, null, null, null, null, null]);
     expect(Object.fromEntries(Object.entries(STAFF_ROLE_LABELS).map(([role, label]) => [role, label.lower]))).toEqual({
       doctor: 'doctor', nurse: 'nurse', lab: 'laboratory scientist', pharmacist: 'pharmacist', receptionist: 'receptionist',
-      community_health_worker: 'community health worker' });
+      cashier: 'cashier', billing_officer: 'billing officer', community_health_worker: 'community health worker' });
     expect(STAFF_ROLE_LABELS.community_health_worker.title).toBe('Community health worker');
   });
 
@@ -102,7 +106,7 @@ describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
     await refused(AddFacilityStaffRoleDto, { ...add, ...licence });
     await refused(AdminAddFacilityStaffRoleDto, { ...supportAdd, verificationMethod: 'in_person' });
     await refused(AdminAddFacilityStaffRoleDto, { ...supportAdd, ...licence, verificationMethod: 'in_person' });
-    expect(CHANGEABLE_STAFF_ROLES).toEqual(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist']);
+    expect(CHANGEABLE_STAFF_ROLES).toEqual(['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer']);
     await refused(ChangeFacilityStaffRoleDto, { expectedVersion: 2, role, attested: true, reason: 'Works in the community',
       currentPassword: 'p' });
   });

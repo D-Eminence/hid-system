@@ -22,7 +22,8 @@ import type { Response } from 'express';
 import { jwtVerify } from 'jose';
 import type { AuditService } from '../audit/audit.service';
 import { DomainProblem } from '../common/problem';
-import type { ActorContext, HidRequest } from '../common/request-context';
+import type { ActorContext, FacilityAssignment, HidRequest, OrganizationKind, OrganizationProduct }
+  from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { AuthController } from './auth.controller';
@@ -32,9 +33,10 @@ import { CurrentStaffContextService, STAFF_CONTEXT_SQL, VERIFIED_STAFF_WITHOUT_M
   from './current-staff-context.service';
 import type { GoogleAuthenticationService } from './google-authentication.service';
 import type { LocalAuthProvider } from './local-auth.provider';
-import { ADMINISTRATOR_PERMISSIONS, administratorMembership, administratorProducts, facilityAdmittedOnProduct, facilityFitsProduct,
-  HOSPITAL_PERMISSIONS, LAB_PERMISSIONS, organisationIsHospital, OUTREACH_PERMISSIONS, PHARMACY_PERMISSIONS, PRODUCT_HOSTS,
-  productForOrigin, productPermissions, productsForFacilities, type StaffProduct } from './product-gate';
+import { ADMINISTRATOR_PERMISSIONS, administratorMembership, administratorProducts, BILLING_PERMISSIONS, billingMembership,
+  billingProducts, facilityAdmittedOnProduct, facilityFitsProduct, HOSPITAL_PERMISSIONS, LAB_PERMISSIONS,
+  organisationIsHospital, OUTREACH_PERMISSIONS, PHARMACY_PERMISSIONS, PRODUCT_HOSTS, productForOrigin, productPermissions,
+  productsForFacilities, type StaffProduct } from './product-gate';
 import { TokenService } from './token.service';
 import type { TurnstileService } from './turnstile.service';
 import type { WorkloadAuthService } from './workload-auth.service';
@@ -60,7 +62,9 @@ import type { WorkloadAuthService } from './workload-auth.service';
 /**
  * auth.role_permissions as the migrations leave it: every (role, permission)
  * pair they insert, less every pair they delete (0136, owner decision Q103 A),
- * applied statement by statement in file order. A delete or update of the
+ * applied statement by statement in file order. An insert from a jsonb
+ * constant of the same file ({ "role": ["code", ...] }, as 0157 adds the
+ * billing roles' rows) is read from that constant. A delete or update of the
  * table in any other form fails the test, so a later migration cannot change
  * the table without this model following it.
  */
@@ -78,8 +82,17 @@ function seededRolePermissions(): Map<string, Set<string>> {
     for (const statement of text.matchAll(statements)) {
       const removing = statement[2] !== undefined;
       if (removing) deletesRead += 1;
-      for (const pair of (statement[1] ?? statement[2] ?? '').matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z0-9.-]+)'\s*\)/g)) {
-        const [, role, permission] = pair as unknown as [string, string, string];
+      const pairs: [string, string][] = [...(statement[1] ?? statement[2] ?? '')
+        .matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z0-9.-]+)'\s*\)/g)].map(([, role, permission]) => [role!, permission!]);
+      const source = removing ? undefined : /jsonb_each\(\s*([a-z_]+)\s*\)/i.exec(statement[1] ?? '')?.[1];
+      if (source) {
+        const declared = new RegExp(String.raw`\b${source}\s+constant\s+jsonb\s*:=\s*'([^']*)'`, 'i').exec(text)?.[1];
+        if (declared === undefined) throw new Error(`${file} inserts auth.role_permissions from ${source}, which this model does not find`);
+        for (const [role, codes] of Object.entries(JSON.parse(declared) as Record<string, string[]>)) {
+          for (const code of codes) pairs.push([role, code]);
+        }
+      }
+      for (const [role, permission] of pairs) {
         const set = grants.get(role) ?? new Set<string>();
         if (removing) set.delete(permission); else set.add(permission);
         grants.set(role, set);
@@ -184,6 +197,13 @@ const accounts = {
   noMembershipDemo: account('demo', [], { eligibility: { ...ELIGIBLE, sealed_demo: true } }),
   noMembershipPlatformRole: account('platform-role-without-access', [],
     { eligibility: { ...ELIGIBLE, platform_role: true } }),
+  // The billing roles (0157): cashier@ and billing@ at QA Hospital, as 0157's
+  // sealed QA step seeds them, and a cashier at each other kind of place.
+  cashier: account('cashier', [membership(HOSPITAL, 'cashier')]),
+  billingOfficer: account('billing-officer', [membership(HOSPITAL, 'billing_officer')]),
+  clinicCashier: account('clinic-cashier', [membership(CLINIC, 'cashier')]),
+  labCashier: account('lab-cashier', [membership(LABORATORY, 'cashier')]),
+  pharmacyCashier: account('pharmacy-cashier', [membership(PHARMACY, 'cashier')]),
 };
 
 function fakeDatabase(people: Account[], refreshFor?: Account) {
@@ -472,6 +492,94 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
     expect(PRODUCTS.filter((product) => facilityAdmittedOnProduct(assignment(['admin'], admin), product)))
       .toEqual(PRODUCTS);
   });
+
+  // 0157 (BILL-5) added cashier and billing_officer with billing codes only;
+  // owner decision "1A and migrate too" (2 December 2026) gives them ehr. and
+  // migrate. at a hospital or clinic, and lab. or pharmacy. at a standalone
+  // laboratory or pharmacy.
+  describe('the billing roles (0157; owner decision 1A + migrate)', () => {
+    /** A membership at `place`, with the kinds and products the staff context adds only when recorded. */
+    const at = (place: Place, roles: string[]): FacilityAssignment => ({ id: place.facility, membershipId: 'm',
+      organizationId: place.organization, name: place.name, roles,
+      permissions: [...new Set(roles.flatMap((role) => permissionsOf(role)))].sort(), isPrimary: true,
+      ...(place.kinds.length > 0 ? { organizationKinds: place.kinds as OrganizationKind[] } : {}),
+      ...(place.kinds.length > 0 && place.products.length > 0
+        ? { organizationProducts: place.products as OrganizationProduct[] } : {}) });
+    const sites = (facility: FacilityAssignment) =>
+      PRODUCTS.filter((product) => facilityAdmittedOnProduct(facility, product));
+    const holders = (code: string) => [...SEEDS.entries()].filter(([, set]) => set.has(code)).map(([role]) => role).sort();
+
+    it('hold exactly 0157\'s codes: billing codes only, none a site admits a job by', () => {
+      const cashier = ['billing.bill.create', 'billing.bill.read', 'billing.catalogue.read', 'billing.payment.record',
+        'billing.shift.own'];
+      expect(permissionsOf('cashier')).toEqual(cashier);
+      expect(permissionsOf('billing_officer')).toEqual([...cashier, 'billing.bill.adjust', 'billing.bill.defer',
+        'billing.catalogue.manage', 'billing.payment.confirm', 'billing.payment.void', 'billing.payment.waive',
+        'billing.report.read', 'billing.shift.manage'].sort());
+      const jobCodes = new Set(PRODUCTS.flatMap((product) => productPermissions(product)));
+      for (const role of ['cashier', 'billing_officer']) {
+        expect(permissionsOf(role).every((code) => code.startsWith('billing.') && !jobCodes.has(code))).toBe(true);
+      }
+    });
+
+    it('are told apart by holding a billing code and no job\'s code: the seeds give these codes to other roles too', () => {
+      expect(BILLING_PERMISSIONS).toEqual(['billing.bill.read', 'billing.payment.record']);
+      expect(holders('billing.bill.read')).toEqual(['admin', 'billing_officer', 'cashier', 'lab', 'org_admin',
+        'pharmacist', 'receptionist']);
+      expect(holders('billing.payment.record')).toEqual(['billing_officer', 'cashier', 'lab', 'pharmacist',
+        'receptionist']);
+    });
+
+    // facilityAdmittedOnProduct is the rule before 1A or billingProducts, and
+    // billingProducts is empty for any membership that is not a billing
+    // membership: so no other role's sites change, wherever it works.
+    it.each([...SEEDS.keys()].sort())('%s: a billing membership only if it is a billing role, at every kind of place',
+      (role) => {
+        for (const place of [HOSPITAL, CLINIC, LABORATORY, PHARMACY, OUTREACH_GROUP]) {
+          const facility = at(place, [role]);
+          expect(billingMembership(facility)).toBe(role === 'cashier' || role === 'billing_officer');
+          if (!billingMembership(facility)) expect(billingProducts(facility)).toEqual([]);
+        }
+      });
+
+    it.each([
+      ['cashier', 'QA Hospital (no kind recorded)', HOSPITAL, ['ehr', 'migrate']],
+      ['billing_officer', 'QA Hospital (no kind recorded)', HOSPITAL, ['ehr', 'migrate']],
+      ['cashier', 'a clinic that holds ehr', CLINIC, ['ehr', 'migrate']],
+      ['billing_officer', 'a clinic that holds ehr', CLINIC, ['ehr', 'migrate']],
+      ['cashier', 'QA Laboratory', LABORATORY, ['lab']],
+      ['billing_officer', 'QA Laboratory', LABORATORY, ['lab']],
+      ['cashier', 'QA Pharmacy', PHARMACY, ['pharmacy']],
+      ['cashier', 'a laboratory that also holds migrate', { ...LABORATORY, products: ['laboratory', 'migrate'] },
+        ['lab', 'migrate']],
+      ['cashier', 'a laboratory and pharmacy', { ...PHARMACY, kinds: ['laboratory', 'pharmacy'] }, ['lab', 'pharmacy']],
+      ['cashier', 'a hospital that also runs a laboratory', { ...LABORATORY, kinds: ['hospital', 'laboratory'] },
+        ['ehr', 'migrate']],
+    ] as const)('a %s membership at %s is admitted on %j, never outreach.', (role, _label, place, expected) => {
+      const facility = at(place as Place, [role]);
+      expect(sites(facility)).toEqual(expected);
+      expect(billingProducts(facility)).toEqual(expected);
+      expect(productsForFacilities([facility])).toEqual(expected);
+    });
+
+    // The gate reads codes: the receptionist, lab and pharmacist already hold
+    // the cashier's codes for their own work, so the cashier role beside them
+    // adds no site (Q97; 4B keeps a hospital's lab scientists and pharmacists
+    // on lab. and pharmacy.). An administrator keeps its own sites.
+    it.each([
+      ['receptionist', HOSPITAL, ['ehr', 'migrate']], ['lab', HOSPITAL, ['lab']], ['pharmacist', HOSPITAL, ['pharmacy']],
+      ['nurse', HOSPITAL, ['ehr', 'migrate']], ['lab', LABORATORY, ['lab']], ['pharmacist', PHARMACY, ['pharmacy']],
+      ['org_admin', LABORATORY, ['lab']], ['admin', HOSPITAL, PRODUCTS],
+    ] as const)('a %s membership that is also a cashier at %s keeps that role\'s sites, %j',
+      (role, place, expected) => {
+        for (const billingRole of ['cashier', 'billing_officer']) {
+          const facility = at(place, [role, billingRole]);
+          expect(billingMembership(facility)).toBe(false);
+          expect(sites(facility)).toEqual(expected);
+          expect(sites(facility)).toEqual(sites(at(place, [role])));
+        }
+      });
+  });
 });
 
 type Expectation = 'session' | 'PRODUCT_NOT_AUTHORISED' | 'NO_ACTIVE_FACILITY_MEMBERSHIP' | 'account-only';
@@ -504,6 +612,14 @@ const MATRIX: [string, Account, Record<StaffProduct, Expectation>][] = [
   ['platform admin with no membership', accounts.platformAdmin, only()],
   ['lab and outreach volunteer', accounts.labAndVolunteer, only('lab', 'outreach')],
   ['doctor and outreach volunteer', accounts.doctorAndVolunteer, only('ehr', 'migrate', 'outreach')],
+  // Owner decision "1A and migrate too" (2 December 2026): the billing roles
+  // on ehr. and migrate. at a hospital or clinic, on lab. or pharmacy. at a
+  // standalone laboratory or pharmacy.
+  ['cashier (QA Hospital)', accounts.cashier, only('ehr', 'migrate')],
+  ['billing officer (QA Hospital)', accounts.billingOfficer, only('ehr', 'migrate')],
+  ['cashier at a clinic', accounts.clinicCashier, only('ehr', 'migrate')],
+  ['cashier at a laboratory', accounts.labCashier, only('lab')],
+  ['cashier at a pharmacy', accounts.pharmacyCashier, only('pharmacy')],
 ];
 
 /** The sites a row of MATRIX can open: actor.products (Q97). */

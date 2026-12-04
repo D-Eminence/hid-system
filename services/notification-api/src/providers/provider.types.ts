@@ -164,8 +164,9 @@ export function emergencyContactAlertContent(input: {
 /**
  * The lower-case role label a staff invitation names (P4b, SPEC 4.2): the
  * roles a self-signed-up facility may invite, as identity-api's
- * STAFF_ROLE_LABELS (CHW-1, 0209: the community health worker, at hospitals
- * and clinics). No other role can be sent.
+ * STAFF_ROLE_LABELS: the billing roles cashier and billing officer (0157,
+ * BILL-5) and the community health worker (CHW-1, 0209, at hospitals and
+ * clinics) among them. No other role can be sent.
  */
 export const STAFF_ROLE_LABELS = {
   doctor: 'doctor',
@@ -173,6 +174,8 @@ export const STAFF_ROLE_LABELS = {
   lab: 'laboratory scientist',
   pharmacist: 'pharmacist',
   receptionist: 'receptionist',
+  cashier: 'cashier',
+  billing_officer: 'billing officer',
   community_health_worker: 'community health worker',
 } as const;
 export type FacilityStaffInvitationRole = keyof typeof STAFF_ROLE_LABELS;
@@ -207,6 +210,25 @@ const STAFF_SITE_ORIGINS: Readonly<Record<'staging' | 'production', Readonly<Rec
 export function staffSiteForRole(role: StaffInvitationRole): StaffSite {
   if (role === OUTREACH_VOLUNTEER_ROLE || role === 'community_health_worker') return 'outreach';
   return role === 'lab' ? 'lab' : role === 'pharmacist' ? 'pharmacy' : 'ehr';
+}
+
+/** The sites Identity may name for a billing role's invitation (the `site` field). */
+export const STAFF_INVITATION_SITES = ['ehr', 'lab', 'pharmacy'] as const;
+export type StaffInvitationSite = (typeof STAFF_INVITATION_SITES)[number];
+/** The roles whose site depends on the facility, not on the role (0157). */
+const BILLING_ROLES: ReadonlySet<StaffInvitationRole> = new Set(['cashier', 'billing_officer']);
+
+/**
+ * The staff site an invitation opens on. A cashier or billing officer works
+ * where its facility's billing is (owner decision "1A and migrate too", 2
+ * December 2026): ehr. at a hospital or clinic, lab. at a laboratory,
+ * pharmacy. at a pharmacy. Only Identity knows the facility's kind, so it
+ * names the site, and only for these two roles. Every other role opens where
+ * staffSiteForRole says, whatever `site` says. Without `site`, a billing role
+ * opens on ehr. (staffSiteForRole).
+ */
+export function staffInvitationSite(role: StaffInvitationRole, site?: StaffInvitationSite): StaffSite {
+  return site && BILLING_ROLES.has(role) ? site : staffSiteForRole(role);
 }
 
 /**
