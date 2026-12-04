@@ -197,7 +197,7 @@ test('the node-runtime contract refuses syntax BuildKit reads differently, and u
     'COPY --from in JSON form': swap(user, `COPY --from=build ["/bin/sh", "/app/sh"]\n${user}`),
     'an instruction before the first FROM': `ARG BASE=node-runtime\n${text}`,
     // Nothing is written outside /app, and nothing reviewed is replaced by a second copy.
-    'COPY from the context into the system libraries': swap(user, `COPY --chown=65532:65532 security/libssl.so.3 /usr/lib/aarch64-linux-gnu/libssl.so.3\n${user}`),
+    'COPY from the context into the system libraries': swap(user, `COPY --chown=65532:65532 vendor/libssl.so.3 /usr/lib/aarch64-linux-gnu/libssl.so.3\n${user}`),
     'COPY over the Node binary': swap(user, `COPY --from=build /app/services/ehr-api/dist/main.js /nodejs/bin/node\n${user}`),
     'COPY to a path climbing out of /app': swap(user, `COPY --from=build /app/services/ehr-api/dist ./../../etc/\n${user}`),
     'relative COPY before the stage sets its WORKDIR': swap(runtime, `${runtime}COPY --chown=65532:65532 --from=build /app/services/ehr-api/dist/main.js ./nodejs/bin/node\n`),
