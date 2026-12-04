@@ -23,7 +23,12 @@ export interface WebVisits {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const HEALTH_ID = /^hid[-_]?[a-z0-9]{4,}$/i;
+/**
+ * A Health ID anywhere in the segment, with or without a separator after "HID" ("HID-7KQ3M9.pdf", "hid-7kq3m9-card",
+ * "HID 7KQ3M9"): the Health ID alphabet (no I, O, 0 or 1), 6 or more characters. A slug that happens to contain one
+ * is dropped too; that only hides a page name.
+ */
+const HEALTH_ID = /hid[\s_.-]?[a-hj-np-z2-9]{6,}/i;
 const HEX = /^[0-9a-f]{16,}$/i;
 const TOKEN_CHARACTERS = /^[A-Za-z0-9_\-=+.~%]+$/;
 /** A lower-case slug of words of at most 15 letters ("find-a-clinic", "2026-guide"): kept. */
@@ -31,18 +36,28 @@ const SLUG = /^(?:[a-z]{1,15}|[0-9]{1,4})(?:-(?:[a-z]{1,15}|[0-9]{1,4}))*$/;
 
 /**
  * Whether one path segment looks like an id or a token rather than a page
- * name: a UUID, a Health ID, 16+ hex characters, 6 or more digits, an email
- * address, or a 16+ character token that is not a lower-case slug of words
- * of at most 15 letters (a single lower-case run of 16 or more letters is a
- * token).
+ * name: a UUID, a Health ID anywhere in it, 16+ hex characters, 6 or more
+ * digits, an email address, or a 16+ character token that is not a
+ * lower-case slug of words of at most 15 letters (a single lower-case run of
+ * 16 or more letters is a token). The segment is checked as it came, decoded
+ * once and decoded twice, so an encoded or double-encoded "@" or space
+ * ("a%2540b.ng", "HID%25207KQ3M9") is still seen.
  */
 export function isIdentifierSegment(segment: string): boolean {
-  let decoded = segment;
-  try { decoded = decodeURIComponent(segment); } catch { /* keep the raw text */ }
-  if (UUID.test(decoded) || HEALTH_ID.test(decoded) || HEX.test(decoded)) return true;
-  if ((decoded.match(/[0-9]/g)?.length ?? 0) >= 6) return true;
-  if (decoded.includes('@')) return true;
-  return decoded.length >= 16 && TOKEN_CHARACTERS.test(decoded) && !SLUG.test(decoded);
+  const forms = [segment];
+  for (let round = 0; round < 2; round += 1) {
+    try {
+      const decoded = decodeURIComponent(forms[forms.length - 1]!);
+      if (decoded === forms[forms.length - 1]) break;
+      forms.push(decoded);
+    } catch { break; }
+  }
+  return forms.some((form) => {
+    if (UUID.test(form) || HEALTH_ID.test(form) || HEX.test(form)) return true;
+    if ((form.match(/[0-9]/g)?.length ?? 0) >= 6) return true;
+    if (form.includes('@')) return true;
+    return form.length >= 16 && TOKEN_CHARACTERS.test(form) && !SLUG.test(form);
+  });
 }
 
 /**

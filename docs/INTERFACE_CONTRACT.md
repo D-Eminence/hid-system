@@ -14466,9 +14466,10 @@ requestHost `healthidentitydirectory.com`), read in parts of at most 30 days and
 for the period, per UTC day (zero-filled), the top 20 countries (ISO 3166 alpha-2 code; `XX` when unknown or one of Cloudflare's own codes such as `T1`), the top 20 paths and
 the top 20 referring hosts (plain host names only; a value that is not one is left out) and `directVisits`, the
 visits with no referrer (not a row of `referrers`). Paths lose their query and fragment, and any segment that looks
-like an id or a token becomes `:id`: a UUID, a Health ID (`HID-…`), 16 or more hex characters, 6 or more digits, an
-email address, or a 16+ character token that is not a lower-case slug of words of at most 15 letters; equal paths are
-then added together. Configuration: `CLOUDFLARE_ACCOUNT_TAG` and `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` (not secret,
+like an id or a token becomes `:id`: a UUID, a Health ID anywhere in the segment (`HID-7KQ3M9`, `HID-7KQ3M9.pdf`,
+`hid-7kq3m9-card`, `HID 7KQ3M9`), 16 or more hex characters, 6 or more digits, an email address, or a 16+ character
+token that is not a lower-case slug of words of at most 15 letters; each segment is checked as sent, decoded once and
+decoded twice (so `a%2540b.ng` is an email address); equal paths are then added together. Configuration: `CLOUDFLARE_ACCOUNT_TAG` and `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` (not secret,
 Terraform tfvars) and `CLOUDFLARE_ANALYTICS_TOKEN` (Secrets Manager `/hid/production/cloudflare-analytics-read`, an
 API token with Account Analytics Read only, injected by the task definition). Reasons: `NOT_CONFIGURED` (any of the
 three missing), `INVALID_CONFIGURATION` (a tag that is not 32 hex characters), `UPSTREAM_REJECTED` (401/403),
