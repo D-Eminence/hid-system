@@ -392,3 +392,6 @@ enable_document_malware_protection = true
 enable_document_scanning           = true
 document_scan_bridge_mode          = "write"
 document_scan_reconcile_enabled    = true
+# Stage 5 (D4): S3 refuses reads of clinical objects GuardDuty has not tagged clean.
+# Apply only after the stage 4 check in infra/DEVOPS_HANDOVER.md passes.
+document_scan_enforce_tags = true
