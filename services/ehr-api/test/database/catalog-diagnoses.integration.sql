@@ -95,7 +95,11 @@
 --      effect: a q with the word with and an exclusion counts its other
 --      words outside an entry's clauses, so "laceration of forearm w/o
 --      foreign body with infection" puts NC31.1 first (as 0152 does;
---      NC31.0 on 9d770116's body).
+--      NC31.0 on 9d770116's body). From the coordinator's review of #357
+--      (5ak, on rows of the 2026-01 seed, a release of its own): an entry's
+--      own clause ends at the end of its title, before our other names;
+--      the two mutants that broke it (title and names joined with a space,
+--      or the clause run past the ;) passed every case before it.
 -- Synthetic version ids: prefix c150. The codes and titles are ICD-11's
 -- (WHO, CC BY-ND 3.0 IGO), verbatim; the other names are ours.
 set plpgsql.variable_conflict = error;
@@ -1083,6 +1087,31 @@ select pg_temp.expect('5aj an entry''s clauses are read in our other names too: 
   || '6C40.41(alcohol withdrawal with perceptual disturbances without seizures) '
   || '6C40.42(alcohol withdrawal with seizures without perceptual disturbances) more=false',
   pg_temp.found('alcohol withdrawal without seizures', 10));
+
+-- From the coordinator's review of #357 (4 Dec 2026): no case held that an entry's own clause ends at the end of its
+-- title (the title and our other names are read as one text, joined with "; ", and a clause runs to the next , or ;).
+-- A release of its own (2026-10), its rows the 2026-01 seed's: WHO's titles verbatim and the seed's other names. 1A40's
+-- title has a clause, and its other names include gastroenteritis.
+insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
+  values ('c1500000-0000-4000-8000-000000000014', 'diagnosis', '2026-10', repeat('9', 64),
+          'synthetic clause end sign-off', repeat('7', 64), now());
+insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+  ('c1500000-0000-4000-8000-000000000014', '1A40', 'Gastroenteritis or colitis without specification of infectious agent',
+   'acute gastroenteritis; gastroenteritis', '01', false),
+  ('c1500000-0000-4000-8000-000000000014', '1A40.0', 'Gastroenteritis or colitis without specification of origin', '', '01',
+   false),
+  ('c1500000-0000-4000-8000-000000000014', '1A40.Z',
+   'Infectious gastroenteritis or colitis without specification of infectious agent', '', '01', true);
+update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
+update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000014';
+-- "gastroenteritis colitis w/o gastro": q has no word with, so gastroenteritis and colitis count in all of each
+-- entry's words (2 each), and gastro, which q excludes, only in an entry's own clauses. 1A40's clause, "without
+-- specification of infectious agent", ends where its title does, so gastro starts no word of it: all three name 2,
+-- and the shorter titles come first, as on the 2026-01 seed. Were the title and our other names joined with a space,
+-- or an entry's clause run past the ;, 1A40's clause would take in "acute gastroenteritis; gastroenteritis", gastro
+-- would count for it, and 1A40 would come first (both mutants passed every case above).
+select pg_temp.expect('5ak an entry''s clause ends at the end of its title: 1A40''s other names are not in it',
+  '1A40.0 1A40 1A40.Z more=false', pg_temp.found('gastroenteritis colitis w/o gastro', 10));
 
 do $$
 declare
