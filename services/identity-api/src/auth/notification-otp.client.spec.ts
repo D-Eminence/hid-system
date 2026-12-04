@@ -72,6 +72,31 @@ describe('NotificationOtpClient signup delivery', () => {
     expect(JSON.parse(String((global.fetch as jest.Mock).mock.calls[0][1].body)).channel).toBe('email');
   });
 
+  const invitation = { sendId: 'e0000000-0000-4000-8000-000000000001', invitationId: '3f2a9c1b-7d4e-4a5b-8c6d-0e1f2a3b4c5d',
+    recipient: 'bola.adeyemi@example.test', facilityName: 'Synthetic Laboratory Ltd', roleCode: 'cashier',
+    token: 'Ab3_-Zx9Qw8Er7Ty6Ui5Op4As3Df2Gh1Jk0LzXcVbNm', code: '482913', expiresAt: new Date('2026-11-01T13:35:00.000Z'),
+    correlationId: 'request-10' };
+
+  // A cashier's or billing officer's site (0157): sent only when given, so
+  // every other invitation's body is exactly as before.
+  it('sends a staff invitation\'s site only when given', async () => {
+    const plan = { capability: 'email', primary: 'ses' };
+    const integrations = { deliveryPlan: jest.fn().mockResolvedValue(plan) };
+    global.fetch = jest.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ outcome: 'accepted', primary: { provider: 'ses' } }), { status: 202 }));
+    const client = new NotificationOtpClient(integrations as unknown as IntegrationRuntimeService);
+    await expect(client.deliverStaffInvitation({ ...invitation, site: 'lab' })).resolves.toEqual({ outcome: 'accepted',
+      provider: 'ses' });
+    await client.deliverStaffInvitation({ ...invitation, roleCode: 'doctor' });
+    const [[url, first], [, second]] = (global.fetch as jest.Mock).mock.calls as [[string, RequestInit], [string, RequestInit]];
+    expect(url).toBe('http://127.0.0.1:3007/api/v1/notifications/staff-invitation');
+    const fixed = { channel: 'email', recipient: 'bola.adeyemi@example.test', facilityName: 'Synthetic Laboratory Ltd',
+      invitationId: invitation.invitationId, token: invitation.token, code: '482913', expiresAt: '2026-11-01T13:35:00.000Z',
+      plan };
+    expect(JSON.parse(String(first.body))).toEqual({ ...fixed, roleCode: 'cashier', site: 'lab' });
+    expect(JSON.parse(String(second.body))).toEqual({ ...fixed, roleCode: 'doctor' });
+  });
+
   const alert = {
     notificationId: 'c0000000-0000-4000-8000-000000000001', channel: 'email' as const, recipient: 'chidi@example.test',
     patientFullName: 'Amina Okafor', patientHidSuffix: 'EF23', clinicianName: 'Dr Bola Adeyemi',

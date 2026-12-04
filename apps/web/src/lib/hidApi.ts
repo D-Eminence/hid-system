@@ -27,6 +27,7 @@ import { registerCacheResetter } from './cacheReset'
 import { BANNED_ACCOUNT_MESSAGE, isBannedAuthMessage } from './securityMessages'
 import {
   canonicalRequest,
+  fetchAndRead,
   fetchWithTimeout,
   getIdentityCsrfToken,
   getSafeSession,
@@ -491,8 +492,11 @@ async function edgeRequest<T>(functionName: string, options: EdgeRequestOptions 
 
   const runRequest = async () => {
     let response: Response
+    let rawBody: string
     try {
-      response = await fetchWithTimeout(url.toString(), requestInit)
+      // The body is read inside the same handling: a read cut off at the
+      // deadline (in Chromium "TypeError: Failed to fetch") is this timeout.
+      ({ response, body: rawBody } = await fetchAndRead(url.toString(), requestInit, answer => answer.text()))
     } catch (error) {
       if (isAbortError(error) || (error instanceof Error && error.message.toLowerCase().includes('took too long'))) {
         throw new HidApiError(408, NETWORK_TIMEOUT_MESSAGE, error, {
@@ -508,7 +512,6 @@ async function edgeRequest<T>(functionName: string, options: EdgeRequestOptions 
       })
     }
 
-    const rawBody = await response.text()
     const parsedPayload = parseApiPayload(rawBody)
 
     const fallbackMessage = rawBody
@@ -1085,8 +1088,8 @@ function toLegacyMedicalRecord(
 async function dataUrlToBlob(dataUrl: string) {
   const match = dataUrl.match(/^data:([^;,]+)?(;base64)?,(.*)$/)
   if (!match) {
-    const response = await fetchWithTimeout(dataUrl)
-    return response.blob()
+    const { body } = await fetchAndRead(dataUrl, {}, answer => answer.blob())
+    return body
   }
 
   const mimeType = match[1] || 'application/octet-stream'
