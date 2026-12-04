@@ -32,7 +32,8 @@ export function failureCode(error: unknown): string {
   // PostgreSQL: the count functions refuse or are not there yet.
   if (code === '42501') return 'DATABASE_PERMISSION_DENIED';
   if (code === '42883' || code === '3F000' || code === '42P01') return 'DATABASE_NOT_MIGRATED';
-  if (/^[0-9A-Z]{5}$/.test(code) || name === 'ServiceUnavailableException' || name === 'UnauthorizedException') {
+  // A SQLSTATE always has a digit; Node's own five-letter codes (EPIPE, EPERM) are not database failures.
+  if (/^(?=[A-Z]*[0-9])[0-9A-Z]{5}$/.test(code) || name === 'ServiceUnavailableException' || name === 'UnauthorizedException') {
     return 'DATABASE_UNAVAILABLE';
   }
   return 'UPSTREAM_UNAVAILABLE';

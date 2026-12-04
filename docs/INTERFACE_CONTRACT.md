@@ -14367,7 +14367,7 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
   (default `hid-staging-,hid-production-`; production keeps the legacy names). `group` is one of services, database,
   messages, events, jobs, ocr, documents, edge, other, by the alarm's name; at most 50 firing alarms, newest first.
   A service's `*-server-errors`, `*-server-problems`, `*-running-tasks`, `*-unhealthy-tasks` and `*-healthy-targets`
-  alarms are `services` whatever the service (notification-api and notification-worker included); the gateway's are
+  alarms are `services` whatever the service (notification-api, notification-worker and ocr-api included); the gateway's are
   `edge`, the OCR worker's `ocr` and the event dispatcher's `events`; the sweeps' and the rescan's are `jobs`.
 - `services`: ECS DescribeServices for the services the `*-running-tasks` alarms watch (their ClusterName and
   ServiceName); `name` without the cluster prefix.

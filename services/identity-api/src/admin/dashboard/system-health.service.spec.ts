@@ -505,6 +505,8 @@ describe('SystemHealthService', () => {
     ['the count function refuses', '42501', 'DATABASE_PERMISSION_DENIED'],
     ['0165 is not applied', '42883', 'DATABASE_NOT_MIGRATED'],
     ['the database is unreachable', '08006', 'DATABASE_UNAVAILABLE'],
+    ['the database stops', '57P01', 'DATABASE_UNAVAILABLE'],
+    ['a socket breaks (a Node code, not a SQLSTATE)', 'EPIPE', 'UPSTREAM_UNAVAILABLE'],
   ])('answers messages unavailable when %s', async (_name, code, reason) => {
     const failing = jest.fn(async () => { throw Object.assign(new Error('relation detail'), { code }); });
     const { service } = setup({}, { database: failing });
@@ -634,6 +636,9 @@ describe('alarmGroup', () => {
     ['hid-staging-gateway-healthy-targets', 'edge'],
     ['hid-staging-gateway-server-errors', 'edge'],
     ['hid-production-ocr-worker-running-tasks', 'ocr'],
+    ['hid-production-ocr-api-running-tasks', 'services'],
+    ['hid-staging-ocr-api-server-errors', 'services'],
+    ['hid-staging-ocr-api-job-failures', 'ocr'],
     ['hid-production-event-dispatcher-running-tasks', 'events'],
     ['hid-staging-workload-issuer-errors', 'services'],
     ['hid-staging-something-new', 'other'],

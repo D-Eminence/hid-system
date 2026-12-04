@@ -581,10 +581,11 @@ export function alarmGroup(name: string, prefixes: readonly string[] = []): Alar
   if (bare.startsWith('document-scan')) return 'documents';
   if (SWEEPS.some((sweep) => bare === `${sweep}-missed` || bare === `${sweep}-failing`)
       || bare.includes('rescan') || bare.includes('sweep') || bare.includes('backup')) return 'jobs';
-  if (bare.includes('ocr')) return 'ocr';
+  // The OCR API's own service alarms are a service like any other; the rest of OCR (the worker, its jobs) is 'ocr'.
+  if (bare.includes('ocr') && !(bare.startsWith('ocr-api-') && SERVICE_ALARM.test(bare))) return 'ocr';
   if (bare.startsWith('event-') || bare.includes('event-dispatcher') || bare.includes('event-delivery')) return 'events';
   if (bare.startsWith('gateway')) return 'edge';
-  if (/(running-tasks|unhealthy-tasks|healthy-targets|server-errors|server-problems|task-stopped|workload-issuer)/.test(bare)) {
+  if (SERVICE_ALARM.test(bare)) {
     return 'services';
   }
   if (bare.startsWith('notification') || bare.includes('provider-failure') || bare.includes('abnormalit')) return 'messages';
@@ -596,6 +597,8 @@ function serviceName(alarmName: string, prefixes: readonly string[], suffix: str
   const prefix = prefixes.find((candidate) => alarmName.startsWith(candidate)) ?? '';
   return alarmName.slice(prefix.length, alarmName.length - suffix.length);
 }
+
+const SERVICE_ALARM = /(running-tasks|unhealthy-tasks|healthy-targets|server-errors|server-problems|task-stopped|workload-issuer)/;
 
 const whole = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 
