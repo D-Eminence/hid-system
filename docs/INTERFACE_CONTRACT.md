@@ -14242,7 +14242,7 @@ names the file. The database is 0179's header and `docs/MIGRATION_RUNBOOK.md`
 Release order: after 0165-0169, in a release of its own. 0179, then lab-api
 (its patient query joins 0179's gate: before 0179 is applied that query
 fails and the patient chat treats Lab as unavailable; its three routes call
-0179's commands), then ehr-api, then the health website (health#158, after
+0179's commands), then ehr-api, then the health website (health#366, after
 health#157). An older lab-api never calls 0179's functions, and its patient
 query reads as before.
 

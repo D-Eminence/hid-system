@@ -4082,7 +4082,7 @@ Release C (lane D). Size **L**:
 ## Q24 B: "Discussed with the patient" on sensitive and critical lab results (planned, after Release C, needs a migration: yes)
 
 Akos items:
-- none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#158)
+- none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#366)
 
 Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after 0165-0169. The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
 
@@ -4143,7 +4143,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
   - When `finishedVisit` is false, say "The patient sees this result once the visit is finished."
   - A `system` withdrawal shows `bySystem` and no clinician's name. Branch on `actorKind`, never on the text.
   - On `RESULT_VERSION_CHANGED`, reload the result and ask again: a new released version needs a new mark.
-- The website's change is health#158 (after health#157); its "#177, migration 0107" text becomes 0179.
+- The website's change is health#366 (after health#157); its "#177, migration 0107" text becomes 0179.
 
 ### Depends on
 

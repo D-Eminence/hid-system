@@ -563,7 +563,7 @@
 -- lab.patient_self_result_gates; before 0179 that query fails and the
 -- patient chat treats Lab as unavailable; lab-api's routes list, mark and
 -- withdraw), then ehr-api (it lets "_discussed" results through), then the
--- health website (health#158, after health#157). 0178 and 0179 need nothing
+-- health website (health#366, after health#157). 0178 and 0179 need nothing
 -- from each other; either may go first, and each lab-api image calls only
 -- what is applied (0178's image never calls these functions). The release
 -- plan quotes the dry-run hold; with 0166 pending beside it, lab.work_items
