@@ -293,6 +293,10 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   the other build stage) and `RUN` with no flags, so no `ADD`, and no
   `--mount`, `--network`, `--security` or `--device`.
 
+  `verify-container-platform` and `verify-platform-graph` compare the runtime's
+  `CMD`, `STOPSIGNAL` and `HEALTHCHECK` (and the EHR migration's `CMD`) as
+  instructions, so a comment that contains the expected text does not count.
+
   These checks read paths as text. A symlink that a build stage puts under
   `/app` could still point a `COPY` source or destination elsewhere when
   BuildKit resolves it, so what the build stages produce stays a matter for

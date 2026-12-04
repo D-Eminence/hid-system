@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { isTestFixturePath, normalizeVerificationPath } from './verification-paths.mjs'
-import { nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
+import { dockerfileInstructions, nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const backends = [
@@ -90,9 +90,13 @@ for (const [service, port, hasHttpHealth] of backends) {
   const runtime = nodeRuntimeStage(service, dockerfile, 'runtime')
   assert.ok(dockerfile.endsWith(runtime), `${service} final stage must be the runtime`)
   assert.match(runtime, /USER 65532:65532/, `${service} runtime must be non-root`)
-  assert.ok(runtime.includes(backendCommand(service)), `${service} must use Distroless exec-form Node startup`)
+  // The runtime's own instructions as BuildKit reads them: a comment or another
+  // instruction that merely contains the text does not count.
+  const runtimeInstructions = keyword => dockerfileInstructions(service, runtime)
+    .filter(each => each.keyword === keyword).map(each => each.text)
+  assert.deepEqual(runtimeInstructions('CMD'), [backendCommand(service)], `${service} must use Distroless exec-form Node startup`)
   assert.doesNotMatch(runtime, /^RUN /m, `${service} final runtime must not include package-manager or build commands`)
-  assert.match(dockerfile, /STOPSIGNAL SIGTERM/, `${service} must receive its graceful stop signal`)
+  assert.deepEqual(runtimeInstructions('STOPSIGNAL'), ['STOPSIGNAL SIGTERM'], `${service} must receive its graceful stop signal`)
   assert.doesNotMatch(dockerfile, /COPY\s+\.\s+\./, `${service} must not copy the entire context`)
   assert.doesNotMatch(dockerfile, /chmod\s+777/, `${service} must not use world-writable permissions`)
   // These two exact Identity-image inputs are authored agent code and an empty
@@ -116,9 +120,9 @@ for (const [service, port, hasHttpHealth] of backends) {
   if (port !== null) assert.match(dockerfile, new RegExp(`EXPOSE ${port}`), `${service} port mismatch`)
   else assert.doesNotMatch(dockerfile, /^EXPOSE /m, `${service} has no public HTTP port`)
   if (hasHttpHealth && service !== 'event-dispatcher') {
-    assert.match(dockerfile, /HEALTHCHECK[\s\S]*\/api\/v1\/health\/ready/,
-      `${service} image health must use readiness`)
-    assert.match(runtime, /CMD \["\/nodejs\/bin\/node", "-e"/,
+    const [healthcheck = ''] = runtimeInstructions('HEALTHCHECK')
+    assert.match(healthcheck, /\/api\/v1\/health\/ready/, `${service} image health must use readiness`)
+    assert.match(healthcheck, / CMD \["\/nodejs\/bin\/node", "-e", /,
       `${service} health tooling must use the Distroless Node runtime`)
   }
 }
@@ -138,7 +142,8 @@ for (const service of nodeRuntimeServices) {
 
 const ehrDockerfile = await readFile(join(repository, 'services/ehr-api/Dockerfile'), 'utf8')
 const ehrMigration = nodeRuntimeStage('ehr-api', ehrDockerfile, 'migration')
-assert.match(ehrMigration, /scripts\/apply-migrations\.mjs/, 'EHR must expose a controlled, separate migration job target')
+assert.deepEqual(dockerfileInstructions('ehr-api', ehrMigration).filter(each => each.keyword === 'CMD').map(each => each.text),
+  ['CMD ["scripts/apply-migrations.mjs"]'], 'EHR must expose a controlled, separate migration job target')
 const ehrRuntime = nodeRuntimeStage('ehr-api', ehrDockerfile, 'runtime')
 assert.doesNotMatch(ehrRuntime, /services\/ehr-api\/(?:database|scripts)/,
   'the EHR API runtime image must not contain the migration executor or ledger')

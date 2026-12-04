@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveDevelopmentPorts } from './ports.mjs'
-import { nodeRuntimeStage } from './verify-node-runtime-base.mjs'
+import { dockerfileInstructions, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
@@ -325,7 +325,8 @@ for (const [directory, command] of dockerContracts) {
   const runtime = nodeRuntimeStage(directory, dockerfile, 'runtime')
   assert.ok(dockerfile.endsWith(runtime), `${directory} Dockerfile must end with the runtime stage`)
   assert.match(runtime, /USER 65532:65532/)
-  assert.ok(runtime.includes(command), `${directory} Dockerfile has the wrong production command`)
+  assert.deepEqual(dockerfileInstructions(directory, runtime).filter(each => each.keyword === 'CMD').map(each => each.text), [command],
+    `${directory} Dockerfile has the wrong production command`)
 }
 
 process.stdout.write(JSON.stringify({
