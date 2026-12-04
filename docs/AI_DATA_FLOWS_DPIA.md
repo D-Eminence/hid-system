@@ -1,6 +1,6 @@
 # AI and OCR data flows: inventory for the DPIA (read from code, 3 Dec 2026)
 
-Scope: this tree, the "Discussed with the patient" branch (migration 0179), read at the commit that adds this file. It ports the inventory written for #177 (`f11044c6:docs/AI_DATA_FLOWS_DPIA.md`, 4 Nov 2026). Every path, line and statement below was read again in this tree, and every line number is this tree's.
+Scope: this tree, the "Discussed with the patient" branch (migration 0179), read at the commit that adds this file and read again where the re-review of 4 December found it stale (section G, and the lines it cites). It ports the inventory written for #177 (`f11044c6:docs/AI_DATA_FLOWS_DPIA.md`, 4 Nov 2026). Every path, line and statement below was read again in this tree, and every line number is this tree's.
 
 Conventions:
 - Paths into `services/ehr-api` are relative to `services/ehr-api/src/ehr/patient-records/` unless they say otherwise.
@@ -27,7 +27,7 @@ Section G covers migration 0179. It adds no new path, but changes what paths A a
 - The OCR source and its reading content are deleted 7 days after the job finished (migration 0112), on by default. #177 recorded no deletion.
 - Staff chat now has its own call limits: 2000 output tokens and 40 s.
 - Fair claiming and `ocr.ai_usage` are migration 0107 here. #177 cited them as 0110.
-- 0179: a sensitive or critical lab result marked "Discussed with the patient" can now reach the patient chat (section G).
+- 0179 changes which lab results reach the patient chat (section G). It widens: a sensitive test marked "Discussed with the patient" can now reach it. It narrows: a critical result, which reached it before, now reaches it only while marked, and a result from an unfinished visit no longer reaches it.
 
 The code calls Anthropic, Bedrock or Textract nowhere else. A search of the tracked files for those providers' endpoints, SDKs and the `ANTHROPIC_API_KEY` variable, excluding tests, found only:
 - `services/ehr-api/src/config/environment.ts`;
@@ -62,13 +62,13 @@ Three related places are outside this inventory:
 **Endpoint and model**
 - The request is a raw `fetch` to a fixed URL, `https://api.anthropic.com/v1/messages`, with `redirect:'error'` and no retries (`claude-ai.service.ts:196-204`).
 - Headers are only `Content-Type`, `anthropic-version: 2023-06-01` and `x-api-key` (`claude-ai.service.ts:199-200`).
-- Model: `AI_GENERATION_MODEL_ID`, default `claude-sonnet-4-6` (`services/ehr-api/src/config/environment.ts:68`). With `AI_ENABLED` it must match `^claude-[a-z0-9-]+$` (`environment.ts:128`).
+- Model: `AI_GENERATION_MODEL_ID`, default `claude-sonnet-4-6` (`services/ehr-api/src/config/environment.ts:68`). With `AI_ENABLED` it must match `^claude-[a-z0-9-]+$` (`environment.ts:145`).
 - Patient calls have `max_tokens: 1200` and a timeout of `AI_REQUEST_TIMEOUT_MS`, default 20 s (`claude-ai.service.ts:50-53`, `environment.ts:72`).
 - A JSON-schema `output_config` is sent when a schema applies (`claude-ai.service.ts:203`).
 
 **Region**
 - `inference_geo: 'us'` is hard-coded in the request body (`claude-ai.service.ts:202`). No config key changes it.
-- With `AI_ENABLED`, startup fails unless `ANTHROPIC_PROCESSING_APPROVED` is true ("Direct Claude generation requires approved US processing", `environment.ts:70,132-133`).
+- With `AI_ENABLED`, startup fails unless `ANTHROPIC_PROCESSING_APPROVED` is true ("Direct Claude generation requires approved US processing", `environment.ts:70,149-150`).
 - Each call checks that flag again, and the key (`claude-ai.service.ts:190-192`).
 
 **What is sent**
@@ -95,7 +95,7 @@ Three related places are outside this inventory:
   - **Prescriptions:** an allowed status and a completed visit only (`patient-evidence.policy.ts:408-409`). Free-text instructions are not read (`patient-evidence.query.ts:115-116`).
   - **Test requests:** read without the clinical reason or priority, and with no sensitive test (`patient-evidence.query.ts:119-122`).
   - **Vitals:** an explicit list of measures (`patient-evidence.query.ts:124`).
-  - **Lab results:** an allow-list of fields that leaves out `correctionReason` (`patient-evidence.policy.ts:30-40`). Sensitive and critical results are held back unless marked discussed (section G).
+  - **Lab results:** an allow-list of fields that leaves out `correctionReason` (`patient-evidence.policy.ts:30-40`). Only results from finished visits are read, and sensitive and critical results are held back unless marked discussed (section G).
   - **Imported records, prior import versions and the imported health profile:** fields are not allow-listed. Only `_`-prefixed keys are removed (`patient-evidence.policy.ts:401`).
   - **Profile:** only `ageYears` and `sex` (`patient-evidence.policy.ts:428-430`).
   - **Documents and attachments:** the extracted text (from path E). The title is replaced by "Clinical document" or "Imported document" (`patient-evidence.policy.ts:445-446`).
@@ -370,25 +370,30 @@ Three related places are outside this inventory:
 
 ## G. "Discussed with the patient" (migration 0179): what it changes in paths A and C
 
-0179 adds no provider call. It changes which lab results the patient chat may send.
+0179 adds no provider call. It changes which lab results the patient chat may send: it widens what is sent in one way and narrows it in two.
 
-**Before 0179:** a sensitive test (by name, code or LOINC code) or a critical result never reached the patient chat.
+**Before 0179** (this tree's base, 7434da01: lab-api's patient query and ehr-api's policy as they were, read at that commit):
+- A sensitive test (by name, code or LOINC code) never reached the patient chat. lab-api's patient query left out sensitive names and LOINC codes (`7434da01:services/lab-api/src/lab/patient-results.service.ts:101-102`), and ehr-api's policy dropped a lab result whose name or code is on the sensitive list (`7434da01:services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:273,410`).
+- **A critical result did reach it.** Neither service looked at the abnormal flag for the patient: the query had no critical gate, and the policy's lab result check was `isSensitiveTest` only.
+- **A result from an unfinished visit did reach it.** The query had no visit rule: results from open, cancelled or wrong-patient visits, and from Imported paper records visits, were read like any other (`7434da01:services/lab-api/src/lab/patient-results.service.ts:75-103`). The policy's completed-visit checks cover notes, prescriptions, test requests and encounters, not lab results (`7434da01:services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:399-410`).
+- So, before 0179, critical results and results from unfinished visits were sent to Anthropic (path A) and embedded by Bedrock (path C) like any other lab result. This tree's contracts say the same of a lab-api rollback: it "returns to today's exposure" (`docs/INTERFACE_CONTRACT.md`, the 0179 section).
 
 **With 0179:**
 - lab-api's patient query reads such a result only while a clinician's "Discussed with the patient" mark is active on its last released version, and only when its visit is finished (`services/lab-api/src/lab/patient-results.service.ts:75-88,139-146`).
 - It says so in `_discussed`. ehr-api's policy holds back every gated result without `_discussed: true` (`patient-evidence.policy.ts:412-416,422-425`), and then strips the field (`patient-evidence.policy.ts:401`).
-- **A marked sensitive or critical result can therefore be sent to Anthropic (path A) and embedded by Bedrock (path C).** It goes with the same cleaning and limits as any other lab result, without `correctionReason`.
+- **The widening: a marked sensitive result can therefore be sent to Anthropic (path A) and embedded by Bedrock (path C).** It goes with the same cleaning and limits as any other lab result, without `correctionReason`.
+- **The narrowing:** a critical result is sent only while a mark on its last released version is active (before 0179 it was sent unmarked), and a result from an unfinished visit (an encounter not completed, an Imported paper records visit, a request cancelled or entered in error, or a route that ended wrong patient or entered in error) is not sent at all, marked or not (`0179_lab_result_discussions.sql:1373-1391`, `lab.result_visit_finished`; lab-api's query keeps only rows whose visit is finished, `services/lab-api/src/lab/patient-results.service.ts:146`).
 - The server, not the model, adds "Talk to your doctor about what this result means." to an answer that cites it, and to a later reply in the same conversation (`patient-chat-safety.ts:8,55-76`, `patient-chat.service.ts:99-103,205-210`).
 - Staff chat (paths B and D) is unchanged. Staff already read every released result (`services/lab-api/src/lab/patient-results.service.ts:12,88`).
 
-**Who marks:** a clinician with `lab.result.discuss` and care access to the patient, through `POST lab/patients/:patientId/results/:resultId/discussion`. The mark is withdrawn through `.../discussion/withdrawal`. Clinicians with `lab.result.released.read` list the marks through `GET lab/patients/:patientId/result-discussions` (`services/lab-api/src/lab/result-discussions.controller.ts:19-40`).
+**Who marks:** a clinician with `lab.result.discuss` and care access to the patient, through `POST lab/patients/:patientId/results/:resultId/discussion`. The mark is withdrawn through `.../discussion/withdrawal`. Clinicians with `lab.result.released.read` list the marks through `GET lab/patients/:patientId/result-discussions` (`services/lab-api/src/lab/result-discussions.controller.ts:22-49`).
 
 **What is stored:**
-- Marks and withdrawals are stored in `lab.result_discussion_events` (`0179_lab_result_discussions.sql:1244-1267`):
-  - the result and version, the patient, the facility, the clinician's account, membership and facility, the time, the idempotency key, the request digest and the correlation id;
+- Marks and withdrawals are stored in `lab.result_discussion_events` (`0179_lab_result_discussions.sql:1322-1359`):
+  - the result and version, the patient, the facility, who wrote the row (`actor_kind`: a clinician's row names the clinician's account, membership and facility; a withdrawal written by the owner-signed undo of 0179 names no member), the time, the idempotency key, the request digest and the correlation id;
   - for a withdrawal, a reason code and a reason of 8 to 500 characters.
 - **The reason is stored only there**: never in `audit.events`, a log, an error or a response (`services/lab-api/src/lab/result-discussions.service.ts:21-23`).
-- Every call writes an ids-only audit row (`result-discussions.service.ts:25-26`). Its details are the list's counts, the version and event number, and the reason code (`result-discussions.service.ts:128,146,171`).
+- Every call writes an ids-only audit row (`result-discussions.service.ts:25-26`). Its details are the list's counts, the version and event number, and the reason code (`result-discussions.service.ts:139,157,182`).
 - **None of this is sent to a provider.** Neither the mark, the clinician nor the reason is part of the evidence. lab-api sends only `_discussed`, which ehr-api strips.
 
 **When a mark is withdrawn or the result changes:**
@@ -403,7 +408,7 @@ Three related places are outside this inventory:
 
 | Path | Provider and call | Region setting (where set) | Model (config key and default) | Data sent | Redaction | Images | Stored in HID | Retention |
 |---|---|---|---|---|---|---|---|---|
-| A. Patient chat | Anthropic `api.anthropic.com/v1/messages` (`claude-ai.service.ts:197`) | `inference_geo:'us'`, hard-coded (`:202`); gate `ANTHROPIC_PROCESSING_APPROVED` | `AI_GENERATION_MODEL_ID`, `claude-sonnet-4-6` | Fixed prompt, question, up to 4 past exchanges, up to 12 filtered records (plus dated ones), age and sex; since 0179, marked sensitive or critical results | `redactIdentifiers` on question, history and free text (`patient-evidence.policy.ts:349`); others' names and some fields not covered | No | `ehr.patient_chat_messages` | 30 days or last 10, pruned on next use; clear deletes; no job |
+| A. Patient chat | Anthropic `api.anthropic.com/v1/messages` (`claude-ai.service.ts:197`) | `inference_geo:'us'`, hard-coded (`:202`); gate `ANTHROPIC_PROCESSING_APPROVED` | `AI_GENERATION_MODEL_ID`, `claude-sonnet-4-6` | Fixed prompt, question, up to 4 past exchanges, up to 12 filtered records (plus dated ones), age and sex; since 0179, lab results from finished visits only, and sensitive or critical ones only while marked discussed (before 0179, critical results and results from unfinished visits were sent unmarked) | `redactIdentifiers` on question, history and free text (`patient-evidence.policy.ts:349`); others' names and some fields not covered | No | `ehr.patient_chat_messages` | 30 days or last 10, pruned on next use; clear deletes; no job |
 | B. Staff chat | As A | As A | As A | Question as typed, history, up to 12 full records including name, date of birth, clinician notes, file names, every released lab result | None | No | `ehr.staff_chat_messages` | As A, per staff user's scope |
 | C. Patient embeddings | Bedrock `InvokeModel` (`bedrock-ai.service.ts:13`) | Not in code: AWS SDK default chain | `AI_EMBEDDING_MODEL_ID`, `amazon.titan-embed-text-v2:0` | Up to 4 chunks (2800 characters) of cleaned records, plus question; no profile; since 0179, marked results | As A | No | `ehr.patient_evidence_chunks` (vectors only) | Purged when stale or withheld; otherwise until patient deleted |
 | D. Staff embeddings | As C | As C | As C | Up to 4 unredacted chunks including profile (name, date of birth), plus question | None | No | `ehr.staff_evidence_chunks` (vectors only) | Old versions deleted; otherwise until patient deleted |
