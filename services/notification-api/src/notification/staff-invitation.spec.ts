@@ -3,8 +3,9 @@ import type { Request } from 'express';
 import { getEnvironment, resetEnvironmentForTests } from '../config/environment';
 import type { WorkloadAuthService } from '../auth/workload-auth.service';
 import {
-  isTemplateOtp, messageContent, type OtpProvider, type ProviderResult, STAFF_INVITATION_ROLES, STAFF_ROLE_LABELS,
-  staffInvitationContent, type FacilityStaffInvitationRole, staffInvitationReference, staffSiteForRole, staffSiteOrigin,
+  isTemplateOtp, messageContent, type OtpProvider, type ProviderResult, STAFF_INVITATION_ROLES, STAFF_INVITATION_SITES,
+  STAFF_ROLE_LABELS, staffInvitationContent, type FacilityStaffInvitationRole, staffInvitationReference, staffInvitationSite,
+  staffSiteForRole, staffSiteOrigin,
 } from '../providers/provider.types';
 import { DeliverStaffInvitationDto, STAFF_INVITATION_FACILITY_NAME } from './dto/deliver-staff-invitation.dto';
 import { NotificationController } from './notification.controller';
@@ -77,14 +78,29 @@ describe('Facility staff invitation email (P4b)', () => {
       }
     });
 
-    it('labels exactly the five invitable roles', () => {
+    it('labels exactly the invitable roles, the billing roles of 0157 among them', () => {
       expect(STAFF_ROLE_LABELS).toEqual({ doctor: 'doctor', nurse: 'nurse', lab: 'laboratory scientist',
-        pharmacist: 'pharmacist', receptionist: 'receptionist' });
+        pharmacist: 'pharmacist', receptionist: 'receptionist', cashier: 'cashier', billing_officer: 'billing officer' });
     });
 
     it('opens the link on the staff site the role works on, never the patient portal', () => {
       expect(Object.fromEntries(STAFF_INVITATION_ROLES.map((role) => [role, staffSiteForRole(role)]))).toEqual({
-        doctor: 'ehr', nurse: 'ehr', lab: 'lab', pharmacist: 'pharmacy', receptionist: 'ehr', outreach_volunteer: 'outreach' });
+        doctor: 'ehr', nurse: 'ehr', lab: 'lab', pharmacist: 'pharmacy', receptionist: 'ehr', cashier: 'ehr',
+        billing_officer: 'ehr', outreach_volunteer: 'outreach' });
+    });
+
+    // Owner decision "1A and migrate too" (2 December 2026): a cashier or
+    // billing officer works where its facility's billing is, so Identity names
+    // the site; for every other role `site` changes nothing.
+    it('opens a billing role\'s link on the site Identity names, and every other role\'s where its role works', () => {
+      for (const role of ['cashier', 'billing_officer'] as const) {
+        expect(staffInvitationSite(role)).toBe('ehr');
+        for (const site of STAFF_INVITATION_SITES) expect(staffInvitationSite(role, site)).toBe(site);
+      }
+      for (const role of STAFF_INVITATION_ROLES.filter((candidate) => candidate !== 'cashier' && candidate !== 'billing_officer')) {
+        for (const site of STAFF_INVITATION_SITES) expect(staffInvitationSite(role, site)).toBe(staffSiteForRole(role));
+      }
+      expect(STAFF_INVITATION_SITES).toEqual(['ehr', 'lab', 'pharmacy']);
     });
 
     it('words an outreach volunteer\'s invitation for the group and opens it on outreach.', () => {
@@ -142,6 +158,8 @@ describe('Facility staff invitation email (P4b)', () => {
       ['staging', 'lab', 'https://lab.staging.healthidentitydirectory.com'],
       ['staging', 'pharmacist', 'https://pharmacy.staging.healthidentitydirectory.com'],
       ['development', 'doctor', 'http://localhost:5173'],
+      ['production', 'cashier', 'https://ehr.healthidentitydirectory.com'],
+      ['production', 'billing_officer', 'https://ehr.healthidentitydirectory.com'],
     ] as const)('delivers by email in %s for a %s with the link on %s, the stable key and Novu\'s response shape',
       async (deployment, roleCode: FacilityStaffInvitationRole, origin) => {
       process.env.HID_DEPLOYMENT_ENV = deployment;
@@ -160,6 +178,23 @@ describe('Facility staff invitation email (P4b)', () => {
       });
       // No SMS and no WhatsApp: only the email provider is used.
       expect(sms.send).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['production', 'cashier', 'lab', 'https://lab.healthidentitydirectory.com'],
+      ['production', 'cashier', 'pharmacy', 'https://pharmacy.healthidentitydirectory.com'],
+      ['production', 'billing_officer', 'ehr', 'https://ehr.healthidentitydirectory.com'],
+      ['staging', 'cashier', 'lab', 'https://lab.staging.healthidentitydirectory.com'],
+      ['production', 'doctor', 'lab', 'https://ehr.healthidentitydirectory.com'],
+      ['production', 'lab', 'pharmacy', 'https://lab.healthidentitydirectory.com'],
+    ] as const)('in %s, a %s invitation Identity names site %s opens on %s', async (deployment, roleCode, site, origin) => {
+      process.env.HID_DEPLOYMENT_ENV = deployment;
+      resetEnvironmentForTests();
+      const email = provider('ses');
+      await controller(email).staffInvitation({ ...body, roleCode, site }, request, `staff-invitation:${invitationId}`);
+      expect(email.send).toHaveBeenCalledWith(expect.objectContaining({
+        content: { subject: 'Invitation to join Synthetic Clinic Ltd on Health ID',
+          text: expectedText('Synthetic Clinic Ltd', STAFF_ROLE_LABELS[roleCode], origin) } }));
     });
 
     it('renders the configured support email', async () => {
@@ -257,6 +292,10 @@ describe('Facility staff invitation email (P4b)', () => {
       for (const roleCode of Object.keys(STAFF_ROLE_LABELS)) {
         await expect(validate({ ...body, roleCode })).resolves.toBeDefined();
       }
+      for (const site of STAFF_INVITATION_SITES) {
+        await expect(validate({ ...body, roleCode: 'cashier', site })).resolves.toMatchObject({ site });
+      }
+      await expect(validate({ ...body, site: null })).resolves.toBeDefined();
     });
 
     it.each(['inviteeName', 'inviterName', 'name', 'administratorName', 'message', 'note', 'link', 'origin', 'subject', 'text'])
@@ -271,6 +310,8 @@ describe('Facility staff invitation email (P4b)', () => {
       ['facilityName', 'A'.repeat(201)],
       ['channel', 'sms'], ['channel', 'whatsapp'], ['recipient', 'a'.repeat(321)],
       ['roleCode', 'org_admin'], ['roleCode', 'clinician'], ['roleCode', 'admin'], ['roleCode', 'platform_super_admin'],
+      ['site', 'outreach'], ['site', 'migrate'], ['site', 'app'], ['site', 'admin'], ['site', 'https://lab.healthidentitydirectory.com'],
+      ['site', 'LAB'], ['site', ''],
       ['invitationId', 'not-a-uuid'], ['invitationId', '3f2a9c1b-7d4e-1a5b-8c6d-0e1f2a3b4c5d'],
       ['token', token.slice(1)], ['token', `${token}A`], ['token', `${token.slice(1)}=`],
       ['code', '12345'], ['code', '1234567'], ['code', 'abcdef'],
