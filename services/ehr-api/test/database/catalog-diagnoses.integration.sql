@@ -99,7 +99,11 @@
 --      (5ak, on rows of the 2026-01 seed, a release of its own): an entry's
 --      own clause ends at the end of its title, before our other names;
 --      the two mutants that broke it (title and names joined with a space,
---      or the clause run past the ;) passed every case before it.
+--      or the clause run past the ;) passed every case before it. Ola's
+--      call on that review (5al-5am, on rows of the 2026-01 seed, a release
+--      of its own): a qualifier typed after q's own clause with no comma is
+--      excluded, so the severe entries come first, as on 0152 (a known
+--      limit); with a comma before it, the entry meant comes first.
 -- Synthetic version ids: prefix c150. The codes and titles are ICD-11's
 -- (WHO, CC BY-ND 3.0 IGO), verbatim; the other names are ours.
 set plpgsql.variable_conflict = error;
@@ -1112,6 +1116,53 @@ update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-800
 -- would count for it, and 1A40 would come first (both mutants passed every case above).
 select pg_temp.expect('5ak an entry''s clause ends at the end of its title: 1A40''s other names are not in it',
   '1A40.0 1A40 1A40.Z more=false', pg_temp.found('gastroenteritis colitis w/o gastro', 10));
+
+-- A known limit Ola keeps (clinical owner, 4 Dec 2026, on the coordinator's review): a qualifier typed after q's own
+-- clause with no comma is a word of that clause, so it is excluded and counts for no entry. A release of its own
+-- (2026-11), its rows the 2026-01 seed's (every entry these queries find there), WHO's titles verbatim.
+insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
+  values ('c1500000-0000-4000-8000-000000000015', 'diagnosis', '2026-11', repeat('8', 64),
+          'synthetic qualifier sign-off', repeat('9', 64), now());
+insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+  ('c1500000-0000-4000-8000-000000000015', '6A60.4',
+   'Bipolar type I disorder, current episode depressive, moderate without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A60.6',
+   'Bipolar type I disorder, current episode depressive, severe without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A61.2',
+   'Bipolar type II disorder, current episode depressive, moderate without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A61.4',
+   'Bipolar type II disorder, current episode depressive, severe without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A70.1',
+   'Single episode depressive disorder, moderate, without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A70.3',
+   'Single episode depressive disorder, severe, without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A71.1',
+   'Recurrent depressive disorder, current episode moderate, without psychotic symptoms', '', '06', false),
+  ('c1500000-0000-4000-8000-000000000015', '6A71.3',
+   'Recurrent depressive disorder, current episode severe, without psychotic symptoms', '', '06', false);
+update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
+update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000015';
+-- Known limit: in "bipolar type i depressive without psychotic symptoms moderate" q's clause runs to the end, so
+-- moderate is excluded with psychotic and symptoms. Each entry names the 4 other words (i starts ii too), and
+-- psychotic and symptoms in its own clause, "without psychotic symptoms"; moderate is before the clause, so it counts
+-- for none. All name 6, and the shorter titles come first: 6A60.6 (severe), 6A61.4, then 6A60.4 (moderate), the entry
+-- meant, third. The same for single episode (6A70.3, severe, before 6A70.1) and recurrent (6A71.3 before 6A71.1).
+-- 0152 gives the same orders (no count, the shorter titles first). Were q's clause ended before the words no entry's
+-- clause names, moderate would count as wanted, and the entry meant would come first.
+select pg_temp.expect('5al a qualifier after q''s clause with no comma is excluded: the severe entries first (known limit)',
+  '6A60.6 6A61.4 6A60.4 6A61.2 more=false|6A70.3 6A70.1 more=false|6A71.3 6A71.1 more=false',
+  pg_temp.found('bipolar type i depressive without psychotic symptoms moderate', 10) || '|'
+  || pg_temp.found('single episode depressive without psychotic symptoms moderate', 10) || '|'
+  || pg_temp.found('recurrent depressive disorder without psychotic symptoms moderate', 10));
+-- The workaround: a comma before the qualifier ends q's clause, so moderate is one of q's other words and counts in
+-- all of each entry's words (q has no word with). The moderate entries name 7 and the severe ones 6, so the entry
+-- meant comes first: 6A60.4 (then 6A61.2, type II moderate), 6A70.1 and 6A71.1. 0152 puts the severe entries first,
+-- as without the comma.
+select pg_temp.expect('5am with a comma before the qualifier, the entry meant comes first',
+  '6A60.4 6A61.2 6A60.6 6A61.4 more=false|6A70.1 6A70.3 more=false|6A71.1 6A71.3 more=false',
+  pg_temp.found('bipolar type i depressive without psychotic symptoms, moderate', 10) || '|'
+  || pg_temp.found('single episode depressive without psychotic symptoms, moderate', 10) || '|'
+  || pg_temp.found('recurrent depressive disorder without psychotic symptoms, moderate', 10));
 
 do $$
 declare

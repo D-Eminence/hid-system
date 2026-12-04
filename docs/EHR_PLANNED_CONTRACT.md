@@ -2738,6 +2738,24 @@ and 0166 (names only).
     in 198 (211 on the third addendum's body, 197 on 0152); ending in
     "w/o" (254), in 102 of the 226 that match (162, and 97 on 0152). None
     comes lower than on 0152. No screen calls the search yet.
+  - A qualifier typed after `q`'s own "without ..." clause with no comma
+    is a word of that clause (which runs to the next `,` or `;`, the next
+    word with, or the end), so it is excluded and counts for no entry:
+    "bipolar type i depressive without psychotic symptoms moderate" puts
+    6A60.6 (severe) first, 6A61.4 second and 6A60.4 (moderate), the entry
+    meant, third; "single episode depressive without psychotic symptoms
+    moderate" puts 6A70.3 (severe) before 6A70.1, and "recurrent
+    depressive disorder without psychotic symptoms moderate" 6A71.3 before
+    6A71.1, each by its shorter title. 0152 gives the same orders, and the
+    entry meant is still offered. Typed with a comma before the qualifier
+    ("... without psychotic symptoms, moderate"), the clause ends there and
+    the entry meant comes first. Ola (clinical owner, 4 Dec 2026) keeps
+    the rule: ending `q`'s clause before the words no entry's clause names
+    would count them as wanted and invert real exclusions ("pneumonia
+    without effusion" would count effusion for the entries that have one).
+    A later file could treat severity words, a closed set such as mild,
+    moderate and severe, as never part of a "without ..." clause. The
+    suite's cases 5al and 5am hold both forms.
   - Four problems 0152 already has in which entries match, outside 0167,
     which never changes which entries match (Ola tracks them separately;
     the fix is our other names in #342, or reading `q`'s shorthand in a
