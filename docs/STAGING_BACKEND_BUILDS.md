@@ -747,9 +747,11 @@ it).
 
 After publishing the status, the rescan job writes a counts-only status record
 to the SSM String parameter `/hid/production/ops/daily-image-rescan`, which the
-admin System health page reads, and puts the CloudWatch metric `HID/Ops`
+admin System health page reads. When the rescan completed (status `clean` or
+`findings`, not `incomplete`), it also puts the CloudWatch metric `HID/Ops`
 `DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
-data as breaching over 36 hours. The record is
+data as breaching over 36 hours, so it pages when no completed rescan has
+reported for 36 hours, including when every run since was incomplete. The record is
 `{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
 no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
 expiry among the approvals the gates enforce that are still in force at the

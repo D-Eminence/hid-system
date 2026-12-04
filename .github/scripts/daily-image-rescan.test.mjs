@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assertGatewayVex, gatewayBoundFiles } from '../../scripts/production-backend-build.mjs';
-import { APPROVAL_FILES, GRYPE_VERSION, ISSUE_LABEL, ISSUE_TITLE, STATUS_METRIC, STATUS_PARAMETER, approvalsExpireAt,
+import { APPROVAL_FILES, GRYPE_VERSION, HEARTBEAT_STATUSES, ISSUE_LABEL, ISSUE_TITLE, STATUS_METRIC, STATUS_PARAMETER, approvalsExpireAt,
   assertCompleteReport, assessmentGap, finalize, findingsMac, issueAction, judgeAssessed, judgeGateway, marker, overallStatus,
   publicSummary, reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
 
@@ -240,10 +240,37 @@ test('the rescan job writes the counts-only status record through the status-wri
   assert.match(write, new RegExp(`aws ssm put-parameter --region eu-west-1 --name ${STATUS_PARAMETER} --type String --overwrite`));
   assert.match(write, /--value "file:\/\/\$RUNNER_TEMP\/rescan-status\.json" > \/dev\/null/);
   assert.match(write, new RegExp(`put-metric-data --region eu-west-1 --namespace ${STATUS_METRIC.namespace} --metric-name ${STATUS_METRIC.name}`));
+  assert.equal(write.match(/put-metric-data/g).length, 1);
   assert.ok(!/SecureString|kms|cat |GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY/i.test(code));
   // A failed write warns but does not fail anything.
   assert.equal(code.match(/continue-on-error: true/g).length, 3);
   assert.match(code, /::warning::The rescan status could not be written to AWS/);
+});
+
+test('the write step puts the heartbeat only for a completed (clean or findings) rescan, and the record always', () => {
+  const job = jobText(workflowText(), 'rescan', 'report');
+  const write = job.slice(job.indexOf('- id: status-write'), job.indexOf('- name: Report a failed AWS status write'));
+  const lines = write.slice(write.indexOf('run: |\n') + 'run: |\n'.length).split('\n');
+  const indent = lines[0].match(/^ */)[0];
+  const script = lines.filter(line => line.startsWith(indent) || !line.trim()).map(line => line.slice(indent.length)).join('\n');
+  assert.deepEqual(HEARTBEAT_STATUSES, ['clean', 'findings']);
+  // Run the step's own script with a stand-in aws that records its calls.
+  const dir = mkdtempSync(join(tmpdir(), 'rescan-heartbeat-'));
+  mkdirSync(join(dir, 'bin'));
+  writeFileSync(join(dir, 'bin', 'aws'), '#!/bin/sh\necho "$1 $2" >> "$CALLS"\n', { mode: 0o755 });
+  for (const status of ['clean', 'findings', 'incomplete']) {
+    const calls = join(dir, `${status}.calls`);
+    writeFileSync(calls, '');
+    writeFileSync(join(dir, 'rescan-status.json'), JSON.stringify({ ...statusRecord({ images: [], errors: [] }, { now: NOW }), status }));
+    const out = execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
+      { env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RUNNER_TEMP: dir, CALLS: calls }, encoding: 'utf8' });
+    const made = readFileSync(calls, 'utf8').trim().split('\n');
+    assert.deepEqual(made, HEARTBEAT_STATUSES.includes(status) ? ['ssm put-parameter', 'cloudwatch put-metric-data'] : ['ssm put-parameter'], status);
+    assert.match(out, HEARTBEAT_STATUSES.includes(status) ? /heartbeat written/ : /no heartbeat, because the rescan did not complete/);
+    // The record file does not outlive the step, and nothing of it is printed.
+    assert.ok(!out.includes('findingsHigh') && !out.includes('"status"'));
+    assert.throws(() => readFileSync(join(dir, 'rescan-status.json')), /ENOENT/);
+  }
 });
 
 test('approvals expire at the earliest gate-enforced expiry in security/', () => {

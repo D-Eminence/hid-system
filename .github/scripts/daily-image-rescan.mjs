@@ -25,7 +25,8 @@
 //   issue                           open, update or close the one tracking issue (PUBLIC_SUMMARY)
 //   status-record <dir> <file>      the counts-only status for SSM STATUS_PARAMETER, from
 //                                   results.json and the approval expiries in security/;
-//                                   written to <file> only, never logged
+//                                   written to <file> only, never logged (the workflow puts the
+//                                   heartbeat only for HEARTBEAT_STATUSES)
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -213,6 +214,8 @@ export function publicSummary(results, { detail = 'withheld', key = null, artifa
 // reasons. Built from results.json in that job, so the counts never reach a job output.
 export const STATUS_PARAMETER = '/hid/production/ops/daily-image-rescan';
 export const STATUS_METRIC = { namespace: 'HID/Ops', name: 'DailyImageRescanCompleted' };
+// The heartbeat means a completed rescan: put only for these record statuses, never for incomplete.
+export const HEARTBEAT_STATUSES = ['clean', 'findings'];
 const RECORD_STATUSES = new Set(['clean', 'findings', 'incomplete']);
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '../..');
 export const APPROVAL_FILES = { assessment: 'security/production-runtime-assessment.json',

@@ -274,8 +274,11 @@ jobs:
           role-duration-seconds: 900
           output-credentials: true
           output-env-credentials: false
+      # The heartbeat means a completed rescan: it is put only when the record's status is
+      # clean or findings. An incomplete run writes its record but no heartbeat, so the
+      # DailyImageRescanCompleted alarm pages after 36 hours without a completed run.
       - id: status-write
-        name: Write the status record and the completion heartbeat to AWS
+        name: Write the status record, and the heartbeat for a completed rescan, to AWS
         if: always() && steps.status-role.outcome == 'success'
         continue-on-error: true
         env:
@@ -283,12 +286,17 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ steps.status-role.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.status-role.outputs.aws-session-token }}
         run: |
+          status="$(jq -r .status "$RUNNER_TEMP/rescan-status.json")"
           aws ssm put-parameter --region eu-west-1 --name /hid/production/ops/daily-image-rescan --type String --overwrite \
             --value "file://$RUNNER_TEMP/rescan-status.json" > /dev/null
-          aws cloudwatch put-metric-data --region eu-west-1 --namespace HID/Ops --metric-name DailyImageRescanCompleted \
-            --value 1 --unit Count
           rm -f "$RUNNER_TEMP/rescan-status.json"
-          echo 'Status record and heartbeat written.'
+          case "$status" in
+            clean|findings)
+              aws cloudwatch put-metric-data --region eu-west-1 --namespace HID/Ops --metric-name DailyImageRescanCompleted \
+                --value 1 --unit Count
+              echo 'Status record and heartbeat written.' ;;
+            *) echo 'Status record written; no heartbeat, because the rescan did not complete.' ;;
+          esac
       - name: Report a failed AWS status write
         if: >-
           always() && (steps.status-record.outcome == 'failure'
