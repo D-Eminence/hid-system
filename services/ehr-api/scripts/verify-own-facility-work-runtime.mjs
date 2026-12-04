@@ -92,8 +92,9 @@
 // ehr-api and pharmacy-api, the two services that read
 // PRESCRIPTION_REFILLS_ENABLED, boot with it on, so every step above also runs
 // with refills on; pharmacy-api answers ready (GET /health/ready, which needs
-// 0154's fill_number). The doctor writes active prescriptions with refills
-// (0-11: 12 is refused, and a PATCH cannot set them); refills need a duration
+// 0154's fill_number), and so does lab-api (it needs 0178's self_check and
+// lab.one_person_lab_enabled()). The doctor writes active prescriptions with
+// refills (0-11: 12 is refused, and a PATCH cannot set them); refills need a duration
 // (400 REFILLS_NEED_DURATION without one), which a create carries only with
 // 0125's details on, so ehr-api is booted again with those on. The
 // pharmacist without a grant records fills 1, 2 and 3 of the one with 2
@@ -159,6 +160,21 @@
 // runs unchanged, and ORD-12's steps check that no answer carries anything
 // of refills, that fillNumber and refillsAllowed are unknown fields and that
 // a second dispensing is refused as before.
+// 0178 (One-person lab, owner decision 33.3): the lab scientist completes the
+// test and enters its result. Two-person (the default), a check of that entry
+// keeps 0077's refusal (409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT) and a
+// self-check is 409 LAB_RESULT_SECOND_CHECK_REQUIRED. The administrator
+// (org_admin) reads the facility settings through identity-api and switches
+// One-person lab on with a typed reason (the database's audit row names the
+// setting; a repeat is 409 FACILITY_SETTING_UNCHANGED; the lab scientist is
+// refused 403). The lab scientist's execution read then says onePersonLab; a
+// check without selfCheck is 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED
+// (0077's refusal with 0178's DETAIL) and a self-check reason of 9 characters
+// 400; the self-check is recorded with the setting in force (self_check and
+// one_person_setting_id) and audited (selfCheck, onePersonSettingId), its
+// answer marks the version checkedBySamePerson with the reason, and, released,
+// the doctor's released view says checkedBySamePerson without the reason or
+// the switch. The administrator switches it off again.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -348,6 +364,11 @@ const expectStatus = (response, status, label) => {
   assert.equal(response.status, status, `${label}: ${response.status} ${JSON.stringify(response.body)}`);
   return response.body;
 };
+const expectProblem = (response, status, code, label = code) => {
+  assert.equal(response.status, status, `${label}: ${response.status} ${JSON.stringify(response.body)}`);
+  assert.equal(response.body?.code, code, `${label}: ${JSON.stringify(response.body)}`);
+  return response.body;
+};
 
 const maintenance = new Pool({ host: socket, port, user: pgUser, database: 'postgres', max: 1 });
 await maintenance.query(`create database ${isolated} template ${process.env.PGDATABASE}`);
@@ -469,8 +490,10 @@ try {
   ]);
   // ORD-12: pharmacy-api is ready only on a database with 0154's pharmacy.dispensings.fill_number (GET /health/ready).
   expectStatus(await http(pharmacy, 'GET', '/health/ready'), 200, 'pharmacy-api ready on a database with 0154');
+  // 0178: lab-api is ready only on a database with 0178's self_check column and lab.one_person_lab_enabled().
+  expectStatus(await http(lab, 'GET', '/health/ready'), 200, 'lab-api ready on a database with 0178');
   step(`four services booted from their own code; lab-api and pharmacy-api with OWN_WORK_PATIENT_CARD_ENABLED=${OWN_WORK_PATIENT_CARD_ENABLED}; `
-    + `ehr-api and pharmacy-api with PRESCRIPTION_REFILLS_ENABLED=${PRESCRIPTION_REFILLS_ENABLED}; pharmacy-api ready`);
+    + `ehr-api and pharmacy-api with PRESCRIPTION_REFILLS_ENABLED=${PRESCRIPTION_REFILLS_ENABLED}; pharmacy-api and lab-api ready`);
 
   // ── Support, the hospital (P4 sign-up, P4b review) and its own pharmacist and lab scientist (P4b) ──
   const password = 'Synthetic-Own-Facility-Work-Password-2026';
@@ -1221,6 +1244,89 @@ try {
     'read the execution', 'list the specimen\'s executions'], rowsBasis: 'own-work', executionReadsAudited: true };
   step('the lab scientist without a grant works the hospital\'s own lab request; every row, the execution reads included, '
     + 'names the patient with basis own-work');
+
+  // ── 0178: One-person lab (owner decision 33.3), through identity-api and lab-api as their runtime roles ──
+  // The hospital is two-person (the default): the lab scientist's check of their own entry keeps 0077's refusal (409
+  // LAB_RESULT_VERIFIER_NOT_INDEPENDENT) and a self-check is refused (409 LAB_RESULT_SECOND_CHECK_REQUIRED). The
+  // administrator (org_admin) reads the setting and switches One-person lab on with a typed reason; a repeat is 409
+  // FACILITY_SETTING_UNCHANGED and the lab scientist may not switch (403). Then the lab scientist's reads say
+  // onePersonLab; a check without selfCheck is 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED (0077's refusal with 0178's
+  // DETAIL), a self-check reason of 9 characters 400; the self-check is recorded with the setting in force and audited,
+  // and released the doctor's view says checkedBySamePerson without the reason. The administrator switches it off.
+  const completed = expectStatus(await labCall(ownScientist, 'POST', `/executions/${execution.id}/complete`,
+    { expectedVersion: execution.version, completedAt: now() }, { key: freshKey('complete') }), 201, 'complete the test');
+  assert.equal(completed.onePersonLab, false, `two-person by default: ${JSON.stringify(completed.onePersonLab)}`);
+  const ownResult = expectStatus(await labCall(ownScientist, 'POST', `/executions/${execution.id}/results`,
+    { expectedExecutionVersion: completed.version, resultType: 'numeric', numericValue: 6.1, unit: '%',
+      referenceRange: '4.0-5.6', abnormalFlag: 'high' }, { key: freshKey('result') }), 201, 'enter the result');
+  const ownResultId = ownResult.id;
+  const selfCheckReason = 'Only scientist on duty, rechecked the synthetic sample';
+  const checkBody = (extra = {}) => ({ expectedResultVersion: 1, occurredAt: now(), reason: selfCheckReason, ...extra });
+  expectProblem(await labCall(ownScientist, 'POST', `/results/${ownResultId}/verify`, checkBody(), { key: freshKey('verify') }),
+    409, 'LAB_RESULT_VERIFIER_NOT_INDEPENDENT', 'two-person: a check of one\'s own entry');
+  expectProblem(await labCall(ownScientist, 'POST', `/results/${ownResultId}/verify`, checkBody({ selfCheck: true }),
+    { key: freshKey('verify') }), 409, 'LAB_RESULT_SECOND_CHECK_REQUIRED', 'two-person: a self-check');
+  const settingsRead = async label => expectStatus(await call(identity, doctor, 'GET', '/identity/facility-settings'), 200, label);
+  assert.deepEqual(await settingsRead('the administrator reads the settings'),
+    { onePersonLab: { enabled: false, changedAt: null, changedByName: null, reason: null } });
+  const switchReason = 'Only one lab scientist works here on weekends';
+  const switched = expectStatus(await call(identity, doctor, 'POST', '/identity/facility-settings/one-person-lab',
+    { enabled: true, reason: `  ${switchReason}  ` }), 200, 'the administrator switches One-person lab on');
+  assert.equal(switched.enabled, true);
+  expectProblem(await call(identity, doctor, 'POST', '/identity/facility-settings/one-person-lab',
+    { enabled: true, reason: switchReason }), 409, 'FACILITY_SETTING_UNCHANGED', 'a repeat');
+  expectProblem(await call(identity, ownScientist, 'POST', '/identity/facility-settings/one-person-lab',
+    { enabled: false, reason: switchReason }), 403, 'PERMISSION_DENIED', 'the lab scientist may not switch');
+  const onSettings = await settingsRead('the settings once on');
+  assert.deepEqual([onSettings.onePersonLab.enabled, onSettings.onePersonLab.changedByName, onSettings.onePersonLab.reason],
+    [true, 'Adaeze Ownwork', switchReason], JSON.stringify(onSettings));
+  const settingRows = await all(`select action, actor_account_id::text, details from audit.events
+    where facility_id = $1 and action in ('identity.facility.one-person-lab.on', 'identity.facility.one-person-lab.off',
+      'api.identity.facility.one-person-lab.change') order by sequence_id`, [hospital.facilityId]);
+  assert.deepEqual(settingRows.filter(row => row.action === 'identity.facility.one-person-lab.on')
+    .map(row => [row.actor_account_id, row.details.settingId, row.details.onePersonLab, row.details.previous]),
+  [[doctor.accountId, switched.settingId, true, false]], JSON.stringify(settingRows));
+  const onExecution = expectStatus(await labCall(ownScientist, 'GET', `/executions/${execution.id}`), 200, 'read the execution');
+  assert.deepEqual([onExecution.onePersonLab, onExecution.result?.onePersonLab,
+    onExecution.result?.revisions.map(revision => [revision.enteredByYou, revision.checkedBySamePerson])],
+  [true, true, [[true, null]]], JSON.stringify(onExecution));
+  expectProblem(await labCall(ownScientist, 'POST', `/results/${ownResultId}/verify`, checkBody(), { key: freshKey('verify') }),
+    409, 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED', 'one-person: a check without selfCheck');
+  expectProblem(await labCall(ownScientist, 'POST', `/results/${ownResultId}/verify`,
+    checkBody({ selfCheck: true, reason: '  Nine char  ' }), { key: freshKey('verify') }), 400,
+  'LAB_RESULT_SELF_CHECK_REASON_INVALID', 'one-person: a self-check reason of 9 characters');
+  const checked = expectStatus(await labCall(ownScientist, 'POST', `/results/${ownResultId}/verify`,
+    checkBody({ selfCheck: true }), { key: freshKey('verify') }), 201, 'one-person: the self-check');
+  assert.deepEqual([checked.onePersonLab, checked.status, checked.revisions.map(revision => [revision.enteredByYou,
+    revision.checkedBySamePerson, revision.selfCheckReason])],
+  [true, 'verified_not_released', [[true, true, selfCheckReason]]], JSON.stringify(checked));
+  const stored = await one(`select self_check, one_person_setting_id::text as setting_id from lab.result_verifications
+    where result_id = $1 and result_version = 1`, [ownResultId]);
+  assert.deepEqual([stored.self_check, stored.setting_id], [true, switched.settingId]);
+  const verifyRow = await one(`select details from audit.events where action = 'lab.result.verify' and actor_account_id = $1
+    and details->>'resultId' = $2`, [ownScientist.accountId, ownResultId]);
+  assert.deepEqual([verifyRow.details.selfCheck, verifyRow.details.onePersonSettingId], [true, switched.settingId]);
+  expectStatus(await labCall(ownScientist, 'POST', `/results/${ownResultId}/release`, { expectedResultVersion: 1,
+    occurredAt: now(), reason: 'Released after the self-check' }, { key: freshKey('release') }), 201, 'release');
+  const releasedView = expectStatus(await labCall(doctor, 'GET', `/results/${ownResultId}/history`), 200,
+    'the doctor\'s released view');
+  assert.deepEqual(releasedView.revisions.map(revision => [revision.version, revision.enteredByYou, revision.checkedBySamePerson]),
+    [[1, false, true]], JSON.stringify(releasedView));
+  assert.equal(JSON.stringify(releasedView).includes(selfCheckReason), false);
+  assert.equal(/selfCheckReason|onePersonLab/.test(JSON.stringify(releasedView)), false, JSON.stringify(releasedView));
+  const off = expectStatus(await call(identity, doctor, 'POST', '/identity/facility-settings/one-person-lab',
+    { enabled: false, reason: 'A second lab scientist starts on Monday' }), 200, 'the administrator switches it off');
+  assert.equal(off.enabled, false);
+  assert.equal(expectStatus(await labCall(ownScientist, 'GET', `/executions/${execution.id}`), 200, 'read the execution')
+    .onePersonLab, false);
+  evidence.onePersonLab = { twoPerson: ['LAB_RESULT_VERIFIER_NOT_INDEPENDENT', 'LAB_RESULT_SECOND_CHECK_REQUIRED'],
+    switch: { on: 200, repeat: 'FACILITY_SETTING_UNCHANGED', labScientist: 'PERMISSION_DENIED', auditOn: 1, off: 200 },
+    onePerson: { withoutSelfCheck: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED', nineCharacters: 'LAB_RESULT_SELF_CHECK_REASON_INVALID',
+      selfCheck: 'recorded with the setting in force; audited selfCheck and onePersonSettingId' },
+    releasedView: 'checkedBySamePerson, no reason, no switch' };
+  step('0178: two-person by default (0077\'s refusal; a self-check refused); the administrator switches One-person lab on '
+    + '(a repeat 409, the lab scientist 403); a check without selfCheck 409 REASON_REQUIRED, a short reason 400; the '
+    + 'self-check is recorded and audited with the setting; the doctor\'s released view says checkedBySamePerson only');
 
   // ── Never the chart ──
   // Each probe is a chart read. Where the member's role permits it (0006: both held ehr.encounter.read; the

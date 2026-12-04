@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { ArgumentsHost } from '@nestjs/common';
 import type { Response } from 'express';
 import type { HidRequest } from './request-context';
+import { selfCheckRefusal } from '../lab/lab-executions.service';
 import { DomainProblem, ProblemDetailsFilter } from './problem';
 
 describe('ProblemDetailsFilter PHI safety', () => {
@@ -132,6 +133,31 @@ describe('ProblemDetailsFilter database errors', () => {
     expect(logged).toContain('LAB_ORDER_NOT_CURRENT');
     expect(logged).toContain('/lab/work-items/accept-ehr-order');
     expect(logged).not.toContain(secret);
+  });
+
+  it('answers a One-person lab refusal of a check (0178) as its code and logs only the SQLSTATE', () => {
+    const typedReason = 'Only scientist on duty, patient Ada Obi';
+    for (const error of [
+      Object.assign(new Error('Result verifier must be independent and result must be eligible'), { code: '23514',
+        detail: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED', where: `PL/pgSQL function lab.validate_result_governance() ${secret}` }),
+      Object.assign(new Error('LAB_RESULT_SELF_CHECK_NOT_YOURS'), { code: '23514',
+        where: `PL/pgSQL function lab.validate_result_governance() reason ${typedReason}` }),
+    ]) {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const refusal = selfCheckRefusal(error);
+      expect(refusal).toBeDefined();
+      const problem = respond(refusal ?? error, '/lab/results/:resultId/verify');
+      expect(problem).toMatchObject({ status: 409 });
+      expect(['LAB_RESULT_SELF_CHECK_REASON_REQUIRED', 'LAB_RESULT_SELF_CHECK_NOT_YOURS']).toContain(problem.code);
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain('"sqlState":"23514"');
+      expect(logged).toContain(problem.code);
+      for (const leaked of [typedReason, secret, 'validate_result_governance', 'Result verifier must be']) {
+        expect(logged).not.toContain(leaked);
+        expect(JSON.stringify(problem)).not.toContain(leaked);
+      }
+      warn.mockRestore();
+    }
   });
 
   it('logs no database refusal for a domain problem without a database cause', () => {

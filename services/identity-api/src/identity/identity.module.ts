@@ -48,6 +48,8 @@ import { FacilityStaffRolesService } from './facility-staff-roles.service';
 import { FacilityStaffService } from './facility-staff.service';
 import { FacilityProfileController } from './facility-profile.controller';
 import { FacilityProfileService } from './facility-profile.service';
+import { FacilitySettingsController } from './facility-settings.controller';
+import { FacilitySettingsService } from './facility-settings.service';
 import { StaffInvitationsPublicController } from './staff-invitations-public.controller';
 import { StaffInvitationsSignedInController } from './staff-invitations-signed-in.controller';
 import { StaffInvitationsService } from './staff-invitations.service';
@@ -76,6 +78,8 @@ import { OutreachHealthIdService } from './outreach-health-id.service';
     AdminFacilityStaffController,
     // The facility profile collected at sign-up and in the setup wizard (0114).
     FacilityProfileController,
+    // The facility's own settings: One-person lab (owner decision 33.3, 0178).
+    FacilitySettingsController,
     // The directory of laboratories and pharmacies an order can go to (P4c).
     OrderDestinationsController,
     // The support chat's server Health ID check (0109), for support-api's workload alone.
@@ -95,6 +99,7 @@ import { OutreachHealthIdService } from './outreach-health-id.service';
     // ID-0: one NIN service breaker per process, shared by resolve and registration-capabilities.
     NinProviderBreaker,
     FacilityProfileService,
+    FacilitySettingsService,
     NinIdentifierProtector,
     HidCodeGenerator,
     DeterministicTestNinVerificationProvider,
