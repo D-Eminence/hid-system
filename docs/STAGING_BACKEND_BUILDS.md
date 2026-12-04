@@ -298,7 +298,8 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   BuildKit resolves it, so what the build stages produce stays a matter for
   review and for the image-level checks.
 
-  `production-backend-images.yml` runs the test in its select step.
+  `production-backend-images.yml` and `staging-backend-images.yml` run the test
+  in their select steps.
 - Assessment: `security/production-runtime-assessment.json` drops the nine
   libssl3t64 entries (package removed) and CVE-2026-5435 and CVE-2026-19499 (fixed
   in deb13u5; OSV Debian 13 and the Debian changelog). CVE-2026-84243 now names
