@@ -425,11 +425,13 @@ p95. The release plan quotes the dry run's hold. 0178 takes its locks NOWAIT at 
 again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the
 apply does not, so run the release again.
 
-**A known limit.** A check by the person who entered a version, made while a switch-on is still in progress, reads the
-switch as off: under READ COMMITTED it waits on the facility's current row and, once the switch-on commits, its
-snapshot does not see the new setting. It gets 0077's refusal without the DETAIL (today's 409), or
+**A known limit.** A READ COMMITTED check by the person who entered a version, made while a switch-on is still in
+progress, reads the switch as off: it waits on the facility's current row and, once the switch-on commits, its
+snapshot does not see the new setting. It gets 0077's refusal without the DETAIL, or
 `LAB_RESULT_SECOND_CHECK_REQUIRED` for a self-check; sent again, it sees the switch on. This is the safe side and is
-accepted (the clinical owner's call of 1 December 2026); `lab-one-person-race-checks.mjs` case 4 pins it.
+accepted (the clinical owner's call of 1 December 2026); `lab-one-person-race-checks.mjs` case 4 pins it. lab-api
+(today's image and the new one) checks under SERIALIZABLE and does not meet it: its waiting check fails 40001 when
+the switch-on commits, and its retry sees the switch on (case 5).
 
 **The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
 tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live

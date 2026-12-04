@@ -10,7 +10,13 @@
 //   4. today's Lab API insert (no self_check column) by the person who entered the version, READ COMMITTED, waiting
 //      on an open switch-on, is refused with 0077's message word for word, the one today's image maps to its 409:
 //      its snapshot does not see the new setting row, so it reads "off" and adds no DETAIL (the safe side, as in 3);
-//      the next check, after the switch-on commits, gets the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED too.
+//      the next check, after the switch-on commits, gets the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED too. A
+//      READ COMMITTED self-check waiting on an open switch-on reads "off" the same way: 23514
+//      LAB_RESULT_SECOND_CHECK_REQUIRED, and sent again after the switch-on it is accepted (0178's known limit, which
+//      the clinical owner accepted on 1 December 2026 as the safe side);
+//   5. the Lab API's own check runs SERIALIZABLE (its snapshot taken by the session's set_config, before the insert),
+//      so waiting on an open switch-on it fails 40001 instead, and its retry (as DatabaseService retries) sees the
+//      switch on: 0077's message with the DETAIL. So the limit of case 4 is reached only by a READ COMMITTED caller.
 //
 // It COMMITS synthetic rows (the suite's fixture, then append-only settings and a verification), so it runs only
 // against a disposable database that has 0178 applied and the runtime roles (bootstrap-database-roles.mjs) and has
@@ -86,7 +92,7 @@ async function waitForLock(monitor, pid) {
     if (rows[0]?.wait_event_type === 'Lock') return;
     await new Promise((resolve) => { setTimeout(resolve, 50); });
   }
-  assert.fail('the self-check never waited on the switch-off');
+  assert.fail('the check never waited on the open switch');
 }
 
 export async function labOnePersonRaceChecks(connectionString) {
@@ -156,7 +162,40 @@ export async function labOnePersonRaceChecks(connectionString) {
     await lab.query('rollback');
     assert.equal(after, `23514 ${REFUSAL_0077} | DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED`,
       `4: today's insert after the switch-on answered ${after}`);
-    results.push('4 today\'s insert waiting on a switch-on: 0077\'s message (no DETAIL); after it, with the DETAIL');
+    // The same for a self-check (READ COMMITTED): it reads "off", and sent again after the switch-on it is accepted.
+    await switchCommitted(admin, false, 'A second scientist is back for a week');
+    await beginSwitch(admin); await setSwitch(admin, true, 'The second scientist has gone for good');
+    await beginLab(lab, 'read committed');
+    const waitingSelf = outcome(selfCheck(lab, 5, 'onepl-race-check-4c'));
+    await waitForLock(monitor, lab.processID);
+    await admin.query('commit');
+    const selfAnswer = await waitingSelf;
+    await lab.query('rollback');
+    assert.equal(selfAnswer, '23514 LAB_RESULT_SECOND_CHECK_REQUIRED',
+      `4: a READ COMMITTED self-check waiting on a switch-on answered ${selfAnswer}`);
+    await beginLab(lab, 'read committed');
+    const selfAfter = await outcome(selfCheck(lab, 5, 'onepl-race-check-4d'));
+    await lab.query('rollback');
+    assert.equal(selfAfter, 'ok', `4: the self-check after the switch-on answered ${selfAfter}`);
+    results.push('4 today\'s insert waiting on a switch-on: 0077\'s message (no DETAIL); after it, with the DETAIL; '
+      + 'a READ COMMITTED self-check waiting on it: LAB_RESULT_SECOND_CHECK_REQUIRED; after it, accepted');
+
+    // 5. The Lab API's check is SERIALIZABLE: waiting on an open switch-on it fails 40001, and the retry sees it on.
+    await switchCommitted(admin, false, 'A second scientist is back for a month');
+    await beginSwitch(admin); await setSwitch(admin, true, 'The second scientist has left this month');
+    await beginLab(lab, 'serializable');
+    const serial = outcome(todayCheck(lab, 5, 'onepl-race-check-5'));
+    await waitForLock(monitor, lab.processID);
+    await admin.query('commit');
+    const serialAnswer = await serial;
+    await lab.query('rollback');
+    assert.match(serialAnswer, /^40001 /, `5: a SERIALIZABLE check waiting on a switch-on answered ${serialAnswer}`);
+    await beginLab(lab, 'serializable');
+    const serialRetry = await outcome(todayCheck(lab, 5, 'onepl-race-check-5'));
+    await lab.query('rollback');
+    assert.equal(serialRetry, `23514 ${REFUSAL_0077} | DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED`,
+      `5: the retry answered ${serialRetry}`);
+    results.push('5 the Lab API\'s SERIALIZABLE check waiting on a switch-on fails 40001; its retry sees it on (the DETAIL)');
     return results;
   } finally {
     for (const client of [lab, admin, owner, monitor]) await client.end().catch(() => undefined);

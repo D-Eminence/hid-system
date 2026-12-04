@@ -188,17 +188,19 @@
 -- Lab API answers as Services says; Demo Laboratory reads on (on Amazon RDS)
 -- but nobody can switch until the new Identity API is live.
 --
--- Known limits. A check that meets a switch-on still in progress reads the
--- switch as off. Under READ COMMITTED a check by the person who entered the
--- version waits on the facility's current row (the setter holds it FOR
+-- Known limits. A READ COMMITTED check that meets a switch-on still in
+-- progress reads the switch as off. Such a check by the person who entered
+-- the version waits on the facility's current row (the setter holds it FOR
 -- UPDATE, the check asks FOR SHARE), and when the switch-on commits the
 -- check's snapshot does not see the new setting row: it gets 0077's message
--- without the DETAIL (today's Lab API's 409), or 23514
--- LAB_RESULT_SECOND_CHECK_REQUIRED for a self-check; sent again, it sees the
--- switch on. This is the safe side (a second person is asked for; nothing is
--- checked that should not be), accepted by the clinical owner's call of
--- 1 December 2026 on this build; lab-one-person-race-checks.mjs case 4 pins
--- it.
+-- without the DETAIL, or 23514 LAB_RESULT_SECOND_CHECK_REQUIRED for a
+-- self-check; sent again, it sees the switch on. This is the safe side (a
+-- second person is asked for; nothing is checked that should not be),
+-- accepted by the clinical owner's call of 1 December 2026 on this build;
+-- lab-one-person-race-checks.mjs case 4 pins it. The Lab API (today's image
+-- and the new one) checks under SERIALIZABLE, so it does not meet this
+-- limit: its waiting check fails 40001 when the switch-on commits, and its
+-- retry sees the switch on (case 5).
 --
 -- Undo. Switch One-person lab off with the setter (a facility administrator,
 -- through the new Identity API). The tables, rows and columns stay, and every
