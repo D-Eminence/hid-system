@@ -502,14 +502,20 @@ resource "aws_cloudwatch_event_target" "backup_failed" {
   }
 }
 
+# AWS Health events that concern this account's own resources in this region
+# (eventScopeCode ACCOUNT_SPECIFIC), not public service issues that affect
+# everyone in the region. AWS delivers global and account-wide notices (no
+# region) in us-east-1 only; this rule is in this region and does not see
+# them. Those stay in the AWS Health Dashboard and the account's email.
 resource "aws_cloudwatch_event_rule" "aws_health" {
   count       = var.notify_aws_health ? 1 : 0
   name        = local.aws_health_rule_name
-  description = "AWS Health events for this account in ${var.aws_region}."
+  description = "AWS Health events specific to this account's resources in ${var.aws_region} (not public events; global notices arrive only in us-east-1)."
   event_pattern = jsonencode({
     source        = ["aws.health"]
     "detail-type" = ["AWS Health Event"]
     detail = {
+      eventScopeCode    = ["ACCOUNT_SPECIFIC"]
       eventTypeCategory = ["issue", "scheduledChange", "accountNotification"]
     }
   })

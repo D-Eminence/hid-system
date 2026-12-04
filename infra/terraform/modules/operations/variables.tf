@@ -122,7 +122,7 @@ variable "notify_backup_failures" {
   default     = false
 }
 variable "notify_aws_health" {
-  description = "Send AWS Health events for this account and region (issues, scheduled changes, account notices) to the alerts topic."
+  description = "Send AWS Health events that are specific to this account's resources in this region (issues, scheduled changes, account notifications; eventScopeCode ACCOUNT_SPECIFIC) to the alerts topic. Public events are not sent, and global notices, which AWS delivers only in us-east-1, are not caught."
   type        = bool
   default     = false
 }

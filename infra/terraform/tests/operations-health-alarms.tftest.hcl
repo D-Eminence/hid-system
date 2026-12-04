@@ -292,9 +292,10 @@ run "aws_publishers_have_their_own_scoped_statements" {
       aws_db_event_subscription.database[0].source_ids == toset(["hid-staging-postgres"]) &&
       contains(aws_db_event_subscription.database[0].event_categories, "failure") &&
       jsondecode(aws_cloudwatch_event_rule.backup_failed[0].event_pattern).detail == { state = ["FAILED", "ABORTED"], backupVaultName = ["hid-staging-backup"] } &&
-      jsondecode(aws_cloudwatch_event_rule.aws_health[0].event_pattern).source == ["aws.health"]
+      jsondecode(aws_cloudwatch_event_rule.aws_health[0].event_pattern).source == ["aws.health"] &&
+      jsondecode(aws_cloudwatch_event_rule.aws_health[0].event_pattern).detail.eventScopeCode == ["ACCOUNT_SPECIFIC"]
     )
-    error_message = "RDS events, failed backup jobs of hid-staging-backup and AWS Health events must reach the alerts topic."
+    error_message = "RDS events, failed backup jobs of hid-staging-backup and AWS Health events for this account's resources (not public events) must reach the alerts topic."
   }
 
   assert {

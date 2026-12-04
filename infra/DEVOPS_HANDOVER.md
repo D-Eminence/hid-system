@@ -1553,6 +1553,12 @@ Also: the RDS event subscription `hid-staging-database-events` (failure,
 failover, availability, low storage, maintenance, recovery, restoration of
 `hid-staging-postgres`), EventBridge rules `hid-staging-backup-job-failed`
 (vault `hid-staging-backup`, FAILED or ABORTED) and `hid-staging-aws-health`.
+The AWS Health rule is in eu-west-1 and matches only events specific to this
+account's resources there (`eventScopeCode` `ACCOUNT_SPECIFIC`: issues,
+scheduled changes and notifications for them), not public events that affect
+every customer in the region. AWS delivers global and account-wide notices
+(those with no region) in us-east-1 only, so this rule does not catch them;
+they stay in the AWS Health Dashboard and AWS's own emails to the account.
 Each publishes as a different AWS service, so the topic and key policies get
 one statement each, scoped to `aws:SourceAccount` and an `aws:SourceArn`; the
 existing statements keep their order. For the rules that is the rule's ARN.
