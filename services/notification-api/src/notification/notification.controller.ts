@@ -100,6 +100,7 @@ export class NotificationController {
     }
     const result = await this.notifications.deliverStaffInvitation({
       recipient: input.recipient, facilityName: input.facilityName ?? null, roleCode: input.roleCode,
+      ...(input.site ? { site: input.site } : {}),
       invitationId: input.invitationId, token: input.token, code: input.code,
       expiresAt: new Date(input.expiresAt), idempotencyKey,
     }, input.plan);
