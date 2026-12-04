@@ -248,7 +248,7 @@ describe('Listing the results a clinician may mark', () => {
     expect(results).toEqual([expect.objectContaining({ discussion: null, visibleToPatient: false })]);
   });
 
-  it('lists a name-only test (0156) by its name, with both codes null, and never a facility test by its UUID code', async () => {
+  it('lists a name-only test (0166) by its name, with both codes null, and never a facility test by its UUID code', async () => {
     const facilityCode = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
     const s = setup([
       { ...base, result_id: 'r-rvs', test_code_system: null, test_code: null, test_name: 'Retroviral screening', abnormal_flag: 'normal' },

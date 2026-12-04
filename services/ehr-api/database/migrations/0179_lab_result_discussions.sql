@@ -10,15 +10,18 @@
 -- staging's 0107), changed as the note and the addendum say (CHANGES,
 -- below).
 -- The number is a booking: the coordinator gives final numbers at each
--- release, in release order (lane D after Appointments' 0155-0156). No
--- migration number appears inside a function body, a policy, a trigger or
--- a CHECK, so renumbering leaves every md5; the messages, comments, the
--- busy refusals and the audit rows' correlation id carry it and are renamed
--- with the file. This file requires 0001-0154 and 0156 (#346, names only),
--- and none of 0155, 0157, 0158, 0159 or 0178: it is built and measured on
--- #346's head ab3c698e over staging 75fbc62a (Release G: 0001-0154 and
--- 0156). It ships after 0155-0159, in a release of its own (RELEASE,
--- below). The declaration is signed separately.
+-- release, in release order (lane D from 0165, in release J, after releases
+-- H and I's 0155-0164; the later bookings 0178-0180 keep their numbers for
+-- now: #258, 7376330388). No migration number appears inside a function
+-- body, a policy, a trigger or a CHECK, so renumbering leaves every md5;
+-- the messages, comments, the busy refusals and the audit rows' correlation
+-- id carry it and are renamed with the file. This file requires 0001-0154
+-- and 0166 (#346, names only, booked as 0156 until release J), and none of
+-- releases H and I's 0155-0164 or lane D's 0165, 0167, 0168, 0169 or 0178:
+-- it is built and measured on #346's head ab3c698e over staging 75fbc62a
+-- (Release G: 0001-0154, and names-only there as 0156). It ships after
+-- 0165-0169, in a release of its own (RELEASE, below). The declaration is
+-- signed separately.
 --
 -- Owner decisions (D-Eminence, in chat): Q24, 4 November 2026, "yes":
 -- build patient chat part 2 now: (a) Lab results reach the PATIENT chat only
@@ -29,7 +32,7 @@
 -- result as discussed, and once marked that result may appear in the
 -- patient chat with the server-added talk-to-your-doctor line; the mark can
 -- be withdrawn with a reason; every mark is audited; (c) this migration.
--- Q28, "keep" (the sensitive lists stay as decided; 0155 holds the current
+-- Q28, "keep" (the sensitive lists stay as decided; 0165 holds the current
 -- list). Q31: TB results stay visible and off the sensitive list. The
 -- design's decisions, which the owner confirms when signing:
 --   D-A permission lab.result.discuss, for roles doctor and clinician (not
@@ -59,8 +62,8 @@
 --       and the route it came through (if any) did not end wrong_patient or
 --       entered_in_error. A result from an unfinished visit may be marked,
 --       but it stays out of the patient chat.
---   D-G the sensitive-test list stays in the services' code (0155's list, as
---       0155 leaves it; this file changes no list, and #177's Q28 list
+--   D-G the sensitive-test list stays in the services' code (0165's list, as
+--       0165 leaves it; this file changes no list, and #177's Q28 list
 --       additions are not ported); this database stores only the marks. A
 --       mark changes only whether a gated result is read, never which
 --       results are gated.
@@ -74,17 +77,17 @@
 -- nothing else changed):
 -- 1. The number and the marker. "0179: " in every message and comment, the
 --    header, and the temporary function pg_temp.result_discussions_0179_holds.
---    The marker is 0156's: its two pair CHECKs on the code pairs this file
+--    The marker is 0166's: its two pair CHECKs on the code pairs this file
 --    reads (work_item_requested_tests_code_pair_ck and
 --    order_route_result_reports_test_code_pair_ck), in section 0 by name,
 --    kind, columns and validated, and in section 1b by their printed
 --    definitions. #177's 0105 marker is gone. The ten md5 pins were measured
---    again on ab3c698e (0001-0154 and 0156, superuser and NOSUPERUSER
+--    again on ab3c698e (0001-0154 and 0166, superuser and NOSUPERUSER
 --    NOBYPASSRLS builds alike): all ten hold, unchanged.
--- 2. Column pins on 0156. The code columns of lab.work_item_requested_tests
+-- 2. Column pins on 0166. The code columns of lab.work_item_requested_tests
 --    (code_system, code) and lab.order_route_result_reports
---    (test_code_system, test_code) are pinned nullable, as 0156 leaves them,
---    and 0156's both-or-neither CHECKs by definition (above). Every other
+--    (test_code_system, test_code) are pinned nullable, as 0166 leaves them,
+--    and 0166's both-or-neither CHECKs by definition (above). Every other
 --    pin of #177's 0107 was measured on this tree and holds; the tables it
 --    reads gained, since 0105, 0113's encounter column, check, index,
 --    triggers and patient-self policy, 0131's encounters_owner_read, 0133's
@@ -93,17 +96,17 @@
 --    lab_requests_cancel_check_read; none of these is a column or policy
 --    this file pins, and none changes what it relies on (D-F below says why
 --    the owner policies do not matter to the gate).
--- 3. A name-only result (0156). lab.list_result_discussions returns its
+-- 3. A name-only result (0166). lab.list_result_discussions returns its
 --    two codes null. Both services' gates read a null code as '' and match
---    the test's name, so a name-only test is gated by its name, as 0156
+--    the test's name, so a name-only test is gated by its name, as 0166
 --    says. The suite shows a name-only "Retroviral screening" result
 --    listed with both codes null and its name, with a gate row like any
 --    other's (lab-api hides it by its name until it is marked), marked and
 --    withdrawn; and a name-only "Full blood count" from a finished visit.
---    "R.V.S." and other dotted initials are gated by name only once 0155's
---    list is live (0155 releases before 0179; this tree's list does not
+--    "R.V.S." and other dotted initials are gated by name only once 0165's
+--    list is live (0165 releases before 0179; this tree's list does not
 --    gate them), and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then
---    (0156's header), so no name-only test reaches the patient before it.
+--    (0166's header), so no name-only test reaches the patient before it.
 -- 4. D-F decided (the note's item 3, decision 4): the completed-visit test
 --    is encounter.status = 'completed' and not
 --    encounter.imported_paper_records, with that column pinned boolean NOT
@@ -127,12 +130,13 @@
 --    lab.result.discuss (#177's upsert would reactivate a deactivated code;
 --    any existing row of that code refuses, 55000); before, both roles'
 --    codes as 0001-0153 leave them, written out with their md5 (0150's
---    form) and required as a subset, as 0160 does (0160, 0162, 0169, 0173
---    and 0177 add doctor and clinician codes and by the bookings ship before
---    0179); after, each role's codes are its codes before plus
---    lab.result.discuss, and every other row of the role table is as before;
+--    form) and required as a subset, as 0155 does (0155, 0157 and 0164,
+--    releases H and I, add doctor and clinician codes, and so do 0173 and
+--    0177, which by the bookings ship before 0179); after, each role's codes
+--    are its codes before plus lab.result.discuss, and every other row of
+--    the role table is as before;
 --    three audit rows, one auth.permission.add and one
---    auth.role-permission.add per role, as 0162's.
+--    auth.role-permission.add per role, as 0157's.
 -- 7. The foreign key to identity.patients stays (decision 3; THE PATIENT
 --    KEY, below).
 -- 8. Post-checks in the 0147-0153 form: the trigger in 0152's form; the
@@ -175,7 +179,7 @@
 --    system row that is a mark, or has another reason code, is refused.
 -- And, from the shared sections: a NOWAIT lock step at the start (Locks),
 -- the print of order_routes_command_read moved under it (section 1b), a
--- one-transaction guard (as 0156), and the undo the note and the addendum
+-- one-transaction guard (as 0166), and the undo the note and the addendum
 -- decide (UNDO).
 --
 -- WHAT IT DOES
@@ -217,7 +221,7 @@
 --    reads lab.work_items: the Lab and schema test runtimes and the owner
 --    have it, as for 0067's lab_patient_self_read on lab.results, which is
 --    for PUBLIC too. On
---    0001-0154 and 0156 these owner-run functions read lab.work_items:
+--    0001-0154 and 0166 these owner-run functions read lab.work_items:
 --    - the triggers lab.validate_work_item_child() (on
 --      lab.work_item_requested_tests and lab.work_item_events),
 --      lab.validate_accession_insert() (lab.accessions),
@@ -258,11 +262,14 @@
 --    with work items, as the runtime that may call it, with and without the
 --    policy: a refusal or no row either way, nothing written, and the same
 --    answer but for the three BEFORE INSERT triggers above. Not on this
---    tree, and owed a case when they land: 0159's release trigger (ORD-11,
---    0159:909-915 at 5857690e), Billing's commercial.hook_lab_work_item
---    (0167:432, :597 at d637baa4) and 0158's replaced
---    lab.validate_work_item(). Each runs on a write a patient-self session
---    cannot make, as the triggers above.
+--    tree, and owed a case when they land: 0168's release trigger (ORD-11,
+--    #345; its lines 909-915 at 5857690e, where it was 0159) and 0169's
+--    replaced lab.validate_work_item(). Each runs on a write a patient-self
+--    session cannot make, as the triggers above. Billing's
+--    commercial.hook_lab_work_item (0162:455, booked as 0167 at d637baa4)
+--    came onto this tree with releases H and I: its AFTER INSERT trigger on
+--    lab.work_items, zz_billing_lab_work_item (0162:620-621), fires on the
+--    insert S2-6 makes, which is refused before any AFTER trigger runs.
 -- S3 Functions, all owned by the tables' owner, search_path pg_catalog,
 --    pg_temp, every name schema-qualified, no EXECUTE for PUBLIC:
 --    lab.result_visit_finished(encounter, lab request, route) (sql, stable,
@@ -356,7 +363,7 @@
 -- drops the mark, which is the safe direction (the result is hidden until a
 -- clinician marks it again), and the list loses the result's history until
 -- an undo of the merge moves the results back. Under Rahman's B for ID-8b
--- (7192277109) nothing moves. ORD-11 keeps its foreign key too (0159, at
+-- (7192277109) nothing moves. ORD-11 keeps its foreign key too (0168; 0159 at
 -- 5857690e); its notices follow the owner's A/B choice for ID-8b, and these
 -- marks stay "kept", as decided on review.
 --
@@ -507,7 +514,7 @@
 -- transaction ...; nothing applied"). Any refusal or error inside one
 -- transaction applies nothing: there is no partial state.
 --
--- RELEASE. After 0155-0159, never in a release with them, at its final
+-- RELEASE. After 0165-0169, never in a release with them, at its final
 -- number. 0179, then lab-api (its patient query calls
 -- lab.patient_self_result_gates; before 0179 that query fails and the
 -- patient chat treats Lab as unavailable; lab-api's routes list, mark and
@@ -515,9 +522,9 @@
 -- health website (health#158, after health#157). 0178 and 0179 need nothing
 -- from each other; either may go first, and each lab-api image calls only
 -- what is applied (0178's image never calls these functions). The release
--- plan quotes the dry-run hold; with 0156 pending beside it, lab.work_items
--- would stay locked from 0156's lock to the dry run's end, so 0156 goes
--- alone (0156's header).
+-- plan quotes the dry-run hold; with 0166 pending beside it, lab.work_items
+-- would stay locked from 0166's lock to the dry run's end, so 0166 goes
+-- alone (0166's header).
 -- Before signing (the pre-sign query, docs/MIGRATION_RUNBOOK.md, "Before
 -- 0179"): the real-facility doctors and clinicians who gain
 -- lab.result.discuss, counted on production, a widening for the owner to
@@ -632,27 +639,27 @@
 --    where latest.kind = 'discussed';
 -- A lab-api rollback is not this undo: it returns to today's exposure, not
 -- 0179's. Today's patient query leaves out sensitive tests by name and LOINC
--- code (0155's list once it is live), but has no finished-visit rule and no
+-- code (0165's list once it is live), but has no finished-visit rule and no
 -- critical gate: results from open, cancelled or wrong-patient visits come
 -- back, against Q24, and critical ones too unless 0179's ehr-api is live.
 -- Not built: Rahman's other way, a lab-api setting that reads discussed as
 -- false and keeps the finished-visit gate.
--- ORDER WITH 0156's UNDO. 0156's undo runs only while 0156 is the newest
+-- ORDER WITH 0166's UNDO. 0166's undo runs only while 0166 is the newest
 -- applied file that needs it, and its step 0a refuses while 0179's ledger
--- row is there (it lists 0179, with no "unless undone" as for 0158). So
--- 0179 is undone before 0156's undo, and for that the undo above is not
+-- row is there (it lists 0179, with no "unless undone" as for 0169). So
+-- 0179 is undone before 0166's undo, and for that the undo above is not
 -- enough: it keeps 0179's table, functions and ledger row by design. Before
--- 0156's undo, and only then, 0179 is taken out whole, by the block below,
+-- 0166's undo, and only then, 0179 is taken out whole, by the block below,
 -- in one transaction as the owner, and only while no mark or withdrawal was
 -- ever recorded: the events are clinical records (D-H) and are never
--- dropped. With any event, 0179 stays, and 0156 is not undone (0156's
--- header: "or do not undo 0156"). The block drops the S2 policy, the six
+-- dropped. With any event, 0179 stays, and 0166 is not undone (0166's
+-- header: "or do not undo 0166"). The block drops the S2 policy, the six
 -- functions and the table, deletes the role rows and the permission (each
--- with its audit row) and 0179's ledger row, so 0156's step 0a no longer
+-- with its audit row) and 0179's ledger row, so 0166's step 0a no longer
 -- stops on 0179. Then 0179's block out of runtime-grants.sql before the next
 -- role bootstrap (the GRANT has no guard, so with the functions dropped the
--- bootstrap fails with 42883 until it goes), and then 0156's undo. After
--- 0156 applies again, 0179 applies again as written (section 0 finds
+-- bootstrap fails with 42883 until it goes), and then 0166's undo. After
+-- 0166 applies again, 0179 applies again as written (section 0 finds
 -- nothing of it).
 -- Its locks, all NOWAIT and all before any change. First, ACCESS EXCLUSIVE
 -- on lab.work_items (DROP POLICY), the event table, and the four tables the
@@ -681,13 +688,13 @@
 --     if exists (select 1 from lab.result_discussion_events) then
 --       raise exception using errcode = '55000',
 --         message = 'remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, '
---           || 'and 0156 is not undone';
+--           || 'and 0166 is not undone';
 --     end if;
 --     insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
 --       purpose_of_use, reason, provenance, source_system, details)
 --     select 'remove-0179-lab-result-discussions', 'system', 'auth.role-permission.remove', 'success',
 --            'role-permission', grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
---            'Owner-signed removal of 0179 before 0156''s undo', 'migration', 'hid-0179-undo',
+--            'Owner-signed removal of 0179 before 0166''s undo', 'migration', 'hid-0179-undo',
 --            jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
 --              'migration', '0179', 'undo', true)
 --       from auth.role_permissions grant_row
@@ -704,7 +711,7 @@
 --     insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
 --       purpose_of_use, reason, provenance, source_system, details)
 --     values ('remove-0179-lab-result-discussions', 'system', 'auth.permission.remove', 'success', 'permission',
---       'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0179 before 0156''s undo',
+--       'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0179 before 0166''s undo',
 --       'migration', 'hid-0179-undo',
 --       jsonb_build_object('permissionCode', 'lab.result.discuss', 'migration', '0179', 'undo', true));
 --     delete from auth.permissions where code = 'lab.result.discuss';
@@ -713,12 +720,12 @@
 --   $remove0179$;
 -- The suite services/ehr-api/database/tests/lab-result-discussions runs both
 -- blocks as written here (a test compares them word for word), and then
--- 0156's step 0a.
+-- 0166's step 0a.
 --
 -- Measured on throwaway PostgreSQL 16 databases built by the runner from
--- ab3c698e (0001-0154 and 0156), with a superuser applier and with a
+-- ab3c698e (0001-0154 and 0166), with a superuser applier and with a
 -- NOSUPERUSER NOBYPASSRLS applier that owns the tables (3 December 2026):
--- - the ten md5 pins, the column pins (with 0156's nullable pairs and the
+-- - the ten md5 pins, the column pins (with 0166's nullable pairs and the
 --   encounter's imported_paper_records), and the policy pins hold on both;
 -- - pg_locks before commit: exactly the Locks paragraph's tables and modes,
 --   the same with both appliers (the suite's A3); without the lock step the
@@ -763,8 +770,8 @@
 --   under LAB-API'S PAGES, above. A superuser owner runs no policy.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
---    for privileges; nothing applied): a. 0001-0154 and 0156 (0156's two
---    pair CHECKs, else "0179: 0001-0154 and 0156 must be applied first");
+--    for privileges; nothing applied): a. 0001-0154 and 0166 (0166's two
+--    pair CHECKs, else "0179: 0001-0154 and 0166 must be applied first");
 --    b. not applied yet (the table, a function of any signature with one of
 --    the six names, or the policy, else "0179: already applied"); c. the
 --    ten bodies relied on, by md5; d. the columns read, with their types
@@ -775,7 +782,7 @@
 --    tables, an applier that is it or inherits it and may SET ROLE to it,
 --    no runtime role a member of it (with or without INHERIT), and that
 --    owner's privileges; f. the one-transaction mark.
--- 1. The locks.   1b. Under the locks: order_routes_command_read and 0156's
+-- 1. The locks.   1b. Under the locks: order_routes_command_read and 0166's
 --    two pair CHECKs by their printed definitions; the roles and
 --    lab.result.released.read active; no row of lab.result.discuss; both
 --    roles' codes as 0001-0153 leave them, as a subset; the role table kept
@@ -814,7 +821,7 @@ declare
   applier oid := (select oid from pg_roles where rolname = current_user);
   table_owner oid;
 begin
-  -- a. 0001-0154 and 0156: the tables read, and 0156's marker, its pair CHECKs on the two code pairs this file
+  -- a. 0001-0154 and 0166: the tables read, and 0166's marker, its pair CHECKs on the two code pairs this file
   -- reads (by name, kind, the columns they read and validated; their printed definitions in section 1b).
   if to_regclass('lab.results') is null
      or to_regclass('lab.result_revisions') is null
@@ -844,7 +851,7 @@ begin
                    'code,code_system'),
                   ('lab.order_route_result_reports'::regclass, 'order_route_result_reports_test_code_pair_ck',
                    'test_code,test_code_system'))) <> 2 then
-    raise exception using errcode = '55000', message = '0179: 0001-0154 and 0156 must be applied first';
+    raise exception using errcode = '55000', message = '0179: 0001-0154 and 0166 must be applied first';
   end if;
   -- b. Not applied yet.
   if to_regclass('lab.result_discussion_events') is not null
@@ -858,7 +865,7 @@ begin
                    and policy_row.polname = 'lab_work_items_patient_result_gate') then
     raise exception using errcode = '55000', message = '0179: already applied';
   end if;
-  -- c. The bodies relied on, as 0001-0154 and 0156 leave them (md5 of pg_proc.prosrc).
+  -- c. The bodies relied on, as 0001-0154 and 0166 leave them (md5 of pg_proc.prosrc).
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
@@ -878,9 +885,9 @@ begin
    where proc.oid is null or md5(proc.prosrc) <> expected.digest;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0179: a function this migration relies on differs from 0001-0154 and 0156: %s', mismatch);
+      message = format('0179: a function this migration relies on differs from 0001-0154 and 0166: %s', mismatch);
   end if;
-  -- d. The columns read, with their types and NOT NULLs: the two code pairs nullable (0156), and the encounter's
+  -- d. The columns read, with their types and NOT NULLs: the two code pairs nullable (0166), and the encounter's
   -- imported_paper_records boolean NOT NULL (0113), which D-F reads.
   select string_agg(format('%s.%s', expected.relation_name, expected.column_name), '; ') into mismatch
     from (values
@@ -997,7 +1004,7 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0179: an object this migration relies on differs from 0001-0154 and 0156: %s', mismatch);
+      message = format('0179: an object this migration relies on differs from 0001-0154 and 0166: %s', mismatch);
   end if;
   -- e. One owner, an applier that may act as it, no runtime role a member of it (MEMBER: with or without INHERIT,
   -- since a member may SET ROLE to it), and that owner's privileges, never through a superuser's bypass (production's
@@ -1152,7 +1159,7 @@ begin
     raise exception using errcode = '55000',
       message = '0179: policy order_routes_command_read on ehr.order_routes is not 0086''s (SELECT, USING true, for PUBLIC)';
   end if;
-  -- 0156's two pair CHECKs on the code pairs this file reads, by their printed definitions. Only these two rows
+  -- 0166's two pair CHECKs on the code pairs this file reads, by their printed definitions. Only these two rows
   -- are printed (OFFSET 0 keeps the filter first).
   if (select count(*) from (select constraint_row.oid, constraint_row.conrelid, constraint_row.conname
                               from pg_constraint constraint_row
@@ -1167,8 +1174,8 @@ begin
                                  then 'CHECK (((code_system IS NULL) = (code IS NULL)))'
                                  else 'CHECK (((test_code_system IS NULL) = (test_code IS NULL)))' end) <> 2 then
     raise exception using errcode = '55000',
-      message = '0179: 0156''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not '
-        || 'as 0156 made them';
+      message = '0179: 0166''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not '
+        || 'as 0166 made them';
   end if;
   -- The roles: doctor and clinician active, lab.result.released.read active (the list asks it).
   select string_agg(wanted.code, ', ' order by wanted.code) into mismatch
@@ -1189,9 +1196,9 @@ begin
       message = '0179: the permission lab.result.discuss is already there (a row of auth.permissions or '
         || 'auth.role_permissions); nothing applied';
   end if;
-  -- Each role's codes as 0001-0153 leave them (0154 and 0156 add none), in byte order, each list's md5 joined by ','
-  -- (0150's form). Every code must still be held; codes a later file adds (0160, 0162, 0169, 0173, 0177 add doctor
-  -- and clinician codes, and by the bookings ship before 0179) are accepted, as 0160 does.
+  -- Each role's codes as 0001-0153 leave them (0154 and 0166 add none), in byte order, each list's md5 joined by ','
+  -- (0150's form). Every code must still be held; codes a later file adds (0155, 0157 and 0164, on this tree, and
+  -- 0173 and 0177, which by the bookings ship before 0179, add doctor and clinician codes) are accepted, as 0155 does.
   select string_agg(wanted.role_code, ', ' order by wanted.role_code) into mismatch
     from (values
       ('doctor', '9da3f7c9be69ae834e9f7a7555eb3e07',
@@ -1857,7 +1864,7 @@ begin
 end
 $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
-  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0156, with its two codes null), flag, release time, finished visit (D-F) and the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text). Newest first (release time, then result id); at most p_limit rows (1-501: lab-api''s page of up to 500 and the one more row that says another page follows) after the row whose result id is p_cursor (null: the first page; an id not in the list: no row). Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
+  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F) and the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text). Newest first (release time, then result id); at most p_limit rows (1-501: lab-api''s page of up to 500 and the one more row that says another page follows) after the row whose result id is p_cursor (null: the first page; an id not in the list: no row). Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.

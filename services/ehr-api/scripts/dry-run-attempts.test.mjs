@@ -266,7 +266,7 @@ test('0179\'s two busy refusals, read from the file, name its tables and are ret
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
-    assert.equal(isBusyRefusal(new MigrationFileError('0156_name_only_lab_tests_and_diagnoses.sql',
+    assert.equal(isBusyRefusal(new MigrationFileError('0166_name_only_lab_tests_and_diagnoses.sql',
       databaseError('55P03', message))), false);
   }
   // Its other refusals are 55000 or 42501 and stop a dry run at once.
@@ -405,7 +405,7 @@ test('0179\'s commands write staff rows only; no code in the file writes a syste
   assert.match(code, /actor_kind text not null default 'staff',\n\s+actor_account_id uuid,\n\s+actor_membership_id uuid,\n\s+actor_facility_id uuid,/);
 });
 
-test('0179\'s undo and its removal before 0156\'s undo, in its header, are the ones its suite runs, word for word', async () => {
+test('0179\'s undo and its removal before 0166\'s undo, in its header, are the ones its suite runs, word for word', async () => {
   const lines = (await readFile(path.join(scripts, '../database/migrations/0179_lab_result_discussions.sql'), 'utf8'))
     .split('\n');
   const suite = await readFile(path.join(scripts, '../database/tests/lab-result-discussions.integration.sql'), 'utf8');
@@ -437,14 +437,14 @@ test('0179\'s undo and its removal before 0156\'s undo, in its header, are the o
   assert.ok(removal.indexOf('if exists (select 1 from lab.result_discussion_events)') < removal.indexOf('drop table')
     && removal.indexOf('drop table')
       < removal.indexOf("delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';"));
-  // The suite's copy of 0156's step 0a is 0156's header's, word for word, and lists 0179.
-  const lines0156 = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+  // The suite's copy of 0166's step 0a is 0166's header's, word for word, and lists 0179.
+  const lines0166 = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),
     'utf8')).split('\n');
-  const step0a = lines0156.slice(lines0156.indexOf('--   do $undo0156$') + 1, lines0156.indexOf('--   $undo0156$;'))
+  const step0a = lines0166.slice(lines0166.indexOf('--   do $undo0166$') + 1, lines0166.indexOf('--   $undo0166$;'))
     .map((line) => line.replace(/^-- {3}/, '')).join('\n');
-  const copy = /create function pg_temp\.undo_0156_step_0a\(\) returns void language plpgsql as \$undo0156\$\n([\s\S]*?)\n\$undo0156\$;/
+  const copy = /create function pg_temp\.undo_0166_step_0a\(\) returns void language plpgsql as \$undo0166\$\n([\s\S]*?)\n\$undo0166\$;/
     .exec(suite);
-  assert.ok(copy, 'the suite runs 0156\'s step 0a');
+  assert.ok(copy, 'the suite runs 0166\'s step 0a');
   assert.equal(copy[1], step0a);
   assert.match(step0a, /'0179'/);
 });

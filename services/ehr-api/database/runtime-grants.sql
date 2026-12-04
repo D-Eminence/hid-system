@@ -2282,7 +2282,7 @@ revoke all on function ehr.catalog_diagnosis_listed(text, text) from public;
 -- checks lab.result.discuss (or lab.result.released.read to list) and the
 -- patient's direct-care grant itself. The visit check and the target helper
 -- are the owner's alone; the event table is granted to no role (the commands
--- write it as its owner). 0179's removal before 0156's undo (its header)
+-- write it as its owner). 0179's removal before 0166's undo (its header)
 -- takes these lines out before the next role bootstrap.
 grant execute on function lab.patient_self_result_gates(uuid, uuid[]),
   lab.record_result_discussion(uuid, uuid, bigint, text, text),

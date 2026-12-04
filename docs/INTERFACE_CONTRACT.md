@@ -14239,7 +14239,7 @@ the release. Nothing here is live until the owner signs the declaration that
 names the file. The database is 0179's header and `docs/MIGRATION_RUNBOOK.md`
 ("Before 0179"); this section is the services.
 
-Release order: after 0155-0159, in a release of its own. 0179, then lab-api
+Release order: after 0165-0169, in a release of its own. 0179, then lab-api
 (its patient query joins 0179's gate: before 0179 is applied that query
 fails and the patient chat treats Lab as unavailable; its three routes call
 0179's commands), then ehr-api, then the health website (health#158, after
@@ -14261,24 +14261,24 @@ query reads as before.
   judged on that version. A new released version needs a new mark. A mark
   changes only whether a gated result is read, never which results are
   gated: the lists are unchanged.
-- A test ordered by its name only (0156) is gated by its name. 0179's
+- A test ordered by its name only (0166) is gated by its name. 0179's
   suite uses "Retroviral screening" as its gated name-only result.
   lab-api's `discussion-suite-fixtures.spec.ts` checks every fixture the
   suite calls sensitive against three gates: lab-api's
   `isGatedLabResult`, the patient query's SQL pattern and ehr-api's
   `isSensitiveTest`. It also checks that every other fixture is ordinary
   by name and code (Ola's call S1). "R.V.S." and other dotted initialisms
-  are gated by name only once 0155's list is live (#347, which releases
+  are gated by name only once 0165's list is live (#347, which releases
   before 0179); this tree's list does not gate them.
   `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then, so no name-only
   test reaches the patient before it.
-- The two services read a test's code alike once #347 (0155) is merged,
-  which releases first (Ola's call S3). lab-api already follows 0155's
+- The two services read a test's code alike once #347 (0165) is merged,
+  which releases first (Ola's call S3). lab-api already follows 0165's
   rule and never reads a facility test's UUID code (`HID-FACILITY`) as a
   test name. Until then this tree's ehr-api reads every code, that UUID
   included, against the names, so it holds back a superset of what lab-api
   gates. That is the safe direction: such a result stays out of the
-  patient chat, and the list does not offer it for a mark, until 0155's
+  patient chat, and the list does not offer it for a mark, until 0165's
   ehr-api is live. The same spec holds the two services to this.
 - The answer that cites a result ends with "Talk to your doctor about what
   this result means." (the server adds it, once). A later records answer in
@@ -14339,8 +14339,8 @@ call S2):
   "nextCursor": null }
 ```
 
-- `test`: a test ordered by its name only (0156) has both codes `null`, and
-  is gated by its name. A facility's own test (0155: code system
+- `test`: a test ordered by its name only (0166) has both codes `null`, and
+  is gated by its name. A facility's own test (0165: code system
   `HID-FACILITY` and the item's UUID) is gated by its name only; its UUID is
   never read as a test name.
 - `discussion`: the latest event on that version, or `null` when there is

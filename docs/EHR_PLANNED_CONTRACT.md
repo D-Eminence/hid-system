@@ -4084,7 +4084,7 @@ Release C (lane D). Size **L**:
 Akos items:
 - none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#158)
 
-Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after 0155-0159. The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
+Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after 0165-0169. The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
 
 Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. With 0179:
 - the patient chat reads a Lab result only from a finished visit (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
@@ -4146,8 +4146,8 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 
 ### Depends on
 
-- 0156 (#346, names only): a name-only test is held back by its name.
-- 0155 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list. It releases before 0179, and once it is merged the two services read a test's code alike. Until then ehr-api holds back a superset (a facility test whose UUID code reads as a sensitive name), the safe direction: such a result is not offered for a mark. "R.V.S." and other dotted initialisms are gated by name only once 0155's list is live, and `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then.
+- 0166 (#346, names only): a name-only test is held back by its name.
+- 0165 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list. It releases before 0179, and once it is merged the two services read a test's code alike. Until then ehr-api holds back a superset (a facility test whose UUID code reads as a sensitive name), the safe direction: such a result is not offered for a mark. "R.V.S." and other dotted initialisms are gated by name only once 0165's list is live, and `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then.
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4); should the patient chat stay off in production until 0179 ships (6).
 

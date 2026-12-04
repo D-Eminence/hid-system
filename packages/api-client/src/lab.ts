@@ -103,7 +103,7 @@ export type LabResultDiscussionEvent =
 export interface LabResultDiscussionItem {
   resultId: string;
   resultVersion: number;
-  /** A test ordered by its name only (0156) has both codes null. */
+  /** A test ordered by its name only (0166) has both codes null. */
   test: { codeSystem: string | null; code: string | null; name: string | null };
   releasedAt: string;
   gate: { sensitive: boolean; critical: boolean };

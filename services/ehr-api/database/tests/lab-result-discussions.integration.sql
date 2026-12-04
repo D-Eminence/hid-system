@@ -14,7 +14,7 @@
 --       transfer, section 9), its
 --       foreign keys (the one to identity.patients kept: ID-8b's "kept"),
 --       EXECUTE for the Lab and schema test runtimes only, lab.result.discuss
---       for doctor and clinician only, 0179's three audit rows; 0156's two
+--       for doctor and clinician only, 0179's three audit rows; 0166's two
 --       pair CHECKs by definition and the four code columns nullable; who
 --       wrote a row (the addendum 7311399070): actor_kind text not null
 --       default 'staff', the three actor ids nullable, the actor CHECK by
@@ -23,16 +23,16 @@
 --       two that write it writing 'staff'; no runtime role may insert, and
 --       none is a MEMBER of the owner, with or without INHERIT, so none may
 --       SET ROLE to it);
---    2. the header's removal (before 0156's undo): with no event recorded it
+--    2. the header's removal (before 0166's undo): with no event recorded it
 --       takes 0179 out whole (policy, functions, table, role rows,
---       permission, ledger row) and 0156's step 0a no longer stops on 0179;
+--       permission, ledger row) and 0166's step 0a no longer stops on 0179;
 --       0179 then applies again, as written; and each of the header's two
 --       blocks takes every lock it needs first, NOWAIT: while another
 --       session reads identity.patients the removal refuses at once (A2b),
 --       and while one holds it the undo does (A2c), nothing changed;
 --    3. pg_locks before commit against the header's Locks paragraph: every
 --       table 0179 locks, at the strongest mode held, and nothing else;
---    4. the preconditions refuse, nothing applied: 0156's pair CHECK gone or
+--    4. the preconditions refuse, nothing applied: 0166's pair CHECK gone or
 --       printed otherwise, a code column NOT NULL again, the encounter's
 --       imported_paper_records nullable, a pinned body replaced, a row of
 --       lab.result.discuss (inactive) already there, a doctor code
@@ -53,9 +53,9 @@
 --    records visits, signed and unsigned, never finished (also under a
 --    NOSUPERUSER NOBYPASSRLS owner, and finished under #177's predicate, so
 --    the change is what keeps them out); a name-only "Retroviral screening"
---    result (0156) listed with its codes null, marked, withdrawn; a
+--    result (0166) listed with its codes null, marked, withdrawn; a
 --    name-only "Full blood count" from a finished visit ("R.V.S." and other
---    dotted initials are gated by name only once 0155's list is live, which
+--    dotted initials are gated by name only once 0165's list is live, which
 --    releases before 0179, and LAB_REQUEST_NAME_ONLY_ENABLED stays off until
 --    then); marks, withdrawals, the list, the table; the page-bounded gate
 --    answers exactly as the gate over every result did (f44e264a), for all
@@ -302,7 +302,7 @@ select pg_temp.expect('A1i 0179''s audit rows: the system actor, no person, the 
                            then 'system only, no account, membership, facility or patient, source hid-0179'
                            else 'not as 0179 writes them' end
                  from audit.events event_row where event_row.correlation_id = '0179-lab-result-discussions'));
-select pg_temp.expect('A1j 0156 under it: the four code columns nullable, the two pair CHECKs by definition',
+select pg_temp.expect('A1j 0166 under it: the four code columns nullable, the two pair CHECKs by definition',
   'code null | code_system null | test_code null | test_code_system null | '
   || 'order_route_result_reports_test_code_pair_ck CHECK (((test_code_system IS NULL) = (test_code IS NULL))) | '
   || 'work_item_requested_tests_code_pair_ck CHECK (((code_system IS NULL) = (code IS NULL)))',
@@ -379,8 +379,8 @@ select pg_temp.expect('A1m no runtime path writes a system row: the two commands
                                                   where oid = 'lab.result_discussion_events'::regclass), 'MEMBER')),
               'none'));
 
--- A2. The header's removal, before 0156's undo (as the tables' owner, the block's body word for word). With no
--- event recorded it takes 0179 out whole; 0156's step 0a (its header's block, word for word as 0156's suite runs
+-- A2. The header's removal, before 0166's undo (as the tables' owner, the block's body word for word). With no
+-- event recorded it takes 0179 out whole; 0166's step 0a (its header's block, word for word as 0166's suite runs
 -- it) then no longer stops on 0179, and 0179 applies again as written.
 create function pg_temp.remove_0179() returns void language plpgsql as $remove0179$
 begin
@@ -392,13 +392,13 @@ begin
   if exists (select 1 from lab.result_discussion_events) then
     raise exception using errcode = '55000',
       message = 'remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, '
-        || 'and 0156 is not undone';
+        || 'and 0166 is not undone';
   end if;
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
     purpose_of_use, reason, provenance, source_system, details)
   select 'remove-0179-lab-result-discussions', 'system', 'auth.role-permission.remove', 'success',
          'role-permission', grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations',
-         'Owner-signed removal of 0179 before 0156''s undo', 'migration', 'hid-0179-undo',
+         'Owner-signed removal of 0179 before 0166''s undo', 'migration', 'hid-0179-undo',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
            'migration', '0179', 'undo', true)
     from auth.role_permissions grant_row
@@ -415,22 +415,22 @@ begin
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id,
     purpose_of_use, reason, provenance, source_system, details)
   values ('remove-0179-lab-result-discussions', 'system', 'auth.permission.remove', 'success', 'permission',
-    'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0179 before 0156''s undo',
+    'lab.result.discuss', 'healthcare-operations', 'Owner-signed removal of 0179 before 0166''s undo',
     'migration', 'hid-0179-undo',
     jsonb_build_object('permissionCode', 'lab.result.discuss', 'migration', '0179', 'undo', true));
   delete from auth.permissions where code = 'lab.result.discuss';
   delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';
 end
 $remove0179$;
--- 0156's step 0a, the body of 0156's header block (dry-run-attempts.test.mjs compares 0156's suite's copy with it).
-create function pg_temp.undo_0156_step_0a() returns void language plpgsql as $undo0156$
+-- 0166's step 0a, the body of 0166's header block (dry-run-attempts.test.mjs compares 0166's suite's copy with it).
+create function pg_temp.undo_0166_step_0a() returns void language plpgsql as $undo0166$
 declare
   later text;
 begin
   select string_agg(ledger.version, ', ' order by ledger.version) into later
     from migration.schema_migrations ledger
-   where ledger.version > '0156_name_only_lab_tests_and_diagnoses.sql'
-     and (left(ledger.version, 4) in ('0158', '0179', '0180')
+   where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
+     and (left(ledger.version, 4) in ('0169', '0179', '0180')
           or ledger.version like '%\_lab\_request\_groups.sql')
      and not (ledger.version like '%\_lab\_request\_groups.sql'
               and to_regprocedure('ehr.lab_request_group_fixed()') is null
@@ -442,12 +442,12 @@ begin
                   = 'efac15072e0a6e68dff199026ff6f73e');
   if later is not null then
     raise exception using errcode = '55000',
-      message = 'undo 0156: ' || later || ' needs 0156; undo it first, or do not undo 0156';
+      message = 'undo 0166: ' || later || ' needs 0166; undo it first, or do not undo 0166';
   end if;
 end
-$undo0156$;
+$undo0166$;
 grant execute on function pg_temp.remove_0179() to public;
-grant execute on function pg_temp.undo_0156_step_0a() to public;
+grant execute on function pg_temp.undo_0166_step_0a() to public;
 -- The header's undo (run in C), the block's body word for word.
 create function pg_temp.undo_0179() returns void language plpgsql as $undo0179$
 declare
@@ -519,12 +519,12 @@ savepoint removal;
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
 values ('0179_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
 \endif
-select pg_temp.outcome('select pg_temp.undo_0156_step_0a()') as q179_step0a_before \gset
+select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q179_step0a_before \gset
 set local role :"q179_owner";
 select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removed \gset
 reset role;
 select pg_temp.made() as q179_made_removed \gset
-select pg_temp.outcome('select pg_temp.undo_0156_step_0a()') as q179_step0a_after \gset
+select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q179_step0a_after \gset
 select (select count(*) from migration.schema_migrations where version = '0179_lab_result_discussions.sql')
        || ' ledger row, ' || (select count(*) from audit.events where correlation_id = 'remove-0179-lab-result-discussions')
        || ' audit rows' as q179_removal_rows \gset
@@ -534,9 +534,9 @@ set local role :"q179_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 reset role;
-select pg_temp.expect('A2 the removal: 0156''s step 0a stopped on 0179, then 0179 is out whole (its ledger row too) '
+select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0179, then 0179 is out whole (its ledger row too) '
   || 'and step 0a passes; 0179 applies again exactly as the runner made it',
-  '55000 undo 0156: 0179_lab_result_discussions.sql needs 0156; undo it first, or do not undo 0156 | ok | '
+  '55000 undo 0166: 0179_lab_result_discussions.sql needs 0166; undo it first, or do not undo 0166 | ok | '
   || 'table none | functions 0 | policy 0 | permission 0 | role rows 0 | ok | 0 ledger row, 3 audit rows | '
   || 'applied | as made',
   :'q179_step0a_before' || ' | ' || :'q179_removed' || ' | ' || :'q179_made_removed' || ' | ' || :'q179_step0a_after'
@@ -686,8 +686,8 @@ set local role :"q179_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
-select pg_temp.expect('A4a 0156''s pair CHECK on the routed reports gone: 0156 is the marker',
-  '55000 0179: 0001-0154 and 0156 must be applied first | table none',
+select pg_temp.expect('A4a 0166''s pair CHECK on the routed reports gone: 0166 is the marker',
+  '55000 0179: 0001-0154 and 0166 must be applied first | table none',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || 'table ' || coalesce(to_regclass('lab.result_discussion_events_q179_kept')::text, 'none'));
 savepoint tamper;
@@ -700,8 +700,8 @@ set local role :"q179_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
-select pg_temp.expect('A4b 0156''s pair CHECK on the requested tests printed otherwise (section 1b, under the locks)',
-  '55000 0179: 0156''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not as 0156 '
+select pg_temp.expect('A4b 0166''s pair CHECK on the requested tests printed otherwise (section 1b, under the locks)',
+  '55000 0179: 0166''s pair CHECKs on lab.work_item_requested_tests and lab.order_route_result_reports are not as 0166 '
   || 'made them',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
@@ -713,8 +713,8 @@ set local role :"q179_owner";
 \set ON_ERROR_STOP on
 \set QUIET off
 rollback to savepoint tamper;
-select pg_temp.expect('A4c a code column NOT NULL again (0156''s nullable pair pinned)',
-  '55000 0179: an object this migration relies on differs from 0001-0154 and 0156: lab.order_route_result_reports.test_code',
+select pg_temp.expect('A4c a code column NOT NULL again (0166''s nullable pair pinned)',
+  '55000 0179: an object this migration relies on differs from 0001-0154 and 0166: lab.order_route_result_reports.test_code',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
 select pg_temp.before_0179();
@@ -726,7 +726,7 @@ set local role :"q179_owner";
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4d the encounter''s imported_paper_records nullable (D-F reads it, pinned boolean NOT NULL)',
-  '55000 0179: an object this migration relies on differs from 0001-0154 and 0156: ehr.encounters.imported_paper_records',
+  '55000 0179: an object this migration relies on differs from 0001-0154 and 0166: ehr.encounters.imported_paper_records',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 savepoint tamper;
 select pg_temp.before_0179();
@@ -740,7 +740,7 @@ set local role :"q179_owner";
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4e a pinned body replaced (platform.current_facility_id)',
-  '55000 0179: a function this migration relies on differs from 0001-0154 and 0156: platform.current_facility_id()',
+  '55000 0179: a function this migration relies on differs from 0001-0154 and 0166: platform.current_facility_id()',
   -- The message ends with the md5 found.
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), ' md5 [0-9a-f]{32}$', ''));
 savepoint tamper;
@@ -797,8 +797,9 @@ select pg_temp.expect('A4j a runtime role that may SET ROLE to the owner without
                              from regexp_split_to_table(substr(outcome, 33), '; ') item)
                   else outcome end
         from pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') outcome));
--- The tolerant check: a code a later file adds to both roles (as 0160, 0162, 0169, 0173 and 0177 do), here a
--- stand-in code; 0179 applies, and each role's codes after are its codes before plus lab.result.discuss.
+-- The tolerant check: a code a later file adds to both roles (as 0155, 0157 and 0164, releases H and I, do, and 0173
+-- and 0177), here a stand-in code; 0179 applies, and each role's codes after are its codes before plus
+-- lab.result.discuss.
 savepoint tamper;
 select pg_temp.before_0179();
 insert into auth.permissions (code, description) values ('q179.sprint.stand-in', 'A stand-in for a sprint file''s code');
@@ -955,7 +956,7 @@ select pg_temp.lrd_id(1008, g.n), pg_temp.lrd_id(1006, g.patient), pg_temp.lrd_i
 -- and released 1..released; an invalidation of the last released version.
 -- imported: the encounter is the patient's "Imported paper records" visit at
 -- that facility (0113's shape: type other, completed, ended when started);
--- name_only: the test by its name, every code pair null (0156).
+-- name_only: the test by its name, every code pair null (0166).
 create function pg_temp.lrd_chain(n integer, patient integer, lab_facility integer, ordering_facility integer,
   encounter_status text, request_status text, route integer, released integer, current_version integer,
   flag text, invalidated boolean, test_name text, imported boolean default false, name_only boolean default false)
@@ -1116,7 +1117,7 @@ select pg_temp.lrd_report(7, 'released', 1), pg_temp.lrd_report(8, 'released', 1
 -- Patient PC (the note's changes): an Imported paper records visit at FA with no signed note (31) and one at FC with
 -- a signed note (32), each with a released result; two name-only tests from finished visits, "Retroviral screening"
 -- (33; a sensitive name, gated by lab-api by its name: "R.V.S." and other dotted initials are gated by name only once
--- 0155's list is live, which releases before 0179, and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then) and "Full
+-- 0165's list is live, which releases before 0179, and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then) and "Full
 -- blood count" (34); and an ordinary finished visit (35).
 select pg_temp.lrd_chain(31, 3, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin', true);
 select pg_temp.lrd_chain(32, 3, 3, 3, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin', true);
@@ -1729,7 +1730,7 @@ select pg_temp.lrd_case('W7 routed withdrawal by the ordering facility', 'ok',
 
 -- 5b. The note's changes, for patient PC. D-F: an Imported paper records visit is never finished, signed or not
 -- (the predicate, not row-level security; under a NOSUPERUSER NOBYPASSRLS owner in section 9, where #177's
--- predicate is shown to call both finished). A name-only result (0156): listed with both codes null and its name,
+-- predicate is shown to call both finished). A name-only result (0166): listed with both codes null and its name,
 -- gated like any other result (lab-api's gate reads a null code as '' and matches the name), marked and withdrawn.
 select pg_temp.as_patient(3);
 select pg_temp.lrd_case('F1 an Imported paper records visit, no signed note: not finished', 'ok',
@@ -2407,7 +2408,7 @@ select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removal_refused \
 reset role;
 rollback to savepoint removal_refused;
 select pg_temp.expect('C4 the removal with events recorded: refused, nothing changed',
-  '55000 remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, and 0156 is not '
+  '55000 remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, and 0166 is not '
   || 'undone | table lab.result_discussion_events | functions 6 | policy 1 | permission 1 | role rows 2',
   :'q179_removal_refused' || ' | ' || pg_temp.made());
 

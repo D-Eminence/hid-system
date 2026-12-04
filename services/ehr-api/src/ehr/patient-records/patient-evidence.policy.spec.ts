@@ -675,7 +675,7 @@ describe('"Discussed with the patient": the mark on Lab results (0179)', () => {
       lab('Haemoglobin', { recordedFlag: 'normal', _discussed: true })])).toHaveLength(3);
   });
 
-  it('gates a name-only test (0156, both codes null) by its name', () => {
+  it('gates a name-only test (0166, both codes null) by its name', () => {
     expect(clean([lab('Retroviral screening', {}, null, null)])).toEqual([]);
     expect(one(lab('Retroviral screening', { _discussed: true }, null, null)).fields).toMatchObject({ codeSystem: null, code: null });
     expect(clean([lab('Full blood count', {}, null, null)])).toHaveLength(1);

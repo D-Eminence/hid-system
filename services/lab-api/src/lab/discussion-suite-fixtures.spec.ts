@@ -9,7 +9,7 @@ import { isGatedLabResult, LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SEN
  * query's SQL pattern) and by ehr-api's isSensitiveTest; every other fixture of
  * the suite is ordinary to all three. This tree's list gates "Retroviral
  * screening" and the undotted "RVS"; "R.V.S." and other dotted initials are
- * gated by name only once 0155's list is live (#347, which releases before
+ * gated by name only once 0165's list is live (#347, which releases before
  * 0179), and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then.
  */
 // ehr-api's policy itself (it imports only its own types file), loaded by its path so lab-api's compile never takes it in.
@@ -35,7 +35,7 @@ const sqlGated = (name: string | null, code: string | null, system: string | nul
   || flag === 'critical_candidate';
 
 describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and ehr-api alike (Ola\'s call S1)', () => {
-  // lrd_chain writes the requested test with LOINC 718-7, or both codes null for a name-only test (0156);
+  // lrd_chain writes the requested test with LOINC 718-7, or both codes null for a name-only test (0166);
   // lrd_report writes a routed report "Routed Test <n>", LOINC 718-7.
   const codes = (chain: Chain) => chain.nameOnly ? { system: null, code: null } : { system: 'http://loinc.org', code: '718-7' };
 
@@ -86,19 +86,19 @@ describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and eh
         'http://loinc.org', 'normal').sensitive).toBe(false);
   });
 
-  it('gates "RVS" and "Retroviral screening" by name in this tree; "R.V.S." waits for 0155\'s list', () => {
+  it('gates "RVS" and "Retroviral screening" by name in this tree; "R.V.S." waits for 0165\'s list', () => {
     for (const name of ['RVS', 'Retroviral screening']) {
       expect([name, isGatedLabResult(name, null, null, 'normal').sensitive, sqlPattern.test(name), isSensitiveTest(name, null, null)])
         .toEqual([name, true, true, true]);
     }
-    // Not this tree's list: once 0155 (#347) is merged, which releases before 0179, its list gates it.
+    // Not this tree's list: once 0165 (#347) is merged, which releases before 0179, its list gates it.
     expect([isGatedLabResult('R.V.S.', null, null, 'normal').sensitive, sqlPattern.test('R.V.S.'), isSensitiveTest('R.V.S.', null, null)])
       .toEqual([false, false, false]);
   });
 });
 
-describe('ehr-api and lab-api read a test\'s code alike once #347 (0155) is merged, which releases first; until then ehr-api holds back a superset (Ola\'s call S3)', () => {
-  // A facility's own test (0155): code system HID-FACILITY and the item's UUID; "cd4a" is one of its letter groups.
+describe('ehr-api and lab-api read a test\'s code alike once #347 (0165) is merged, which releases first; until then ehr-api holds back a superset (Ola\'s call S3)', () => {
+  // A facility's own test (0165): code system HID-FACILITY and the item's UUID; "cd4a" is one of its letter groups.
   const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
 
   it('agrees on names, LOINC codes and local codes read against the names', () => {

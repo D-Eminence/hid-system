@@ -522,9 +522,9 @@ role bootstrap, which otherwise fails (42883).
 
 ## Before 0179: "Discussed with the patient" (pre-sign count, the hold, the undo)
 
-0179 (a port of #177's 0107, built on 0156) adds the clinician's "Discussed with the patient" mark for released Lab
+0179 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
 results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
-roles. It ships in a release of its own, after 0155-0159, then lab-api (its patient query needs 0179's gate; before
+roles. It ships in a release of its own, after 0165-0169, then lab-api (its patient query needs 0179's gate; before
 0179 that query fails and the patient chat treats Lab as unavailable), then ehr-api, then the health website.
 
 **Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
@@ -579,11 +579,11 @@ owner needs no step for it; the rehearsal's suite moves them to a fresh NOSUPERU
 still answers. No runtime role is a member of the owner, with or without INHERIT (0179 checks both before and after),
 so the policy admits the owner alone.
 
-**With 0156's undo.** 0156's undo refuses while 0179's ledger row is there. Before 0156's undo, and only while no mark
+**With 0166's undo.** 0166's undo refuses while 0179's ledger row is there. Before 0166's undo, and only while no mark
 or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
 the ledger row; each change audited), taking every lock first, NOWAIT: `lab.work_items`, the event table,
 `lab.result_releases`, `identity.facilities`, `identity.staff_facility_memberships` and `identity.patients` at ACCESS
 EXCLUSIVE until it commits, so registration, every staff request that checks a membership, every patient session, all
 Lab work and both chats wait for it (run it at a quiet time; busy, it refuses with nothing changed); then 0179's lines
 leave `runtime-grants.sql` before the next role bootstrap
-(which otherwise fails, 42883), and then 0156's undo runs. Once any event is recorded, 0179 stays and 0156 is not undone.
+(which otherwise fails, 42883), and then 0166's undo runs. Once any event is recorded, 0179 stays and 0166 is not undone.

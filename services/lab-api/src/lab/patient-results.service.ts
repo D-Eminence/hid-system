@@ -150,18 +150,18 @@ const SENSITIVE_TEST=new RegExp(SENSITIVE_TEST_SQL_PATTERN,'i');
 const LOINC_SYSTEM=new RegExp(LOINC_SYSTEM_SQL_PATTERN,'i');
 const LOINC_CODES=new Set<string>(SENSITIVE_LOINC_CODES);
 const text=(value:unknown)=>typeof value==='string'?value:'';
-/** A facility's own test (0155): code system HID-FACILITY and the item's id, a UUID that means nothing. */
+/** A facility's own test (0165): code system HID-FACILITY and the item's id, a UUID that means nothing. */
 const FACILITY_ITEM_CODE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Whether a released result is held back from the patient chat until a
  * clinician marks it "Discussed with the patient" (0179, D-B): a sensitive
  * test or a critical result (abnormal flag critical_candidate), judged on the
  * last released version. The test is read as ehr-api's isSensitiveTest reads
- * it under 0155's rule (#347, which releases before 0179; until it is merged
+ * it under 0165's rule (#347, which releases before 0179; until it is merged
  * this tree's ehr-api also reads a facility test's UUID code against the
  * names, so it holds back a superset, the safe direction), so every result
  * either service holds back can be marked:
- * the name, then the code against the same names (a name-only test, 0156, has
+ * the name, then the code against the same names (a name-only test, 0166, has
  * both codes null, read as '', so its name alone decides), except a facility
  * test's UUID code under HID-FACILITY, which is never read as a name ("cd4a"
  * in a UUID is not CD4), and a listed LOINC code under LOINC. The list is the

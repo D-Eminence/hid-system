@@ -146,7 +146,7 @@ describe('"Discussed with the patient": finished visits only, and the mark (0179
     expect(STAFF_LAB_QUERY).not.toMatch(/patient_self_result_gates|_discussed|finished_visit|critical_candidate/);
   });
 
-  it('reads a name-only test (0156) by its name: both codes null are read as empty', () => {
+  it('reads a name-only test (0166) by its name: both codes null are read as empty', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain("btrim(coalesce(t.code_system,''))");
     expect(PATIENT_SELF_LAB_QUERY).toContain("btrim(coalesce(t.code,''))");
     expect(isGatedLabResult('Retroviral screening', null, null, 'normal')).toEqual({ sensitive: true, critical: false });
@@ -156,7 +156,7 @@ describe('"Discussed with the patient": finished visits only, and the mark (0179
 });
 
 describe('isGatedLabResult: what the clinician may mark (0179, D-B)', () => {
-  // A facility test's code (0155): HID-FACILITY and the item's UUID. "cd4a" is one of its letter groups.
+  // A facility test's code (0165): HID-FACILITY and the item's UUID. "cd4a" is one of its letter groups.
   const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
 
   it('gates a sensitive test by name or LOINC code, and a critical result, on the last released version', () => {
@@ -178,7 +178,7 @@ describe('isGatedLabResult: what the clinician may mark (0179, D-B)', () => {
     expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/btrim\(coalesce\(t\.code,''\)\) ~\*/);
   });
 
-  it('never reads a facility test\'s UUID code under HID-FACILITY as a name (0155\'s rule): only its name gates it', () => {
+  it('never reads a facility test\'s UUID code under HID-FACILITY as a name (0165\'s rule): only its name gates it', () => {
     for (const system of ['HID-FACILITY', ' hid-facility ', 'Hid-Facility'])
       expect([system, isGatedLabResult('Full blood count', FACILITY_CODE, system, 'normal')]).toEqual([system, { sensitive: false, critical: false }]);
     expect(isGatedLabResult('Full blood count', ` ${FACILITY_CODE.toUpperCase()} `, 'HID-FACILITY', null).sensitive).toBe(false);
