@@ -40,6 +40,7 @@ void bootstrap().catch((error: unknown) => {
     event: 'event_dispatcher.startup_failed', code: configuration ? 'INVALID_CONFIGURATION' : 'STARTUP_FAILED',
     acceptingDispatch: false }) + '\n');
   process.exitCode = 1;
-  captureServerError(error);
+  // A configuration refusal is named by its code; anything else (a defect or a dependency at boot) is a crash.
+  if (!configuration) captureServerError(error);
   void flushErrorReporting();
 });

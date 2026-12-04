@@ -1,4 +1,5 @@
 import type { ErrorEvent, Event, EventHint, Exception, StackFrame } from '@sentry/node';
+import { TAG_RULES } from './tags';
 
 /**
  * Privacy allowlist for backend error events.
@@ -10,7 +11,13 @@ import type { ErrorEvent, Event, EventHint, Exception, StackFrame } from '@sentr
  * local variables and source context, so none of those are ever copied.
  */
 
-export const ALLOWED_TAGS = ['service', 'release_id', 'route'] as const;
+/**
+ * Tag names an event may carry. Each value must also match its rule in
+ * tags.ts (a route template, a fixed code, a SQLSTATE), or the tag is
+ * dropped. There is no correlation id (a join key to a patient's request)
+ * and no status (only unexpected 500s and crashes are sent).
+ */
+export const ALLOWED_TAGS = ['service', 'release_id', 'route', 'code', 'sqlstate'] as const;
 
 const LEVELS = new Set(['fatal', 'error', 'warning', 'log', 'info', 'debug']);
 const MAX_TAG_LENGTH = 200;
@@ -233,7 +240,7 @@ export function scrubEvent(event: Event | ErrorEvent | null | undefined, hint?: 
   for (const key of ALLOWED_TAGS) {
     const value = (inputTags as Record<string, unknown>)[key];
     const text = safeString(value, MAX_TAG_LENGTH);
-    if (text !== undefined) tags[key] = text;
+    if (text !== undefined && TAG_RULES[key](text)) tags[key] = text;
   }
   if (Object.keys(tags).length > 0) out.tags = tags;
 
