@@ -1644,8 +1644,11 @@ most 200 items: open work first, oldest first, then done work, newest first.
 Lab work is open while any test it asks for has no released result at its
 current version (or that result is marked entered in error); a work item with
 no requested test is open. Pharmacy work is open while it has no dispensing;
-a reversed dispensing counts as done, because a work item takes one dispensing
-only and cannot be dispensed again. Earlier backends answered the 200 oldest items
+a reversed dispensing counts as done, because a reversed fill still counts and
+the item cannot be dispensed again, unless a refill is open (ORD-12: while
+pharmacy-api's `PRESCRIPTION_REFILLS_ENABLED` is on, an own item with a refill
+open is open work too, after the items waiting for their first fill; one row
+per item whatever its fills; see "ORD-12. Prescription refills"). Earlier backends answered the 200 oldest items
 the member could read whatever their state, so a busy facility stopped seeing
 new work. The open-first order changed no field of the answer and no audit row.
 
@@ -1797,11 +1800,12 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which the gateway replaces with its own
-`UPSTREAM_UNAVAILABLE` (as it does every 502, 503 and 504), so the browser
-cannot tell the two apart. ehr-api logs only the category (for example
-`timeout`, `model_answer_cut_off`, `model_request_failed` with the provider's
-status), the audience and the correlation ID, never the question, record text,
+answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
+it (the gateway passes ehr-api's own 503s through: "What the website gets",
+under Q108). Only when ehr-api is down or past the gateway's read timeout does
+the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
+the category (for example `timeout`, `model_answer_cut_off`,
+`model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
 the model's words or an error message.
 
 ## 18. API Documentation
@@ -4106,7 +4110,8 @@ confirm OCR jobs, never publishes. Only the answer changes.
    clinician with access to this patient to publish it." Nothing is written.
 
 A Migrate staff member working under the cover, with direct-care read access
-(an approval, Access PIN or share) but no direct-care write, now sees step 4
+(an approval or a share; an Access PIN too until 0122, which made a PIN read
+and write for 24 hours) but no direct-care write, now sees step 4
 instead of the 404 they got before. The cover never publishes; since 0113 the
 patient's dedicated records-processing grant publishes an EHR reading as a
 draft (section 42), checked between steps 3 and 4.
@@ -5236,9 +5241,11 @@ outreach-api waits up to 20 seconds for Identity on start and confirm (start sen
 Owner decision (10 Nov 2026, relayed by Ola, clinical owner): a patient's
 Access PIN gives the staff member who enters it read AND write access to all
 of that patient's records for exactly 24 hours (1440 minutes), whatever
-duration is asked, for the same staff roles as today, with no separate "Ask
-for more access". 0122 is unsigned until the owner signs its declaration
-(`reviewed_by` stays empty). Written as 0121 (hid-system#208), renumbered
+duration is asked, for the same staff roles as today (doctor, clinician and
+nurse: the roles that hold `identity.patient-access-pin.verify`, set by 0033
+and checked by the release rehearsal), with no separate "Ask for more
+access". The owner signed 0122 on 17 Nov 2026 (Q84), and it was released with
+0123 (hid-system#253). Written as 0121 (hid-system#208), renumbered
 0120 by the release order on 2026-11-11, and renumbered 0122 on 2026-11-17
 on staging 91e9fb0a, where 0001-0121 are applied (0120 and 0121 are the
 outreach migrations, section 50 and its read-once follow-up, live in
@@ -5272,7 +5279,10 @@ and requires the payload's `scope`, when present, to be the grant's.
 name the migration said "0121", the number it was written under, then
 "0120", and say 0122 since 17 Nov 2026, changed before the declaration was
 signed, so the md5 is that of the body as renumbered); its signature, result, owner, SECURITY DEFINER, search_path and ACL
-are unchanged. Every other rule is kept: the
+are unchanged. 0123 (section 52), released with it, replaces this function
+again to add the sealed QA tenant boundary: one line, nothing else. From 0123
+on, the live body md5 is `6f44fc5433a8e2ddf1febbb711c88037`, the value 0123's
+post-check and `sealed-demo-tenant.integration.sql` pin. Every other rule is kept: the
 permission, direct care only, the exact active membership, the failure
 windows and locks (0075), the sealed demo boundary (0098), the denial answers
 (`verified: false`) and their audit rows.
@@ -5308,6 +5318,13 @@ A staff member whose role loses `identity.patient-access-pin.verify` keeps a
 PIN grant they already have until it ends (24 hours after it was made), unless the
 patient ends it, turns the PIN off, or the membership at that facility ends:
 `has_active_consent_grant` checks the membership, not the permission.
+
+Re-running 0122 by hand on a database where 0123 is applied refuses with
+"0122: a function this migration relies on differs from 0001-0108:
+identity.access_patient_with_pin(text,text,integer) md5 6f44fc54...", and
+nothing is applied. There it means 0122 is already applied and 0123 changed
+the body since, not that the database has drifted. The runner never re-runs
+an applied migration.
 
 To undo: a follow-up migration that puts back 0098's body (60 minutes,
 `read_records`) and narrows the two PIN constraints again, after every
@@ -5349,6 +5366,8 @@ per role:
 | `outreach@healthidentitydirectory.com` | no membership: starts the QA Outreach group |
 | `frontdesk@healthidentitydirectory.com` | receptionist (front desk) at QA Hospital; added by 0151 (QA-2, below) |
 | `nurse@healthidentitydirectory.com` | nurse at QA Hospital; added by 0151 (QA-2, below) |
+| `cashier@healthidentitydirectory.com` | cashier at QA Hospital; added by 0157 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
+| `billing@healthidentitydirectory.com` | billing_officer at QA Hospital; added by 0157 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
 
 Two patient logins: `patient1@healthidentitydirectory.com` (`HID-ZQAAAAA2`, QA
 Patient One) and `patient2@healthidentitydirectory.com` (`HID-ZQAAAAA3`, QA Patient
@@ -5442,6 +5461,10 @@ memberships whose permissions fit the product of the site:
 | `pharmacy.` | `pharmacy.work-item.read`, `pharmacy.dispensing.read` (pharmacy roles), or `organization.manage` |
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
 | `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles), or `organization.manage` |
+
+The billing roles (cashier and billing officer, 0157) hold none of these
+codes. They have their own rule, "Billing roles follow the facility's type"
+below.
 
 Each staff site is for its own job (owner decision Q97, "Q97 A", 17 November
 2026): a membership that holds `ehr.encounter.write` without
@@ -5562,6 +5585,48 @@ and the lab, pharmacy and outreach roles are unchanged, at any organisation:
 a hospital receptionist, for example, is still admitted on `migrate.`.
 `product-gate.spec.ts` pins these answers; the database suite
 `organization-staff-kinds.integration.sql` pins the function's.
+
+#### Billing roles follow the facility's type (owner decision of 2 December 2026)
+
+Owner decision, verbatim: "1A and migrate too cause we want to be able
+charge per scans".
+
+The cashier and the billing officer (0157, BILL-5) hold only `billing.*`
+codes, so no rule above admits them. The seeds also give
+`billing.bill.read` and `billing.payment.record` to other roles for their own
+work: the receptionist, lab and pharmacist hold both, and the administrators
+hold `billing.bill.read`.
+
+So the gate admits by a billing code only a **billing membership**. A
+membership is a billing membership when all three hold:
+- it holds `billing.bill.read` or `billing.payment.record`;
+- it holds no code that any site above admits a job by (the codes in the
+  first table, and the lab and pharmacy own-job codes);
+- it is not an administrator's.
+
+| The organisation's recorded kinds | A billing membership is admitted on |
+| --- | --- |
+| none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
+| anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
+
+A billing membership is never admitted on `outreach.`.
+
+A billing role held beside another job adds no site, because the other job
+already holds the cashier's codes:
+- a receptionist who is also a cashier keeps `ehr.` and `migrate.`;
+- a hospital lab scientist who is also a cashier keeps `lab.`, and a hospital
+  pharmacist keeps `pharmacy.` (Q97; owner decision 4B).
+
+At the sealed QA tenant, cashier@ and billing@ (QA Hospital) are admitted on
+`ehr.` and `migrate.` only.
+
+In product-gate.ts this rule is `billingMembership` and `billingProducts`.
+`facilityAdmittedOnProduct` admits a membership by the rules above, or else by
+`billingProducts`, which is empty for every other membership. So no other
+membership's sites change. `product-gate.spec.ts` pins this:
+- every seeded role at every kind of place;
+- both billing roles at each kind of place;
+- each billing role beside another role.
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
@@ -6833,10 +6898,11 @@ NIN_REGISTRATION_IN_PROGRESS`, the receptionist's own case.
 
 What the website gets. The public gateway answers every identity `502`, `503`
 and `504` itself (`gateway/nginx.conf.template`: `error_page 502 503 504 =
-@upstream_unavailable` for the whole server; `gateway/proxy-headers.conf`,
-included in `location ^~ /api/v1/identity/`, sets `proxy_intercept_errors
-on`). The browser receives `503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required
-platform service is temporarily unavailable.", with no `retryAfterSeconds`.
+@upstream_unavailable` for the server, which every location except ehr-api's
+keeps; `gateway/proxy-headers.conf`, included in `location ^~
+/api/v1/identity/`, sets `proxy_intercept_errors on`). The browser receives
+`503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required platform service is
+temporarily unavailable.", with no `retryAfterSeconds`.
 That includes the desk's `504 QOREID_TIMEOUT`, its `503
 NIN_PROVIDER_UNAVAILABLE` (the guard's `NIN_CHECK_UNAVAILABLE` among them)
 and `503 NIN_PROTECTION_UNAVAILABLE`, and `502
@@ -6850,6 +6916,26 @@ receptionist try again with the same `Idempotency-Key` (the guard and the
 stored answer mean a retry after QoreID answered is not charged again). On a
 `409` with `retryAfterSeconds` it shows the message and offers to try again
 after that time, with the same `Idempotency-Key`. It never retries on its own.
+
+ehr-api and Billing are different (owner Q299 A). Every gateway location that
+proxies to ehr-api (`= /api/v1/ehr`, `^~ /api/v1/ehr/` with its nested staff
+chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
+locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
+ehr-api's own `503` passes through with its own code and body
+(`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
+`PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
+UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
+the read timeout) and ehr-api's own, including the single lab request create's
+`502 LAB_HANDOFF_UNCONFIRMED` (EHR_PLANNED_CONTRACT.md), so behind the public
+gateway the browser receives `503 UPSTREAM_UNAVAILABLE` for it, as before Q299
+A. Q299 A passes through only `503`s. A website treats a `503` with a code it does not know as
+the general "unavailable". Identity, lab, pharmacy, OCR, outreach and support
+`502`/`503`/`504` stay intercepted. The gateway's own `503
+UPSTREAM_UNAVAILABLE` carries the server's security headers
+(`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`) and `Cache-Control: no-store`.
 
 ### Details refused before any check
 
@@ -7125,7 +7211,9 @@ Answer, newest first:
       "dateOfBirth": "1991-04-05",
       "createdAt": "2026-11-18T10:00:58.000Z",
       "updatedAt": "2026-11-18T10:05:58.000Z",
-      "createdByMe": true
+      "createdByMe": true,
+      "createdByMembershipId": "uuid",
+      "createdByName": "Ada Desk"
     }
   ],
   "nextCursor": null
@@ -7134,9 +7222,20 @@ Answer, newest first:
 
 The item has the same fields as `GET registration-cases/:caseId` (with
 `ninStatus` from ID-0; `patient` only once the case points at a patient), plus
-`fullName`, `dateOfBirth`, `createdAt`, `updatedAt` and `createdByMe`. No NIN
-digits are read or returned (not even the last four), and candidates are not
-listed; open one case for them.
+`fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
+`createdByMembershipId` (the membership at this facility that started the case,
+from `identity.registration_cases.created_by_membership_id`, 0011) and
+`createdByName`, that member's name by SX-9's rule: the login's display name,
+else the staff record's full name, trimmed, a blank name counting as unset;
+`null` once the login is deleted or when neither is set (a disabled or locked
+login is still named, as SX-9 names past staff). Only a name: no contact, account, role or
+licence of theirs is returned. The coordinator agreed it on #258 (25 Nov,
+21:20 UTC): approvers at the same facility may see the display name of the
+member who started a case, and the read needs no migration (Identity's runtime
+already reads `identity.staff_facility_memberships`, `identity.staff` and
+`auth.accounts`, none under row-level security). No NIN digits are read or
+returned (not even the last four), and candidates are not listed; open one
+case for them.
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
@@ -7158,8 +7257,10 @@ not null. Opening a row calls `GET registration-cases/:caseId`.
 
 `services/identity-api/src/identity/registration-case-list.spec.ts`: mine and
 facility views, another facility sees nothing, the refusal and its audit row,
-the success audit row, no NIN digits in the answer or the query, paging and
-bad cursors, and query parameters (a Health ID is refused). Those run on a
+the success audit row, no NIN digits in the answer or the query, who started
+each case (membership and name, `null` when the read gives no name, and no
+email, phone, licence or role read), paging and bad cursors, and query
+parameters (a Health ID is refused). Those run on a
 fake database; one test checks that the Postgres suite below runs the read
 the service sends, word for word.
 
@@ -7175,7 +7276,11 @@ A's list; `view=mine` shows only the member's own cases; the status filter;
 paging one case at a time through two cases with the same `created_at`, with
 the cursor's text in Africa/Lagos time; and `ninStatus` for a case with no
 patient yet (verified), a patient with a checked NIN (verified), a patient
-whose NIN was revoked (not verified) and one with none (not verified).
+whose NIN was revoked (not verified) and one with none (not verified); who
+started each case, by membership and by name, with the name rule: the
+display name first, trimmed, else the staff record's full name, no name when
+neither is set or once the login is deleted, and a disabled or locked login
+still named.
 
 `services/identity-api/src/identity/registration-case-list.http.spec.ts`
 (supertest, the real security guard, audit interceptor and the global
@@ -7477,7 +7582,7 @@ verbatim; 0205's name rule has JavaScript's marks and reserved words),
 Akos P1-10. OCR jobs no longer disappear when the page is left: the Migrate
 desk reads this facility's jobs, newest first, a page at a time, and shows
 who started each one by name. (The registration-case list is SX-10, lane A;
-it uses the same names route.)
+it carries the same name itself, as `createdByName`, by the same rule.)
 
 | Route (under `/api/v1`) | Who | Answer |
 | --- | --- | --- |
@@ -9398,7 +9503,11 @@ The card (every answer):
 ```
 
 - `stage`: `waiting`, `triage`, `ready`, `with_clinician` (open); `finished`, `left`, `cancelled` (closed).
-- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`.
+- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`; with APPT-1 (0155) also
+  `appointment` (checked in from this facility's appointment on its own day, see APPT-1 below); with ED-1 (0163) also
+  `emergency` (put on the emergency board from an emergency search, see ED-1 below).
+- `edAttendanceId` (ED-1, 0163): the open or decided emergency department record of the row, or null (also null on a
+  database without 0163). Show the row as "Emergency department" and link to the board.
 - `checkInDay`: the Lagos calendar day of the check-in. `chartBlocked`: an active deny directive covers this facility.
 - No clinical content. `patientId` opens the chart only through the usual consent check (PIN, approval or 0131's
   own-facility rule); the card itself gives no access.
@@ -9428,7 +9537,8 @@ facility (`ehr.encounter.write` and `ehr.note.write`). Answer 200 with the card.
 clinician or doctor who works at this facility."); 404 `VISIT_QUEUE_ENTRY_NOT_FOUND` (also another facility's row);
 409 `VISIT_QUEUE_ENTRY_CHANGED` ("Someone else changed this patient's place on the waiting list. Reload the list and
 try again."), `VISIT_QUEUE_ENTRY_CLOSED` ("This patient is no longer on the waiting list. Check them in again if they
-are back."). 503 `VISIT_QUEUE_UNAVAILABLE` on a database without 0135.
+are back."), `VISIT_QUEUE_ON_ED_BOARD` (once 0163 is applied and while `ED_BOARD_ENABLED` is on: the row's patient is
+on the emergency department board, whose own routes change it; see ED-1). 503 `VISIT_QUEUE_UNAVAILABLE` on a database without 0135.
 
 Audit, written by the database functions in the request's transaction (refusals included): `ehr.visit-queue.check-in`
 (success with the patient; denied with the internal refusal kind, naming the patient only when one was found and is
@@ -10120,9 +10230,11 @@ hospital's item in the same transaction ("sent elsewhere"):
 - A prescription has one item of this hospital's own and at most one
   route-backed item. Once it is sent elsewhere, only the route-backed item
   can be dispensed.
-- The database allows at most one dispensing across the two pharmacies,
-  whichever image asks. It refuses to dispense an item sent elsewhere with
-  23514 `PRESCRIPTION_SOURCE_NOT_DISPENSABLE`, DETAIL `sent_elsewhere`.
+- The database allows dispensing at one of the two pharmacies only,
+  whichever image asks (with ORD-12, 0154, the hospital's own item may take
+  refills after its first fill; a route-backed item takes one fill). It
+  refuses to dispense an item sent elsewhere with 23514
+  `PRESCRIPTION_SOURCE_NOT_DISPENSABLE`, DETAIL `sent_elsewhere`.
 - The item stays withdrawn whatever happens to the route. If the outside
   pharmacy declines it, the route lapses, or the clinician or the patient
   withdraws it, the prescription does not come back to this hospital's
@@ -10905,19 +11017,20 @@ change after 0148 (no backfill).
   seen. No audit or outbox row, and no change to the progress call.
 - `pharmacyStep` (ORD-4) stays `dispensed` or `dispensing_reversed`;
   `status`, `acceptedAt`, `version` and `dispensing` keep their meaning.
-- With ORD-12 (refills, 0152, provisional) "after dispensing" means after
+- With ORD-12 (refills, 0154, provisional) "after dispensing" means after
   the first fill, and `resumed` compares with the first fill's content. 0148
   pins `pharmacy.claim_prescription_dispensing()` (md5
   2c7f20d7c0df7c582bccc0291f452fdd), which sets `dispensed_at` only while it
-  is null and today refuses a second fill (23514
-  `PRESCRIPTION_SOURCE_NOT_DISPENSABLE`, DETAIL `not_claimed`), so ORD-12
-  replaces it, keeps `dispensed_at` as the first fill's and never clears it.
-  0148 merges before 0152, or is pinned again if ORD-12 lands first. Its
-  refills column follows the fingerprint's rule (below): a NOT NULL or
-  defaulted refills column must be left out; a nullable one needs nothing.
-  ORD-12 adds `refills_allowed` as a nullable column, so the trigger
-  function stays as it is. After any change, 0101's version check refuses
-  the next refill; ORD-12 decides what a refill after a change means.
+  is null and refuses a second fill (23514
+  `PRESCRIPTION_SOURCE_NOT_DISPENSABLE`, DETAIL `not_claimed`), so 0148 runs
+  before 0154, which replaces it and keeps `dispensed_at` as the first
+  fill's, never cleared. A refills column follows the fingerprint's rule
+  (below): a NOT NULL or defaulted one must be left out; a nullable one
+  needs nothing. 0154's `refills_allowed` is nullable, so it changes no
+  fingerprint and the trigger function is not replaced (an owner's repair
+  of the value after dispensing shows as `edited`). After any change, 0101's
+  version check refuses the next refill ("ORD-12. Prescription refills"
+  below).
 
 ### Work item answers
 
@@ -12390,9 +12503,20 @@ stored and no audit field changes.
   sees nothing. Each policy asks the marker once per statement, and is named
   to sort after the tables' other read policies, which PostgreSQL asks in
   reverse name order: inside the function, 0005's consent test is never
-  asked per row (a post-check holds the order). No `hid_` role but the owner
-  is a member of either table's owner (a post-check). The runtime roles' own
-  reads of these tables are unchanged.
+  asked per row (0143's post-check held the order when 0143 was applied).
+  Since 0154 (ORD-12, below), `prescriptions_scan_refills` sorts after
+  `prescriptions_scan_my_orders` on `ehr.prescriptions`, so it is asked
+  first there and 0143's policy second: outside 0154's two refill readers
+  it is one InitPlan per statement that answers false, so inside this
+  function the consent test is still never asked per row (measured on the
+  refills suite's fixture under a NOSUPERUSER NOBYPASSRLS owner, in another
+  facility's pharmacist's session with 0143's marker held: all 262
+  prescriptions read, the consent test asked 0 times, each marker's test
+  once). 0154's post-check and the refills
+  suite (case 1l) hold that no other read policy of `ehr.prescriptions`
+  sorts between the two. No `hid_` role but the owner is a member of either
+  table's owner (a post-check). The runtime roles' own reads of these tables
+  are unchanged.
 
 ### Screen notes
 
@@ -12656,3 +12780,1732 @@ when `dateOfBirthEstimated`, and "NIN Not Verified". On `sent_for_review`
 show the message and nobody else's details. After `identified`, offer
 "Verify NIN" (ID-6). Never show `firstName`/`lastName` of a record whose
 `recordKind` is `unknown`.
+
+## ORD-12. Prescription refills (migration 0154, provisional; not live until signed)
+
+Owner decision Q131 A of 19 November 2026 ("yes to refills"), built to the
+clinical owner's design note on hid-system#258 (Ola, 23 November 2026),
+Rahman's review of it and Ola's answers (both 23 November 2026; the answers
+win where they differ from the note), and to the clinical owner's decisions
+of 24 November 2026: D8 (the two refill readers read the prescriptions under
+a scan marker, "The refill scan marker" below), D9 (an expiry for refills:
+their last day, `ehr.prescription_refills_end_on` below) and D10
+(confirmations: with refills the duration is how long one fill lasts;
+refills need 0125's setting on; the open refills' 3-second limit stays as a
+guard). The planned contract's ORD-12 section is the spec. Migration 0154
+needs 0001-0146 and 0148 applied and checks that in its section 0; its
+number is provisional (the next after 0148-0153), and nothing here is live
+until the owner signs the declaration that names it. The services' part
+(ehr-api's `refillsAllowed`, pharmacy-api's fill number, refusals, refills
+and one row per item, the event-dispatcher's `fillNumber`,
+`@hid/api-client`) is "The services" below. Recording a fill above 1 sits
+behind `PRESCRIPTION_REFILLS_ENABLED`, off by default and separate from
+0125's setting; with it off no refill is recorded.
+
+Release order: 0147, 0148, 0149-0153, then 0154; then the event-dispatcher
+that accepts `fillNumber` on `MedicationDispensed` (an older one fails such
+an event for good); then pharmacy-api; then ehr-api and the staff front
+ends; the setting on last (pharmacy-api's, then ehr-api's, never ehr-api's
+first, so no prescriber sets refills the pharmacy cannot record), and only
+once both staff front ends (health and `apps/pharmacy`) handle more than one
+fill per item. The first
+refills-aware pharmacy-api gives one row per item whatever the setting (the
+latest fill, its fill number, and 0154's readers), so it needs 0154: on a
+database without 0154's `pharmacy.dispensings.fill_number` it answers
+`GET /api/v1/health/ready` 503 `PHARMACY_SCHEMA_NOT_READY` (still live), so a
+deploy that reaches such a database fails its health check and the running
+tasks stay, instead of every work-item request answering 500. This
+pharmacy-api, and any pharmacy-api built from a staging commit that contains
+it, ships only after 0154 is applied.
+Rollback floor: once any refill is recorded, pharmacy-api must not roll
+back below that image (an older one joins dispensings one row per fill and
+shows the item twice, with an arbitrary fill's ids). Turning the setting
+off again stops new refills; recorded fills stay.
+Grants files: after 0154 only the union may run, Release E's
+`runtime-grants.sql` (49b378f5...) followed by 0154's block, byte for byte
+(57e06a12...). The role bootstrap revokes every runtime grant before it
+applies a file, so Release E's file alone, or Release C's (1c10c2e0...),
+run after 0154 drops six grants: the two readers' EXECUTE from
+`hid_pharmacy_runtime` and `hid_schema_test_runtime`, and the last-day
+function's from `hid_ehr_runtime` and `hid_schema_test_runtime`. Once a
+prescription with refills exists, ehr-api then cannot create one or make a
+non-HOT update to one (the open refills' partial index runs the last-day
+function as the writer: 42501), the work list says `refillsUnavailable`,
+and the bootstrap still reports "provisioned and verified" (Rahman's
+review of 25 November 2026).
+
+What staff get: the prescriber sets refills 0-11 when writing the
+prescription (left out: none) and never edits it afterwards; this
+hospital's own pharmacy records up to 1 + refills fills on the one work item,
+and a reversed fill still counts; a refill needs the prescription still
+active, unchanged since the item was accepted, and the refills' last day
+(the Lagos day) not past: the earliest of the prescription's end date, the
+Lagos day it was written plus (refills + 2) times one fill's duration (one
+fill's length after the course should have finished), and that day plus 365
+(the clinical owner's decision D9, 24 November 2026; "Refills until <date>"),
+and opens on the Lagos day of the item's latest fill not
+reversed plus 3/4 of the prescription's duration in days, rounded up (the
+refill interval: a new safety rule set by the clinical owner on 24 November
+2026, with no override; for an earlier supply a clinician writes a new
+prescription), so a prescription with refills needs a duration, and with
+refills that duration is how long one fill lasts (one supply, not the whole
+course: a 30-day supply is refilled from day 23; a 90-day course entered
+there would hold each refill back until day 68), which the prescribe form
+and the refusal say ("Duration of each fill"; confirmed by the clinical
+owner, D10, 24 November 2026: decision 1 meant exactly that); a
+prescription sent to another facility's pharmacy gets one fill, as today. Any change after the first fill, a hold then resume
+included, ends the remaining refills (0101's version check, the owner
+decision at 0101:48-54). The prescriber sees the refills allowed; the
+prescriber is not told that a change ended the remaining refills (0154
+leaves `ehr.withdraw_own_pharmacy_send` and 0133's and 0144's states and
+steps as they are: a change after the first fill is the prescriber's own);
+the pharmacy sees 0148's notice and the reader's closed reason, and a
+refused refill with its reason. An owner's repair made in replica mode
+writes no version, so it records nothing and ends no refill.
+
+### The database (0154)
+
+- `ehr.prescriptions.refills_allowed smallint`, nullable, no default, with
+  the CHECK `prescriptions_refills_allowed_ck`: null, or 0-11, and 1-11 only
+  with 0125's `duration_value` and `duration_unit` (the refill interval comes
+  from the duration). A CHECK on the table, not a test in the dispensing
+  check, because it fits 0125's model (the duration, like this column, is
+  fixed at creation), so the prescription is refused when it is written,
+  not at the pharmacy counter; ehr-api refuses it first (400
+  `REFILLS_NEED_DURATION`). The coupling this brings (refills above 0 need
+  0125's duration, so `PRESCRIPTION_REFILLS_ENABLED` needs
+  `PRESCRIPTION_DISPENSING_DETAILS_ENABLED` on) is accepted by the clinical
+  owner (D10). Null means none: every row written
+  before 0154 and every row an image without ORD-12 writes (they name their
+  columns). ehr-api sets it at creation only; its PATCH never names it. It is
+  nullable so that 0148's fingerprint (`jsonb_strip_nulls`, "The database
+  (0148)" above) changes for no existing prescription: a resume of an item
+  whose hold 0148 recorded before 0154 still reads `resumed` (proved on a
+  database taken from 0148 to 0154 by the runner), 0148's trigger function
+  is not replaced (its md5 f61173d77be391a9e9c96db494827e82 is checked
+  unchanged), and an owner's repair that sets the value after dispensing,
+  in origin mode, shows as a change (`edited`). The EHR runtime's
+  table-wide SELECT, INSERT and UPDATE cover the column.
+- `pharmacy.dispensings.fill_number smallint not null default 1`, with the
+  CHECK `dispensings_fill_number_ck` (1-12): 1 is the first fill, 2 and above
+  refills. Every row recorded before 0154 reads 1 (0023's key allowed one
+  per item, and the rows are immutable); an INSERT that names no fill number
+  (Release A and B pharmacy-api, 0102's demo install) records fill 1, as
+  today. The Pharmacy runtime's table-wide SELECT and INSERT cover it.
+- `UNIQUE (work_item_id, fill_number)`, `dispensings_work_item_fill_number_key`,
+  replaces 0023's unnamed `UNIQUE (work_item_id)`. One row per fill number:
+  a second fill 1 (today's INSERT again) or two refills of one item with the
+  same number recorded at once meet it. Two refills at once both pass the
+  dispensing check (each holds the prescription FOR SHARE, which does not
+  wait for the other); the second waits on the key and, once the first
+  commits, fails 23505 under READ COMMITTED and 40001 under SERIALIZABLE
+  (pharmacy-api's isolation, after its read of the item's dispensings);
+  either way one fill is recorded. In origin mode a refill's number must be
+  the next one (the dispensing check below), so two refills at once carry
+  the same number at any isolation level; in replica mode (no check) the
+  bound is on how many rows an item can have.
+- `pharmacy.validate_dispensing()` (BEFORE INSERT, origin mode) is 0101's
+  text with one block before its RETURN (md5
+  69015652de60b9cb4ece428acba88eb2; the body without the block is 0101's
+  17f7e8897bd2ab240332e4d2c9f757b7). The order-route branch, 0077's actor
+  and work-item check and 0101's prescription check answer first, as
+  before. Then, for `fill_number > 1`: a route-backed item, or an own
+  item past `1 + coalesce(refills_allowed, 0)` fills, is refused 23514
+  `NO_REFILLS_LEFT`; a refill whose number is not the next, 1 + every fill
+  of the item (a reversed one included), is refused 23514
+  `REFILL_NOT_NEXT_FILL`, DETAIL that count (so no number is skipped: a gap
+  would leave pharmacy-api answering `PHARMACY_FILL_NUMBER_CHANGED` for
+  good); a refill whose `dispensed_at` is after now (`clock_timestamp()`)
+  is refused 23514 `DISPENSED_IN_FUTURE` (Rahman's review of 25
+  November 2026, R4's two hardenings, and the clinical owner's calls of 26
+  November 2026; pharmacy-api sends fills so far + 1 and never names
+  `dispensed_at`, whose default is the time of the INSERT, so neither
+  reaches it); an own item whose refills' last day,
+  `ehr.prescription_refills_end_on` (the earliest of `ends_on`, the Lagos
+  day written plus `(refills_allowed + 2)` fills' durations, and that day
+  plus 365; the clinical owner's D9, 24 November 2026), is before today in
+  Lagos (`(clock_timestamp() at time zone 'Africa/Lagos')::date`, whatever
+  the session's time zone; the last day itself counts) is refused 23514
+  `REFILL_PRESCRIPTION_ENDED`, DETAIL that day (`YYYY-MM-DD`); then the
+  refill interval: a refill before the Lagos day of the item's latest fill
+  not reversed (by `dispensed_at`) plus
+  `ceil(0.75 × the duration in days)` (a day 1, a week 7, a month 30; at
+  least 1), judged on today in Lagos, is refused 23514 `REFILL_TOO_SOON`,
+  DETAIL that day (`YYYY-MM-DD`); with every fill reversed there is no
+  wait. A backdated refill (entered later at its real time, after an
+  offline period) stays allowed (the clinical owner, 26 November 2026), and
+  the interval rule treats it as any refill: it is judged on the day it is
+  entered, not on its `dispensed_at`, so it is recorded whenever a refill
+  entered now would be (even if dated before its day), and its own
+  `dispensed_at` then times the next refill (the reader says so too). The
+  refills' last day is judged on today as well. A refill whose
+  day would come after the refills' last day (a late fill: the interval
+  from the latest fill runs past the last day) can never be recorded, so it
+  is refused `REFILL_PRESCRIPTION_ENDED` at once, DETAIL the last day (today
+  or later), never `REFILL_TOO_SOON` with a day on which it would be
+  refused. The fills and
+  their reversals are read as the owner, matched on the item. A first fill
+  is not checked against `ends_on`, the refills' last day or the interval.
+  On an own item whose prescription allows refills (`refills_allowed`
+  above 0) a first fill whose `dispensed_at` is after now
+  (`clock_timestamp()`) is refused 23514 `DISPENSED_IN_FUTURE`, as a refill
+  is (the clinical owner's call on #258, 26 November 2026: its time starts
+  the refill interval, so a future one would hold every refill back, and
+  could have each refused as ended); a backdated one stays allowed. Any
+  other first fill (a route-backed item, or `refills_allowed` null or 0) is
+  checked as before (its `dispensed_at` not at all). The code is
+  fill-neutral, for a first fill and a refill alike. The database suite's
+  case 18 pins all of this. The values are those of the prescription
+  row 0101 reads FOR SHARE, which must be active at the version the item
+  was accepted at, so a refill after any change is refused 23514
+  `PRESCRIPTION_SOURCE_NOT_DISPENSABLE`, as a first fill is. On a
+  route-backed item, a fill after the first is refused `ORDER_ROUTE_CLOSED`
+  first (the first fill completed the route).
+- `pharmacy.claim_prescription_dispensing()` (0133 D14, AFTER INSERT,
+  enabled always; md5 1a50612f5330a36c9b64d0d831c77812): fill 1 exactly as
+  0133 made it (the item's live, undispensed claim is marked dispensed);
+  fill 2 and above need the item's claim live, dispensed and its own (no
+  order route) and change nothing; else 23514
+  `PRESCRIPTION_SOURCE_NOT_DISPENSABLE` with DETAIL `sent_elsewhere` (the
+  claim was released by a send elsewhere) or `not_claimed`. `dispensed_at`
+  stays the first fill's for good, so 0133's and 0144's readers and 0148's
+  "after dispensing" mean after the first fill; an acceptance (0144) after
+  any fill is still refused `not_claimed` (refills need none). It reads only
+  the claims, never `ehr.prescriptions`.
+- `pharmacy.work_item_refills(uuid[])`, new (plpgsql, VOLATILE: it writes
+  0154's refill scan marker, D8; SECURITY DEFINER, the owner's,
+  `search_path` `pg_catalog, pg_temp`, every name schema-qualified; md5
+  1563ae61481d70df74c493a497260d44). EXECUTE to `hid_pharmacy_runtime` and
+  `hid_schema_test_runtime` only, here and in `runtime-grants.sql` (0154's
+  block); PUBLIC has none. 0125's reader is not replaced. For at most 200
+  requested work items (201, or a null array: 22023
+  `WORK_ITEM_REFILLS_INVALID`), one row per own item (no order route) the
+  session may read:
+
+  | Column | Meaning |
+  |---|---|
+  | `work_item_id` | the item |
+  | `refills_allowed` | the prescription's refills, null read as 0 |
+  | `fills_recorded` | every fill row of the item, a reversed fill included |
+  | `refill_open` | a fill is recorded, fewer than `1 + refills_allowed`, the prescription active at the version the item was accepted at (and for its encounter), `refills_end_on` not before today in Lagos, and `next_fill_on` today or past |
+  | `closed_reason` | null while open and before the first fill; else the first that holds: `none_left`, `stopped` (on hold, completed, cancelled or entered in error), `changed` (active again but not at the accepted version: an edit, or a hold then resume), `ended` (no refill can be collected any more: the refills' last day has passed, or the next refill would open only after it, a late fill), `not_yet` (the refill interval is running; it opens on or before the last day) |
+  | `next_fill_on` | the Lagos day the next fill may be recorded (the dispensing check's interval; with every fill reversed, the latest reversal's day): a later day while `not_yet`, today or earlier while open; null before the first fill and once closed for another reason |
+  | `refills_end_on` | the refills' last day, the last Lagos day a refill can be collected (`ehr.prescription_refills_end_on`, below), whatever the item's state; null when the prescription allows no refill |
+
+  A refill whose day would come after the last day (a late fill) can never
+  be collected: it reads `ended` at once, with `next_fill_on` null and
+  `refills_end_on` still ahead, as the dispensing check refuses it and the
+  open refills leave it out; a refill whose day is the last day itself
+  reads `not_yet` until that day and then opens (refills suite, case 17g:
+  both, at the Lagos boundary, under far session time zones).
+
+  A stop comes before a change because every status change is a new
+  version too. `refill_open` is exactly what the dispensing check and the
+  claim function ask of the next fill (the suite tries each item's next
+  fill); it knows nothing of `PRESCRIPTION_REFILLS_ENABLED`, which
+  pharmacy-api adds. "May read" is 0148's rule: the session's facility,
+  `pharmacy.work-item.read`, and `pharmacy.work_items`' two read policies
+  repeated as conditions (0133's own-work half first, about 0.1 ms a call,
+  then the consent test, about 2 ms, so a pharmacist on the own-work basis
+  never runs the consent test). It
+  reads in three steps: the items, under the work items' own row-level
+  security; their prescriptions, by id, in its one statement that reads
+  `ehr.prescriptions`, under the refill scan marker (below: the owner then
+  reads every row, so the function's own conditions decide, as they do
+  under a superuser owner, who bypasses row-level security); and the answer,
+  from those rows and the items' fills and reversals (whose own policies let
+  the owner read them for an own item the session may read). Each
+  prescription, fill and reversal is matched on the item's patient and
+  facility, so a superuser owner and a NOSUPERUSER NOBYPASSRLS owner answer
+  alike. A route-backed item, another facility's item, an item read without
+  `pharmacy.work-item.read`, and a session without a facility give no row.
+  Its text names `ehr.prescriptions`, so it joins 0133 D5's list of
+  owner-run definer functions that read prescriptions (0133's suite's S7
+  list, eleven with it); the suites that pin that list name it. VOLATILE,
+  because it writes the marker: a READ ONLY transaction is refused (25006);
+  pharmacy-api calls it only in its work list and its single read, both
+  READ COMMITTED and read-write (no caller is read-only), and under READ
+  COMMITTED each of its steps reads the latest committed rows, as each
+  statement of pharmacy-api's request does. Cost, the 200 own rows a list
+  shows, read by a pharmacist on the own-work basis (20,000 items in the
+  facility, each filled once; 200 to 10,000 of them allowing 2 refills of
+  30 days with a refill open), 3 calls in each of six runs, as the Pharmacy
+  runtime: 0.053-0.072 seconds under the NOSUPERUSER NOBYPASSRLS owner and
+  0.016-0.023 seconds under a superuser owner. Before the marker it took
+  2.2-2.5 s under the NOSUPERUSER NOBYPASSRLS owner (the row-level security
+  of `ehr.prescriptions` on those rows: 0133 D5's source read and 0005's
+  consent test, per row); with the marker and the consent test asked first
+  in its own conditions, 0.37-0.42 s (that test, about 2 ms a row, was
+  nearly all of it); with the own-work half first, as now, the figures
+  above. pharmacy-api asks it only for the own rows a list or a read shows
+  (once per list, at most 200 ids); the list finds the items with a refill
+  open through the next reader.
+- `pharmacy.open_refill_work_items()`, new (plpgsql, VOLATILE, as the
+  reader; SECURITY DEFINER, the owner's, `search_path` `pg_catalog,
+  pg_temp`, every name schema-qualified; md5
+  928d4e14fe8d7bff9ce717ef757a6974; EXECUTE as the reader's, here and in
+  `runtime-grants.sql`), with its index
+  `ehr.prescriptions_refills_facility_idx` on `ehr.prescriptions
+  (facility_id, created_at, ehr.prescription_refills_end_on(created_at,
+  refills_allowed, duration_value, duration_unit, ends_on)) WHERE
+  refills_allowed > 0` (built empty under the file's
+  lock: the column is new). No ids: the ids (`work_item_id`) of the
+  session's own items whose refill is open now, by the reader's rule exactly
+  (the same session tests and read policies; `refill_open` as above, the
+  refill interval included), the refill that opened first first (by its
+  day, then the item id), at most 200. Its one statement that reads
+  `ehr.prescriptions` runs under the refill scan marker (below) and keeps
+  the session facility's active prescriptions that allow refills, written
+  in the last 365 Lagos days, whose refills have not ended: it
+  range-scans the index by facility and by the time written, from the Lagos
+  day 365 days ago (the last day's rule (c), stated as a range every
+  condition of which is leakproof), and keeps those whose last day is today
+  or later. PostgreSQL applies a table's row-level security before any
+  condition that is not leakproof, and only a superuser can mark a function
+  leakproof, so under a NOSUPERUSER NOBYPASSRLS owner (production's kind)
+  the last-day function cannot bound the index scan: there the read is
+  every prescription of the facility that allows refills and was written in
+  the last 365 days, ended or not, the last day checked on each under the
+  marker (about 10 microseconds a row: with 19,800 such prescriptions, all
+  ended, and 200 live, the open refills took 0.18-0.21 s in all; when they
+  are most of the table the planner reads the table instead, at the same
+  cost); under an owner that bypasses row-level security the index's third
+  column leaves the ended ones out inside the index as well (the same
+  facility: 0.016-0.029 s). This is narrower than the clinical owner's D9
+  asked ("only the facility's prescriptions whose refills have not ended
+  are read"), and the clinical owner accepted it (24 November 2026), with
+  no stored column: a stored column for the last day would make the bound
+  exact under production's owner kind, but adding one rewrites
+  `ehr.prescriptions` under its lock. Either way a prescription
+  leaves the set on its refills' last day at the latest (one fill's length
+  after its course should have finished, or a year), however its refills
+  ended (used up, changed, never collected), so the read no longer grows
+  with the facility's history. It then finds their own items by the list
+  of what the step before found, and each item's fills and reversals by the
+  item (an index probe, so the work grows with the items, not with their
+  square), each step materialized, and keeps the items with a fill left
+  whose day has come, in its order; only then does it ask the work items'
+  two read policies (the own-work half first), one item at a time in that
+  order, until 200 pass (the sort is a fence, `OFFSET 0`, so the policies
+  are asked of the items it answers and of those refused before them, not
+  of every due item; the answer is the one a filter before the sort would
+  give). So its cost grows with the live prescriptions that allow refills,
+  never with the facility's work items or with how many refills are open at
+  once, and no plan the planner picks from stale statistics multiplies the
+  policy work (a first version that joined without the lists ran a suite
+  step for minutes on a fresh database). A session without a facility or
+  without `pharmacy.work-item.read`, another facility, and a pharmacist
+  neither read policy lets read get no row; a route-backed item is never
+  named. Its text names `ehr.prescriptions`, so
+  0133's S7 list is twelve with the two readers. A session without a
+  facility or without `pharmacy.work-item.read` writes no marker. Cost, a
+  pharmacist on the own-work basis, 20,000 own items in the facility (each
+  filled once), K of them allowing 2 refills of 30 days, written 24 to 60
+  days ago and filled once, so all K have a refill open at once, 3 calls at
+  each K as the Pharmacy runtime, under the NOSUPERUSER NOBYPASSRLS owner:
+  0.057-0.109 s at 200, 0.095-0.123 s at 500, 0.17-0.20 s at 1,000,
+  0.30-0.40 s at 2,000, 0.78-0.82 s at 5,000 and 1.44-1.51 s at 10,000:
+  about 0.15 ms for each live refill prescription (the work items' and the
+  fills' own row-level security on them; as the clinical owner decided, D8,
+  no marker is added on those tables), so pharmacy-api's 3-second limit for
+  it would be reached at about 20,000 at once. Under a superuser owner:
+  0.014-0.030 s at 200, 0.031-0.051 s at 2,000, 0.085-0.110 s at 10,000.
+  Those figures hold for sessions on the own-work basis only (a pharmacist:
+  each table's own-work policy holds before the consent test is asked). A
+  session that may read only on consent (a clinician or a nurse: it holds
+  `pharmacy.work-item.read`, which lets it list `GET /pharmacy/work-items`,
+  but not `pharmacy.order-route.receive`, so it has no own-work
+  membership) pays the consent test, about 1.5-2 ms a call, instead: under
+  the NOSUPERUSER NOBYPASSRLS owner the work items' own policy asks it of
+  every live refill prescription's item and the fills' asks it again of
+  each item the session may read; under a superuser owner only R7's own
+  check asks it, of the due items until 200 pass. Measured the same way as
+  a clinician (the review of 24 November 2026, fifth round), under the
+  NOSUPERUSER NOBYPASSRLS owner: with no consent grant (it may read none;
+  no row) 0.29-0.31 s at 200, 0.75-0.78 s at 500, 1.41-1.51 s at 1,000 and
+  3.12-3.67 s at 2,000, about 1.5-1.9 ms for each live refill prescription;
+  with a read grant for every patient (it may read them all; 200 rows)
+  0.89-0.94 s, 1.85-1.92 s, 3.45-3.94 s and 6.79-6.88 s, about 3.4-3.9 ms
+  for each. So such a session's open refills reach the 3-second limit at about
+  1,800 live refill prescriptions it may not read, or about 800 it may, and
+  from then on its list says `refillsUnavailable` (the answer stays
+  correct). Under a superuser owner: 0.29-0.37 s, 0.71-0.85 s, 1.41-1.59 s
+  and 3.23-3.47 s with no grant, 0.33-0.51 s at each K with grants for all.
+  Before this (the review of 24 November 2026), it asked the read
+  policies of every due item before the sort, with the consent test (about
+  2 ms a call) first: about 2 ms for each refill open at once, 0.38-0.43 s
+  at 200, 1.95-2.36 s at 1,000 and 3.81-4.32 s at 2,000 under the
+  NOSUPERUSER NOBYPASSRLS owner (1.81-1.85 s and 3.63-3.76 s at 1,000 and
+  2,000 under a superuser owner), so the 3-second limit was reached at
+  about 1,400-1,500 open at once and from then on every list load would
+  have said `refillsUnavailable`: refills left uncollected (open until
+  their last day, up to a year) were enough to reach it.
+- `ehr.prescription_refills_end_on(written_at timestamptz, refills_allowed
+  smallint, duration_value integer, duration_unit text, ends_on date)`, new
+  (SQL, IMMUTABLE, PARALLEL SAFE, not SECURITY DEFINER, `search_path`
+  `pg_catalog, pg_temp`, the owner's; md5
+  90de746d4d8377b6dfecabb5d323dc31): the refills' last day, the last Lagos
+  day a refill can be collected (the clinical owner's decision D9, 24
+  November 2026), the earliest of (a) the prescription's `ends_on`; (b) the
+  Lagos day it was written plus `(refills_allowed + 2)` times one fill's
+  duration in days (a day 1, a week 7, a month 30): one fill's length after
+  the course should have finished; (c) that day plus 365. Null when it
+  allows no refill (null or 0). "Written" is `created_at`:
+  `ehr.prescriptions` has no column that records when a prescription was
+  issued (`starts_on` is the course's start as the prescriber enters it,
+  optional, and may lie ahead), and `created_at` is set at creation (its
+  default) and never named by ehr-api's update; any change bumps the
+  version, which ends the refills anyway (0101's check). A draft activated
+  later counts from when it was written. After that day the refills are
+  closed: the dispensing check refuses `REFILL_PRESCRIPTION_ENDED` with the
+  day as DETAIL, the reader says `ended`, and the open refills leave the
+  item out. The limit this sets (Rahman's review of 25 November 2026): a
+  prescription whose first refill could open only after that day is
+  accepted when it is written, but none of its refills can ever be
+  collected: one fill longer than 486 days (3/4 of it, rounded up, is more
+  than 365), or an `ends_on` before the Lagos day written plus the refill
+  interval. The database accepts it (the late-fill rule closes it at fill
+  1: the reader `ended`, the dispensing check `REFILL_PRESCRIPTION_ENDED`,
+  the open refills leave it out, so nothing unsafe is recorded), and
+  ehr-api refuses it at create, 400 `REFILLS_CANNOT_BE_COLLECTED` (the
+  clinical owner's call, 26 November 2026; see "ehr-api, setting on"),
+  asking this function on the row it has just inserted. The day is
+  computed in this one place: the
+  dispensing check, both readers and the open refills' index call it. It
+  is IMMUTABLE because
+  it reads no table and `timezone(text, timestamptz)` and `timestamp::date`
+  are immutable in PostgreSQL 16 (Africa/Lagos has had one offset since
+  1919; a change of that zone's rules would need the index rebuilt).
+  EXECUTE: the owner, `hid_ehr_runtime` and `hid_schema_test_runtime`
+  (here and in `runtime-grants.sql`), because PostgreSQL evaluates an index
+  expression as the role that writes the row (without it, writing a
+  prescription with refills is refused, 42501); nothing to PUBLIC.
+- The refill scan marker (the clinical owner's decision D8, 24 November
+  2026; 0143's form for "Ordered by me", above, and 0133's THE COST). Under
+  the production owner kind (NOSUPERUSER NOBYPASSRLS) every
+  `ehr.prescriptions` row the two readers read paid the table's OR'd read
+  policies (0005's consent test, about 0.6 ms; 0133 D5's
+  `prescriptions_own_pharmacy_source_read`, `pharmacy.own_work_source_prescription`,
+  most of the rest): about 10 ms a row. Now:
+  - `pharmacy.refill_scans (backend_pid integer, transaction_started_at
+    timestamptz, primary key both)`, the owner's only (no grant, no
+    row-level security);
+  - `pharmacy.refill_scan_open()` (SQL, STABLE, SECURITY DEFINER, cost 1,
+    `search_path` `pg_catalog, pg_temp`, the owner's; md5
+    c06a06f770a690e456409803cc51b309; EXECUTE to PUBLIC, because PostgreSQL
+    checks EXECUTE on every function of a plan when it starts it, and every
+    role that reads `ehr.prescriptions` plans the policy below): whether a
+    marker row carries this backend's pid and this transaction's start time
+    (`transaction_timestamp()`), and nothing else. That key (0130's, 0143's
+    and 0145's) does not single out one transaction (transactions begun
+    within one simple-protocol message share their start time); it is
+    enough because the two readers never commit a marker, so no other
+    transaction can see one. A later file that holds a marker longer should
+    key it on `pg_current_xact_id_if_assigned()`;
+  - the policy `prescriptions_scan_refills` on `ehr.prescriptions`
+    (permissive, SELECT, PUBLIC), `((select case when pg_has_role(<the
+    table's owner, looked up in pg_class>, 'USAGE') then
+    pharmacy.refill_scan_open() else false end))` (md5 of its printed
+    expression 98487317d1007ee3de2a0b8b5055f317): one scalar subquery, so
+    one InitPlan, run once per statement, the owner's membership tested
+    first, so a runtime role's read never depends on the marker. PostgreSQL
+    joins a table's permissive policies with OR in reverse order of their
+    names and stops at the first that holds, so its name sorts after every
+    other read policy of the table (after 0143's
+    `prescriptions_scan_my_orders`) and it is asked first.
+
+  The two readers write the marker just before their one statement that
+  reads `ehr.prescriptions` and delete it just after, keeping what they need
+  from it in local arrays; that statement calls only the last-day function,
+  which reads no table, so nothing else runs while the marker is held and
+  nothing reads `ehr.prescriptions` under it for another purpose. Their own
+  conditions (the session's facility, `pharmacy.work-item.read`, the work
+  items' two read policies repeated, the patient and facility matched) stay
+  the access rule, as a superuser owner runs them, and both answer exactly
+  as before under both owner kinds. Every other owner-run reader of
+  `ehr.prescriptions` (the dispensing check, 0100's and 0144's checks,
+  0133's sends, 0143's list, the rest of the S7 list) sees what it saw
+  before (one more InitPlan, false), and so does a later statement of the
+  same transaction; the owner without a session still sees nothing. The
+  marker is transactional: an error in that statement rolls it back with
+  the statement's transaction or savepoint, so no row survives a return or
+  an error. No `hid_` role but the owner is a member of the table's owner (a
+  post-check in 0133's form), so no runtime can pass the policy's first
+  test, write a marker or read under one; the runtimes can neither read nor
+  write `pharmacy.refill_scans`.
+
+  Serializable transactions: every owner-run read of `ehr.prescriptions`
+  now reads `pharmacy.refill_scans` in the policy, the dispensing check in
+  pharmacy-api's SERIALIZABLE dispensings and 0144's acceptance among them,
+  while the marker's only writers, the two readers, run in pharmacy-api's
+  READ COMMITTED work list and single read; PostgreSQL's serializable checks
+  track serializable transactions only. Measured on real PostgreSQL 16, on
+  the cost fixture's facility with 400 more prescriptions allowing 11
+  one-day refills, 60 seconds, twice each way: 8 sessions running the work
+  list's two readers as pharmacy-api does (READ COMMITTED, read-write) and 4
+  each recording a refill of its own items and then reversing it as
+  pharmacy-api's `dispense()` and `reverse()` do (SERIALIZABLE, each 40001
+  or 40P01 run again as `DatabaseService` does). Under the NOSUPERUSER
+  NOBYPASSRLS owner, 452 and 488 serialization failures (40001) for 394 and
+  397 refills recorded and reversed with the marker, against 476 and 494 for
+  393 and 403 without it; under a superuser owner, 699 and 700 for 585 and
+  645 with it, against 641 and 663 for 521 and 576 without. No 40P01 in any
+  run, no list load failed and no marker row was left: the failures are the
+  dispensings' and reversals' own, as many with the marker as without it.
+  Run once more on the readers as they now are (the read policies asked
+  only of the items answered), 60 seconds each way: under the NOSUPERUSER
+  NOBYPASSRLS owner 311 for 126 refills with the marker (2.47 a refill)
+  against 338 for 136 without it (2.49); under a superuser owner 495 for
+  242 (2.05) against 525 for 235 (2.23); no 40P01, no marker row left.
+- Replica mode skips the dispensing check (origin mode), so the refill
+  count, the end date and the refill interval are not enforced there (the
+  clinical owner's call: no replica-mode writer records refills). What holds
+  in every mode: the claim
+  function (no refill of an item never dispensed, sent elsewhere or
+  route-backed), the CHECK (at most 12 fills) and the key.
+- A reversal is unchanged (one per dispensing, by its id); the reversed fill
+  keeps its number, so it still counts.
+- Nothing else changes: no trigger, row-level security setting or other
+  function, and no policy but the marker's. The readers 0133 and 0144 give
+  pharmacy-api test whether a dispensing exists, so they answer one row per
+  item after refills.
+- Before anything is applied, section 0 reads the catalog only (55000;
+  42501 for the owner and the applier): 0001-0148 applied; not applied yet
+  ("0154: already applied" when the six bodies (the four, the last-day
+  function and the marker's test), both columns, the new key, the
+  open-refills index and the marker's table and policy are there; a run of
+  the file on such a database changes nothing; it checks names and bodies,
+  not grants, owners or the policy's expression, so drift after apply still
+  reads "already applied", as for 0143 and 0148: out of the file's scope);
+  no column, constraint,
+  index or function of its names; the columns the bodies read,
+  by name and type; the md5, attributes and ACL of the two bodies it
+  replaces (0101's 17f7e8897bd2ab240332e4d2c9f757b7 and 0133's
+  2c7f20d7c0df7c582bccc0291f452fdd), 0133's work-item claim and 0148's
+  recorder (f61173d77be391a9e9c96db494827e82); by md5, every function the
+  new bodies call and every function the policies of `ehr.prescriptions`,
+  `pharmacy.dispensings`, `pharmacy.dispensing_reversals` (the interval reads
+  it) and `pharmacy.work_items` call (the five session
+  readers, the consent tests and the consent grant, 0133 D5's source read,
+  the own-work halves, the patient's own read, 0143's and 0145's scans, the
+  route tests, the permission test), as 0101 pinned what its FOR SHARE
+  relies on; exactly one key on `pharmacy.dispensings` over `work_item_id`
+  alone; the five triggers on `pharmacy.dispensings` with their modes
+  (origin: the dispensing check, the immutability guard, 0086's route
+  return; always: 0133's claim and key guard), and no other but, exactly,
+  Billing's `zz_billing_stock_and_gate` (`commercial.hook_dispensing()`,
+  BEFORE INSERT FOR EACH ROW, origin), which may be there as a sixth should
+  Billing's 0162 be released first (Rahman's release-order review of 25
+  November 2026); 0148's owner checks for a
+  NOSUPERUSER NOBYPASSRLS owner (one owner of the four tables, the claims,
+  the replaced functions, the policy functions the reader repeats and 0133
+  D5's source read, who owns or may execute every other function above;
+  the applier is that owner, or inherits it and may SET ROLE to it; the
+  schemas); row-level security as 0133 left it; 0133 D5's premise (no
+  `hid_` role a member of the owner; the marker rests on it too). Then,
+  under the locks (printing a key, a CHECK or a policy opens its table):
+  0023's key by its definition; 0133 D14's claims CHECK (a dispensed claim
+  is never released); every policy of the four tables, exactly (by md5 of
+  its command, roles and printed expressions: none restrictive, no other);
+  0148's order of the AFTER UPDATE triggers on `ehr.prescriptions`. Each
+  of 27 tamperings of a copy of Release B + 0148 (a pinned function's body,
+  a policy changed, dropped or added, the claims CHECK dropped, a second key,
+  a trigger's mode, an owner, an applier without SET, a forced flag, a hid_
+  role made a member of the owner, a function of the reader's name) stops
+  the file with its own message, nothing applied, with either applier (the
+  owner's EXECUTE check bites only for a NOSUPERUSER owner, as it should).
+  Post-checks pin the four bodies (md5, owner, attributes, result, ACL;
+  the two readers' EXECUTE exactly), that the claim function names no
+  prescriptions and the two readers do, that no other owner-run definer
+  function changed, both columns, both CHECKs (validated), the keys, the
+  open-refills index (the only index calling the last-day function), the
+  last-day function exactly (md5, owner, SQL, IMMUTABLE, PARALLEL SAFE, not
+  a definer, `search_path`, EXECUTE for the owner and the two runtimes
+  only), the marker as 0143's post-checks pin theirs (the table's columns,
+  key, owner, no row-level security and no grant; the test's md5, owner,
+  SQL, STABLE, definer, cost 1, `search_path`, EXECUTE for PUBLIC only; the
+  policy's exact expression by md5, permissive, SELECT, PUBLIC; no
+  permissive read policy of `ehr.prescriptions` sorting after it; no `hid_`
+  role but the owner a member of the table's owner), the triggers on
+  `pharmacy.dispensings` exactly as section 0 found them, 0148's order of the AFTER UPDATE triggers, and the two tables' owner,
+  row-level security and ACL; the reader refuses 201 ids and a null array
+  (a probe that opens no table and writes no marker); and no marker row is
+  left.
+- Locks: one attempt takes ACCESS SHARE NOWAIT on `pharmacy.work_items`,
+  `ehr.order_routes`, 0133's claims and `pharmacy.dispensing_reversals`
+  (compiling the dispensing check resolves the first two's row types; the
+  checks under the locks print the claims' CHECK and the policies of the
+  work items and of the reversals, and printing a policy opens its table:
+  Rahman's review of 25 November 2026 found the reversals read there
+  unlocked, so behind DDL on them the file waited the runner's 5 s
+  `lock_timeout` while it held the two ACCESS EXCLUSIVE locks, then failed
+  with the server's message, which the dry run does not retry), then ACCESS
+  EXCLUSIVE NOWAIT on `pharmacy.dispensings` and `ehr.prescriptions`; a busy
+  table fails the attempt at once, tried again every 100 ms for 5 seconds,
+  then 55P03 "0154: pharmacy.dispensings, ehr.prescriptions or a table 0154
+  reads (the Pharmacy work items, the order routes, 0133's claims or the
+  dispensing reversals) stayed busy for 5 seconds; nothing applied; run the
+  release again at a quieter time"; one
+  attempt only, with "... is busy, and this transaction already holds an
+  earlier migration's locks, so it does not wait; nothing applied; ...",
+  when the transaction already holds an earlier migration's locks (the
+  runner's dry run). Both are texts the runner's dry run retries
+  (`dry-run-attempts.test.mjs` feeds it the file's own). While held, the two
+  ACCESS EXCLUSIVE locks make every reader and writer of `ehr.prescriptions`
+  and `pharmacy.dispensings` wait: prescription reads, creates and changes
+  (ehr-api, the chart, "Ordered by me", the sends and the route sync), the
+  FOR SHARE reads of 0100's and 0144's acceptances and of the dispensing
+  check, every pharmacy-api read that joins dispensings, every dispensing
+  and reversal, and the Pharmacy runtime's own-work outbox inserts, whose
+  `staff_own_work_insert` policy on `pharmacy.outbox_events` reads
+  dispensings (proved: with 0154's transaction held open, each of those
+  waits, while reads of the work items, the routes and the claims and writes
+  of the work items and the claims run). Nothing fails unless its own
+  timeout is shorter than the hold. Measured on 20,000 prescriptions, own
+  work items and dispensings, ten runs with a superuser applier and ten
+  with a NOSUPERUSER NOBYPASSRLS one (the file with the marker and the
+  last-day function): the file takes 69-116 ms to commit and the hold
+  48-74 ms (the checks under the locks 3.1-4.9 ms; the last-day function,
+  the dispensing check and the claim function 2.0-3.4 ms; the
+  prescriptions' column, CHECK and scan 4.7-6.7 ms; the open-refills index
+  5.4-22.1 ms; on `pharmacy.dispensings` the column 0.7-1.2 ms, its CHECK's
+  scan 4.0-7.2 ms, the new key's index build 9.2-16.5 ms and 0023's key
+  dropped 0.4-0.7 ms; the marker's table, test and policy 1.6-3.5 ms; the
+  two readers and their grants 1.6-4.6 ms; the post-checks 12.7-32.3 ms);
+  behind an open reader, a writer, a SHARE UPDATE EXCLUSIVE holder or DDL
+  on either altered table, or DDL on the work items, the routes or the
+  claims, it stops after 4.99-5.03 seconds (22 runs, both appliers),
+  nothing applied, and blocks nobody; through the runner,
+  a dry run refused that way passed on its next attempt, and an apply
+  refused that way recorded nothing and applied once the table was free.
+- Undo is by hand only, in 0154's header's order: the setting off; then,
+  to stop refills in the database for every image, 0101's and 0133's bodies
+  put back (0133's claim function refuses any dispensing of an item already
+  dispensed; recorded fills stay; the reader stays, so the setting stays
+  off); 0023's one-fill key comes back only when no row has
+  `fill_number > 1` (counted with FORCE ROW LEVEL SECURITY lifted for that
+  transaction); the two readers are dropped only when no running
+  pharmacy-api calls them; then, in a quiet window, the marker's policy and
+  the open-refills index (each takes ACCESS EXCLUSIVE on
+  `ehr.prescriptions`), then the marker's test and table and the last-day
+  function, with their lines in `runtime-grants.sql` (every other
+  owner-run reader of `ehr.prescriptions` then plans one InitPlan fewer and
+  sees what it sees now); `refills_allowed` can stay. The database suite
+  shows the first step: refills refused, first fills recorded, nothing
+  lost.
+
+### The services
+
+Each of ehr-api and pharmacy-api reads its own `PRESCRIPTION_REFILLS_ENABLED`
+(`true` or `false`, default `false`; any other value stops the service at
+start), as each reads 0125's setting, and separately from it. The
+event-dispatcher and `@hid/api-client` have no setting. Neither setting is
+wired into `infra/aws` yet (0125's is, as
+`HID_PRESCRIPTION_DISPENSING_DETAILS_ENABLED`): until that is added, with the
+switch-on, both stay at their default, off.
+
+**pharmacy-api, whatever the setting** (from its first refills-aware image,
+which needs 0154's `fill_number`):
+
+- One row per work item, whatever its number of fills: on the work list, a
+  single read, the hand-off replay (accept-ehr-prescription), the accept route
+  and the dispensing route's read of the item. `dispensing` is the item's
+  latest fill (the highest fill number) and `reversed` that fill's, so
+  `pharmacyStep` keeps its meaning (`dispensed`, or `dispensing_reversed` when
+  the latest fill is reversed; the same row carries `refills.recorded` and
+  `dispensing.fillNumber`, so the pharmacy reads it as the latest fill's).
+  The progress calls ehr-api makes (ORD-3, for one patient and for several)
+  also read each item once: `dispensedAt` is the first fill's time (0133's
+  claim time, unchanged); the status is `dispensed` while any fill of the
+  item stands (is not reversed), and `dispensing_reversed`, with
+  `reversedAt` (the latest fill's reversal), only once every fill is
+  reversed. So the prescriber never reads "reversed" for an item whose
+  earlier fill still stands (a reversed refill), and an item filled again
+  after a reversed fill reads `dispensed`. Every row read runs the
+  clinician's read policies (the consent test), so the statement reads as
+  few fills as it can, whatever their number (Rahman's review of 25
+  November 2026: reading every fill and reversal grew about 1.5 ms per fill
+  per item): first the latest fill and its reversal; fill 1 by its number
+  only when the latest is not fill 1; and only when the latest fill is
+  reversed, whether an earlier fill stands. Measured on a throwaway
+  production-kind copy, as the Pharmacy runtime in a doctor's session on
+  consent, 100 ids, medians of 5 (Release E's statement / the one before /
+  this one): 1 fill 190 / 190 / 188 ms; 2 fills 281 / 282 / 283 ms; 6 fills
+  651 / 658 / 283 ms; 12 fills 1,207 / 1,211 / 284 ms; 12 fills with 1-11
+  reversed 2,238 / 2,232 / 285 ms; 12 with the 12th reversed 1,301 / 1,318
+  / 478 ms. An item whose every fill is reversed is the one case that still
+  reads each fill and its reversal: 12 fills, all reversed, 2,356 / 2,352 /
+  2,442 ms at 100 such items. The answers are the earlier statement's, row
+  for row (random reversal sets and fills hidden by row-level security
+  included).
+- `GET /api/v1/health/ready` is 503 `PHARMACY_SCHEMA_NOT_READY` on a database
+  without 0154's `pharmacy.dispensings.fill_number` (a catalog read; `live`
+  stays 200), since every work-item statement names it.
+- A dispensing replays by this member's Idempotency-Key, or by the work item
+  and the fill asked for, against the request's digest: the same request
+  answers the recorded fill (201) and writes nothing, whatever the key. A
+  first fill's digest is today's, with or without `fillNumber: 1`, so a fill
+  recorded by an older image replays. Another request is 409: for a first fill
+  `PHARMACY_WORK_ITEM_ALREADY_DISPENSED` (as today), for a refill
+  `PHARMACY_FILL_NUMBER_CHANGED` (the fill) or `IDEMPOTENCY_CONFLICT` (this
+  member's key used for another request).
+- Only an item's latest fill can be reversed; a reversal of an earlier one is
+  409 `PHARMACY_DISPENSING_NOT_LATEST_FILL` (after its own replay, which is
+  unchanged). A reversal and a refill of one item at once make one of the two
+  SERIALIZABLE transactions fail, and it runs again.
+- 0154's refusals answer plain 409s, never a 500: `NO_REFILLS_LEFT` as
+  `PHARMACY_NO_REFILLS_LEFT`, `REFILL_PRESCRIPTION_ENDED` as
+  `PHARMACY_REFILL_PRESCRIPTION_ENDED` with `refillsEndedOn` (the refills'
+  last day, the refusal's DETAIL, `YYYY-MM-DD`; left out if the DETAIL is
+  not a day; "The refills on this prescription ended on <date>. Ask the
+  prescriber for a new one.", or, when that day is today or later in Lagos
+  (a late fill: the refill would open only after it), "The refills on this
+  prescription end on <date>, before this refill would be due. Ask the
+  prescriber for a new one."), `REFILL_TOO_SOON` as
+  `PHARMACY_REFILL_TOO_SOON` with `refillOpensOn` (the refusal's day,
+  `YYYY-MM-DD`; left out if the DETAIL is not a day), `DISPENSED_IN_FUTURE`
+  (a first fill or a refill) as `PHARMACY_DISPENSED_IN_FUTURE` ("The
+  dispensing time is later than now, so it was not recorded. Record it
+  again."; pharmacy-api never names `dispensed_at`, whose default is the
+  time of the INSERT, so it does not meet it) (and 0101's and 0133's as
+  before). Two
+  requests for one fill at once: the loser meets 0154's key or a
+  serialization failure, runs again, and is answered by the replay rule; a
+  second 23505 on either key (the winner hidden from this member) is the 409
+  the replay would give.
+- Off, that is all: the answers carry today's fields only, a dispensing body
+  carrying `fillNumber` is refused 400 `VALIDATION_FAILED` ("property
+  fillNumber should not exist", as today), no fill above the first is
+  recorded, and nothing reads 0154's readers. An item whose refills were
+  recorded while the setting was on stays one row.
+
+**pharmacy-api, setting on:**
+
+| Where | What |
+|---|---|
+| Dispensing body | optional `fillNumber`, a whole number 1-12 (null refused); left out, fill 1. It must be the fills recorded plus one, else 409 `PHARMACY_FILL_NUMBER_CHANGED` with `fillsRecorded` (also when 0154's dispensing check refuses it, `REFILL_NOT_NEXT_FILL`, with the database's count). A refill of an item from another facility's order route is 409 `PHARMACY_NO_REFILLS_LEFT` before the insert. Only a first fill accepts a received item (ORD-4). |
+| Dispensing answer (create, replay, read) | `fillNumber` |
+| Work item (list, read; hand-off answers) | `dispensing.fillNumber`; `lastFilledAt` (the latest fill's time) once dispensed; on the list and a read, `refills: { allowed, recorded, open, closedReason, nextFillOn, endsOn }` after the other fields and before `changedAfterDispensing` |
+| Work list (the answer itself) | `refillsUnavailable: true` when the open refills or the per-item reader could not be read (left out otherwise) |
+| Progress (ehr-api's ORD-3 calls: one patient, and each item of an answered entry of the several-patient call, alike) | `lastFilledAt` after the other fields (today's ehr-api drops it) |
+| `MedicationDispensed` | written for every fill; its payload names `fillNumber` on a refill only (a first fill's is today's) |
+| Audit `pharmacy.dispensing.create` | `fillNumber` on a refill |
+
+`refills` on an own item is 0154's reader's answer for it (`allowed` the
+refills allowed, null as 0; `recorded` every fill, a reversed one included;
+`open` and `closedReason`: `none_left`, `stopped`, `changed`, `ended`,
+`not_yet`, null while open and before the first fill; a reason the image
+does not know is null; `nextFillOn`, the Lagos day the next fill may be
+recorded, `YYYY-MM-DD`, a later day while `not_yet`, null before the first
+fill and once closed for another reason; `endsOn`, the refills' last day,
+the last Lagos day a refill can be collected, `YYYY-MM-DD` (the reader's
+`refills_end_on`), whatever the item's state, null when the prescription
+allows no refill: "Refills until <date>" while refills remain; once
+`closedReason` is `ended`, "Refills ended on <date>" when that day has passed
+and "Refills end on <date>, before the next one is due" when it has not (a
+late fill: the next refill would open only after the last day)). A
+route-backed item answers
+`allowed: 0`, `recorded` 0 or 1, `open: false`, `none_left` once filled,
+`nextFillOn: null` and `endsOn: null`, without asking the reader (its
+prescription is the other facility's). When the reader cannot be read (a
+schema without it, a refusal, a timeout) `refills` is left out, no item is
+kept open for a refill, a warning is logged, and the answer is otherwise
+whole, as with 0125's details; on the work list the answer then also says
+`refillsUnavailable: true` (below). Both readers write 0154's refill scan
+marker, so pharmacy-api asks them only in read-write transactions: its work
+list and its single read, both READ COMMITTED (`DatabaseService`'s default;
+neither passes `readOnly`, and a READ ONLY transaction would refuse them,
+25006). No other pharmacy-api call asks them: the progress calls ehr-api
+makes (one patient and several), a dispensing, a reversal and an acceptance
+read the fills themselves.
+
+The work list's open rule: an own item is open while it has no fill, or while
+a refill is open. Before the list chooses its 200 rows it asks 0154's open
+refills (`pharmacy.open_refill_work_items()`, one statement, no ids) which own
+items have a refill open now: at most 200, the refill that opened first first,
+found from the facility's prescriptions that allow refills, so an item whose
+refill is open is found however many items were filled after it. Those are
+open work of any age; among the open work, items waiting for their first fill
+come first (oldest received first), then items with a refill open (in the
+open-refills reader's order: the refill that opened first first), then done
+work (newest first, the 90-day window of Q123 A). A refill not yet due
+(`not_yet`) is done work until its day, and open work from it. So open items
+are always listed (the clinical owner's answer of 23 November 2026), up to
+the list's 200 rows, and done items keep the 90-day window; only beyond 200
+items with a refill open at once does the open-refills reader leave the
+latest opened out. That holds only while the open refills can be read within
+their limit (below): past it the list says so instead. With the scan marker,
+the refills' last day (D8 and D9) and the read policies asked only of the
+items answered, their cost grows with the facility's live prescriptions that
+allow refills (under production's owner kind, every one written in the last
+365 days is read and its last day checked), not with its history or with how
+many refills are open at once (the cost paragraphs below). An item whose
+refills ended is done work. The list
+then asks the per-item reader once, for the own rows it shows,
+so each own row carries `refills`. The open refills run under their own
+time limit, 3 seconds (`OPEN_REFILLS_TIMEOUT_MS`, set with `set_config(...,
+true)` inside their savepoint and undone by rolling back to it, so no other
+statement of the request runs under it; the reader's scan marker is deleted
+before it returns, and a failure's is undone with the savepoint), below the
+pool's 15-second `statement_timeout`, kept as a guard (the clinical owner's
+D10): past the limit the list answers without them instead of holding every
+row past the staff client's 10-second timeout. A
+failure of either reader (that limit included) opens no item for a refill and
+leaves `refills` out; the list still answers, and says
+`refillsUnavailable: true` at its top level (after the other fields), so the
+front ends say "Refills could not be loaded" instead of showing a due refill
+as done work without a word. The per-item reader runs the same way: in its
+own savepoint, under the same 3-second limit, undone by rolling back to the
+savepoint once its rows are read (the clinical owner's call, 26 November
+2026, after Rahman's review of 25 November: for a session on consent alone
+it asks the consent test about 3 times an item). Either reader's failure is
+logged as an error. Off, the list never carries the
+field. The single read asks the per-item reader for its one item, the same
+way (no flag: `refills` is simply left out).
+
+Cost of one list load with the setting on, measured on 20,000 own items in
+the facility, each filled once, K of them allowing 2 refills of 30 days,
+written 24 to 60 days ago and filled once, so all K have a refill open at
+once and the list shows 200 of them as open work, as a pharmacist on the
+own-work basis (PostgreSQL 16 on a shared machine; fictional data).
+
+The whole request, measured with pharmacy-api's own list code
+(`PharmacyService.listWorkItems` with every reader on: 0124's patient cards,
+0125's details, 0133's states, 0148's changes and both refill readers, the
+audit rows, through the Pharmacy API's runtime and the pool's 15-second
+`statement_timeout`), with 0154 as built (the scan marker, the refills' last
+day, and the read policies asked only of the items answered), 11 loads at
+each K, under a NOSUPERUSER NOBYPASSRLS owner (production's kind):
+
+| Refills open at once (K) | Whole request | Open refills | Per-item reader (200 rows) |
+|---|---|---|---|
+| 200 | 3.7-4.3 s (median 4.0 s) | 0.07-0.10 s | 0.06-0.08 s |
+| 2,000 | 3.9-4.3 s (median 4.0 s) | 0.32-0.37 s | 0.06-0.08 s |
+| 10,000 | 5.0-5.5 s (median 5.3 s) | 1.49-1.67 s | 0.06-0.08 s |
+
+Of the rest, the list statement takes 2.8-3.4 s, 0133's states 0.37-0.51 s,
+the audit rows 0.11-0.20 s, 0124's cards 0.03-0.05 s, 0125's details and
+0148's changes under 0.02 s each. Under a superuser owner: 3.0-3.4 s, 2.9-3.4
+s and 3.0-3.3 s, the open refills 0.02-0.04 s, 0.03-0.05 s and 0.08-0.11 s.
+Before the scan marker the request took 8.2-9.8 s at 200; with the marker
+but the read policies asked of every due item (this section's earlier text),
+4.1-4.9 s at 200, and at 2,000 open at once the open refills stopped at
+their 3-second limit on every load and the request took 7.0-7.7 s with
+`refillsUnavailable`. This fixture understates two readers: its pharmacist
+works on the own-work basis with no consent grant, and it holds no 0125
+prescription snapshots, so 0124's cards and 0125's details had almost
+nothing to answer; at a hospital where they do, section 46's figures apply
+(0.6-1.0 s and 1.0-1.7 s for 200 own rows under a NOBYPASSRLS owner), which
+at these numbers would add about 1.6-2.7 s.
+
+The open refills' share grows with the facility's live prescriptions that
+allow refills (each with an own item accepted at its version), about 0.15
+ms each under the NOSUPERUSER NOBYPASSRLS owner for a pharmacist on the
+own-work basis (the work items' and the fills' own row-level security; no
+marker on those tables, as the clinical owner decided), so their 3-second
+limit would be reached at about 20,000 at once. A session that may read
+only on consent (a clinician or a nurse) pays the consent test there
+instead: about 1.5-1.9 ms for each live refill prescription it may not
+read and about 3.4-3.9 ms for each it may, so its open refills reach the
+limit at about 1,800 or about 800 of them (see R7 above). The share no longer grows
+with how many refills are open at once (the read policies are asked only of
+the items answered, at most 200 passing), nor with the
+facility's history: a prescription leaves the set on its refills' last day
+at the latest. Under production's owner kind the open refills also read
+every prescription that allows refills written in the last 365 days, ended
+or not, about 10 microseconds each (19,800 ended and 200 live: 0.18-0.21 s
+in all). Before the review of 24 November 2026 the open refills
+grew about 2 ms for each refill open at once (the consent test, about 2 ms,
+asked of every due item before the sort): 1.95-2.36 s at 1,000 and
+3.81-4.32 s at 2,000, so at about 1,400-1,500 refills left uncollected at
+once (each open until its last day, up to a year) every list load would
+have said `refillsUnavailable`. The per-item reader's share grows with the
+own rows shown (at most 200), and with nothing else. Off, the list asks
+neither reader. The setting goes on only after the whole list request has
+been measured this way at the hospital's expected numbers and the cost
+accepted in writing (see "Before the setting goes on").
+
+**ehr-api, setting on:** a prescription create may carry `refillsAllowed`, a
+whole number 0-11 (null, fractions and anything else refused 400 naming it),
+stored in `refills_allowed` (left out: null, none). Above 0 it needs a
+duration (0125's `durationValue` and `durationUnit`), else 400
+`REFILLS_NEED_DURATION` before anything is written (0154's CHECK refuses it
+too), whose words say what the duration means with refills: "A prescription
+with refills needs the duration of each fill: how long one supply lasts, not
+the whole course. Add it, or set refills to 0."; a create carries a duration only while 0125's
+`PRESCRIPTION_DISPENSING_DETAILS_ENABLED` is on as well, so with that off
+only 0 refills can be written. Refills none of which could ever be collected
+are refused 400 `REFILLS_CANNOT_BE_COLLECTED` (Rahman's review of 25
+November 2026; the clinical owner's call, 26 November 2026): the limit is
+that the first refill must be able to open on or before the refills' last
+day, so one fill may last at most 486 days (3/4 of it, rounded up, must
+not pass 365), and an end date must be no earlier than the Lagos day
+written plus the refill interval. ehr-api asks the database's own rule,
+in the create's transaction, on the row it has just inserted and before
+the send to the pharmacy: 0154's `ehr.prescription_refills_end_on` and
+the dispensing check's interval on the Lagos day written (the earliest
+first fill); the refusal rolls the whole create back, Idempotency-Key
+included, and names both days as `refillsEndOn` and `firstRefillOn`, in
+the words "No refill of this prescription could ever be collected: refills
+end on <day>, before the first refill would be due (<day> at the
+earliest). Use a shorter duration of each fill or a later end date, or
+set refills to 0." Every answer of the
+prescriptions routes (list, read, create, its replay, update) carries
+`refillsAllowed` (null as 0) after the other fields (after 0125's details when
+they are on); the list says `refills: true`; the update body never takes it.
+The create's Idempotency-Key digest of a body without it is today's. Off,
+everything is as before: `refillsAllowed` is refused 400 as any unknown field,
+and no statement names the column. `ownProgress` is unchanged. ehr-api
+answers no field for the refills' last day and checks nothing more for it
+(no new validation is needed: the day follows from what the create already
+checks). The prescribe form works the day out from what it sends and says
+"Refills can be collected until <date>": the earliest of the end date
+entered, today's Lagos date plus (refills + 2) times the duration of each
+fill in days (a week 7, a month 30), and today plus 365 (0154's
+`ehr.prescription_refills_end_on` on the stored row, the one place the
+database computes it, gives the same day; pharmacy-api answers it as
+`refills.endsOn`). The EHR runtime may execute that function, which the
+open refills' index needs when it writes a prescription with refills. The
+prescriber sees the refills allowed; nothing tells the prescriber that a change after
+the first fill ended the remaining refills (0154 leaves
+`ehr.withdraw_own_pharmacy_send` and 0133's and 0144's steps as they are,
+and the change is the prescriber's own); the pharmacy sees 0148's notice,
+`refills.closedReason` and a refused refill's reason. An owner's repair in
+replica mode records nothing and ends no refill. The pharmacist hand-off
+(accept-ehr-prescription) sends no refills: pharmacy-api reads them from 0154.
+
+**event-dispatcher:** `MedicationDispensed` may carry `fillNumber`, a whole
+number 1-12, on that event only; any other value, or the key on any other
+event, is terminal (`EVENT_PAYLOAD_POLICY_REJECTED` or
+`INVALID_EVENT_ENVELOPE`), as before. Released before pharmacy-api: an older
+dispatcher fails a refill's event for good.
+
+**notification-worker** (unchanged): it claims each event by its id and sends
+one notice per event (the inbox key and Novu's idempotency key are the event
+id, the workflow `patient-update-v1`), and never groups by work item, so each
+fill sends one notice and none is dropped or doubled.
+
+**`@hid/api-client`:** `PharmacyWorkItem.dispensing.fillNumber`,
+`lastFilledAt` and `refills` (`PharmacyWorkItemRefills` with `nextFillOn` and
+`endsOn`, `PharmacyRefillsClosedReason` with `not_yet` and `ended`),
+`PharmacyDispensing.fillNumber` and `CreatePharmacyDispensingInput.fillNumber`
+(its refusals documented, `PHARMACY_REFILL_TOO_SOON` with `refillOpensOn` and
+`PHARMACY_REFILL_PRESCRIPTION_ENDED` with `refillsEndedOn` among them), and
+`listWorkQueue()`, which answers `PharmacyWorkQueue` (`items`, as
+`listWorkItems()` answers them, and `refillsUnavailable`, true only when the
+list says exactly true). The parsers are
+lenient: absent or malformed, each is left out and the item reads as before
+(never a 502); an unknown closed reason reads as null, and a `nextFillOn` or
+`endsOn` that is not a day, or absent (an older pharmacy-api), as null.
+
+**Front ends:** pharmacy-api's setting goes on only once both staff front ends
+(health and `apps/pharmacy`) take the latest fill as `dispensing`, offer
+Dispense again only while `refills.open` (sending `fillNumber:
+refills.recorded + 1`), show "Refill from <date>" (`nextFillOn`) while
+`closedReason` is `not_yet` (never after `endsOn`), show "Refills until
+<date>" (`endsOn`) while refills remain and, once `closedReason` is `ended`,
+"Refills ended on <date>" when that day has passed or "Refills end on <date>,
+before the next one is due" when it has not (a late fill; the reading and
+the words confirmed by the clinical owner, 24 November 2026),
+offer Reverse on the latest fill only, say "Fill
+2 of 3" (`fillNumber` of `allowed + 1`), word each new 409 by its code
+(`PHARMACY_REFILL_TOO_SOON` and `PHARMACY_REFILL_PRESCRIPTION_ENDED` with
+their days), and read the list through
+`listWorkQueue()` and, while it says `refillsUnavailable`, show above it
+"Refills could not be loaded. Some refills that are due may not be listed.
+Reload the list; if this keeps happening, tell your administrator."; once the
+prescribe form in health labels the duration "Duration of each fill" when
+refills are above 0, with "Each refill can be collected from <3/4 of it>
+after the last one" and "Refills can be collected until <date>" (the
+refills' last day, worked out as in "ehr-api, setting on" above); and
+once the prescriber's edit dialog in health (a prescription with
+`refillsAllowed` above 0 whose `ownProgress` is dispensed) says, before the
+change is saved: "Changing this prescription ends its remaining refills. To
+extend a course, write a new prescription." The same sentence goes in the
+screen notes. A change after the first fill (an end date moved later
+included) ends the remaining refills (0101's version check), and nothing
+else tells the prescriber so: the prescription still answers
+`refillsAllowed`, and ehr-api has no refill state to show. The website also
+shows the refills as closed ("Refills ended" in place of "N refills
+allowed") once the pharmacy's item is closed by what the prescriber's page
+already knows: the prescription held, stopped, past its end date or past
+the refills' last day, or changed after the first fill. That is the
+website slice's; no backend change in this one (the clinical owner's decision, 24 November 2026).
+
+**Before the setting goes on** (pharmacy-api's `PRESCRIPTION_REFILLS_ENABLED`):
+1. **Both staff front ends are ready** (health and `apps/pharmacy`, everything
+   in "Front ends" above).
+2. **The whole list request is measured at the hospital's numbers and the
+   cost accepted in writing**, against the two limits it runs under: the
+   staff client's 10-second timeout (`@hid/api-client`'s default, which
+   `apps/pharmacy` uses) for the whole request, and pharmacy-api's
+   15-second `statement_timeout` for each statement (3 seconds for the open
+   refills). Measured as above, every reader on, at the hospital's expected
+   numbers of own items, of prescriptions that allow refills written in the
+   last 365 days, and of refills open at once (due and not yet collected,
+   each open until its last day, up to a year), with the hospital's 0124
+   and 0125 settings and data (the fixture above had almost nothing for
+   those two readers): at 20,000 items, 3.7-4.3 s a load with 200 refills
+   open at once, 3.9-4.3 s with 2,000 and 5.0-5.5 s with 10,000 under a
+   NOSUPERUSER NOBYPASSRLS owner (2.9-3.4 s under a superuser owner); the
+   open refills grow about 0.15 ms for each live prescription with refills
+   and would reach their 3-second limit at about 20,000. Those are a
+   pharmacist's figures, on the own-work basis; a clinician or a nurse who
+   opens the work list on consent alone pays about 1.5-3.9 ms for each live
+   prescription with refills, so its open refills reach the limit at about
+   800-1,800 (its list then says `refillsUnavailable`; see R7), and the
+   per-item reader on the rows it shows costs it about 0.8-0.9 s for 200 own
+   items it may read (the consent test about 3 times an item; about 40 ms
+   for a pharmacist on the own-work basis; Rahman's review of 25 November
+   2026), which the measured request includes. The per-item reader runs
+   under the open refills' 3-second limit, in its own savepoint, with the
+   same fallback (the clinical owner's call, 26 November 2026): past it the
+   list answers without `refills` and says `refillsUnavailable`, and an
+   item read answers without them. If the measured
+   request does not fit, the owner chooses between a longer client timeout
+   for the work list, fewer readers on it, or cheaper readers.
+
+Accepted by the clinical owner (D10, 24 November 2026) and stated here:
+refills above 0 need 0125's duration, which a create carries only while
+0125's `PRESCRIPTION_DISPENSING_DETAILS_ENABLED` is on, so ehr-api's
+`PRESCRIPTION_REFILLS_ENABLED` needs that setting on (with it off only 0
+refills can be written); and `OPEN_REFILLS_TIMEOUT_MS` stays 3 seconds, as a
+guard. Decided and built (24 November 2026): the refill interval, and the
+expiry for refills (D9, the refills' last day), which was a condition here
+before.
+
+**Rollback floor and undo:** once any refill is recorded, pharmacy-api must
+not roll back below its first refills-aware image (an older one joins
+dispensings one row per fill: the item twice, with an arbitrary fill's ids),
+and the event-dispatcher must not roll back below its image while a refill's
+event may be undelivered. Turning pharmacy-api's setting off stops new
+refills; recorded fills stay, one row per item. ehr-api may roll back: its
+older image names no `refills_allowed`, and the stored values stay.
+
+### Runtime proof
+
+The database suite `prescription-refills` holds the cases, through the EHR
+and Pharmacy runtimes with their exact statements and settings, under a
+superuser owner and a NOSUPERUSER NOBYPASSRLS one: the structure (the
+reader's md5, attributes, result and EXECUTE among it, and the open
+refills' comment giving their cost for own-work sessions and for sessions
+on consent alone); fills 1 to 1 + N for
+N = 0, 1, 2 and 11 and the next refused; null as one fill; `dispensed_at` the
+first fill's; the end date on its last day and the day after (a first fill
+after it still recorded), under far time zones; a route-backed item's one
+fill and its released own item; a refill after an edit, a hold then
+resume, and a completion; the key and the CHECKs; replica mode; a reversed
+fill; 0148's fingerprint before and after 0154 and an owner's repair;
+0144's acceptance and 0133's and 0144's readers after refills; the undo's
+first step; the reader (case 13): every item of the cases before it,
+each closed reason, one item from no fill to none left, open then held
+(stopped) then resumed (changed), a cancel, the Lagos day under far time
+zones, `refill_open` against each item's next fill, own items only, the
+session's facility, `pharmacy.work-item.read`, each of the work items' two
+read policies alone (the reader answering exactly the items and fills the
+Pharmacy runtime itself may select), 200 ids, and ids that are not work
+items; and the open refills (case 14): exactly the items the reader calls
+open, an item filled 29 days ago with a refill open answered though 210
+items were filled after it (the earlier candidates statement, run in the
+suite, missed it), an ended prescription and an item with none left not
+answered, the refill that opened first first and 200 at most, and the
+same session and policy rules as the reader; and the refill interval (case
+15): days, weeks and months, the Lagos day at its boundaries (23:59 on one
+day and 00:01 on the next, under far time zones), the validator and the
+reader agreeing on each item's next fill, `REFILL_TOO_SOON` with its day,
+the open refills leaving out a refill not yet due, a reversed latest fill
+(the wait runs from the latest fill standing), every fill reversed (no
+wait), and the CHECK refusing refills without a duration; and (case 1j)
+the comments on `refills_allowed` and its CHECK saying that with refills the
+duration is how long one fill lasts; and the scan marker (cases 1l and 16):
+the table, its test and the policy exactly; the runtimes can neither read
+nor write the table; the owner with a session but no marker, and the EHR
+runtime, read what they read before; no marker row after either reader
+returns or fails; both readers answer exactly as they did without the
+marker, under both owner kinds; a later statement of the same transaction
+reads `ehr.prescriptions` as before; and EXPLAIN shows the policy asked once
+per statement, first (an InitPlan); and the refills' last day (cases 1k and
+17): the function exactly, with EXECUTE for the runtimes that may write
+prescriptions only; the boundaries of rules (a), (b) and (c) at Lagos
+midnight (written at 00:00 Lagos and one microsecond before; ends_on today
+and yesterday; days, weeks and months; 11 monthly refills, so rule (c))
+under far time zones (UTC+14 and UTC-12); the per-item reader open on the
+last day and `ended` the day after with `refills_end_on`, the dispensing
+check passing on the last day and refusing `REFILL_PRESCRIPTION_ENDED`
+(DETAIL the day) after it, and the open refills listing exactly those whose
+last day is today or later (the three agree); an edit, a hold and resume and
+a later end date leaving the day unmoved; and the open refills' statement
+range-scanning its index by facility and time written (EXPLAIN). Each
+clause of the functions and each constraint is shown to matter:
+a copy without it, applied after the suite's structure case, fails a named
+case (the clauses that restate what others enforce are listed in the
+commit messages). The suites that pin the old bodies, the old key or 0133's
+S7 list (`pharmacy-dispensing-source`, `prescription-dispensing-details`,
+`own-facility-pharmacy-lab-work`, `prescription-changes-after-dispensing`
+and the schema suite) pin 0154's; `own-facility-pharmacy-lab-work`'s case 8
+shows the EHR runtime may run neither reader and that the reader answers
+nothing for prescription ids.
+
+The services' unit tests: pharmacy-api's `prescription-refills.spec.ts` (one
+row per item with several fills, setting off and on; today's fields only
+while off; the refills field, own and route-backed, and a failing reader; the
+open rule on the list beyond 90 days and through the open refills (a refill
+open 30 days after its fill listed first among 251 filled items; the
+per-item reader asked once, for the rows shown; a refill not yet due as done
+work with `not_yet` and `nextFillOn`; the open refills after the first fills,
+in the reader's order; the open refills and the per-item reader each under
+the 3-second limit, set inside their savepoint and undone with it; either
+reader failing, a timeout included: the list whole and
+`refillsUnavailable: true`, logged as an error; the flag absent off, on success and on
+a single read; `endsOn` from the reader as the Lagos day whatever the
+state, null when it is not a day and on a route-backed item; an item whose
+refills ended read `ended` with `endsOn` and listed as done work, and one on
+its last day still open; both readers asked only in a read-write READ
+COMMITTED transaction); recording, numbering,
+replaying and refusing fills (`PHARMACY_REFILL_TOO_SOON` with
+`refillOpensOn` and `PHARMACY_REFILL_PRESCRIPTION_ENDED` with
+`refillsEndedOn` among them), the races and a second 23505; every fill's
+event; the latest-fill reversal; the body pipe; the setting's wiring),
+`work-item-progress.spec.ts` (ORD-12 block: a reversed refill with an
+earlier fill standing reads dispensed), `work-item-progress-batch.spec.ts`
+(A18: with refills on, each answered entry of the several-patient call is
+exactly the one-patient answer, `lastFilledAt` included; off, neither
+carries it), `health.controller.spec.ts` and
+`database.service.spec.ts` (not ready without 0154's column), and
+`pharmacy-client-refills.contract.spec.ts` (`@hid/api-client`'s types and
+parsers, `not_yet`, `nextFillOn` and `endsOn` among them, and
+`listWorkQueue`'s `refillsUnavailable`); ehr-api's
+`prescription-refills.spec.ts` (`REFILLS_NEED_DURATION` and its words;
+`REFILLS_CANNOT_BE_COLLECTED` and its words, asked after the INSERT and
+before any send, its rule 0154's text, and, against a scratch PostgreSQL
+with 0154's own last-day function, 486 days, 69 weeks and 16 months
+collectable and 487 days, 70 weeks and 17 months not, an end date on the
+first refill's day collectable and the day before not, whatever the session's
+time zone); the runner's `prescription-refills-busy.test.mjs` (against a
+disposable server: behind ACCESS EXCLUSIVE on the reversals the apply
+refuses with 0154's own text after about 5 s, a read of the dispensings
+meanwhile is not held up, and the dry run retries it; then it applies);
+the role bootstrap's runtime-roles suite (after 0154, the grants of 0154's
+block, so an older `runtime-grants.sql` fails the bootstrap); the event-dispatcher's
+`event-contracts.spec.ts`. pharmacy-api's statements were also run against
+PostgreSQL 16 with 0154 (both owners) through the Pharmacy runtime, and the
+runtime verifiers that dispense (own-facility work, order routes, own-work
+patient cards, prescription details) pass against such a database. The
+own-facility work verifier runs twice: with `PRESCRIPTION_REFILLS_ENABLED`
+on in ehr-api and pharmacy-api (its ORD-12 steps: refills need a duration,
+each refill refused before its day with `PHARMACY_REFILL_TOO_SOON` and
+recorded on it, the clock moved on by moving the fill back as the owner, in
+replica mode; pharmacy-api's progress after fill 3 and after its reversal,
+for one patient and in the several-patient form alike: `dispensed` at the
+first fill's time, `lastFilledAt` the latest, no `reversedAt`; every item's
+`refills.endsOn`; the expiry: a prescription with
+1 refill and a 1-day duration, filled once, reads `endsOn` 3 days after it
+was written, and once that day has passed (the clock moved on by moving its
+writing and its fill back 4 days as the owner, in replica mode, which writes
+no version and records no change) reads `ended` with that day, lists as done
+work, and its refill is refused 409 `PHARMACY_REFILL_PRESCRIPTION_ENDED` with
+`refillsEndedOn`, the database's own day, in the words "...ended on
+<date>..."; a late fill: a prescription with 1 refill of 10-day fills,
+filled once, its writing moved back 25 days and its fill 3, so its refill
+opens on its last day, reads `not_yet` with `nextFillOn` equal to `endsOn`
+and is refused `PHARMACY_REFILL_TOO_SOON` with that day; its writing moved
+back one more day, so its refill would open the day after its last day,
+it reads `ended` with `nextFillOn` null and `endsOn` today + 4, lists as
+done work, and its refill is refused 409
+`PHARMACY_REFILL_PRESCRIPTION_ENDED` with `refillsEndedOn` that day, in the
+words "...end on <date>, before this refill would be due..." (the words
+of both refusals checked), no fill recorded; then the restart with the
+setting off (the progress, one patient and several alike, without
+`lastFilledAt`); no list it reads says `refillsUnavailable`), and with it off in
+both from the start (every step before ORD-12's unchanged; nothing of
+refills shown; `fillNumber` and `refillsAllowed` unknown fields). pharmacy-api
+booted from source against a database without 0154 answers `live` 200 and
+`ready` 503 `PHARMACY_SCHEMA_NOT_READY`, and `ready` 200 once 0154 is applied.
+
+## APPT-1. Appointments, with check-in to the waiting list (Release D, migrations 0155 and 0156, renumbered from 0160 and 0161; not live until signed)
+
+Built exactly as `docs/EHR_PLANNED_CONTRACT.md` APPT-1 says, at the recommended option of every open question (not
+yet answered by the owner; the owner can still change them): Q-APPT-1 A (check-in opens the waiting-list row in the
+same transaction), Q-APPT-2 A (timed bookings, server clash check, clinician optional), Q-APPT-3 A (inbox, web push,
+email and the printable call list; SMS built but off), Q-APPT-4 A (staff book; the portal is read only), Q-APPT-5 A
+(who books, table below), Q-APPT-6 A (the appointment is a check-in-only basis on its own day), Q-APPT-7 A (the call
+list shows only the phone this facility recorded). Numbers 0155 and 0156 were given at integration, after 0154
+(Backend release H; built as 0160 and 0161); neither file reads anything 0152-0154 create or change.
+
+Two service flags, `APPOINTMENTS_ENABLED` in ehr-api and in identity-api, both off by default. While off, every route
+below answers 503 `APPOINTMENTS_NOT_AVAILABLE` ("Appointments are not available yet."), the reminder sweep does not
+run and Identity sends no appointment email or SMS. On in staging and at the sealed demo and QA facilities; in
+production only after the clinical lead's checklist and the owner's go-live. A database without 0155 or 0156 also
+answers 503 `APPOINTMENTS_NOT_AVAILABLE`.
+
+Staff routes need `X-Facility-Id` and `X-Purpose-Of-Use: direct-care`; every write needs an `Idempotency-Key` (a
+replay with the same body answers the first answer with `"replayed": true`; another body 409 `IDEMPOTENCY_KEY_REUSED`).
+No Health ID or NIN in any path, query, body or answer: patients by UUID, appointments by UUID, new bookings by a
+search card's `matchRef`.
+
+**Who** (two new codes; clinic and default-length changes reuse `organization.manage`):
+
+| Backend role | `ehr.appointment.read` | `ehr.appointment.write` |
+|---|---|---|
+| `receptionist`, `doctor`, `clinician` | yes | yes |
+| `nurse` | yes | no |
+| `admin`, `org_admin`, `lab`, `pharmacist`, others | no | no |
+
+Check-in also needs 0135's pair `ehr.encounter.read` and `ehr.encounter.write`. A member without the code gets 403
+`APPOINTMENT_NOT_ALLOWED` in plain words (reads: "Only the front desk, nurses, clinicians and doctors of this facility
+can see appointments."; writes: "Only the front desk, clinicians and doctors of this facility can book or change
+appointments."; clinics and length: "Only the hospital administrator can change the clinics and the default
+appointment length."). Staff screens never show the word "permission".
+
+**The staff card** (every staff answer), exactly as the planned contract:
+`{ appointmentId, patientId, fullName, sex, dateOfBirth, healthIdLast4, chartBlocked, departmentCode, clinicId,
+clinicName, clinicianMembershipId, startsAt, endsAt, lengthMinutes, appointmentDay, visitType, reason, status,
+bookingBasis ("search" | "own-facility"), visitQueueEntryId, bookedAt, bookedByMembershipId, statusChangedAt,
+reminderSentAt, rowVersion }`. `appointmentDay` is the Lagos day of `startsAt`. `visitType`: `new_visit`, `follow_up`,
+`results_review`, `antenatal`, `procedure`, `other`. `status`: `booked`, `checked_in`, `cancelled`, `no_show`.
+
+| # | Route | Body or query | Answer |
+|---|---|---|---|
+| 1 | `POST /ehr/appointments` | `{ matchRef | patientId (exactly one), departmentCode, clinicId?, clinicianMembershipId?, startsAt (5-minute step, at most 15 minutes back, at most 366 days ahead), lengthMinutes? (5-240, steps of 5; else the clinic's, the facility's, 30), visitType, reason? (0-200) }` | 201 `{ appointment, replayed }` |
+| 2 | `GET /ehr/appointments` | `?day=YYYY-MM-DD (Lagos) [&clinicId][&clinicianMembershipId][&status=booked,checked_in,cancelled,no_show][&limit=1..200][&cursor]` | `{ items, nextCursor }`, by start time then booking time |
+| 3 | `GET /ehr/appointments/:appointmentId` | | `{ appointment, history: [{ kind, at, byMembershipId, fromStartsAt, toStartsAt, fromClinicianMembershipId, toClinicianMembershipId, reason }] }` |
+| 4 | `GET /ehr/patients/:patientId/appointments` | | `{ items }`: this facility's, upcoming and the last 90 days |
+| 5 | `POST /ehr/appointments/:id/reschedule` | `{ expectedRowVersion, startsAt, lengthMinutes?, clinicianMembershipId? (null removes), reason (8-500) }` | `{ appointment, replayed }` |
+| 6 | `POST /ehr/appointments/:id/cancel` | `{ expectedRowVersion, reason (8-500) }` | `{ appointment, replayed }` |
+| 7 | `POST /ehr/appointments/:id/no-show` | `{ expectedRowVersion }` (only after the start time) | `{ appointment, replayed }` |
+| 8 | `POST /ehr/appointments/:id/check-in` | `{ expectedRowVersion, identityConfirmed: true, matchRef? }` | `{ outcome: "checked_in" | "already_on_list", appointment, entry (EHR-C7 card), replayed }` |
+| 9 | `GET /ehr/appointment-clinics[?includeInactive=true]`, `POST /ehr/appointment-clinics`, `PATCH /ehr/appointment-clinics/:clinicId`, `GET /ehr/appointment-settings`, `PATCH /ehr/appointment-settings` | as planned; the settings write is **PATCH** `{ expectedRowVersion, defaultLengthMinutes }` (the planned PUT: ehr-api's CORS allows GET, POST and PATCH only) | `{ items: [{ clinicId, name, departmentCode, defaultLengthMinutes, active, rowVersion }] }`; `{ clinic, replayed }`; `{ defaultLengthMinutes, rowVersion }` |
+| 10 | `GET /ehr/appointments/bookable-staff` | | `{ items: [{ membershipId }] }` (names from SX-9) |
+| 11 | `GET /identity/appointment-call-list` (identity-api) | `?day=YYYY-MM-DD[&clinicId][&clinicianMembershipId]`, `ehr.appointment.write` here | `{ items: [{ appointmentId, startsAt, clinicName, clinicianMembershipId, fullName, healthIdLast4, phone (E.164 or null), phoneSource ("facility_contact" or null) }] }`, booked only, active patients only (never one who has died or is inactive, merged or deleted), at most 500 |
+| 12 | `GET /ehr/me/appointments` (patient session) | `?when=upcoming|past[&limit=1..50][&cursor]` | `{ items: [{ appointmentId, facilityName, clinicName, departmentCode, clinicianName, startsAt, endsAt, lengthMinutes, visitType, reason, status }], nextCursor }`; a staff session 403 `PATIENT_SESSION_REQUIRED` |
+
+Errors, exactly the planned table: 400 `VALIDATION_FAILED`, `APPOINTMENT_NEEDS_ONE_PATIENT`,
+`APPOINTMENT_TIME_INVALID`, `APPOINTMENT_CLINICIAN_INVALID`, `APPOINTMENT_CLINIC_INVALID`,
+`APPOINTMENT_IDENTITY_NOT_CONFIRMED`, `PURPOSE_OF_USE_REQUIRED`, `IDEMPOTENCY_KEY_REQUIRED`; 403
+`APPOINTMENT_NOT_ALLOWED`, `APPOINTMENT_NEEDS_SEARCH` (the same answer for every reason), `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`,
+`PATIENT_SESSION_REQUIRED`; 404 `APPOINTMENT_NOT_FOUND` (also another facility's); 409 `APPOINTMENT_CLINICIAN_CLASH`,
+`APPOINTMENT_PATIENT_CLASH`, `APPOINTMENT_NOT_BOOKED`, `APPOINTMENT_NO_SHOW_TOO_EARLY`, `APPOINTMENT_CHECK_IN_WRONG_DAY`,
+`IDEMPOTENCY_KEY_REUSED`; 412 `APPOINTMENT_VERSION_CONFLICT`; 503 `APPOINTMENTS_NOT_AVAILABLE`. Added for route 9:
+404 `APPOINTMENT_CLINIC_NOT_FOUND`, 409 `APPOINTMENT_CLINIC_NAME_TAKEN` ("This facility already has a clinic with
+this name."), 412 `APPOINTMENT_CLINIC_VERSION_CONFLICT`, 412 `APPOINTMENT_SETTINGS_VERSION_CONFLICT`; 400
+`INVALID_CURSOR` for a cursor of another day or list.
+
+**Check-in without a 10-minute search (Q-APPT-6 A, the challenger correction).** 0135's check-in takes only a fresh
+matchRef or a patient already this facility's own (0131). A booking made days ahead from a search therefore stores
+its basis (`search` or `own_facility`) and its facility, and the appointment itself is the basis for **one check-in
+only**: at the facility that booked it, by a member with `ehr.appointment.write` and 0135's pair, on the appointment's
+own Lagos day, from `booked` (or `no_show` marked that day, undone and recorded), while the patient is active, not
+merged and allowed by the facility's seal, with `identityConfirmed: true` ("Confirm the patient's name and date of
+birth with them before checking them in."). The waiting-list row gets `checkInBasis: "appointment"` and shows only what
+the appointment list already shows. A booking never makes the patient this facility's own: 0131 is unchanged, and no
+booking or check-in opens the chart without a PIN, approval or 0131. With a `matchRef`, the ref must name the
+appointment's patient and the check-in goes through 0135's own function (basis `search`). Otherwise 403
+`APPOINTMENT_CHECK_IN_NEEDS_SEARCH` ("Search for the patient to check them in.") and the screen offers the search.
+Option B (if Rahman or the DPO choose it): check-in without a `matchRef` refused unless the patient is this facility's
+own.
+
+**Notices (0156).** A booking, a reschedule and a cancel write one inbox item each in the same transaction
+(`APPOINTMENT_BOOKED`, `APPOINTMENT_RESCHEDULED`, `APPOINTMENT_CANCELLED`; resource `appointment`; metadata
+`facilityName` and `startsAt` only), and the reminder sweep writes `APPOINTMENT_REMINDER` about a day before (booked,
+starting within 24 hours, booked at least 12 hours before, 07:00-21:00 Lagos, once). Web push follows by 0097's poll.
+Each inbox item also queues one email in `ehr.appointment_email_outbox`, which identity-api sends to a verified email
+only (0063's rule, checked when each row is leased: a row without such a recipient is never leased or sent; at most 5
+attempts, and a row whose attempts are spent with its last lease lapsed is closed as failed, `attempts_exhausted`) with the generic text "There is an update to your appointments. Sign in to Health ID and open My
+appointments to see it." through notification-api's new `POST /api/v1/notifications/appointment-notice`. No notice
+for check-in or no-show; a patient with no account gets nothing. SMS: the Platform control
+`appointment_sms_reminders_enabled` (seeded off, switchable in the Platform console) gates both the queue and the
+sender; the text is "Reminder: you have an appointment at {facility} on {day} at {time}." to the phone this facility
+recorded (the newest unerased one, read when the sender claims the SMS, as the call list shows it), never the clinic
+or reason, and only to an active patient with notices on (the email's rule, 0063), checked
+when the sweep queues it and again when the sender claims it. The sender claims only between 07:00 and 21:00 Lagos,
+only an SMS whose appointment is still booked, was reminded by the sweep since its last move and starts within the
+next 24 hours (an unsent SMS kept by a move further ahead waits), and only one it can send; each lease is held by one
+sender, and only that sender records the outcome (any other record answers `stale` and changes nothing). An SMS that
+can never be sent is closed unsent: `APPOINTMENT_NOT_BOOKED` (moved away, cancelled, checked in),
+`APPOINTMENT_STARTED`, `PATIENT_NOT_REACHABLE` (the patient has since become inactive, merged, deceased or deleted, or
+turned notices off), `CONTACT_ERASED` (no unerased phone of the patient at the facility is left) or
+`ATTEMPTS_EXHAUSTED` (5 attempts). At most one unsent SMS per appointment: a rescheduled appointment keeps its unsent
+one (the sender reads the new time when it claims it), and gets a new one only after the earlier one was sent or
+failed; an appointment moved while its SMS is being sent, or after that SMS spent its 5 attempts, waits for the next
+sweep, which then sends the new time. The reminder audit row names `sms` only
+when the sweep queued the SMS.
+
+Deviation from the planned contract, for the reviewers: the planned email path was a producer `ehr` on
+`integration.outbox_envelopes` for the event-dispatcher and notification-worker. The worker's claim functions are
+owned by the private command owner `hid_event_delivery_commands`, so a migration run by the NOSUPERUSER migrator cannot
+replace them. 0156 instead keeps its own email outbox, drained by identity-api the way the "records were opened"
+emails are (0095); no integration object, dispatcher or worker changes. The email text is the same generic one.
+
+Audit (in the request's transaction, refusals included; never a name, date of birth, Health ID, phone, reason text or
+clinic name): `ehr.appointment.book`, `.read`, `.list` (+ `.list.shown` per patient), `.patient-list` (+ `.shown`),
+`.reschedule`, `.cancel`, `.no-show`, `.check-in` (plus 0135's `ehr.visit-queue.check-in` with `by: "appointment"`),
+`.clinic.save`, `.settings.save`; `ehr.appointment.patient-read` (patient actor); `identity.appointment-call-list.read`
+(+ `.shown` per patient); system rows `ehr.appointment.reminder` (with the channels), `notification.appointment-email.send`,
+`notification.appointment-sms.send`. 0155 writes seven `auth.role-permission.add` rows and 0156 one
+`platform.control.add` row, as the system actor.
+
+Old images on this schema: nothing calls the new functions; today's ehr-api shows an appointment check-in's basis as
+`search` until the new image ships (no access depends on it); an old identity-api sends no appointment email (they
+wait); its Platform controls read the 11 keys as before.
+
+Database release: 0155 and 0156 apply after Release E (0001-0153) and 0154. Release D ships one department per release,
+in the fixed order 0154 (prescription refills), Appointments, Billing, Emergency (hid-system#258), and the numbers are
+closed up at integration (Appointments' 0160 and 0161 became 0155 and 0156 after 0154). They accept what Billing (0157-0162) and Emergency
+(0163-0164) add to the shared role table and to the waiting-list basis CHECK, so they apply before or after either lane
+(after Emergency's 0163 the CHECK is `search`, `own_facility`, `appointment`, `emergency`, whichever file runs
+first). A role bootstrap after them uses this release's `runtime-grants.sql`, never Release E's or 0154's alone, and the
+new images ship only after that (`docs/MIGRATION_RUNBOOK.md`, Appointments). The appointment history cannot be
+updated, deleted or truncated, even by its owner, and no runtime role may read or advance its sequence.
+
+## BILL-1. Patient billing release 1, with pharmacy point-of-care stock (Release D, migrations 0157-0162, renumbered from 0162-0167; not live until signed)
+
+The backend of `docs/EHR_PLANNED_CONTRACT.md` section "BILL-1" (its routes,
+shapes, errors, codes and roles are the contract; this section records what is
+built and how it is switched). Owner sprint approval of 25 November 2026; the
+decisions BILL-7 to BILL-16 are built at their recommended options and are not
+yet answered. Billing ships in Backend release I with the Emergency board, after
+release H (0001-0156: 0154 ORD-12, 0155-0156 Appointments); its files were
+booked as 0162-0167 and are closed up at integration as 0157-0162 (#258: numbers
+are given in release order). Only the numbers changed. They also apply on
+0001-0153 alone and before the Emergency board's 0163-0164, and before or after
+ORD-11's file (booked as 0159, not yet released): 0162 accepts, both or neither,
+the Emergency board's two triggers on `ehr.visit_queue` and ORD-11's
+`zz_order_notice` on `pharmacy.dispensings` and `pharmacy.dispensing_reversals`.
+
+**Owner decisions of 26 November 2026 (on Rahman's check of #336).**
+- Item 6: there is no upper bound on a till day's opening or counted cash (0
+  kobo or more), in the table and in `day_open` and `day_close`.
+- Item 7: only staff who hold `pharmacy.walk-in.create` or the front desk's
+  `identity.registration.write` (with `billing.bill.create`) put a counter sale
+  on a Health ID (`POST .../bills/:billId/patient`); anyone else, a cashier
+  included, gets 403 `BILLING_NOT_ALLOWED`, checked by the service and again by
+  the database. The pharmacy's walk-in finds the patient as the walk-in does
+  (0161). The front desk finds, by a Health ID alone, only this facility's own
+  patients (registered at its desk, or a consented visit here; 0132's desk
+  rule), so another facility's patient answers 404 `PATIENT_NOT_FOUND` and is
+  never named. A cashier sees only what a bill shows.
+- Item 8: each HMO cover and each waiver is recorded against its bill line:
+  `POST .../payments` with method `hmo` or `waiver` needs `billLineId`, a live
+  line of the bill (400 `VALIDATION_FAILED` with `field: billLineId` when it is
+  missing or not a UUID; 404 `BILL_NOT_FOUND` for another bill's line or a
+  cancelled one; 409 `OVERPAYMENT` when it is more than the line's total less
+  its other cover and waivers); no other method takes one. A bill's lines answer
+  `hmoCoveredKobo` and `waivedKobo`, and its payments and `hmoCovers` answer
+  `billLineId`. When a dispensing reversal takes a line off, that line's cover
+  and waivers are `coverOverKobo` (to cancel; never a refund and never credit
+  for another line), and `refundDueKobo` is only the patient's money beyond
+  what the patient owes for the live lines, so at most what the patient paid
+  for that line. A line that holds a cover or a waiver cannot be cancelled by
+  hand (409 `LINE_CANCEL_BELOW_PAID`). The HMO receivables mark a cover whose
+  line was reversed as `overBill`.
+- BILL-17: the QA `cashier@` and `billing@` logins stay (the owner activates
+  them with Forgot password).
+
+**Switches (environment, default `false`).** `COMMERCIAL_BILLING_ENABLED`
+(ehr-api, pharmacy-api): every route below answers 404 `BILLING_NOT_AVAILABLE`
+at a real facility while it is false; the sealed QA and the four demo
+facilities are on regardless (`commercial.billing_switched_on`).
+`COMMERCIAL_PAY_BEFORE_ENABLED` (ehr-api): saving pay-before is refused
+`PAY_BEFORE_NOT_AVAILABLE` until the clinical lead signs BILL-3.
+`COMMERCIAL_ONLINE_PAYMENT_ENABLED` (ehr-api): the online-payment link and the
+Paystack webhook answer 404 `ONLINE_PAYMENT_NOT_AVAILABLE`; with it on, a link
+still needs the facility's Paystack secret, which release 1 has no reader for
+(the Secrets Manager reader is the step before switching it on).
+
+**Routes.** ehr-api `/api/v1/commercial/`: `payment-settings` (GET, PUT),
+`catalogue-items` (GET, POST, PATCH `:itemId`, GET `unpriced-codes`), `bills`
+(GET, GET `summary`, POST, GET `:billId`, POST `:billId/lines`,
+`lines/:lineId/cancel`, `payments`, `payments/:paymentId/confirm`,
+`payments/:paymentId/void`, `hmo-covers/:coverId/cancel`, `defer`, `patient`,
+`void`, `online-payment-links`, GET `:billId/receipt`), `outstanding`,
+`hmo-receivables`, `shifts` (GET, POST, GET `current`, POST `:shiftId/close`),
+`paystack/webhook`. pharmacy-api `/api/v1/pharmacy/`: `stock` (GET),
+`stock/receipts`, `stock/adjustments`, `stock/:catalogueItemId/movements`,
+`stock/:catalogueItemId/settings` (PUT), `walk-in-orders` (counter sales only),
+`sales/:billId/hand-over`. The gateway sends the seven billing prefixes to
+ehr-api; `pricing` and `demo-requests` stay on identity-api.
+
+- Every route is one SECURITY DEFINER function of the `commercial` (or, for
+  stock, `pharmacy`) schema in one transaction with the request's context. The
+  function checks the member's code at the session facility, locks, writes and
+  writes its audit row; the service checks the code first too, so a missing
+  code answers 403 `BILLING_NOT_ALLOWED` ("Your role here does not include
+  this. Ask a billing officer or administrator."), never "permission" words.
+  A refusal rolls back and is then audited (`commercial.audit_refusal`: the
+  action, the code and the resource id only).
+- Writes need `Idempotency-Key`; a replay answers the same resource with
+  `replayed: true`; the same key with another body is 409
+  `IDEMPOTENCY_KEY_REUSED`. Routes that show patients need
+  `X-Purpose-Of-Use: healthcare-operations` (or `purpose` in the body).
+- `q` shaped like a Health ID or an 11-digit NIN is refused 400
+  `BILLING_SEARCH_TEXT_NOT_ALLOWED` before any search, by the service and again
+  by the database; `q` is never logged or audited. A patient on a bill or
+  receipt carries `healthIdLast4` only.
+- A database without 0157-0162, or any other database failure: 503
+  `BILLING_UNAVAILABLE`, logged with its SQLSTATE only.
+
+**Changed routes.** `POST /pharmacy/work-items/:workItemId/dispensings` takes
+an optional `batchId`; a stock-kept item is taken expiry-first (409
+`OUT_OF_STOCK` with `onHand`, `unit`, `expiredOnHand`; 409
+`STOCK_UNIT_MISMATCH`), and with pay-before on, 409 `PAYMENT_REQUIRED` or
+`PAYMENT_PENDING_CHECK`; an ORD-12 refill of a work item with a line on a
+bill, 409 `REFILL_BILLING_NOT_AVAILABLE` until refills are billed (each
+audited as the dispensing's denied row); the
+dispensing's audit row gains `stockTaken` (batch ids and counts). When that
+dispensing would have accepted the item (ORD-4), the acceptance is recorded on
+its own after the pay-before refusal (audited `pharmacy.work-item.pharmacist-accept`
+with `forPayment: true`), so its bill line stays for the cashier and the next
+Dispense after payment goes through. A dispensing reversal moves no stock; the
+line that bills the reversed dispensing (its work item's first) is always
+cancelled ("Dispensing reversed"), unpaid, part paid or paid, so its unpaid
+balance is never asked for; a reversal of another dispensing changes no bill. The
+reversed line's own HMO cover and waivers are the bill's `coverOverKobo` (to
+cancel), and the patient's money beyond what the live lines still need is its
+`refundDueKobo` (at most what the patient paid for that line);
+while a refund is due the work item's `bill` keeps `dispensingReversed: true`
+with `refundDueKobo` ("Refund due"). Own pharmacy
+work items (list and read) gain `bill` and `stock` when the facility uses
+billing (nothing otherwise, as before). Lab specimen collection answers 409
+`PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
+check-in answer is unchanged (0162 opens the visit bill with the check-in
+charge when one is set).
+
+**Database (0157-0162).** 0157: the 17 codes, roles `cashier` and
+`billing_officer` (no licence; invitable at hospitals and clinics, `cashier` at
+laboratories and pharmacies; given and removed through SX-4), the role rows of
+the planned contract's table, schema `commercial`, and the two sealed QA logins
+(BILL-17; only where 0123 installed the QA tenant). 0158: payment settings,
+HMOs, tills, the one item master `commercial.catalogue_items` (BILL-7) with
+prices, events, gap-free number counters, commands and unpriced codes. 0159:
+bills, lines, payments, HMO covers (BILL-8: owed, never paid) and bill events.
+0160: till days (BILL-10) and the money commands (a payment, void or online
+payment locks its open day FOR SHARE, so one taken while the day closes is
+refused `TILL_DAY_NOT_OPEN` and a closed day's expected cash counts every
+payment in it). 0161: pharmacy stock (batches, receipts, adjustments, the
+append-only movement ledger, `pharmacy.take_stock_expiry_first`) and counter
+sales (the outside prescriber kept on the bill; the hand-over refuses a
+prescription-only line without one, 422 `PRESCRIPTION_REQUIRED`). On a counter
+sale, `POST /commercial/bills` and `POST .../lines` take no prescription-only
+medicine (422 `PRESCRIPTION_REQUIRED`) and no line after the hand-over (409
+`ALREADY_HANDED_OVER`). A bill whose live lines leave nothing to pay is `paid`
+(a sale of free programme medicines is handed over at once). 0162: seven triggers
+(`zz_billing_*`) on the waiting list, the pharmacist acceptance, own lab work
+items, dispensings, reversals and specimen collection; each returns at once
+where the facility does not use billing. Every new table: `facility_id` on
+every row, RLS forced (the owner at the session's facility), no privilege for
+any runtime, no DELETE or TRUNCATE. Each file takes its locks first, NOWAIT
+(busy refusals begin with its number), checks its preconditions, re-runs as
+"016n: already applied", post-checks its objects (md5 pinned) and has an undo
+in `docs/rollback/`. `runtime-grants.sql` gains the same grants (signed with
+the files).
+
+**SX-1 areas.** `billing` (Payments and receipts: show `billing.bill.read`,
+act `billing.payment.record`), `priceList` (show `billing.catalogue.read`,
+act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
+`pharmacyStock` (show `pharmacy.stock.read`, act `pharmacy.stock.manage`).
+The role-matrix fixture gains the Cashier and Billing officer columns and the
+four rows (derived: not rows of Akos's table).
+
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
+cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
+file's precondition, busy and re-run refusals; other lanes' codes and triggers
+first, the Emergency board's and ORD-11's; two sessions paying at once;
+numbers without gaps; a payment while the day closes), ehr-api
+`src/commercial/commercial.spec.ts`, pharmacy-api
+`src/pharmacy/stock/stock.spec.ts` and `src/pharmacy/pharmacist-acceptance.spec.ts`
+(the acceptance kept after a pay-before refusal), lab-api
+`src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
+specs.
+
+## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
+
+Built exactly as `docs/EHR_PLANNED_CONTRACT.md` ED-1 says, at the recommended option of every open question (not yet
+answered by the owner; the owner can still change them): Q-ED-1 A (an ED patient is a row of the live waiting list
+plus an ED record), Q-ED-2 A (who uses the board, table below), Q-ED-3 A (a patient found by this member's emergency
+search, while the member holds an active break-glass grant for them here, may be put on the board), Q-ED-4 A (a short
+presenting complaint, never shown to the front desk), Q-ED-5 A (two-step disposition), Q-ED-6 A (an admission request
+is kept on the ED record until wards ship), Q-ED-7 A (no new write basis: break-glass stays read only). The files
+were booked as 0168 and 0169 and are closed up at integration as 0163 and 0164, in Backend release I with Billing
+(0157-0162), after release H (0001-0156); only the numbers changed. Neither file reads anything 0152-0162 create or
+change. 0163 applies on 0135's waiting-list basis CHECK and on APPT-1's (0155). Release order (Rahman, #258
+7175579690, accepted in 7177085826): 0154, APPT-1, BILL-1, then ED-1 (the owner, 1 December 2026: "approve several
+departments per release", so BILL-1 and ED-1 ship together, in that order); 0163 and 0164 are proved on 0001-0153
+alone, after APPT-1's 0155-0156 and after BILL-1's 0157-0162 as well.
+
+**The triage scale.** The board uses the waiting list's live `triageLevel` (0135: 1 most urgent to 5) and its words
+("Level 1: most urgent" to "Level 5: not urgent"). There is no second scale. The clinical lead must sign off the
+five-level scale before real patients use the board. The Triage & Vitals page's sample priority (Routine, Urgent,
+Emergency) is replaced by the same five levels, not mapped onto them.
+
+One service flag, `ED_BOARD_ENABLED` in ehr-api, off by default. While off, every route below answers 503
+`ED_BOARD_NOT_AVAILABLE`. It is one switch for the whole ehr-api and does not look at the facility: production is
+the one deployment and serves the sealed demo and QA facilities beside the real ones (0098), so the demo and QA
+facilities get the board at the go-live with every other facility, not before. Off in production until the clinical
+lead's checklist (the triage scale first) and the owner's go-live; on only for local development and tests. A
+database without 0163 also answers 503
+`ED_BOARD_NOT_AVAILABLE`. (A 503 answer's `detail` is the service's generic text; screens show their own words for
+the code: "The emergency board is not available yet.")
+
+Staff routes need `X-Facility-Id` and `X-Purpose-Of-Use: direct-care`; the one exception is route 1 with an emergency
+search's `matchRef`, which sends `emergency`. Every write needs an `Idempotency-Key` (a replay with the same body
+answers the first answer with `"replayed": true`; another body 409 `IDEMPOTENCY_KEY_REUSED`). No Health ID or NIN in
+any path, query, body or answer: patients by UUID, ED records by UUID, new arrivals by a search card's `matchRef`.
+
+**Who** (four new codes, 0164; every ED route also needs 0135's pair `ehr.encounter.read` and `ehr.encounter.write`):
+
+| Backend role | `ehr.ed.read` | `ehr.ed.arrive` | `ehr.ed.triage` | `ehr.ed.disposition` |
+|---|---|---|---|---|
+| `receptionist` | yes | yes | no | no |
+| `nurse` | yes | yes | yes | no |
+| `clinician`, `doctor` | yes | yes | yes | yes |
+| `admin`, `org_admin`, `lab`, `pharmacist`, others | no | no | no | no |
+
+Refusals in plain words, never "permission": 403 `ED_BOARD_NOT_ALLOWED` ("Only the front desk, nurses, clinicians and
+doctors of this facility can use the emergency board."), 403 `ED_TRIAGE_NOT_ALLOWED` ("Only nurses, clinicians and
+doctors can triage, record a complaint or move patients on the board.") for triage, the complaint, move, the visit
+link and "Left the department", 403 `ED_DISPOSITION_NOT_ALLOWED` ("Only clinicians and doctors can record where the
+patient goes next."). Session areas (SX-1): `emergencyBoard`, "Emergency department board", shown with `ehr.ed.read`,
+used in full with `ehr.ed.arrive`, `ehr.ed.triage` and `ehr.ed.disposition` (front desk and nurses: view; clinicians
+and doctors: full).
+
+**The board card** (every answer):
+
+```json
+{ "attendanceId": "uuid", "entryId": "uuid", "patientId": "uuid", "fullName": "Tunde Boardone",
+  "recordKind": "standard", "unknownLabel": null, "sex": "male", "dateOfBirth": "1984-03-09",
+  "dateOfBirthEstimated": false, "healthIdLast4": "BB33", "chartBlocked": false,
+  "arrivalBasis": "search", "arrivalMode": "ambulance", "arrivedAt": "2026-12-03T08:10:00.000Z",
+  "minutesInDepartment": 42, "column": "waiting", "stage": "ready", "triageLevel": 2,
+  "triagedAt": "2026-12-03T08:16:00.000Z", "triagedByMembershipId": "uuid",
+  "presentingComplaint": "Fall from motorcycle, left leg pain", "complaintHidden": false,
+  "assignedMembershipId": null, "encounterId": null, "status": "open", "disposition": null,
+  "leftAt": null, "rowVersion": 3 }
+```
+
+- `recordKind`: `standard` or `unknown` (0145). For `unknown`, `fullName` is "Unknown patient U-0007" and
+  `unknownLabel` "U-0007"; once the record is identified, the real name shows by itself. `dateOfBirthEstimated` as
+  0145.
+- `arrivalBasis`: `search`, `own-facility` or `emergency`. `arrivalMode`: `walk_in`, `ambulance`, `brought_by_public`,
+  `police`, `referred`, `other`.
+- `column`: `waiting` (stage `waiting`, `triage` or `ready`), `being_seen` (stage `with_clinician`), `disposition`
+  (status `decided`) or `closed`. `stage`, `triageLevel` and `assignedMembershipId` are the waiting-list row's own
+  fields (0135). `minutesInDepartment`: from `arrivedAt` to now, or to `leftAt` once closed.
+- `presentingComplaint`: `null` with `complaintHidden: true` for a member without `ehr.ed.triage` (the front desk), on
+  every answer. Otherwise the text, or `null` with `complaintHidden: false` when none was recorded.
+- `status`: `open`, `decided` (a decision is recorded, the patient is still in the department) or `closed`.
+- `disposition`: `null`, or `{ "outcome", "decidedAt", "decidedByMembershipId", "admitToDepartmentCode",
+  "admittingMembershipId", "referredToFacilityName" }`. `outcome`: `discharged`, `admit_requested`, `referred_out`,
+  `sent_to_outpatients`, `left_before_seen`, `left_against_advice` or `died`.
+- Staff names come from `GET /identity/facility-staff-names` (SX-9), as on the waiting list.
+
+**1. `POST /api/v1/ehr/ed-attendances`**: put a patient on the board. Body:
+
+| Field | Rule |
+|---|---|
+| `matchRef` or `patientId` | exactly one. `matchRef`: this member's own direct-care staff search in the last 10 minutes here (basis `search`), or, with `X-Purpose-Of-Use: emergency`, this member's own emergency search while this member holds an active, unexpired break-glass grant for that patient here (basis `emergency`). `patientId`: a patient already this facility's own (0131), including every unknown record made here (0145) (basis `own-facility`). Both or neither: 400 `ED_ARRIVAL_NEEDS_ONE_PATIENT` |
+| `arrivalMode` | required, from the list above |
+| `arrivedAt` | optional, ISO UTC ending in `Z`. Left out: now. No more than 6 hours in the past and not in the future (up to 2 minutes ahead, a device clock's difference, is taken as now); otherwise 400 `ED_ARRIVAL_TIME_INVALID` |
+| `triageLevel` | optional, 1-5 (400 `ED_TRIAGE_INVALID` otherwise). Only with `ehr.ed.triage` |
+| `presentingComplaint` | optional, 1-120 characters after trimming, no control characters. Only with `ehr.ed.triage` |
+
+Anything else answers 403 `ED_ARRIVAL_NEEDS_SEARCH` ("Search for the patient first, then add them to the board. A
+search result can be used for 10 minutes."), the same for every reason. Answer 201 `{ "outcome": "arrived" |
+"moved_from_waiting_list" | "already_on_board", "attendance": card, "replayed": false }`: a new waiting-list row and
+ED record; the open outpatient waiting-list row moved to the board (its basis kept); or the record already on the
+board (the body's triage fields are not applied). A triage level on arrival moves the row from `waiting` or `triage`
+to `ready`. The board stays on after a break-glass grant ends; the chart still needs a grant. An arrival is never a
+basis for opening the chart (0131 is unchanged).
+
+**2. `GET /api/v1/ehr/ed-board[?includeClosedToday=true]`**: this facility's open and decided records (with the flag
+also the closed ones that left the department today, Lagos day, whenever they arrived), by column (waiting, being seen, disposition, closed), then triage
+level (1 first, no level last), then arrival time. Answer `{ "items": [card], "counts": { "waiting", "beingSeen",
+"disposition" }, "hasMore": false, "limit": 200 }` (the counts cover every open and decided record). Read it again
+every 30 seconds while shown.
+
+**3. `GET /api/v1/ehr/ed-attendances/:attendanceId`**: `{ "attendance": card, "history": [{ "kind", "at",
+"byMembershipId", "fromStage", "toStage", "triageLevel", "outcome", "reason", "complaintChanged" }] }`. `kind`:
+`arrived`, `moved_from_waiting_list`, `triaged`, `moved`, `visit_linked`, `disposition`, `disposition_changed`,
+`left`, `cancelled`, `closed_on_waiting_list`. The complaint's text is never in the history: `complaintChanged` says
+only that one was recorded or changed. `reason` (the free text of a cancel or a changed disposition) is shown only to
+members who hold `ehr.ed.triage`, as the complaint is; for the front desk it is always `null`, even for its own cancel
+(the card's `complaintHidden: true` says both are hidden).
+
+Every write below answers 200 `{ "attendance": card, "replayed": false }` and takes `expectedRowVersion` (the card's
+`rowVersion`; another answers 412 `ED_VERSION_CONFLICT`, "Someone else changed this patient's place on the board.
+Reload it and try again.").
+
+**4. `POST /api/v1/ehr/ed-attendances/:attendanceId/triage`**: `{ "expectedRowVersion", "triageLevel": 1-5,
+"presentingComplaint"? }` (`null` clears the complaint; left out keeps it). `ehr.ed.triage`; only while `open` (a
+decided record: 409 `ED_ATTENDANCE_DECIDED`). Sets the waiting-list row's level, moves `waiting` or `triage` to
+`ready`, records who triaged and when. Triage again is allowed; every change is in the history.
+
+**5. `POST /api/v1/ehr/ed-attendances/:attendanceId/move`**: `{ "expectedRowVersion", "stage"?: "waiting" | "triage" |
+"ready" | "with_clinician", "assignedMembershipId"? }` (`null` clears), at least one (400 `ED_NOTHING_TO_CHANGE`).
+`ehr.ed.triage`; only while `open`. The assignee follows 0135's rule (400 `ED_ASSIGNEE_INVALID`). "Start care" sends
+`with_clinician` and the member's own membership id.
+
+**6. `POST /api/v1/ehr/ed-attendances/:attendanceId/visit`**: `{ "expectedRowVersion", "encounterId" }`.
+`ehr.ed.triage`; while `open` or `decided`; a linked visit can be replaced. The visit must be this patient's, at this
+facility, not `cancelled` or `entered_in_error`, and either started no earlier than one hour before `arrivedAt`, or
+still open (`planned`, `in_progress` or `on_hold`, not imported from paper) and started earlier on the arrival's Lagos
+day (EHR-C1's one open visit of the day, which the screen's request reuses: a patient moved from the outpatient
+waiting list, or back in the department later the same day); anything else 400 `ED_VISIT_INVALID`, the same for
+every reason. The link reads no clinical content. The screen gets the visit from
+EHR-C1 (`encounterType: "emergency"`, `reuseOpenVisit: true`) after the chart opens under the usual access.
+
+**7. `POST /api/v1/ehr/ed-attendances/:attendanceId/disposition`**: `{ "expectedRowVersion", "outcome",
+"admitToDepartmentCode"?, "admittingMembershipId"?, "referredToFacilityName"?, "reason"? }`. `ehr.ed.disposition`.
+From `open`; from `decided` to change the decision, with `reason` (8-500 characters; 400 `ED_REASON_REQUIRED`).
+- `admit_requested` needs `admitToDepartmentCode`, one of this facility's profile departments (0114 codes; any code
+  when the facility has no profile) other than `emergency` (400 `ED_ADMIT_DEPARTMENT_INVALID`).
+  `admittingMembershipId` is optional: an active clinician or doctor here (400 `VALIDATION_FAILED` otherwise). Both
+  only with `admit_requested`; `referredToFacilityName` (2-120) only with `referred_out` (400 `VALIDATION_FAILED`).
+- `discharged`, `admit_requested` and `referred_out` make the status `decided`; the patient stays in the Disposition
+  column until route 8.
+- `left_before_seen` and `left_against_advice` close the record and the waiting-list row (stage `left`); `died` closes
+  both (stage `finished`; no death certificate and no notice of any kind); `sent_to_outpatients` closes the ED record
+  only and puts the waiting-list row back to `waiting`, with its triage level and nobody down to see the patient (the
+  ED clinician has handed over).
+- Never completes or changes the visit (EHR-C5 as today).
+
+**8. `POST /api/v1/ehr/ed-attendances/:attendanceId/leave`**: `{ "expectedRowVersion" }`. "Left the department" (for an
+admission request, "Handed over to the ward"). `ehr.ed.triage`; only while `decided` (an open record: 409
+`ED_ATTENDANCE_NOT_DECIDED`, "Record where the patient goes next first."). Closes the record and the waiting-list row
+(stage `finished`).
+
+**9. `POST /api/v1/ehr/ed-attendances/:attendanceId/cancel`**: `{ "expectedRowVersion", "reason" }` (8-500; 400
+`ED_REASON_REQUIRED`). For an arrival made in error. `ehr.ed.arrive`; only while `open` with no visit linked and no
+decision (409 `ED_CANCEL_NOT_ALLOWED`). Only the ED record closes; the waiting-list row stays open in every case,
+because an outpatient check-in may have claimed it since the arrival (0135's check-in answers `already_open` with that
+row, APPT-1's `already_on_list`), and one member's cancel must not undo another's check-in. A row moved from the
+outpatient waiting list is put back as it was before the move (its stage, triage level, assignee and stage time, kept
+on the ED record); the row the arrival made goes back to `waiting` with no triage level and nobody down to see the
+patient. So nothing the mistaken arrival wrote stays on the outpatient row. The answer's card shows the row's `stage`;
+the screen says "The patient is still on the outpatient waiting list. Cancel them there if they are not waiting." The
+record is kept.
+
+Other answers: 404 `ED_ATTENDANCE_NOT_FOUND` ("This patient is not on this facility's emergency board.", also another
+facility's record); 409 `ED_ATTENDANCE_CLOSED` ("This patient has left the emergency department. Add them again if they
+are back."); 409 `ED_ATTENDANCE_DECIDED`; 400 `VALIDATION_FAILED` for a body outside the rules (the request
+validation's own wording); 400 `PURPOSE_OF_USE_REQUIRED`; 400 `IDEMPOTENCY_KEY_REQUIRED`. A close by 0145's cancel of
+an unknown record at the same moment as a board write for the same patient answers 412 `ED_VERSION_CONFLICT` (reload
+and try again).
+
+**The waiting list.** EHR-C7's routes are unchanged; their card gains `edAttendanceId` (above). While a row has an open
+or decided ED record, its stage, triage level, assignee and close belong to the board: EHR-C7's
+`PATCH /api/v1/ehr/visit-queue/:entryId` answers 409 `VISIT_QUEUE_ON_ED_BOARD` ("This patient is on the emergency
+department board. Make this change on the board.") for it, for every role (0163's guard). So the ED record's
+`rowVersion` covers every field the board writes, the triage on the board is the only triage (with who did it in the
+history), and the board's roles, reasons and cancel rule cannot be gone around on the waiting list. The one exception
+is 0145's cancel of an unknown record, which makes the patient inactive and cancels the row: the guard lets that close
+through (and no other change of such a row), and the ED record then closes too (history `closed_on_waiting_list`).
+
+**The board's marker (database interface, stable).** Inside the database, the ED functions get past the guard by
+naming the row in the setting `hid.ed_board_closing`. A later file that finishes a board patient's row itself does the
+same; ADT-1's 0171 does this to admit a patient from the board. The caller:
+- sets `set_config('hid.ed_board_closing', <visit_queue row id>::text, true)`, which lasts only for the transaction,
+  immediately before its `UPDATE` of `ehr.visit_queue`, and sets it back to `''` straight after;
+- then closes the ED record itself (`status`, `left_at`, `closed_via`, a history event), because the mirror stays out
+  under the marker;
+- locks the ED record and then the row, `FOR UPDATE`, in that order.
+
+Under the marker the guard checks nothing else: the caller's own rules (who may close the row, and why) are the whole
+check. A marker naming any other value, the ED record's id included, opens nothing, and a waiting-list write of a board
+patient's row without it is refused (55000 `VISIT_QUEUE_ON_ED_BOARD`). The name and value of this setting change only
+together with 0171 (docs/EHR_PLANNED_CONTRACT.md, 0163).
+
+**The board switched off after use (the kill switch).** All of the above holds only while `ED_BOARD_ENABLED` is on.
+While it is off, the board's routes answer 503 and the waiting list treats every row as its own: `edAttendanceId` is
+always `null` on its cards, and `PATCH /api/v1/ehr/visit-queue/:entryId` goes through 0163's
+`ehr.visit_queue_ed_board_off_update` (0135's update under the board's marker). A board patient's row can then be
+finished, cancelled, closed or changed like any other row, with 0135's own outcomes and refusals. When the change is
+made, the row's open or decided ED record closes (`closed_via` `waiting_list`, history `closed_on_waiting_list`, one
+`ehr.ed.closed-on-waiting-list` audit row with `boardOff: true`, as the waiting-list action's actor), so the patient is
+off the board when it is switched on again and no later board save can overwrite the waiting list's change. A refused
+or stale change leaves the ED record as it was. Switching the flag on again restores the guard at once.
+
+**Runbook** (Rahman, #337 7175564791). Before rolling ehr-api back past this image: switch `ED_BOARD_ENABLED` off on
+this image and clear the board's patients through the waiting list, because Release E's image answers 500 for a change
+of a board patient's waiting-list row (it has no branch for the guard's 55000). Before switching the board off: list
+the decided `admit_requested` records and hand those patients over outside the board, because with the board off any
+waiting-list change of their rows closes the record, and a later arrival does not carry the request.
+
+### Audit
+
+Every route writes its rows in the request's transaction, refusals that are answers included (a refusal the database
+raises, for example a missing code, is in ehr-api's request audit): `ehr.ed.arrive` (basis, outcome; for basis
+`emergency`, `consentGrantId`, the id of the member's break-glass grant it relied on; plus 0135's
+`ehr.visit-queue.check-in` with `by: "emergency_department"` when a waiting-list row is made), `ehr.ed.board` (one
+collection row) and `ehr.ed.board.shown` (one row per patient shown), `ehr.ed.record-read`, `ehr.ed.triage`,
+`ehr.ed.move`, `ehr.ed.link-visit`, `ehr.ed.disposition` (outcome), `ehr.ed.leave`, `ehr.ed.cancel`, and
+`ehr.ed.closed-on-waiting-list` (the waiting-list close, as that action's actor). The waiting-list helper writes no row
+of its own. No row holds a name, date of birth, Health ID, presenting complaint, referral facility name or reason text.
+
+### Notifications
+
+None: no inbox notice, push or email on arrival, triage or disposition (the patient is in the department); `died`
+sends nothing to anyone; break-glass keeps its own emergency-contact alert (0084); no staff notices (gap F2).
+
+### Database (0163, 0164)
+
+0163: `ehr.ed_attendances` (one row per arrival, beside its waiting-list row; one open or decided record per row and
+per patient and facility; CHECKs tie the status, the disposition, the admission request and the close together) and
+`ehr.ed_attendance_events` (append only; the Idempotency-Key with the request's SHA-256, unique per membership and
+key), row-level security on and no privilege for any runtime; the waiting-list basis CHECK gains `emergency` (every
+value found kept: 0135's or APPT-1's); the triggers `visit_queue_ed_guard` and `visit_queue_ed_close_mirror` on
+`ehr.visit_queue`; SECURITY DEFINER
+functions `ehr.ed_arrive`, `ehr.ed_board`, `ehr.ed_read`, `ehr.ed_triage`, `ehr.ed_move`, `ehr.ed_link_visit`,
+`ehr.ed_record_disposition`, `ehr.ed_leave`, `ehr.ed_cancel`, `ehr.visit_queue_ed_attendances` and
+`ehr.visit_queue_ed_board_off_update`, EXECUTE for `hid_ehr_runtime` only (as `runtime-grants.sql`, which also takes
+back the schema-wide sequence grants on the history's identity sequence); helpers no role may execute. Without 0164 no role holds an ED code, so
+every function refuses. 0163 writes no audit row. 0164: the four codes, the thirteen role rows of the table above, and
+thirteen `auth.role-permission.add` audit rows as the system actor (reason "ED-1 Emergency department board (Release
+D, recommended Q-ED-2 A)"); no grant. Both files take their locks first, NOWAIT, with busy refusals that begin with
+their own number (the runner's dry-run retry).
+
+### Screen notes
+
+Show times in Lagos whatever the device's zone. Never put a Health ID in a URL: board and record URLs carry the ED
+record's UUID only. An unknown patient shows "Unknown patient U-0007" and "Estimated age". Show a level 1 or 2 card in
+the critical tone, as the waiting list does; no timer colours until the clinical lead names a target. Say on the
+board: "Do not show this board on a screen patients or visitors can see." Show "NIN Verified" / "NIN Not Verified"
+where a patient card shows NIN status. Before go-live keep the sample board at the demo facilities only, with its
+banner, and send nothing.
+
+## EARN-1. Partner Hub rebuilt in HID (own backend release, five migrations provisionally 0210-0214; planned, not live)
+
+Planned, not live: no environment serves these routes, and nothing here is built yet. The contract is
+`docs/PARTNER_HUB_CONTRACT.md` (frozen 2 December 2026): its schema, functions, routes, shapes, problem codes, emails
+and decisions are the contract, and this section only points to it. It moves into this file as a live section when
+its release is signed.
+
+**Decisions.** Owner Q301 A (native rebuild; host earn.healthidentitydirectory.com, staging
+earn.staging.healthidentitydirectory.com) and Q-O1 to Q-O13 at the recommended options, with Q-O10 answered as the
+sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field).
+The database and release reviewer's Q-R1 to Q-R7 are answered (Rahman, comment 7332181513): all seven recommended
+options hold, with corrections that the contract carries (section 2 there). The DPO's Q-D1 to Q-D10 are not answered;
+they are built at the recommended options and marked PENDING in the contract.
+
+**What it adds.**
+- Schema `partner` (owner-only RLS through an owner-relative policy, no runtime table privilege) with 66 SECURITY
+  DEFINER functions granted to `hid_identity_runtime` and `hid_schema_test_runtime`, with USAGE on the schema to the
+  same two roles only; refusals use SQLSTATE class `HP`.
+- Platform codes `platform.partner.read`, `platform.partner.manage`, `platform.partner.ledger`; grantable platform
+  roles `partner_admin` and `partner_finance_admin` (through a replacement of
+  `auth.admin_change_platform_role`, md5-pinned; `PlatformRoleCommandDto`'s role regex widened to match); partner
+  codes `partner.*` fixed per member type in `partner.role_grants`.
+- identity-api routes `/api/v1/commercial/partner/*` (partners, on earn.; site product `partner`, kept out of the staff
+  products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change. Every partner and invitation
+  request is audited as an `audit.events` row with `actor_type 'system'` and no subject, by the interceptor or, for a
+  request the guard refuses, by the guard (no `@NoAudit()`); no audit constraint changes.
+- notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
+- Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
+  `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
+  identity-api's 503s as the gateway's 503 `UPSTREAM_UNAVAILABLE`, so the screens branch on the status.
+- CORS: `earn` (production), `earn.staging` and `earn.development` join `browserSubdomains`, so earn. becomes an
+  allowed origin for every API workload (identity-api, ehr-api, lab-api, pharmacy-api, ocr-api, outreach-api).
+- Migration numbers: five files, provisionally 0210-0214 (E1-E5) on #258 and renumbered at integration; the owner
+  signs the final names and sha256s. E2 and E3 take SHARE ROW EXCLUSIVE NOWAIT on `auth.accounts` and on
+  `identity.organizations`, `identity.facilities` and `identity.organization_applications` for their inline foreign
+  keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
+  and logout do not.
