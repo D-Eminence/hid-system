@@ -69,7 +69,12 @@
 --       results are gated.
 --   D-H two trails: the append-only event table is the clinical record of
 --       every mark; lab-api also writes an ids-only audit.events row for
---       every call, success or refusal, in the same transaction. A row
+--       every call that reaches the database, success or refusal (in the
+--       call's transaction, or after its rollback), and its request
+--       interceptor one for every call that passes its guard; the guard's
+--       own refusals (not signed in, no membership at the facility, no
+--       permission) come first and write no lab-api row, as on every
+--       lab-api route (the live contract's Audit). A row of the event table
 --       names the clinician who wrote it, or, written by the owner-signed
 --       undo, no member (CHANGES 9).
 --

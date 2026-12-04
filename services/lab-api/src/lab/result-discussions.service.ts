@@ -22,11 +22,12 @@ import { isGatedLabResult } from './patient-results.service';
  * a reason. The reason is stored only in lab.result_discussion_events: never
  * in audit.events, a log, an error or a response.
  *
- * Every call writes an ids-only audit row: in its transaction on success, and
- * after the rollback on a refusal. The database writes the clinician's row
- * (actor_kind staff, the session's account, membership and facility); a row
- * that names no member (actor_kind system) is written only by 0179's
- * owner-signed undo, and the list shows its words.
+ * Every call that reaches the database writes an ids-only audit row: in its
+ * transaction on success, and after the rollback on a refusal (the guard's
+ * refusals, and the request checks', come first and are not here). The
+ * database writes the clinician's row (actor_kind staff, the session's account,
+ * membership and facility); a row that names no member (actor_kind system) is
+ * written only by 0179's owner-signed undo, and the list shows its words.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
