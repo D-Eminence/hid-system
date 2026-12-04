@@ -8,7 +8,7 @@ import test from 'node:test';
 import { assertGatewayVex, gatewayBoundFiles } from '../../scripts/production-backend-build.mjs';
 import { APPROVAL_FILES, GRYPE_VERSION, ISSUE_LABEL, ISSUE_TITLE, STATUS_METRIC, STATUS_PARAMETER, approvalsExpireAt,
   assertCompleteReport, assessmentGap, finalize, findingsMac, issueAction, judgeAssessed, judgeGateway, marker, overallStatus,
-  publicSummary, reconcileIssue, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
+  publicSummary, reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const match = (id, name, version, severity = 'High', extra = {}) => ({
@@ -262,15 +262,46 @@ test('approvals expire at the earliest gate-enforced expiry in security/', () =>
   // npm audit exceptions end at 00:00 UTC on their date.
   assert.equal(approvalsExpireAt(files({ [APPROVAL_FILES.assessment]: assessment, [APPROVAL_FILES.vex]: vex,
     [APPROVAL_FILES.audit]: { exceptions: [{ expires_at: '2026-12-10' }] } })), '2026-12-10T00:00:00.000Z');
-  // An expired document is reported as expired, not skipped.
-  assert.equal(approvalsExpireAt(files({ [APPROVAL_FILES.vex]: { hid_expires_at: '2026-11-30T00:00:00Z' } })), '2026-11-30T00:00:00.000Z');
-  // What the gate cannot read it refuses: reported as expired now.
+  // Only approvals in force at the run count: a lapsed gateway OpenVEX (as after 12 December
+  // 2026) never pins the date to the past; the assessment's own expiry shows instead.
+  const renewed = { expires_at: '2027-01-02T00:00:00+00:00', findings: [{ id: 'e', expires_at: '2027-01-02T00:00:00+00:00' }] };
+  const lapsedVex = { hid_expires_at: '2026-12-12T00:00:00Z' };
+  const committedShape = { [APPROVAL_FILES.assessment]: renewed, [APPROVAL_FILES.vex]: lapsedVex,
+    [APPROVAL_FILES.audit]: { exceptions: [{ expires_at: '2026-11-30' }] } };
+  assert.equal(approvalsExpireAt({ ...files(committedShape), now: Date.parse('2026-12-04T02:37:00Z') }), '2026-12-12T00:00:00.000Z');
+  assert.equal(approvalsExpireAt({ ...files(committedShape), now: Date.parse('2026-12-12T00:00:00Z') }), '2027-01-02T00:00:00.000Z');
+  assert.equal(approvalsExpireAt({ ...files(committedShape), now: Date.parse('2026-12-13T02:37:00Z') }), '2027-01-02T00:00:00.000Z');
+  // Everything lapsed: nothing is in force.
+  assert.equal(approvalsExpireAt({ ...files(committedShape), now: Date.parse('2027-01-02T00:00:00Z') }), null);
+  // A lapsed assessment covers nothing, so its per-finding expiries do not count either.
+  assert.equal(approvalsExpireAt(files({ [APPROVAL_FILES.assessment]: { expires_at: '2026-12-01T00:00:00+00:00',
+    findings: [{ id: 'f', expires_at: '2026-12-20T00:00:00+00:00' }] }, [APPROVAL_FILES.vex]: vex })), '2026-12-18T00:00:00.000Z');
+  // An expiry the gate cannot read approves nothing and is left out, as is an unreadable file;
+  // the assessment's expiries need an explicit offset, as the gate's do.
   for (const broken of [{ [APPROVAL_FILES.assessment]: {} }, { [APPROVAL_FILES.vex]: { hid_expires_at: 'soon' } },
-    { [APPROVAL_FILES.audit]: 'not json' }, { [APPROVAL_FILES.audit]: { exceptions: [{ expires_at: '12/10/2026' }] } }])
-    assert.equal(approvalsExpireAt(files(broken)), new Date(NOW).toISOString());
+    { [APPROVAL_FILES.audit]: 'not json' }, { [APPROVAL_FILES.audit]: { exceptions: [{ expires_at: '12/10/2026' }, null] } },
+    { [APPROVAL_FILES.assessment]: { expires_at: '2026-12-20T00:00:00' } }, { [APPROVAL_FILES.vex]: 'not json' }])
+    assert.equal(approvalsExpireAt(files(broken)), null, JSON.stringify(broken));
+  assert.equal(approvalsExpireAt(files({ [APPROVAL_FILES.assessment]: { ...assessment,
+    findings: [{ id: 'g', expires_at: '2026-12-14T00:00:00' }] }, [APPROVAL_FILES.vex]: vex })), '2026-12-18T00:00:00.000Z');
   // No approval files and no exceptions: nothing expires.
   assert.equal(approvalsExpireAt(files({})), null);
   assert.equal(approvalsExpireAt(files({ [APPROVAL_FILES.audit]: { exceptions: [] } })), null);
+});
+
+test('the status record counts the approvals in force at the run\'s generatedAt', () => {
+  const asked = [];
+  const expiries = ({ now }) => { asked.push(now); return '2027-01-02T00:00:00.000Z'; };
+  const results = { generated_at: '2026-12-13T02:37:00Z', images: [image('gateway')], errors: [] };
+  assert.deepEqual(recordFor(results, { now: NOW, expiries }),
+    statusRecord(results, { approvalsExpireAt: '2027-01-02T00:00:00.000Z', now: NOW }));
+  assert.deepEqual(asked, [Date.parse('2026-12-13T02:37:00Z')]);
+  // No usable generated_at: the record is timed now, and so is the expiry check.
+  for (const missing of [null, { images: [] }, { generated_at: 123 }]) {
+    asked.length = 0;
+    assert.equal(recordFor(missing, { now: NOW, expiries }).generatedAt, new Date(NOW).toISOString());
+    assert.deepEqual(asked, [NOW]);
+  }
 });
 
 test('the status record has exactly the SSM contract fields: counts and dates, no names or CVEs', () => {
@@ -314,7 +345,8 @@ test('status-record mode writes the record to its file and logs no counts', () =
   const out = execFileSync(process.execPath, [script, 'status-record', dir, join(dir, 'record.json')], { env, encoding: 'utf8' });
   assert.equal(out, 'Status record written for the admin page.\n');
   const record = JSON.parse(readFileSync(join(dir, 'record.json'), 'utf8'));
-  assert.deepEqual(record, statusRecord(results, { approvalsExpireAt: approvalsExpireAt() }));
+  // The committed approvals, whatever they are today, as in force at the run's generatedAt.
+  assert.deepEqual(record, statusRecord(results, { approvalsExpireAt: approvalsExpireAt({ now: Date.parse(results.generated_at) }) }));
   assert.deepEqual([record.status, record.findingsHigh, record.findingsCritical], ['findings', 1, 1]);
   // No results at all: still a record, incomplete.
   const empty = mkdtempSync(join(tmpdir(), 'rescan-record-'));

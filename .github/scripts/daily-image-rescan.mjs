@@ -218,34 +218,38 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), '../..');
 export const APPROVAL_FILES = { assessment: 'security/production-runtime-assessment.json',
   vex: 'security/gateway-runtime.vex.json', audit: 'security/npm-audit-exceptions.json' };
 
-// The earliest expiry among the approvals the release gates enforce, so the admin
-// page can warn before the gate starts refusing:
+// The earliest expiry among the approvals the release gates enforce that are still in
+// force at `now` (the run's generatedAt), so the admin page can warn before the gate
+// starts refusing:
 // - the production runtime assessment's expires_at (the gate refuses every assessed
-//   image after it) and each finding's own expires_at that is still ahead (one already
-//   passed no longer covers its finding, which the rescan then reports itself);
+//   image after it) and, while it is in force, each finding's own timezone-aware expires_at;
 // - the gateway OpenVEX hid_expires_at;
-// - each npm audit exception's expires_at (00:00 UTC that day; an expired entry fails the audit).
-// A document-level expiry that is missing or unreadable counts as expired now, as the
-// gate refuses it. An absent file approves nothing and is skipped. Null when nothing expires.
+// - each npm audit exception's expires_at (00:00 UTC that day).
+// An approval already lapsed, or with a missing or unreadable expiry, approves nothing
+// and is left out, so a lapsed one never pins the date to the past: the rescan reports
+// the findings it no longer covers, and an expired npm exception fails the audit. An
+// absent or unreadable file is skipped. Null when no approval is in force.
 export function approvalsExpireAt({ root = REPO, now = Date.now(), read = file => readFileSync(join(root, file), 'utf8') } = {}) {
-  const load = file => { let text; try { text = read(file); } catch { return undefined; } try { return JSON.parse(text); } catch { return null; } };
-  const instant = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? t : null; };
+  const load = file => { try { return JSON.parse(read(file)); } catch { return null; } };
+  const list = value => (Array.isArray(value) ? value : []).filter(e => e && typeof e === 'object');
+  // A time still ahead, or null. zoned: the gate's assessment needs an explicit offset.
+  const ahead = (value, zoned = false) => {
+    if (typeof value !== 'string' || (zoned && !/(Z|[+-]\d{2}:\d{2})$/.test(value))) return null;
+    const t = Date.parse(value);
+    return Number.isFinite(t) && t > now ? t : null;
+  };
   const times = [];
   const assessment = load(APPROVAL_FILES.assessment);
-  if (assessment !== undefined) {
-    times.push(instant(assessment?.expires_at) ?? now);
-    for (const f of assessment?.findings ?? []) {
-      const t = f && typeof f === 'object' && 'expires_at' in f && f.expires_at !== null ? instant(f.expires_at) : null;
-      if (t !== null && t > now) times.push(t);
-    }
+  const assessmentEnds = ahead(assessment?.expires_at, true);
+  if (assessmentEnds !== null) {
+    times.push(assessmentEnds);
+    for (const f of list(assessment.findings)) if ('expires_at' in f) times.push(ahead(f.expires_at, true));
   }
-  const vex = load(APPROVAL_FILES.vex);
-  if (vex !== undefined) times.push(instant(vex?.hid_expires_at) ?? now);
-  const audit = load(APPROVAL_FILES.audit);
-  if (audit === null) times.push(now);
-  for (const e of audit?.exceptions ?? [])
-    times.push(/^\d{4}-\d{2}-\d{2}$/.test(e?.expires_at ?? '') ? (instant(`${e.expires_at}T00:00:00Z`) ?? now) : now);
-  return times.length ? new Date(Math.min(...times)).toISOString() : null;
+  times.push(ahead(load(APPROVAL_FILES.vex)?.hid_expires_at));
+  for (const e of list(load(APPROVAL_FILES.audit)?.exceptions))
+    times.push(/^\d{4}-\d{2}-\d{2}$/.test(e.expires_at ?? '') ? ahead(`${e.expires_at}T00:00:00Z`) : null);
+  const inForce = times.filter(t => t !== null);
+  return inForce.length ? new Date(Math.min(...inForce)).toISOString() : null;
 }
 
 const isoOrNull = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
@@ -265,6 +269,14 @@ export function statusRecord(results, { approvalsExpireAt: expires = null, now =
     // approvalsExpireAt() for the summary.
     grypeDbBuilt: isoOrNull(r.grype_db_built), approvalsExpireAt: isoOrNull(expires)?.slice(0, 10) ?? null,
     findingsHigh: severityCount({ images }, 'High'), findingsCritical: severityCount({ images }, 'Critical') };
+}
+
+// The record status-record mode writes: the approvals counted are those in force at the
+// record's generatedAt (the run's start, or now when there are no results).
+export function recordFor(results, { now = Date.now(), expiries = approvalsExpireAt } = {}) {
+  const at = isoOrNull(results && typeof results === 'object' && !Array.isArray(results) ? results.generated_at : null);
+  const generated = at ? Date.parse(at) : now;
+  return statusRecord(results, { approvalsExpireAt: expiries({ now: generated }), now: generated });
 }
 
 export const marker = summary => `<!-- daily-image-rescan status:${summary.status} findings:${summary.findings_mac ?? 'unkeyed'} -->`;
@@ -529,7 +541,7 @@ async function main() {
   if (mode === 'status-record') {
     let results = null;
     try { results = JSON.parse(readFileSync(join(args[0], 'results.json'), 'utf8')); } catch {}
-    writeFileSync(args[1], JSON.stringify(statusRecord(results, { approvalsExpireAt: approvalsExpireAt() })) + '\n');
+    writeFileSync(args[1], JSON.stringify(recordFor(results)) + '\n');
     // The log is public: it never shows the record's counts.
     console.log('Status record written for the admin page.');
     return;

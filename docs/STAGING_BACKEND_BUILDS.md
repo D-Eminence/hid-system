@@ -752,9 +752,14 @@ admin System health page reads, and puts the CloudWatch metric `HID/Ops`
 data as breaching over 36 hours. The record is
 `{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
 no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
-expiry among the approvals the gates enforce: the production runtime
-assessment's `expires_at` and any per-finding `expires_at` still ahead, the
-gateway OpenVEX `hid_expires_at`, and each npm audit exception's `expires_at`.
+expiry among the approvals the gates enforce that are still in force at the
+run's `generatedAt`: the production runtime assessment's `expires_at` and, while
+it is in force, any per-finding `expires_at`, the gateway OpenVEX
+`hid_expires_at`, and each npm audit exception's `expires_at`. An approval that
+has already lapsed, or whose expiry cannot be read, approves nothing and is left
+out (so after 2026-12-12 the lapsed gateway OpenVEX no longer pins the date to
+the past); the rescan reports any finding it no longer covers. It is null when
+no approval is in force.
 
 The uncovered High and Critical counts are not public. The record is built from
 `results.json` inside the rescan job into a file on the runner, and goes only to
