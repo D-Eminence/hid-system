@@ -365,7 +365,8 @@
         "pharmacy": "full",
         "facilityAdmin": "view",
         "cashier": "full",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -380,7 +381,8 @@
         "pharmacy": "view",
         "facilityAdmin": "full",
         "cashier": "view",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -395,7 +397,8 @@
         "pharmacy": "full",
         "facilityAdmin": "hidden",
         "cashier": "full",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -410,7 +413,8 @@
         "pharmacy": "full",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -425,7 +429,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: ED-1 (migrations 0163 and 0164, owner sprint approval of 25 November 2026, built at the recommended option Q-ED-2 A, not yet answered by the owner) adds the emergency department board; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, ED-1, Roles and access codes): the front desk puts patients on the board and sees it, nurses also triage, clinicians and doctors also record where the patient goes next."
     }
