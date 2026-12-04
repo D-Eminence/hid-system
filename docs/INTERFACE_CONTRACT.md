@@ -14284,7 +14284,7 @@ When the person checking entered the version:
 | off | absent or `false` | 23514, 0077's words | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` | the same |
 | on | absent or `false` | 23514, 0077's words, DETAIL `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` | 409 `LAB_RESULT_VERIFIER_NOT_INDEPENDENT` (it reads no DETAIL) | 409 `LAB_RESULT_SELF_CHECK_REASON_REQUIRED` |
 | off | `true` | 23514 `LAB_RESULT_SECOND_CHECK_REQUIRED` | cannot send it | 409 `LAB_RESULT_SECOND_CHECK_REQUIRED` |
-| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason of fewer than 3 characters after trimming, one of only whitespace included, or of more than 500 before trimming is 400 `VALIDATION_FAILED` first, as for every check) |
+| on | `true` | accepted; a reason outside 10-500 characters is 22023 `LAB_RESULT_SELF_CHECK_REASON_INVALID` | cannot send it | 201, or 400 `LAB_RESULT_SELF_CHECK_REASON_INVALID` (a reason of fewer than 3 characters after trimming, one of only whitespace included, or of more than 500 before trimming as the check's own rule counts them, is 400 `VALIDATION_FAILED` first, as for every check; see below) |
 
 Someone else's version with `selfCheck: true`: 23514
 `LAB_RESULT_SELF_CHECK_NOT_YOURS`, 409 in the new Lab API.
