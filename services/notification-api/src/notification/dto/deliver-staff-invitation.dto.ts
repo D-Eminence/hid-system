@@ -1,5 +1,6 @@
 import { IsDateString, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
-import { STAFF_INVITATION_ROLES, type StaffInvitationRole } from '../../providers/provider.types';
+import { STAFF_INVITATION_ROLES, STAFF_INVITATION_SITES, type StaffInvitationRole, type StaffInvitationSite }
+  from '../../providers/provider.types';
 
 /**
  * The facility's name as an invitation may show it (P4b, SPEC 7): 1-200
@@ -16,12 +17,16 @@ export const STAFF_INVITATION_FACILITY_NAME = /^(?!.*:\/\/)(?!.*[\p{L}\p{N}]\.[\
  * name of any person and no free-text field (S3), so unknown fields are
  * refused by the global pipe. The link, code and expiry are rendered by this
  * service; the link's host is this deployment's portal, never a request value.
+ * `site` only chooses which of this deployment's three staff sites a cashier's
+ * or billing officer's link opens on (staffInvitationSite); for every other
+ * role it changes nothing.
  */
 export class DeliverStaffInvitationDto {
   @IsIn(['email']) channel!: 'email';
   @IsString() @MaxLength(320) recipient!: string;
   @IsOptional() @IsString() @Matches(STAFF_INVITATION_FACILITY_NAME) facilityName?: string | null;
   @IsIn(STAFF_INVITATION_ROLES) roleCode!: StaffInvitationRole;
+  @IsOptional() @IsIn(STAFF_INVITATION_SITES) site?: StaffInvitationSite;
   @IsUUID('4') invitationId!: string;
   @IsString() @Matches(/^[A-Za-z0-9_-]{43}$/) token!: string;
   @IsString() @Matches(/^\d{6}$/) code!: string;
