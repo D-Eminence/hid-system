@@ -56,7 +56,11 @@ export function isStaffProduct(value: unknown): value is StaffProduct {
  *   (pharmacist, 0023);
  * - outreach roles: outreach.registration.read or outreach.campaign.read
  *   (outreach_organiser and outreach_volunteer, 0115; hospital outreach staff,
- *   0024 and 0038).
+ *   0024 and 0038);
+ * - billing roles: billing.bill.read or billing.payment.record (cashier and
+ *   billing_officer, 0157), only in a membership that holds no code above
+ *   (billingMembership below), because the seeds also give these codes to the
+ *   receptionist, lab, pharmacist and administrators for their own work.
  *
  * Each staff site is for its own job (owner decision Q97): lab., pharmacy.
  * and outreach. admit their own roles' codes and a hospital administrator
@@ -104,6 +108,22 @@ const PRODUCT_PERMISSIONS: Readonly<Record<StaffProduct, readonly string[]>> = O
 export function productPermissions(product: StaffProduct): readonly string[] {
   return PRODUCT_PERMISSIONS[product];
 }
+
+/**
+ * The billing roles' codes the gate reads (0157, BILL-5): cashier and
+ * billing_officer both hold billing.bill.read and billing.payment.record, and
+ * no ehr.*, lab.*, pharmacy.*, outreach.* or administrator code.
+ */
+export const BILLING_PERMISSIONS = Object.freeze(['billing.bill.read', 'billing.payment.record'] as const);
+
+/**
+ * Every code a site admits a membership by for its own job (PRODUCT_PERMISSIONS
+ * and OWN_JOB_PERMISSIONS above). A membership holding one is that job's, not
+ * a billing membership, even if it also holds billing codes.
+ */
+const JOB_PERMISSIONS: ReadonlySet<string> = new Set([
+  ...Object.values(PRODUCT_PERMISSIONS).flat(), ...Object.values(OWN_JOB_PERMISSIONS).flat(),
+]);
 
 /**
  * The administrator of a facility that signed itself up and waits for Health
@@ -166,6 +186,34 @@ export function administratorProducts(facility: FacilityAssignment): readonly St
     || (product === 'pharmacy' && kinds.includes('pharmacy')) || held.includes(product));
 }
 
+/**
+ * A billing membership: cashier or billing_officer (0157), which hold only
+ * billing codes. It holds a BILLING_PERMISSIONS code, no code any site admits
+ * by for another job (JOB_PERMISSIONS), and is not an administrator's. A
+ * receptionist, lab scientist or pharmacist holds billing codes for its own
+ * work, and keeps only its own job's sites.
+ */
+export function billingMembership(facility: FacilityAssignment): boolean {
+  return !administratorMembership(facility)
+    && facility.permissions.some((permission) => (BILLING_PERMISSIONS as readonly string[]).includes(permission))
+    && !facility.permissions.some((permission) => JOB_PERMISSIONS.has(permission));
+}
+
+const HOSPITAL_BILLING_PRODUCTS: readonly StaffProduct[] = Object.freeze(['ehr', 'migrate']);
+
+/**
+ * The sites a billing membership is admitted on (owner decision "1A and
+ * migrate too", 2 December 2026): at a hospital or clinic, ehr. and migrate.
+ * (migrate. so a scan can be charged); at a standalone laboratory or
+ * pharmacy, its administrator's sites (lab. or pharmacy. by its recorded
+ * kinds, and the site of each product it holds). Never outreach.; none for
+ * any other membership.
+ */
+export function billingProducts(facility: FacilityAssignment): readonly StaffProduct[] {
+  if (!billingMembership(facility)) return [];
+  return organisationIsHospital(facility) ? HOSPITAL_BILLING_PRODUCTS : administratorProducts(facility);
+}
+
 /** Whether a membership fits a product. */
 export function facilityFitsProduct(facility: FacilityAssignment, product: StaffProduct): boolean {
   if (administratorMembership(facility)) return administratorProducts(facility).includes(product);
@@ -193,10 +241,13 @@ function hospitalClinicalElsewhere(facility: FacilityAssignment, product: StaffP
  * facilityFitsProduct (the permission rule above) and then Q97's own rule,
  * kept apart from it on purpose: a hospital clinical membership is not
  * admitted on a site that does not admit ehr.encounter.write, whatever
- * reading codes it holds. Callers use this, never facilityFitsProduct alone.
+ * reading codes it holds. A billing membership, which no job rule admits
+ * anywhere, is admitted on billingProducts' sites. Callers use this, never
+ * facilityFitsProduct alone.
  */
 export function facilityAdmittedOnProduct(facility: FacilityAssignment, product: StaffProduct): boolean {
-  return facilityFitsProduct(facility, product) && !hospitalClinicalElsewhere(facility, product);
+  return (facilityFitsProduct(facility, product) && !hospitalClinicalElsewhere(facility, product))
+    || billingProducts(facility).includes(product);
 }
 
 /**
