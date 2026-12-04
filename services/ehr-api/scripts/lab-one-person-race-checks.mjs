@@ -1,4 +1,4 @@
-// Owner decision 33.3 (migration 0178, a port of #154's 0111): a switch-off of One-person lab and a self-check
+// Owner decision 33.3 (migration 0178, a port of #387's 0111): a switch-off of One-person lab and a self-check
 // exclude each other. The governance trigger holds identity.facility_lab_check_current FOR SHARE and the setter takes
 // it FOR UPDATE; this script proves, with two sessions, the outcomes that the single-session suite
 // (database/tests/lab-one-person-check.integration.sql) cannot:

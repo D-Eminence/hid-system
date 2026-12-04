@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0178 (a port of #154's 0111; the clinical owner's design note on
+-- 0178 (a port of #387's 0111; the clinical owner's design note on
 -- hid-system#258, 7214807340), owner decision of 3 Nov 2026 13:00:
 -- One-person lab ON at the sealed demo's Demo Laboratory only. Rollback-only.
 -- On the databases CI and the release rehearsals use (plain PostgreSQL, no

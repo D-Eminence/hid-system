@@ -35,7 +35,7 @@ function staff(facility: FacilityAssignment): ActorContext {
 const meta = (key: symbol, target: object) => Reflect.getMetadata(key, target) as unknown;
 
 // Owner decision 33.3 (migration 0178): GET /api/v1/identity/facility-settings and POST
-// /api/v1/identity/facility-settings/one-person-lab, as #154 shaped them. The database's own decisions (who may switch,
+// /api/v1/identity/facility-settings/one-person-lab, as #387 shaped them. The database's own decisions (who may switch,
 // the serialized setter, the repeat that writes nothing, the audit row) are 0178's suite's
 // (services/ehr-api/database/tests/lab-one-person-check.integration.sql).
 

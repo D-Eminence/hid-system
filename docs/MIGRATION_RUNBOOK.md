@@ -458,17 +458,21 @@ harmless, since a tag only delimits the block, and they are left so the signed h
 
 ## Before 0178: One-person lab check (the owner's pre-sign check, the hold, the switch, the undo)
 
-0178 (a port of #154's 0111; the clinical owner's design note on hid-system#258, 7214807340) lets a facility
-administrator switch "One-person lab" on for their facility with a typed reason; while it is on, the person who
-entered a Lab result version may check it themselves, with `selfCheck` and a reason. Two-person checking stays the
-default. On Amazon RDS it also switches it on at the sealed demo's Demo Laboratory, and nowhere else (owner decision
-of 3 November 2026); QA Hospital stays off until its QA Facility Admin switches it. It ships in release J or later
-(releases H and I hold 0155-0164, so never in a release with 0155-0159), at its final number; then lab-api, then
-identity-api. The health website's side is already on health main (health#157 closed on 2 December 2026; bdaf4f5b,
-website release D, health#322); after release only its copy and registry updates and the 0111 -> 0178 renames follow.
-Its number is a booking until the coordinator's map (lane D's batch is renumbered from 0165 up in release J): the
-number is in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers `GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a
-database without 0178, so a deploy of it before 0178 fails its health check and the running tasks stay.
+0178 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on
+hid-system#258, 7214807340) lets a facility administrator switch "One-person lab" on for their facility with a typed
+reason; while it is on, the person who entered a Lab result version may check it themselves, with `selfCheck` and a
+reason. Two-person checking stays the default. On Amazon RDS it also switches it on at the sealed demo's Demo
+Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
+switches it. It ships in release J or later (releases H and I hold 0155-0164), after lane D's ORD files 0165-0169 and
+never in a release with them, at its final number; then lab-api, then identity-api. The health website's side is
+already on health main: the switch, the self-check step and the same-scientist mark (health#147) came in with website
+batch 4 (health#149, 4 November 2026), and the released-results line (health#157) with bdaf4f5b (website release D,
+health#322); both PRs were closed on 2 December 2026. After release only its copy and registry updates and the
+0111 -> 0178 renames follow. Its number is a booking: the coordinator's map for release J (lane D's ORD batch to
+0165-0169; hid-system#258 7376330388) keeps 0178 for now, and the final number is given at its release. The number is
+in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers
+`GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a database without 0178, so a deploy of it
+before 0178 fails its health check and the running tasks stay.
 
 **Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
 not switched on by 0178. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the

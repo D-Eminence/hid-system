@@ -2265,7 +2265,7 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
 -- One-person lab check (0178, owner decision 33.3; the clinical owner's
--- design note on hid-system#258, 27 November 2026, porting #154's 0111),
+-- design note on hid-system#258, 27 November 2026, porting #387's 0111),
 -- exactly as 0178 grants it: the facility administrator's switch and its
 -- read run as the Identity runtime, the Lab API's one-boolean read as the
 -- Lab runtime; nothing to any other runtime or to PUBLIC. The two new

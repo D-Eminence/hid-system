@@ -14221,9 +14221,11 @@ may release with a typed, logged reason"; and the owner's decision of 3
 November 2026: "switch One-person lab ON at Demo Laboratory only". Built to
 the clinical owner's design note on hid-system#258 (Ola, 27 November 2026,
 7214807340), after Rahman's reviews (7168032363, 7168041037, 7223557280) and
-with Ola's addendum (7311399070); a port of #154's 0111 and its services
-(`ed20bc9f`). The number is a booking: the coordinator gives the final
-number at the release, after 0155-0159, and never in a release with them.
+with Ola's addendum (7311399070); a port of #387's 0111 and its services
+(`ed20bc9f`; #387 replaced #154 on 3 December 2026, the same commit). The
+number is a booking: the coordinator gives the final number at the release,
+after lane D's ORD files 0165-0169 (the map for release J, hid-system#258
+7376330388, which keeps 0178 for now), and never in a release with them.
 Nothing here is live until the owner signs the declaration that names it.
 
 Before 0178 the person who entered a Lab result version can never check it
@@ -14375,12 +14377,14 @@ Lab API logs only the SQLSTATE of a mapped refusal. The outbox event
 
 Order: 0178, then the Lab API (it sends `self_check` and calls
 `lab.one_person_lab_enabled()`, and it calls no function of 0179), then the
-Identity API. The health website's side is already on health main
-(health#157, closed 2 December 2026; bdaf4f5b, website release D,
-health#322); after release only its copy and registry updates and the
-0111 -> 0178 renames follow. Today's images run unchanged on 0178. Until the
-new Identity API is live nobody can switch (Demo Laboratory reads on, on
-Amazon RDS).
+Identity API. The health website's side is already on health main: the
+switch, the self-check step and the same-scientist mark (health#147) came in
+with website batch 4 (health#149, 4 November 2026), and the released-results
+line (health#157) with bdaf4f5b (website release D, health#322); both PRs
+were closed on 2 December 2026. After release only its copy and registry
+updates and the 0111 -> 0178 renames follow. Today's images run unchanged
+on 0178. Until the new Identity API is live nobody can switch (Demo
+Laboratory reads on, on Amazon RDS).
 
 A known limit of the database, which the Lab API does not meet: a READ
 COMMITTED check by the person who entered the version, made while a

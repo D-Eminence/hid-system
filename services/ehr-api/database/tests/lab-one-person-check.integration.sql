@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 -- 0178, owner decision 33.3 ("two-person lab check default; a single-person
 -- facility may release with a typed, logged reason"; the clinical owner's
--- design note on hid-system#258, 7214807340, porting #154's 0111, whose
+-- design note on hid-system#258, 7214807340, porting #387's 0111, whose
 -- suite this extends). Rollback-only, apart from the dblink extension below.
 -- Fictional data only: uuid prefixes b11 and c178, .invalid addresses.
 --
@@ -36,7 +36,7 @@
 --       wait ...", the runner's busy refusal (the 5-second one is proven by
 --       the runner in the build, as this transaction always holds the state
 --       before 0178's locks).
--- B. The data path (#154's suite). A facility is two-person until its
+-- B. The data path (#387's suite). A facility is two-person until its
 --    administrator (organization.manage at the session facility) switches
 --    One-person lab on, with a typed reason, as the Identity runtime with
 --    the session DatabaseService sets. Every Lab write runs as the Lab API
@@ -271,7 +271,7 @@ select pg_temp.expect('A1e the functions: the identity owner''s, SECURITY DEFINE
                        'lab.one_person_lab_enabled()'::regprocedure,
                        'identity.demo_one_person_lab_install()'::regprocedure)
       and proc.proowner = (select nspowner from pg_namespace where nspname = 'identity')));
--- No runtime role holds a privilege on the tables or runs a function it should not (#154's section 0).
+-- No runtime role holds a privilege on the tables or runs a function it should not (#387's section 0).
 do $$
 begin
   if exists (select 1 from pg_roles role_row

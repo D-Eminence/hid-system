@@ -2,18 +2,21 @@
 -- default; a single-person facility may release with a typed, logged
 -- reason"; and owner decision of 3 Nov 2026 13:00: "switch One-person lab
 -- ON at Demo Laboratory only"; unsigned until the owner signs). A port of
--- #154's 0111 (ed20bc9f), changed as the clinical owner's design note on
--- hid-system#258 says (Ola, 27 November 2026, 7214807340), after Rahman's
--- reviews (7168032363, 7168041037 and 7223557280) and with Ola's addendum
--- (7311399070). Written on staging 75fbc62a (Release G: 0001-0154 applied
--- and signed).
+-- #387's 0111 (ed20bc9f; #387 replaced #154 on 3 December 2026, the same
+-- commit on a new branch name), changed as the clinical owner's design
+-- note on hid-system#258 says (Ola, 27 November 2026, 7214807340), after
+-- Rahman's reviews (7168032363, 7168041037 and 7223557280) and with Ola's
+-- addendum (7311399070). Written on staging 75fbc62a (Release G: 0001-0154
+-- applied and signed).
 --
 -- The number is a booking: the coordinator gives the final numbers at each
 -- release, and renumbers lane D's batch from 0165 up in release J
--- (hid-system#258, 7314522928; releases H and I hold 0155-0164). 0155-0177
--- are not on this branch, so the release contract reads "missing migration
--- prefix" until then; no allowance is made for the gap (#154's temporary one
--- for 0104-0110 is dropped, as for 0128 and 0129). The number is fixed before
+-- (hid-system#258, 7314522928; releases H and I hold 0155-0164); the map
+-- for release J (7376330388) moves lane D's ORD files to 0165-0169 and
+-- keeps 0178 for now. 0155-0177 are not on this branch, so the release
+-- contract reads "missing migration prefix" until then; no allowance is
+-- made for the gap (#387's temporary one for 0104-0110 is dropped, as for
+-- 0128 and 0129). The number is fixed before
 -- the owner signs: it is in every message and comment below, in both busy
 -- refusals ("0178: "), the temporary table and the demo's correlation id,
 -- which Amazon RDS writes into audit.events for good (section 4). This file
@@ -174,10 +177,13 @@
 -- POST /api/v1/identity/facility-settings/one-person-lab (4).
 --
 -- Release: in release J or later (after releases H and I, which hold
--- 0155-0164, so never in a release with 0155-0159), at its final number;
--- then the Lab API, then the Identity API. The health website's side is
--- already on health main (health#157, closed 2 December 2026; bdaf4f5b,
--- website release D, health#322): after release only its copy and registry
+-- 0155-0164), after lane D's ORD files 0165-0169 and never in a release
+-- with them, at its final number; then the Lab API, then the Identity API.
+-- The health website's side is already on health main: the switch, the
+-- self-check step and the same-scientist mark (health#147) with website
+-- batch 4 (health#149, 4 November 2026), and the released-results line
+-- (health#157) with bdaf4f5b (website release D, health#322); both PRs were
+-- closed on 2 December 2026. After release only its copy and registry
 -- updates and the 0111 -> 0178 renames follow. There is no 500 window: until
 -- the new Lab API is live, a same-person check at Demo Laboratory gets
 -- today's 409. The release plan quotes the dry run's hold (Locks).
@@ -246,9 +252,9 @@
 --    constraints; the two new triggers in 0152's form (tgtype 27 and 11,
 --    platform.reject_mutation(), no WHEN, no column list, no arguments,
 --    enabled 'O'); the eight new policies by name, command, roles, permissive
---    flag and both expressions (0159's form, written out in full); the new
---    objects' owners and ACLs; and no row-level security, FORCE or policy
---    change on any existing table.
+--    flag and both expressions (the form of ORD-11's 0168, written out in
+--    full); the new objects' owners and ACLs; and no row-level security,
+--    FORCE or policy change on any existing table.
 -- 4. The demo seed (7), on Amazon RDS only. A refusal raises 55000 and the
 --    release stops with nothing applied.
 --
@@ -1133,9 +1139,9 @@ begin
                                              'identity.facility_lab_check_current'::regclass)) <> 2) then
     mismatch := 'the triggers of the new tables';
   end if;
-  -- The eight new policies in 0159's form, each by name, command, permissive
-  -- flag, roles (PUBLIC) and both printed expressions, written out in full;
-  -- none restrictive and no other on either table.
+  -- The eight new policies in the form of ORD-11's 0168, each by name,
+  -- command, permissive flag, roles (PUBLIC) and both printed expressions,
+  -- written out in full; none restrictive and no other on either table.
   if mismatch is null then
     with expected(relation_name, policy_name, definition) as (values
            ('identity.facility_lab_check_current', 'facility_lab_check_current_command_delete', 'd:true:public:true:-'),
