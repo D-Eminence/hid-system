@@ -653,7 +653,11 @@ The repository is public, so its issues, run summaries, logs and artifacts are
 too. The issue and the run summary therefore carry the status only (clean,
 findings or incomplete), the run link, the components scanned or not scanned and
 why, and the scanner version: never a component's findings, CVE, package,
-version or digest. The logs name the images, not their findings.
+version or digest. Why an image was not scanned is one of a fixed set of
+reasons (for example "ECR refused the pull" or "the image was not found in
+ECR"), never the tool's own error text, which can carry image references, paths
+or package names; that text is only in the encrypted report. The logs name the
+images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
 kept only encrypted: the job puts the report, results, live digests, scans and
@@ -698,7 +702,7 @@ each image's own revision next to the rules' revision so the two can be told apa
 
 ### Access
 
-The job's only AWS role is the read-only release-read role
+The scan's only AWS role is the read-only release-read role
 (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`), assumed once for both of its AWS calls: it
 reads the release index (`s3:GetObject` and `s3:GetObjectVersion` on
@@ -710,7 +714,9 @@ workflow also needs, names the key) and pulls the images
 `staging/hid/*` workload repositories). It cannot push an image, write the
 release state or deploy. It trusts the backend repository's
 `staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
-No build or deploy role is used, and no session policy is involved.
+No build or deploy role is used, and no session policy is involved. The only
+other role, assumed after the scan, is the status writer (see "Status record
+for the admin page (AWS)").
 
 The ECR pull permission is an IAM change on `dev`, branch
 `claude/release-read-ecr-pull`, which adds those four ECR actions to the
@@ -720,9 +726,10 @@ rescan"). It must be applied to production before the rescan can pull: until
 then the ECR login step is refused, and the run reports itself incomplete,
 with the tracking issue saying no assurance was given.
 
-The rescan job has `id-token: write` for its one `configure-aws-credentials`
-step. The workflow starts every `run` step without the OIDC request variables,
-so no tool picks the token up from its environment, but that is a mitigation,
+The rescan job has `id-token: write` for its two `configure-aws-credentials`
+steps (the release-read role here, and the status-writer role below); no other
+job in the workflow has it. The workflow starts every `run` step without the
+OIDC request variables, so no tool picks the token up from its environment, but that is a mitigation,
 not a boundary: a step that is taken over (a scanner, the Grype database, image
 content) runs as a user with passwordless sudo on the runner and can reach the
 token through it. The gate's own scanners run in a job without `id-token`.
@@ -739,6 +746,48 @@ build role's trust to its own workflows (for example by adding
 `job_workflow_ref` to the OIDC subject it trusts, so only
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
 it).
+
+### Status record for the admin page (AWS)
+
+After publishing the status, the rescan job writes a counts-only status record
+to the SSM String parameter `/hid/production/ops/daily-image-rescan`, which the
+admin System health page reads. When the rescan completed (status `clean` or
+`findings`, not `incomplete`), it also puts the CloudWatch metric `HID/Ops`
+`DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
+data as breaching over 36 hours, so it pages when no completed rescan has
+reported for 36 hours, including when every run since was incomplete. The record is
+`{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
+no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
+expiry among the approvals the gates enforce that are still in force at the
+run's `generatedAt`: the production runtime assessment's `expires_at` and, while
+it is in force, any per-finding `expires_at`, the gateway OpenVEX
+`hid_expires_at`, and each npm audit exception's `expires_at`. An approval that
+has already lapsed, or whose expiry cannot be read, approves nothing and is left
+out (so after 2026-12-12 the lapsed gateway OpenVEX no longer pins the date to
+the past); the rescan reports any finding it no longer covers. It is null when
+no approval is in force.
+
+The uncovered High and Critical counts are not public. The record is built from
+`results.json` inside the rescan job into a file on the runner, and goes only to
+AWS: it is not in the job outputs, the run summary, any step's environment or
+the log (the step prints only that it wrote the record). The public summary and
+the issue carry the status alone, as before.
+
+The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
+(Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
+put that parameter and metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name), and trusts only this workflow's
+`job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
+outputs held only by the write step. While the variable is empty, the step is
+skipped with a notice. A failed write is a warning and does not change the
+job's result; the heartbeat alarm notices it instead. A run that never reaches
+the rescan job's steps writes no record, so the admin page shows the previous
+one, which it reports as missed after 36 hours. The write happens in the
+rescan job, which already holds an OIDC token, so the report job keeps no
+`id-token` and the workflow adds no job to those that could use the build role
+(see "Access"). The rescan job runs the scanners before this write, so a step
+taken over there could also forge this one record; it gains nothing else from
+the status-writer role.
 
 ### Schedule and gaps
 

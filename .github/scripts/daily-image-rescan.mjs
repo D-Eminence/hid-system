@@ -13,7 +13,9 @@
 // The repository is public. The findings (component, CVE, package, version) go
 // only into report.md and the evidence files, which the workflow encrypts for the
 // recipient certificate in DAILY_RESCAN_REPORT_CERT. The run summary and the
-// tracking issue carry the status alone (publicSummary, renderPublic).
+// tracking issue carry the status alone (publicSummary, renderPublic). The counts of
+// uncovered High and Critical findings go only to AWS (status-record), never to a job
+// output, the run summary or the log.
 //
 // Modes:
 //   scan <live-images.json> <dir>   pull, scan and judge each image (no AWS credentials)
@@ -21,6 +23,10 @@
 //                                   in results.json and the private report.md
 //   publish <dir>                   the public status: run summary and job outputs
 //   issue                           open, update or close the one tracking issue (PUBLIC_SUMMARY)
+//   status-record <dir> <file>      the counts-only status for SSM STATUS_PARAMETER, from
+//                                   results.json and the approval expiries in security/;
+//                                   written to <file> only, never logged (the workflow puts the
+//                                   heartbeat only for HEARTBEAT_STATUSES)
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -183,13 +189,118 @@ export function renderReport(results, { limit = 60000 } = {}) {
   return lines.join('\n');
 }
 
+// Uncovered findings of one severity across every image, each component, CVE,
+// package and version once. A number only: it never says which. It goes into the
+// AWS status record only, never into publicSummary (the public run).
+export function severityCount(results, severity) {
+  const images = Array.isArray(results?.images) ? results.images : [];
+  return new Set(images.flatMap(i => (Array.isArray(i?.uncovered) ? i.uncovered : []).filter(f => f?.severity === severity)
+    .map(f => [i.component, f.id, f.package, f.version].join('\n')))).size;
+}
+
+// Why an image was not scanned, in the public run summary, issue and log: a fixed reason,
+// never the tool's own error text (a Docker, Python or Grype message can carry image
+// references, paths or package names). The raw text stays in the encrypted report.
+const PUBLIC_REASONS = [
+  [/^ECR refused the pull/, 'ECR refused the pull (the release-read role needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer)'],
+  [/manifest (for \S+ )?(not found|unknown)|not found: manifest/i, 'the image was not found in ECR'],
+  [/^Not a digest-pinned production image$/, 'not a digest-pinned production image'],
+  [/^Not the Linux ARM64 image the gate assessed$/, 'not the Linux ARM64 image the gate assessed'],
+  [/^Image has no source revision label$/, 'the image has no source revision label'],
+  [/^Exact image distribution cannot be established$/, 'the image distribution could not be established'],
+  [/^(Complete Grype report with OS distribution required|Grype \S+ report required)/, 'the Grype report was incomplete or not from the pinned Grype'],
+  [/no space left on device/i, 'the runner ran out of disk space'],
+];
+export function publicReason(error) {
+  const text = String(error ?? '');
+  return PUBLIC_REASONS.find(([pattern]) => pattern.test(text))?.[1] ?? 'the scan failed (the reason is in the encrypted report)';
+}
+
+// The public log line for one image: whether it was scanned, and if not, the fixed reason.
+export const progressLine = image => `${image.component}: ${image.error ? `not scanned: ${publicReason(image.error)}` : 'scanned'}`;
+
 // The public status: no component-level findings, CVEs, packages, versions or digests.
 export function publicSummary(results, { detail = 'withheld', key = null, artifact = null } = {}) {
   return { status: overallStatus(results), run_url: results.run_url ?? null, generated_at: results.generated_at ?? null,
     grype_version: results.grype_version ?? null, grype_db_built: results.grype_db_built ?? null,
     scanned: (results.images ?? []).filter(i => !i.error).map(i => i.component),
-    not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: i.error })),
+    not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: publicReason(i.error) })),
     errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key) };
+}
+
+// --- The status record the admin System health page reads (AWS SSM) -----------
+
+// Written by the rescan job, after publish, through the single-purpose role in repository
+// variable RESCAN_STATUS_ROLE_ARN. Counts and dates only: no image names, digests, CVEs or
+// reasons. Built from results.json in that job, so the counts never reach a job output.
+export const STATUS_PARAMETER = '/hid/production/ops/daily-image-rescan';
+export const STATUS_METRIC = { namespace: 'HID/Ops', name: 'DailyImageRescanCompleted' };
+// The heartbeat means a completed rescan: put only for these record statuses, never for incomplete.
+export const HEARTBEAT_STATUSES = ['clean', 'findings'];
+const RECORD_STATUSES = new Set(['clean', 'findings', 'incomplete']);
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '../..');
+export const APPROVAL_FILES = { assessment: 'security/production-runtime-assessment.json',
+  vex: 'security/gateway-runtime.vex.json', audit: 'security/npm-audit-exceptions.json' };
+
+// The earliest expiry among the approvals the release gates enforce that are still in
+// force at `now` (the run's generatedAt), so the admin page can warn before the gate
+// starts refusing:
+// - the production runtime assessment's expires_at (the gate refuses every assessed
+//   image after it) and, while it is in force, each finding's own timezone-aware expires_at;
+// - the gateway OpenVEX hid_expires_at;
+// - each npm audit exception's expires_at (00:00 UTC that day).
+// An approval already lapsed, or with a missing or unreadable expiry, approves nothing
+// and is left out, so a lapsed one never pins the date to the past: the rescan reports
+// the findings it no longer covers, and an expired npm exception fails the audit. An
+// absent or unreadable file is skipped. Null when no approval is in force.
+export function approvalsExpireAt({ root = REPO, now = Date.now(), read = file => readFileSync(join(root, file), 'utf8') } = {}) {
+  const load = file => { try { return JSON.parse(read(file)); } catch { return null; } };
+  const list = value => (Array.isArray(value) ? value : []).filter(e => e && typeof e === 'object');
+  // A time still ahead, or null. zoned: the gate's assessment needs an explicit offset.
+  const ahead = (value, zoned = false) => {
+    if (typeof value !== 'string' || (zoned && !/(Z|[+-]\d{2}:\d{2})$/.test(value))) return null;
+    const t = Date.parse(value);
+    return Number.isFinite(t) && t > now ? t : null;
+  };
+  const times = [];
+  const assessment = load(APPROVAL_FILES.assessment);
+  const assessmentEnds = ahead(assessment?.expires_at, true);
+  if (assessmentEnds !== null) {
+    times.push(assessmentEnds);
+    for (const f of list(assessment.findings)) if ('expires_at' in f) times.push(ahead(f.expires_at, true));
+  }
+  times.push(ahead(load(APPROVAL_FILES.vex)?.hid_expires_at));
+  for (const e of list(load(APPROVAL_FILES.audit)?.exceptions))
+    times.push(/^\d{4}-\d{2}-\d{2}$/.test(e.expires_at ?? '') ? ahead(`${e.expires_at}T00:00:00Z`) : null);
+  const inForce = times.filter(t => t !== null);
+  return inForce.length ? new Date(Math.min(...inForce)).toISOString() : null;
+}
+
+const isoOrNull = value => { const t = Date.parse(value); return typeof value === 'string' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
+
+// Exactly the fields of the SSM contract, built from results.json (finalize); nothing
+// else passes. No results (finalize did not write them) is an incomplete run, timed now.
+export function statusRecord(results, { approvalsExpireAt: expires = null, now = Date.now() } = {}) {
+  const r = results && typeof results === 'object' && !Array.isArray(results) ? results
+    : { images: [], errors: ['the rescan produced no results'] };
+  const images = Array.isArray(r.images) ? r.images.filter(i => i && typeof i === 'object') : [];
+  // The same status the public summary gives; results without an image list give no assurance.
+  const status = Array.isArray(r.images) ? overallStatus({ errors: r.errors, images }) : 'incomplete';
+  return { status: RECORD_STATUSES.has(status) ? status : 'incomplete',
+    generatedAt: isoOrNull(r.generated_at) ?? new Date(now).toISOString(),
+    scannedCount: images.filter(i => !i.error).length, notScannedCount: images.filter(i => i.error).length,
+    // The record carries the approval expiry as a day (YYYY-MM-DD), as the status contract says; the instant stays in
+    // approvalsExpireAt() for the summary.
+    grypeDbBuilt: isoOrNull(r.grype_db_built), approvalsExpireAt: isoOrNull(expires)?.slice(0, 10) ?? null,
+    findingsHigh: severityCount({ images }, 'High'), findingsCritical: severityCount({ images }, 'Critical') };
+}
+
+// The record status-record mode writes: the approvals counted are those in force at the
+// record's generatedAt (the run's start, or now when there are no results).
+export function recordFor(results, { now = Date.now(), expiries = approvalsExpireAt } = {}) {
+  const at = isoOrNull(results && typeof results === 'object' && !Array.isArray(results) ? results.generated_at : null);
+  const generated = at ? Date.parse(at) : now;
+  return statusRecord(results, { approvalsExpireAt: expiries({ now: generated }), now: generated });
 }
 
 export const marker = summary => `<!-- daily-image-rescan status:${summary.status} findings:${summary.findings_mac ?? 'unkeyed'} -->`;
@@ -336,8 +447,9 @@ function scan(targetsFile, directory) {
       results.images.push({ component: target.component, image_uri: target.image_uri,
         digest: String(target.image_uri ?? '').split('@')[1] ?? null, error: pull + reason });
     }
-    // The public log says only whether each image was scanned; the findings are in the encrypted report.
-    console.log(`${target.component}: ${results.images.at(-1).error ? `not scanned: ${results.images.at(-1).error}` : 'scanned'}`);
+    // The public log says only whether each image was scanned, with a fixed reason; the findings
+    // and the raw error are in the encrypted report.
+    console.log(progressLine(results.images.at(-1)));
   }
   results.grype_version = results.images.find(i => i.grype_version)?.grype_version ?? null;
   results.status = overallStatus(results);
@@ -423,6 +535,13 @@ export async function reconcileIssue(summary, api) {
   return { action };
 }
 
+// The summary the rescan job published (PUBLIC_SUMMARY), or, when it died before
+// publishing, an incomplete one.
+export function reportedSummary(env = process.env) {
+  try { const pub = JSON.parse(env.PUBLIC_SUMMARY); if (pub?.status) return pub; } catch {}
+  return publicSummary({ run_url: runUrl(env), images: [], errors: ['the rescan job produced no results'] });
+}
+
 async function main() {
   const [mode, ...args] = process.argv.slice(2);
   if (mode === 'scan') return scan(args[0], args[1]);
@@ -440,11 +559,16 @@ async function main() {
     return;
   }
   if (mode === 'issue') {
-    let pub;
-    try { pub = JSON.parse(process.env.PUBLIC_SUMMARY); if (!pub?.status) throw Error(); }
-    catch { pub = publicSummary({ run_url: runUrl(), images: [], errors: ['the rescan job produced no results'] }); }
-    const outcome = await reconcileIssue(pub, github());
+    const outcome = await reconcileIssue(reportedSummary(), github());
     console.log(`Issue: ${outcome.action}${outcome.number ? ` #${outcome.number}` : ''}`);
+    return;
+  }
+  if (mode === 'status-record') {
+    let results = null;
+    try { results = JSON.parse(readFileSync(join(args[0], 'results.json'), 'utf8')); } catch {}
+    writeFileSync(args[1], JSON.stringify(recordFor(results)) + '\n');
+    // The log is public: it never shows the record's counts.
+    console.log('Status record written for the admin page.');
     return;
   }
   throw Error('Unknown mode');
