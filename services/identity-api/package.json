@@ -19,6 +19,13 @@
     "test:cov": "jest --coverage --runInBand"
   },
   "dependencies": {
+    "@aws-sdk/client-backup": "3.1139.0",
+    "@aws-sdk/client-budgets": "3.1139.0",
+    "@aws-sdk/client-cloudwatch": "3.1139.0",
+    "@aws-sdk/client-ecs": "3.1139.0",
+    "@aws-sdk/client-s3": "3.1139.0",
+    "@aws-sdk/client-ssm": "3.1139.0",
+    "@aws-sdk/client-sts": "3.1139.0",
     "@hid/server-telemetry": "file:../../packages/server-telemetry",
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",

@@ -1871,6 +1871,8 @@ GET /api/v1/admin/identity/reviews?page=&pageSize=&status=
 GET /api/v1/admin/audit/events?limit=&beforeSequenceId=&actor=&facilityId=&action=&correlationId=&outcome=&from=&to=
 GET /api/v1/admin/operations/services
 GET /api/v1/admin/operations/events
+GET /api/v1/admin/operations/health          (platform.dashboard.read; OPS-1)
+GET /api/v1/admin/overview/activity?days=    (platform.dashboard.read; OPS-1)
 ```
 
 Principal search requires at least two characters. `POST principals/search`
@@ -14276,3 +14278,212 @@ they are built at the recommended options and marked PENDING in the contract.
   `identity.organizations`, `identity.facilities` and `identity.organization_applications` for their inline foreign
   keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
   and logout do not.
+
+## OPS-1. Admin System health and activity figures (monitoring plan of 3 December 2026; migration 0165, provisional; not live until signed)
+
+The owner approved the monitoring plan on 3 December 2026 ("approve the monitoring plan"): Sentry keeps crashes only,
+everything else is a CloudWatch alarm and/or a card on the admin System health page, which reads only AWS and our
+database (never GitHub), and public-site visits come from Cloudflare Web Analytics for healthidentitydirectory.com
+only (no PostHog). identity-api serves both routes; the gateway already sends `/api/v1/admin/*` to Identity.
+
+**Who.** Both routes need `platform.dashboard.read`, the code the website already gates the super admin's activity,
+service and error cards on (Dashboard.tsx, "Super admin only"). Migration 0165 defines it and gives it to
+`platform_super_admin` and `platform_admin` (the two roles the last-super-admin guard counts as super admins) only.
+`platform.operations.read` alone (operations admins, security auditors) is refused 403 `PERMISSION_DENIED`; the
+existing `operations/services`, `operations/events` and the security scan stay as they are. Every read is audited
+(`admin.operations.health.read.request`, `admin.overview.activity.read.request`).
+
+**Migration 0165 (provisional number).** The next contiguous number on this base, so the release contract (every
+prefix from 0001 to the last) accepts it; other branches hold 0165 onwards provisionally too, numbers are given at
+merge and only the number then changes. It adds the code, its two role rows with two system audit rows, and three
+counting functions, SECURITY DEFINER, search_path `pg_catalog, pg_temp`, owned by
+`identity.patients`' owner, EXECUTE for `hid_identity_runtime` and `hid_schema_test_runtime` only (also in
+runtime-grants.sql); each refuses 42501 `PLATFORM_DASHBOARD_REQUIRED` unless the session account holds the code,
+then 22023 for an argument out of range or NULL. 0165 refuses (55000, nothing applied) unless
+`auth.account_has_platform_permission` and `platform.current_account_id` are as 0001-0164 leave them (md5 of their
+bodies pinned), and checks after its grants that each function's owner, SECURITY DEFINER, volatility and exact
+search_path are as above and that EXECUTE is held by nobody else (55000 otherwise). Each function reads the sealed
+demo and QA ids once per call and leaves them out with one anti-join per table, and reads `auth.sessions` once,
+bounded to the period:
+- `identity.admin_activity_counts(days 1-90)` returns one row per UTC day, zero-filled: patients created
+  (signups), facility registrations created that day that ended with a Health ID (approved_new_identity,
+  resolved_existing_identity, linked_existing), appointments booked (any status), distinct accounts with a session
+  issued that day (service sessions left out). Sealed demo and QA members are left out.
+- `identity.admin_message_failures(hours 1-168)` returns failed messages by upper-case code: notification delivery
+  attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts;
+  a missing or malformed code is `UNSPECIFIED`.
+- `identity.admin_activity_summary(days 1-90)` returns one row of totals for the website's People, Care activity
+  and Migrate cards: accounts (patients, not deleted, with a sign-in account) and, of those, NIN verified, profiles
+  100% complete and signed in during the period; patients sharing with a facility now (an active, unexpired, unrevoked consent grant that is neither break-glass nor
+  the facility's own-patient grant), with an active access PIN, created in the period and in the period before;
+  visits (encounters started in the period, leaving out Migrate's "Imported paper records" encounter, 0113's
+  `imported_paper_records`, and cancelled and entered-in-error encounters), break-glass grants, Health IDs created at outreach and OCR pages read in the period. Sealed
+  demo and QA members are left out. A figure whose table forces row-level security with an owner policy that does
+  not admit the function's owner is NULL, never a short count (encounters: `encounters_owner_read`; OCR pages:
+  `page_usage_owner`).
+No table, column, policy or index changes. `auth.sessions` has no index on `issued_at`, so its one read per function
+is still a sequential scan; an index (`CREATE INDEX CONCURRENTLY`, which cannot run inside a migration's
+transaction) is a separate release step, not part of 0165. Database suite: `services/ehr-api/test/database/admin-dashboard-counts.integration.sql`.
+Until 0165 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` and the messages card is
+`DATABASE_NOT_MIGRATED`.
+
+### GET /api/v1/admin/operations/health
+
+One snapshot, kept 60 seconds server-side (the cost card one hour). Every card is `{"state":"ok","data":{...}}` or
+`{"state":"unavailable","reason":"<FIXED_CODE>"}`; one card failing never fails the others or the route. The cards are
+read side by side and each has its own 10-second deadline (the alarm read the alarm-based cards wait for included),
+well inside the gateway's 30 seconds for `/api/v1/admin/`: a card not answered by then is `TIMEOUT` and its AWS calls
+are aborted, so a slow AWS service never turns the route into a 504. Counts and
+states only: never rows, patient or account ids, correlation ids, ARNs or upstream messages.
+
+```json
+{
+  "generatedAt": "2026-12-03T10:00:00.000Z",
+  "alarms":   { "state": "ok", "data": { "firingCount": 1, "okCount": 41,
+                "firing": [{ "name": "hid-staging-ehr-api-server-errors", "group": "services", "since": "2026-12-03T09:55:00.000Z" }] } },
+  "services": { "state": "ok", "data": { "items": [{ "name": "identity-api", "running": 2, "desired": 2 }] } },
+  "errors":   { "state": "ok", "data": { "windowHours": 24, "byService": [{ "service": "ehr-api", "serverErrors": 3 }], "gatewayErrorRatePct": 0.12 } },
+  "messages": { "state": "ok", "data": { "failed24h": 2, "byCode": [{ "code": "PROVIDER_REJECTED", "count": 2 }] } },
+  "abnormalities": { "state": "ok", "data": { "windowHours": 24, "total": 3,
+                "byCode": [{ "code": "NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE", "count": 3 }] } },
+  "events":   { "state": "ok", "data": { "pending": 0, "retrying": 0, "failedTerminal": 0 } },
+  "jobs":     { "state": "ok", "data": { "items": [{ "name": "consultation-draft-sweep", "lastCompletedAt": "2026-12-03T09:58:00.000Z", "state": "ok" },
+                { "name": "appointment-reminder-sweep", "lastCompletedAt": null, "state": "off" }] } },
+  "database": { "state": "ok", "data": { "cpuPct": 7.4, "freeStorageGiB": 85.2, "connections": 23 } },
+  "backups":  { "state": "ok", "data": { "lastJobAt": "2026-12-03T03:12:00.000Z", "lastState": "COMPLETED" } },
+  "documentScanning": { "state": "ok", "data": { "pending": 0, "threatsFound": 0, "needsPerson": 0 } },
+  "release":  { "state": "ok", "data": {
+                "backend": { "releaseId": "backend-123-1-0123456789abcdef", "status": "deployed", "at": "2026-12-01T14:12:00.000Z" },
+                "website": { "releaseId": "frontend-456-1-fedcba9876543210", "status": "deployed", "at": "2026-12-02T11:00:00.000Z" } } },
+  "securityScan": { "state": "ok", "data": { "status": "clean", "generatedAt": "2026-12-03T04:10:00.000Z", "scannedCount": 13,
+                "notScannedCount": 0, "grypeDbBuilt": "2026-12-03T00:00:00.000Z", "approvalsExpireAt": "2026-12-12",
+                "findingsHigh": 0, "findingsCritical": 0 } },
+  "cost":     { "state": "ok", "data": { "monthToDateUsd": 120.5, "budgetUsd": 400, "forecastUsd": 389.1 } }
+}
+```
+
+Where each card comes from (identity-api's task role; Terraform `operations-health-read` and `release-receipts-read`):
+- `alarms`: CloudWatch DescribeAlarms (metric and composite) for the name prefixes `OPS_HEALTH_ALARM_PREFIXES`
+  (default `hid-staging-,hid-production-`; production keeps the legacy names). `group` is one of services, database,
+  messages, events, jobs, ocr, documents, edge, other, by the alarm's name; at most 50 firing alarms, newest first.
+  A service's `*-server-errors`, `*-server-problems`, `*-running-tasks`, `*-unhealthy-tasks` and `*-healthy-targets`
+  alarms are `services` whatever the service (notification-api, notification-worker and ocr-api included); the gateway's are
+  `edge`, the OCR worker's `ocr` and the event dispatcher's `events`; the sweeps' and the rescan's are `jobs`.
+- `services`: ECS DescribeServices for the services the `*-running-tasks` alarms watch (their ClusterName and
+  ServiceName); `name` without the cluster prefix.
+- `errors`: GetMetricData over 24 hours: `HTTPCode_Target_5XX_Count` of each `*-server-errors` alarm's target group;
+  `gatewayErrorRatePct` = 100 x (gateway target 5xx + load balancer 5xx) / requests, from the
+  `*-gateway-server-error-rate` alarm's metrics (null without that alarm or without requests).
+- `messages`: `identity.admin_message_failures(24)` (0165). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
+  the same pattern); a row with any other code is added to `UNSPECIFIED`, so `byCode` always adds up to `failed24h`.
+- `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line), from
+  CloudWatch metrics only; no log is read. Terraform keeps the alarm's dimensionless metric (`Abnormalities`) and adds
+  a second metric filter on the same line, `AbnormalitiesByCode` in the same namespace with the dimension `Code` from
+  `$.code`. ListMetrics (that namespace and metric name) lists the codes seen in the last two weeks (at most 100 read);
+  one GetMetricData call sums, over the last 24 hours, the alarm's metric (`total`) and each code. A code that is not
+  `^[A-Z][A-Z0-9_]{1,79}$`, and any part of the total no code accounts for (a line without a code, or the per-code
+  filter not applied yet), is `UNSPECIFIED`; at most 50 codes, most first. Read every snapshot (no longer cache: these
+  are two cheap metric reads). Needs cloudwatch:ListMetrics (resource `*`; it cannot be scoped) besides the
+  cloudwatch:GetMetricData every card uses (Terraform); no CloudWatch Logs grant.
+- `events`: the event dispatcher's `/metrics` (pending, retry scheduled, terminal failures); no failure list.
+- `jobs`: the five sweeps consultation-draft-sweep, appointment-reminder-sweep, outreach-retention-sweep,
+  patient-lifecycle-sweep and verification-quota-prune (the names the backend writes in `hid.sweep.completed` and
+  Terraform's `sweep_heartbeats` alarms carry): `lastCompletedAt` is the newest 5-minute period in 72 hours with a
+  `SweepCompleted` heartbeat (the metric of the sweep's `*-missed` alarm); `state` is one of `ok`, `late`, `failing`,
+  `off`: `off` when Terraform made neither of the sweep's two alarms (the feature is off, e.g. appointment reminders
+  with `appointments_enabled = false`, or its service runs at desired count 0), else `failing` while its `*-failing`
+  alarm fires, `late` while its `*-missed` alarm fires (or only the `*-failing` alarm exists), else `ok`. With no
+  sweep alarm at all the card is `NO_JOB_ALARMS`.
+- `database`: the latest CPUUtilization (average), FreeStorageSpace (minimum, GiB) and DatabaseConnections (maximum)
+  in 30 minutes of the instance the AWS/RDS alarms watch.
+- `backups`: the newest AWS Backup job in 7 days of vault `OPS_HEALTH_BACKUP_VAULT` (default `hid-staging-backup`);
+  `lastJobAt` is its completion (or creation) time; FAILED covers FAILED, ABORTED, EXPIRED and PARTIAL, RUNNING the
+  states not finished, NONE no job.
+- `documentScanning`: the scan bridge's metrics (namespace HID/DocumentScanning, the Environment of its alarms):
+  `threatsFound` is ThreatsFound in 24 hours, `needsPerson` the newest 15-minute ReconcileExhausted count (documents
+  three on-demand scans left without a result). `pending` is the newest 15-minute `PendingScans` maximum in the last
+  hour: how many documents each reconcile run (every 15 minutes) found with no scan result after 15 minutes, at most
+  50 (the bridge's list limit). Until the bridge publishes `PendingScans`, `pending` is 0 when
+  `OldestPendingScanSeconds` is 0 (none waits) and otherwise null (a number is not known); the website must accept
+  `number | null`. ehr.documents forces row-level security with no owner policy, so the database cannot count them.
+- `release`: the deploy receipts under `OPS_HEALTH_RELEASE_PREFIX` (default `production/releases/`) in
+  `OPS_HEALTH_RELEASE_BUCKET` (default `hid-staging-releases-<account>-<region>`, as the deploy controller names it):
+  release ids are listed per kind with the `/` delimiter (one prefix per release, up to 20 pages of 1,000, else
+  `TRUNCATED`), the newest is the highest GitHub run id and attempt in `<kind>-<run id>-<attempt>-<hash>`, and only
+  that release's receipts are listed; `failed` with `failed.json`, `rolled_back` when its
+  `complete.json` is a rollback candidate's, `deployed` with `complete.json`, `in_progress` with `started.json` only;
+  null when there is none. No new SSM record.
+- `securityScan`: SSM parameter `OPS_HEALTH_RESCAN_PARAMETER` (default `/hid/production/ops/daily-image-rescan`),
+  written by the daily rescan; `status` is `missed` when `generatedAt` is more than 36 hours old (Terraform's
+  placeholder, generatedAt 1970, reads as missed). A value that is not the contract is `INVALID_PARAMETER`.
+  `approvalsExpireAt` is answered as a date `YYYY-MM-DD` or null: the record's value when it is a real calendar date
+  (the contract), the UTC date of an ISO instant with a zone (an older writer), and null for anything else.
+- `cost`: AWS Budgets DescribeBudgets: the budget `OPS_HEALTH_BUDGET_NAME`, else the largest monthly cost budget;
+  amounts in USD, rounded to cents; `forecastUsd` null when AWS has no forecast yet.
+
+Fixed reasons: `NOT_CONFIGURED`, `ALARMS_UNAVAILABLE` (the card is built from the alarms, which could not be read),
+`NO_SERVICE_ALARMS`, `NO_ERROR_ALARMS`, `NO_JOB_ALARMS`, `NO_DATABASE_ALARMS`, `NO_DOCUMENT_SCAN_ALARMS`,
+`NO_ABNORMALITY_ALARM`, `TRUNCATED`,
+`AWS_ACCESS_DENIED`, `AWS_THROTTLED`, `AWS_CREDENTIALS_UNAVAILABLE`, `TIMEOUT`, `NOT_FOUND`, `INVALID_PARAMETER`,
+`INVALID_RECEIPT`, `NO_BUDGET`, `NOT_USD`, `DATABASE_PERMISSION_DENIED`, `DATABASE_NOT_MIGRATED`,
+`DATABASE_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, and the dispatcher's `DISPATCHER_NOT_CONFIGURED`, `STATUS_TIMEOUT`,
+`STATUS_UNAVAILABLE`, `HTTP_<status>`.
+
+### GET /api/v1/admin/overview/activity?days=7|30|90
+
+`days` is 7, 30 (the default) or 90; anything else, or another query key, is 400. Kept 60 seconds per period. Days are
+UTC, oldest first, today included. A database failure (or 0165 not applied) is 503 `ADMIN_DATA_UNAVAILABLE`;
+`webVisits` answers unavailable on its own.
+
+```json
+{
+  "days": 30,
+  "generatedAt": "2026-12-03T10:00:00.000Z",
+  "people": { "accounts": 341, "verifiedPct": 62, "profilesCompletePct": 48, "activeInPeriod": 188, "sharedWithFacility": 214,
+              "accessPins": 146, "newInPeriod": 41, "prevNewInPeriod": 35 },
+  "care": { "healthRecords": null, "visits": 486, "labRequests": null, "prescriptions": null, "emergencyAccess": 3,
+            "outreachSignups": 58 },
+  "migrateAsk": { "pagesRead": 1140, "recordsMoved": null, "questionsAnswered": null, "answersWithSourcesPct": null },
+  "daily": [{ "date": "2026-11-04", "signups": 1, "activeAccounts": 17 }],
+  "recentSignups": [],
+  "recentUploads": [],
+  "signups": { "total": 41, "byDay": [{ "day": "2026-11-04", "count": 1 }] },
+  "registrationsCompleted": { "total": 12, "byDay": [{ "day": "2026-11-04", "count": 0 }] },
+  "appointmentsBooked": { "total": 30, "byDay": [{ "day": "2026-11-04", "count": 2 }] },
+  "activeAccounts": { "daily": [{ "day": "2026-11-04", "count": 17 }] },
+  "webVisits": { "state": "ok", "data": {
+    "visits": 1520, "pageViews": 4210,
+    "byDay": [{ "day": "2026-11-04", "visits": 40, "pageViews": 120 }],
+    "countries": [{ "country": "NG", "visits": 1300 }],
+    "topPages": [{ "path": "/card/:id", "pageViews": 300 }],
+    "referrers": [{ "host": "google.com", "visits": 400 }],
+    "directVisits": 900 } }
+}
+```
+
+`webVisits` is Cloudflare's GraphQL Analytics API (`rumPageloadEventsAdaptiveGroups`, filtered to the site tag and to
+requestHost `healthidentitydirectory.com`), read in parts of at most 30 days and added up: `visits` and `pageViews`
+for the period, per UTC day (zero-filled), the top 20 countries (ISO 3166 alpha-2 code; `XX` when unknown or one of Cloudflare's own codes such as `T1`), the top 20 paths and
+the top 20 referring hosts (plain host names only; a value that is not one is left out) and `directVisits`, the
+visits with no referrer (not a row of `referrers`). Paths lose their query and fragment, and any segment that looks
+like an id or a token becomes `:id`: a UUID, a Health ID anywhere in the segment (`HID-7KQ3M9`, `HID-7KQ3M9.pdf`,
+`hid-7kq3m9-card`, `HID 7KQ3M9`), 16 or more hex characters, 6 or more digits, an email address, or a 16+ character
+token that is not a lower-case slug of words of at most 15 letters; each segment is checked as sent, decoded once and
+decoded twice (so `a%2540b.ng` is an email address); equal paths are then added together. Configuration: `CLOUDFLARE_ACCOUNT_TAG` and `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` (not secret,
+Terraform tfvars) and `CLOUDFLARE_ANALYTICS_TOKEN` (Secrets Manager `/hid/production/cloudflare-analytics-read`, an
+API token with Account Analytics Read only, injected by the task definition). Reasons: `NOT_CONFIGURED` (any of the
+three missing), `INVALID_CONFIGURATION` (a tag that is not 32 hex characters), `UPSTREAM_REJECTED` (401/403),
+`UPSTREAM_HTTP_<status>`, `UPSTREAM_ERROR` (GraphQL errors), `UPSTREAM_INVALID`, `UPSTREAM_TIMEOUT` (5 seconds),
+`UPSTREAM_UNAVAILABLE`. identity-api reaches api.cloudflare.com over its existing NAT 443 egress.
+
+The answer is a superset of the website's `PlatformActivityBase` (people, care, migrateAsk, daily, recentSignups,
+recentUploads), so the existing People, Care, Migrate and recent-rows sections keep working. `people` and the
+counted `care` and `migrateAsk` figures come from `identity.admin_activity_summary` (0165); `verifiedPct` and
+`profilesCompletePct` are whole percentages of `accounts`, the patients with a sign-in account (null with none). `daily` repeats `signups` and
+`activeAccounts` by day (`date` instead of `day`). Not measured, so always null: `care.healthRecords`,
+`care.labRequests`, `care.prescriptions` (their tables force row-level security with no owner policy),
+`migrateAsk.recordsMoved` (ocr.publications, likewise), `migrateAsk.questionsAnswered` and
+`migrateAsk.answersWithSourcesPct`; `care.visits` and `migrateAsk.pagesRead` are null only where their owner policy
+does not admit the function's owner. The website should show a null as "Not measured yet", not as 0.
+`recentSignups` and `recentUploads` are always empty: they would be rows about people, and this route returns counts
+only.
