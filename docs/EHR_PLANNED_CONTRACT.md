@@ -47,6 +47,7 @@ Rules that hold in every section:
 | [APPT-1: Appointments, with check-in to the waiting list](#appt-1-appointments-with-check-in-to-the-waiting-list-planned-release-d-needs-a-migration-yes) | department Appointments (gap F1), Patient visits | D | yes (0155-0156, renumbered from 0160-0161) | L |
 | [BILL-1: Patient billing release 1, with pharmacy point-of-care stock](#bill-1-patient-billing-release-1-with-pharmacy-point-of-care-stock-planned-release-d-needs-a-migration-yes) | Finance group, point-of-care pages, Service catalogue | D | yes (0157-0162, provisional) | XL |
 | [ED-1: Emergency department board and triage](#ed-1-emergency-department-board-and-triage-planned-release-d-needs-a-migration-yes) | department Emergency department board (gap F1), Triage & Vitals priority | D | yes (0163-0164, provisional) | M |
+| [EARN-1: Partner Hub rebuilt in HID](PARTNER_HUB_CONTRACT.md) (contract in its own file) | none (owner Q301 A) | own backend release (slot from the coordinator) | yes (five files, 0210-0214, provisional on #258; renumbered at integration) | XL |
 | [ORD-13: No drug-interaction checks](#ord-13-no-drug-interaction-checks-not-planned-no-release-needs-a-migration-no) | P0-5, N-9 (interactions) | not planned | no | — |
 | [P2-1: National ID type per country and a neutral company number](#p2-1-national-id-type-per-country-and-a-neutral-company-number-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-1 | after C | yes, when designed | M |
 | [P2-2: Interface translations and language](#p2-2-interface-translations-and-language-not-planned-yet-after-release-c-needs-a-migration-yes-when-designed) | P2-2, P1-8 (language) | after C | yes, when designed | L |
@@ -2000,11 +2001,14 @@ copied verbatim (CC BY-ND 3.0 IGO: not shortened, respelled or re-cased).
 Extension codes (X...) and blocks without a code are left out.
 
 Each word of `q` must start a word of the title or of one of our own other
-names. Those come from `DIAGNOSIS_SYNONYMS` in the same file (HTN, DM,
-"MP+", typhoid...), are kept apart from WHO's words, and contain no ICD-10
-content. A code typed exactly comes first, then an entry whose title or
-one of our other names is `q` itself, then those whose title or other name
-starts with `q`, then shorter titles.
+names. Those are `DIAGNOSIS_SYNONYMS`' names in the same file (HTN, DM,
+"MP+", typhoid...), the plain-letter spelling of a title with accented
+letters ("Sjogren syndrome"), and the few names the clinical owner
+approved in the seed's builder (`APPROVED_OTHER_NAMES`: "down syndrome",
+"gallstone"). They are kept apart from WHO's words and
+contain no ICD-10 content. A code typed exactly comes first, then an
+entry whose title or one of our other names is `q` itself, then those
+whose title or other name starts with `q`, then shorter titles.
 
 Example for `q=falciparum`:
 
@@ -2202,7 +2206,7 @@ file's seed in `docs/codes/catalog-approvals.json`.
   (2026-01, sha256 `f1356588…`). That is the file
   `ocr-worker/src/reading/diagnosis-list.ts` checked its titles against,
   and all 134 of that list's titles come out the same. The seed's sha256
-  is `3662b1d7…`.
+  is `0156eff3…` (was `3662b1d7…` before the approved other names below).
   - It holds 17,255 entries. Extension codes and blocks are left out, and
     so are chapter 26 (traditional medicine conditions, 1,120) and section
     V (functioning, 130). Neither is a diagnosis a clinician picks here
@@ -2220,7 +2224,25 @@ file's seed in `docs/codes/catalog-approvals.json`.
     4A43.2Z Sjogren syndrome, unspecified; 4A62 Behcet disease; 5C52.03
     Sjogren-Larsson syndrome; 8A45.42 Demyelination due to Sjogren
     disease. WHO's titles are unchanged.
-  - 76 entries have an other name.
+  - A few more of our other names are listed in the builder
+    (`APPROVED_OTHER_NAMES` in `services/ehr-api/scripts/icd11-seed.mjs`),
+    each with its code, WHO's title for it and who approved it: "down
+    syndrome" for LD40.0 Complete trisomy 21, and "gallstone" for DC11
+    Cholelithiasis (Ola, clinical owner, 25 Nov 2026, on #320). Like every
+    hand-written other name, they are in lower case. "gallstones" was
+    approved too, and Ola dropped it the same day: the search finds DC11
+    for it through "gallstone", with DA91.30 after (below). The build stops
+    if the release lacks the code or titles it otherwise, or if another
+    entry already has one of the names as its title or other name,
+    compared as the search compares them. "Down's syndrome" finds LD40.0
+    through the apostrophe-s rule. WHO lists "Down syndrome" as an
+    inclusion of LD40.0. WHO's index files "gallstone" under DC11.3
+    Calculus of gallbladder or cystic duct without cholecystitis or
+    cholangitis; the name stays on DC11, knowingly, as
+    `DIAGNOSIS_SYNONYMS`' rule has it, because DC11.3 adds "without
+    cholecystitis or cholangitis", which a chart saying "gallstones" does
+    not state.
+  - 78 entries have an other name.
 - **Search:** `GET /api/v1/ehr/terminology/diagnoses?q=&limit=` as above,
   with ORD-7's rules for `q` (6 words, never raw `to_tsquery`, no Health ID
   or NIN shapes, never logged) and its 429 and cache. Only the active
@@ -2243,7 +2265,13 @@ file's seed in `docs/codes/catalog-approvals.json`.
     word so shortened is a whole word of the title or of one of our other
     names. So "parkinsons" puts 8A00.0 Parkinson disease first, and "fits"
     finds nothing: fit only starts "Fitting or adjustment of ..." entries,
-    which it used to offer. "gallstones" finds what "gallstone" finds.
+    which it used to offer. "gallstones" finds DC11 Cholelithiasis first
+    this way, through its other name "gallstone", then DA91.30 Gallstone
+    ileus of small intestine, as "gallstone" does. "gallstones" is not one
+    of our other names: listed, it would be found on the first attempt,
+    the second would not run, and it would offer DC11 alone, without
+    DA91.30. Ola, clinical owner, dropped it on 25 Nov 2026 for that
+    reason.
   - The order: the entry whose code `q` is; then an entry whose title or
     one of our other names is `q` itself, as words ("ra" is FA20
     Rheumatoid arthritis, whose other name is ra, before shorter titles

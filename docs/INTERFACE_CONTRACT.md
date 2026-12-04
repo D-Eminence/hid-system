@@ -1800,11 +1800,12 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which the gateway replaces with its own
-`UPSTREAM_UNAVAILABLE` (as it does every 502, 503 and 504), so the browser
-cannot tell the two apart. ehr-api logs only the category (for example
-`timeout`, `model_answer_cut_off`, `model_request_failed` with the provider's
-status), the audience and the correlation ID, never the question, record text,
+answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
+it (the gateway passes ehr-api's own 503s through: "What the website gets",
+under Q108). Only when ehr-api is down or past the gateway's read timeout does
+the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
+the category (for example `timeout`, `model_answer_cut_off`,
+`model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
 the model's words or an error message.
 
 ## 18. API Documentation
@@ -4109,7 +4110,8 @@ confirm OCR jobs, never publishes. Only the answer changes.
    clinician with access to this patient to publish it." Nothing is written.
 
 A Migrate staff member working under the cover, with direct-care read access
-(an approval, Access PIN or share) but no direct-care write, now sees step 4
+(an approval or a share; an Access PIN too until 0122, which made a PIN read
+and write for 24 hours) but no direct-care write, now sees step 4
 instead of the 404 they got before. The cover never publishes; since 0113 the
 patient's dedicated records-processing grant publishes an EHR reading as a
 draft (section 42), checked between steps 3 and 4.
@@ -5239,9 +5241,11 @@ outreach-api waits up to 20 seconds for Identity on start and confirm (start sen
 Owner decision (10 Nov 2026, relayed by Ola, clinical owner): a patient's
 Access PIN gives the staff member who enters it read AND write access to all
 of that patient's records for exactly 24 hours (1440 minutes), whatever
-duration is asked, for the same staff roles as today, with no separate "Ask
-for more access". 0122 is unsigned until the owner signs its declaration
-(`reviewed_by` stays empty). Written as 0121 (hid-system#208), renumbered
+duration is asked, for the same staff roles as today (doctor, clinician and
+nurse: the roles that hold `identity.patient-access-pin.verify`, set by 0033
+and checked by the release rehearsal), with no separate "Ask for more
+access". The owner signed 0122 on 17 Nov 2026 (Q84), and it was released with
+0123 (hid-system#253). Written as 0121 (hid-system#208), renumbered
 0120 by the release order on 2026-11-11, and renumbered 0122 on 2026-11-17
 on staging 91e9fb0a, where 0001-0121 are applied (0120 and 0121 are the
 outreach migrations, section 50 and its read-once follow-up, live in
@@ -5275,7 +5279,10 @@ and requires the payload's `scope`, when present, to be the grant's.
 name the migration said "0121", the number it was written under, then
 "0120", and say 0122 since 17 Nov 2026, changed before the declaration was
 signed, so the md5 is that of the body as renumbered); its signature, result, owner, SECURITY DEFINER, search_path and ACL
-are unchanged. Every other rule is kept: the
+are unchanged. 0123 (section 52), released with it, replaces this function
+again to add the sealed QA tenant boundary: one line, nothing else. From 0123
+on, the live body md5 is `6f44fc5433a8e2ddf1febbb711c88037`, the value 0123's
+post-check and `sealed-demo-tenant.integration.sql` pin. Every other rule is kept: the
 permission, direct care only, the exact active membership, the failure
 windows and locks (0075), the sealed demo boundary (0098), the denial answers
 (`verified: false`) and their audit rows.
@@ -5311,6 +5318,13 @@ A staff member whose role loses `identity.patient-access-pin.verify` keeps a
 PIN grant they already have until it ends (24 hours after it was made), unless the
 patient ends it, turns the PIN off, or the membership at that facility ends:
 `has_active_consent_grant` checks the membership, not the permission.
+
+Re-running 0122 by hand on a database where 0123 is applied refuses with
+"0122: a function this migration relies on differs from 0001-0108:
+identity.access_patient_with_pin(text,text,integer) md5 6f44fc54...", and
+nothing is applied. There it means 0122 is already applied and 0123 changed
+the body since, not that the database has drifted. The runner never re-runs
+an applied migration.
 
 To undo: a follow-up migration that puts back 0098's body (60 minutes,
 `read_records`) and narrows the two PIN constraints again, after every
@@ -5448,6 +5462,10 @@ memberships whose permissions fit the product of the site:
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
 | `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles), or `organization.manage` |
 
+The billing roles (cashier and billing officer, 0157) hold none of these
+codes. They have their own rule, "Billing roles follow the facility's type"
+below.
+
 Each staff site is for its own job (owner decision Q97, "Q97 A", 17 November
 2026): a membership that holds `ehr.encounter.write` without
 `organization.manage` (doctor, clinician, nurse and receptionist) fits `ehr.`
@@ -5567,6 +5585,48 @@ and the lab, pharmacy and outreach roles are unchanged, at any organisation:
 a hospital receptionist, for example, is still admitted on `migrate.`.
 `product-gate.spec.ts` pins these answers; the database suite
 `organization-staff-kinds.integration.sql` pins the function's.
+
+#### Billing roles follow the facility's type (owner decision of 2 December 2026)
+
+Owner decision, verbatim: "1A and migrate too cause we want to be able
+charge per scans".
+
+The cashier and the billing officer (0157, BILL-5) hold only `billing.*`
+codes, so no rule above admits them. The seeds also give
+`billing.bill.read` and `billing.payment.record` to other roles for their own
+work: the receptionist, lab and pharmacist hold both, and the administrators
+hold `billing.bill.read`.
+
+So the gate admits by a billing code only a **billing membership**. A
+membership is a billing membership when all three hold:
+- it holds `billing.bill.read` or `billing.payment.record`;
+- it holds no code that any site above admits a job by (the codes in the
+  first table, and the lab and pharmacy own-job codes);
+- it is not an administrator's.
+
+| The organisation's recorded kinds | A billing membership is admitted on |
+| --- | --- |
+| none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
+| anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
+
+A billing membership is never admitted on `outreach.`.
+
+A billing role held beside another job adds no site, because the other job
+already holds the cashier's codes:
+- a receptionist who is also a cashier keeps `ehr.` and `migrate.`;
+- a hospital lab scientist who is also a cashier keeps `lab.`, and a hospital
+  pharmacist keeps `pharmacy.` (Q97; owner decision 4B).
+
+At the sealed QA tenant, cashier@ and billing@ (QA Hospital) are admitted on
+`ehr.` and `migrate.` only.
+
+In product-gate.ts this rule is `billingMembership` and `billingProducts`.
+`facilityAdmittedOnProduct` admits a membership by the rules above, or else by
+`billingProducts`, which is empty for every other membership. So no other
+membership's sites change. `product-gate.spec.ts` pins this:
+- every seeded role at every kind of place;
+- both billing roles at each kind of place;
+- each billing role beside another role.
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
@@ -6838,10 +6898,11 @@ NIN_REGISTRATION_IN_PROGRESS`, the receptionist's own case.
 
 What the website gets. The public gateway answers every identity `502`, `503`
 and `504` itself (`gateway/nginx.conf.template`: `error_page 502 503 504 =
-@upstream_unavailable` for the whole server; `gateway/proxy-headers.conf`,
-included in `location ^~ /api/v1/identity/`, sets `proxy_intercept_errors
-on`). The browser receives `503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required
-platform service is temporarily unavailable.", with no `retryAfterSeconds`.
+@upstream_unavailable` for the server, which every location except ehr-api's
+keeps; `gateway/proxy-headers.conf`, included in `location ^~
+/api/v1/identity/`, sets `proxy_intercept_errors on`). The browser receives
+`503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required platform service is
+temporarily unavailable.", with no `retryAfterSeconds`.
 That includes the desk's `504 QOREID_TIMEOUT`, its `503
 NIN_PROVIDER_UNAVAILABLE` (the guard's `NIN_CHECK_UNAVAILABLE` among them)
 and `503 NIN_PROTECTION_UNAVAILABLE`, and `502
@@ -6855,6 +6916,26 @@ receptionist try again with the same `Idempotency-Key` (the guard and the
 stored answer mean a retry after QoreID answered is not charged again). On a
 `409` with `retryAfterSeconds` it shows the message and offers to try again
 after that time, with the same `Idempotency-Key`. It never retries on its own.
+
+ehr-api and Billing are different (owner Q299 A). Every gateway location that
+proxies to ehr-api (`= /api/v1/ehr`, `^~ /api/v1/ehr/` with its nested staff
+chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
+locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
+ehr-api's own `503` passes through with its own code and body
+(`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
+`PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
+UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
+the read timeout) and ehr-api's own, including the single lab request create's
+`502 LAB_HANDOFF_UNCONFIRMED` (EHR_PLANNED_CONTRACT.md), so behind the public
+gateway the browser receives `503 UPSTREAM_UNAVAILABLE` for it, as before Q299
+A. Q299 A passes through only `503`s. A website treats a `503` with a code it does not know as
+the general "unavailable". Identity, lab, pharmacy, OCR, outreach and support
+`502`/`503`/`504` stay intercepted. The gateway's own `503
+UPSTREAM_UNAVAILABLE` carries the server's security headers
+(`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`) and `Cache-Control: no-store`.
 
 ### Details refused before any check
 
@@ -7130,7 +7211,9 @@ Answer, newest first:
       "dateOfBirth": "1991-04-05",
       "createdAt": "2026-11-18T10:00:58.000Z",
       "updatedAt": "2026-11-18T10:05:58.000Z",
-      "createdByMe": true
+      "createdByMe": true,
+      "createdByMembershipId": "uuid",
+      "createdByName": "Ada Desk"
     }
   ],
   "nextCursor": null
@@ -7139,9 +7222,20 @@ Answer, newest first:
 
 The item has the same fields as `GET registration-cases/:caseId` (with
 `ninStatus` from ID-0; `patient` only once the case points at a patient), plus
-`fullName`, `dateOfBirth`, `createdAt`, `updatedAt` and `createdByMe`. No NIN
-digits are read or returned (not even the last four), and candidates are not
-listed; open one case for them.
+`fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
+`createdByMembershipId` (the membership at this facility that started the case,
+from `identity.registration_cases.created_by_membership_id`, 0011) and
+`createdByName`, that member's name by SX-9's rule: the login's display name,
+else the staff record's full name, trimmed, a blank name counting as unset;
+`null` once the login is deleted or when neither is set (a disabled or locked
+login is still named, as SX-9 names past staff). Only a name: no contact, account, role or
+licence of theirs is returned. The coordinator agreed it on #258 (25 Nov,
+21:20 UTC): approvers at the same facility may see the display name of the
+member who started a case, and the read needs no migration (Identity's runtime
+already reads `identity.staff_facility_memberships`, `identity.staff` and
+`auth.accounts`, none under row-level security). No NIN digits are read or
+returned (not even the last four), and candidates are not listed; open one
+case for them.
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
@@ -7163,8 +7257,10 @@ not null. Opening a row calls `GET registration-cases/:caseId`.
 
 `services/identity-api/src/identity/registration-case-list.spec.ts`: mine and
 facility views, another facility sees nothing, the refusal and its audit row,
-the success audit row, no NIN digits in the answer or the query, paging and
-bad cursors, and query parameters (a Health ID is refused). Those run on a
+the success audit row, no NIN digits in the answer or the query, who started
+each case (membership and name, `null` when the read gives no name, and no
+email, phone, licence or role read), paging and bad cursors, and query
+parameters (a Health ID is refused). Those run on a
 fake database; one test checks that the Postgres suite below runs the read
 the service sends, word for word.
 
@@ -7180,7 +7276,11 @@ A's list; `view=mine` shows only the member's own cases; the status filter;
 paging one case at a time through two cases with the same `created_at`, with
 the cursor's text in Africa/Lagos time; and `ninStatus` for a case with no
 patient yet (verified), a patient with a checked NIN (verified), a patient
-whose NIN was revoked (not verified) and one with none (not verified).
+whose NIN was revoked (not verified) and one with none (not verified); who
+started each case, by membership and by name, with the name rule: the
+display name first, trimmed, else the staff record's full name, no name when
+neither is set or once the login is deleted, and a disabled or locked login
+still named.
 
 `services/identity-api/src/identity/registration-case-list.http.spec.ts`
 (supertest, the real security guard, audit interceptor and the global
@@ -7249,7 +7349,7 @@ which shows these fields; the licence is shown as "Licence number ending
 Akos P1-10. OCR jobs no longer disappear when the page is left: the Migrate
 desk reads this facility's jobs, newest first, a page at a time, and shows
 who started each one by name. (The registration-case list is SX-10, lane A;
-it uses the same names route.)
+it carries the same name itself, as `createdByName`, by the same rule.)
 
 | Route (under `/api/v1`) | Who | Answer |
 | --- | --- | --- |
@@ -15068,3 +15168,41 @@ imported records are not counted, though the linked reads show them.
   attempts 100 ms apart, then 55P03 "0208: … stayed busy for 5 seconds;
   nothing applied; run the release again at a quieter time". In the
   runner's dry run, which already holds earlier locks, one attempt.
+
+## EARN-1. Partner Hub rebuilt in HID (own backend release, five migrations provisionally 0210-0214; planned, not live)
+
+Planned, not live: no environment serves these routes, and nothing here is built yet. The contract is
+`docs/PARTNER_HUB_CONTRACT.md` (frozen 2 December 2026): its schema, functions, routes, shapes, problem codes, emails
+and decisions are the contract, and this section only points to it. It moves into this file as a live section when
+its release is signed.
+
+**Decisions.** Owner Q301 A (native rebuild; host earn.healthidentitydirectory.com, staging
+earn.staging.healthidentitydirectory.com) and Q-O1 to Q-O13 at the recommended options, with Q-O10 answered as the
+sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field).
+The database and release reviewer's Q-R1 to Q-R7 are answered (Rahman, comment 7332181513): all seven recommended
+options hold, with corrections that the contract carries (section 2 there). The DPO's Q-D1 to Q-D10 are not answered;
+they are built at the recommended options and marked PENDING in the contract.
+
+**What it adds.**
+- Schema `partner` (owner-only RLS through an owner-relative policy, no runtime table privilege) with 66 SECURITY
+  DEFINER functions granted to `hid_identity_runtime` and `hid_schema_test_runtime`, with USAGE on the schema to the
+  same two roles only; refusals use SQLSTATE class `HP`.
+- Platform codes `platform.partner.read`, `platform.partner.manage`, `platform.partner.ledger`; grantable platform
+  roles `partner_admin` and `partner_finance_admin` (through a replacement of
+  `auth.admin_change_platform_role`, md5-pinned; `PlatformRoleCommandDto`'s role regex widened to match); partner
+  codes `partner.*` fixed per member type in `partner.role_grants`.
+- identity-api routes `/api/v1/commercial/partner/*` (partners, on earn.; site product `partner`, kept out of the staff
+  products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change. Every partner and invitation
+  request is audited as an `audit.events` row with `actor_type 'system'` and no subject, by the interceptor or, for a
+  request the guard refuses, by the guard (no `@NoAudit()`); no audit constraint changes.
+- notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
+- Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
+  `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
+  identity-api's 503s as the gateway's 503 `UPSTREAM_UNAVAILABLE`, so the screens branch on the status.
+- CORS: `earn` (production), `earn.staging` and `earn.development` join `browserSubdomains`, so earn. becomes an
+  allowed origin for every API workload (identity-api, ehr-api, lab-api, pharmacy-api, ocr-api, outreach-api).
+- Migration numbers: five files, provisionally 0210-0214 (E1-E5) on #258 and renumbered at integration; the owner
+  signs the final names and sha256s. E2 and E3 take SHARE ROW EXCLUSIVE NOWAIT on `auth.accounts` and on
+  `identity.organizations`, `identity.facilities` and `identity.organization_applications` for their inline foreign
+  keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
+  and logout do not.
