@@ -66,12 +66,14 @@ test('assessed images: a failure that is not the policy refusing is an error, no
 });
 
 test('a Grype report must be complete and from the pinned version, as the gate\'s assertScan requires', () => {
-  assert.equal(GRYPE_VERSION, '0.120.0');
+  // Read from the gate's installer; a version bump there must not break the daily self-test.
+  assert.match(GRYPE_VERSION, /^\d+\.\d+\.\d+$/);
   const report = { matches: [], descriptor: { version: '0.120.0' }, distro: { name: 'debian', version: '13' } };
-  assert.equal(assertCompleteReport(report), report);
+  assert.equal(assertCompleteReport(report, '0.120.0'), report);
   for (const broken of [{ ...report, matches: undefined }, { ...report, matches: {} }, { ...report, distro: { name: 'debian' } },
     { ...report, distro: undefined }, { ...report, descriptor: undefined }, { ...report, descriptor: { version: '0.119.0' } }])
-    assert.throws(() => assertCompleteReport(broken), /Complete Grype report|Grype 0\.120\.0 report required/);
+    assert.throws(() => assertCompleteReport(broken, '0.120.0'), /Complete Grype report|Grype 0\.120\.0 report required/);
+  assert.throws(() => assertCompleteReport({ ...report, descriptor: { version: `${GRYPE_VERSION}-other` } }), /report required/);
 });
 
 test('a clean scan needs no assessment or VEX', () => {
@@ -245,14 +247,9 @@ test('the rescan job writes the counts-only status record through the status-wri
 });
 
 test('approvals expire at the earliest gate-enforced expiry in security/', () => {
-  // The committed files: never later than the production assessment or the gateway OpenVEX
-  // (both 12 December 2026 when this was written).
-  const committed = approvalsExpireAt();
-  const read = file => JSON.parse(readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8'));
-  assert.match(committed, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
-  assert.ok(Date.parse(committed) <= Date.parse(read(APPROVAL_FILES.assessment).expires_at));
-  assert.ok(Date.parse(committed) <= Date.parse(read(APPROVAL_FILES.vex).hid_expires_at));
-  assert.ok(Date.parse(approvalsExpireAt({ now: NOW })) <= Date.parse('2026-12-12T00:00:00Z'));
+  // Fixtures only. This self-test runs first in every production rescan, and no pull request
+  // runs it, so it never asserts the committed approval files: a renewal or a removed
+  // approval must not make the daily rescan incomplete.
   const files = (contents) => ({ now: NOW, read: file => {
     if (!(file in contents)) throw Object.assign(Error('ENOENT'), { code: 'ENOENT' });
     return typeof contents[file] === 'string' ? contents[file] : JSON.stringify(contents[file]);
