@@ -24,6 +24,10 @@ export const OUTREACH_RETENTION_SWEEP = 'outreach-retention-sweep';
  * line hid.sweep.failed (step redact_registrations, code
  * OUTREACH_RETENTION_SWEEP_FAILED, SQLSTATE only); every sweep that finishes
  * writes the heartbeat hid.sweep.completed for outreach-retention-sweep.
+ * The first sweep runs at boot, as the verification quota prune does
+ * (IntegrationRuntimeService), so a day of frequent deploys, when no task
+ * lives a whole interval, still writes the heartbeat the 3-hour missed-sweep
+ * alarm waits for.
  */
 @Injectable()
 export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -37,6 +41,7 @@ export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeA
   onApplicationBootstrap(): void {
     const seconds = this.environment.OUTREACH_RETENTION_SWEEP_SECONDS;
     if (seconds === 0 || this.environment.NODE_ENV === 'test') return;
+    void this.runOnce();
     this.timer = setInterval(() => { void this.runOnce(); }, seconds * 1_000);
     this.timer.unref();
   }
