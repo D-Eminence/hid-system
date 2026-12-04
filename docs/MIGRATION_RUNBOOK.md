@@ -584,6 +584,8 @@ or withdrawal was ever recorded, 0179's header gives a removal (policy, function
 the ledger row; each change audited), taking every lock first, NOWAIT: `lab.work_items`, the event table,
 `lab.result_releases`, `identity.facilities`, `identity.staff_facility_memberships` and `identity.patients` at ACCESS
 EXCLUSIVE until it commits, so registration, every staff request that checks a membership, every patient session, all
-Lab work and both chats wait for it (run it at a quiet time; busy, it refuses with nothing changed); then 0179's lines
+Lab work and both chats wait for it, and the runner's ledger `migration.schema_migrations` at ROW EXCLUSIVE, so a runner
+plan, dry run or apply waits for it too (run it at a quiet time, with no runner run in flight: a runner plan or dry run
+holds the ledger for its whole transaction; busy, it refuses with nothing changed); then 0179's lines
 leave `runtime-grants.sql` before the next role bootstrap
 (which otherwise fails, 42883), and then 0166's undo runs. Once any event is recorded, 0179 stays and 0166 is not undone.

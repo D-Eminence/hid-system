@@ -355,7 +355,7 @@ test('0179\'s undo and removal lock first, NOWAIT, every table they change or th
       'identity.staff_facility_memberships', 'identity.patients']],
     ['share row exclusive', ['auth.role_permissions', 'auth.permissions']],
     ['row share', ['auth.accounts', 'identity.organizations']],
-    ['row exclusive', ['audit.events']],
+    ['row exclusive', ['audit.events', 'migration.schema_migrations']],
   ]);
   for (const body of [undo, removal]) {
     // Between begin and the last lock statement, only lock statements.

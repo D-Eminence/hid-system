@@ -29,7 +29,11 @@
 --       0179 then applies again, as written; and each of the header's two
 --       blocks takes every lock it needs first, NOWAIT: while another
 --       session reads identity.patients the removal refuses at once (A2b),
---       and while one holds it the undo does (A2c), nothing changed;
+--       and while one holds it the undo does (A2c), nothing changed; while
+--       another session holds the runner's ledger, as a runner plan or dry
+--       run does, the removal refuses at once too (A2d); each under the
+--       runner's 5-second lock_timeout, so a block that waits fails its
+--       case instead of holding the suite;
 --    3. pg_locks before commit against the header's Locks paragraph: every
 --       table 0179 locks, at the strongest mode held, and nothing else;
 --    4. the preconditions refuse, nothing applied: 0166's pair CHECK gone or
@@ -395,7 +399,7 @@ begin
     identity.staff_facility_memberships, identity.patients in access exclusive mode nowait;
   lock table auth.role_permissions, auth.permissions in share row exclusive mode nowait;
   lock table auth.accounts, identity.organizations in row share mode nowait;
-  lock table audit.events in row exclusive mode nowait;
+  lock table audit.events, migration.schema_migrations in row exclusive mode nowait;
   if exists (select 1 from lab.result_discussion_events) then
     raise exception using errcode = '55000',
       message = 'remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, '
@@ -551,12 +555,19 @@ select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0179, then 017
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint removal;
 
--- A2b and A2c. Each of the header's two blocks takes every lock it needs first, NOWAIT, so a busy table refuses it at
--- once and nothing changes. The removal drops the event table, and with it the foreign key triggers on the four
+-- A2b, A2c and A2d. Each of the header's two blocks takes every lock it needs first, NOWAIT, so a busy table refuses
+-- it at once and nothing changes. The removal drops the event table, and with it the foreign key triggers on the four
 -- tables it references (ACCESS EXCLUSIVE on each): while another session reads identity.patients, it refuses at
 -- once. The undo's rows' foreign key checks open identity.patients and the other tables they reference at ROW
 -- SHARE: while another session holds identity.patients (ACCESS EXCLUSIVE, as DDL would), it refuses at once. With
 -- the blocks as they were (f44e264a), the removal waited at its DROP TABLE and the undo at its first row's check.
+-- The removal's last statement deletes 0179's ledger row: while another session holds the ledger, it refuses at
+-- once, before any change (A2d). A runner plan or dry run holds the ledger at ACCESS EXCLUSIVE for its whole
+-- transaction (its bootstrap ALTER); this transaction read the ledger above and keeps that read's ACCESS SHARE, which
+-- an ACCESS EXCLUSIVE holder here would wait for, so the holder takes SHARE, which the removal's ROW EXCLUSIVE meets
+-- as it would meet the runner's (as the block was before, it waited at its DELETE, holding lab.work_items,
+-- identity.patients and the other tables at ACCESS EXCLUSIVE). Each case runs under a 5-second lock_timeout, the
+-- runner's, so a block that waits again fails the case instead of holding the suite.
 \if :q179_dblink_available
 select public.dblink_connect('q179_holder',
   format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
@@ -566,6 +577,7 @@ savepoint removal_busy;
 select public.dblink_exec('q179_holder', 'begin') as began \gset
 select public.dblink_exec('q179_holder', 'set local lock_timeout = ''10s''') as timed \gset
 select public.dblink_exec('q179_holder', 'do $r$ begin perform 1 from identity.patients limit 1; end $r$') as reading \gset
+set local lock_timeout = '5s';
 set local role :"q179_owner";
 select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removal_busy \gset
 reset role;
@@ -580,19 +592,36 @@ savepoint undo_locks;
 select public.dblink_exec('q179_holder', 'begin') as began \gset
 select public.dblink_exec('q179_holder', 'set local lock_timeout = ''10s''') as timed \gset
 select public.dblink_exec('q179_holder', 'lock table identity.patients in access exclusive mode') as holding \gset
+set local lock_timeout = '5s';
 set local role :"q179_owner";
 select pg_temp.outcome('select pg_temp.undo_0179()') as q179_undo_locked \gset
 reset role;
 select pg_temp.made() as q179_made_locked \gset
 select public.dblink_exec('q179_holder', 'rollback') as ended \gset
 rollback to savepoint undo_locks;
-select public.dblink_disconnect('q179_holder') as disconnected \gset
 select pg_temp.expect('A2c the undo while another session holds identity.patients: refused at once, nothing changed',
   '55P03 could not obtain lock on relation "identity.patients" | table lab.result_discussion_events | functions 6 | policy 1 | '
   || 'permission 1 | role rows 2',
   :'q179_undo_locked' || ' | ' || :'q179_made_locked');
+savepoint removal_ledger;
+select public.dblink_exec('q179_holder', 'begin') as began \gset
+select public.dblink_exec('q179_holder', 'set local lock_timeout = ''10s''') as timed \gset
+select public.dblink_exec('q179_holder', 'lock table migration.schema_migrations in share mode') as holding \gset
+set local lock_timeout = '5s';
+set local role :"q179_owner";
+select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removal_ledger \gset
+reset role;
+select pg_temp.made() as q179_made_ledger \gset
+select public.dblink_exec('q179_holder', 'rollback') as ended \gset
+rollback to savepoint removal_ledger;
+select public.dblink_disconnect('q179_holder') as disconnected \gset
+select pg_temp.expect('A2d the removal while another session holds the runner''s ledger: refused at once, before any '
+  || 'change',
+  '55P03 could not obtain lock on relation "migration.schema_migrations" | table lab.result_discussion_events | functions 6 | '
+  || 'policy 1 | permission 1 | role rows 2',
+  :'q179_removal_ledger' || ' | ' || :'q179_made_ledger');
 \else
-\echo '0179 suite: dblink is not available on this server, so A2b and A2c (the blocks'' locks) are skipped'
+\echo '0179 suite: dblink is not available on this server, so A2b, A2c and A2d (the blocks'' locks) are skipped'
 \endif
 
 -- The state before 0179 for this transaction, for A3-A5, by renames and deletes only (DROP would hold every table
@@ -841,7 +870,9 @@ select pg_temp.expect('A4i a second run answers "0179: already applied" (55000);
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 
 -- A5. The busy refusal while this transaction holds an earlier file's locks (here the renames' ACCESS EXCLUSIVE):
--- another session holds lab.accessions (ACCESS EXCLUSIVE, as DDL would), and 0179 refuses at once.
+-- another session holds lab.accessions (ACCESS EXCLUSIVE, as DDL would), and 0179 refuses at once. A5 and A5b run
+-- 0179 under the runner's 5-second lock_timeout, so a lock 0179 would wait for fails the case instead of holding the
+-- suite.
 \if :q179_dblink_available
 savepoint busy;
 select pg_temp.before_0179();
@@ -851,6 +882,7 @@ select public.dblink_connect('q179_blocker',
          current_setting('port'))) as connected \gset
 select public.dblink_exec('q179_blocker', 'begin') as began \gset
 select public.dblink_exec('q179_blocker', 'lock table lab.accessions in access exclusive mode') as blocked \gset
+set local lock_timeout = '5s';
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
 :run0179
@@ -876,6 +908,7 @@ select public.dblink_connect('q179_blocker',
 select public.dblink_exec('q179_blocker', 'begin') as began \gset
 select public.dblink_exec('q179_blocker', 'set local lock_timeout = ''10s''') as timed \gset
 select public.dblink_exec('q179_blocker', 'lock table identity.organizations in access exclusive mode') as blocked \gset
+set local lock_timeout = '5s';
 set local role :"q179_owner";
 \set ON_ERROR_STOP off
 :run0179

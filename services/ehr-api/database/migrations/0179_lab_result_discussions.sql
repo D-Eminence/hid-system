@@ -670,21 +670,26 @@
 -- auth.role_permissions and auth.permissions (the rows it deletes), ROW
 -- SHARE on auth.accounts and identity.organizations (the audit rows'
 -- foreign key checks open them, even for a null key), and ROW EXCLUSIVE on
--- audit.events (the audit rows). If any of them is busy, the block refuses
--- at once (55P03 "could not obtain lock", nothing changed): run it again at
--- a quiet time. Until it commits, every statement that reads or writes
--- patients, facilities, staff memberships, result releases or work items
--- waits for it: registration, every staff request that checks a membership,
--- every patient session, all Lab work and both chats; so does every change
--- to roles or permissions, and DDL on auth.accounts or
--- identity.organizations.
+-- audit.events (the audit rows) and on the runner's ledger,
+-- migration.schema_migrations (0179's row; a runner plan or dry run holds
+-- the ledger at ACCESS EXCLUSIVE for its whole transaction, as its bootstrap
+-- ALTER takes it even when the column is there, so without this lock the
+-- block's last statement would wait there while it holds the tables above).
+-- If any of them is busy, the block refuses at once (55P03 "could not
+-- obtain lock", nothing changed): run it again at a quiet time, with no
+-- runner plan, dry run or apply in flight. Until it commits, every statement
+-- that reads or writes patients, facilities, staff memberships, result
+-- releases or work items waits for it: registration, every staff request
+-- that checks a membership, every patient session, all Lab work and both
+-- chats; so does every change to roles or permissions, every runner run,
+-- and DDL on auth.accounts or identity.organizations.
 --   do $remove0179$
 --   begin
 --     lock table lab.work_items, lab.result_discussion_events, lab.result_releases, identity.facilities,
 --       identity.staff_facility_memberships, identity.patients in access exclusive mode nowait;
 --     lock table auth.role_permissions, auth.permissions in share row exclusive mode nowait;
 --     lock table auth.accounts, identity.organizations in row share mode nowait;
---     lock table audit.events in row exclusive mode nowait;
+--     lock table audit.events, migration.schema_migrations in row exclusive mode nowait;
 --     if exists (select 1 from lab.result_discussion_events) then
 --       raise exception using errcode = '55000',
 --         message = 'remove 0179: a mark or withdrawal is recorded, and the events are never dropped; 0179 stays, '
@@ -749,8 +754,12 @@
 -- - the header's two blocks while another session holds a table they need
 --   (each with a 4 s lock_timeout): the removal, a reader on
 --   identity.patients, refuses at once (f44e264a's waited at its DROP TABLE
---   for the 4 s); the undo, identity.patients or identity.organizations
---   held, refuses at once (f44e264a's waited at its first row's check);
+--   for the 4 s); the removal, the runner's ledger held (a runner plan or
+--   dry run holds it to its end), refuses at once (cd709525's waited at its
+--   ledger DELETE, holding lab.work_items and the five other tables at
+--   ACCESS EXCLUSIVE, until the case's 5 s lock_timeout; the suite's A2d);
+--   the undo, identity.patients or identity.organizations held, refuses at
+--   once (f44e264a's waited at its first row's check);
 --   0179 itself, identity.organizations held, gives its busy refusal from
 --   the lock step (f44e264a's waited at its audit rows, holding
 --   lab.work_items);
@@ -1243,7 +1252,7 @@ begin
       message = '0179: the role table is not in the reviewed state (' || mismatch || ' lacks a code 0001-0153 give '
         || 'it); nothing applied';
   end if;
-  -- The whole role table as it is now (md5, rows in byte order), and each role's codes, for section 8.
+  -- The whole role table as it is now (md5, rows in byte order), and each role's codes, for section 7.
   perform set_config('hid.m0179_roles_before',
     (select md5(coalesce(string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' '
                                      || grant_row.granted_at::text, ','
