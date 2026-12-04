@@ -5,10 +5,14 @@ import type { DataAccessContext } from '../../common/request-context';
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
 import { AcceptPrescriptionForPharmacyDto, OrderStatus, TimelineQueryDto, UpdatePrescriptionDto } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 import { hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 import { PharmacyApiService } from '../../integrations/pharmacy-api.service';
-import { OrderRouteReader } from '../order-routes/order-route-reader';
+import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
 import { routeInForce, withOrderRoute } from '../order-routes/order-route.mapping';
 import { calendarDate } from '../shared/calendar-date';
 import { checkPrescriptionAllergies, readAllergyAcknowledgements,
@@ -62,6 +66,17 @@ const TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
 /** EHR-C8a: the only changes allowed on a visit entered in error: stopping the order. */
 const STOPPING: readonly OrderStatus[] = [OrderStatus.OnHold, OrderStatus.Cancelled, OrderStatus.EnteredInError];
 
+/**
+ * ID-8b, Q1: whether an update is the named correction "stop or hold a
+ * medicine" (to cancelled or on hold, nothing else changed): the only update
+ * that may reach a prescription of a record linked to the chart by a merge
+ * (shared/merged-record-correction.ts).
+ */
+export function isPrescriptionCorrection(input: UpdatePrescriptionDto): boolean {
+  return (input.status === OrderStatus.OnHold || input.status === OrderStatus.Cancelled)
+    && input.frequency === undefined && input.instructions === undefined && input.endsOn === undefined;
+}
+
 @Injectable()
 export class PrescriptionsService {
   constructor(
@@ -107,16 +122,15 @@ export class PrescriptionsService {
       context, patientId, 'read_records',
       { action: 'ehr.prescription.list', resourceType: 'prescription', resourceId: encounterId },
       async (client) => {
+        // ID-8b: the visit may be one of a record linked to the chart by a merge; its prescriptions are its own.
         const result = await client.query<PrescriptionRow & { cursorAt: string }>(
-          `select ${this.columns()}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.prescriptions
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, this.listSql()),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
         const ids = page.items.map((item) => item.id);
-        const routes = await this.orderRoutes.summaries(client, context, 'prescription', patientId, ids);
+        // Each order's route is read under the order's own patient (C4 refuses an order of another patient).
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, page.items);
         // 0117: each prescription's stored allergy acknowledgements (audited as a count, never the reason).
         const acknowledgements = await readAllergyAcknowledgements(client, context, patientId, ids);
         // 0133: whether a send to this hospital's own pharmacy can reach somebody here (no field without 0133).
@@ -124,9 +138,10 @@ export class PrescriptionsService {
         const items = page.items.map((item) => ({ ...withOrderRoute(this.project(item), routes),
           allergyAcknowledgements: acknowledgements.get(item.id) ?? [], ...staffed }));
         return { value: { ...page, items },
-          details: { resultCount: page.items.length, allergyAcknowledgementCount: countValues(acknowledgements) } };
+          details: { resultCount: page.items.length, allergyAcknowledgementCount: countValues(acknowledgements),
+            ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
     return { ...page, crossFacilityOrders: await this.orderRoutes.crossFacilityOrdersEnabled(), wrongPatientReports: true,
       lateCorrection: true, ...this.details.flag(), ...this.refills.flag() };
@@ -138,7 +153,7 @@ export class PrescriptionsService {
       { action: 'ehr.prescription.read', resourceType: 'prescription', resourceId: prescriptionId },
       async (client) => {
         const row = this.single(await this.find(client, context, patientId, encounterId, prescriptionId));
-        const routes = await this.orderRoutes.summaries(client, context, 'prescription', patientId, [row.id]);
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'prescription', patientId, [row]);
         // 0117: the allergy acknowledgements stored for it, so whoever activates or resumes a draft
         // sees the earlier reason (audited as a count, never the reason).
         const acknowledgements = (await readAllergyAcknowledgements(client, context, patientId, [row.id])).get(row.id) ?? [];
@@ -146,10 +161,28 @@ export class PrescriptionsService {
         const staffed = withStaffed(await this.ownPharmacy.staffed(client, context.correlationId));
         return { value: { ...withOrderRoute(this.project(row), routes), allergyAcknowledgements: acknowledgements,
           ...staffed },
-          details: { allergyAcknowledgementCount: acknowledgements.length } };
+          details: { allergyAcknowledgementCount: acknowledgements.length, ...mergedReadDetails([row], patientId) } };
       },
-      (client) => this.repository.exists(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId),
+      (client) => this.repository.existsForRead(client, 'prescriptions', prescriptionId, patientId, context.facilityId,
+        encounterId),
     );
+  }
+
+  /**
+   * One visit's prescriptions, newest first ($1 visit, $2 the chart patient,
+   * $3 facility, $4/$5 the cursor, $6 limit). ID-8b: through the merge link.
+   */
+  listSql(): string {
+    return `select ${this.columns()}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.prescriptions
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+  }
+
+  /** One prescription as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+  readSql(): string {
+    return `select ${this.columns()} from ehr.prescriptions
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
   }
 
   /**
@@ -202,7 +235,7 @@ export class PrescriptionsService {
         // 0117: the allergy check. A match needs the prescriber's acknowledgement with a reason, for
         // the warning they were shown (its warningToken); without it nothing is written (the whole
         // transaction, idempotency key included, rolls back).
-        const matches = await checkPrescriptionAllergies(client, context, patientId,
+        const { matches, mergedRead } = await checkPrescriptionAllergies(client, context, patientId,
           { display: input.medicationDisplay, code: input.medicationCode ?? null }, input.allergyAcknowledgement);
         const result = await client.query<PrescriptionRow>(
           `insert into ehr.prescriptions (
@@ -234,9 +267,10 @@ export class PrescriptionsService {
           // never the substance or the reason text.
           const details = await recordAllergyAcknowledgement(client, context, patientId, row.id, 'create', matches,
             input.allergyAcknowledgement);
-          return { value, id: row.id, details: { ...details, ...handoffDetails(handoff) } };
+          return { value, id: row.id, details: { ...details, ...handoffDetails(handoff), ...mergedRead } };
         }
-        return { value, id: row.id, details: handoffDetails(handoff) };
+        // ID-8b: mergedRead names the linked records whose allergies the check read (none: nothing added).
+        return { value, id: row.id, details: { ...handoffDetails(handoff), ...mergedRead } };
       },
       async (id) => {
         const row = await this.findById(client, context, patientId, id);
@@ -261,19 +295,35 @@ export class PrescriptionsService {
       && input.instructions === undefined && input.endsOn === undefined) {
       throw new DomainProblem(400, 'EMPTY_UPDATE', 'At least one clinical field must be supplied');
     }
+    // ID-8b, Q1: only "stop or hold" may reach a linked record's prescription. Any other update looks on the
+    // chart patient alone, as before, so a linked record's prescription answers 404 to it.
+    const correction = isPrescriptionCorrection(input);
     return this.repository.run(
       context, patientId, 'write_records',
       { action: 'ehr.prescription.update', resourceType: 'prescription', resourceId: prescriptionId },
       async (client) => {
+        // The row's own patient: the chart patient's, or for "stop or hold" a linked record's. Every
+        // statement below names it, as it names the chart patient for the chart's own prescription.
+        const recordPatientId = correction
+          ? this.recordPatient(await correctionRecordPatient(client, 'prescriptions', prescriptionId, patientId,
+            context.facilityId, encounterId))
+          : patientId;
+        // "Stop or hold" of a linked record's prescription: 0173's gate lets this transaction write that record
+        // (nothing for the chart patient's own row). Before the lock, where the row policy for updates applies.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a prescription can only be put
         // on hold, cancelled or entered in error; anything else (activate,
         // resume, complete, edit) is 409 VISIT_ENTERED_IN_ERROR. The visit is
         // locked before the prescription, as in every order path.
         if (!STOPPING.includes(input.status as OrderStatus)) {
-          await requireVisitOpenForWork(client, patientId, context.facilityId, encounterId);
+          await requireVisitOpenForWork(client, recordPatientId, context.facilityId, encounterId);
         }
-        const current = await this.lock(client, context, patientId, encounterId, prescriptionId);
+        const current = await this.lock(client, context, recordPatientId, encounterId, prescriptionId);
         if (input.status && input.status !== current.status && !TRANSITIONS[current.status].includes(input.status)) {
+          throw new DomainProblem(409, 'INVALID_PRESCRIPTION_TRANSITION', 'Prescription status transition is not allowed');
+        }
+        // A linked record's prescription takes the named change itself, never the same status again.
+        if (!isChartPatient(recordPatientId, patientId) && input.status === current.status) {
           throw new DomainProblem(409, 'INVALID_PRESCRIPTION_TRANSITION', 'Prescription status transition is not allowed');
         }
         // FR-1 and Q105: a draft that was never active may be activated (first
@@ -294,10 +344,10 @@ export class PrescriptionsService {
         // recorded since the prescription was saved. A match already covered by a stored reason for
         // this prescription needs none.
         const activating = input.status === OrderStatus.Active && current.status !== OrderStatus.Active;
-        const matches = activating
+        const { matches, mergedRead } = activating
           ? await checkPrescriptionAllergies(client, context, patientId,
             { display: current.medicationDisplay, code: current.medicationCode }, input.allergyAcknowledgement, current.id)
-          : [];
+          : { matches: [], mergedRead: {} };
         await this.repository.setChangeReason(client, reason);
         const result = await client.query<PrescriptionRow>(
           `update ehr.prescriptions set
@@ -307,7 +357,7 @@ export class PrescriptionsService {
            returning ${this.columns()}`,
           [
             input.status ?? null, input.frequency ?? null, input.instructions ?? null, input.endsOn ?? null,
-            prescriptionId, encounterId, patientId, context.facilityId, input.expectedRowVersion,
+            prescriptionId, encounterId, recordPatientId, context.facilityId, input.expectedRowVersion,
           ],
         );
         const row = result.rows[0];
@@ -326,7 +376,8 @@ export class PrescriptionsService {
         const withdrawn = current.status !== OrderStatus.Draft
           ? await this.ownPharmacy.withdraw(client, row.id, context.correlationId) : undefined;
         const handoff = sent ?? (withdrawn && row.status === OrderStatus.Active ? pharmacyHandoff('superseded') : undefined);
-        const sendDetails = { ...handoffDetails(handoff), ...(withdrawn ? { pharmacySendWithdrawn: true } : {}) };
+        const sendDetails = { ...handoffDetails(handoff), ...(withdrawn ? { pharmacySendWithdrawn: true } : {}),
+          ...mergedRead, ...mergedCorrectionDetails(recordPatientId, patientId) };
         if (matches.length > 0 && input.allergyAcknowledgement) {
           const override = await recordAllergyAcknowledgement(client, context, patientId, row.id,
             current.status === OrderStatus.Draft ? 'activate' : 'resume', matches, input.allergyAcknowledgement);
@@ -336,7 +387,9 @@ export class PrescriptionsService {
         return { value: withHandoff(this.project(row), handoff), resourceId: prescriptionId,
           details: { rowVersion: row.rowVersion, ...reasonDetails, ...sendDetails } };
       },
-      (client) => this.repository.exists(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId),
+      (client) => (correction
+        ? this.repository.existsForRead(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId)
+        : this.repository.exists(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId)),
     );
   }
 
@@ -388,7 +441,7 @@ export class PrescriptionsService {
         // covered by a reason stored for it needs none. Otherwise the 409 answers here, before
         // Pharmacy is called, and the transaction writes nothing. An accepted reason is stored for
         // the handoff stage; the audit says so with flags and counts, never the substance or reason.
-        const matches = await checkPrescriptionAllergies(client, context, patientId,
+        const { matches, mergedRead } = await checkPrescriptionAllergies(client, context, patientId,
           { display: current.medicationDisplay, code: current.medicationCode }, input.allergyAcknowledgement, current.id);
         const allergyOverride = matches.length > 0 && input.allergyAcknowledgement
           ? await recordAllergyAcknowledgement(client, context, patientId, current.id, 'handoff', matches,
@@ -397,7 +450,7 @@ export class PrescriptionsService {
         return {
           value: current,
           resourceId: prescriptionId,
-          details: { prescriptionVersion: Number(current.rowVersion), ...allergyOverride },
+          details: { prescriptionVersion: Number(current.rowVersion), ...allergyOverride, ...mergedRead },
         };
       },
       (client) => this.repository.exists(
@@ -486,7 +539,7 @@ export class PrescriptionsService {
           throw new DomainProblem(409, 'PRESCRIPTION_ROUTED',
             'This prescription has been sent to another pharmacy; withdraw it there first');
         }
-        const matches = await checkPrescriptionAllergies(client, context, patientId,
+        const { matches, mergedRead } = await checkPrescriptionAllergies(client, context, patientId,
           { display: current.medicationDisplay, code: current.medicationCode }, input.allergyAcknowledgement, current.id);
         const allergyOverride = matches.length > 0 && input.allergyAcknowledgement
           ? await recordAllergyAcknowledgement(client, context, patientId, current.id, 'handoff', matches,
@@ -498,18 +551,17 @@ export class PrescriptionsService {
             'Sending to this hospital\'s pharmacy is not available yet');
         }
         return { value: { pharmacyHandoff: handoff }, resourceId: prescriptionId,
-          details: { prescriptionVersion: Number(current.rowVersion), ...allergyOverride, ...handoffDetails(handoff) } };
+          details: { prescriptionVersion: Number(current.rowVersion), ...allergyOverride, ...handoffDetails(handoff),
+            ...mergedRead } };
       },
       (client) => this.repository.exists(client, 'prescriptions', prescriptionId, patientId, context.facilityId, encounterId),
     );
   }
 
+  /** The read route's lookup (get): ID-8b, a linked record's prescription too. Never for a write. */
   private async find(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<PrescriptionRow>(
-      `select ${this.columns()} from ehr.prescriptions
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
+    const result = await client.query<PrescriptionRow>(chartRecordSql(client, this.readSql()),
+      [id, encounterId, patientId, context.facilityId]);
     return result.rows[0];
   }
 
@@ -533,6 +585,12 @@ export class PrescriptionsService {
   private single(row: PrescriptionRow | undefined): PrescriptionRow {
     if (!row) throw new DomainProblem(404, 'PRESCRIPTION_NOT_FOUND', 'Prescription was not found');
     return row;
+  }
+
+  /** The patient of the row a named correction found (ID-8b, Q1); 404 as for any prescription not found. */
+  private recordPatient(recordPatientId: string | undefined): string {
+    if (recordPatientId === undefined) throw new DomainProblem(404, 'PRESCRIPTION_NOT_FOUND', 'Prescription was not found');
+    return recordPatientId;
   }
 }
 

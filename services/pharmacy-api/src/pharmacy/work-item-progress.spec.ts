@@ -303,7 +303,8 @@ describe('POST pharmacy/work-items/progress (ORD-3)', () => {
   it('reads this facility\'s own work only, read-only, under row-level security', () => {
     expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.order_route_id is null/);
     expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.facility_id=\$2::uuid/);
-    expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.patient_id=\$1::uuid/);
+    // ID-8b (0173): the chart patient's record ids (its own and a record linked to it by a merge), called once.
+    expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.patient_id=any\(\(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\]\)/);
     expect(WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);
   });
 });
@@ -403,7 +404,8 @@ describe('ORD-4: accepted in the prescriber\'s progress', () => {
       item(7, 'dispensing_reversed', { dispensed: 41, reversed: 50, accepted: null }),
       item(8, 'dispensed', { dispensed: 42, accepted: null }), item(9, 'withdrawn', { accepted: null }),
       item(10, 'not_received', { accepted: null }), item(11, 'dispensed', { dispensed: 43, accepted: null })]);
-    expect(query.mock.calls.map(([sql]) => sql).filter((sql) => STEPS.test(sql) || STATES.test(sql) || /savepoint/.test(sql)))
+    expect(query.mock.calls.map(([sql]) => sql).filter((sql) => STEPS.test(sql) || STATES.test(sql)
+      || /savepoint pharmacy_own_work_states/.test(sql)))
       .toEqual(['savepoint pharmacy_own_work_states', expect.stringMatching(STEPS),
         'rollback to savepoint pharmacy_own_work_states', expect.stringMatching(STATES),
         'release savepoint pharmacy_own_work_states']);
@@ -540,5 +542,86 @@ describe('ORD-12: refills in the prescriber\'s progress', () => {
       const older = await service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA] });
       expect(older.items.map((item) => [item.status, item.reversedAt])).toEqual([['dispensed', null]]);
     }
+  });
+});
+
+/*
+ * ID-8b (0173): ehr-api asks about the chart patient, whose chart lists the
+ * prescriptions of a record linked to it by a merge. The statement reads the
+ * chart's record ids (identity.patient_record_ids, once), so such a
+ * prescription answers its own progress, never 'not_received': dispensed with
+ * fill 1 and refilled with fill 2, it answers 'dispensed', with `lastFilledAt`
+ * the refill's (case MR-MED-4). The audit row names the chart patient, with
+ * viaMerge and the linked ids.
+ */
+describe('ID-8b: progress of a prescription of a record linked to the chart', () => {
+  const source = '7a1c0d2e-0000-4000-8000-0000000000f1';
+  const fill1 = new Date('2026-11-18T11:05:00Z');
+  const refill = new Date('2026-11-25T09:30:00Z');
+  const rows = [
+    { patient_id: source, work_item_id: ids.workA, source_ehr_prescription_id: ids.rxA,
+      accepted_at: new Date('2026-11-18T10:40:00Z'), dispensed_at: fill1, last_filled_at: refill, reversed_at: null,
+      fill_standing: true },
+    { patient_id: ids.patient, work_item_id: ids.workB, source_ehr_prescription_id: ids.rxB,
+      accepted_at: new Date('2026-11-30T10:41:00Z'), dispensed_at: null, last_filled_at: null, reversed_at: null },
+  ];
+  const build = () => {
+    const built = harness(rows);
+    const service = new PharmacyWorkItemProgressService(built.database as never, built.identity as never,
+      built.audit as never, undefined, new PharmacyRefills(true));
+    return { ...built, service };
+  };
+
+  it('calls identity.patient_record_ids once per statement, with the chart patient bound once', () => {
+    expect(WORK_ITEM_PROGRESS_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+    expect(WORK_ITEM_PROGRESS_QUERY.match(/\$1\b/g)).toHaveLength(1);
+    expect(WORK_ITEM_PROGRESS_QUERY).toContain(
+      'where w.patient_id=any((select identity.patient_record_ids($1::uuid))::uuid[]) and w.facility_id=$2::uuid');
+    expect(WORK_ITEM_PROGRESS_QUERY).toContain('w.patient_id::text as patient_id');
+  });
+
+  it('answers the linked record\'s refilled prescription as dispensed, lastFilledAt the refill\'s, and audits viaMerge',
+    async () => {
+      const { service, query, audit } = build();
+      const answer = await service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA, ids.rxB] });
+      expect(answer.items).toEqual([
+        { sourceEhrPrescriptionId: ids.rxA, status: 'dispensed', receivedAt: '2026-11-18T10:40:00.000Z',
+          dispensedAt: '2026-11-18T11:05:00.000Z', reversedAt: null, lastFilledAt: '2026-11-25T09:30:00.000Z' },
+        { sourceEhrPrescriptionId: ids.rxB, status: 'received', receivedAt: '2026-11-30T10:41:00.000Z',
+          dispensedAt: null, reversedAt: null, lastFilledAt: null }]);
+      expect(JSON.stringify(answer)).not.toContain(source);
+      expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids',
+        WORK_ITEM_PROGRESS_QUERY, 'release savepoint pharmacy_chart_record_ids']);
+      expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context, 'pharmacy.work-item.progress.read',
+        { patientId: ids.patient, resourceType: 'pharmacy-work-item-collection', resourceId: ids.facility },
+        { requestedCount: 2, foundCount: 2, workItemIds: [ids.workA, ids.workB], breakGlass: false,
+          viaMerge: true, sourcePatientIds: [source] });
+    });
+
+  it('reads the batch the same way: the chart patient\'s entry answers its linked record\'s prescription', async () => {
+    const { service, audit } = build();
+    const answer = await service.readBatch(context, { patients: [{ patientId: ids.patient,
+      sourceEhrPrescriptionIds: [ids.rxA] }] });
+    expect(answer.patients).toEqual([{ patientId: ids.patient, outcome: 'answered', items: [
+      { sourceEhrPrescriptionId: ids.rxA, status: 'dispensed', receivedAt: '2026-11-18T10:40:00.000Z',
+        dispensedAt: '2026-11-18T11:05:00.000Z', reversedAt: null, lastFilledAt: '2026-11-25T09:30:00.000Z' }] }]);
+    expect(audit.recordWithClient.mock.calls[0]![4]).toMatchObject({ via: 'batch', viaMerge: true,
+      sourcePatientIds: [source] });
+  });
+
+  it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+    const { service, query } = build();
+    const missing = Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
+    const fallback = WORK_ITEM_PROGRESS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
+      '(select array[$1::uuid])::uuid[]');
+    query.mockImplementation(async (sql: string) => {
+      if (sql === WORK_ITEM_PROGRESS_QUERY) throw missing;
+      return { rows: sql === fallback ? [rows[1]] : [] };
+    });
+    const answer = await service.read(context, { patientId: ids.patient, sourceEhrPrescriptionIds: [ids.rxA, ids.rxB] });
+    expect(answer.items.map((item) => item.status)).toEqual(['not_received', 'received']);
+    expect(query.mock.calls.map(([sql]) => sql)).toEqual(['savepoint pharmacy_chart_record_ids', WORK_ITEM_PROGRESS_QUERY,
+      'rollback to savepoint pharmacy_chart_record_ids', fallback, 'release savepoint pharmacy_chart_record_ids']);
+    expect(query.mock.calls[3]![1]).toEqual([ids.patient, ids.facility, [ids.rxA, ids.rxB]]);
   });
 });

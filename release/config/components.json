@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0164",
-    "count": 165,
+    "last": "0173",
+    "count": 167,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -757,6 +757,14 @@
       {
         "name": "0164_emergency_department_board_access.sql",
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0172_patient_merge_requests.sql",
+        "sha256": "f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197"
+      },
+      {
+        "name": "0173_patient_merge_link.sql",
+        "sha256": "a797a36ea8f5ae6d41e98dee8ff8150bec0a35830dacc50c60c5dc1aabf94aa0"
       }
     ]
   },

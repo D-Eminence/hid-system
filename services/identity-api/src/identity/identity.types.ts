@@ -1,4 +1,5 @@
 import type { DataAccessContext, PurposeOfUse } from '../common/request-context';
+import type { MergedRecords } from './merged-records';
 
 export type RecordAccessScope = 'read_records' | 'write_records';
 
@@ -50,6 +51,11 @@ export interface ConsentStatus {
 
 export interface IdentityProvider {
   lookupPatientId?(patientId:string,context:DataAccessContext):Promise<IdentityPatient|null>;
+  /**
+   * ID-8b (0173): records merged into this patient's chart that the session
+   * may read with it, for the header. Asked only after the decision allows.
+   */
+  mergedRecords?(patientId: string, context: DataAccessContext): Promise<MergedRecords>;
   lookupExactHid(hid: string, context: DataAccessContext): Promise<IdentityPatient | null>;
   authorize(request: AuthorizationRequest): Promise<AuthorizationDecision>;
   consentStatus(patientId: string, purpose: PurposeOfUse, context: DataAccessContext): Promise<ConsentStatus>;

@@ -37,9 +37,10 @@ function staffSetup() {
 }
 it('reads exact current released results under the delegated staff facility and consent context',async()=>{
  const s=staffSetup();const result=await s.service.readStaff(s.request,'patient-a');
- expect(result.records[0].fields.numericValue).toBe('20.05');expect(s.query.mock.calls[0][1]).toEqual(['patient-a','']);
+ // ID-8b: the statement runs in its savepoint (a schema without 0173 falls back inside it).
+ expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'release savepoint lab_chart_record_ids']);
+ expect(result.records[0]!.fields.numericValue).toBe('20.05');expect(s.query.mock.calls[1][1]).toEqual(['patient-a','']);
  expect(s.transaction.mock.calls[0]![0]).toMatchObject({facilityId:'facility-a',membershipId:'membership-a',purposeOfUse:'direct-care'});
- expect(s.query.mock.calls[0][0]).toBe(STAFF_LAB_QUERY);
 });
 it.each([{allowed:false},{breakGlass:true},{membershipId:'other'},{patientId:'other'}])('withholds Lab results after a denied or mismatched staff decision %j',async patch=>{
  const s=staffSetup();authorizeStaff.mockResolvedValue({allowed:true,breakGlass:false,patientId:'patient-a',facilityId:'facility-a',membershipId:'membership-a',...patch});
@@ -49,4 +50,62 @@ it('does not use patient-self credentials or absent released-result permission f
  const s=staffSetup();await expect(s.service.readStaff({...s.request as object,actor:{kind:'patient'}} as never,'patient-a')).rejects.toThrow('permission');
  await expect(s.service.readStaff({...s.request as object,actor:{kind:'staff',sessionId:'a',permissions:[]}} as never,'patient-a')).rejects.toThrow('permission');
  expect(s.query).not.toHaveBeenCalled();
+});
+
+/*
+ * ID-8b (0173): the chart's recent results and the staff chat read the chart's
+ * record ids, so a released result of a record linked to the chart by a merge
+ * is answered, marked fromMergedRecord, with no id of that record; the audit
+ * row keeps its action under the chart patient and adds viaMerge and the
+ * linked ids. A schema without 0173 reads the chart patient alone.
+ */
+describe('ID-8b: released results of a record linked to the chart',()=>{
+ const linkedRows=[{id:'result-a',version:'1:release-a',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,
+   fields:{numericValue:'12.1',recordedFlag:'normal'},patientId:'patient-a',fromMergedRecord:false},
+  {id:'result-b',version:'1:release-b',title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',effectiveAt:null,
+   fields:{numericValue:'6.4',recordedFlag:'high'},patientId:'patient-source',fromMergedRecord:true}];
+ function linkedSetup(answer:(sql:string)=>Promise<unknown>) {
+  const s=staffSetup();s.query.mockImplementation(answer);
+  const audit={recordWithClient:jest.fn()};
+  const service=new PatientResultsService({withTransaction:s.transaction} as never,{identityHeaders:jest.fn()} as never,audit as never);
+  return {...s,service,audit};
+ }
+ it('answers the linked record\'s result with its flag and fromMergedRecord, never its patient id, and audits viaMerge',async()=>{
+  const s=linkedSetup(async sql=>({rows:sql===STAFF_LAB_QUERY?linkedRows:[]}));
+  const result=await s.service.readStaff(s.request,'patient-a');
+  expect(result.records).toEqual([
+   {id:'result-a',version:'1:release-a',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,
+    fields:{numericValue:'12.1',recordedFlag:'normal'},fromMergedRecord:false},
+   {id:'result-b',version:'1:release-b',title:'Potassium',recordedAt:'2026-11-29T10:00:00Z',effectiveAt:null,
+    fields:{numericValue:'6.4',recordedFlag:'high'},fromMergedRecord:true}]);
+  expect(JSON.stringify(result)).not.toContain('patient-source');
+  expect(s.audit.recordWithClient.mock.calls[0][1]).toMatchObject({patientId:'patient-a',action:'lab.staff.chat.released-results.read',
+   details:{recordCount:2,viaMerge:true,sourcePatientIds:['patient-source']}});
+ });
+ it('adds nothing to the audit row when every result is the chart patient\'s own',async()=>{
+  const s=linkedSetup(async sql=>({rows:sql===STAFF_LAB_QUERY?[linkedRows[0]]:[]}));
+  await s.service.readStaff(s.request,'patient-a');
+  expect(s.audit.recordWithClient.mock.calls[0][1].details).toEqual({recordCount:1});
+ });
+ it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone',async()=>{
+  const s=linkedSetup(async sql=>{
+   if(sql===STAFF_LAB_QUERY)throw Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'),{code:'42883'});
+   return {rows:sql.includes('select array[$1::uuid]')?[linkedRows[0]]:[]};
+  });
+  const result=await s.service.readStaff(s.request,'patient-a');
+  expect(result.records.map(record=>record.id)).toEqual(['result-a']);
+  const statements=s.query.mock.calls.map(call=>call[0] as string);
+  expect(statements).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'rollback to savepoint lab_chart_record_ids',
+   STAFF_LAB_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]','(select array[$1::uuid])::uuid[]'),
+   'release savepoint lab_chart_record_ids']);
+  expect(statements[3]).not.toContain('patient_record_ids');
+  expect(s.query.mock.calls[3][1]).toEqual(['patient-a','']);
+ });
+ it('passes any other failure on (a role without EXECUTE on the helper, 42501), so no result is left out in silence',async()=>{
+  const denied=Object.assign(new Error('permission denied for function patient_record_ids'),{code:'42501'});
+  const s=linkedSetup(async sql=>{if(sql===STAFF_LAB_QUERY)throw denied;return {rows:[]};});
+  await expect(s.service.readStaff(s.request,'patient-a')).rejects.toBe(denied);
+  expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY]);
+  expect(s.audit.recordWithClient).not.toHaveBeenCalled();
+ });
 });

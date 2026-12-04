@@ -1738,8 +1738,12 @@ insert into d18_pins values
   ('ehr.require_order_route_first_event()', 'ae41186236e61c14f252bfa38a008e6a'),
   ('ehr.write_order_route_change(ehr.order_routes,ehr.order_routes,text,text,text)', 'b11691bfe99d65a93d60eefe0fc8c0c1'),
   -- 0104 (owner decision 34(1)) gave the consent gate one more alternative,
-  -- the records-processing cover, which it reaches.
-  ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)', '732d11892dd4e27e1ff9093ae3b7de5a'),
+  -- the records-processing cover, which it reaches. 0173 (ID-8b) looks up a
+  -- live merge link inline (no new function reached): its body once 0173 is
+  -- applied.
+  ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then 'e71c7b0e27a5ec62c308043ca6ee0f0b'
+        else '732d11892dd4e27e1ff9093ae3b7de5a' end),
   ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
   ('identity.lock_self_service_application(uuid)', '4eeb309085494a7652c19e7d6365e131'),
   ('identity.order_route_destination_eligible(uuid,text)', '6b274d9be9056cefc831a9fd92040bc6'),
@@ -1755,8 +1759,12 @@ insert into d18_pins values
   -- 0133 gave the Lab chain tables a second read policy, staff_own_work_read (the
   -- facility's own lab staff, item by item), which reaches the two halves of
   -- its member test (the row's half for lab work); 0086's lab.context_allows
-  -- is kept.
-  ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)', 'ef568a87ef2d6d35004638e12796f969'),
+  -- is kept. 0173 (ID-8b, Q10 A) replaced the row's half (L9: a live merge
+  -- source as an active patient, both records' deny directives, no new
+  -- function reached): its body once 0173 is applied.
+  ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
+        else 'ef568a87ef2d6d35004638e12796f969' end),
   ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f'),
   ('lab.context_allows(uuid,uuid,text)', '57e689661a6227e34d3bde9562468951'),
   ('lab.patient_self_context(uuid)', '39aeca12d2c59b69877800a9a3a7c50b'),

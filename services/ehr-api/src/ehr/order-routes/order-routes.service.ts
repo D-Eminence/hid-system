@@ -8,9 +8,8 @@ import type { DataAccessContext, HidRequest } from '../../common/request-context
 import { DatabaseService } from '../../database/database.service';
 import { IdentityApiService } from '../../integrations/identity-api.service';
 import { ClinicalRepository } from '../shared/clinical.repository';
-import { checkPrescriptionAllergies, recordAllergyAcknowledgement,
+import { checkPrescriptionAllergies, type PrescriptionAllergyCheck, recordAllergyAcknowledgement,
   requireAllergyReadAccess } from '../allergies/prescription-allergy-gate';
-import type { AllergyMatch } from '../allergies/allergy-match';
 import type { SendOrderRouteDto, WithdrawOrderRouteDto } from './dto/order-route.dto';
 import {
   orderRouteSummary,
@@ -68,6 +67,9 @@ const ATTESTATION_KIND: Readonly<Record<OrderRouteKind, string>> = {
 
 /** The prescription statuses ehr.send_order_route accepts (0098; any other is ORDER_ROUTE_ORDER_NOT_ELIGIBLE). */
 const SENDABLE_PRESCRIPTION_STATUSES: ReadonlySet<string> = new Set(['draft', 'active']);
+
+/** The send of a lab request, or of a prescription the check does not apply to: no allergy read. */
+const NO_ALLERGY_CHECK: PrescriptionAllergyCheck = { matches: [], mergedRead: {} };
 
 /**
  * The ordering facility's side of cross-facility orders (P4c, SPEC-FINAL
@@ -127,9 +129,10 @@ export class OrderRoutesService {
       // laboratory. The visit is locked FOR SHARE before the order row, the
       // order every other order path takes.
       await requireVisitOpenForWork(client, patientId, context.facilityId, encounterId);
-      const allergyMatches = kind === 'prescription'
+      const allergyCheck = kind === 'prescription'
         ? await this.checkSendablePrescriptionAllergies(client, context, patientId, encounterId, orderId, input)
-        : [];
+        : NO_ALLERGY_CHECK;
+      const allergyMatches = allergyCheck.matches;
       const row = await this.single<SendRow>(client,
         'select * from ehr.send_order_route($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
         [routeId, kind, patientId, orderId, encounterId, input.expectedRowVersion, input.receivingFacilityId,
@@ -162,7 +165,8 @@ export class OrderRoutesService {
           replayed,
         },
         resourceId: row.route_id,
-        details: { routeId: row.route_id, replayed, ...allergyOverride },
+        // ID-8b: mergedRead names the linked records whose allergies the check read (none: nothing added).
+        details: { routeId: row.route_id, replayed, ...allergyOverride, ...allergyCheck.mergedRead },
       };
     // SERIALIZABLE (the review of 0100): the send locks the order only FOR NO KEY UPDATE and
     // reads the Lab or Pharmacy work items, so a same-facility acceptance of the same order
@@ -196,7 +200,7 @@ export class OrderRoutesService {
    * never skip the check.
    */
   private async checkSendablePrescriptionAllergies(client: PoolClient, context: DataAccessContext, patientId: string,
-    encounterId: string, prescriptionId: string, input: SendOrderRouteDto): Promise<AllergyMatch[]> {
+    encounterId: string, prescriptionId: string, input: SendOrderRouteDto): Promise<PrescriptionAllergyCheck> {
     await requireAllergyReadAccess(client, context, patientId);
     const result = await client.query<{ status: string; medicationDisplay: string; medicationCode: string | null }>(
       `select status, medication_display as "medicationDisplay", medication_code as "medicationCode"
@@ -204,7 +208,7 @@ export class OrderRoutesService {
       [prescriptionId, encounterId, patientId, context.facilityId],
     );
     const prescription = result.rows[0];
-    if (!prescription || !SENDABLE_PRESCRIPTION_STATUSES.has(prescription.status)) return [];
+    if (!prescription || !SENDABLE_PRESCRIPTION_STATUSES.has(prescription.status)) return NO_ALLERGY_CHECK;
     return checkPrescriptionAllergies(client, context, patientId,
       { display: prescription.medicationDisplay, code: prescription.medicationCode }, input.allergyAcknowledgement,
       prescriptionId);

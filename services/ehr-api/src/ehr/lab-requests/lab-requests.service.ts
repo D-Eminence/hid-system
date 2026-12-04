@@ -11,10 +11,14 @@ import {
   UpdateLabRequestDto,
 } from '../shared/clinical.dto';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 import { changeReasonRequired, hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 import { LabApiService } from '../../integrations/lab-api.service';
-import { OrderRouteReader } from '../order-routes/order-route-reader';
+import { OrderRouteReader, summariesByRowPatient } from '../order-routes/order-route-reader';
 import { routeInForce, withOrderRoute } from '../order-routes/order-route.mapping';
 
 export interface LabRequestRow extends QueryResultRow {
@@ -99,6 +103,30 @@ const TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   [OrderStatus.EnteredInError]: [],
 };
 
+/**
+ * One visit's lab requests, newest first ($1 visit, $2 the chart patient, $3
+ * facility, $4/$5 the cursor, $6 limit). ID-8b: the visit may be one of a
+ * record linked to the chart by a merge (each row's patientId says whose).
+ */
+export const LAB_REQUEST_LIST_SQL = `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.lab_requests
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+
+/** One lab request as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+export const LAB_REQUEST_READ_SQL = `select ${COLUMNS} from ehr.lab_requests
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
+
+/**
+ * ID-8b, Q1: whether an update is the named correction "cancel an open lab
+ * request" (to cancelled, nothing else changed): the only update that may
+ * reach a lab request of a record linked to the chart by a merge
+ * (shared/merged-record-correction.ts).
+ */
+export function isLabRequestCorrection(input: UpdateLabRequestDto): boolean {
+  return input.status === OrderStatus.Cancelled && input.priority === undefined && input.clinicalInformation === undefined;
+}
+
 @Injectable()
 export class LabRequestsService {
   constructor(
@@ -129,20 +157,19 @@ export class LabRequestsService {
       context, patientId, 'read_records',
       { action: 'ehr.lab-request.list', resourceType: 'lab-request', resourceId: encounterId },
       async (client) => {
+        // ID-8b: the visit may be one of a record linked to the chart by a merge; its requests are its own.
         const result = await client.query<LabRequestRow & { cursorAt: string }>(
-          `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.lab_requests
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, LAB_REQUEST_LIST_SQL),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
-        const routes = await this.orderRoutes.summaries(client, context, 'lab_request', patientId,
-          page.items.map((item) => item.id));
+        // Each request's route is read under the request's own patient (C4 refuses an order of another patient).
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'lab_request', patientId, page.items);
         const items = page.items.map((item) => withOrderRoute(item, routes));
-        return { value: { ...page, items }, details: { resultCount: page.items.length } };
+        return { value: { ...page, items },
+          details: { resultCount: page.items.length, ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
     return { ...page, crossFacilityOrders: await this.orderRoutes.crossFacilityOrdersEnabled(), wrongPatientReports: true,
       lateCorrection: true };
@@ -154,10 +181,11 @@ export class LabRequestsService {
       { action: 'ehr.lab-request.read', resourceType: 'lab-request', resourceId: requestId },
       async (client) => {
         const row = this.single(await this.find(client, context, patientId, encounterId, requestId));
-        const routes = await this.orderRoutes.summaries(client, context, 'lab_request', patientId, [row.id]);
-        return { value: withOrderRoute(row, routes) };
+        const routes = await summariesByRowPatient(this.orderRoutes, client, context, 'lab_request', patientId, [row]);
+        return { value: withOrderRoute(row, routes), details: mergedReadDetails([row], patientId) };
       },
-      (client) => this.repository.exists(client, 'lab_requests', requestId, patientId, context.facilityId, encounterId),
+      (client) => this.repository.existsForRead(client, 'lab_requests', requestId, patientId, context.facilityId,
+        encounterId),
     );
   }
 
@@ -335,24 +363,41 @@ export class LabRequestsService {
     if (!typed && input.status !== undefined && input.status !== OrderStatus.Draft && input.status !== OrderStatus.Active) {
       throw changeReasonRequired();
     }
+    // ID-8b, Q1: only "cancel" may reach a linked record's lab request. Any other update looks on the chart
+    // patient alone, as before, so a linked record's request answers 404 to it.
+    const correction = isLabRequestCorrection(input);
     const { row, routedBefore, orderRoute } = await this.repository.run(
       context, patientId, 'write_records',
       { action: 'ehr.lab-request.update', resourceType: 'lab-request', resourceId: requestId },
       async (client) => {
+        // The row's own patient: the chart patient's, or for "cancel" possibly a linked record's. Every
+        // statement below names it, as it names the chart patient for the chart's own request.
+        const recordPatientId = correction
+          ? this.recordPatient(await correctionRecordPatient(client, 'lab_requests', requestId, patientId,
+            context.facilityId, encounterId))
+          : patientId;
+        // "Cancel" of a linked record's request: 0173's gate lets this transaction write that record (nothing
+        // for the chart patient's own row). Before the lock, where the row policy for updates applies.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a lab request can only be put
         // on hold, cancelled or entered in error; anything else (activate,
         // resume, complete, edit) is 409 VISIT_ENTERED_IN_ERROR. The visit is
         // locked before the request, as in every order path.
         if (!STOPPING.includes(input.status as OrderStatus)) {
-          await requireVisitOpenForWork(client, patientId, context.facilityId, encounterId);
+          await requireVisitOpenForWork(client, recordPatientId, context.facilityId, encounterId);
         }
-        const current = await this.lock(client, context, patientId, encounterId, requestId);
+        const current = await this.lock(client, context, recordPatientId, encounterId, requestId);
         if (input.status && input.status !== current.status && !TRANSITIONS[current.status].includes(input.status)) {
           throw new DomainProblem(409, 'INVALID_LAB_REQUEST_TRANSITION', 'Lab request status transition is not allowed');
         }
+        // A linked record's request takes the named change itself, never the same status again.
+        if (!isChartPatient(recordPatientId, patientId) && input.status === current.status) {
+          throw new DomainProblem(409, 'INVALID_LAB_REQUEST_TRANSITION', 'Lab request status transition is not allowed');
+        }
         // Read under the row lock, which C1 takes first, so no route can be
-        // sent between this read and the update (SPEC-FINAL §8.9).
-        const before = await this.orderRoutes.summary(client, context, 'lab_request', patientId, requestId);
+        // sent between this read and the update (SPEC-FINAL §8.9). C4 reads
+        // an order under its own patient.
+        const before = await this.orderRoutes.summary(client, context, 'lab_request', recordPatientId, requestId);
         const free = !typed && current.status === OrderStatus.Draft
           && await neverReachedBefore(client, 'lab_requests', requestId,
             [OrderStatus.Active, OrderStatus.OnHold, OrderStatus.Completed]);
@@ -367,19 +412,22 @@ export class LabRequestsService {
            returning ${COLUMNS}, ${EXACT_CREATED_AT}`,
           [
             input.priority ?? null, input.status ?? null, input.clinicalInformation ?? null,
-            requestId, encounterId, patientId, context.facilityId, input.expectedRowVersion,
+            requestId, encounterId, recordPatientId, context.facilityId, input.expectedRowVersion,
           ],
         );
         const row = result.rows[0];
         if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'Lab request changed since it was loaded');
         // The route as the order-change trigger left it (§7.2): withdrawn,
         // cancelled or unchanged.
-        const after = before ? await this.orderRoutes.summary(client, context, 'lab_request', patientId, requestId)
+        const after = before ? await this.orderRoutes.summary(client, context, 'lab_request', recordPatientId, requestId)
           : before;
         return { value: { row, routedBefore: routeInForce(before), orderRoute: after },
-          resourceId: requestId, details: { rowVersion: row.rowVersion, ...reasonDetails } };
+          resourceId: requestId,
+          details: { rowVersion: row.rowVersion, ...reasonDetails, ...mergedCorrectionDetails(recordPatientId, patientId) } };
       },
-      (client) => this.repository.exists(client, 'lab_requests', requestId, patientId, context.facilityId, encounterId),
+      (client) => (correction
+        ? this.repository.existsForRead(client, 'lab_requests', requestId, patientId, context.facilityId, encounterId)
+        : this.repository.exists(client, 'lab_requests', requestId, patientId, context.facilityId, encounterId)),
     );
     const { createdAtExact: _exact, ...fields } = row;
     const updated = orderRoute === undefined ? fields : { ...fields, orderRoute };
@@ -396,12 +444,10 @@ export class LabRequestsService {
     return { ...updated, labWorkItem: workItem, labHandoff: handoff };
   }
 
+  /** The read route's lookup (get): ID-8b, a linked record's request too. Never for a write. */
   private async find(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<LabRequestRow>(
-      `select ${COLUMNS} from ehr.lab_requests
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
+    const result = await client.query<LabRequestRow>(chartRecordSql(client, LAB_REQUEST_READ_SQL),
+      [id, encounterId, patientId, context.facilityId]);
     return result.rows[0];
   }
 
@@ -440,5 +486,11 @@ export class LabRequestsService {
   private single<Row extends LabRequestRow>(row: Row | undefined): Row {
     if (!row) throw new DomainProblem(404, 'LAB_REQUEST_NOT_FOUND', 'Lab request was not found');
     return row;
+  }
+
+  /** The patient of the row a named correction found (ID-8b, Q1); 404 as for any lab request not found. */
+  private recordPatient(recordPatientId: string | undefined): string {
+    if (recordPatientId === undefined) throw new DomainProblem(404, 'LAB_REQUEST_NOT_FOUND', 'Lab request was not found');
+    return recordPatientId;
   }
 }
