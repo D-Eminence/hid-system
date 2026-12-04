@@ -272,9 +272,10 @@ run "event_delivery_ocr_issuer_latency_and_rescan" {
       aws_cloudwatch_metric_alarm.rescan_missed[0].metric_name == "DailyImageRescanCompleted" &&
       aws_cloudwatch_metric_alarm.rescan_missed[0].treat_missing_data == "breaching" &&
       aws_cloudwatch_metric_alarm.rescan_missed[0].period * aws_cloudwatch_metric_alarm.rescan_missed[0].evaluation_periods == 129600 &&
-      aws_cloudwatch_metric_alarm.rescan_missed[0].datapoints_to_alarm == aws_cloudwatch_metric_alarm.rescan_missed[0].evaluation_periods
+      aws_cloudwatch_metric_alarm.rescan_missed[0].datapoints_to_alarm == aws_cloudwatch_metric_alarm.rescan_missed[0].evaluation_periods &&
+      startswith(aws_cloudwatch_metric_alarm.rescan_missed[0].alarm_description, "No completed daily image rescan (status clean or findings) has reported for 36 hours")
     )
-    error_message = "No DailyImageRescanCompleted report for 36 hours must alarm."
+    error_message = "No DailyImageRescanCompleted report (put only for a clean or findings run) for 36 hours must alarm, and say so."
   }
 }
 

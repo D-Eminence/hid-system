@@ -1529,7 +1529,7 @@ What Terraform adds (`modules/operations/ops_health.tf`,
 | `hid-staging-ocr-worker-loop-errors` | `ocr.worker.loop_error`, the existing `WorkerLoopErrors` metric (no new filter) | 3 or more in 15 minutes; `hid-staging-ocr-worker-errors` keeps the 5-in-5-minutes burst |
 | `hid-staging-workload-issuer-errors`, `-workload-issuer-throttles` | Lambda `hid-staging-workload-issuer` | 1 in 5 minutes |
 | `hid-staging-gateway-response-time-p95` | gateway target group `TargetResponseTime` p95 | over 3 s for 15 minutes |
-| `hid-staging-daily-image-rescan-missed` | `HID/Ops` `DailyImageRescanCompleted`, put by the rescan job | no report for 36 hours |
+| `hid-staging-daily-image-rescan-missed` | `HID/Ops` `DailyImageRescanCompleted`, put by the rescan job only for a completed run (status `clean` or `findings`; an `incomplete` run puts none) | no completed rescan has reported for 36 hours, so a rescan that keeps ending incomplete also alarms after 36 hours |
 
 Sweeps and windows (three runs, at least 10 minutes):
 `consultation-draft-sweep` and `appointment-reminder-sweep` (ehr-api, 30
@@ -1730,8 +1730,10 @@ same plan; stop and report any other change to these resources.
    one ocr-worker task definition revision.
 5. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
    writes the parameter (`aws ssm get-parameter --name
-   /hid/production/ops/daily-image-rescan`) and the 36-hour alarm goes to OK.
-   The alarm starts in ALARM until the first report.
+   /hid/production/ops/daily-image-rescan`), and once a run completes
+   (`clean` or `findings`) the 36-hour alarm goes to OK. The alarm starts in
+   ALARM until the first completed report; an `incomplete` run writes the
+   parameter but no heartbeat.
 6. Visits: in Cloudflare create an API token with Account Analytics Read only,
    then `aws secretsmanager put-secret-value --secret-id
    /hid/production/cloudflare-analytics-read --secret-string <token>` (plain

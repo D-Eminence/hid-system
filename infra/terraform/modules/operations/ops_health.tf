@@ -439,11 +439,14 @@ resource "aws_cloudwatch_metric_alarm" "gateway_response_time" {
 }
 
 # 8. The daily image rescan reports completion itself (GitHub job, role
-# hid-production-rescan-status-writer). No report for 36 hours is a breach.
+# hid-production-rescan-status-writer). The job puts DailyImageRescanCompleted
+# only for a completed run, status clean or findings; an incomplete run puts
+# none. So no completed rescan for 36 hours is a breach, whether the job did
+# not run, could not report, or ran but was incomplete.
 resource "aws_cloudwatch_metric_alarm" "rescan_missed" {
   count               = var.rescan_heartbeat_enabled ? 1 : 0
   alarm_name          = "${var.name_prefix}-daily-image-rescan-missed"
-  alarm_description   = "The daily image rescan has not reported a completed run for 36 hours. The security scan result on the admin page is stale."
+  alarm_description   = "No completed daily image rescan (status clean or findings) has reported for 36 hours: the rescan did not run, could not report, or every run since was incomplete. The security scan result on the admin page is stale or incomplete."
   namespace           = local.rescan_metric_namespace
   metric_name         = local.rescan_metric_name
   statistic           = "Sum"

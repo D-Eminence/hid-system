@@ -127,7 +127,7 @@ variable "notify_aws_health" {
   default     = false
 }
 variable "rescan_heartbeat_enabled" {
-  description = "Alarm when the daily image rescan has not reported DailyImageRescanCompleted (namespace HID/Ops) for 36 hours."
+  description = "Alarm when no completed daily image rescan (status clean or findings) has reported DailyImageRescanCompleted (namespace HID/Ops) for 36 hours; an incomplete run reports none."
   type        = bool
   default     = false
 }
