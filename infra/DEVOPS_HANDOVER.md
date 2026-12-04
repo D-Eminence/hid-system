@@ -1627,9 +1627,8 @@ Production only (`runtime_environment = production`):
   this account and region, GetMetricData, DescribeServices on
   `service/hid-production/*`, GetParameter on the rescan parameter,
   ListBackupJobs, ViewBudget, and ListMetrics for the abnormality breakdown
-  below) and
-  `release-receipts-read` (list and read
-  `production/releases/` and `production/current.json` in the release bucket,
+  below) and `release-receipts-read` (list and read `production/releases/`
+  in the release bucket, not the index `production/current.json`;
   kms:Decrypt through S3). Reads only. identity-api already reaches AWS and
   `api.cloudflare.com` on 443 through the NAT gateway (its `provider_https`
   rule).

@@ -207,10 +207,10 @@ run "identity_reads_only_what_the_health_page_shows" {
     condition = (
       [for statement in module.application.operations_health_access.identity_release_policy.Statement : statement.Sid] == ["ListReleaseReceipts", "ReadReleaseReceipts", "DecryptReleaseReceipts"] &&
       module.application.operations_health_access.identity_release_policy.Statement[0].Condition == { StringLike = { "s3:prefix" = ["production/releases/", "production/releases/*"] } } &&
-      module.application.operations_health_access.identity_release_policy.Statement[1].Resource == ["arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/releases/*", "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/current.json"] &&
+      module.application.operations_health_access.identity_release_policy.Statement[1].Resource == "arn:aws:s3:::hid-staging-releases-659225405023-eu-west-1/production/releases/*" &&
       module.application.operations_health_access.identity_release_policy.Statement[2].Condition == { StringEquals = { "kms:ViaService" = "s3.eu-west-1.amazonaws.com" } }
     )
-    error_message = "The Release card lists and reads only production/releases/ and the live index, decrypting through S3 only."
+    error_message = "The Release card lists and reads only production/releases/ (not the release index), decrypting through S3 only."
   }
 
   # The abnormality breakdown comes from the AbnormalitiesByCode metric

@@ -167,8 +167,8 @@ resource "aws_iam_role_policy" "identity_operations_read" {
   })
 }
 
-# The Release card: list and read the receipts, and the live index, in the
-# release bucket (exists only with deployment automation).
+# The Release card: list and read the receipts under <environment>/releases/
+# in the release bucket (exists only with deployment automation).
 resource "aws_iam_role_policy" "identity_release_receipts_read" {
   count = local.operations_health_enabled && local.automation_enabled ? 1 : 0
   name  = "release-receipts-read"
@@ -180,8 +180,7 @@ resource "aws_iam_role_policy" "identity_release_receipts_read" {
         Resource = aws_s3_bucket.deployment_releases[0].arn,
       Condition = { StringLike = { "s3:prefix" = [local.release_receipt_prefix, "${local.release_receipt_prefix}*"] } } },
       { Sid = "ReadReleaseReceipts", Effect = "Allow", Action = ["s3:GetObject"],
-        Resource = ["${aws_s3_bucket.deployment_releases[0].arn}/${local.release_receipt_prefix}*",
-      "${aws_s3_bucket.deployment_releases[0].arn}/${local.release_environment}/current.json"] },
+      Resource = "${aws_s3_bucket.deployment_releases[0].arn}/${local.release_receipt_prefix}*" },
       { Sid = "DecryptReleaseReceipts", Effect = "Allow", Action = ["kms:Decrypt"], Resource = aws_kms_key.deployment_releases[0].arn,
       Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } } }
     ]
