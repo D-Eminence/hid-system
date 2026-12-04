@@ -636,6 +636,16 @@ export async function loadConfiguration() {
   }
 }
 
+// Release J (#258): ORD-7's 0165 (#347) and the names-only 0166 (#346) come before 0167 in release order and may be
+// absent until their pull requests merge. Each is skipped only while no configured migration file has its prefix, so
+// the exception ends by itself as each lands: from then on its number is required like any other.
+const RELEASE_J_AWAITED_PREFIXES = Object.freeze(['0165', '0166'])
+
+/** The awaited prefixes the contiguity check skips for these configured prefixes: those not yet among them. */
+export function awaitedMigrationPrefixes(numbers) {
+  return RELEASE_J_AWAITED_PREFIXES.filter((prefix) => !numbers.includes(prefix))
+}
+
 export async function verifyMachineConfiguration(configuration) {
   configuration ??= await loadConfiguration()
   const components = plainObject(configuration.components, 'components config',
@@ -666,15 +676,14 @@ export async function verifyMachineConfiguration(configuration) {
   if (numbers.some(number => !number)) fail('components config.migration.files', 'invalid migration filename')
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
+  const awaited = awaitedMigrationPrefixes(numbers)
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
-    // Release J (#258): ORD-7's 0165 (#347) and the names-only 0166 (#346) come before this branch's 0167 in release
-    // order and may be absent until their pull requests merge. This exception goes with those merges, when the series
-    // is contiguous again.
-    if (number === 165 || number === 166) continue
-    if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
+    const prefix = String(number).padStart(4, '0')
+    if (awaited.includes(prefix)) continue
+    if (!numbers.includes(prefix)) fail('components config.migration.files', 'missing migration prefix')
   }
   const migrationDirectory = resolve(repositoryRoot, 'services', 'ehr-api', 'database', 'migrations')
   const diskFiles = (await readdir(migrationDirectory)).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort()

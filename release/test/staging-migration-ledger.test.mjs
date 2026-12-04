@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
+import { awaitedMigrationPrefixes, loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
 test('release accepts 166 retained filenames through 0167, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
@@ -19,4 +19,22 @@ test('release rejects omission, checksum substitution and duplicate retained fil
     const configuration = await loadConfiguration(); mutation(configuration.components);
     await assert.rejects(verifyMachineConfiguration(configuration));
   }
+});
+test('release J: 0165 and 0166 are skipped only while no configured migration file has them', async () => {
+  const configuration = await loadConfiguration();
+  const numbers = configuration.components.migration.files.map(({ name }) => name.slice(0, 4))
+    .filter(prefix => prefix !== '0165' && prefix !== '0166');
+  // Absent: both are skipped.
+  assert.deepEqual(awaitedMigrationPrefixes(numbers), ['0165', '0166']);
+  // Present: each is required again as its pull request lands (#347's 0165, #346's 0166), so the exception ends by itself.
+  assert.deepEqual(awaitedMigrationPrefixes([...numbers, '0165']), ['0166']);
+  assert.deepEqual(awaitedMigrationPrefixes([...numbers, '0166']), ['0165']);
+  assert.deepEqual(awaitedMigrationPrefixes([...numbers, '0165', '0166']), []);
+});
+test('release refuses a missing prefix other than the awaited 0165 and 0166', async () => {
+  const configuration = await loadConfiguration();
+  const files = configuration.components.migration.files;
+  files.splice(files.findIndex(file => file.name.startsWith('0164_')), 1);
+  configuration.components.migration.count--;
+  await assert.rejects(verifyMachineConfiguration(configuration), /components config\.migration\.files: missing migration prefix/);
 });
