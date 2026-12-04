@@ -21,6 +21,9 @@ FROM nginxinc/nginx-unprivileged@sha256:782bb89768cc87b7f95c18b95baa1af250e5d451
 # 3.24-stable openssl APKBUILD secfixes). Alpine 3.24 replaced 3.5.9-r2 with 3.5.10-r0 on
 # 2026-12-01 at 15:27 UTC. The gateway OpenVEX's five 3.5.9-r2 statements no longer match
 # an installed package; they stay until they are retired.
+# busybox, busybox-binsh and ssl_client 1.37.0-r32 fix CVE-2026-140044 (High; 1.37.0-r31 in
+# the base). All three are built from busybox and move together; busybox provides /bin/sh
+# and the wget the health check runs.
 # nginx 1.30.7-r1 and its modules fix CVE-2026-113425, CVE-2026-121810,
 # CVE-2026-123007, CVE-2026-123633, CVE-2026-123634 (Critical) and CVE-2026-118899
 # (High) in the base's 1.30.6-r1. They come from the nginx.org Alpine 3.24 repository
@@ -35,6 +38,7 @@ RUN apk del --no-cache curl \
     && apk add --no-cache 'pcre2=10.49-r0' 'libexpat=2.11.0-r0' 'zlib=1.4-r0' 'libx11=1.8.14-r0' 'brotli-libs=1.2.1-r0' \
        'musl=1.2.6-r3' 'musl-utils=1.2.6-r3' 'libxslt=1.1.43-r4' 'libxml2=2.13.9-r5' \
        'libssl3=3.5.10-r0' 'libcrypto3=3.5.10-r0' \
+       'busybox=1.37.0-r32' 'busybox-binsh=1.37.0-r32' 'ssl_client=1.37.0-r32' \
     && apk add --no-cache -X https://nginx.org/packages/alpine/v3.24/main \
        'nginx=1.30.7-r1' 'nginx-module-njs=1.30.7.1.0.2-r1' 'nginx-module-xslt=1.30.7-r1' \
        'nginx-module-geoip=1.30.7-r1' 'nginx-module-image-filter=1.30.7-r1' \

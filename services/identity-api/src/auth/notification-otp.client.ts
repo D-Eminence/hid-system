@@ -5,6 +5,7 @@ import { getEnvironment } from '../config/environment';
 import { IntegrationRuntimeService } from '../integrations/integration-runtime.service';
 import { WEB_PUSH_DELIVERY_TIMEOUT_MS } from '../web-push/web-push-endpoint';
 import type { RecoveryOtpPurpose } from './dto/otp.dto';
+import type { StaffInvitationSite } from '../identity/staff-invitation-site';
 
 export type OtpDeliveryOutcome = 'accepted' | 'definitive_failure' | 'unknown';
 
@@ -135,7 +136,10 @@ export class NotificationOtpClient {
    * the email says "a facility"). Keyed by the send, so a retry of the same
    * send is not delivered twice. Without a delivery plan nothing is sent
    * (definitive_failure); without a workload token the outcome is unknown,
-   * so the invitation stays pending and can be resent.
+   * so the invitation stays pending and can be resent. `site` is sent only
+   * when given, for a cashier or billing officer (staffInvitationSite): the
+   * staff site of the facility's billing, which notification-api's role alone
+   * cannot tell. Every other invitation's body is as before.
    */
   async deliverStaffInvitation(input: {
     sendId: string;
@@ -143,6 +147,7 @@ export class NotificationOtpClient {
     recipient: string;
     facilityName?: string;
     roleCode: string;
+    site?: StaffInvitationSite;
     token: string;
     code: string;
     expiresAt: Date;
@@ -153,8 +158,8 @@ export class NotificationOtpClient {
     return this.post('staff-invitation', `staff-invitation:${input.sendId}`, input.correlationId, {
       channel: 'email', recipient: input.recipient,
       ...(input.facilityName ? { facilityName: input.facilityName } : {}),
-      roleCode: input.roleCode, invitationId: input.invitationId, token: input.token, code: input.code,
-      expiresAt: input.expiresAt.toISOString(), plan,
+      roleCode: input.roleCode, ...(input.site ? { site: input.site } : {}), invitationId: input.invitationId,
+      token: input.token, code: input.code, expiresAt: input.expiresAt.toISOString(), plan,
     }, OTP_TIMEOUT_MS);
   }
 

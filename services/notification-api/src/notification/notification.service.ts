@@ -3,7 +3,7 @@ import { getEnvironment, type Environment } from '../config/environment';
 import { BrevoFallbackProvider } from '../providers/brevo.provider';
 import { MetaWhatsAppProvider } from '../providers/meta.provider';
 import { emergencyContactAlertContent, outreachHealthIdCodeContent, type OtpMessage, type OtpProvider, type ProviderResult, staffInvitationContent,
-  type StaffInvitationRole, staffSiteForRole, staffSiteOrigin } from '../providers/provider.types';
+  type StaffInvitationRole, staffInvitationSite, type StaffInvitationSite, staffSiteOrigin } from '../providers/provider.types';
 import { contactChangedContent, emailChangeCodeContent, passwordResetCodeContent, passwordUpdatedContent,
   staffPasswordResetCodeContent,
   patientWelcomeContent } from '../providers/patient-emails';
@@ -108,13 +108,16 @@ export class NotificationService {
    * set, so no WhatsApp OTP template is ever used. The link opens on the
    * staff site the role works on in this deployment (HID_DEPLOYMENT_ENV):
    * lab for a laboratory scientist, pharmacy for a pharmacist, ehr for the
-   * others; never the patient portal. Health ID support's address is the
-   * alerts' EMERGENCY_CONTACT_SUPPORT_EMAIL.
+   * others, and for a cashier or billing officer the site Identity names
+   * from its facility's kind (staffInvitationSite); never the patient
+   * portal. Health ID support's address is the alerts'
+   * EMERGENCY_CONTACT_SUPPORT_EMAIL.
    */
   deliverStaffInvitation(input: {
     recipient: string;
     facilityName: string | null;
     roleCode: StaffInvitationRole;
+    site?: StaffInvitationSite;
     invitationId: string;
     token: string;
     code: string;
@@ -127,7 +130,7 @@ export class NotificationService {
       content: staffInvitationContent({
         facilityName: input.facilityName, roleCode: input.roleCode, invitationId: input.invitationId,
         token: input.token, code: input.code, expiresAt: input.expiresAt,
-        origin: staffSiteOrigin(this.environment.HID_DEPLOYMENT_ENV, staffSiteForRole(input.roleCode)),
+        origin: staffSiteOrigin(this.environment.HID_DEPLOYMENT_ENV, staffInvitationSite(input.roleCode, input.site)),
         supportEmail: this.environment.EMERGENCY_CONTACT_SUPPORT_EMAIL,
       }),
     }, rawPlan);

@@ -25,7 +25,7 @@ import {
   getIdentityCsrfToken,
   canonicalRequest,
   NETWORK_TIMEOUT_MESSAGE,
-  fetchWithTimeout,
+  fetchAndRead,
   getSafeSession,
   safeSignOut,
 } from '../lib/identityClient'
@@ -296,13 +296,14 @@ async function requireSession() {
   }
 }
 
-async function fetchWithTimeoutMs(
+async function fetchAndReadExport<T>(
   input: RequestInfo | URL,
-  init: RequestInit = {},
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
   timeoutMs = 120000,
   timeoutMessage = 'The export request took too long. Please try again.',
 ) {
-  return fetchWithTimeout(input, init, timeoutMs, timeoutMessage)
+  return fetchAndRead(input, init, read, timeoutMs, timeoutMessage)
 }
 
 function getCachedUserSearch(query: string) {
@@ -379,8 +380,11 @@ async function callAdminUserManagement<T>(path: string, init: RequestInit, statu
   const requestInit = buildAdminRequestInit(init)
   const requestId = new Headers(requestInit.headers).get('x-request-id')
   let response: Response
+  let rawBody: string
   try {
-    response = await fetchWithTimeout(path, requestInit)
+    // The body is read inside the same handling: a read cut off at the
+    // deadline (in Chromium "TypeError: Failed to fetch") is the timeout.
+    ({ response, body: rawBody } = await fetchAndRead(path, requestInit, answer => answer.text()))
   } catch (error) {
     if (path.includes('admin-user-export')) {
       if (error instanceof Error && (error.name === 'AbortError' || error.message.toLowerCase().includes('too long') || error.message.toLowerCase().includes('timed out'))) {
@@ -410,7 +414,6 @@ async function callAdminUserManagement<T>(path: string, init: RequestInit, statu
     })
   }
 
-  const rawBody = await response.text()
   const parsedPayload = parseApiPayload(rawBody)
 
   if (!response.ok) {
@@ -476,16 +479,17 @@ export async function fetchAdminDashboardOverview(window: AdminOverviewWindow = 
     }
 
     let response: Response
+    let rawBody: string
     const requestId = createApiRequestId()
     try {
-      response = await fetchWithTimeout(url.toString(), {
+      ({ response, body: rawBody } = await fetchAndRead(url.toString(), {
         cache: 'no-store',
         credentials: 'include',
         headers: {
           Accept: 'application/json',
           'X-Request-ID': requestId,
         },
-      })
+      }, answer => answer.text()))
     } catch (error) {
       if (error instanceof Error && error.message.toLowerCase().includes('too long')) {
         throw new HidApiError(408, NETWORK_TIMEOUT_MESSAGE, error, {
@@ -501,7 +505,6 @@ export async function fetchAdminDashboardOverview(window: AdminOverviewWindow = 
       })
     }
 
-    const rawBody = await response.text()
     const parsedPayload = parseApiPayload(rawBody)
 
     if (!response.ok) {
@@ -562,8 +565,12 @@ async function callAdminUserExport(path: string, init: RequestInit, statusFallba
   const requestInit = buildAdminRequestInit(init)
   const requestId = new Headers(requestInit.headers).get('x-request-id')
   let response: Response
+  let body: Blob | string
   try {
-    response = await fetchWithTimeoutMs(path, requestInit)
+    // The download is read inside the same handling and within the same
+    // 120 s: a read cut off at the deadline is the export timeout.
+    ({ response, body } = await fetchAndReadExport<Blob | string>(path, requestInit,
+      answer => answer.ok ? answer.blob() : answer.text()))
   } catch (error) {
     if (path.includes('admin-user-export')) {
       if (error instanceof Error && (error.name === 'AbortError' || error.message.toLowerCase().includes('too long') || error.message.toLowerCase().includes('timed out'))) {
@@ -593,7 +600,7 @@ async function callAdminUserExport(path: string, init: RequestInit, statusFallba
   }
 
   if (!response.ok) {
-    const payload = parseApiPayload(await response.text())
+    const payload = parseApiPayload(typeof body === 'string' ? body : '')
     const errorInfo = readApiErrorInfo(payload, {
       fallbackMessage: response.statusText || 'Request failed.',
       fallbackStatus: response.status,
@@ -611,7 +618,7 @@ async function callAdminUserExport(path: string, init: RequestInit, statusFallba
     )
   }
 
-  return response
+  return { response, blob: body as Blob }
 }
 
 export async function searchAdminUsers(query: string, options: { force?: boolean } = {}) {
@@ -804,7 +811,7 @@ export async function downloadAdminUsersExport(params: {
   code: string
   format: AdminUsersExportFormat
 }) {
-  const response = await callAdminUserExport(identityFunctionUrl('admin-user-export'), {
+  const { response, blob } = await callAdminUserExport(identityFunctionUrl('admin-user-export'), {
     method: 'POST',
     body: JSON.stringify({
       action: 'download',
@@ -814,7 +821,6 @@ export async function downloadAdminUsersExport(params: {
     }),
   }, 500)
 
-  const blob = await response.blob()
   const disposition = response.headers.get('content-disposition') ?? ''
   const fileNameMatch = /filename="([^"]+)"/i.exec(disposition)
   const fileName = fileNameMatch?.[1] ?? `hid-users-export.${params.format}`
