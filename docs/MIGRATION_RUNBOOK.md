@@ -464,7 +464,9 @@ reason; while it is on, the person who entered a Lab result version may check it
 reason. Two-person checking stays the default. On Amazon RDS it also switches it on at the sealed demo's Demo
 Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
 switches it. It ships in release J or later (releases H and I hold 0155-0164), after lane D's ORD files 0165-0169 and
-never in a release with them, at its final number; then lab-api, then identity-api. The health website's side is
+never in a release with them, at its final number; then lab-api, then identity-api. Releases H and I change nothing
+0178 reads, pins or locks (checked on staging `f1c068f9`; 0178's header, "Releases H and I"): Billing's hooks are on
+lab work items and specimens, before a result is entered. The health website's side is
 already on health main: the switch, the self-check step and the same-scientist mark (health#147) came in with website
 batch 4 (health#149, 4 November 2026), and the released-results line (health#157) with bdaf4f5b (website release D,
 health#322); both PRs were closed on 2 December 2026. After release only its copy and registry updates and the
@@ -488,7 +490,8 @@ back. Record the time and the answer in the schema declaration's evidence.
 
 **Grants.** `runtime-grants.sql` ships with 0178's block (the setter and the state to `hid_identity_runtime`,
 `lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
-the file, so Release G's file alone after 0178 would drop them; the runtime-roles suite then fails that bootstrap.
+the file, so release I's file (`16160f89…`, the first 152,976 bytes of this one) or any earlier one alone after 0178
+would drop them; the runtime-roles suite then fails that bootstrap.
 
 **The hold.** From its lock step to commit 0178 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
 releases, execution reads and history, released results for an order, both chats' Lab queries and the routed
@@ -496,10 +499,10 @@ orders' wrong-patient report, correction and cannot-complete wait) and `identity
 `identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait); on Amazon RDS also the demo seed's
 locks (ROW EXCLUSIVE on `audit.events`, ROW SHARE on `identity.organizations`, `identity.patients` and
 `auth.accounts`, ACCESS SHARE on `identity.sealed_demo_members`). Measured at build with 20,000 checks on file and
-readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrator, against a bound of 500 ms at
-p95. The release plan quotes the dry run's hold. 0178 takes its locks NOWAIT at the start: a busy table makes it try
-again every 100 ms for 5 seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the
-apply does not, so run the release again.
+readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrator, and again after releases H and I
+(0001-0164): 32-56 ms (p95 48 ms), against a bound of 500 ms at p95. The release plan quotes the dry run's hold. 0178
+takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5 seconds and then refuse with
+its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
 
 **A known limit.** A READ COMMITTED check by the person who entered a version, made while a switch-on is still in
 progress, reads the switch as off: it waits on the facility's current row and, once the switch-on commits, its

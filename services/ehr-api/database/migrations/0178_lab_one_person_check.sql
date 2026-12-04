@@ -7,7 +7,8 @@
 -- note on hid-system#258 says (Ola, 27 November 2026, 7214807340), after
 -- Rahman's reviews (7168032363, 7168041037 and 7223557280) and with Ola's
 -- addendum (7311399070). Written on staging 75fbc62a (Release G: 0001-0154
--- applied and signed).
+-- applied and signed); staging f1c068f9 (releases H and I: 0001-0164 live)
+-- merged in on 4 December 2026 and checked below (Releases H and I).
 --
 -- The number is a booking: the coordinator gives the final numbers at each
 -- release, and renumbers lane D's batch from 0165 up in release J
@@ -25,7 +26,27 @@
 -- uses, and they hold on 0001-0154. So a missing table is refused "0001-0153
 -- must be applied first", and a pin that does not hold "differs from
 -- 0001-0154" (the base it was written and measured on; the pins hold on
--- both).
+-- both, and on 0001-0164, measured again on f1c068f9).
+--
+-- Releases H and I (0155-0164, checked on f1c068f9 with both appliers)
+-- change nothing 0178 reads, pins or locks: none of the 13 bodies, the
+-- governance function's attributes or triggers, or lab.result_verifications'
+-- columns and constraints, and no policy on a table of the lock step (the
+-- md5s in sections 0 and 1b are the same on 0001-0164). 0157 gives the lab
+-- role four billing codes (billing.catalogue.read, billing.bill.read,
+-- billing.payment.record, billing.shift.own), not organization.manage; this
+-- file counts no role's codes, it only asks that the lab role does not hold
+-- organization.manage (1b). 0162's hooks are on lab.work_items (AFTER
+-- INSERT, zz_billing_lab_work_item) and lab.specimens (BEFORE UPDATE OF
+-- status, zz_billing_collect_gate): a test's bill line and its pay-before
+-- gate are met before a result is entered. No file of 0155-0164 adds a
+-- trigger, policy or foreign key on lab.result_verifications,
+-- lab.result_releases, lab.results or lab.result_revisions, so a check and a
+-- self-check take the same path as before, the refusal table (6) and the
+-- lock list (Locks) are unchanged, and the foreign key's check opens the
+-- same tables. Their new tables reference identity.facilities and
+-- identity.staff_facility_memberships: those inserts' key checks take ROW
+-- SHARE, which section 1's SHARE ROW EXCLUSIVE does not block.
 --
 -- The gap: lab.validate_result_governance() (0021, rewritten by 0077) refuses
 -- every verification whose verifier entered the result version
@@ -215,14 +236,15 @@
 -- The setter has no route until the new Identity API's image is live; in
 -- that window today's Lab API answers 409 with the switch on, so no undo is
 -- needed. If one is, it is an owner-signed call (by hand, not in the
--- ledger). Applied migrations 0001 through 0154 are immutable.
+-- ledger). Applied migrations 0001 through 0164 are immutable.
 --
--- Grants files. runtime-grants.sql is Release G's file (57e06a12...)
+-- Grants files. runtime-grants.sql is release I's file (16160f89...)
 -- followed by 0178's block; only that union may run after this file. The
 -- role bootstrap revokes every runtime grant before it applies the file, so
--- Release G's file alone, run after 0178, drops the setter's and the state's
--- EXECUTE from hid_identity_runtime and lab.one_person_lab_enabled()'s from
--- hid_lab_runtime; the runtime-roles suite then fails that bootstrap.
+-- release I's file (or any earlier one) alone, run after 0178, drops the
+-- setter's and the state's EXECUTE from hid_identity_runtime and
+-- lab.one_person_lab_enabled()'s from hid_lab_runtime; the runtime-roles
+-- suite then fails that bootstrap.
 --
 -- 0. Preconditions (catalog reads only; each failure raises 55000 or 42501
 --    and nothing is applied): checked first, the applier is the owner of
@@ -347,11 +369,17 @@
 -- superuser applier, 36-43 ms (p95 40 ms), each to the end of the file and
 -- rolled back; five committed runs of each, without the readers, 38-40 ms
 -- and 35-48 ms. A reader's round (its 20 ms pause included) took at most
--- 70 ms. The bound is 500 ms at p95 (Rahman's condition on decision 5). Before JIT was turned off for
--- 2c's statement, the NOSUPERUSER applier's hold was 850-910 ms: the JIT
--- compile of the foreign key's check (see 2c). The busy refusals, measured
--- the same way: behind a writer of lab.result_verifications the runner's
--- apply refused with the 5-second text after 5.2 s, nothing recorded; with
+-- 70 ms. Measured again on 0001-0164 (f1c068f9) with the same 20,000 rows:
+-- 20 committed runs of the runner with each applier, while those 8 readers,
+-- two Lab API readers, two readers of the ACCESS SHARE tables and a writer
+-- of identity.facilities ran: NOSUPERUSER NOBYPASSRLS 32-56 ms (p95 48 ms),
+-- superuser 31-45 ms (p95 43 ms); a reader's round took at most 88 ms, and
+-- no reader or writer failed. The bound is 500 ms at p95 (Rahman's
+-- condition on decision 5). Before JIT was turned off for 2c's statement,
+-- the NOSUPERUSER applier's hold was 850-910 ms: the JIT compile of the
+-- foreign key's check (see 2c). The busy refusals, measured the same way:
+-- behind a writer of lab.result_verifications the runner's apply refused
+-- with the 5-second text after 5.2 s, nothing recorded; with
 -- an earlier file's lock held, the one-attempt text after 30 ms; behind DDL
 -- on lab.results, the 5-second text after 5.0 s, holding no lock on
 -- lab.result_verifications meanwhile (without lab.results in the step, the

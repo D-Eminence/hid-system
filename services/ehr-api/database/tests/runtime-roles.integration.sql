@@ -1029,13 +1029,13 @@ $$;
 -- One-person lab check (0178, owner decision 33.3), once 0178 is applied:
 -- exactly the grants its block of runtime-grants.sql gives. The bootstrap
 -- revokes every runtime grant before it applies a file, so an older file
--- (Release G's 57e06a12...) run after 0178 would drop the setter's and the
--- state's EXECUTE from hid_identity_runtime and lab.one_person_lab_enabled()'s
--- from hid_lab_runtime, and still report "provisioned and verified": the
--- Identity API's facility settings and the Lab API's onePersonLab would then
--- fail (42501). Here that bootstrap fails instead. Before 0178 (an older
--- database) nothing is asked; a database with only part of 0178 fails (a
--- missing function).
+-- (release I's 16160f89..., or any earlier one) run after 0178 would drop the
+-- setter's and the state's EXECUTE from hid_identity_runtime and
+-- lab.one_person_lab_enabled()'s from hid_lab_runtime, and still report
+-- "provisioned and verified": the Identity API's facility settings and the
+-- Lab API's onePersonLab would then fail (42501). Here that bootstrap fails
+-- instead. Before 0178 (an older database) nothing is asked; a database with
+-- only part of 0178 fails (a missing function).
 do $$
 declare
   role_name text;
