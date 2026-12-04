@@ -1479,7 +1479,8 @@ carries that same branch subject, so a step taken over in the job can still
 assume the build role with the token. Closing that needs the build role's
 trust narrowed to its own workflows (for example by `job_workflow_ref`, so only
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
-it), a separate change to the `infra/github-builds` root and its own state.
+it), a separate change to the `infra/github-builds` root and its own state:
+see "Build role: only the two image-build workflows" below.
 
 Apply this before #364's rescan is relied on: until then the rescan's ECR
 login is refused, and the run reports itself incomplete (the tracking issue
@@ -1504,6 +1505,64 @@ aws iam get-role-policy --role-name hid-staging-github-release-read --policy-nam
 The output lists the S3 reads, `kms:Decrypt`, `ecr:GetAuthorizationToken`
 and the three pull actions, and no other action. The next rescan run on
 `staging-novu-ci-20261005` then logs in to ECR and pulls.
+
+### Build role: only the two image-build workflows
+
+The build role `hid-staging-github-ecr-build` (`infra/github-builds/main.tf`)
+trusts a GitHub OIDC token only when all three conditions hold: the audience
+is `sts.amazonaws.com`; the subject is the `staging-novu-ci-20261005` or
+`staging` branch of hid-system (both unchanged); and `job_workflow_ref` is one
+of these two:
+
+- `D-Eminence/hid-system/.github/workflows/production-backend-images.yml@refs/heads/staging-novu-ci-20261005`
+- `D-Eminence/hid-system/.github/workflows/staging-backend-images.yml@refs/heads/staging`
+
+These are the only workflows that assume the role (their `verify-publisher`
+and `publish` jobs). Neither calls a reusable workflow, so the claim is the
+workflow file itself at the branch it ran from. Any other workflow on those
+branches, the daily image rescan included, can no longer use its token to
+assume the role and push. The role's ECR permissions are unchanged. Renaming
+either workflow file or the repository, or publishing from another branch,
+needs this list changed and applied first.
+
+This root has its own state: do not plan it with the application state key.
+
+#### Expected plan
+
+From `infra/github-builds`, initialised with this root's own backend
+configuration:
+
+```powershell
+terraform plan -out=build-trust.tfplan
+terraform show -json build-trust.tfplan | Out-File -Encoding utf8 build-trust.json
+python check-production-plan.py build-trust.json
+```
+
+The plan shows exactly one change: `aws_iam_role.build` updated in place
+(`~`), its `assume_role_policy` gaining the `job_workflow_ref` condition. The
+check passes with `"managed_changes": 1`. It refuses any other change: another
+resource, a replacement, any other attribute of the role, or a different
+workflow list. (`check-plan.py` checks the first creation only and refuses
+updates.) Until this is applied, the check also refuses a plan of the unchanged
+live role, so apply it soon after merging.
+
+#### Post-apply check
+
+```powershell
+aws iam get-role --role-name hid-staging-github-ecr-build --query "Role.AssumeRolePolicyDocument.Statement[0].Condition" --output json
+```
+
+`StringEquals` lists the audience, the two branch subjects and the two
+workflow refs above, and nothing else. A plan run again shows no changes, and
+the check passes with `"managed_changes": 0`. The next `Production backend
+candidates` run on `staging-novu-ci-20261005` confirms it: its
+`verify-publisher` job assumes the role before anything is published, and it
+does not wait for the build, so it shows the result even while builds fail
+the image scan. The condition fails closed: if AWS did not match the claim,
+the role would refuse every workflow, the image builds included. If that job
+is refused (`Not authorized to perform sts:AssumeRoleWithWebIdentity`),
+restore the previous trust by applying this root from the commit before this
+change, with that commit's checks, and report it.
 
 ## 5. Build flow and deployment controls
 
