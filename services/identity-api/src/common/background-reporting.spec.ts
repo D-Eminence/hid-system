@@ -158,6 +158,19 @@ describe('OutreachRetentionSweeper heartbeat', () => {
         code: 'OUTREACH_RETENTION_SWEEP_FAILED', sqlstate: '42501' },
     ]);
   });
+
+  it('never labels an errno code (EPIPE) as a SQLSTATE', async () => {
+    const fake = fakeDatabase();
+    fake.query.mockRejectedValueOnce(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+    const instance = new OutreachRetentionSweeper(fake.database as DatabaseService);
+    const error = jest.spyOn((instance as unknown as { logger: Logger }).logger, 'error').mockImplementation(() => undefined);
+    await expect(instance.runOnce()).resolves.toBeNull();
+    expect(lines()).toEqual([
+      { event: 'hid.sweep.failed', sweep: 'outreach-retention-sweep', step: 'redact_registrations',
+        code: 'OUTREACH_RETENTION_SWEEP_FAILED' },
+    ]);
+    expect(String(error.mock.calls[0]?.[0])).toContain('code=none');
+  });
 });
 
 describe('verification quota prune heartbeat', () => {

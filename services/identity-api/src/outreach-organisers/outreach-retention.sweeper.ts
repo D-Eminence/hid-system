@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { reportSweepCompleted, reportSweepFailed } from '@hid/server-telemetry';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
@@ -71,9 +71,8 @@ export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeA
       reportSweepCompleted(OUTREACH_RETENTION_SWEEP);
       return redacted;
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code) : 'none';
-      const sqlstate = /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+      // A node-postgres error's SQLSTATE only: an errno code such as EPIPE has the same shape.
+      const sqlstate = sqlStateOf(error);
       this.logger.error(`Outreach retention sweep failed (event=outreach_retention_sweep_failed code=${sqlstate ?? 'none'}, correlation=${correlationId})`);
       reportSweepFailed(OUTREACH_RETENTION_SWEEP,
         { step: 'redact_registrations', code: 'OUTREACH_RETENTION_SWEEP_FAILED', sqlstate });
