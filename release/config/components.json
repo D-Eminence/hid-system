@@ -96,7 +96,7 @@
   "migration": {
     "first": "0001",
     "last": "0178",
-    "count": 156,
+    "count": 166,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -717,6 +717,46 @@
       {
         "name": "0154_prescription_refills.sql",
         "sha256": "bb41cb74706a4767c401e00c41a200414410d0dde3d169d83028a576fa372b02"
+      },
+      {
+        "name": "0155_appointments.sql",
+        "sha256": "6da017e0f4466e09efda6cfe79bbdc626d0e42900c4fbecdf6ed5c03d4f16f0d"
+      },
+      {
+        "name": "0156_appointment_notices_and_call_list.sql",
+        "sha256": "dcbaa2e3b77f541cb4277428f3e92891a3a55cbdaeaada663f058a3c610632cb"
+      },
+      {
+        "name": "0157_billing_roles_and_codes.sql",
+        "sha256": "def62feec68911e9d73f59ae568fe8cc6a67c26819a73f829513880ee7b5fafa"
+      },
+      {
+        "name": "0158_billing_settings_and_price_list.sql",
+        "sha256": "c96e5053e752531f320406696c0f507268634cf0e317d4354bfcdef204f1c48e"
+      },
+      {
+        "name": "0159_bills_payments_and_hmo_cover.sql",
+        "sha256": "75d6d8a163d0bc318b9c75a0af9b5f5cb80f364bc04c6765dc208c0727f06288"
+      },
+      {
+        "name": "0160_till_days_and_end_of_day.sql",
+        "sha256": "7c6e1847f1c8d518d35acc4016dd8d4a723c82a92ebcb1de5c7d62782bd78d9f"
+      },
+      {
+        "name": "0161_pharmacy_point_of_care_stock.sql",
+        "sha256": "0796cff9382e192d7fb3cd69ccd714388fe2aec651e92d21644193590347531a"
+      },
+      {
+        "name": "0162_billing_and_stock_hooks.sql",
+        "sha256": "246c59e2f489d951178eb1c845f9409dead29c2c89cb4c60e955277ac420983e"
+      },
+      {
+        "name": "0163_emergency_department_board.sql",
+        "sha256": "0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0"
+      },
+      {
+        "name": "0164_emergency_department_board_access.sql",
+        "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
       },
       {
         "name": "0178_lab_one_person_check.sql",

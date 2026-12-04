@@ -55,7 +55,7 @@ locked source checkout
   -> staging approval
 ```
 
-ECR repositories enable scan-on-push and immutable tags in IaC. A future authorized account should enable ECR enhanced scanning with Amazon Inspector for continuous findings; AWS describes enhanced scanning as the ECR/Inspector integration in [ECR image scanning](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-scanning.html). CI's pre-push scanner remains required because registry scanning cannot protect a digest that has not yet been admitted.
+ECR repositories enable scan-on-push and immutable tags in IaC. Amazon Inspector ECR (enhanced) scanning is off by owner decision of 2 December 2026; continuous findings for released images come instead from the daily rescan of the digests live in production under the release gate's own scanner, OpenVEX and assessment rules (`STAGING_BACKEND_BUILDS.md`, "Daily rescan of live production images"). CI's pre-push scanner remains required because registry scanning cannot protect a digest that has not yet been admitted.
 
 ## 4. Severity policy
 
