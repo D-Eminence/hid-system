@@ -14422,7 +14422,7 @@ then the database.
 | 400 | `RESULT_DISCUSSION_INVALID` | The request is invalid | a request the database finds invalid (SQLSTATE 22023) |
 | 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | no bearer token and no session cookie. When Identity refuses the token or cookie, its status, code and words are passed on |
 | 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no `X-Facility-Id`, or the actor has no membership at it. A patient session has none, so it is refused here |
-| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing |
+| 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing. Before 0179 is applied no role holds `lab.result.discuss`, so the guard answers this to every mark and withdrawal |
 | 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient |
 | 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see. A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
@@ -14432,7 +14432,7 @@ then the database.
 | 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
 | 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
-| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. Before 0179 is applied, every call answers this |
+| 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. Before 0179 is applied, the list answers this (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |
 
 ### Audit
 
@@ -14443,10 +14443,16 @@ replay, finished visit or reason code; for a list page, the results
 returned and read, the limit and whether a next page follows), and after
 the rollback on a refusal (`outcome` `denied` for a 403, else `failure`,
 with the code and status; for a list page, also the limit and whether a
-cursor was given). Every call also gets the request interceptor's
-row (`lab.result.discussion.list.request`, `.record.request` or
-`.withdraw.request`), with no body; a refusal before the database (the
-permission, the purpose, the key, the body) is in that row only. The event
+cursor was given). Every call that passes lab-api's guard also gets the
+request interceptor's row, stored with the interceptor's `api.` prefix
+(`api.lab.result.discussion.list.request`, `api.lab.result.discussion.record.request`
+or `api.lab.result.discussion.withdraw.request`), with no body; a refusal
+after the guard and before the database (the purpose, the key, the body, a
+path id, the reason's length) is in that row only. The guard runs before
+the interceptor, so its refusals (401 `AUTHENTICATION_REQUIRED`, 403
+`FACILITY_ACCESS_DENIED`, and the guard's 403 `PERMISSION_DENIED`, which
+before 0179 is applied is every mark and withdrawal) write no lab-api
+audit row at all; Identity's refusals are Identity's to record. The event
 table is the clinical record of every mark and withdrawal.
 
 ### Undo

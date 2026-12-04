@@ -14,7 +14,10 @@ const uuid = () => new ParseUUIDPipe({ version: '4' });
  * lab.result.released.read; marking and withdrawing need lab.result.discuss
  * (doctor, clinician). The database checks the member's care access to the
  * patient again (write consent to mark or withdraw, read consent to list).
- * Before 0179 is applied the commands fail and answer 503.
+ * Before 0179 is applied no role holds lab.result.discuss, so the guard
+ * answers a mark or a withdrawal 403 PERMISSION_DENIED (and writes no audit
+ * row: it runs before the audit interceptor), and the list, which passes the
+ * guard, answers 503 LAB_SERVICE_UNAVAILABLE (its function is not there).
  */
 @Controller('lab/patients/:patientId')
 export class ResultDiscussionsController {
