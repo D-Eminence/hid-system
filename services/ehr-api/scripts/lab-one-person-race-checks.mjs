@@ -7,16 +7,22 @@
 //      Lab API retries) is refused 23514 LAB_RESULT_SECOND_CHECK_REQUIRED;
 //   3. a READ COMMITTED self-check waiting on an open switch-off is refused 23514 LAB_RESULT_SECOND_CHECK_REQUIRED
 //      when the switch-off commits;
-//   4. today's Lab API insert (no self_check column) by the person who entered the version, READ COMMITTED, waiting
-//      on an open switch-on, is refused with 0077's message word for word, the one today's image maps to its 409:
+//   4. at a facility switched before (it has a current row), today's Lab API insert (no self_check column) by the
+//      person who entered the version, READ COMMITTED, waiting on an open switch-on, is refused with 0077's message
+//      word for word, the one today's image maps to its 409:
 //      its snapshot does not see the new setting row, so it reads "off" and adds no DETAIL (the safe side, as in 3);
 //      the next check, after the switch-on commits, gets the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED too. A
 //      READ COMMITTED self-check waiting on an open switch-on reads "off" the same way: 23514
 //      LAB_RESULT_SECOND_CHECK_REQUIRED, and sent again after the switch-on it is accepted (0178's known limit, which
 //      the clinical owner accepted on 1 December 2026 as the safe side);
 //   5. the Lab API's own check runs SERIALIZABLE (its snapshot taken by the session's set_config, before the insert),
-//      so waiting on an open switch-on it fails 40001 instead, and its retry (as DatabaseService retries) sees the
-//      switch on: 0077's message with the DETAIL. So the limit of case 4 is reached only by a READ COMMITTED caller.
+//      so at a facility switched before, waiting on an open switch-on, it fails 40001 instead, and its retry (as
+//      DatabaseService retries) sees the switch on: 0077's message with the DETAIL;
+//   6. (run first, before the facility's first switch) a facility's first switch-on inserts its current row, so a
+//      check made while it is open finds no row to wait on: it reads "off" at once, READ COMMITTED or SERIALIZABLE
+//      alike (no wait, no 40001), and is answered as in a two-person lab (today's insert: 0077's message without the
+//      DETAIL; a self-check: 23514 LAB_RESULT_SECOND_CHECK_REQUIRED). Sent again after the switch-on commits, each
+//      sees the switch on. This is the same safe side as case 4, and the Lab API meets it too.
 //
 // It COMMITS synthetic rows (the suite's fixture, then append-only settings and a verification), so it runs only
 // against a disposable database that has 0178 applied and the runtime roles (bootstrap-database-roles.mjs) and has
@@ -104,7 +110,38 @@ export async function labOnePersonRaceChecks(connectionString) {
     const used = await owner.query(`select count(*)::int as n from identity.facility_lab_check_settings where facility_id = $1`, [FACILITY]);
     assert.equal(used.rows[0].n, 0, 'the race checks already ran on this database: use a fresh disposable database');
     await owner.query('begin'); await owner.query(await suiteFixture()); await owner.query('commit');
-    await switchCommitted(admin, true, 'Only one scientist works here');
+
+    // 6. The facility's first switch-on, while it is open: no current row yet, so nothing to wait on. A wait would be
+    // refused 55P03 by the check's lock_timeout instead of hanging. It commits, and the switch stays on for case 1.
+    const firstRows = await owner.query(`select count(*)::int as n from identity.facility_lab_check_current
+      where facility_id = $1`, [FACILITY]);
+    assert.equal(firstRows.rows[0].n, 0, '6: the facility already has a current row');
+    const firstCheck = async (isolation, kind) => {
+      await beginLab(lab, isolation);
+      await lab.query(`set local lock_timeout = '2s'`);
+      const key = `onepl-race-check-6${isolation === 'serializable' ? 's' : 'r'}${kind === 'self' ? 's' : 't'}`;
+      const answer = await outcome(kind === 'self' ? selfCheck(lab, 5, key) : todayCheck(lab, 5, key));
+      await lab.query('rollback');
+      return `${isolation} ${kind}: ${answer}`;
+    };
+    await beginSwitch(admin); await setSwitch(admin, true, 'Only one scientist works here');
+    const duringFirst = [];
+    for (const isolation of ['read committed', 'serializable']) {
+      for (const kind of ['today', 'self']) duringFirst.push(await firstCheck(isolation, kind));
+    }
+    await admin.query('commit');
+    assert.deepEqual(duringFirst, [`read committed today: 23514 ${REFUSAL_0077}`,
+      'read committed self: 23514 LAB_RESULT_SECOND_CHECK_REQUIRED', `serializable today: 23514 ${REFUSAL_0077}`,
+      'serializable self: 23514 LAB_RESULT_SECOND_CHECK_REQUIRED'], '6: a check during the first switch-on');
+    const afterFirst = [];
+    for (const isolation of ['read committed', 'serializable']) {
+      for (const kind of ['today', 'self']) afterFirst.push(await firstCheck(isolation, kind));
+    }
+    assert.deepEqual(afterFirst, [`read committed today: 23514 ${REFUSAL_0077} | DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED`,
+      'read committed self: ok', `serializable today: 23514 ${REFUSAL_0077} | DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED`,
+      'serializable self: ok'], '6: a check after the first switch-on');
+    results.push('6 during a facility\'s first switch-on a check reads "off" at once, READ COMMITTED or SERIALIZABLE '
+      + '(0077\'s message; a self-check LAB_RESULT_SECOND_CHECK_REQUIRED); after it, the DETAIL and the self-check accepted');
 
     // 1. An open self-check blocks a switch-off; once it commits, the switch-off goes through.
     await beginLab(lab, 'serializable');

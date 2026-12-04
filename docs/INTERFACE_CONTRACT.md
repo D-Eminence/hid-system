@@ -14388,18 +14388,20 @@ updates and the 0111 -> 0178 renames follow. Today's images run unchanged
 on 0178. Until the new Identity API is live nobody can switch (Demo
 Laboratory reads on, on Amazon RDS).
 
-A known limit of the database, which the Lab API does not meet: a READ
-COMMITTED check by the person who entered the version, made while a
-switch-on is still in progress, reads the switch as off (it waits on the
-facility's current row, and its snapshot does not see the new setting once
-the switch-on commits). It gets 0077's refusal without the DETAIL, or
-`LAB_RESULT_SECOND_CHECK_REQUIRED` for a self-check; sent again, it sees the
-switch on. This is the safe side and is accepted (the clinical owner's call
-of 1 December 2026); the race checks' case 4 pins it. The Lab API checks
-under SERIALIZABLE: a check that meets a switch-on in progress waits, fails
-40001 when the switch-on commits, and is retried, and the retry sees the
-switch on (the race checks' case 5), so the API answers as the switch then
-stands.
+A known limit: a check by the person who entered the version, made while a
+switch-on is still in progress, can read the switch as off. It then gets
+0077's refusal without the DETAIL, or `LAB_RESULT_SECOND_CHECK_REQUIRED` for
+a self-check, and is answered as in a two-person lab; sent again after the
+switch-on commits, it sees the switch on. This is the safe side and is
+accepted (the clinical owner's call of 1 December 2026). At a facility's
+first switch-on (every facility's first, QA Hospital's in the acceptance
+included) the setter inserts the facility's current row, so there is nothing
+to wait on: any check made while it is open, the Lab API's included, reads
+off at once (the race checks' case 6). At a facility switched before, a
+check waits on the facility's current row: a READ COMMITTED check reads off
+when the switch-on commits (case 4), while the Lab API, which checks under
+SERIALIZABLE, fails 40001 then and retries, and the retry sees the switch on
+(case 5), so the API answers as the switch then stands.
 
 Undo: switch One-person lab off with the setter (a facility administrator,
 through the new Identity API). The tables, rows and columns stay, and every

@@ -504,13 +504,19 @@ readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrato
 takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5 seconds and then refuse with
 its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
 
-**A known limit.** A READ COMMITTED check by the person who entered a version, made while a switch-on is still in
-progress, reads the switch as off: it waits on the facility's current row and, once the switch-on commits, its
-snapshot does not see the new setting. It gets 0077's refusal without the DETAIL, or
-`LAB_RESULT_SECOND_CHECK_REQUIRED` for a self-check; sent again, it sees the switch on. This is the safe side and is
-accepted (the clinical owner's call of 1 December 2026); `lab-one-person-race-checks.mjs` case 4 pins it. lab-api
-(today's image and the new one) checks under SERIALIZABLE and does not meet it: its waiting check fails 40001 when
-the switch-on commits, and its retry sees the switch on (case 5).
+**A known limit.** A check by the person who entered a version, made while a switch-on is still in progress, can read
+the switch as off. It then gets 0077's refusal without the DETAIL, or `LAB_RESULT_SECOND_CHECK_REQUIRED` for a
+self-check, as in a two-person lab; sent again after the switch-on commits, it sees the switch on. This is the safe
+side and is accepted (the clinical owner's call of 1 December 2026). How a check meets it depends on whether the
+facility was switched before:
+- At a facility's first switch-on (every facility's first, QA Hospital's in the acceptance included), the setter
+  inserts the facility's current row, so there is nothing to wait on. Any check made while the switch-on is open,
+  READ COMMITTED or lab-api's SERIALIZABLE, reads off at once, with no wait and no 40001
+  (`lab-one-person-race-checks.mjs` case 6).
+- At a facility switched before, the check waits on the facility's current row. A READ COMMITTED check reads off
+  when the switch-on commits, because its snapshot does not see the new setting (case 4). lab-api (today's image and
+  the new one) checks under SERIALIZABLE: its waiting check fails 40001 when the switch-on commits, and its retry sees
+  the switch on (case 5).
 
 **The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
 tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live
