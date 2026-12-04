@@ -396,7 +396,7 @@ select pg_temp.owner_case('5c an outreach role at platform scope is refused', 'P
 select pg_temp.owner_case('5d turning the organiser''s role into a doctor role is refused', 'P0001: OUTREACH_GROUP_ROLE_INVALID',
   format($s$update auth.account_roles set role_code = 'doctor' where membership_id = %L$s$, pg_temp.id('mem1')));
 
--- 8b. The community health worker (0209, CHW-1, Q130 A): the fence's one new
+-- 8b. The community health worker (0174, CHW-1, Q130 A): the fence's one new
 -- rule. Fixtures: a laboratory-only, a pharmacy-only and a clinic
 -- organisation (each one approved governed application, so
 -- identity.organization_staff_kinds answers its kind), an organisation with

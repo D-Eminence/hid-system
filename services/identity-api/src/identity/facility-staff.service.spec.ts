@@ -169,7 +169,7 @@ describe('FacilityStaffService', () => {
         vouchedAt: '2026-10-25T08:00:00.000Z', method: 'platform_review' });
     });
 
-    // CHW-1 (0209): the database lists community_health_worker at a hospital once 0209 is applied; Identity offers it
+    // CHW-1 (0174): the database lists community_health_worker at a hospital once 0174 is applied; Identity offers it
     // only while COMMUNITY_HEALTH_WORKER_ENABLED is on (off by default), with no licence body.
     it.each([
       ['unset (the default)', undefined, false], ['false', 'false', false], ['true', 'true', true],

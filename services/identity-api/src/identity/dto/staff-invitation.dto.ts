@@ -106,7 +106,7 @@ export class EndFacilityStaffDto extends ExpectedVersionDto {
 
 /**
  * Change a member's role (SPEC 4.5): as an invitation's role and licence, with a reason and the password. Not the
- * community health worker (CHW-1, 0209): SX-4's add and remove give that role, and the database's change refuses it.
+ * community health worker (CHW-1, 0174): SX-4's add and remove give that role, and the database's change refuses it.
  */
 export class ChangeFacilityStaffRoleDto extends ExpectedVersionDto {
   @IsIn(CHANGEABLE_STAFF_ROLES) @LicenceMatchesRole()

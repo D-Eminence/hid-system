@@ -28,7 +28,7 @@
 --      existing member, a second facility non-primary, an ended membership
 --      reused, one staff audit row at the inviting facility, none on a
 --      refusal;
---   5c. a community health worker's invitation (0209): no licence, refused
+--   5c. a community health worker's invitation (0174): no licence, refused
 --      at a laboratory, accepted with no attestation;
 --   6. the control closes every public and signed-in command (55000).
 -- See provider-self-enrollment.integration.sql for why FORCE is lifted on
@@ -850,7 +850,7 @@ do $$ begin
 end $$;
 reset role;
 
--- 5c. A community health worker's invitation (0209, CHW-1, Q130 A): invited at
+-- 5c. A community health worker's invitation (0174, CHW-1, Q130 A): invited at
 -- the hospital with no licence (with one it is refused, and the laboratory
 -- cannot invite the role), opened and accepted as a new account; the
 -- membership and its one role are the community health worker's and no

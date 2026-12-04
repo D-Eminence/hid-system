@@ -214,7 +214,7 @@ end $$;
 -- or, since 0115, outreach_campaigns_member_lock (a member of the campaign who
 -- holds outreach.registration.write). A role that may register without
 -- campaign.write needs that policy; outreach_volunteer (0115) and, at hospitals
--- and clinics, community_health_worker (0209, CHW-1: exactly the volunteer's
+-- and clinics, community_health_worker (0174, CHW-1: exactly the volunteer's
 -- three codes) are the only ones. The policy is not tied to outreach groups.
 do $$
 declare missing text := (

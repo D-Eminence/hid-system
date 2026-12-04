@@ -35,7 +35,7 @@ const invitationId = '3f2a9c1b-7d4e-4a5b-8c6d-0e1f2a3b4c5d';
 
 describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
   // BILL-5 (0157): cashier and billing_officer for hospitals and clinics; cashier for laboratories and pharmacies.
-  // CHW-1 (0209): the community health worker last at hospitals and clinics (and 'other' with ehr or migrate), as the
+  // CHW-1 (0174): the community health worker last at hospitals and clinics (and 'other' with ehr or migrate), as the
   // database's identity.staff_invitable_roles; never at a laboratory or a pharmacy.
   const HOSPITAL_ROLES = ['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer',
     'community_health_worker'];
@@ -85,7 +85,7 @@ describe('staff vocabulary (SPEC 3.6, 4.2)', () => {
     expect(STAFF_ROLE_LABELS.community_health_worker.title).toBe('Community health worker');
   });
 
-  // CHW-1 (0209, owner decision Q130 A): the community health worker is given like the front desk, with no licence and
+  // CHW-1 (0174, owner decision Q130 A): the community health worker is given like the front desk, with no licence and
   // no verification method, through an invitation and SX-4's add and remove; 0086's single Change role does not offer
   // it; and while COMMUNITY_HEALTH_WORKER_ENABLED is off it is not offered at all (staffRoleOffered).
   it('takes the community health worker with no licence or method, and not in the single Change role', async () => {

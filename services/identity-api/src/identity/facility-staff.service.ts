@@ -239,7 +239,7 @@ export class FacilityStaffService {
         && limits.emailsToday < limits.emailsPerDay,
       limits,
       inviteOptions: {
-        // CHW-1 (0209): a role held back by its setting (COMMUNITY_HEALTH_WORKER_ENABLED off) is not offered.
+        // CHW-1 (0174): a role held back by its setting (COMMUNITY_HEALTH_WORKER_ENABLED off) is not offered.
         roles: (state.invitable_roles ?? []).filter(staffRoleOfferedNow)
           .map((code) => ({ code, licenceBody: staffRoleLicenceBody(code) })),
         attestation: state.attestation_version

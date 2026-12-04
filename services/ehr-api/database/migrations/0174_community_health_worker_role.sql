@@ -1,10 +1,12 @@
--- 0209 CHW-1 (provisional): community_health_worker, an Outreach-only role
--- for hospitals and clinics. Written on
--- claude/nifty-lovelace-2ib9pm-chw1-role at staging 0cfddcc9 (0001-0153
--- applied: Releases A to C, 0150-0151 and Release E, live). The number is
--- provisional (given at integration, in release order, #258). No migration
--- number appears inside a function body this file makes or changes, so
--- renumbering keeps every md5. The declaration in
+-- 0174 CHW-1: community_health_worker, an Outreach-only role for hospitals
+-- and clinics. Written on claude/nifty-lovelace-2ib9pm-chw1-role at staging
+-- 0cfddcc9 (0001-0153 applied: Releases A to C, 0150-0151 and Release E,
+-- live) as provisional 0209; numbered 0174 for release J (#258, 4 Dec), the
+-- last of its files: after lane D's 0165-0169, #397's 0170, SX-6's 0171 and
+-- ID-8's 0172-0173. Release I's billing file (0157, live; Billing's 0162
+-- below) applies before it, and H4's tolerance reads its cashier and
+-- billing_officer. No migration number appears inside a function body this
+-- file makes or changes, so renumbering keeps every md5. The declaration in
 -- config/production-schema-compatibility.json is not part of this file and
 -- stays as it is until the owner signs it.
 --
@@ -86,20 +88,19 @@
 --    last role present, so 0194's normaliser still reads every body after
 --    this file. The
 --    post-check proves each new body is the old body with exactly the
---    insertions above. So 0209 applies before or after 0162 and 0194. (0162
---    as cut on claude/sprint-billing-backend at f804c9e8 pins these bodies
---    exactly, so 0162 refuses after 0209 until it takes the same tolerance,
---    as it already does after 0194.)
+--    insertions above. So 0174 applies before or after 0162 and 0194.
+--    (Billing's 0162 became 0157 in release I, live; it applies before this
+--    file, the order this tolerance was written for.)
 -- H5 audit.events, as the system actor (no account, membership, facility or
---    patient), correlation 0209-community-health-worker-role, source
---    hid-0209, provenance migration: one auth.role.add (resource role,
+--    patient), correlation 0174-community-health-worker-role, source
+--    hid-0174, provenance migration: one auth.role.add (resource role,
 --    community_health_worker) and one auth.role-permission.add per row
 --    (resource role-permission, community_health_worker/<code>): 4 rows.
 --    Details hold the codes, the migration and the decision; never a name.
 --
 -- Locks, taken first, NOWAIT, in one attempt made up to 50 times 100 ms apart
 -- (about 5 seconds), so the file never waits for one of its locks while
--- holding the others; then 55P03 "0209: ... stayed busy for 5 seconds;
+-- holding the others; then 55P03 "0174: ... stayed busy for 5 seconds;
 -- nothing applied; run the release again at a quieter time". When this
 -- transaction already holds an earlier migration's locks that stop other
 -- sessions (the runner's dry run applies every pending file in one
@@ -138,17 +139,17 @@
 -- without the role (the post-check's reverse replacement) and the two checks
 -- without it.
 --
--- The whole file is one statement (do $chw0209$), so whatever raises in it,
+-- The whole file is one statement (do $chw0174$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The locks (above).
 -- 1. Preconditions (55000, or 42501 for ownership; nothing applied):
 --    a. markers of the earlier files whose objects it uses only: 0115 (the
 --       fence and outreach_volunteer), 0126 (organization_staff_kinds), 0139
 --       (the SX-4 functions); c pins every body it reads or rewrites;
---    b. not applied yet ("0209: already applied" when the role is active with
+--    b. not applied yet ("0174: already applied" when the role is active with
 --       exactly its 3 rows, the fence at its after-md5, every replaced body
 --       holding the role exactly where this file puts it, both checks naming
---       it, and the 4 audit rows; "0209: the schema is not in the reviewed
+--       it, and the 4 audit rows; "0174: the schema is not in the reviewed
 --       state" when any of these exists otherwise);
 --    c. the fence (md5, SECURITY DEFINER, search_path, ACL with grant
 --       option and grantor, its trigger enabled and the 4 triggers of
@@ -178,7 +179,7 @@
 --    for each kind; the two checks (validated, the values found plus the
 --    role); the 4 audit rows.
 
-do $chw0209$
+do $chw0174$
 declare
   attempt integer := 0;
   holding boolean := exists (
@@ -191,7 +192,7 @@ declare
        and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
        and namespace.nspname <> 'migration');
   chw_role constant text := 'community_health_worker';
-  correlation constant text := '0209-community-health-worker-role';
+  correlation constant text := '0174-community-health-worker-role';
   decision constant text := 'Q130 A (owner, 19 November 2026), CHW-1';
   reason_text constant text :=
     'Owner decision Q130 A (19 November 2026), CHW-1: the community health worker role, Outreach only';
@@ -299,13 +300,13 @@ begin
   exception when lock_not_available then
     if holding then
       raise exception using errcode = '55P03',
-        message = '0209: a table 0209 writes or checks (the role table, staff invitations, audit events and the '
+        message = '0174: a table 0174 writes or checks (the role table, staff invitations, audit events and the '
           || 'tables their keys reference) is busy, and this transaction already holds an earlier migration''s '
           || 'locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0209: a table 0209 writes or checks (the role table, staff invitations, audit events and the '
+        message = '0174: a table 0174 writes or checks (the role table, staff invitations, audit events and the '
           || 'tables their keys reference) stayed busy for 5 seconds; nothing applied; run the release again at a '
           || 'quieter time';
     end if;
@@ -321,7 +322,7 @@ begin
      or to_regprocedure('identity.organization_staff_kinds(uuid)') is null
      or to_regprocedure('identity.add_facility_staff_role(uuid,bigint,text,text,text,text,text,text,character)') is null
      or to_regprocedure('identity.admin_remove_facility_staff_role(uuid,uuid,bigint,text,text,text,character)') is null then
-    raise exception using errcode = '55000', message = '0209: 0115, 0126 and 0139 must be applied first';
+    raise exception using errcode = '55000', message = '0174: 0115, 0126 and 0139 must be applied first';
   end if;
 
   -- b. Not applied yet. Applied exactly: the role active with exactly its 3 rows, the fence at its after-md5, every
@@ -362,11 +363,11 @@ begin
                and constraint_row.conname in ('staff_invitations_role_code_check', 'staff_invitations_licence_ck')
                and pg_get_constraintdef(constraint_row.oid) like '%''community_health_worker''::text]%') = 2
        and (select count(*) from audit.events event_row where event_row.correlation_id = correlation) = 4 then
-      raise exception using errcode = '55000', message = '0209: already applied';
+      raise exception using errcode = '55000', message = '0174: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = '0209: the schema is not in the reviewed state (the community health worker role, its rows, the '
-        || 'fence''s rule, a role list or check naming it, or 0209''s audit rows exist, with other content than 0209 '
+      message = '0174: the schema is not in the reviewed state (the community health worker role, its rows, the '
+        || 'fence''s rule, a role list or check naming it, or 0174''s audit rows exist, with other content than 0174 '
         || 'leaves); nothing applied';
   end if;
 
@@ -389,17 +390,17 @@ begin
      or (select count(*) from pg_trigger trigger_row
           where trigger_row.tgrelid = 'auth.account_roles'::regclass and not trigger_row.tgisinternal) <> 4 then
     raise exception using errcode = '55000',
-      message = '0209: identity.enforce_outreach_tenant_roles or its trigger is not as 0115 made it; nothing applied';
+      message = '0174: identity.enforce_outreach_tenant_roles or its trigger is not as 0115 made it; nothing applied';
   end if;
   if (select proc.prosrc from pg_proc proc where proc.oid = to_regprocedure(fence)) is null
      or (select (length(proc.prosrc) - length(replace(proc.prosrc, fence_anchor, ''))) / length(fence_anchor)
            from pg_proc proc where proc.oid = to_regprocedure(fence)) <> 1 then
-    raise exception using errcode = '55000', message = '0209: the fence does not end as 0115 made it; nothing applied';
+    raise exception using errcode = '55000', message = '0174: the fence does not end as 0115 made it; nothing applied';
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = to_regprocedure('identity.organization_staff_kinds(uuid)')) is distinct from kinds_md5 then
     raise exception using errcode = '55000',
-      message = '0209: identity.organization_staff_kinds is not as 0126 made it; nothing applied';
+      message = '0174: identity.organization_staff_kinds is not as 0126 made it; nothing applied';
   end if;
   -- The role check: the five roles of 0001-0153 in their order, perhaps with Dental's dentist after doctor and other
   -- lanes' roles after the front desk, each once, never this one.
@@ -420,7 +421,7 @@ begin
           || (select string_agg(quote_literal(value) || '::text', ', ' order by ord)
                 from unnest(role_values) with ordinality v(value, ord)) || '])))' then
     raise exception using errcode = '55000',
-      message = '0209: identity.staff_invitations.staff_invitations_role_code_check is not the role list of 0001-0153 '
+      message = '0174: identity.staff_invitations.staff_invitations_role_code_check is not the role list of 0001-0153 '
         || '(other lanes'' roles aside); nothing applied';
   end if;
   -- The roles other lanes appended (after the front desk): each a new, active role, never one of 0001-0153's roles,
@@ -436,7 +437,7 @@ begin
       or not exists (select 1 from auth.roles role_row where role_row.code = listed.value and role_row.active);
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0209: identity.staff_invitations.staff_invitations_role_code_check names roles another lane cannot '
+      message = '0174: identity.staff_invitations.staff_invitations_role_code_check names roles another lane cannot '
         || 'have added (a role of 0001-0153, a platform, outreach or organisation administrator role, or one that is '
         || 'not an active role): ' || missing || '; nothing applied';
   end if;
@@ -489,7 +490,7 @@ begin
                           end;
   if missing is not null then
     raise exception using errcode = '55000',
-      message = '0209: these functions differ from 0001-0153 (other lanes'' roles aside), name a role the role check '
+      message = '0174: these functions differ from 0001-0153 (other lanes'' roles aside), name a role the role check '
         || 'does not add, or give a licensed role no licence, or are missing: ' || missing;
   end if;
   -- The licence check: the front desk (0086's text), or the front desk and other lanes' unlicensed roles (0162's
@@ -525,7 +526,7 @@ begin
             || '])) AND (licence_body = identity.staff_role_licence_body(role_code)) '
             || 'AND identity.licence_number_valid(licence_number))))' end) then
     raise exception using errcode = '55000',
-      message = '0209: identity.staff_invitations.staff_invitations_licence_ck is not the licence rule of 0001-0153 '
+      message = '0174: identity.staff_invitations.staff_invitations_licence_ck is not the licence rule of 0001-0153 '
         || '(other lanes'' unlicensed roles aside); nothing applied';
   end if;
 
@@ -537,7 +538,7 @@ begin
      or (select count(*) from auth.permissions permission_row
           where permission_row.code = any(role_codes) and permission_row.active) <> 3 then
     raise exception using errcode = '55000',
-      message = '0209: outreach_volunteer or its three codes are not as 0115 made them; nothing applied';
+      message = '0174: outreach_volunteer or its three codes are not as 0115 made them; nothing applied';
   end if;
 
   -- e. One owner for every table and function this file changes, which the applier is or inherits from (CREATE OR
@@ -558,12 +559,12 @@ begin
     into found_absent, missing;
   if found_absent then
     raise exception using errcode = '42501',
-      message = format('0209: these are not owned by %s, the owner of auth.roles: %s',
+      message = format('0174: these are not owned by %s, the owner of auth.roles: %s',
         coalesce(pg_get_userbyid(owner_oid), 'nobody'), missing);
   end if;
   if not (applier = owner_oid or pg_has_role(applier, owner_oid, 'USAGE')) then
     raise exception using errcode = '42501',
-      message = format('0209: %s must own, or inherit from, %s', current_user, pg_get_userbyid(owner_oid));
+      message = format('0174: %s must own, or inherit from, %s', current_user, pg_get_userbyid(owner_oid));
   end if;
 
   select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text, ','
@@ -592,7 +593,7 @@ begin
   -- H3 the fence: its live definition with the one rule after its last check.
   source := pg_get_functiondef(to_regprocedure(fence));
   if (length(source) - length(replace(source, fence_anchor, ''))) / length(fence_anchor) <> 1 then
-    raise exception using errcode = '55000', message = '0209: the fence does not end as 0115 made it; nothing applied';
+    raise exception using errcode = '55000', message = '0174: the fence does not end as 0115 made it; nothing applied';
   end if;
   execute replace(source, fence_anchor, fence_anchor || fence_rule);
 
@@ -602,7 +603,7 @@ begin
     if (select count(*) from regexp_matches(source, invitable_form, 'g')) <> (entry->>'i')::integer
        or (select count(*) from regexp_matches(source, r1_form, 'g')) <> (entry->>'r1')::integer then
       raise exception using errcode = '55000',
-        message = '0209: ' || (entry->>'f') || ' does not name the roles as 0001-0153 do; nothing applied';
+        message = '0174: ' || (entry->>'f') || ' does not name the roles as 0001-0153 do; nothing applied';
     end if;
     replaced := source;
     if (entry->>'i')::integer = 1 then
@@ -636,14 +637,14 @@ begin
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   values (correlation, 'system', 'auth.role.add', 'success', 'role', chw_role, 'healthcare-operations', reason_text,
-          'migration', 'hid-0209', jsonb_build_object('roleCode', chw_role, 'permissionCodes', to_jsonb(role_codes),
-            'migration', '0209', 'decision', decision));
+          'migration', 'hid-0174', jsonb_build_object('roleCode', chw_role, 'permissionCodes', to_jsonb(role_codes),
+            'migration', '0174', 'decision', decision));
   insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
     reason, provenance, source_system, details)
   select correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', reason_text, 'migration',
-         'hid-0209', jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0209', 'decision', decision)
+         'hid-0174', jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
+           'migration', '0174', 'decision', decision)
     from auth.role_permissions grant_row
    where grant_row.role_code = chw_role
    order by grant_row.permission_code collate "C";
@@ -656,7 +657,7 @@ begin
                          from auth.role_permissions grant_row where grant_row.role_code = 'outreach_volunteer')
      or (select count(*) from auth.role_permissions grant_row where grant_row.role_code = chw_role) <> 3
      or not exists (select 1 from auth.roles role_row where role_row.code = chw_role and role_row.active) then
-    raise exception using errcode = '55000', message = '0209: post-check failed: the role and its three rows';
+    raise exception using errcode = '55000', message = '0174: post-check failed: the role and its three rows';
   end if;
   if (select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text,
                         ',' order by grant_row.role_code collate "C", grant_row.permission_code collate "C")
@@ -664,7 +665,7 @@ begin
      is distinct from rows_before
      or (select string_agg(to_jsonb(role_row)::text, ',' order by role_row.code collate "C")
            from auth.roles role_row where role_row.code <> chw_role) is distinct from roles_before then
-    raise exception using errcode = '55000', message = '0209: post-check failed: another role or role row changed';
+    raise exception using errcode = '55000', message = '0174: post-check failed: another role or role row changed';
   end if;
   -- The fence: the old body with exactly the one rule, at its pinned md5; owner, ACL, SECURITY DEFINER, volatility
   -- and settings unchanged; its trigger still enabled and calling it; auth.account_roles' 4 triggers.
@@ -684,7 +685,7 @@ begin
                        and trigger_row.tgenabled = 'O' and trigger_row.tgfoid = to_regprocedure(fence))
      or (select count(*) from pg_trigger trigger_row
           where trigger_row.tgrelid = 'auth.account_roles'::regclass and not trigger_row.tgisinternal) <> 4 then
-    raise exception using errcode = '55000', message = '0209: post-check failed: the fence';
+    raise exception using errcode = '55000', message = '0174: post-check failed: the fence';
   end if;
   -- Each function is its old body with exactly the insertions (the same replacements applied to the old body give
   -- the new one; taking the role out and turning the singleton lists back gives the old one), the role appears exactly
@@ -715,7 +716,7 @@ begin
       or proc.provolatile::text is distinct from before_state->(fn.value->>'f')->>'volatile'
       or coalesce(proc.proconfig::text, '') is distinct from before_state->(fn.value->>'f')->>'config';
   if missing is not null or applied_functions <> 7 then
-    raise exception using errcode = '55000', message = '0209: post-check failed: ' || coalesce(missing, 'the functions');
+    raise exception using errcode = '55000', message = '0174: post-check failed: ' || coalesce(missing, 'the functions');
   end if;
   -- What staff_invitable_roles answers: the role last at hospitals and clinics (and 'other' with ehr or migrate),
   -- never at a laboratory, a pharmacy or anything else.
@@ -730,7 +731,7 @@ begin
      or chw_role = any(identity.staff_invitable_roles('other', 'pharmacy'))
      or chw_role = any(identity.staff_invitable_roles('other', 'outreach'))
      or chw_role = any(identity.staff_invitable_roles('other', null)) then
-    raise exception using errcode = '55000', message = '0209: post-check failed: identity.staff_invitable_roles';
+    raise exception using errcode = '55000', message = '0174: post-check failed: identity.staff_invitable_roles';
   end if;
   -- The two checks: validated, the values found plus the role.
   if (select pg_get_constraintdef(constraint_row.oid) from pg_constraint constraint_row
@@ -750,13 +751,13 @@ begin
              from unnest(unlicensed_after) with ordinality v(value, ord))
        || '])) AND (licence_body = identity.staff_role_licence_body(role_code)) '
        || 'AND identity.licence_number_valid(licence_number))))' then
-    raise exception using errcode = '55000', message = '0209: post-check failed: the invitation role checks';
+    raise exception using errcode = '55000', message = '0174: post-check failed: the invitation role checks';
   end if;
   -- The 4 audit rows, as the system actor with no account, membership, facility or patient.
   if (select count(*) from audit.events event_row
        where event_row.correlation_id = correlation and event_row.actor_type = 'system'
          and event_row.actor_account_id is null and event_row.actor_membership_id is null
-         and event_row.facility_id is null and event_row.patient_id is null and event_row.source_system = 'hid-0209'
+         and event_row.facility_id is null and event_row.patient_id is null and event_row.source_system = 'hid-0174'
          and event_row.provenance = 'migration') <> 4
      or (select count(*) from audit.events event_row
           where event_row.correlation_id = correlation and event_row.action = 'auth.role.add'
@@ -765,9 +766,9 @@ begin
           where event_row.correlation_id = correlation and event_row.action = 'auth.role-permission.add'
             and event_row.resource_type = 'role-permission'
             and event_row.resource_id in (select chw_role || '/' || code from unnest(role_codes) code)) <> 3 then
-    raise exception using errcode = '55000', message = '0209: post-check failed: the audit rows';
+    raise exception using errcode = '55000', message = '0174: post-check failed: the audit rows';
   end if;
 
-  raise notice '0209: role community_health_worker (Outreach only: outreach.campaign.read, outreach.registration.read, outreach.registration.write), invitable at hospitals and clinics with no licence, the fence''s hospital-only rule, 4 audit rows.';
+  raise notice '0174: role community_health_worker (Outreach only: outreach.campaign.read, outreach.registration.read, outreach.registration.write), invitable at hospitals and clinics with no licence, the fence''s hospital-only rule, 4 audit rows.';
 end
-$chw0209$;
+$chw0174$;

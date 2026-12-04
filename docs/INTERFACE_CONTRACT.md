@@ -4168,7 +4168,7 @@ POST /api/v1/outreach/registration-cases/campaigns/:campaignId/members # outreac
 **members** (`{ membershipId, role: enumerator | health_worker | admin }`)
 - Who can be a member: any active staff membership at the campaign's
   facility (the admins' `staff` list). At a hospital or clinic that includes,
-  since CHW-1 (0209), a community health worker (`community_health_worker`,
+  since CHW-1 (0174), a community health worker (`community_health_worker`,
   the volunteer's three codes). The member roles are not tied to staff roles:
   nothing stops an admin from adding a community health worker as `admin`
   (who then sees the facility's staff list above); the screens offer it
@@ -5467,7 +5467,7 @@ memberships whose permissions fit the product of the site:
 | `lab.` | `lab.work-item.read`, `lab.work-item.accept` (lab roles), or `organization.manage` (an administrator) |
 | `pharmacy.` | `pharmacy.work-item.read`, `pharmacy.dispensing.read` (pharmacy roles), or `organization.manage` |
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
-| `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles: `outreach_organiser` and `outreach_volunteer` at outreach groups, and, since CHW-1 (0209), `community_health_worker` at hospitals and clinics), or `organization.manage` |
+| `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles: `outreach_organiser` and `outreach_volunteer` at outreach groups, and, since CHW-1 (0174), `community_health_worker` at hospitals and clinics), or `organization.manage` |
 
 The billing roles (cashier and billing officer, 0157) hold none of these
 codes. They have their own rule, "Billing roles follow the facility's type"
@@ -5483,7 +5483,7 @@ pharmacy and outreach reading codes for their own hospital work (0018, 0023,
 site of its own organisation. Lab staff, pharmacists, outreach organisers and
 volunteers, and the account-only outreach session are unchanged. Outreach
 roles now include a hospital role: a hospital's or clinic's membership that
-holds only `community_health_worker` (CHW-1, 0209: the volunteer's three
+holds only `community_health_worker` (CHW-1, 0174: the volunteer's three
 codes, no `ehr.encounter.write`) fits `outreach.` only; one that holds it
 beside a clinical role (doctor, clinician, nurse, receptionist) is a hospital
 clinical membership and fits `ehr.` and `migrate.` only, as before (no gate
@@ -9636,7 +9636,7 @@ amendment on #258, for the owner to confirm at signing.
 - **Not a staff role:** the codes are never offered for invitation, never
   granted at support's review and never added or removed through SX-4
   (`STAFF_ROLES` and 0139's lists stay the five hospital roles, and since
-  CHW-1 (0209) the community health worker; requests
+  CHW-1 (0174) the community health worker; requests
   naming them answer 400 `VALIDATION_FAILED`). A staff profile (the Staff
   page's `members[].roles`, support's staff view) lists them, and the
   website shows the labels above. Neither ever becomes the membership's own
@@ -11452,7 +11452,7 @@ exactly these fields:
 
 | Field | Rule |
 |---|---|
-| `role` | `doctor`, `nurse`, `lab`, `pharmacist`, `receptionist` or (CHW-1, 0209) `community_health_worker`, and one of the facility's invitable roles (`inviteOptions.roles` of `GET /identity/facility-staff`). While `COMMUNITY_HEALTH_WORKER_ENABLED` is off, `community_health_worker` is refused 400 `STAFF_INVITATION_ROLE_NOT_ALLOWED` before the password. |
+| `role` | `doctor`, `nurse`, `lab`, `pharmacist`, `receptionist` or (CHW-1, 0174) `community_health_worker`, and one of the facility's invitable roles (`inviteOptions.roles` of `GET /identity/facility-staff`). While `COMMUNITY_HEALTH_WORKER_ENABLED` is off, `community_health_worker` is refused 400 `STAFF_INVITATION_ROLE_NOT_ALLOWED` before the password. |
 | `licenceBody`, `licenceNumber` | The role's own licence: MDCN (doctor), NMCN (nurse), MLSCN (lab), PCN (pharmacist), with a number of 3-100 characters. The front desk and the community health worker send neither. Today's invitation rule. |
 | `attested` | `true`: the administrator vouches for the licence. |
 | `reason` | 8-500 characters. |
@@ -11495,7 +11495,7 @@ platform administrator works).
   `regulator_register`, `in_person`, `officer_match`, `cac_registered_contact`
   or `other`. The front desk and the community health worker send none.
 - Any facility. The roles allowed are those of the organisation's recorded
-  kinds (a hospital or clinic: all five, and since 0209 the community health
+  kinds (a hospital or clinic: all five, and since 0174 the community health
   worker; a laboratory: `lab` and `receptionist`; a pharmacy: `pharmacist`
   and `receptionist`; none recorded: a hospital). None at an outreach group's
   facility (support's add answers 400 `STAFF_INVITATION_ROLE_NOT_ALLOWED`
@@ -11653,7 +11653,7 @@ EXECUTE to the Identity runtime only. The idempotency keys are kept in
 accepts support's methods (with no attesting membership, review or
 invitation) and a new attestation text, `platform-staff-role-v1`.
 
-## CHW-1. The community health worker role (migration 0209, provisional; not live until signed)
+## CHW-1. The community health worker role (release J, migration 0174; not live until signed)
 
 Akos N-2 (the role table's Outreach row). Owner decision Q130 A (19 November
 2026): a new Outreach-only role for field health workers at hospitals and
@@ -11663,7 +11663,7 @@ the design note's recommended answers (hid-system #258, comment 7192282694),
 which the owner has not answered yet: no registration number is recorded in
 this release; export, campaign scope and mixed memberships stay as today; 0086's
 single "Change role" does not offer the role. Nothing changes for anyone until
-0209 is applied and `COMMUNITY_HEALTH_WORKER_ENABLED` is turned on.
+0174 is applied and `COMMUNITY_HEALTH_WORKER_ENABLED` is turned on.
 
 ### The role
 
@@ -11715,7 +11715,7 @@ single "Change role" does not offer the role. Nothing changes for anyone until
 ### The setting `COMMUNITY_HEALTH_WORKER_ENABLED` (identity-api)
 
 `true` or `false` exactly (anything else refuses to start), default `false`.
-While it is off, even after 0209 applies:
+While it is off, even after 0174 applies:
 
 - `GET /identity/facility-staff` leaves `community_health_worker` out of
   `inviteOptions.roles` (the database lists it; Identity filters it);
@@ -11725,7 +11725,7 @@ While it is off, even after 0209 applies:
   its usual denied row;
 - removing the role is always allowed.
 
-Turn it on only once 0209 is applied and the website's screens for the role
+Turn it on only once 0174 is applied and the website's screens for the role
 ship. In AWS it is `HID_COMMUNITY_HEALTH_WORKER_ENABLED` at synth time
 (`infra/aws`, `environmentSettingVariables`; passed to identity-api only,
 `false` unless `true` is given, anything else refuses to synthesize). With
@@ -11783,11 +11783,11 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
 | 403 | `OUTREACH_CAMPAIGN_ADMIN_REQUIRED` | (today's, section 40) | Managing a campaign |
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | (today's, section 48) | Another campaign's registration |
 
-### Database (0209)
+### Database (0174)
 
 - One `auth.roles` row, three `auth.role_permissions` rows, and 4 audit rows
   as the system actor (`auth.role.add` and three `auth.role-permission.add`,
-  correlation `0209-community-health-worker-role`, source `hid-0209`).
+  correlation `0174-community-health-worker-role`, source `hid-0174`).
 - The fence's one rule (above).
 - `identity.staff_invitable_roles` and six role functions
   (`staff_invitation_fields_valid`, `attach_invited_member`,
@@ -11797,7 +11797,7 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   invitable list and to the front desk's unlicensed group; owner, grants,
   SECURITY DEFINER and `search_path` unchanged. Tolerant of Billing's 0162 and
   Dental's 0194 (applies before or after them; 0162 as cut on its branch
-  refuses after 0209, as it does after 0194). The tolerance is bounded: each
+  refuses after 0174, as it does after 0194). The tolerance is bounded: each
   role another lane appended must be named by the invitation role check
   after the front desk, be an active role, and not be a role of 0001-0153 or
   a platform, outreach or organisation administrator role; every role in a
@@ -11813,10 +11813,10 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
 ### Release order
 
 Deploy identity-api with CHW-1 (setting off) and notification-api with CHW-1
-before applying 0209, so that the role is never offered by an identity-api
+before applying 0174, so that the role is never offered by an identity-api
 that does not know it. Quality's 0198 gives `quality.incident.report` to every
 active role in `staff_invitable_roles('hospital', 'ehr')` not in its
-`v_never`; if 0198 applies after 0209, `community_health_worker` must be added
+`v_never`; if 0198 applies after 0174, `community_health_worker` must be added
 to `v_never` or it gains a fourth code (open).
 
 ## SX-8. Keep the open patient across a reload (Release B, migration 0140; not live until signed)

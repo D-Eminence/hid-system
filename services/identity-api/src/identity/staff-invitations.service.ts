@@ -181,7 +181,7 @@ export class StaffInvitationsService {
    */
   async create(context: DataAccessContext, request: HidRequest, input: CreateStaffInvitationDto, idempotencyKey: string) {
     this.requireSelfService(context.actor.facility, 'reviewed');
-    // CHW-1 (0209): a role held back by its setting is not invitable yet, whatever the facility.
+    // CHW-1 (0174): a role held back by its setting is not invitable yet, whatever the facility.
     if (!staffRoleOfferedNow(input.role)) throw staffRefusal('STAFF_INVITATION_ROLE_NOT_ALLOWED');
     await this.assertOpen('staff');
     const key = this.requireKey('staff');

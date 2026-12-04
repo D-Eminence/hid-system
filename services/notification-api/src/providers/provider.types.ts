@@ -165,7 +165,7 @@ export function emergencyContactAlertContent(input: {
  * The lower-case role label a staff invitation names (P4b, SPEC 4.2): the
  * roles a self-signed-up facility may invite, as identity-api's
  * STAFF_ROLE_LABELS: the billing roles cashier and billing officer (0157,
- * BILL-5) and the community health worker (CHW-1, 0209, at hospitals and
+ * BILL-5) and the community health worker (CHW-1, 0174, at hospitals and
  * clinics) among them. No other role can be sent.
  */
 export const STAFF_ROLE_LABELS = {
@@ -203,7 +203,7 @@ const STAFF_SITE_ORIGINS: Readonly<Record<'staging' | 'production', Readonly<Rec
  * The staff site a facility role works on, as the website's staffSiteForRole
  * (D-Eminence/health productHostname.ts): laboratory scientists on lab,
  * pharmacists on pharmacy, outreach volunteers and community health workers
- * (CHW-1, 0209: an Outreach-only role, refused on ehr. by the product gate)
+ * (CHW-1, 0174: an Outreach-only role, refused on ehr. by the product gate)
  * on outreach, everyone else on ehr. The invitation is opened and accepted
  * there, and the new member signs in there.
  */

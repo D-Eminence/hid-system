@@ -180,7 +180,7 @@ const accounts = {
   pharmacist: account('pharmacist', [membership(PHARMACY, 'pharmacist')]),
   organiser: account('outreach-organiser', [membership(OUTREACH_GROUP, 'outreach_organiser')]),
   volunteer: account('outreach-volunteer', [membership(OUTREACH_GROUP, 'outreach_volunteer')]),
-  // CHW-1 (0209, Q130 A): a hospital and a clinic membership holding only community_health_worker.
+  // CHW-1 (0174, Q130 A): a hospital and a clinic membership holding only community_health_worker.
   communityHealthWorker: account('community-health-worker', [membership(HOSPITAL, 'community_health_worker')]),
   clinicCommunityHealthWorker: account('clinic-community-health-worker',
     [membership(CLINIC, 'community_health_worker', { organizationType: 'clinic' })]),
@@ -346,7 +346,7 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
     expect(holders('lab.work-item.accept')).toEqual(['clinician', 'doctor', 'lab', 'nurse']);
     expect(holders('pharmacy.work-item.read')).toEqual(['clinician', 'nurse', 'pharmacist', 'work_list_reader']);
     expect(holders('pharmacy.dispensing.read')).toEqual(['admin', 'clinician', 'doctor', 'nurse', 'pharmacist']);
-    // CHW-1 (0209, Q130 A): the community health worker holds the volunteer's three outreach codes.
+    // CHW-1 (0174, Q130 A): the community health worker holds the volunteer's three outreach codes.
     expect(holders('outreach.registration.read')).toEqual(['admin', 'clinician', 'community_health_worker', 'nurse',
       'org_admin', 'org_admin_awaiting_review', 'outreach_organiser', 'outreach_volunteer', 'receptionist']);
     expect(holders('outreach.campaign.read')).toEqual(['admin', 'clinician', 'community_health_worker', 'nurse',
@@ -430,7 +430,7 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
 
   it.each([
     ['lab', ['lab']], ['pharmacist', ['pharmacy']], ['outreach_organiser', ['outreach']], ['outreach_volunteer', ['outreach']],
-    // CHW-1 (0209): a hospital's community health worker fits outreach. only, as the volunteer.
+    // CHW-1 (0174): a hospital's community health worker fits outreach. only, as the volunteer.
     ['community_health_worker', ['outreach']],
   ] as const)('a %s membership fits %j only (unchanged)', (role, expected) => {
     const facility = assignment([role], permissionsOf(role));
@@ -602,7 +602,7 @@ const MATRIX: [string, Account, Record<StaffProduct, Expectation>][] = [
   ['pharmacist', accounts.pharmacist, only('pharmacy')],
   ['outreach organiser', accounts.organiser, only('outreach')],
   ['outreach volunteer', accounts.volunteer, only('outreach')],
-  // CHW-1 (0209): a hospital (or clinic) membership holding only community_health_worker opens outreach. and is
+  // CHW-1 (0174): a hospital (or clinic) membership holding only community_health_worker opens outreach. and is
   // refused with 403 PRODUCT_NOT_AUTHORISED on ehr., lab., pharmacy. and migrate.
   ['community health worker at a hospital', accounts.communityHealthWorker, only('outreach')],
   ['community health worker at a clinic', accounts.clinicCommunityHealthWorker, only('outreach')],
@@ -676,7 +676,7 @@ describe('POST /auth/login on each product site (Q88-1, Q88-2)', () => {
       details: { reason: expected.toLowerCase(), product: productForOrigin(origin) } }));
   });
 
-  // CHW-1 (0209, owner decision Q130 A; the planned contract's test): a hospital membership holding only
+  // CHW-1 (0174, owner decision Q130 A; the planned contract's test): a hospital membership holding only
   // community_health_worker resolves on outreach. with exactly the volunteer's three codes, and gets 403
   // PRODUCT_NOT_AUTHORISED on ehr., lab., pharmacy. and migrate. A membership holding it beside a clinical role
   // (nurse) is a hospital clinical membership and is refused on outreach. (the design note's default: no gate change).

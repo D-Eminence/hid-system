@@ -370,7 +370,7 @@ describe('facility staff routes over HTTP', () => {
       expect(notification.deliverStaffInvitation).toHaveBeenCalledTimes(1);
     });
 
-    // CHW-1 (0209): a community health worker is invited with no licence. While COMMUNITY_HEALTH_WORKER_ENABLED is off
+    // CHW-1 (0174): a community health worker is invited with no licence. While COMMUNITY_HEALTH_WORKER_ENABLED is off
     // (the default) the invitation is refused 400 STAFF_INVITATION_ROLE_NOT_ALLOWED before the password and the database.
     it('invites a community health worker only while COMMUNITY_HEALTH_WORKER_ENABLED is on, with no licence', async () => {
       const chw = { ...invite, role: 'community_health_worker' };

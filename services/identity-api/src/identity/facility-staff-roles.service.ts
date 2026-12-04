@@ -85,7 +85,7 @@ export class FacilityStaffRolesService {
     });
     try {
       this.invitations.requireSelfService(context.actor.facility, 'reviewed');
-      // CHW-1 (0209): a role held back by its setting cannot be added yet (refused and audited like any refusal).
+      // CHW-1 (0174): a role held back by its setting cannot be added yet (refused and audited like any refusal).
       if (!staffRoleOfferedNow(input.role)) throw staffRoleRefusal('STAFF_INVITATION_ROLE_NOT_ALLOWED');
       await this.invitations.assertOpen('staff');
       await this.reauthentication.confirm(context.actor, input.currentPassword, request);
@@ -127,7 +127,7 @@ export class FacilityStaffRolesService {
       facilityId, membershipId, expectedVersion, role: input.role, licenceBody: licence.body,
       licenceNumber: licence.number, verificationMethod: method, attested: input.attested, reason: input.reason,
     });
-    // CHW-1 (0209): a role held back by its setting cannot be added yet, by support either.
+    // CHW-1 (0174): a role held back by its setting cannot be added yet, by support either.
     if (!staffRoleOfferedNow(input.role)) throw staffRoleRefusal('STAFF_INVITATION_ROLE_NOT_ALLOWED');
     return this.database.withPlatformTransaction(context, async (client) => {
       let row: RoleChangeRow | undefined;

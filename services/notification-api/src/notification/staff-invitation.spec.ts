@@ -78,7 +78,7 @@ describe('Facility staff invitation email (P4b)', () => {
       }
     });
 
-    it('labels exactly the invitable roles: the billing roles of 0157 and the community health worker (CHW-1, 0209) too', () => {
+    it('labels exactly the invitable roles: the billing roles of 0157 and the community health worker (CHW-1, 0174) too', () => {
       expect(STAFF_ROLE_LABELS).toEqual({ doctor: 'doctor', nurse: 'nurse', lab: 'laboratory scientist',
         pharmacist: 'pharmacist', receptionist: 'receptionist', cashier: 'cashier', billing_officer: 'billing officer',
         community_health_worker: 'community health worker' });
@@ -161,7 +161,7 @@ describe('Facility staff invitation email (P4b)', () => {
       ['development', 'doctor', 'http://localhost:5173'],
       ['production', 'cashier', 'https://ehr.healthidentitydirectory.com'],
       ['production', 'billing_officer', 'https://ehr.healthidentitydirectory.com'],
-      // CHW-1 (0209): the community health worker works on outreach.
+      // CHW-1 (0174): the community health worker works on outreach.
       ['production', 'community_health_worker', 'https://outreach.healthidentitydirectory.com'],
       ['staging', 'community_health_worker', 'https://outreach.staging.healthidentitydirectory.com'],
     ] as const)('delivers by email in %s for a %s with the link on %s, the stable key and Novu\'s response shape',

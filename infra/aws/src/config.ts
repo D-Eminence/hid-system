@@ -77,8 +77,8 @@ export interface HidEnvironmentConfig {
   readonly staffOpenPatientEnabled: boolean;
   // Off unless HID_COMMUNITY_HEALTH_WORKER_ENABLED=true at synth time:
   // identity-api then offers and accepts the community health worker role
-  // (CHW-1, 0209) in invitations and SX-4's add. Synthesize true only once
-  // 0209 is applied and the website's screens for the role ship. To hide the
+  // (CHW-1, 0174) in invitations and SX-4's add. Synthesize true only once
+  // 0174 is applied and the website's screens for the role ship. To hide the
   // role again, synthesize false (removing the role stays allowed).
   readonly communityHealthWorkerEnabled: boolean;
 }
@@ -205,7 +205,7 @@ export interface EnvironmentSettings {
   staffFacilitySelectionMode?: string | undefined;
   /** HID_STAFF_OPEN_PATIENT_ENABLED: true or false (default false). SX-8, Release B. */
   staffOpenPatientEnabled?: string | undefined;
-  /** HID_COMMUNITY_HEALTH_WORKER_ENABLED: true or false (default false). CHW-1, 0209. */
+  /** HID_COMMUNITY_HEALTH_WORKER_ENABLED: true or false (default false). CHW-1, 0174. */
   communityHealthWorkerEnabled?: string | undefined;
 }
 

@@ -370,7 +370,7 @@ describe('SX-4 routes over HTTP', () => {
     });
   });
 
-  // CHW-1 (0209): the community health worker is added and removed like the front desk (no licence, no method). While
+  // CHW-1 (0174): the community health worker is added and removed like the front desk (no licence, no method). While
   // COMMUNITY_HEALTH_WORKER_ENABLED is off (the default) an add naming it is refused 400
   // STAFF_INVITATION_ROLE_NOT_ALLOWED before the database (the administrator's with its denied row, before the
   // password), by support too; a remove always passes, so a role given while the setting was on can be taken away.

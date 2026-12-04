@@ -9,19 +9,19 @@
  */
 
 // BILL-5 (0157): cashier and billing_officer are staff roles too, with no licence (like the front desk).
-// CHW-1 (0209, owner decision Q130 A): community_health_worker is a staff role with no licence, like the front desk,
+// CHW-1 (0174, owner decision Q130 A): community_health_worker is a staff role with no licence, like the front desk,
 // invitable at hospitals and clinics only (the database's list puts it last). While COMMUNITY_HEALTH_WORKER_ENABLED is
 // off it is neither offered nor accepted for invitations and SX-4's add (staffRoleOffered).
 export const STAFF_ROLES = ['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer',
   'community_health_worker'] as const;
 export type StaffRole = typeof STAFF_ROLES[number];
 
-/** The community health worker (CHW-1, 0209): an Outreach-only role at hospitals and clinics. */
+/** The community health worker (CHW-1, 0174): an Outreach-only role at hospitals and clinics. */
 export const COMMUNITY_HEALTH_WORKER_ROLE = 'community_health_worker' as const;
 
 /**
  * The roles 0086's single "Change role" (identity.change_facility_staff_role) offers: every staff role but the
- * community health worker, which 0209 leaves to SX-4's add and remove (the database refuses it there too).
+ * community health worker, which 0174 leaves to SX-4's add and remove (the database refuses it there too).
  */
 export const CHANGEABLE_STAFF_ROLES = STAFF_ROLES.filter((role) => role !== COMMUNITY_HEALTH_WORKER_ROLE);
 
@@ -142,10 +142,10 @@ export function licenceNumberAcceptable(normalized: string): boolean {
 }
 
 /**
- * CHW-1 (0209): whether a role may be offered and given now. Every role is, but the community health worker only while
+ * CHW-1 (0174): whether a role may be offered and given now. Every role is, but the community health worker only while
  * COMMUNITY_HEALTH_WORKER_ENABLED is on: while it is off (the default) Identity leaves the role out of the Staff page's
  * inviteOptions.roles and refuses an invitation or an SX-4 add naming it with 400 STAFF_INVITATION_ROLE_NOT_ALLOWED,
- * so the role stays hidden even after 0209 applies (the planned contract: "Before this ships, do not show the role
+ * so the role stays hidden even after 0174 applies (the planned contract: "Before this ships, do not show the role
  * anywhere"). Removing the role is always allowed.
  */
 export function staffRoleOffered(role: string, switches: { communityHealthWorkerEnabled: boolean }): boolean {

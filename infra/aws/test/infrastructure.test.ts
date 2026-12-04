@@ -147,7 +147,7 @@ test('environment names are typed and production is multi-AZ', () => {
   assert.equal(environmentConfig('staging', { stagingMode: 'economy', staffOpenPatientEnabled: 'false' }).staffOpenPatientEnabled, false);
   assert.equal(environmentConfig('production', { staffOpenPatientEnabled: 'true' }).staffOpenPatientEnabled, true);
   assert.equal(environmentSettingsFrom({ HID_STAFF_OPEN_PATIENT_ENABLED: 'true' }).staffOpenPatientEnabled, 'true');
-  // CHW-1 (0209): the community health worker role offered by identity-api.
+  // CHW-1 (0174): the community health worker role offered by identity-api.
   // Off unless true is given at synth time; anything else refuses to synthesize.
   for (const invalid of ['on', 'TRUE', 'True', ' true', 'true ', '', '1', 'yes']) {
     assert.throws(() => environmentConfig('staging', { stagingMode: 'economy', communityHealthWorkerEnabled: invalid }),
@@ -768,7 +768,7 @@ test('the open patient setting (SX-8, 0140) is passed to identity-api only, fals
   }
 });
 
-test('the community health worker setting (CHW-1, 0209) is passed to identity-api only, false unless true is given', () => {
+test('the community health worker setting (CHW-1, 0174) is passed to identity-api only, false unless true is given', () => {
   const cases: Array<[typeof regional, string]> = [
     [regional, 'false'], [stagingRegional, 'false'], [fidelityRegional, 'false'], [sleepRegional, 'false'],
     [qoreIdStagingRegional, 'false'], [openPatientRegional, 'false'], [communityHealthWorkerRegional, 'true'],

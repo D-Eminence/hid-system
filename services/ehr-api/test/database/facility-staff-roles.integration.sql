@@ -26,7 +26,7 @@
 --      allowed at a governed one, where a remove revokes its own-facility
 --      grant as the system actor), a facility under review, replay and
 --      reuse, remove with replay, its read;
---   4x. the community health worker (0209): added and removed with no
+--   4x. the community health worker (0174): added and removed with no
 --      licence, method or attestation at a hospital and a governed hospital
 --      (refused with a licence, or a licence number alone), refused at a
 --      laboratory, left as a member's only role;
@@ -972,7 +972,7 @@ begin
   end;
 end $$;
 
--- 4x. The community health worker (0209, CHW-1, Q130 A): added and removed
+-- 4x. The community health worker (0174, CHW-1, Q130 A): added and removed
 -- like the front desk (no licence, no method, no attestation), only where
 -- the facility invites it (a hospital, a governed hospital), never at a
 -- laboratory; a member can be left holding it alone. Undone afterwards
