@@ -321,7 +321,8 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   linux/arm64 (QEMU) and linux/amd64; its `docker export` equals the pinned layers
   less the 29 deleted paths, with every kept path's type, mode, owner and content
   unchanged; no ELF in the reconstructed identity-api filesystem needs a removed
-  library; `scripts/assess-production-runtime.py` admitted the stripped arm64 image
+  library; `scripts/assess-production-runtime.py`, run on a hand-written raw scan
+  (no Syft or Grype run was possible here), admitted the stripped arm64 image
   with argon2 against the three remaining findings and refused a libssl3t64
   finding, a deb13u4 libc6 finding and the same base without the strip
   (inventory changed). Node 22.23.5 in the stripped image, as uid 65532 with no
@@ -333,7 +334,14 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   image-level re-check: it builds and scans all twelve Node images and the gate
   refuses any changed ELF or any High row the three entries do not cover. Once it
   merges, live images still on `af2e7dd3...` no longer match the assessment, so the
-  daily rescan reports them until the release deploys the new images. A staging
+  daily rescan reports them until the release deploys the new images.
+  **Rollback after this release:** the assessment no longer covers release K's
+  `af2e7dd3...` images (277 base ELFs against 283, and no libssl3t64 entries). A
+  rollback to K's images still passes, because it re-checks only the receipts'
+  hashes, and the daily rescan then reports them. The recovery is to restore #393's
+  `security/production-runtime-assessment.json` (its findings and `elf_inventory`,
+  valid under Q303 A until 2027-01-02) in the same change as the rollback.
+  A staging
   deploy must also pass the ECS health checks and a migration `RunTask` with the
   new images (the production task definitions are in `infra/terraform` on `dev`,
   not in this tree).
@@ -343,6 +351,16 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   filesystem may still list libssl3t64, zlib1g and libzstd1. Those rows are
   not in the image filesystem and nothing loads them at run time; the release gate's
   Syft and Grype scan the squashed filesystem.
+
+**4 December 2026: Debian fixed the libssl3t64 findings (DSA-6682-1).** DSA-6682-1
+ships openssl 3.5.10-1~deb13u1 for trixie and fixes all nine libssl3t64 CVEs (checked
+on the Debian security tracker by Rahman, 4 Dec). No Distroless `nodejs22-debian13`
+digest carries 3.5.10 yet: the digest above still has 3.5.9-1~deb13u1. This changes
+nothing in the images, because Q304 A removes libssl3t64 from them. It does end Q303 A's
+monthly renewal ("until a permanent fix ships"): the libssl3t64 entries are not renewed
+after this change is released, or after a repin to a Distroless digest with 3.5.10,
+whichever comes first. Until then the entries renewed to 2027-01-02 stand for release
+K's `af2e7dd3...` images.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
