@@ -506,7 +506,8 @@
 -- and at 215 and 2,015 also with marks and withdrawals (63 events at
 -- 2,015). ab3c698e's query gives more rows:
 -- it holds back sensitive names and codes only, not a critical result, and
--- does not ask for a finished visit. The target, the page within 1.5 times
+-- does not ask for a finished visit. In these fixtures about 1 result in 20
+-- is gated. The target, the page within 1.5 times
 -- ab3c698e's, holds at 615 and 2,015 results, not at 215 (1.84 times):
 -- there the gate for 201 ids alone, about 0.63 s (about 3 ms an id), is
 -- most of ab3c698e's whole page. That is Ola's call (S2). The clinician's
@@ -518,6 +519,34 @@
 -- | 2,015   | 4,260 / 42,880 (11)            | 3,892 / 42,311 (11)          |
 -- Its longest page took 4.4 s (2,015, analysed); the target was well under
 -- 15 s.
+-- A patient whose results are mostly sensitive (the re-review of 4
+-- December: the chronic patient this feature is for) is far slower. Each
+-- gated, unmarked candidate is gated in full (its visit read) and then
+-- hidden, so a page takes many candidates. Measured the same way on this
+-- tree (4 December; the gate and the page as above), with every second
+-- result ("50%") or nine in ten ("90%") an unmarked "HIV 1 RNA viral load",
+-- in ms (page 1: median of three, its statements in brackets; snapshot:
+-- its pages in brackets):
+-- | Results, sensitive | Page 1: this / ab3c698e | Snapshot: this / ab3c698e |
+-- Analysed:
+-- | 615, 50%           | 3,739 (2) / 1,393       | 5,316 (2) / 2,430 (2)     |
+-- | 615, 90%           | 4,559 (2) / 623         | 4,636 (1) / 624 (1)       |
+-- | 2,015, 50%         | 6,745 (2) / 4,359       | 32,440 (5) / 21,143 (6)   |
+-- | 2,015, 90%         | 18,316 (3) / 1,906      | 18,200 (1) / 3,408 (2)    |
+-- Never analysed:
+-- | 615, 50%           | 3,910 (2) / 54,883      | 5,352 (2) / 86,613 (2)    |
+-- | 615, 90%           | 4,767 (2) / 11,458      | 4,610 (1) / 11,275 (1)    |
+-- | 2,015, 50%         | 5,458 (2) / 4,530       | 25,684 (5) / 20,058 (6)   |
+-- | 2,015, 90%         | 16,726 (3) / 2,055      | 16,740 (1) / 3,376 (2)    |
+-- Analysed, the target is missed by 1.55 to 9.6 times. At 2,015 results, 90%
+-- sensitive, page 1 is three statements of 225, 1,608 and 180 candidates
+-- (3.2, 12.2 and 3.0 s; the second near lab-api's 15 s statement timeout,
+-- lab-api's database.service.ts:197). ehr-api's Lab call times out at 10 s
+-- (ehr-api's integrations/lab-api.service.ts:11), and the patient chat then
+-- leaves out every Lab result as unavailable (patient-evidence.service.ts:
+-- 86-92), the marked ones too: that patient's chat would carry no Lab
+-- result at all, where ab3c698e's query answers in about 2 s. This is Ola's
+-- call (S2); the design above is unchanged until she makes it.
 --
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
