@@ -183,7 +183,7 @@ const acceptedMigrations = new Map([
   // ID-8a (merge requests and the review list), 0172 in release J (#258), unsigned.
   ['0172_patient_merge_requests.sql', 'f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197'],
   // ID-8b (a merge links two records), 0173 in release J (#258), unsigned.
-  ['0173_patient_merge_link.sql', '3812927dd353e78bbd97b9f3a3267272b8e15514cfcbc8d6a90488d11b3d0a40'],
+  ['0173_patient_merge_link.sql', 'a797a36ea8f5ae6d41e98dee8ff8150bec0a35830dacc50c60c5dc1aabf94aa0'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

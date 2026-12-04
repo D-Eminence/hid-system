@@ -464,7 +464,7 @@ select pg_temp.expect('1a the live-link index',
   'CREATE UNIQUE INDEX patient_merges_one_live_link_per_source_ux ON identity.patient_merges USING btree (source_patient_id) WHERE (status = ''merged''::text)',
   (select pg_get_indexdef('identity.patient_merges_one_live_link_per_source_ux'::regclass)));
 select pg_temp.expect('1b the gate keeps 0104''s attributes and owner; its body is 0173''s',
-  format('sql/s/t/{"search_path=identity, auth, pg_temp"}/%s/2e5710f9308b70eebf20f9e0efb6bcc1', :'m208_owner'),
+  format('sql/s/t/{"search_path=identity, auth, pg_temp"}/%s/e71c7b0e27a5ec62c308043ca6ee0f0b', :'m208_owner'),
   (select format('%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
                  pg_get_userbyid(proc.proowner), md5(proc.prosrc))
      from pg_proc proc join pg_language language on language.oid = proc.prolang
@@ -515,8 +515,8 @@ select pg_temp.expect('1h the portal''s context is not changed (Q3: 0096''s body
 select pg_temp.expect('1i 0133''s two own-work tests keep 0133''s attributes, owner and grants (each to its own runtime and the '
     || 'schema test runtime); their bodies are 0173''s (L9), reaching the same functions as 0133''s',
   format('lab sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/hid_lab_runtime,hid_schema_test_runtime/'
-    || '70dea723a784207f6d66451bd223708b | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
-    || 'hid_pharmacy_runtime,hid_schema_test_runtime/4e37b8bb62577b7dfc7c44ec4a31ec2f | reaches platform.current_actor_subject '
+    || '470e0ea4abc292065b1fc13dd55482cd | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
+    || 'hid_pharmacy_runtime,hid_schema_test_runtime/d30cd1a52f0020355afe0a62dd7827e9 | reaches platform.current_actor_subject '
     || 'platform.current_facility_id platform.current_membership_id platform.current_purpose_of_use', :'m208_owner'),
   (select string_agg(kind || ' ' || format('%s/%s/%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.proisstrict,
                        proc.prosecdef, proc.proconfig, pg_get_userbyid(proc.proowner),

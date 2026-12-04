@@ -359,10 +359,10 @@ begin
       -- The two row's halves: 0133's bodies, or once 0173 (ID-8b, Q10 A) is applied its L9 bodies (a live merge source
       -- accepted as an active patient is, and its kept record's deny directives applied too; every other rule 0133's).
       ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
-       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '4e37b8bb62577b7dfc7c44ec4a31ec2f'
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then 'd30cd1a52f0020355afe0a62dd7827e9'
             else 'cfc636db0a3457b5661adde458d4d07a' end, 's'),
       ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
-       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '70dea723a784207f6d66451bd223708b'
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
             else 'ef568a87ef2d6d35004638e12796f969' end, 's'),
       -- 0086's, unchanged: D2 is a policy of its own next to theirs.
       ('lab.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 's'),

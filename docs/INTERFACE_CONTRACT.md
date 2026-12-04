@@ -15106,7 +15106,7 @@ imported records are not counted, though the linked reads show them.
   source's id; and the source's deny test in the cover branch. Owner, ACL,
   attributes and search_path are kept.
   - The md5 `732d11892dd4e27e1ff9093ae3b7de5a` cited for 0104 and 0108 above
-    is the body before 0173. 0173 leaves `2e5710f9308b70eebf20f9e0efb6bcc1`,
+    is the body before 0173. 0173 leaves `e71c7b0e27a5ec62c308043ca6ee0f0b`,
     and its post-check pins it.
   - The suites that pin the gate restore it or accept either md5: 0172's,
     the link suites, `order-routes-cannot-complete` d18 and
@@ -15147,8 +15147,8 @@ imported records are not counted, though the linked reads show them.
   STABLE, STRICT, SECURITY DEFINER) and search_path are kept.
   - 0133's md5s `ef568a87ef2d6d35004638e12796f969` (lab) and
     `cfc636db0a3457b5661adde458d4d07a` (pharmacy) are the bodies before
-    0173; 0173 leaves `70dea723a784207f6d66451bd223708b` and
-    `4e37b8bb62577b7dfc7c44ec4a31ec2f`, and its post-check pins them.
+    0173; 0173 leaves `470e0ea4abc292065b1fc13dd55482cd` and
+    `d30cd1a52f0020355afe0a62dd7827e9`, and its post-check pins them.
   - 0144, 0148 and 0154 pin 0133's pharmacy body in their preconditions and
     apply before 0173 by number. The suites that pin the bodies accept
     either md5: `own-facility-pharmacy-lab-work` and

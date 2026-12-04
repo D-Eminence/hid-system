@@ -441,19 +441,19 @@ declare
   -- The seven bodies replaced: signature, the body 0001-0154 left, the body this file leaves.
   v_replaced constant text[][] := array[
     ['identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
-     '732d11892dd4e27e1ff9093ae3b7de5a', '2e5710f9308b70eebf20f9e0efb6bcc1'],
+     '732d11892dd4e27e1ff9093ae3b7de5a', 'e71c7b0e27a5ec62c308043ca6ee0f0b'],
     ['identity.list_unknown_patients(text,integer,timestamp with time zone,uuid)',
-     '185f6979cc430e8ced7a5e26f8b0e8ee', '14127f07e29f2e1aefd19be1509afc9e'],
+     '185f6979cc430e8ced7a5e26f8b0e8ee', 'fc0a68fd352feba70096ec45597ff3e7'],
     ['identity.identify_unknown_patient(uuid,bigint,text,text,date,text,text,bytea,bytea,text,text,text)',
-     '8ad79060ddaceb0d44f372cba89c1370', '54659902285e5b1e2ff1c3e6ca07e883'],
+     '8ad79060ddaceb0d44f372cba89c1370', '3f41dcbe07c6b45f0e7348d24320feca'],
     ['identity.decide_unknown_patient(uuid,text,bigint,text,text,text)',
-     'd14aa8da8806da914c451ec3351d377c', 'f864751140c1436a9bbaeddffd044211'],
+     'd14aa8da8806da914c451ec3351d377c', '8ba852cb4ce7543fb83e5b2e3dd15a6f'],
     ['identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)',
-     '5c90ad906fc73ddf25a8eef4d1f19129', 'c6acf060f85940d7e950ae1f183b63d7'],
+     '5c90ad906fc73ddf25a8eef4d1f19129', 'cf46afe30c2ec9dfc72c6f138c3fc65d'],
     ['identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
-     'ef568a87ef2d6d35004638e12796f969', '70dea723a784207f6d66451bd223708b'],
+     'ef568a87ef2d6d35004638e12796f969', '470e0ea4abc292065b1fc13dd55482cd'],
     ['identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
-     'cfc636db0a3457b5661adde458d4d07a', '4e37b8bb62577b7dfc7c44ec4a31ec2f']];
+     'cfc636db0a3457b5661adde458d4d07a', 'd30cd1a52f0020355afe0a62dd7827e9']];
   -- L9: the two own-work tests (0133's row's halves, one text with the kind as a literal); items 6 and 7 above.
   v_own_work_kinds constant text[] := array['lab', 'pharmacy'];
   v_kind text;
@@ -2260,7 +2260,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
     from (values
       (v_helper, v_owner_oid, 's', true, 'sql', 'ccbd1e254140bbf5726d8dbdc4d94828'),
-      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', '588770d8a1145cd0c36a6888341fe686'),
+      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', '98138df7b0cdd1169fcb0bb18dc9097e'),
       (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', 'a625d060f4f6a97f46e6240554387fc5'),
       (v_held, (select role_row.oid from pg_roles role_row where role_row.rolname = v_holds_owner), 's', false,
        'plpgsql', '40234d12d6bae58d57c767d7abb053e9'),

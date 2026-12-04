@@ -1742,7 +1742,7 @@ insert into d18_pins values
   -- live merge link inline (no new function reached): its body once 0173 is
   -- applied.
   ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
-   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '2e5710f9308b70eebf20f9e0efb6bcc1'
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then 'e71c7b0e27a5ec62c308043ca6ee0f0b'
         else '732d11892dd4e27e1ff9093ae3b7de5a' end),
   ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
   ('identity.lock_self_service_application(uuid)', '4eeb309085494a7652c19e7d6365e131'),
@@ -1763,7 +1763,7 @@ insert into d18_pins values
   -- source as an active patient, both records' deny directives, no new
   -- function reached): its body once 0173 is applied.
   ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
-   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '70dea723a784207f6d66451bd223708b'
+   case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
         else 'ef568a87ef2d6d35004638e12796f969' end),
   ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f'),
   ('lab.context_allows(uuid,uuid,text)', '57e689661a6227e34d3bde9562468951'),
