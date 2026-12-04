@@ -15,20 +15,32 @@ const MAX_TAG_LENGTH = 200;
 /** A PostgreSQL SQLSTATE: five digits or upper-case letters. */
 export const SQLSTATE_PATTERN = /^[0-9A-Z]{5}$/;
 /**
- * An Express route template: one or more "/segment" parts, each a literal
- * that starts with a letter (`api`, `v1`, `open-patient`) or a parameter
- * (`:pid`), and nothing else. Free text (spaces, a query string, a name), a
- * concrete identifier that starts with a digit (a NIN, a UUID, a phone
- * number) and a segment carrying a run of four or more digits are refused, so
- * a call site that passes something other than `req.route.path` cannot send
- * it as a tag. The root route is "/".
+ * An Express route template: one or more "/segment" parts, each either a
+ * literal of lower-case letters and hyphens that starts with a letter (`api`,
+ * `open-patient`, `operations`), a version (`v1`, `v12`) or a parameter
+ * (`:pid`, `:patientId`), and nothing else. Every literal segment of the
+ * seven APIs' controllers has that shape. A literal never carries a digit
+ * (except a version), an upper-case letter, a dot, an underscore, `@`, `+` or
+ * a space, so a Health ID (`HID-7K9M2PQR`), a capitalised or dotted name
+ * (`Adaeze`, `adaeze.okonkwo`), an email, a NIN, a phone number and any UUID
+ * are refused; a UUID-shaped segment is also refused by itself (UUID_SEGMENT),
+ * which covers the all-letter max UUID (`ffffffff-ffff-ffff-ffff-ffffffffffff`).
+ * Free text, a query string, a trailing or doubled slash and a wildcard are
+ * refused too, so a call site that passes something other than
+ * `req.route.path` cannot send it as a tag. The root route is "/".
+ *
+ * A shape cannot tell an all-lower-case single word typed by a person from a
+ * literal route segment (`/search/adaeze` and `/search/patients` look the
+ * same), so the guarantee against those still rests on the only source being
+ * `req.route.path` (routeTemplateOfRequest).
  */
-export const ROUTE_PATTERN = /^(?:\/|(?:\/(?:[A-Za-z][A-Za-z0-9_.-]{0,63}|:[A-Za-z][A-Za-z0-9_]{0,63}))+)$/;
-const LONG_DIGIT_RUN = /[0-9]{4}/;
+export const ROUTE_PATTERN = /^(?:\/|(?:\/(?:[a-z][a-z-]{0,63}|v[0-9]{1,2}|:[A-Za-z][A-Za-z0-9_]{0,63}))+)$/;
+/** A UUID of any version or variant, in either case, as one path segment. */
+const UUID_SEGMENT = /(?:^|\/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/|$)/i;
 
 /** True for an Express route template of the shape ROUTE_PATTERN describes, at most 200 characters. */
 export function isRouteTemplate(value: string): boolean {
-  return value.length <= MAX_TAG_LENGTH && ROUTE_PATTERN.test(value) && !LONG_DIGIT_RUN.test(value);
+  return value.length <= MAX_TAG_LENGTH && ROUTE_PATTERN.test(value) && !UUID_SEGMENT.test(value);
 }
 
 const anyText = (value: string) => value.length > 0 && value.length <= MAX_TAG_LENGTH;

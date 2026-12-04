@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
+import { randomInt, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import {
   captureServerError,
@@ -22,6 +23,7 @@ import {
   isDeliberateUnavailable,
   isHttpExceptionLike,
   isProgrammingError,
+  isRouteTemplate,
   reportAbnormality,
   reportServerProblem,
   reportSweepFailed,
@@ -29,6 +31,7 @@ import {
   routeTemplateOfRequest,
   scrubEvent,
 } from '../src';
+import { checkedTags } from '../src/tags';
 
 const FAKE_DSN = 'https://public@example.invalid/1';
 const CORRELATION = '0b4f2f6e-3d0a-4a43-9c1e-6a1f0c1f9a10';
@@ -333,7 +336,7 @@ describe('scrubEvent tag rules', () => {
 
   it.each([
     '/', '/api/v1/patients/:pid', '/api/v1/open-patient/:patientId/notes', '/api/v1/support/chat',
-    '/api/v1/admin/operations/health', '/api/v2/lab_results.csv',
+    '/api/v1/admin/operations/health', '/api/v2/lab-results', '/api/v1/ehr/patients/:patientId/encounters/:encounterId',
   ])('keeps the route template %p', (route) => {
     expect(scrubEvent({ exception: { values: [{ type: 'Error' }] }, tags: { route } })!.tags).toEqual({ route });
   });
@@ -343,7 +346,32 @@ describe('scrubEvent tag rules', () => {
     '/api/v1/patients/HID12345678', '/api/v1/patients?nin=12345678901', 'api/v1/patients', '/api/v1/patients/',
     '/api/v1//x', '/api/v1/patients/:pid with Adaeze', '/api/v1/cards/abc 123', '/api/v1/*splat', `/${'a'.repeat(201)}`,
     '/api/v1/patients/+2348031234567', '/api/v1/:1', '/api/v1/adaeze@example.com',
+    // Rahman's review of #396 (4 Dec): each of these passed the earlier rule.
+    '/api/v1/patients/HID-7K9M2PQR', '/api/v1/search/Adaeze', '/api/v1/search/adaeze.okonkwo',
+    '/api/v1/patients/HID-7K9M2PQR/notes', '/api/v1/patients/abc12', '/api/v1/lab_results', '/api/v1/report.csv',
+    // UUIDs of every version and variant, either case, including the all-letter max UUID.
+    '/api/v1/patients/8F14E45F-3D0A-4A43-9C1E-6A1F0C1F9A10', '/api/v1/patients/ffffffff-ffff-ffff-ffff-ffffffffffff',
+    '/api/v1/patients/FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF', '/api/v1/patients/00000000-0000-0000-0000-000000000000',
+    '/api/v1/patients/abcdefab-cdef-abcd-efab-cdefabcdefab/notes', '/api/v1/patients/c232ab00-9414-11ec-b3c8-9f6bdeced846',
+    '/api/v1/patients/017f22e2-79b0-7cc3-98c4-dc0c0c07398f',
   ])('drops the route %p, which is not a template', (route) => {
     expect(scrubEvent({ exception: { values: [{ type: 'Error' }] }, tags: { route } })!.tags).toBeUndefined();
+    expect(isRouteTemplate(route)).toBe(false);
+    expect(checkedTags({ route })).toEqual({});
+  });
+
+  it('drops every random UUID of any version and variant, in either case, as a route segment', () => {
+    const hex = '0123456789abcdef';
+    const randomHex = (length: number) => Array.from({ length }, () => hex[randomInt(16)]).join('');
+    let kept = 0;
+    for (let index = 0; index < 20_000; index += 1) {
+      const uuid = index % 4 === 0 ? randomUUID()
+        : `${randomHex(8)}-${randomHex(4)}-${randomHex(4)}-${randomHex(4)}-${randomHex(12)}`;
+      const segment = index % 2 === 0 ? uuid : uuid.toUpperCase();
+      for (const route of [`/api/v1/patients/${segment}`, `/api/v1/patients/${segment}/notes`]) {
+        if (isRouteTemplate(route)) kept += 1;
+      }
+    }
+    expect(kept).toBe(0);
   });
 });
