@@ -653,7 +653,11 @@ The repository is public, so its issues, run summaries, logs and artifacts are
 too. The issue and the run summary therefore carry the status only (clean,
 findings or incomplete), the run link, the components scanned or not scanned and
 why, and the scanner version: never a component's findings, CVE, package,
-version or digest. The logs name the images, not their findings.
+version or digest. Why an image was not scanned is one of a fixed set of
+reasons (for example "ECR refused the pull" or "the image was not found in
+ECR"), never the tool's own error text, which can carry image references, paths
+or package names; that text is only in the encrypted report. The logs name the
+images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
 kept only encrypted: the job puts the report, results, live digests, scans and

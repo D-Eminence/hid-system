@@ -8,7 +8,7 @@ import test from 'node:test';
 import { assertGatewayVex, gatewayBoundFiles } from '../../scripts/production-backend-build.mjs';
 import { APPROVAL_FILES, GRYPE_VERSION, HEARTBEAT_STATUSES, ISSUE_LABEL, ISSUE_TITLE, STATUS_METRIC, STATUS_PARAMETER, approvalsExpireAt,
   assertCompleteReport, assessmentGap, finalize, findingsMac, issueAction, judgeAssessed, judgeGateway, marker, overallStatus,
-  publicSummary, reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
+  progressLine, publicReason, publicSummary, reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const match = (id, name, version, severity = 'High', extra = {}) => ({
@@ -400,6 +400,36 @@ test('the public summary and issue carry the status alone', () => {
   assert.match(renderPublic(pub), /artifact `daily-image-rescan-report-1-1`, encrypted/);
   assert.match(renderPublic(publicSummary({ images: [image('ehr-api', [finding])] })), /findings:unkeyed[\s\S]*repository is public[\s\S]*DAILY_RESCAN_REPORT_CERT/);
   assert.match(renderPublic(publicSummary({ images: [image('gateway')] })), /No uncovered High or Critical finding in the images checked/);
+});
+
+test('an image not scanned gets a fixed public reason; the raw tool error stays in the encrypted report', () => {
+  const digest = 'sha256:' + 'e'.repeat(64);
+  const manifest = `Error response from daemon: manifest for 659225405023.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ehr-api@${digest} not found: manifest unknown: OCI index found, but no matching manifest`;
+  const keyError = "KeyError: 'libssl3'";
+  const refused = 'ECR refused the pull (it needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer on this repository): Error response from daemon: pull access denied for 659225405023.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/lab-api';
+  const results = { run_url: 'run', images: [image('ehr-api', [], manifest), image('lab-api', [], refused), image('pharmacy-api', [], keyError),
+    image('gateway', [], 'Grype 0.120.0 report required, got 0.119.0'), image('identity-api', [], 'write /var/lib/docker/x: no space left on device')] };
+  const pub = publicSummary(results);
+  assert.deepEqual(pub.not_scanned, [
+    { component: 'ehr-api', reason: 'the image was not found in ECR' },
+    { component: 'lab-api', reason: 'ECR refused the pull (the release-read role needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer)' },
+    { component: 'pharmacy-api', reason: 'the scan failed (the reason is in the encrypted report)' },
+    { component: 'gateway', reason: 'the Grype report was incomplete or not from the pinned Grype' },
+    { component: 'identity-api', reason: 'the runner ran out of disk space' }]);
+  const lines = results.images.map(progressLine);
+  assert.equal(lines[0], 'ehr-api: not scanned: the image was not found in ECR');
+  assert.equal(lines[2], 'pharmacy-api: not scanned: the scan failed (the reason is in the encrypted report)');
+  assert.equal(progressLine(image('gateway')), 'gateway: scanned');
+  const text = JSON.stringify(pub) + renderPublic(pub) + lines.join('\n');
+  for (const raw of ['KeyError', 'libssl3', 'sha256', 'e'.repeat(12), 'dkr.ecr', 'daemon', 'manifest unknown', '0.119.0', '/var/lib/docker'])
+    assert.ok(!text.includes(raw), raw);
+  // Every reason is one of a fixed set, whatever the tool printed.
+  for (const raw of [manifest, keyError, refused, '', null, 'Traceback (most recent call last):', `docker: ${digest}`])
+    assert.ok(!/sha256|KeyError|Traceback|docker:/.test(publicReason(raw)), String(raw));
+  // The private report keeps the raw text for whoever decrypts it.
+  const report = renderReport(results);
+  assert.ok(report.includes("KeyError: 'libssl3'"));
+  assert.ok(report.includes('manifest unknown'));
 });
 
 test('one issue: created on findings or an incomplete run, updated, closed only when clean', async () => {

@@ -198,12 +198,33 @@ export function severityCount(results, severity) {
     .map(f => [i.component, f.id, f.package, f.version].join('\n')))).size;
 }
 
+// Why an image was not scanned, in the public run summary, issue and log: a fixed reason,
+// never the tool's own error text (a Docker, Python or Grype message can carry image
+// references, paths or package names). The raw text stays in the encrypted report.
+const PUBLIC_REASONS = [
+  [/^ECR refused the pull/, 'ECR refused the pull (the release-read role needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer)'],
+  [/manifest (for \S+ )?(not found|unknown)|not found: manifest/i, 'the image was not found in ECR'],
+  [/^Not a digest-pinned production image$/, 'not a digest-pinned production image'],
+  [/^Not the Linux ARM64 image the gate assessed$/, 'not the Linux ARM64 image the gate assessed'],
+  [/^Image has no source revision label$/, 'the image has no source revision label'],
+  [/^Exact image distribution cannot be established$/, 'the image distribution could not be established'],
+  [/^(Complete Grype report with OS distribution required|Grype \S+ report required)/, 'the Grype report was incomplete or not from the pinned Grype'],
+  [/no space left on device/i, 'the runner ran out of disk space'],
+];
+export function publicReason(error) {
+  const text = String(error ?? '');
+  return PUBLIC_REASONS.find(([pattern]) => pattern.test(text))?.[1] ?? 'the scan failed (the reason is in the encrypted report)';
+}
+
+// The public log line for one image: whether it was scanned, and if not, the fixed reason.
+export const progressLine = image => `${image.component}: ${image.error ? `not scanned: ${publicReason(image.error)}` : 'scanned'}`;
+
 // The public status: no component-level findings, CVEs, packages, versions or digests.
 export function publicSummary(results, { detail = 'withheld', key = null, artifact = null } = {}) {
   return { status: overallStatus(results), run_url: results.run_url ?? null, generated_at: results.generated_at ?? null,
     grype_version: results.grype_version ?? null, grype_db_built: results.grype_db_built ?? null,
     scanned: (results.images ?? []).filter(i => !i.error).map(i => i.component),
-    not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: i.error })),
+    not_scanned: (results.images ?? []).filter(i => i.error).map(i => ({ component: i.component, reason: publicReason(i.error) })),
     errors: results.errors ?? [], detail, artifact, findings_mac: findingsMac(results, key) };
 }
 
@@ -426,8 +447,9 @@ function scan(targetsFile, directory) {
       results.images.push({ component: target.component, image_uri: target.image_uri,
         digest: String(target.image_uri ?? '').split('@')[1] ?? null, error: pull + reason });
     }
-    // The public log says only whether each image was scanned; the findings are in the encrypted report.
-    console.log(`${target.component}: ${results.images.at(-1).error ? `not scanned: ${results.images.at(-1).error}` : 'scanned'}`);
+    // The public log says only whether each image was scanned, with a fixed reason; the findings
+    // and the raw error are in the encrypted report.
+    console.log(progressLine(results.images.at(-1)));
   }
   results.grype_version = results.images.find(i => i.grype_version)?.grype_version ?? null;
   results.status = overallStatus(results);
