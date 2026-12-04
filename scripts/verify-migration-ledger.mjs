@@ -180,6 +180,9 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // EARN-1 E1 (Partner Hub codes, roles and schema), number provisional (EARN-1's block 0210-0214, renumbered at
+  // integration in release order: #258), unsigned.
+  ['0210_partner_codes_and_schema.sql', 'ebd2a89e7e91d994b865d3bcdafd266801c064ca4537738bc29b00b013c3119f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
