@@ -79,3 +79,41 @@ describe('process crash semantics with reporting enabled', () => {
     expect(result.stderr.trim()).toBe('Unhandled rejection: RangeError');
   });
 });
+
+/*
+ * Without SENTRY_DSN (event-dispatcher once its DSN is removed) the same safe
+ * handlers are installed: a crash prints only its type, code and SQLSTATE,
+ * never Node's default output (message, stack, a pg `detail`), and exits 1.
+ */
+function runWithoutDsn(body: string) {
+  const script = `
+    const t = require(${JSON.stringify(dist)});
+    if (t.initErrorReporting({ service: 'child' })) throw new Error('enabled without a DSN');
+    ${body}
+  `;
+  return spawnSync(process.execPath, ['-e', script], {
+    env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 20_000,
+  });
+}
+
+describe('process crash semantics with reporting disabled (no SENTRY_DSN)', () => {
+  it('an unhandled rejection prints exactly its type and crashes with exit code 1', () => {
+    const result = runWithoutDsn(`Promise.reject(Object.assign(new Error('Key (phone)=(+2348031234567) already exists.'), { name: 'DatabaseError', code: '23505', severity: 'ERROR', detail: 'Key (phone)=(+2348031234567) already exists.' })); setTimeout(() => {}, 5000);`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('Unhandled rejection: DatabaseError sqlstate=23505\n');
+    expect(result.stdout).toBe('');
+  });
+
+  it('an unhandled plain rejection prints exactly "Unhandled rejection: <Type>"', () => {
+    const result = runWithoutDsn(`Promise.reject(new RangeError('Adaeze Okonkwo')); setTimeout(() => {}, 5000);`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('Unhandled rejection: RangeError\n');
+  });
+
+  it('an uncaught exception prints exactly its type and crashes with exit code 1', () => {
+    const result = runWithoutDsn(`setTimeout(() => { throw new TypeError('Adaeze Okonkwo 12345678901'); }, 10);`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toBe('Uncaught exception: TypeError\n');
+    expect(result.stdout).toBe('');
+  });
+});

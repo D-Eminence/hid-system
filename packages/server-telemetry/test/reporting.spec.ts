@@ -3,6 +3,7 @@ import {
   buildSentryOptions,
   captureServerError,
   flushErrorReporting,
+  handleUncaughtException,
   handleUnhandledRejection,
   initErrorReporting,
   isErrorReportingEnabled,
@@ -275,9 +276,27 @@ describe('unhandled rejections', () => {
     stderr.mockRestore();
   });
 
-  it('is not registered when reporting is disabled', () => {
+  it('is registered once, even when reporting is disabled', () => {
     expect(initErrorReporting({ service: 'ocr-worker' })).toBe(false);
-    expect(process.listeners('unhandledRejection')).not.toContain(handleUnhandledRejection);
+    expect(initErrorReporting({ service: 'ocr-worker' })).toBe(false);
+    expect(process.listeners('unhandledRejection').filter((listener) => listener === handleUnhandledRejection))
+      .toHaveLength(1);
+    expect(process.listeners('uncaughtException').filter((listener) => listener === handleUncaughtException))
+      .toHaveLength(1);
+    expect(Sentry.init).not.toHaveBeenCalled();
+  });
+
+  it('prints only the type and exits 1 when reporting is disabled', async () => {
+    expect(initErrorReporting({ service: 'event-dispatcher' })).toBe(false);
+    const exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await handleUnhandledRejection(Object.assign(new Error('Key (phone)=(+2348031234567) already exists.'),
+      { name: 'DatabaseError', code: '23505', severity: 'ERROR', detail: 'Key (phone)=(+2348031234567) already exists.' }));
+    expect(stderr.mock.calls).toEqual([['Unhandled rejection: DatabaseError sqlstate=23505\n']]);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(Sentry.captureException).not.toHaveBeenCalled();
+    exit.mockRestore();
+    stderr.mockRestore();
   });
 });
 

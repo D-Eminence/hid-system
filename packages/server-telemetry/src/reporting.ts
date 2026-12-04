@@ -68,11 +68,29 @@ export function buildSentryOptions(dsn: string, transport?: NodeOptions['transpo
   };
 }
 
+let crashHandlersInstalled = false;
+
 /**
- * Starts privacy-scrubbed error reporting when SENTRY_DSN is set. Returns false
- * (and touches nothing) when it is absent or empty.
+ * Installs the safe process handlers (handleUncaughtException,
+ * handleUnhandledRejection) once, whether or not SENTRY_DSN is set: without
+ * them Node's default output for a crash prints the message, the stack and
+ * the error's own properties (a pg `detail` echoes the offending values) to
+ * stderr, and so to CloudWatch. Only the send to Sentry depends on the DSN.
+ */
+function installCrashHandlers(): void {
+  if (crashHandlersInstalled) return;
+  crashHandlersInstalled = true;
+  process.on('uncaughtException', handleUncaughtException);
+  process.on('unhandledRejection', handleUnhandledRejection);
+}
+
+/**
+ * Installs the safe crash handlers, then starts privacy-scrubbed error
+ * reporting when SENTRY_DSN is set. Returns false (and never loads the SDK)
+ * when it is absent or empty.
  */
 export function initErrorReporting(options: ErrorReportingOptions): boolean {
+  installCrashHandlers();
   const dsn = (process.env.SENTRY_DSN ?? '').trim();
   if (!dsn || enabled) return enabled;
   const Sentry = loadSentry();
@@ -81,8 +99,6 @@ export function initErrorReporting(options: ErrorReportingOptions): boolean {
   scope.setTag('service', options.service);
   scope.setTag('release_id', fallbackReleaseId());
   enabled = true;
-  process.on('uncaughtException', handleUncaughtException);
-  process.on('unhandledRejection', handleUnhandledRejection);
   void resolveImageReleaseId().then((releaseId) => {
     if (releaseId) scope.setTag('release_id', releaseId);
   });
@@ -245,7 +261,7 @@ let exitingOnRejection = false;
  * Replaces Sentry's onUnhandledRejection integration, which silently ignores
  * AbortError (and, by registering a listener, would also disable Node's
  * default crash). Every unhandled rejection is reported through the scrubbed
- * path, flushed for at most 2s, summarized on stderr (type, code and SQLSTATE
+ * path (when Sentry is on), flushed for at most 2s, summarized on stderr (type, code and SQLSTATE
  * only: safeErrorSummary) and then the process exits with code 1 like Node's
  * default `--unhandled-rejections=throw`.
  */
@@ -262,7 +278,7 @@ let exitingOnException = false;
 
 /**
  * Replaces Sentry's onUncaughtException integration. The first uncaught
- * exception is reported through the scrubbed path, summarized on stderr (type,
+ * exception is reported through the scrubbed path (when Sentry is on), summarized on stderr (type,
  * code and SQLSTATE only: safeErrorSummary), flushed for at most 2s, and the
  * process exits with code 1 as Node would. Any further uncaught exception
  * while it flushes (a cascade from in-flight requests) is reported too but
@@ -357,6 +373,7 @@ export async function resetErrorReportingForTests(): Promise<void> {
   if (enabled) await loadSentry().close(0).catch(() => false);
   process.removeListener('unhandledRejection', handleUnhandledRejection);
   process.removeListener('uncaughtException', handleUncaughtException);
+  crashHandlersInstalled = false;
   exitingOnRejection = false;
   exitingOnException = false;
   resetOpsLogForTests();
