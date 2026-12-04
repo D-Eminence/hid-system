@@ -128,6 +128,19 @@ class OpsLogFilters(unittest.TestCase):
         self.assertTrue(matches(pattern, '{"event":"hid.abnormality","code":"RECORD_ACCESS_NOTICE_FAILED","sqlstate":"57P01"}'))
         self.assertFalse(matches(pattern, '{"event":"hid.sweep.failed","sweep":"patient-lifecycle-sweep"}'))
 
+    def test_abnormality_by_code(self):
+        # The breakdown metric counts the same lines, by the writer's code field.
+        pattern = filter_pattern("abnormalities_by_code")
+        self.assertEqual(pattern, filter_pattern("abnormalities"))
+        text = OPS_HEALTH.read_text()
+        block = text[text.index('resource "aws_cloudwatch_log_metric_filter" "abnormalities_by_code"'):]
+        block = block[:block.index("\n}\n")]
+        self.assertIn('name       = "AbnormalitiesByCode"', block)
+        self.assertIn('dimensions = { Code = "$.code" }', block)
+        line = '{"event":"hid.abnormality","code":"OTP_SEND_FAILED"}'
+        self.assertTrue(matches(pattern, line))
+        self.assertEqual(field(json.loads(line), "code"), "OTP_SEND_FAILED")
+
     def test_sweeps(self):
         completed = filter_pattern("sweep_completed")
         failed = filter_pattern("sweep_failed")

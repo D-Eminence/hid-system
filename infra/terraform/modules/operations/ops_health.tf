@@ -75,8 +75,14 @@ locals {
 
 # 1. Abnormalities: handled failures someone should look at (an after-response
 # email that was not sent, NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE,
-# PATIENT_RECIPIENT_LOOKUP_FAILED, a NIN check failure). One metric with no
-# code dimension, so new codes add no cost; the admin page shows the breakdown.
+# PATIENT_RECIPIENT_LOOKUP_FAILED, a NIN check failure). The alarm reads one
+# metric with no code dimension. A second filter on the same lines counts
+# AbnormalitiesByCode with dimension Code, which the admin page reads with
+# ListMetrics and GetMetricData for its breakdown, so identity-api needs no
+# read of the log groups themselves. The codes are fixed constants in the
+# writer (anything else is written as INVALID_ABNORMALITY_CODE), so the
+# number of Code values, and of metrics, stays small. A filter with
+# dimensions cannot have a default value.
 resource "aws_cloudwatch_log_metric_filter" "abnormalities" {
   for_each       = local.abnormality_log_groups
   name           = "${var.name_prefix}-${each.key}-abnormalities"
@@ -87,6 +93,19 @@ resource "aws_cloudwatch_log_metric_filter" "abnormalities" {
     namespace     = local.ops_metric_namespace
     value         = "1"
     default_value = 0
+  }
+}
+
+resource "aws_cloudwatch_log_metric_filter" "abnormalities_by_code" {
+  for_each       = local.abnormality_log_groups
+  name           = "${var.name_prefix}-${each.key}-abnormalities-by-code"
+  log_group_name = each.value
+  pattern        = "{ $.event = \"hid.abnormality\" }"
+  metric_transformation {
+    name       = "AbnormalitiesByCode"
+    namespace  = local.ops_metric_namespace
+    value      = "1"
+    dimensions = { Code = "$.code" }
   }
 }
 
@@ -517,6 +536,7 @@ output "operations_health" {
     events_metric_namespace = local.events_metric_namespace
     ocr_metric_namespace    = local.ocr_metric_namespace
     rescan_metric           = { namespace = local.rescan_metric_namespace, name = local.rescan_metric_name }
+    abnormality_metrics     = { alarm = "Abnormalities", by_code = "AbnormalitiesByCode", dimension = "Code" }
     sweeps                  = { for name, alarm in aws_cloudwatch_metric_alarm.sweep_missed : name => { missed = alarm.alarm_name, failing = aws_cloudwatch_metric_alarm.sweep_failing[name].alarm_name, period_seconds = alarm.period } }
     alarms = concat(
       aws_cloudwatch_metric_alarm.abnormalities[*].alarm_name,

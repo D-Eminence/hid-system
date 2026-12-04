@@ -1519,7 +1519,7 @@ What Terraform adds (`modules/operations/ops_health.tf`,
 
 | Alarm (all on `hid-staging-operations-alerts`) | Source | Fires when |
 | --- | --- | --- |
-| `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension | 3 or more in 5 minutes |
+| `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension (a second filter on the same lines counts `AbnormalitiesByCode`, dimension `Code`, for the admin page's breakdown; no alarm) | 3 or more in 5 minutes |
 | `hid-staging-<sweep>-missed` | `{"event":"hid.sweep.completed","sweep":...}`; metric `SweepCompleted`, dimension `Sweep` | no completed run in the window (missing data breaches) |
 | `hid-staging-<sweep>-failing` | `{"event":"hid.sweep.failed",...}`; metric `SweepFailures`, dimension `Sweep` | 3 (patient lifecycle), 2 (10-minute sweeps) or 1 (hourly sweeps) failures in the window |
 | `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach and notification APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
@@ -1536,8 +1536,8 @@ Sweeps and windows (three runs, at least 10 minutes):
 minutes; the second only while appointments are on), `patient-lifecycle-sweep`
 (identity-api, 10 minutes), `outreach-retention-sweep` and
 `verification-quota-prune` (identity-api, 3 hours). Log metrics are in
-`HID/staging/Ops` (sweeps, abnormalities, server problems),
-`HID/staging/Events` and `HID/staging/OCR`.
+`HID/staging/Ops` (sweeps, abnormalities, abnormalities by code, server
+problems), `HID/staging/Events` and `HID/staging/OCR`.
 
 The `hid.abnormality`, `hid.sweep.*` and `hid.server_problem` lines are
 written by `@hid/server-telemetry` (`ops-log.ts`) in the backend release that
@@ -1620,27 +1620,28 @@ Production only (`runtime_environment = production`):
 - identity-api task role policies `operations-health-read` (DescribeAlarms in
   this account and region, GetMetricData, DescribeServices on
   `service/hid-production/*`, GetParameter on the rescan parameter,
-  ListBackupJobs, ViewBudget, and the abnormality breakdown below) and
+  ListBackupJobs, ViewBudget, and ListMetrics for the abnormality breakdown
+  below) and
   `release-receipts-read` (list and read
   `production/releases/` and `production/current.json` in the release bucket,
   kms:Decrypt through S3). Reads only. identity-api already reaches AWS and
   `api.cloudflare.com` on 443 through the NAT gateway (its `provider_https`
   rule).
 - The abnormality breakdown (which codes are behind
-  `hid-staging-abnormalities`) is a Logs Insights count by code over the last
-  24 hours. `operations-health-read` grants, for it only:
-  `logs:DescribeMetricFilters` on `arn:aws:logs:eu-west-1:659225405023:log-group:*`
-  (the page finds the log groups by the alarm's metric name, so the call names
-  no log group; it returns filter definitions, no log data);
-  `logs:StartQuery` on the application log groups that carry `hid.abnormality`
-  lines, every `/hid/staging/<service>` group except the gateway's, by exact
-  ARN (with and without the `:*` suffix); and `logs:GetQueryResults` and
-  `logs:StopQuery` on `*`. Those two take only a query id: `StopQuery` has no
-  resource type, and `GetQueryResults` cannot be matched to a log group from
-  its request. Neither can start a query, so the log groups read are fixed by
-  `StartQuery`. The query string is fixed in identity-api (codes and counts
-  only). If the card shows `AWS_ACCESS_DENIED`, CloudTrail's `AccessDenied`
-  event for the identity-api task role names the action and resource.
+  `hid-staging-abnormalities`) is read from metrics, not logs. Every
+  abnormality log group has a second filter on the same `hid.abnormality`
+  lines: metric `AbnormalitiesByCode` in `HID/staging/Ops`, dimension `Code`
+  from `$.code`. identity-api calls `cloudwatch:ListMetrics` (namespace
+  `HID/staging/Ops`, metric `AbnormalitiesByCode`) for the codes and
+  `GetMetricData` (Sum over the last 24 hours) for each. `ListMetrics` has no
+  resource-level permission, so it is granted on `*`; it returns metric names
+  and dimensions, no values and no log data. identity-api has no `logs:`
+  action at all: it cannot read or query any service's log group. The codes
+  are the writer's fixed constants (anything else is written as
+  `INVALID_ABNORMALITY_CODE`), so each code is one custom metric and their
+  number stays small. If the card shows `AWS_ACCESS_DENIED`, CloudTrail's
+  `AccessDenied` event for the identity-api task role names the action and
+  resource.
 - Secret `/hid/production/cloudflare-analytics-read`, no value.
 
 Sentry: ocr-worker keeps its DSN (its `STARTUP_FAILED`,
@@ -1653,7 +1654,8 @@ its DSN never sent anything.
 
 Plan through the production release helper as in section 4. From this branch:
 
-- `module.operations`: 27 log metric filters, 28 metric alarms, the RDS
+- `module.operations`: 38 log metric filters (11 of them
+  `-abnormalities-by-code`), 28 metric alarms, the RDS
   event subscription, 2 EventBridge rules and 2 targets added;
   `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
   (three statements added at the end).

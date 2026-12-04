@@ -87,6 +87,26 @@ run "abnormalities_are_one_metric" {
     error_message = "Every service but the nginx gateway must count hid.abnormality lines into the one Abnormalities metric, with no code dimension."
   }
 
+  # The admin page's breakdown: the same lines, a second metric with dimension
+  # Code, in the same namespace (read with ListMetrics and GetMetricData).
+  assert {
+    condition = (
+      keys(aws_cloudwatch_log_metric_filter.abnormalities_by_code) == keys(aws_cloudwatch_log_metric_filter.abnormalities) &&
+      alltrue([for name, filter in aws_cloudwatch_log_metric_filter.abnormalities_by_code :
+        filter.name == "hid-staging-${name}-abnormalities-by-code" &&
+        filter.log_group_name == aws_cloudwatch_log_metric_filter.abnormalities[name].log_group_name &&
+        filter.pattern == aws_cloudwatch_log_metric_filter.abnormalities[name].pattern &&
+        filter.metric_transformation[0].name == "AbnormalitiesByCode" &&
+        filter.metric_transformation[0].namespace == aws_cloudwatch_log_metric_filter.abnormalities[name].metric_transformation[0].namespace &&
+        filter.metric_transformation[0].value == "1" &&
+        jsonencode(filter.metric_transformation[0].dimensions) == jsonencode({ Code = "$.code" }) &&
+        filter.metric_transformation[0].default_value == null
+      ]) &&
+      jsonencode(output.operations_health.abnormality_metrics) == jsonencode({ alarm = "Abnormalities", by_code = "AbnormalitiesByCode", dimension = "Code" })
+    )
+    error_message = "Every abnormality log group must also count AbnormalitiesByCode with dimension Code from $.code, in the Abnormalities namespace."
+  }
+
   assert {
     condition = (
       aws_cloudwatch_metric_alarm.abnormalities[0].alarm_name == "hid-staging-abnormalities" &&
@@ -350,6 +370,8 @@ run "nothing_new_when_not_asked" {
   assert {
     condition = (
       length(output.operations_health.alarms) == 0 &&
+      length(aws_cloudwatch_log_metric_filter.abnormalities) == 0 &&
+      length(aws_cloudwatch_log_metric_filter.abnormalities_by_code) == 0 &&
       output.operations_health.database_event_subscription == null &&
       length(output.operations_health.event_rules) == 0 &&
       length(jsondecode(aws_kms_key.alerts.policy).Statement) == 4 &&

@@ -194,7 +194,7 @@ run "identity_reads_only_what_the_health_page_shows" {
 
   assert {
     condition = (
-      [for statement in module.application.operations_health_access.identity_read_policy.Statement : statement.Sid] == ["ReadAlarms", "ReadMetrics", "ReadServices", "ReadRescanStatus", "ReadBackupJobs", "ReadBudgets", "FindAbnormalityLogGroups", "QueryAbnormalityLogs", "ReadAbnormalityQueries"] &&
+      [for statement in module.application.operations_health_access.identity_read_policy.Statement : statement.Sid] == ["ReadAlarms", "ReadMetrics", "ReadServices", "ReadRescanStatus", "ReadBackupJobs", "ReadBudgets", "ListAbnormalityCodes"] &&
       module.application.operations_health_access.identity_read_policy.Statement[0].Resource == "arn:aws:cloudwatch:eu-west-1:659225405023:alarm:*" &&
       module.application.operations_health_access.identity_read_policy.Statement[2].Resource == "arn:aws:ecs:eu-west-1:659225405023:service/hid-production/*" &&
       module.application.operations_health_access.identity_read_policy.Statement[3].Resource == "arn:aws:ssm:eu-west-1:659225405023:parameter/hid/production/ops/daily-image-rescan" &&
@@ -213,46 +213,24 @@ run "identity_reads_only_what_the_health_page_shows" {
     error_message = "The Release card lists and reads only production/releases/ and the live index, decrypting through S3 only."
   }
 
-  # The abnormality breakdown: a Logs Insights query over the application log
-  # groups that carry hid.abnormality lines, never the gateway's.
+  # The abnormality breakdown comes from the AbnormalitiesByCode metric
+  # (ListMetrics, then GetMetricData), so identity-api reads no log group:
+  # no logs action at all, as before this page existed.
   assert {
     condition = (
-      contains(module.application.operations_health_access.abnormality_log_groups, "/hid/staging/identity-api") &&
-      contains(module.application.operations_health_access.abnormality_log_groups, "/hid/staging/ehr-api") &&
-      !contains(module.application.operations_health_access.abnormality_log_groups, "/hid/staging/gateway") &&
-      module.application.operations_health_access.identity_read_policy.Statement[6].Action == ["logs:DescribeMetricFilters"] &&
-      module.application.operations_health_access.identity_read_policy.Statement[6].Resource == "arn:aws:logs:eu-west-1:659225405023:log-group:*" &&
-      module.application.operations_health_access.identity_read_policy.Statement[7].Action == ["logs:StartQuery"] &&
-      toset(module.application.operations_health_access.identity_read_policy.Statement[7].Resource) == toset(flatten([
-        for group in module.application.operations_health_access.abnormality_log_groups : [
-          "arn:aws:logs:eu-west-1:659225405023:log-group:${group}",
-          "arn:aws:logs:eu-west-1:659225405023:log-group:${group}:*",
-        ]
-      ])) &&
-      module.application.operations_health_access.identity_read_policy.Statement[8].Action == ["logs:GetQueryResults", "logs:StopQuery"] &&
-      module.application.operations_health_access.identity_read_policy.Statement[8].Resource == "*"
+      module.application.operations_health_access.identity_read_policy.Statement[6].Action == ["cloudwatch:ListMetrics"] &&
+      module.application.operations_health_access.identity_read_policy.Statement[6].Resource == "*" &&
+      length(flatten([for statement in module.application.operations_health_access.identity_read_policy.Statement : [for action in statement.Action : action if startswith(action, "logs:")]])) == 0 &&
+      length(flatten([for statement in module.application.operations_health_access.identity_release_policy.Statement : [for action in statement.Action : action if startswith(action, "logs:")]])) == 0
     )
-    error_message = "identity-api may start Logs Insights queries only on the application log groups (not the gateway's); only GetQueryResults and StopQuery, which take a query id, are on *."
+    error_message = "identity-api reads the abnormality breakdown with cloudwatch:ListMetrics and GetMetricData only; it must have no logs action (no Logs Insights, no log group reads)."
   }
 
-  # No logs action other than these four, and StartQuery never on a wildcard.
-  assert {
-    condition = (
-      toset(flatten([for statement in module.application.operations_health_access.identity_read_policy.Statement : [for action in statement.Action : action if startswith(action, "logs:")]])) ==
-      toset(["logs:DescribeMetricFilters", "logs:StartQuery", "logs:GetQueryResults", "logs:StopQuery"]) &&
-      alltrue([for statement in module.application.operations_health_access.identity_read_policy.Statement :
-        alltrue([for arn in statement.Resource : !endswith(arn, "log-group:*") && arn != "*"]) if contains(statement.Action, "logs:StartQuery")
-      ])
-    )
-    error_message = "identity-api's Logs grants are DescribeMetricFilters, StartQuery on named log groups, GetQueryResults and StopQuery only."
-  }
-
-  # Reads only. StartQuery and StopQuery start and stop a read-only Logs
-  # Insights query; they write nothing.
+  # Reads only.
   assert {
     condition = alltrue([for statement in concat(module.application.operations_health_access.identity_read_policy.Statement, module.application.operations_health_access.identity_release_policy.Statement) :
       statement.Effect == "Allow" && !can(statement.NotAction) && !can(statement.NotResource) &&
-      alltrue([for action in statement.Action : can(regex("^[a-z0-9]+:(Describe|Get|List|View)[A-Za-z]*$", action)) || contains(["kms:Decrypt", "logs:StartQuery", "logs:StopQuery"], action)])
+      alltrue([for action in statement.Action : can(regex("^[a-z0-9]+:(Describe|Get|List|View)[A-Za-z]*$", action)) || action == "kms:Decrypt"])
     ])
     error_message = "identity-api's operations grants must be reads only."
   }
