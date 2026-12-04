@@ -641,21 +641,24 @@ try {
       // BILL-5 (0157): a hospital's invitable roles gain cashier and billing_officer (the database's
       // identity.staff_invitable_roles, which the live staff page answers as it is).
       // The governed administrator's codes are org_admin's nine and 0157's ten billing codes.
+      // CHW-1 (0174): the hospital's list then gains community_health_worker, last, and today's identity-api
+      // answers that list as it is. CHW-1's own identity-api leaves the role out while
+      // COMMUNITY_HEALTH_WORKER_ENABLED is off, so to keep it hidden its image goes live before 0174; these guards
+      // are the worst case, 0174 under today's image. One key holds every change to this verifier (a second key
+      // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
+      // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
         "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);"], [
         'assert.equal(governedView.permissions.length, 9);',
-        'assert.equal(governedView.permissions.length, 19);']],
+        'assert.equal(governedView.permissions.length, 19);'], [
+        "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);",
+        "    { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);"], [
+        "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }]);",
+        "{ code: 'receptionist', licenceBody: null }, { code: 'cashier', licenceBody: null }, { code: 'billing_officer', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);"]],
       'services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs': [
         'assert.equal(registrationAudits, 3);',
         "const replays = (await pool.query(`select count(*)::integer as n from audit.events where action in ('identity.registration.without-nin', 'identity.registration.without-nin.review') and facility_id = $1 and outcome = 'success' and details ? 'replayed'`, [ids.facA])).rows[0].n; assert(replays <= 1, 'At most the one replay is audited as a replay'); assert.equal(registrationAudits - replays, 3);"],
-      // CHW-1 (0174): a hospital's invitable roles gain community_health_worker in the database
-      // (identity.staff_invitable_roles), and today's identity-api answers that list as it is. CHW-1's own
-      // identity-api leaves the role out while COMMUNITY_HEALTH_WORKER_ENABLED is off, so to keep it hidden its
-      // image goes live before 0174; this guard is the worst case, 0174 under today's image.
-      'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [
-        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }]);",
-        "{ code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null }, { code: 'community_health_worker', licenceBody: null }]);"],
     };
     const guardsChanged = [];
     const liveScript = async (verifier) => {
