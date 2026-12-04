@@ -1613,6 +1613,14 @@ Production only (`runtime_environment = production`):
     `staging-novu-ci-20261005` of hid-system can assume it, while any
     workflow on that branch can still assume the build and release-read
     roles.
+  - The pin names a file path on a branch, not reviewed content. It is only
+    as strong as the protection of `staging-novu-ci-20261005`: anyone who can
+    push an edited `daily-image-rescan.yml` there can write the status
+    record and the heartbeat. On 4 December 2026 the branch had no
+    protection or ruleset. The owner should add a ruleset (pull request
+    review with code owners for `.github/**`, no force push, no deletion);
+    until then, treat the scan status as reporting what the branch's
+    workflow says, not a reviewed result.
   - First-run check (owner, after `RESCAN_STATUS_ROLE_ARN` is set): run the
     workflow once by `workflow_dispatch` and confirm the step "Assume the
     status-writer role" succeeds and the parameter changes. If STS refuses
@@ -1676,8 +1684,12 @@ same plan; stop and report any other change to these resources.
 
 #### Order and checks
 
-1. Apply 1 (the commit "Operations health: alarms, ..." and the follow-up
-   "Server-problem alarms ..."), with `sentry_dsns` unchanged.
+1. Apply 1 is the tree at the parent of the last commit (the commit before
+   "Production: event-dispatcher leaves Sentry") of
+   `feature/ops-health-alarms`: every commit of this branch but the last,
+   with `sentry_dsns` unchanged. Check out that commit by its hash and plan
+   it; do not plan the branch head, which is apply 2. The last commit's
+   version of this step names the hash.
 2. Prove delivery before anything leaves Sentry, not only that the alarms
    exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
    ALARM email and, at the next evaluation, an OK email; nothing touches a
@@ -1733,8 +1745,13 @@ same plan; stop and report any other change to these resources.
    "Successfully executed action" for the ALARM and the OK) before that
    decision; the change is then one more entry removed from `sentry_dsns` and
    one ocr-worker task definition revision.
-5. Rescan: set `RESCAN_STATUS_ROLE_ARN` to the output role ARN; the next run
-   writes the parameter (`aws ssm get-parameter --name
+5. Rescan: #398 (the daily rescan's status step) must be on the release
+   branch `staging-novu-ci-20261005` before this step; without it no run
+   writes the parameter or the heartbeat, and the alarm stays in ALARM. Then
+   set the hid-system Actions variable `RESCAN_STATUS_ROLE_ARN` to the writer
+   role's ARN (`aws iam get-role --role-name
+   hid-production-rescan-status-writer --query Role.Arn --output text`). The
+   next run writes the parameter (`aws ssm get-parameter --name
    /hid/production/ops/daily-image-rescan`), and once a run completes
    (`clean` or `findings`) the 36-hour alarm goes to OK. The alarm starts in
    ALARM until the first completed report; an `incomplete` run writes the
