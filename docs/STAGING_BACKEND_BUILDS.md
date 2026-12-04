@@ -174,7 +174,44 @@ raw scans and native inventories against the renewed policy admits every image
 with no unassessed row. The five entries now carry a per-finding `expires_at` of
 2026-12-12T00:00:00+00:00, the policy's own expiry, which no finding may exceed.
 Before 2026-12-12 everything in the assessment must be fixed or re-assessed,
-because the assessment itself expires then.
+because the assessment itself expires then (superseded by the 3 December renewal
+below).
+
+**3 December 2026: assessment renewed to 2027-01-02 (Q303 A).** The owner
+approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve renewing the production runtime assessment, its five libssl3t64 exceptions and the gateway OpenVEX for up to 30 days from a fresh re-check (Q303 A), renewable the same way each month until a permanent fix ships."
+After a fresh re-check, `security/production-runtime-assessment.json` now has
+`assessed_at` 2026-12-03T00:00:00+00:00 and `expires_at` 2027-01-02T00:00:00+00:00
+(30 days, the gate's maximum), and the five libssl3t64 entries above carry a
+per-finding `expires_at` of 2027-01-02T00:00:00+00:00, the policy's own expiry and
+never later, each with a dated 2026-12-03 recheck in its rationale. No finding,
+package version, base digest or `elf_inventory` entry changed. The re-check:
+the pinned base `af2e7dd3...` was rebuilt from the 22 layers of its arm64
+manifest `ee50dbc7...`, fetched by digest, and its 283 ELFs equal the base
+entries of all twelve inventories; the eight Argon2 0.44.0 prebuilds (npm
+integrity as locked) equal the identity-api, ehr-api and database-migration
+entries; the checksum-verified node-v22.23.5 source has no `SSL_dane_*`,
+`PEM_X509_INFO_read*`, `OSSL_QUIC_*`, `SSL_new_listener`, `CMS_*` or
+`PKCS7_verify` call outside `deps/openssl`, and the services' own sources use no
+DANE, QUIC, TLS server, CMS/PKCS#7, engine or `dlopen`. Debian's status was read
+through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC), because
+security-tracker.debian.org was not reachable from the re-check: there is still no
+fixed Debian 13 openssl for any of the nine libssl3t64 entries, and none for the
+GCC runtime or CVE-2026-84243. No Grype rescan could be run (no container
+runtime); the first build after this change rebuilds and rescans every component,
+and the gate refuses any changed ELF or uncovered High row.
+
+One part of the re-check needs follow-up: CVE-2026-5435 and CVE-2026-19499 are
+fixed in libc6 2.41-12+deb13u5 (OSV's Debian 13 records and the package's Debian
+changelog), which the newest `gcr.io/distroless/nodejs22-debian13` digest,
+`sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34`
+(pushed 2026-11-25), ships. That digest also moves libssl3t64 to
+3.5.9-1~deb13u1 (still unfixed for the nine entries), libzstd1 to
+1.5.7+dfsg-1+deb13u1 and base-files to 13.8+deb13u8, with the node layer
+unchanged. As with zlib on 2026-11-12, the assessment is renewed on the pinned
+base, and those two entries are retired by repinning the base to a deb13u5
+digest (new image builds, a new `elf_inventory` and a re-assessment). Under Q303 A
+they are not renewed again: a fix has shipped. Everything else may be renewed
+the same way each month until a permanent fix ships.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
@@ -207,7 +244,7 @@ TLS or QUIC session; nginx, its modules, njs, libapk and ssl_client import no
 QUIC method, `SSL_new_listener`, DANE, `PEM_X509_INFO_*`, `CMS_*` or
 `PKCS7_verify` function, and no module is loaded. Both workflows therefore apply
 the committed `security/gateway-runtime.vex.json` to the gateway scan only. It
-names the three CVEs that are still unfixed, CVE-2026-84786, CVE-2026-107494 and
+names the three CVEs that were then unfixed, CVE-2026-84786, CVE-2026-107494 and
 CVE-2026-121482, as `not_affected`, and CVE-2026-107493 and CVE-2026-124709 as
 `fixed` (see below), for the exact libssl3 and libcrypto3 3.5.9-r2 aarch64 Alpine
 3.24.2 purls, and `assertGatewayVex` in `scripts/production-backend-build.mjs`
@@ -218,8 +255,10 @@ change needs the VEX re-reviewed. The build scripts read the VEX only for a gate
 scan with ignored High/Critical rows (a clean gateway scan needs no file), and
 `pack` copies it into the gateway build evidence as `gateway-runtime.vex.json`.
 Replace it with a pinned fixed Alpine 3.24 package when one is served (OpenSSL
-3.5.10 was due 2026-12-01 and was not yet tagged at 10:30 UTC that day), and do
-not renew it past 2026-12-12.
+3.5.10 was due 2026-12-01 and was not yet tagged at 10:30 UTC that day). Since
+Q300 A `gateway/Dockerfile` pins libssl3 and libcrypto3 3.5.10-r0, which fixes
+all five CVEs, so the statements match no installed package; the VEX was not
+renewed under Q303 A and lapses on 2026-12-12 (see "3 December 2026" below).
 
 On 2026-11-19 Grype began reporting CVE-2026-113425, CVE-2026-121810,
 CVE-2026-123007, CVE-2026-123633, CVE-2026-123634 (Critical) and CVE-2026-118899
@@ -264,8 +303,10 @@ CVE-2026-121482 (CMS/PKCS#7 verify with CRLs) are still unfixed in Alpine 3.24.
 They were re-reviewed against the unchanged `gateway/nginx.conf.template` and
 `gateway/proxy-headers.conf` and the unchanged nginx, module, njs, apk-tools and
 ssl_client packages, moved to the 3.5.9-r2 purls and extended to 2026-12-12. The
-owner named 15 December; 2026-12-12 is the `expires_at` of
-`security/production-runtime-assessment.json`, which no finding may exceed. Every
+owner named 15 December; 2026-12-12 was then the `expires_at` of
+`security/production-runtime-assessment.json`, which no finding may exceed (the
+Q296 A cap; the assessment itself was renewed to 2027-01-02 under Q303 A, and the
+gateway VEX was not). Every
 other gateway pin is still served by the Alpine 3.24 and nginx.org repositories.
 
 The first gateway build on 3.5.9-r2 (run `46627259503`) still failed: Grype 0.120.0
@@ -293,7 +334,41 @@ state not `not-fixed` or `wont-fix`), so it can never override Alpine's own data
 Grype 0.120.0 scan of that run's gateway SBOM with the same database reproduces the
 ten High rows and, with the VEX, reports none unsuppressed; both build scripts
 admit the result. The fixed statements become unnecessary once Grype's Alpine 3.24
-data carries the 3.5.9-r2 secfixes, and lapse with the VEX on 2026-12-12.
+data carries the 3.5.9-r2 secfixes, and lapse with the VEX on 2026-12-12 (not
+renewed under Q303 A, see below).
+
+On 2026-12-02 Grype's vulnerability database (v6.1.10, built 2026-12-02T06:27:14Z)
+began reporting CVE-2026-140044 (High, Alpine 3.24 data) against the base's
+busybox, busybox-binsh and ssl_client 1.37.0-r31, fixed in 1.37.0-r32, so every
+gateway build failed the scan (#356 run `46917032130`). busybox is in the execute
+path (`/bin/sh` and the health check's `wget`), so it is not a VEX case:
+`gateway/Dockerfile` pins all three at 1.37.0-r32 from the same signed Alpine 3.24
+repository, and `security/gateway-runtime.vex.json` was re-bound to the new
+`gateway/Dockerfile` hash (version 9) with no change to its statements, purls or
+expiry; the owner approved that re-binding (Q302 A). The current
+nginx-unprivileged images still ship 1.37.0-r31. If Alpine replaces -r32, the
+build fails with `unable to select packages` and the pin must move, as for
+libxml2 above.
+
+**3 December 2026: the gateway OpenVEX is not renewed (Q303 A).** Q303 A (quoted
+in full under "3 December 2026" above) allows renewing the gateway OpenVEX for up
+to 30 days, renewable each month until a permanent fix ships. For the gateway
+the fix has shipped and is installed: `gateway/Dockerfile` pins libssl3 and
+libcrypto3 3.5.10-r0 (Q300 A), and Alpine 3.24's security data, read through
+OSV's Alpine feed (all.zip last modified 2026-12-02 13:33 UTC) because
+secdb.alpinelinux.org was not reachable from the re-check, lists CVE-2026-107493
+and CVE-2026-124709 fixed in 3.5.9-r2 and CVE-2026-84786, CVE-2026-107494 and
+CVE-2026-121482 fixed in 3.5.10-r0. Every statement names only the 3.5.9-r2
+purls, and `assertGatewayVex` admits an ignored match only when a statement's
+products include that match's exact purl, so the VEX cannot suppress any match
+on the installed 3.5.10-r0 packages; renewing it would protect nothing. Version 9
+(`hid_expires_at` 2026-12-12T00:00:00Z) is therefore left unchanged to lapse. A
+clean gateway scan does not read it; a gateway build or daily rescan that reports
+a High OpenSSL row on 3.5.10-r0 after that is refused, exactly as it would be with
+the VEX in place. The three bound files still hash to its `hid_bound_files`.
+Whether to delete the file and its statements (as Q292 A and Q296 A retired
+statements) is left to the owner. Grype's current database could not be fetched
+from the re-check, so its own view of 3.5.10-r0 was not confirmed there.
 
 Every staging image with High scan findings except the gateway (see above) is admitted against the same exact-image not-affected assessment as
 production, `security/production-runtime-assessment.json`, which covers all
@@ -608,8 +683,8 @@ that run's encrypted report.
 
 The release gate stops at the first refusal; the rescan lists every uncovered
 match, but judges each one by the same rules, so a finding here is one the gate
-would refuse today. An approval that expires (for example the 2026-12-12
-assessment and gateway OpenVEX) therefore shows up here as well as in the next
+would refuse today. An approval that expires (for example the gateway OpenVEX on
+2026-12-12 or the runtime assessment on 2027-01-02) therefore shows up here as well as in the next
 build. To clear a finding, release a fixed image or add a reviewed statement with
 owner approval, as for a build.
 
