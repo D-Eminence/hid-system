@@ -420,7 +420,9 @@ test('the production PR check runs the staging script tests and watches the stag
   const pr=text.slice(text.indexOf('  pull_request:'),text.indexOf('  push:'));
   assert.ok(pr.includes("'.github/workflows/staging-backend-images.yml'"));
   const select=text.slice(text.indexOf('- name: Verify retained database and workload source compatibility'),text.indexOf('- id: matrix'));
+  // Q304 A: the image workflow itself holds every Dockerfile to the node-runtime contract.
   for(const command of ['node --test scripts/production-backend-build.test.mjs','node --test scripts/staging-backend-build.test.mjs',
+    'node --test scripts/tests/node-runtime-base.test.mjs',
     "python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'"]) assert.ok(select.includes(command),command);
   assert.ok(!/^\s*pull_request:/m.test(staging));
 });
@@ -530,7 +532,7 @@ test('the image input parser sees the inputs that the selector map relies on',()
 // publish, candidate, deploy, rollback) runs for every release and belongs to all.
 // Test files that the select job runs are verified on every run and are exempt, but
 // the modules they import are not.
-const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|[^/]+\.test\.mjs)$/.test(p);
+const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|(?:tests\/)?[^/]+\.test\.mjs)$/.test(p);
 function workflowSteps(file){
   const steps=[];let job=null,inJobs=false,step=null;
   for(const line of readFileSync(join(repoRoot,file),'utf8').split('\n')){

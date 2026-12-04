@@ -262,6 +262,43 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   runtime or migration stage whose last `USER` is not `65532:65532`;
   `verify-container-platform.mjs` and `verify-platform-graph.mjs` use it, and
   `scripts/tests/node-runtime-base.test.mjs` checks that each such change is refused.
+  Since the 4 Dec security review it also reads each Dockerfile as BuildKit does.
+  It refuses any Dockerfile outside a subset in which every instruction starts at
+  column 0:
+  - printable ASCII and plain newlines only, with no trailing spaces;
+  - no parser directive (`# syntax=`, `# escape=`, `# check=`, or the `//` form);
+  - no heredoc;
+  - comments and blank lines are never inside a continuation;
+  - only `RUN`, `ENV` and `HEALTHCHECK` continue, with ` \` and an indented next
+    line.
+
+  BuildKit joins `USER\` and ` 0` into `USER 0`, so without this rule physical
+  lines could hide instructions. It then checks the joined instructions. The
+  runtime and migration stages may hold only these instructions:
+  - `ENV` with the service's exact `NAME=value` pairs;
+  - `WORKDIR` under `/app`;
+  - `COPY` with `--chown=65532:65532`, `--chmod` and `--from` the build stages,
+    where a `--from` source must be a built file under `/app/` and every
+    destination is under `/app` (identity-api's token directory is the one
+    exception for both); a `./` destination counts from the stage's own
+    `WORKDIR`, so it is refused before the stage sets one;
+  - `USER 65532:65532` only;
+  - `EXPOSE`, `STOPSIGNAL`, `HEALTHCHECK` and `CMD`;
+  - identity-api's one `VOLUME`.
+
+  `USER`, `CMD`, `HEALTHCHECK`, `STOPSIGNAL` and `VOLUME` may appear at most once
+  per stage.
+
+  The build stages may hold only `WORKDIR`, `ENV`, `COPY` (from the context or
+  the other build stage) and `RUN` with no flags, so no `ADD`, and no
+  `--mount`, `--network`, `--security` or `--device`.
+
+  These checks read paths as text. A symlink that a build stage puts under
+  `/app` could still point a `COPY` source or destination elsewhere when
+  BuildKit resolves it, so what the build stages produce stays a matter for
+  review and for the image-level checks.
+
+  `production-backend-images.yml` runs the test in its select step.
 - Assessment: `security/production-runtime-assessment.json` drops the nine
   libssl3t64 entries (package removed) and CVE-2026-5435 and CVE-2026-19499 (fixed
   in deb13u5; OSV Debian 13 and the Debian changelog). CVE-2026-84243 now names

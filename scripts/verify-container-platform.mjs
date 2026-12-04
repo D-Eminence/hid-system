@@ -18,7 +18,10 @@ const backends = [
   ['notification-api', 3007, true],
   ['notification-worker', 3008, true],
   ['event-dispatcher', 3010, true],
+  ['support-api', 3011, true],
 ]
+// Each backend's production command; support-api ships plain ES modules (Q304 A review).
+const backendCommand = service => service === 'support-api' ? 'CMD ["dist/main.mjs"]' : 'CMD ["dist/main.js"]'
 const apps = ['web', 'ehr', 'lab', 'pharmacy', 'ocr', 'outreach', 'admin']
 const bases = { web: '/', ehr: '/ehr/', lab: '/lab/', pharmacy: '/pharmacy/',
   ocr: '/migrate/', outreach: '/outreach/', admin: '/admin/' }
@@ -87,7 +90,7 @@ for (const [service, port, hasHttpHealth] of backends) {
   const runtime = nodeRuntimeStage(service, dockerfile, 'runtime')
   assert.ok(dockerfile.endsWith(runtime), `${service} final stage must be the runtime`)
   assert.match(runtime, /USER 65532:65532/, `${service} runtime must be non-root`)
-  assert.match(runtime, /CMD \["dist\/main\.js"\]/, `${service} must use Distroless exec-form Node startup`)
+  assert.ok(runtime.includes(backendCommand(service)), `${service} must use Distroless exec-form Node startup`)
   assert.doesNotMatch(runtime, /^RUN /m, `${service} final runtime must not include package-manager or build commands`)
   assert.match(dockerfile, /STOPSIGNAL SIGTERM/, `${service} must receive its graceful stop signal`)
   assert.doesNotMatch(dockerfile, /COPY\s+\.\s+\./, `${service} must not copy the entire context`)

@@ -314,6 +314,7 @@ const dockerContracts = new Map([
   ['ocr-worker', 'CMD ["dist/main.js"]'],
   ['outreach-api', 'CMD ["dist/main.js"]'],
   ['event-dispatcher', 'CMD ["dist/main.js"]'],
+  ['support-api', 'CMD ["dist/main.mjs"]'],
 ])
 for (const [directory, command] of dockerContracts) {
   const dockerfile = await readFile(join(repository, 'services', directory, 'Dockerfile'), 'utf8')
