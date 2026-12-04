@@ -155,14 +155,15 @@ describe('Listing the results a clinician may mark', () => {
     finished_visit: true, discussion_state: null, discussion_event_no: null, discussion_at: null, discussion_by_membership_id: null,
     discussion_by_system: null, withdrawal_reason_code: null };
   const rows = [
-    { ...base, result_id: 'r-hiv', test_code: '75622-1', test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal',
+    { ...base, result_id: 'r-hiv', release_id: 'rel-r-hiv', test_code: '75622-1', test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal',
       discussion_state: 'discussed', discussion_event_no: 1, discussion_at: '2026-11-02T08:00:00Z', discussion_by_membership_id: 'membership-a' },
-    { ...base, result_id: 'r-k', test_code: '2823-3', test_name: 'Potassium', abnormal_flag: 'critical_candidate', finished_visit: false,
-      discussion_state: 'discussed', discussion_event_no: 3, discussion_at: '2026-11-02T09:00:00Z', discussion_by_membership_id: 'membership-b' },
-    { ...base, result_id: 'r-psa', test_code: 'x', test_code_system: 'LOCAL', test_name: 'PSA', abnormal_flag: null,
+    { ...base, result_id: 'r-k', release_id: 'rel-r-k', test_code: '2823-3', test_name: 'Potassium', abnormal_flag: 'critical_candidate',
+      finished_visit: false, discussion_state: 'discussed', discussion_event_no: 3, discussion_at: '2026-11-02T09:00:00Z',
+      discussion_by_membership_id: 'membership-b' },
+    { ...base, result_id: 'r-psa', release_id: 'rel-r-psa', test_code: 'x', test_code_system: 'LOCAL', test_name: 'PSA', abnormal_flag: null,
       discussion_state: 'withdrawn', discussion_event_no: 2, discussion_at: '2026-11-03T09:00:00Z', discussion_by_membership_id: 'membership-a',
       withdrawal_reason_code: 'marked_in_error' },
-    { ...base, result_id: 'r-hb', test_code: '718-7', test_name: 'Haemoglobin', abnormal_flag: 'low' },
+    { ...base, result_id: 'r-hb', release_id: 'rel-r-hb', test_code: '718-7', test_name: 'Haemoglobin', abnormal_flag: 'low' },
   ];
 
   it('keeps only sensitive or critical results, and is visible to the patient only when discussed and from a finished visit', async () => {
@@ -186,8 +187,11 @@ describe('Listing the results a clinician may mark', () => {
   });
 
   describe('pages, as GET lab/imports pages (Ola\'s call S2)', () => {
-    const hb = (n: number) => ({ ...base, result_id: `r-hb-${n}`, test_code: '718-7', test_name: 'Haemoglobin', abnormal_flag: 'normal' });
-    const k = (n: number) => ({ ...base, result_id: `r-k-${n}`, test_code: '2823-3', test_name: 'Potassium', abnormal_flag: 'critical_candidate' });
+    // Each row names the release it shows (release_id): the cursor for the page after it.
+    const hb = (n: number) => ({ ...base, result_id: `r-hb-${n}`, release_id: `rel-r-hb-${n}`, test_code: '718-7', test_name: 'Haemoglobin',
+      abnormal_flag: 'normal' });
+    const k = (n: number) => ({ ...base, result_id: `r-k-${n}`, release_id: `rel-r-k-${n}`, test_code: '2823-3', test_name: 'Potassium',
+      abnormal_flag: 'critical_candidate' });
     const CURSOR = '5c000000-0000-4000-8000-000000000001';
 
     it('reads at most 200 results a page, and continues after the last one read when none of them is gated', async () => {
@@ -196,16 +200,16 @@ describe('Listing the results a clinician may mark', () => {
       const page = await s.service.list(staffRequest(), PATIENT, { cursor: CURSOR, limit: 10 });
       expect((s.query.mock.calls[0] as unknown[])[1]).toEqual([PATIENT, CURSOR, 201]);
       // The 201st row only says that more follow; it is read again by the next page, after the cursor.
-      expect(page).toEqual({ results: [], nextCursor: 'r-hb-199' });
+      expect(page).toEqual({ results: [], nextCursor: 'rel-r-hb-199' });
       expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         details: { recordCount: 0, readCount: 200, limit: 10, nextPage: true } }));
     });
 
-    it('stops at the limit and continues after the last result it returns when more gated ones followed', async () => {
+    it('stops at the limit and continues after the release of the last result it returns when more gated ones followed', async () => {
       const s = setup([k(0), hb(1), k(2), hb(3), k(4), k(5)]);
       const page = await s.service.list(staffRequest(), PATIENT, { limit: 2 });
       expect(page.results.map(r => r.resultId)).toEqual(['r-k-0', 'r-k-2']);
-      expect(page.nextCursor).toBe('r-k-2');
+      expect(page.nextCursor).toBe('rel-r-k-2');
     });
 
     it('ends when the database has no more and the gated ones fit the limit, also at exactly the limit', async () => {
@@ -213,7 +217,7 @@ describe('Listing the results a clinician may mark', () => {
       await expect(s.service.list(staffRequest(), PATIENT, { limit: 2 })).resolves.toMatchObject({ nextCursor: null });
       const t = setup([...Array.from({ length: 199 }, (_, n) => hb(n)), k(199), hb(200)]);
       const page = await t.service.list(staffRequest(), PATIENT, { limit: 1 });
-      expect([page.results.map(r => r.resultId), page.nextCursor]).toEqual([['r-k-199'], 'r-k-199']);
+      expect([page.results.map(r => r.resultId), page.nextCursor]).toEqual([['r-k-199'], 'rel-r-k-199']);
     });
 
     it('keeps an older gated result behind many newer ordinary ones reachable by following nextCursor', async () => {
@@ -223,7 +227,7 @@ describe('Listing the results a clinician may mark', () => {
       const query = jest.fn(async (sql: string, values: unknown[]) => {
         if (sql.includes('insert into audit')) return { rows: [] };
         const [, cursor, limit] = values as [string, string | null, number];
-        const from = cursor === null ? 0 : all.findIndex(row => row.result_id === cursor) + 1;
+        const from = cursor === null ? 0 : all.findIndex(row => row.release_id === cursor) + 1;
         return { rows: all.slice(from, from + limit) };
       });
       const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
@@ -236,6 +240,34 @@ describe('Listing the results a clinician may mark', () => {
       } while (cursor);
       expect([seen, pages]).toEqual([['r-hiv-old'], 4]);
     });
+
+    it('pages on the release the last row showed, so a correction between pages repeats nothing (the re-review of 4 December)',
+      async () => {
+        // The database's paging on 0179's key: newest release first (release time, then result id), after the key of the release
+        // the cursor names. Releases never change; a correction is a new release of the same result.
+        type Release = { release_id: string; result_id: string; at: number };
+        const releases: Release[] = Array.from({ length: 6 }, (_, n) => ({ release_id: `rel-${n}`, result_id: `r-k-${n}`, at: 100 - n }));
+        const listed = () => [...new Map([...releases].sort((a, b) => a.at - b.at).map(r => [r.result_id, r])).values()]
+          .sort((a, b) => b.at - a.at || a.result_id.localeCompare(b.result_id));
+        const query = jest.fn(async (sql: string, values: unknown[]) => {
+          if (sql.includes('insert into audit')) return { rows: [] };
+          const [, cursor, limit] = values as [string, string | null, number];
+          const key = releases.find(r => r.release_id === cursor);
+          const after = cursor === null ? listed() : key ? listed().filter(r => r.at < key.at || (r.at === key.at && r.result_id > key.result_id)) : [];
+          return { rows: after.slice(0, limit).map(r => ({ ...k(Number(r.result_id.slice(4))), release_id: r.release_id })) };
+        });
+        const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+        const service = new ResultDiscussionsService({ withTransaction: async (_c: unknown, work: (c: unknown) => unknown) => work({ query }) } as never,
+          audit as never);
+        const first = await service.list(staffRequest(), PATIENT, { limit: 3 });
+        expect([first.results.map(r => r.resultId), first.nextCursor]).toEqual([['r-k-0', 'r-k-1', 'r-k-2'], 'rel-2']);
+        // Between the pages, the cursor row's result is corrected: its new release is the newest of all.
+        releases.push({ release_id: 'rel-2-v2', result_id: 'r-k-2', at: 200 });
+        const second = await service.list(staffRequest(), PATIENT, { cursor: first.nextCursor!, limit: 3 });
+        expect([second.results.map(r => r.resultId), second.nextCursor]).toEqual([['r-k-3', 'r-k-4', 'r-k-5'], null]);
+        // The next first page shows the correction first.
+        expect((await service.list(staffRequest(), PATIENT, { limit: 1 })).results.map(r => r.resultId)).toEqual(['r-k-2']);
+      });
 
     it('takes 50 results a page by default and at most 100', () => {
       expect([RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX]).toEqual([50, 100]);

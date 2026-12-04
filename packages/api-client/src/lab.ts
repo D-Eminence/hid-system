@@ -128,8 +128,12 @@ export interface LabResultDiscussionListQuery {
  * One page, newest released first. A page reads at most 200 of the patient's
  * results at this facility and returns the sensitive or critical ones among
  * them, so it may hold fewer than its limit, or none, while `nextCursor` is
- * set: follow `nextCursor` until it is null. A cursor that is not in the list
- * (another patient's result, or one no longer listed) gives an empty last page.
+ * set: follow `nextCursor` until it is null. `nextCursor` is opaque (the
+ * release the page's last row showed); the next page goes on from where this
+ * one ended even if that result is corrected or entered in error meanwhile, so
+ * no row is repeated or skipped. A correction released while a clinician
+ * pages is at the top of the next first page. A cursor that is not this
+ * patient's at this facility gives an empty last page.
  */
 export interface LabResultDiscussionList {
   results: LabResultDiscussionItem[];

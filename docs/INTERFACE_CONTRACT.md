@@ -14311,10 +14311,12 @@ released version that is not entered in error, newest released first. The
 list comes one page at a time, paged as `GET /api/v1/lab/imports` is (Ola's
 call S2):
 
-- `cursor`: the previous page's `nextCursor`, the id of a result (a v4
-  UUID). Omit it for the first page. A cursor that is not in the list
-  (another patient's result, or one no longer listed) gives an empty last
-  page.
+- `cursor`: the previous page's `nextCursor` (a v4 UUID; treat it as
+  opaque). It names the release, or for a routed result the released
+  report, that the previous page's last row showed. Omit it for the first
+  page. A cursor that is not a release of this patient at this facility,
+  or a released report of a route it ordered for this patient, gives an
+  empty last page.
 - `limit`: the most results a page returns, 1-100, 50 when omitted, written
   in plain digits.
 - A page reads at most 200 of the patient's results after the cursor, in
@@ -14322,9 +14324,17 @@ call S2):
   201st row only says more follow). It returns the gated ones among them,
   up to `limit`. A page can hold fewer than `limit` results, or none, while
   `nextCursor` is set: follow `nextCursor` until it is `null`.
-- `nextCursor` is the last result returned when more gated results followed
-  within the 200 read; otherwise it is the 200th result read when the list
-  goes on; otherwise it is `null`.
+- `nextCursor` is the release of the last result returned when more gated
+  results followed within the 200 read; otherwise it is the release of the
+  200th result read when the list goes on; otherwise it is `null`.
+- Pages are keyed on something that never changes, as `GET
+  /api/v1/lab/imports` pages on `received_at`: the next page goes on from
+  the cursor's release time and result id. A release or a report is never
+  changed, so a correction released or a routed report entered in error
+  between two pages neither repeats a row nor skips one. A correction
+  released while a clinician pages moves its result to the top of the list:
+  it is not on a later page of that walk, and the next first page shows it
+  first (as a new import is on the next load of the imports list).
 
 ```json
 { "results": [ {

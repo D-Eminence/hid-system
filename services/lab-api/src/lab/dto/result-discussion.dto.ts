@@ -54,9 +54,10 @@ export const RESULT_DISCUSSION_PAGE_MAX = 100;
 /**
  * GET lab/patients/:patientId/result-discussions: one page of the patient's
  * gated results this facility can see, newest released first. The cursor is
- * the result id the previous page's nextCursor gave. Query values arrive as
- * strings (implicit conversion is off), so limit is parsed only when it is
- * plain digits; anything else fails IsInt (as ListLabImportsQueryDto).
+ * the previous page's nextCursor: the id of the release (or released routed
+ * report) its last row showed, a v4 UUID as every release id is. Query values
+ * arrive as strings (implicit conversion is off), so limit is parsed only when
+ * it is plain digits; anything else fails IsInt (as ListLabImportsQueryDto).
  */
 export class ListResultDiscussionsQueryDto {
   @IsOptional() @IsUUID('4') cursor?: string;

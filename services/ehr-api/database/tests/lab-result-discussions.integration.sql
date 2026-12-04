@@ -1473,7 +1473,8 @@ create function pg_temp.gate_same(p integer) returns text language sql as $f$
   $q$, pg_temp.lrd_id(1006, p), pg_temp.ids())
 $f$;
 -- Patient p's list walked as lab-api pages it (one row more than the page, to know whether another follows; the
--- cursor is the last row shown), against the whole list: (rows, pages, the same rows in the same order).
+-- cursor is the release_id of the last row shown), against the whole list (its rows have no release_id): (rows,
+-- pages, the same rows in the same order).
 create function pg_temp.list_walk(p integer, page integer, out walked_rows integer, out walked_pages integer,
   out as_whole boolean) language plpgsql as $f$
 declare
@@ -1491,10 +1492,10 @@ begin
     select coalesce(array_agg((to_jsonb(l) - 'ordinality')::text order by l.ordinality), '{}')
       into got from lab.list_result_discussions(patient, after_id, page + 1) with ordinality l;
     more := cardinality(got) > page;
-    walked := walked || got[1:page];
+    walked := walked || array(select (got_row::jsonb - 'release_id')::text from unnest(got[1:page]) got_row);
     walked_pages := walked_pages + 1;
     if more then
-      after_id := (got[page]::jsonb ->> 'result_id')::uuid;
+      after_id := (got[page]::jsonb ->> 'release_id')::uuid;
     end if;
     if walked_pages > 1000 then
       raise exception 'lrd-suite: the walk does not end';
@@ -1927,8 +1928,9 @@ select pg_temp.lrd_case('L3c the patient''s own session', '42501 PURPOSE_OF_USE_
 select pg_temp.as_staff(1, 'direct-care', null);
 select pg_temp.lrd_case('L3d no correlation ID', '42501 LAB_CONTEXT_REQUIRED', pg_temp.list_rows('*'));
 
--- 7b. The list's page: its limit (1-501, lab-api's page and one row more) and cursor (the last row shown; an id not
--- in the list ends it).
+-- 7b. The list's page: its limit (1-501; lab-api asks for 201, its read of 200 and one row more) and cursor (the
+-- release_id of the last row shown; one that is not a release of this patient at this facility, or a released report
+-- of a route it ordered for this patient, ends the list).
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('L5a a limit of 0', '22023 RESULT_DISCUSSION_INVALID',
   format('select * from lab.list_result_discussions(%L, null, 0)', pg_temp.lrd_id(1006, 1)));
@@ -1939,18 +1941,138 @@ select pg_temp.lrd_case('L5c no limit', '22023 RESULT_DISCUSSION_INVALID',
 select pg_temp.lrd_case('L5d a limit of 2: the two newest', 'ok',
   pg_temp.lrd_q(format('select count(*), bool_or(l.result_id = %L) from lab.list_result_discussions(%L, null, 2) l',
     pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(2,t)'));
-select pg_temp.lrd_case('L5e a cursor not in the list (another patient''s result): no row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%L, %L, 501) l', pg_temp.lrd_id(1006, 1),
-    pg_temp.r(9)), '(0)'));
-select pg_temp.lrd_case('L5f the last row as the cursor: no row', 'ok',
-  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%1$L, (select last_row.result_id '
+select pg_temp.lrd_case('L5e a cursor that is another patient''s release, a result id or another facility''s '
+  || 'release: no row', 'ok',
+  pg_temp.lrd_q(format('select (select count(*) from lab.list_result_discussions(%1$L, %2$L, 501)), '
+    || '(select count(*) from lab.list_result_discussions(%1$L, %3$L, 501)), '
+    || '(select count(*) from lab.list_result_discussions(%1$L, %4$L, 501))', pg_temp.lrd_id(1006, 1),
+    pg_temp.lrd_id(1017, 91), pg_temp.r(1), pg_temp.lrd_id(1017, 101)), '(0,0,0)'));
+select pg_temp.lrd_case('L5f the last row''s release as the cursor: no row', 'ok',
+  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%1$L, (select last_row.release_id '
     || 'from lab.list_result_discussions(%1$L, null, 501) with ordinality last_row order by last_row.ordinality desc '
     || 'limit 1), 501) l', pg_temp.lrd_id(1006, 1)), '(0)'));
 select pg_temp.lrd_case('L5g the row after the first: the second', 'ok',
   pg_temp.lrd_q(format('select (select array_agg(l.result_id) from lab.list_result_discussions(%1$L, '
-    || '(select first_row.result_id from lab.list_result_discussions(%1$L, null, 1) first_row), 1) l) '
+    || '(select first_row.release_id from lab.list_result_discussions(%1$L, null, 1) first_row), 1) l) '
     || '= (select array_agg(l.result_id order by l.ordinality) from lab.list_result_discussions(%1$L, null, 2) '
     || 'with ordinality l where l.ordinality = 2)', pg_temp.lrd_id(1006, 1)), '(t)'));
+select pg_temp.lrd_case('L5h each row''s release_id: its last release (local) or its last released report (routed)',
+  'ok', pg_temp.lrd_q(format('select count(*), count(*) filter (where l.release_id = coalesce('
+    || '(select released.id from lab.result_releases released where released.result_id = l.result_id '
+    || 'and released.result_version = l.result_version and released.facility_id = %L), '
+    || '(select report.id from lab.order_route_result_reports report '
+    || 'where report.result_id = l.result_id and report.result_version = l.result_version and report.kind = '
+    || '''released''))) from lab.list_result_discussions(%L, null, 501) l', pg_temp.lrd_id(1002, 1),
+    pg_temp.lrd_id(1006, 1)), '(11,11)'),
+  true, null);
+
+-- 7c. The list pages on a key that never changes (the re-review of 4 December): the cursor is the release (for a
+-- routed row, the released report) that the last row of the page before showed, and a release or a report is never
+-- changed, so the second page goes on from where the first ended whatever happened to that result in between. Each
+-- case pages PA's list at FA as staff 1, changes the data between the two pages as a report or a release would, and
+-- compares the second page with the whole list as it was before. A correction released while a clinician pages moves
+-- its row to the top: it is not on a later page of that walk, and the next first page shows it first. Each rolled
+-- back. With f44e264a's cursor (a result id looked up in the list itself), L6a's second page was empty and L6b's
+-- repeated the rows before the cursor.
+create function pg_temp.page_ids(cursor_id uuid, page integer) returns uuid[] language sql as $f$
+  select coalesce(array_agg(l.result_id order by l.ordinality), '{}')
+    from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), cursor_id, page) with ordinality l
+$f$;
+create function pg_temp.page_cursor(page integer) returns uuid language sql as $f$
+  select l.release_id from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, page) with ordinality l
+   order by l.ordinality desc limit 1
+$f$;
+-- The rows of the whole list (as it was) after position n, without result r.
+create function pg_temp.after_position(whole uuid[], n integer, without uuid default null) returns uuid[]
+language sql immutable as $f$
+  select coalesce(array_agg(u.id order by u.o), '{}') from unnest(whole) with ordinality u(id, o)
+   where u.o > n and u.id is distinct from without
+$f$;
+-- A verified release of result n's version v at a given time (as lrd_release, with its time).
+create function pg_temp.lrd_release_at(n integer, v integer, at timestamptz) returns void language sql as $f$
+  insert into lab.result_verifications (id, result_id, execution_id, patient_id, facility_id, result_version,
+    verified_by, verified_by_membership_id, verified_at, reason, idempotency_key, request_sha256, correlation_id)
+  select pg_temp.lrd_id(1016, n * 10 + v), r.id, r.execution_id, r.patient_id, r.facility_id, v, r.created_by,
+         r.created_by_membership_id, at, 'Synthetic verification',
+         'lrd-fixture-verify-' || lpad((n * 10 + v)::text, 4, '0'), repeat('a', 64), 'lrd-fixture'
+    from lab.results r where r.id = pg_temp.lrd_id(1014, n);
+  insert into lab.result_releases (id, verification_id, result_id, execution_id, patient_id, facility_id,
+    result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key, request_sha256,
+    correlation_id)
+  select pg_temp.lrd_id(1017, n * 10 + v), pg_temp.lrd_id(1016, n * 10 + v), r.id, r.execution_id, r.patient_id,
+         r.facility_id, v, r.created_by, r.created_by_membership_id, at, 'Synthetic release',
+         'lrd-fixture-release-' || lpad((n * 10 + v)::text, 4, '0'), repeat('b', 64), 'lrd-fixture'
+    from lab.results r where r.id = pg_temp.lrd_id(1014, n)
+$f$;
+grant execute on function pg_temp.page_ids(uuid, integer), pg_temp.page_cursor(integer),
+  pg_temp.after_position(uuid[], integer, uuid) to public;
+select pg_temp.as_staff(1);
+set local role hid_lab_runtime;
+select pg_temp.page_ids(null, 501) as q179_whole_ids \gset
+select array_position(:'q179_whole_ids'::uuid[], pg_temp.r(8)::uuid) as q179_at8,
+       array_position(:'q179_whole_ids'::uuid[], pg_temp.r(11)::uuid) as q179_at11,
+       cardinality(:'q179_whole_ids'::uuid[]) as q179_whole_count \gset
+reset role;
+-- L6a: page 1 ends on routed result 8; then the route reports result 8 v1 entered in error.
+savepoint list_moves;
+set local role hid_lab_runtime;
+select pg_temp.page_cursor(:q179_at8) as q179_cursor \gset
+reset role;
+set local session_replication_role = replica;
+select pg_temp.lrd_report(8, 'entered_in_error', 1);
+set local session_replication_role = origin;
+set local role hid_lab_runtime;
+select format('%s rows, as the whole list after 8: %s; 8 listed: %s', cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
+         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', :q179_at8),
+         pg_temp.r(8)::uuid = any (pg_temp.page_ids(null, 501))) as q179_l6a \gset
+reset role;
+rollback to savepoint list_moves;
+-- L6b: page 1 ends on result 11 (v1 released, v2 pending); then v2 is released, after every other release.
+savepoint list_moves;
+set local role hid_lab_runtime;
+select pg_temp.page_cursor(:q179_at11) as q179_cursor \gset
+reset role;
+set local session_replication_role = replica;
+select pg_temp.lrd_release_at(11, 2, timestamptz '2026-10-03 08:00+00');
+set local session_replication_role = origin;
+set local role hid_lab_runtime;
+select format('%s rows, as the whole list after 11: %s; next first page begins with 11 at v%s',
+         cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
+         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', :q179_at11),
+         (select l.result_version from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 1) l
+           where l.result_id = pg_temp.r(11)::uuid)) as q179_l6b \gset
+reset role;
+rollback to savepoint list_moves;
+-- L6c: page 1 is the first two rows; then result 5 (further down) gets a correction released after every other
+-- release.
+savepoint list_moves;
+set local role hid_lab_runtime;
+select pg_temp.page_cursor(2) as q179_cursor \gset
+reset role;
+set local session_replication_role = replica;
+select pg_temp.lrd_revision(5, 2, 'normal');
+select pg_temp.lrd_release_at(5, 2, timestamptz '2026-10-03 09:00+00');
+set local session_replication_role = origin;
+set local role hid_lab_runtime;
+select format('%s rows, as the whole list after the first two but for 5: %s; next first page begins with 5 at v%s',
+         cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
+         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', 2, pg_temp.r(5)::uuid),
+         (select l.result_version from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 1) l
+           where l.result_id = pg_temp.r(5)::uuid)) as q179_l6c \gset
+reset role;
+rollback to savepoint list_moves;
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('L6a the cursor row''s routed report entered in error since page 1: page 2 goes on after it',
+  'ok', pg_temp.lrd_q(format('select %L', :'q179_l6a'),
+    format('("%s rows, as the whole list after 8: t; 8 listed: f")', :q179_whole_count - :q179_at8)));
+select pg_temp.lrd_case('L6b the cursor row''s correction released since page 1: page 2 repeats nothing, and the next '
+  || 'first page shows the correction first', 'ok', pg_temp.lrd_q(format('select %L', :'q179_l6b'),
+    format('("%s rows, as the whole list after 11: t; next first page begins with 11 at v2")',
+      :q179_whole_count - :q179_at11)));
+select pg_temp.lrd_case('L6c a later row''s correction released between pages: page 2 skips nothing else, and the next '
+  || 'first page shows the correction first', 'ok', pg_temp.lrd_q(format('select %L', :'q179_l6c'),
+    format('("%s rows, as the whole list after the first two but for 5: t; next first page begins with 5 at v2")',
+      :q179_whole_count - 3)));
 
 -- 8. What the cases alone do not show, as the suite owner: the stored rows,
 -- one per kept call, and no audit row from the database (lab-api writes those).

@@ -400,7 +400,7 @@ test('0179\'s commands write staff rows only; no code in the file writes a syste
     code.indexOf('\n', found.index)).trim()).filter((line) => !line.startsWith("insert into audit.events")
       && !/^values \(correlation, 'system'|^\(correlation, 'system'|^select correlation, 'system'/.test(line)),
   ["or (actor_kind = 'system' and actor_account_id is null and actor_membership_id is null",
-    "case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code"],
+    "case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code, page.release_id"],
   'outside the audit rows\' actor_type, \'system\' is only in the actor CHECK and the list\'s read of a system row');
   assert.match(code, /actor_kind text not null default 'staff',\n\s+actor_account_id uuid,\n\s+actor_membership_id uuid,\n\s+actor_facility_id uuid,/);
 });

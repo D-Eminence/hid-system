@@ -34,11 +34,16 @@ interface Resource { resourceType: string; resourceId: string; patientId: string
 
 interface CommandRow { event_id: string; event_no: number | string; state: string; occurred_at: Date | string;
   finished_visit: boolean; replayed: boolean }
-/** A row of lab.list_result_discussions (0179). */
+/**
+ * A row of lab.list_result_discussions (0179). release_id is the release (for
+ * a routed result, the released report) the row shows: the cursor for the
+ * page after it.
+ */
 interface ListRow { result_id: string; result_version: number | string; test_code_system: string | null; test_code: string | null;
   test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean;
   discussion_state: string | null; discussion_event_no: number | string | null; discussion_at: Date | string | null;
-  discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null }
+  discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null;
+  release_id: string }
 
 export type ResultDiscussionItem = LabResultDiscussionItem;
 
@@ -99,12 +104,17 @@ export class ResultDiscussionsService {
   /**
    * GET lab/patients/:patientId/result-discussions: one page of the patient's
    * gated results this facility can see, with their marks, newest released
-   * first, paged as GET lab/imports pages: the cursor is the last result the
-   * previous page read (its nextCursor), and the limit is the most results it
-   * returns. The page reads at most RESULT_DISCUSSION_PAGE_READ of the
-   * patient's results after the cursor and keeps the gated ones; nextCursor is
-   * the last gated result it returns when more gated ones followed within what
-   * it read, else the last result it read when the list goes on, else null.
+   * first, paged as GET lab/imports pages, on a key that never changes: the
+   * cursor (the previous page's nextCursor) names the release, or for a routed
+   * result the released report, of the last row that page returned or read,
+   * and the database goes on from that release's time and result id, so a
+   * correction or an entered-in-error report since the page before neither
+   * repeats a row nor skips one (a correction released meanwhile is at the top
+   * of the next first page). The limit is the most results a page returns. The
+   * page reads at most RESULT_DISCUSSION_PAGE_READ of the patient's results
+   * after the cursor and keeps the gated ones; nextCursor is the last gated
+   * row's release when more gated ones followed within what it read, else the
+   * last row read's release when the list goes on, else null.
    */
   async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
     const context = this.context(request);
@@ -116,14 +126,15 @@ export class ResultDiscussionsService {
         [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
       const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);
       const results: LabResultDiscussionItem[] = [];
-      let nextCursor: string | null = null;
+      let nextCursor: string | null = null, lastReturned: string | null = null;
       for (const row of read) {
         const gate = isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag);
         if (!gate.sensitive && !gate.critical) continue;
-        if (results.length === limit) { nextCursor = results.at(-1)!.resultId; break; }
+        if (results.length === limit) { nextCursor = lastReturned; break; }
         results.push(listItem(row, gate));
+        lastReturned = row.release_id;
       }
-      if (nextCursor === null && rows.length > RESULT_DISCUSSION_PAGE_READ) nextCursor = read.at(-1)!.result_id;
+      if (nextCursor === null && rows.length > RESULT_DISCUSSION_PAGE_READ) nextCursor = read.at(-1)!.release_id;
       return { value: { results, nextCursor },
         details: { recordCount: results.length, readCount: read.length, limit, nextPage: nextCursor !== null } };
     });

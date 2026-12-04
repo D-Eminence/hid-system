@@ -336,19 +336,33 @@
 --      that version (state, number, time, the clinician's membership or, for
 --      a system row, no membership and its words in discussion_by_system,
 --      "Withdrawn by the owner-signed undo of 0179", and the withdrawal
---      reason code; never a clinician's reason text); newest first (release
---      time, then result id), one page: at most limit rows after the row
---      whose result id is the cursor, as lab-api's lab-import list pages
---      (the cursor is the last row of the page before; null, the first page;
---      an id not in the list ends it; limit is 1-501, else 22023
---      RESULT_DISCUSSION_INVALID; lab-api reads 200 rows a page,
+--      reason code; never a clinician's reason text), and release_id, the
+--      release (for a routed row, the released report) the row shows;
+--      newest first (release time, then result id), one page: at most limit
+--      rows after the cursor's key. The cursor is the release_id of the
+--      last row of the page before, as lab-api returns it in nextCursor;
+--      null, the first page; one that is not a release of this patient at
+--      this facility, or a released report of a route it ordered for this
+--      patient, ends the list. It pages on a key that never changes, as
+--      lab-api's lab-import list pages on received_at (the re-review of 4
+--      December found that a cursor looked up by result id in the list
+--      itself gave an empty page once a routed cursor row was reported
+--      entered in error, and repeated rows once the cursor row's
+--      correction was released): a release or report is never changed, so
+--      the page goes on from where the page before ended whatever happened
+--      to that result since. A correction released while a clinician pages
+--      moves its row to the top, where the next load shows it (as a new
+--      import is on the next load of the lab-import list): no row is
+--      repeated, none after the cursor is skipped. Limit is 1-501, else
+--      22023 RESULT_DISCUSSION_INVALID; lab-api reads 200 rows a page,
 --      RESULT_DISCUSSION_PAGE_READ, asking for 201 to know whether the list
 --      goes on, and returns the gated ones among them, at most its own
---      limit of 1-100, 50 by default). It finds each result's last release first, then reads the test,
---      flag, visit and event for the page's rows only. Paged through, it
---      gives every row in the same order as #177's whole list (the suite
---      walks it in pages of three against a copy of that list). The
---      sensitive and critical gate stays lab-api's (D-G), over the pages.
+--      limit of 1-100, 50 by default. It finds each result's last release
+--      first, then reads the test, flag, visit and event for the page's
+--      rows only. Paged through, it gives every row in the same order as
+--      #177's whole list (the suite walks it in pages of 1, 3 and 500
+--      against a copy of that list). The sensitive and critical gate stays
+--      lab-api's (D-G), over the pages.
 -- S4 Permission lab.result.discuss (D-A), a plain insert, active, for roles
 --    doctor and clinician (CHANGES 6), with three system audit rows
 --    (correlation id 0179-lab-result-discussions, source system hid-0179).
@@ -1759,7 +1773,8 @@ returns table (
   discussion_at timestamptz,
   discussion_by_membership_id uuid,
   discussion_by_system text,
-  withdrawal_reason_code text
+  withdrawal_reason_code text,
+  release_id uuid
 )
 language plpgsql
 stable
@@ -1798,11 +1813,11 @@ begin
       -- The local path's keys: the last release of each of this facility's
       -- results of the patient (a release carries its result's patient and
       -- facility, by its foreign key to lab.results).
-      select false as routed, release.result_id, release.result_version, release.released_at,
-             null::uuid as encounter_id, null::uuid as lab_request_id, null::uuid as route_id,
+      select false as routed, release.id as release_id, release.result_id, release.result_version,
+             release.released_at, null::uuid as encounter_id, null::uuid as lab_request_id, null::uuid as route_id,
              null::text as test_code_system, null::text as test_code, null::text as test_name,
              null::text as abnormal_flag
-        from (select distinct on (released.result_id) released.result_id, released.result_version,
+        from (select distinct on (released.result_id) released.id, released.result_id, released.result_version,
                      released.released_at
                 from lab.result_releases released
                where released.patient_id = p_patient_id and released.facility_id = v_facility
@@ -1810,9 +1825,9 @@ begin
       union all
       -- The routed path: results reported back through routes this facility
       -- ordered for this patient, the last released report of each.
-      select true, report.result_id, report.result_version, report.occurred_at, route.source_encounter_id,
-             route.source_lab_request_id, route.id, report.test_code_system, report.test_code, report.test_name,
-             report.abnormal_flag
+      select true, report.id, report.result_id, report.result_version, report.occurred_at,
+             route.source_encounter_id, route.source_lab_request_id, route.id, report.test_code_system,
+             report.test_code, report.test_name, report.abnormal_flag
         from ehr.order_routes route
         join lateral (select distinct on (released.result_id) released.*
                         from lab.order_route_result_reports released
@@ -1824,21 +1839,38 @@ begin
                           where in_error.route_id = route.id and in_error.result_id = report.result_id
                             and in_error.kind = 'entered_in_error'
                             and in_error.result_version >= report.result_version)
+    ),
+    -- The cursor: the release (for a routed row, the released report) whose
+    -- key the last row of the page before showed, as lab-api returns it. A
+    -- release or report is never changed, so the page goes on from that key,
+    -- (release time, result id), whatever happened to its result since: a
+    -- correction released since moves the row to the top of the list and an
+    -- entered-in-error report drops it, and neither moves the cursor, so no
+    -- row is repeated and none after it is skipped. A cursor that is not a
+    -- release of this patient at this facility, or a report of a route this
+    -- facility ordered for this patient, ends the list.
+    after_key as materialized (
+      select released.released_at, released.result_id
+        from lab.result_releases released
+       where released.id = p_cursor and released.patient_id = p_patient_id and released.facility_id = v_facility
+      union all
+      select report.occurred_at, report.result_id
+        from lab.order_route_result_reports report
+        join ehr.order_routes route on route.id = report.route_id
+       where report.id = p_cursor and report.kind = 'released' and route.patient_id = p_patient_id
+         and route.kind = 'lab_request' and route.ordering_facility_id = v_facility
     )
     select page.result_id, page.result_version, detail.test_code_system, detail.test_code, detail.test_name,
            detail.abnormal_flag, page.released_at, detail.finished_visit, latest.kind, latest.event_no,
            latest.occurred_at, latest.actor_membership_id,
-           case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code
+           case when latest.actor_kind = 'system' then latest.reason end, latest.reason_code, page.release_id
       from (select listed.*
               from listed
              where p_cursor is null
-                or exists (select 1 from (select cursor_row.released_at, cursor_row.result_id
-                                            from listed cursor_row
-                                           where cursor_row.result_id = p_cursor
-                                           limit 1) after_row
-                            where listed.released_at < after_row.released_at
-                               or (listed.released_at = after_row.released_at
-                                   and listed.result_id > after_row.result_id))
+                or exists (select 1 from after_key
+                            where listed.released_at < after_key.released_at
+                               or (listed.released_at = after_key.released_at
+                                   and listed.result_id > after_key.result_id))
              order by listed.released_at desc, listed.result_id) page
       -- Each row's test, flag and visit, read for the page only. A local row
       -- whose result, test or revision this facility cannot read, or whose
@@ -1892,7 +1924,7 @@ begin
 end
 $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
-  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F) and the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text). Newest first (release time, then result id); at most p_limit rows (1-501: lab-api''s page of up to 500 and the one more row that says another page follows) after the row whose result id is p_cursor (null: the first page; an id not in the list: no row). Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
+  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text), and release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it. Newest first (release time, then result id); at most p_limit rows (1-501; lab-api asks for 201: its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not this patient''s at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
@@ -2012,7 +2044,8 @@ begin
         'TABLE(result_id uuid, result_version bigint, test_code_system text, test_code text, test_name text, '
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
         || 'discussion_state text, discussion_event_no integer, discussion_at timestamp with time zone, '
-        || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text)', '4340d2209927fe02f15b9ba9b1dafdd1'))
+        || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text, release_id uuid)',
+        'df9dac30c5c4aca46029919231f6558e'))
          expected(signature, definer, volatility, language_name, result, body_md5)
     join pg_proc proc on proc.oid = expected.signature::regprocedure
     join pg_language language_row on language_row.oid = proc.prolang
