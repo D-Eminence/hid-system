@@ -49,12 +49,12 @@ export type ResultDiscussionItem = LabResultDiscussionItem;
 
 /**
  * The most of the patient's results one page of the list reads (one call of
- * lab.list_result_discussions, with the one more row that says more follow).
- * The gate is lab-api's (D-G), so a page reads this many results whatever
- * their gate, and returns the gated ones among them: a page may hold fewer
- * than its limit, or none, and still have a next page. Bounded so a page stays
- * well under lab-api's 15-second statement timeout for a patient with
- * thousands of results (Ola's call S2; measured in 0179's header).
+ * lab.list_result_discussions with one more row, which says more follow; 0179
+ * refuses a limit above 201). The gate is lab-api's (D-G), so a page reads this
+ * many results whatever their gate, and returns the gated ones among them: a
+ * page may hold fewer than its limit, or none, and still have a next page.
+ * Bounded so a page stays well under lab-api's 15-second statement timeout for
+ * a patient with thousands of results (Ola's call S2; measured in 0179's header).
  */
 export const RESULT_DISCUSSION_PAGE_READ = 200;
 

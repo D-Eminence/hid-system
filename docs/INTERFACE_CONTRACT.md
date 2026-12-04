@@ -14321,9 +14321,11 @@ call S2):
   in plain digits.
 - A page reads at most 200 of the patient's results after the cursor, in
   one call of `lab.list_result_discussions(patient, cursor, 201)` (the
-  201st row only says more follow). It returns the gated ones among them,
-  up to `limit`. A page can hold fewer than `limit` results, or none, while
-  `nextCursor` is set: follow `nextCursor` until it is `null`.
+  201st row only says more follow). The function takes a limit of 1-201,
+  what lab-api asks for, and refuses any other (22023, which lab-api would
+  answer 400 `RESULT_DISCUSSION_INVALID`). It returns the gated ones among
+  them, up to `limit`. A page can hold fewer than `limit` results, or none,
+  while `nextCursor` is set: follow `nextCursor` until it is `null`.
 - `nextCursor` is the release of the last result returned when more gated
   results followed within the 200 read; otherwise it is the release of the
   200th result read when the list goes on; otherwise it is `null`.

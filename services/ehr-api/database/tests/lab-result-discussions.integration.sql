@@ -65,7 +65,7 @@
 --    answers exactly as the gate over every result did (f44e264a), for all
 --    ids and for each id, after the fixtures, after the marks, withdrawals
 --    and a released correction, after the undo's system withdrawals, and
---    under another owner; the paged list, walked in pages of 1, 3 and 500,
+--    under another owner; the paged list, walked in pages of 1, 3 and 200,
 --    gives the whole list f44e264a gave, row for row and in order (also for
 --    51 results, and under another owner), with its limit and cursor
 --    refusals; a routed version newer than the last reported one is not
@@ -1299,9 +1299,9 @@ language sql as $f$
   select format('select w.event_no, w.state, w.finished_visit, w.replayed from lab.withdraw_result_discussion(%L, %L, %s, %L, %L, %L, %L) w',
     pg_temp.lrd_id(1006, patient), pg_temp.r(n), v, code, reason, key, sha)
 $f$;
--- One page of up to 501 rows (all the suite's), from the first.
+-- One page of up to 201 rows (0179's bound, what lab-api asks for; all the suite's), from the first.
 create function pg_temp.list_rows(query_tail text, patient integer default 1) returns text language sql as $f$
-  select format('select %s from lab.list_result_discussions(%L, null, 501) l', query_tail,
+  select format('select %s from lab.list_result_discussions(%L, null, 201) l', query_tail,
     pg_temp.lrd_id(1006, patient))
 $f$;
 -- S2's equivalence. The gate and the list as f44e264a had them (the gate over every result of the patient, the whole
@@ -1506,16 +1506,16 @@ begin
 end
 $f$;
 -- The walks of patient p in pages of each size, and what they answer when the whole list has n rows.
-create function pg_temp.walks(p integer, sizes integer[] default array[1, 3, 500]) returns text language sql as $f$
+create function pg_temp.walks(p integer, sizes integer[] default array[1, 3, 200]) returns text language sql as $f$
   select format('select w.* from unnest(%L::integer[]) size, pg_temp.list_walk(%s, size) w', sizes, p)
 $f$;
-create function pg_temp.walked(n integer, sizes integer[] default array[1, 3, 500]) returns text language sql as $f$
+create function pg_temp.walked(n integer, sizes integer[] default array[1, 3, 200]) returns text language sql as $f$
   select string_agg(format('(%s,%s,t)', n, greatest(1, ceil(n::numeric / size))::integer), '|'
                     order by format('(%s,%s,t)', n, greatest(1, ceil(n::numeric / size))::integer))
     from unnest(sizes) size
 $f$;
 -- The stages' equivalence cases: the gates of PA, PB and PC in their own sessions, PB's asked in PA's and PA's in a
--- staff session (no row, either way); PA's and PC's lists at FA and PC's at FC walked in pages of 1, 3 and 500.
+-- staff session (no row, either way); PA's and PC's lists at FA and PC's at FC walked in pages of 1, 3 and 200.
 create function pg_temp.equivalent(stage text) returns void language sql as $f$
   select pg_temp.as_patient(1);
   select pg_temp.lrd_case(stage || ' gate PA: bounded as whole', 'ok', pg_temp.lrd_q(pg_temp.gate_same(1), '(14,t,t,t)'));
@@ -1912,7 +1912,7 @@ select pg_temp.lrd_case('L1g never the reason text', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('count(*)') || ' where row_to_json(l)::text like ''%Fictional withdrawal%''', '(0)'));
 select pg_temp.lrd_case('L1h newest release first', 'ok',
   pg_temp.lrd_q(format('select (array_agg(l.result_id order by l.released_at desc, l.result_id))[1] = %L '
-    || 'from lab.list_result_discussions(%L, null, 501) l', pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(t)'));
+    || 'from lab.list_result_discussions(%L, null, 201) l', pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(t)'));
 select pg_temp.as_staff(2);
 select pg_temp.lrd_case('L2 a nurse with lab.result.released.read may list', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows('count(*)'), '(11)'));
@@ -1928,14 +1928,17 @@ select pg_temp.lrd_case('L3c the patient''s own session', '42501 PURPOSE_OF_USE_
 select pg_temp.as_staff(1, 'direct-care', null);
 select pg_temp.lrd_case('L3d no correlation ID', '42501 LAB_CONTEXT_REQUIRED', pg_temp.list_rows('*'));
 
--- 7b. The list's page: its limit (1-501; lab-api asks for 201, its read of 200 and one row more) and cursor (the
--- release_id of the last row shown; one that is not a release of this patient at this facility, or a released report
--- of a route it ordered for this patient, ends the list).
+-- 7b. The list's page: its limit (1-201, what lab-api asks for: its read of 200 and one row more; Ola's call of 4
+-- December 2026) and cursor (the release_id of the last row shown; one that is not a release of this patient at this
+-- facility, or a released report of a route it ordered for this patient, ends the list).
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('L5a a limit of 0', '22023 RESULT_DISCUSSION_INVALID',
   format('select * from lab.list_result_discussions(%L, null, 0)', pg_temp.lrd_id(1006, 1)));
-select pg_temp.lrd_case('L5b a limit of 502', '22023 RESULT_DISCUSSION_INVALID',
-  format('select * from lab.list_result_discussions(%L, null, 502)', pg_temp.lrd_id(1006, 1)));
+select pg_temp.lrd_case('L5b a limit of 202, one above what lab-api asks for', '22023 RESULT_DISCUSSION_INVALID',
+  format('select * from lab.list_result_discussions(%L, null, 202)', pg_temp.lrd_id(1006, 1)));
+select pg_temp.lrd_case('L5b2 a limit of 201, what lab-api asks for: every row', 'ok',
+  pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%L, null, 201) l', pg_temp.lrd_id(1006, 1)),
+    '(11)'));
 select pg_temp.lrd_case('L5c no limit', '22023 RESULT_DISCUSSION_INVALID',
   format('select * from lab.list_result_discussions(%L, null, null)', pg_temp.lrd_id(1006, 1)));
 select pg_temp.lrd_case('L5d a limit of 2: the two newest', 'ok',
@@ -1943,14 +1946,14 @@ select pg_temp.lrd_case('L5d a limit of 2: the two newest', 'ok',
     pg_temp.r(15), pg_temp.lrd_id(1006, 1)), '(2,t)'));
 select pg_temp.lrd_case('L5e a cursor that is another patient''s release, a result id or another facility''s '
   || 'release: no row', 'ok',
-  pg_temp.lrd_q(format('select (select count(*) from lab.list_result_discussions(%1$L, %2$L, 501)), '
-    || '(select count(*) from lab.list_result_discussions(%1$L, %3$L, 501)), '
-    || '(select count(*) from lab.list_result_discussions(%1$L, %4$L, 501))', pg_temp.lrd_id(1006, 1),
+  pg_temp.lrd_q(format('select (select count(*) from lab.list_result_discussions(%1$L, %2$L, 201)), '
+    || '(select count(*) from lab.list_result_discussions(%1$L, %3$L, 201)), '
+    || '(select count(*) from lab.list_result_discussions(%1$L, %4$L, 201))', pg_temp.lrd_id(1006, 1),
     pg_temp.lrd_id(1017, 91), pg_temp.r(1), pg_temp.lrd_id(1017, 101)), '(0,0,0)'));
 select pg_temp.lrd_case('L5f the last row''s release as the cursor: no row', 'ok',
   pg_temp.lrd_q(format('select count(*) from lab.list_result_discussions(%1$L, (select last_row.release_id '
-    || 'from lab.list_result_discussions(%1$L, null, 501) with ordinality last_row order by last_row.ordinality desc '
-    || 'limit 1), 501) l', pg_temp.lrd_id(1006, 1)), '(0)'));
+    || 'from lab.list_result_discussions(%1$L, null, 201) with ordinality last_row order by last_row.ordinality desc '
+    || 'limit 1), 201) l', pg_temp.lrd_id(1006, 1)), '(0)'));
 select pg_temp.lrd_case('L5g the row after the first: the second', 'ok',
   pg_temp.lrd_q(format('select (select array_agg(l.result_id) from lab.list_result_discussions(%1$L, '
     || '(select first_row.release_id from lab.list_result_discussions(%1$L, null, 1) first_row), 1) l) '
@@ -1962,7 +1965,7 @@ select pg_temp.lrd_case('L5h each row''s release_id: its last release (local) or
     || 'and released.result_version = l.result_version and released.facility_id = %L), '
     || '(select report.id from lab.order_route_result_reports report '
     || 'where report.result_id = l.result_id and report.result_version = l.result_version and report.kind = '
-    || '''released''))) from lab.list_result_discussions(%L, null, 501) l', pg_temp.lrd_id(1002, 1),
+    || '''released''))) from lab.list_result_discussions(%L, null, 201) l', pg_temp.lrd_id(1002, 1),
     pg_temp.lrd_id(1006, 1)), '(11,11)'),
   true, null);
 
@@ -2008,7 +2011,7 @@ grant execute on function pg_temp.page_ids(uuid, integer), pg_temp.page_cursor(i
   pg_temp.after_position(uuid[], integer, uuid) to public;
 select pg_temp.as_staff(1);
 set local role hid_lab_runtime;
-select pg_temp.page_ids(null, 501) as q179_whole_ids \gset
+select pg_temp.page_ids(null, 201) as q179_whole_ids \gset
 select array_position(:'q179_whole_ids'::uuid[], pg_temp.r(8)::uuid) as q179_at8,
        array_position(:'q179_whole_ids'::uuid[], pg_temp.r(11)::uuid) as q179_at11,
        cardinality(:'q179_whole_ids'::uuid[]) as q179_whole_count \gset
@@ -2022,9 +2025,9 @@ set local session_replication_role = replica;
 select pg_temp.lrd_report(8, 'entered_in_error', 1);
 set local session_replication_role = origin;
 set local role hid_lab_runtime;
-select format('%s rows, as the whole list after 8: %s; 8 listed: %s', cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
-         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', :q179_at8),
-         pg_temp.r(8)::uuid = any (pg_temp.page_ids(null, 501))) as q179_l6a \gset
+select format('%s rows, as the whole list after 8: %s; 8 listed: %s', cardinality(pg_temp.page_ids(:'q179_cursor', 201)),
+         pg_temp.page_ids(:'q179_cursor', 201) = pg_temp.after_position(:'q179_whole_ids', :q179_at8),
+         pg_temp.r(8)::uuid = any (pg_temp.page_ids(null, 201))) as q179_l6a \gset
 reset role;
 rollback to savepoint list_moves;
 -- L6b: page 1 ends on result 11 (v1 released, v2 pending); then v2 is released, after every other release.
@@ -2037,8 +2040,8 @@ select pg_temp.lrd_release_at(11, 2, timestamptz '2026-10-03 08:00+00');
 set local session_replication_role = origin;
 set local role hid_lab_runtime;
 select format('%s rows, as the whole list after 11: %s; next first page begins with 11 at v%s',
-         cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
-         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', :q179_at11),
+         cardinality(pg_temp.page_ids(:'q179_cursor', 201)),
+         pg_temp.page_ids(:'q179_cursor', 201) = pg_temp.after_position(:'q179_whole_ids', :q179_at11),
          (select l.result_version from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 1) l
            where l.result_id = pg_temp.r(11)::uuid)) as q179_l6b \gset
 reset role;
@@ -2055,8 +2058,8 @@ select pg_temp.lrd_release_at(5, 2, timestamptz '2026-10-03 09:00+00');
 set local session_replication_role = origin;
 set local role hid_lab_runtime;
 select format('%s rows, as the whole list after the first two but for 5: %s; next first page begins with 5 at v%s',
-         cardinality(pg_temp.page_ids(:'q179_cursor', 501)),
-         pg_temp.page_ids(:'q179_cursor', 501) = pg_temp.after_position(:'q179_whole_ids', 2, pg_temp.r(5)::uuid),
+         cardinality(pg_temp.page_ids(:'q179_cursor', 201)),
+         pg_temp.page_ids(:'q179_cursor', 201) = pg_temp.after_position(:'q179_whole_ids', 2, pg_temp.r(5)::uuid),
          (select l.result_version from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 1) l
            where l.result_id = pg_temp.r(5)::uuid)) as q179_l6c \gset
 reset role;
@@ -2251,7 +2254,7 @@ rollback to savepoint non_bypass_owner;
 -- 9b. The list returns every released result (no cut before lab-api's
 -- sensitive and critical gate): 40 newer released results of patient 1
 -- leave the older result 1 (v2) in the list. (#177's case made 520, past
--- lab-api's 500; as a NOSUPERUSER owner the list then runs for minutes, past
+-- its lab-api's 500; as a NOSUPERUSER owner the list then runs for minutes, past
 -- the rehearsal's 180 s a suite. The function has no LIMIT outside its
 -- one-row lateral subqueries, which 0179's post-check pins by its body's md5.)
 savepoint long_list;
@@ -2263,8 +2266,8 @@ select pg_temp.as_staff(1);
 select pg_temp.lrd_case('L4 a long history: every released result, the oldest included', 'ok',
   pg_temp.lrd_q(pg_temp.list_rows(format('count(*), bool_or(l.result_id = %L and l.result_version = 2)',
     pg_temp.r(1))), '(51,t)'));
-select pg_temp.lrd_case('L4b the long history walked in pages of 3 and 500: every row, in the whole list''s order',
-  'ok', pg_temp.lrd_q(pg_temp.walks(1, array[3, 500]), pg_temp.walked(51, array[3, 500])));
+select pg_temp.lrd_case('L4b the long history walked in pages of 3 and 200: every row, in the whole list''s order',
+  'ok', pg_temp.lrd_q(pg_temp.walks(1, array[3, 200]), pg_temp.walked(51, array[3, 200])));
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('L4c and the gate over 54 released results: bounded as whole', 'ok',
   pg_temp.lrd_q(pg_temp.gate_same(1), '(54,t,t,t)'));
@@ -2706,7 +2709,7 @@ select pg_temp.as_qa_doctor();
 select coalesce(string_agg(format('%s|%s|%s|%s|%s', l.test_name, l.test_code_system is null and l.test_code is null,
          l.finished_visit, coalesce(l.discussion_state, 'none'), l.result_id = pg_temp.lrd_id(1040, 6)), ','), 'none')
   as q179_qa_listed
-  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 501) l \gset
+  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 201) l \gset
 select format('%s|%s|%s|%s', r.state, r.event_no, r.finished_visit, r.replayed) as q179_qa_marked
   from lab.record_result_discussion('c0a00009-0000-4000-8000-000000000001', pg_temp.lrd_id(1040, 6), 1,
     'lrd-qa-key-0001-record', repeat('7', 64)) r \gset
@@ -2718,7 +2721,7 @@ select format('%s|%s|%s', w.state, w.event_no, w.replayed) as q179_qa_withdrawn
     'not_yet_discussed', 'Fictional QA acceptance withdrawal', 'lrd-qa-key-0002-withdraw', repeat('8', 64)) w \gset
 select format('%s|%s|%s', l.discussion_state, l.withdrawal_reason_code,
          l.discussion_by_membership_id = 'c0a00005-0000-4000-8000-000000000011') as q179_qa_listed_after
-  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 501) l
+  from lab.list_result_discussions('c0a00009-0000-4000-8000-000000000001', null, 201) l
  where l.result_id = pg_temp.lrd_id(1040, 6) \gset
 select pg_temp.as_qa_patient();
 select pg_temp.qa_gate() as q179_qa_gate_after \gset
@@ -2727,10 +2730,10 @@ select pg_temp.qa_gate() as q179_qa_gate_after \gset
 reset role;
 select pg_temp.as_staff(1);
 set local role hid_lab_runtime;
-select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 501)',
+select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 201)',
   'c0a00009-0000-4000-8000-000000000001')) as q179_qa_real_doctor \gset
 select pg_temp.as_qa_doctor();
-select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 501)', pg_temp.lrd_id(1006, 1)))
+select pg_temp.outcome(format('select * from lab.list_result_discussions(%L, null, 201)', pg_temp.lrd_id(1006, 1)))
   as q179_qa_real_patient \gset
 reset role;
 select pg_temp.as_nobody();

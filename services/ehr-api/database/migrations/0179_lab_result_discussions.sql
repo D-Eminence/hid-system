@@ -353,14 +353,15 @@
 --      to that result since. A correction released while a clinician pages
 --      moves its row to the top, where the next load shows it (as a new
 --      import is on the next load of the lab-import list): no row is
---      repeated, none after the cursor is skipped. Limit is 1-501, else
---      22023 RESULT_DISCUSSION_INVALID; lab-api reads 200 rows a page,
+--      repeated, none after the cursor is skipped. Limit is 1-201, what
+--      lab-api asks for (Ola's call of 4 December 2026), else 22023
+--      RESULT_DISCUSSION_INVALID; lab-api reads 200 rows a page,
 --      RESULT_DISCUSSION_PAGE_READ, asking for 201 to know whether the list
 --      goes on, and returns the gated ones among them, at most its own
 --      limit of 1-100, 50 by default. It finds each result's last release
 --      first, then reads the test, flag, visit and event for the page's
 --      rows only. Paged through, it gives every row in the same order as
---      #177's whole list (the suite walks it in pages of 1, 3 and 500
+--      #177's whole list (the suite walks it in pages of 1, 3 and 200
 --      against a copy of that list). The sensitive and critical gate stays
 --      lab-api's (D-G), over the pages.
 -- S4 Permission lab.result.discuss (D-A), a plain insert, active, for roles
@@ -821,13 +822,14 @@
 --   analysed: the gate for a page's 201 ids 0.62-0.65 s at each size (#177's
 --   gate over every result 0.81, 2.23 and 7.67 s); the list's first page of
 --   101 rows 1.13, 1.55 and 2.86 s, and of 500 rows 2.10, 5.10 and 6.21 s
---   (#177's whole list 1.89, 5.46 and 16.9 s). Never analysed (the suite's
---   tables): the gate for 201 ids 0.79 s (215) and 0.99 s (615), the list's
---   page of 101 rows 1.11 and 1.54 s; each step from a release to its visit
---   is a lookup by its key (limit 1), so the plan does not turn on the
---   statistics (#177's list took 41 s for 111 results and 152 s for 211
---   there). lab-api's patient page and list, with lab-api's own code, are
---   under LAB-API'S PAGES, above. A superuser owner runs no policy.
+--   (the limit was then 1-501; #177's whole list 1.89, 5.46 and 16.9 s).
+--   Never analysed (the suite's tables): the gate for 201 ids 0.79 s (215)
+--   and 0.99 s (615), the list's page of 101 rows 1.11 and 1.54 s; each
+--   step from a release to its visit is a lookup by its key (limit 1), so
+--   the plan does not turn on the statistics (#177's list took 41 s for 111
+--   results and 152 s for 211 there). lab-api's patient page and list, with
+--   lab-api's own code, are under LAB-API'S PAGES, above. A superuser owner
+--   runs no policy.
 -- Checked again on the merge with #346's release J head 7434da01 (staging
 -- f1c068f9: 0001-0164 and 0166; 4 December 2026), with both appliers: the
 -- ten md5 pins, the column pins and the policy pins hold unchanged; the
@@ -1823,7 +1825,7 @@ begin
   if platform.current_purpose_of_use() is distinct from 'direct-care' then
     raise exception using errcode = '42501', message = 'PURPOSE_OF_USE_REQUIRED';
   end if;
-  if p_patient_id is null or p_limit is null or p_limit not between 1 and 501 then
+  if p_patient_id is null or p_limit is null or p_limit not between 1 and 201 then
     raise exception using errcode = '22023', message = 'RESULT_DISCUSSION_INVALID';
   end if;
   v_subject := platform.current_actor_subject();
@@ -1953,7 +1955,7 @@ begin
 end
 $$;
 comment on function lab.list_result_discussions(uuid, uuid, integer) is
-  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text), and release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it. Newest first (release time, then result id); at most p_limit rows (1-501; lab-api asks for 201: its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not this patient''s at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
+  '0179: with lab.result.released.read and a direct-care read_records grant, one page of the results of the patient this facility can see (its own, and those reported back through routes it ordered) at its last released, not invalidated version: test (a name-only test, 0166, with its two codes null), flag, release time, finished visit (D-F), the latest discussion event on that version (state, number, time, the clinician''s membership or, for a system row, the words the owner-signed undo wrote it with, "Withdrawn by the owner-signed undo of 0179", and the withdrawal reason code; never a clinician''s reason text), and release_id, the release (for a routed row, the released report) the row shows, which is the cursor for the page after it. Newest first (release time, then result id); at most p_limit rows (1-201: lab-api asks for 201, its read of 200 and the one more row that says the list goes on) after the key (release time, result id) of the release or report p_cursor names (null: the first page; one that is not this patient''s at this facility: no row). Releases and reports never change, so a correction or an entered-in-error report since the page before neither repeats a row nor skips one; a correction released while a clinician pages is at the top of the next first page. Each row''s test, flag, visit and event are read for the page only. lab-api applies the sensitive and critical gate (D-G).';
 
 -- 4. The permission and its two role rows (S4, D-A), with their audit rows.
 -- A plain insert: section 1b refused any row of the code already there.
@@ -2074,7 +2076,7 @@ begin
         || 'abnormal_flag text, released_at timestamp with time zone, finished_visit boolean, '
         || 'discussion_state text, discussion_event_no integer, discussion_at timestamp with time zone, '
         || 'discussion_by_membership_id uuid, discussion_by_system text, withdrawal_reason_code text, release_id uuid)',
-        'df9dac30c5c4aca46029919231f6558e'))
+        'c79802d6d54a1fc9aa3afee94fdc3f7f'))
          expected(signature, definer, volatility, language_name, result, body_md5)
     join pg_proc proc on proc.oid = expected.signature::regprocedure
     join pg_language language_row on language_row.oid = proc.prolang

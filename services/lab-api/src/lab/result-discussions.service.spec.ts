@@ -170,7 +170,7 @@ describe('Listing the results a clinician may mark', () => {
     const s = setup(rows);
     const { results, nextCursor } = await s.service.list(staffRequest(), PATIENT);
     expect(nextCursor).toBeNull();
-    // The first page: no cursor, and the page's read of 200 results with the one more that says more follow.
+    // The first page: no cursor, and 201, the page's read of 200 with the one more that says more follow (0179's most).
     expect(s.query.mock.calls[0]).toEqual(['select * from lab.list_result_discussions($1,$2,$3)', [PATIENT, null, 201]]);
     expect(results.map(r => r.resultId)).toEqual(['r-hiv', 'r-k', 'r-psa']);
     expect(results[0]).toEqual({ resultId: 'r-hiv', resultVersion: 1, test: { codeSystem: 'http://loinc.org', code: '75622-1', name: 'HIV 1+2 Ab/Ag' },
