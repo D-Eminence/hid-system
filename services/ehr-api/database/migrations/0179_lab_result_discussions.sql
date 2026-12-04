@@ -768,6 +768,17 @@
 --   statistics (#177's list took 41 s for 111 results and 152 s for 211
 --   there). lab-api's patient page and list, with lab-api's own code, are
 --   under LAB-API'S PAGES, above. A superuser owner runs no policy.
+-- Checked again on the merge with #346's release J head 7434da01 (staging
+-- f1c068f9: 0001-0164 and 0166; 4 December 2026), with both appliers: the
+-- ten md5 pins, the column pins and the policy pins hold unchanged; the
+-- plan, the dry run, the apply, the role bootstrap and its verification
+-- pass, 0 pending after; the suite passes, pg_locks (A3) included. Its role
+-- counts leave out the seven codes releases H and I give each of the two
+-- roles (0155's two, 0157's one, 0164's four), as role-permission-changes
+-- does. Releases H and I change no policy and add no trigger on the tables
+-- this file reads but Billing's zz_billing_lab_work_item on lab.work_items
+-- (S2). The hold and the page measurements above are ab3c698e's, not
+-- measured again on the merge.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): a. 0001-0154 and 0166 (0166's two

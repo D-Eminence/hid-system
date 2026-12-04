@@ -279,14 +279,21 @@ select pg_temp.expect('A1g no runtime role is a member of the owner (MEMBER: wit
              where (role_row.rolname like 'hid\_%\_runtime' or role_row.rolname = 'hid_schema_test_runtime')
                and pg_has_role(role_row.oid, (select relowner from pg_class where oid = 'lab.work_items'::regclass),
                                'MEMBER')), 'none'));
+-- Releases H and I add seven codes to each of the two roles (0155's two appointment codes, 0157's billing.bill.defer
+-- and 0164's four emergency board codes; their own suites check them); the counts here leave them out, as
+-- role-permission-changes does.
+create function pg_temp.later_role_code(code text) returns boolean language sql immutable as $f$
+  select code in ('ehr.appointment.read', 'ehr.appointment.write') or code like 'billing.%' or code like 'ehr.ed.%'
+$f$;
 select pg_temp.expect('A1h lab.result.discuss: active, for clinician and doctor only; each role''s codes those '
-  || '0001-0153 give it plus lab.result.discuss',
+  || '0001-0153 give it plus lab.result.discuss (releases H and I''s left out)',
   'true | clinician,doctor | clinician 43 doctor 37',
   (select (select active::text from auth.permissions where code = 'lab.result.discuss') || ' | '
           || (select string_agg(role_code, ',' order by role_code) from auth.role_permissions
                where permission_code = 'lab.result.discuss') || ' | '
           || (select string_agg(role_code || ' ' || n, ' ' order by role_code)
                 from (select role_code, count(*) n from auth.role_permissions where role_code in ('doctor', 'clinician')
+                         and not pg_temp.later_role_code(permission_code)
                        group by role_code) counted)));
 select pg_temp.expect('A1i 0179''s audit rows: the system actor, no person, the code and each role''s row',
   'auth.permission.add permission lab.result.discuss | auth.role-permission.add role-permission clinician/lab.result.discuss | '
@@ -818,7 +825,8 @@ select pg_temp.expect('A4h a code another file adds to both roles passes; each r
         from (select role_code, count(*) n,
                      string_agg(permission_code, ',' order by permission_code)
                        filter (where permission_code in ('lab.result.discuss', 'q179.sprint.stand-in')) codes
-                from auth.role_permissions where role_code in ('doctor', 'clinician') group by role_code) counted));
+                from auth.role_permissions where role_code in ('doctor', 'clinician')
+                 and not pg_temp.later_role_code(permission_code) group by role_code) counted));
 rollback to savepoint tamper;
 savepoint tamper;
 set local role :"q179_owner";
@@ -2170,7 +2178,10 @@ select pg_temp.s2('S2-5 lab.return_order_route_result() (after a release, which 
     'lrd-suite-s2-release', repeat('b', 64), 'lrd-suite-s2')$s$,
     pg_temp.lrd_id(1016, 81), pg_temp.r(8), pg_temp.lrd_id(1013, 8), pg_temp.lrd_id(1006, 1), pg_temp.lrd_id(1002, 1),
     pg_temp.lrd_id(1003, 8), pg_temp.lrd_id(1005, 8)));
-select pg_temp.s2('S2-6 identity.list_own_work_patient() (after a work item insert)',
+-- S2-6's insert would also fire Billing's AFTER INSERT trigger zz_billing_lab_work_item
+-- (commercial.hook_lab_work_item(), 0162, releases H and I); a BEFORE trigger refuses it first, so neither runs.
+select pg_temp.s2('S2-6 identity.list_own_work_patient() and Billing''s commercial.hook_lab_work_item() (0162) (after '
+  || 'a work item insert)',
   '23514 Lab work item does not match the exact active EHR order version and actor context', null, 'hid_lab_runtime',
   format($s$insert into lab.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_order_id,
     source_ehr_order_version, source_encounter_id, priority, test_code_system, test_code, test_name, requested_by,
