@@ -3,7 +3,8 @@ import { resetEnvironmentForTests } from '../../config/environment';
 import type { DatabaseService } from '../../database/database.service';
 import type { AdminOperationsService } from '../admin-operations.service';
 import type { OperationsAwsClients } from './operations-aws';
-import { ABNORMALITY_QUERY, FAILURE_CODE, SWEEPS, SystemHealthService, alarmGroup, approvalsDay, jobState } from './system-health.service';
+import { ABNORMALITY_BY_CODE_METRIC, CARD_DEADLINE_MS, FAILURE_CODE, SWEEPS, SystemHealthService, alarmGroup, approvalsDay, jobState }
+  from './system-health.service';
 
 const ACCOUNT = '123456789012';
 const NOW = new Date();
@@ -74,6 +75,15 @@ function metricValue(query: Record<string, any>): Array<[Date, number]> {
     case 'ReconcileExhausted': return [[minutesAgo(10), 2], [minutesAgo(25), 3]];
     case 'PendingScans': return [[minutesAgo(10), 3], [minutesAgo(25), 5]];
     case 'OldestPendingScanSeconds': return [[minutesAgo(10), 1200]];
+    // The one abnormalities metric (8 in 24 hours) and its per-code companion (7 of them with a code).
+    case 'Abnormalities': return [[minutesAgo(60), 5], [minutesAgo(120), 3]];
+    case 'AbnormalitiesByCode': {
+      const code = dimension('Code');
+      if (code === 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE') return [[minutesAgo(60), 3], [minutesAgo(180), 1]];
+      if (code === 'PATIENT_RECIPIENT_LOOKUP_FAILED') return [[minutesAgo(60), 2]];
+      if (code === 'not a code') return [[minutesAgo(60), 1]];
+      return [];
+    }
     default: return [];
   }
 }
@@ -110,12 +120,11 @@ function listing(objects: Array<{ Key: string; LastModified: Date }>, pageSize =
   };
 }
 
-const abnormalityRows = [
-  [{ field: 'code', value: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE' }, { field: 'n', value: '4' }],
-  [{ field: 'code', value: 'PATIENT_RECIPIENT_LOOKUP_FAILED' }, { field: 'n', value: '2' }],
-  [{ field: 'n', value: '1' }],
-  [{ field: 'code', value: 'not a code' }, { field: 'n', value: '1' }],
-];
+/** The AbnormalitiesByCode metrics ListMetrics knows: one per code seen in two weeks (and one with another dimension). */
+const abnormalityMetrics = ['NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE', 'PATIENT_RECIPIENT_LOOKUP_FAILED', 'not a code',
+  'SEEN_LAST_WEEK_ONLY'].map((code) => ({ Namespace: 'HID/staging/Ops', MetricName: ABNORMALITY_BY_CODE_METRIC,
+  Dimensions: dims({ Code: code }) })).concat([{ Namespace: 'HID/staging/Ops', MetricName: ABNORMALITY_BY_CODE_METRIC,
+  Dimensions: dims({ Code: 'EXTRA_DIMENSION', Service: 'identity-api' }) }]);
 
 const rescan = { status: 'clean', generatedAt: minutesAgo(120).toISOString(), scannedCount: 13, notScannedCount: 0,
   grypeDbBuilt: minutesAgo(600).toISOString(), approvalsExpireAt: '2026-12-12', findingsHigh: 0, findingsCritical: 0 };
@@ -135,12 +144,8 @@ function defaultHandlers(): Handlers {
       { State: 'FAILED', CreationDate: minutesAgo(100), CompletionDate: minutesAgo(90) },
     ] }),
     ListObjectsV2Command: listing(receipts),
-    DescribeMetricFiltersCommand: (input) => ({ metricFilters: input.metricName === 'Abnormalities'
-      && input.metricNamespace === 'HID/staging/Ops'
-      ? [{ logGroupName: '/ecs/hid-staging/identity-api' }, { logGroupName: '/ecs/hid-staging/notification-worker' }] : [] }),
-    StartQueryCommand: () => ({ queryId: 'query-0001' }),
-    GetQueryResultsCommand: () => ({ status: 'Complete', results: abnormalityRows }),
-    StopQueryCommand: () => ({ success: true }),
+    ListMetricsCommand: (input) => ({ Metrics: input.Namespace === 'HID/staging/Ops' && input.MetricName === ABNORMALITY_BY_CODE_METRIC
+      ? abnormalityMetrics : [] }),
     GetObjectCommand: (input) => ({ Body: { transformToString: async () => JSON.stringify({ status: 'success',
       candidate: { operation: input.Key.includes('backend-100') ? 'rollback' : 'deploy', source_commit: 'abc' } }) } }),
     GetParameterCommand: () => ({ Parameter: { Value: JSON.stringify(rescan) } }),
@@ -155,13 +160,14 @@ function defaultHandlers(): Handlers {
 
 function setup(overrides: Handlers = {}, options: { database?: jest.Mock; events?: jest.Mock } = {}) {
   const handlers = { ...defaultHandlers(), ...overrides };
-  const send = jest.fn(async (command: { constructor: { name: string }; input: Record<string, any> }) => {
+  const send = jest.fn(async (command: { constructor: { name: string }; input: Record<string, any> },
+    _options?: { abortSignal?: AbortSignal }) => {
     const handler = handlers[command.constructor.name];
     if (!handler) throw new Error(`unexpected ${command.constructor.name}`);
     return handler(command.input);
   });
   const client = { send };
-  const aws = { cloudwatch: client, ecs: client, ssm: client, s3: client, backup: client, budgets: client, sts: client, logs: client,
+  const aws = { cloudwatch: client, ecs: client, ssm: client, s3: client, backup: client, budgets: client, sts: client,
     account: jest.fn(async () => ACCOUNT), region: () => 'eu-west-1' } as unknown as OperationsAwsClients;
   const query = options.database ?? jest.fn(async () => ({ rows: [{ code: 'PROVIDER_REJECTED', failures: '3' },
     { code: 'UNSPECIFIED', failures: '1' }] }));
@@ -169,7 +175,6 @@ function setup(overrides: Handlers = {}, options: { database?: jest.Mock; events
   const operations = { eventCounts: options.events ?? jest.fn(async () => ({ ok: true, pending: 4, retrying: 1, failedTerminal: 2 })) };
   const service = new SystemHealthService(database as unknown as DatabaseService, aws,
     operations as unknown as AdminOperationsService);
-  jest.spyOn(service as unknown as { wait: (ms: number) => Promise<void> }, 'wait').mockResolvedValue(undefined);
   return { service, send, query, database, operations, aws };
 }
 
@@ -241,10 +246,23 @@ describe('SystemHealthService', () => {
       { code: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE', count: 4 }, { code: 'PATIENT_RECIPIENT_LOOKUP_FAILED', count: 2 },
       { code: 'UNSPECIFIED', count: 2 },
     ] } });
-    expect(commands(send, 'StartQueryCommand')[0]![0].input).toEqual({ logGroupNames: ['/ecs/hid-staging/identity-api',
-      '/ecs/hid-staging/notification-worker'], startTime: expect.any(Number), endTime: expect.any(Number),
-    queryString: ABNORMALITY_QUERY, limit: 50 });
-    expect(ABNORMALITY_QUERY).toMatch(/stats count\(\*\) as n by code/);
+    // The codes come from CloudWatch metrics only: ListMetrics in the alarm's namespace, then one GetMetricData for the
+    // alarm's own metric (the total) and each code; no CloudWatch Logs call.
+    expect(commands(send, 'ListMetricsCommand').map(([command]) => command.input)).toEqual([
+      { Namespace: 'HID/staging/Ops', MetricName: 'AbnormalitiesByCode', NextToken: undefined }]);
+    const abnormalityRead = commands(send, 'GetMetricDataCommand').map(([command]) => command.input)
+      .find((input) => input.MetricDataQueries.some((query: any) => query.MetricStat.Metric.MetricName === 'AbnormalitiesByCode'));
+    expect(abnormalityRead.MetricDataQueries.map((query: any) => [query.Id, query.MetricStat.Metric.MetricName,
+      query.MetricStat.Metric.Dimensions, query.MetricStat.Stat, query.MetricStat.Period])).toEqual([
+      ['total', 'Abnormalities', [], 'Sum', 3600],
+      ['c0', 'AbnormalitiesByCode', [{ Name: 'Code', Value: 'NOTIFICATION_WORKLOAD_TOKEN_UNAVAILABLE' }], 'Sum', 3600],
+      ['c1', 'AbnormalitiesByCode', [{ Name: 'Code', Value: 'PATIENT_RECIPIENT_LOOKUP_FAILED' }], 'Sum', 3600],
+      ['c2', 'AbnormalitiesByCode', [{ Name: 'Code', Value: 'SEEN_LAST_WEEK_ONLY' }], 'Sum', 3600],
+      ['c3', 'AbnormalitiesByCode', [{ Name: 'Code', Value: 'not a code' }], 'Sum', 3600],
+    ]);
+    expect(abnormalityRead.EndTime.getTime() - abnormalityRead.StartTime.getTime()).toBe(24 * 3_600_000);
+    expect(send.mock.calls.map(([command]) => command.constructor.name)).not.toEqual(expect.arrayContaining([
+      expect.stringMatching(/Query|MetricFilter|LogGroup/)]));
     expect(health.securityScan).toEqual({ state: 'ok', data: { ...rescan, generatedAt: rescan.generatedAt } });
     expect(commands(send, 'GetParameterCommand')[0]![0].input).toEqual({ Name: '/hid/production/ops/daily-image-rescan' });
     expect(health.cost).toEqual({ state: 'ok', data: { monthToDateUsd: 123.46, budgetUsd: 400, forecastUsd: 389.1 } });
@@ -367,10 +385,17 @@ describe('SystemHealthService', () => {
     expect(FAILURE_CODE.test('lower_case')).toBe(false);
     const database = jest.fn(async () => ({ rows: [{ code: longest, failures: '2' }, { code: tooLong, failures: '3' },
       { code: 'UNSPECIFIED', failures: '1' }, { code: 'PROVIDER_REJECTED', failures: 'not a number' }] }));
-    const { service } = setup({ GetQueryResultsCommand: () => ({ status: 'Complete', results: [
-      [{ field: 'code', value: `${'C'.repeat(70)}` }, { field: 'n', value: '5' }],
-      [{ field: 'code', value: tooLong }, { field: 'n', value: '1' }],
-    ] }) }, { database });
+    const { service } = setup({
+      ListMetricsCommand: () => ({ Metrics: ['C'.repeat(70), tooLong].map((code) => ({ Namespace: 'HID/staging/Ops',
+        MetricName: ABNORMALITY_BY_CODE_METRIC, Dimensions: dims({ Code: code }) })) }),
+      GetMetricDataCommand: (input) => ({ MetricDataResults: input.MetricDataQueries.map((query: Record<string, any>) => {
+        const metric = query.MetricStat.Metric;
+        const code = metric.Dimensions[0]?.Value;
+        const points: Array<[Date, number]> = metric.MetricName === 'Abnormalities' ? [[minutesAgo(30), 6]]
+          : metric.MetricName === ABNORMALITY_BY_CODE_METRIC ? [[minutesAgo(30), code === tooLong ? 1 : 5]] : metricValue(query);
+        return { Id: query.Id, Timestamps: points.map(([at]) => at), Values: points.map(([, value]) => value) };
+      }) }),
+    }, { database });
     const health = await service.health(context);
     expect(health.messages).toEqual({ state: 'ok', data: { failed24h: 6, byCode: [{ code: longest, count: 2 },
       { code: 'UNSPECIFIED', count: 4 }] } });
@@ -397,27 +422,82 @@ describe('SystemHealthService', () => {
     }
   });
 
-  it('abnormalities: no log groups, a query that fails, one that does not finish in time, kept for 15 minutes', async () => {
-    const noGroups = setup({ DescribeMetricFiltersCommand: () => ({ metricFilters: [] }) });
-    expect((await noGroups.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'NO_ABNORMALITY_LOG_GROUPS' });
-    const failed = setup({ GetQueryResultsCommand: () => ({ status: 'Failed' }) });
-    expect((await failed.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'QUERY_FAILED' });
+  it('abnormalities: none seen is zero, a total no code explains is UNSPECIFIED, read again every snapshot', async () => {
+    const quiet = setup({ ListMetricsCommand: () => ({ Metrics: [] }), GetMetricDataCommand: (input) => ({
+      MetricDataResults: input.MetricDataQueries.map((query: Record<string, any>) => ({ Id: query.Id,
+        Timestamps: [], Values: [] })) }) });
+    expect((await quiet.service.health(context)).abnormalities).toEqual({ state: 'ok', data: { windowHours: 24, total: 0,
+      byCode: [] } });
+    // Before the per-code metric filter is applied, the alarm's metric still gives the total.
+    const uncoded = setup({ ListMetricsCommand: () => ({ Metrics: [] }) });
+    expect((await uncoded.service.health(context)).abnormalities).toEqual({ state: 'ok', data: { windowHours: 24, total: 8,
+      byCode: [{ code: 'UNSPECIFIED', count: 8 }] } });
+    const denied = setup({ ListMetricsCommand: () => { throw Object.assign(new Error('x'), { name: 'AccessDenied' }); } });
+    expect((await denied.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'AWS_ACCESS_DENIED' });
     jest.useFakeTimers({ now: NOW });
     try {
-      const slow = setup({ GetQueryResultsCommand: () => {
-        jest.setSystemTime(new Date(Date.now() + 3_000));
-        return { status: 'Running' };
+      // No reading is kept beyond the 60-second snapshot, and a failed one is not kept at all.
+      let calls = 0;
+      const flaky = setup({ ListMetricsCommand: () => {
+        calls += 1;
+        if (calls === 1) throw Object.assign(new Error('x'), { name: 'ThrottlingException' });
+        return { Metrics: abnormalityMetrics };
       } });
-      expect((await slow.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'QUERY_TIMEOUT' });
-      expect(commands(slow.send, 'StopQueryCommand')).toHaveLength(1);
-      const kept = setup();
-      await kept.service.health(context);
-      jest.setSystemTime(new Date(Date.now() + 61_000));
-      await kept.service.health(context);
-      expect(commands(kept.send, 'StartQueryCommand')).toHaveLength(1);
-      jest.setSystemTime(new Date(Date.now() + 900_000));
-      await kept.service.health(context);
-      expect(commands(kept.send, 'StartQueryCommand')).toHaveLength(2);
+      expect((await flaky.service.health(context)).abnormalities).toEqual({ state: 'unavailable', reason: 'AWS_THROTTLED' });
+      jest.setSystemTime(new Date(NOW.getTime() + 61_000));
+      expect((await flaky.service.health(context)).abnormalities).toMatchObject({ state: 'ok', data: { total: 8 } });
+      jest.setSystemTime(new Date(NOW.getTime() + 122_000));
+      await flaky.service.health(context);
+      expect(commands(flaky.send, 'ListMetricsCommand')).toHaveLength(3);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('gives every card its own deadline: a call that never answers makes its cards TIMEOUT, not the route', async () => {
+    jest.useFakeTimers({ now: NOW });
+    try {
+      const signals: AbortSignal[] = [];
+      const never = (input: Record<string, any>, signal?: AbortSignal) => {
+        if (signal) signals.push(signal);
+        return new Promise(() => undefined);
+      };
+      // CloudWatch hangs for the alarms; SSM hangs for the security scan; everything else answers.
+      const { service, send } = setup();
+      const answer = send.getMockImplementation()!;
+      send.mockImplementation(async (command, options) => (['DescribeAlarmsCommand', 'GetParameterCommand']
+        .includes(command.constructor.name) ? never(command.input, options?.abortSignal) : answer(command, options)));
+      let settled = false;
+      const reading = service.health(context).then((health) => { settled = true; return health; });
+      await jest.advanceTimersByTimeAsync(CARD_DEADLINE_MS - 1);
+      expect(settled).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      const health = await reading;
+      expect(CARD_DEADLINE_MS).toBeLessThanOrEqual(10_000);
+      for (const card of ['alarms', 'services', 'errors', 'jobs', 'database', 'documentScanning', 'abnormalities',
+        'securityScan'] as const) {
+        expect([card, health[card]]).toEqual([card, { state: 'unavailable', reason: expect.stringMatching(/^(TIMEOUT|ALARMS_UNAVAILABLE)$/) }]);
+      }
+      expect(health.alarms).toEqual({ state: 'unavailable', reason: 'TIMEOUT' });
+      expect(health.securityScan).toEqual({ state: 'unavailable', reason: 'TIMEOUT' });
+      for (const card of ['messages', 'events', 'backups', 'release', 'cost'] as const) expect(health[card].state).toBe('ok');
+      // The hanging calls were given a signal, and it was aborted at the deadline.
+      expect(signals.length).toBeGreaterThanOrEqual(2);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('a card that is slow after the alarms answer still answers TIMEOUT at its own deadline', async () => {
+    jest.useFakeTimers({ now: NOW });
+    try {
+      const { service, send } = setup();
+      const answer = send.getMockImplementation()!;
+      send.mockImplementation(async (command, options) => command.constructor.name === 'ListMetricsCommand'
+        ? new Promise(() => undefined) : answer(command, options));
+      const reading = service.health(context);
+      await jest.advanceTimersByTimeAsync(CARD_DEADLINE_MS);
+      const health = await reading;
+      expect(health.abnormalities).toEqual({ state: 'unavailable', reason: 'TIMEOUT' });
+      for (const card of ['alarms', 'services', 'errors', 'jobs', 'database', 'documentScanning', 'messages', 'events', 'backups',
+        'release', 'securityScan', 'cost'] as const) expect(health[card].state).toBe('ok');
     } finally { jest.useRealTimers(); }
   });
 

@@ -14330,7 +14330,10 @@ Until 0165 is applied the activity route answers 503 `ADMIN_DATA_UNAVAILABLE` an
 ### GET /api/v1/admin/operations/health
 
 One snapshot, kept 60 seconds server-side (the cost card one hour). Every card is `{"state":"ok","data":{...}}` or
-`{"state":"unavailable","reason":"<FIXED_CODE>"}`; one card failing never fails the others or the route. Counts and
+`{"state":"unavailable","reason":"<FIXED_CODE>"}`; one card failing never fails the others or the route. The cards are
+read side by side and each has its own 10-second deadline (the alarm read the alarm-based cards wait for included),
+well inside the gateway's 30 seconds for `/api/v1/admin/`: a card not answered by then is `TIMEOUT` and its AWS calls
+are aborted, so a slow AWS service never turns the route into a 504. Counts and
 states only: never rows, patient or account ids, correlation ids, ARNs or upstream messages.
 
 ```json
@@ -14373,13 +14376,15 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
   `*-gateway-server-error-rate` alarm's metrics (null without that alarm or without requests).
 - `messages`: `identity.admin_message_failures(24)` (0165). A code is `^[A-Z][A-Z0-9_]{1,79}$` (the website checks
   the same pattern); a row with any other code is added to `UNSPECIFIED`, so `byCode` always adds up to `failed24h`.
-- `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line, one metric
-  with no code dimension). The log groups are those whose metric filters feed that alarm's metric
-  (DescribeMetricFilters); one CloudWatch Logs Insights query over the last 24 hours,
-  `filter event = "hid.abnormality" | stats count(*) as n by code | sort n desc | limit 50`, returns codes and counts
-  only. Kept 15 minutes (Logs Insights is charged per GB scanned); a query not finished in 8 seconds is stopped
-  (`QUERY_TIMEOUT`). A missing code, or one that is not `^[A-Z][A-Z0-9_]{1,79}$`, is `UNSPECIFIED`. Needs logs:DescribeMetricFilters,
-  logs:StartQuery and logs:StopQuery on those log groups and logs:GetQueryResults (Terraform).
+- `abnormalities`: the breakdown behind the one `*-abnormalities` alarm (the `hid.abnormality` log line), from
+  CloudWatch metrics only; no log is read. Terraform keeps the alarm's dimensionless metric (`Abnormalities`) and adds
+  a second metric filter on the same line, `AbnormalitiesByCode` in the same namespace with the dimension `Code` from
+  `$.code`. ListMetrics (that namespace and metric name) lists the codes seen in the last two weeks (at most 100 read);
+  one GetMetricData call sums, over the last 24 hours, the alarm's metric (`total`) and each code. A code that is not
+  `^[A-Z][A-Z0-9_]{1,79}$`, and any part of the total no code accounts for (a line without a code, or the per-code
+  filter not applied yet), is `UNSPECIFIED`; at most 50 codes, most first. Read every snapshot (no longer cache: these
+  are two cheap metric reads). Needs cloudwatch:ListMetrics (resource `*`; it cannot be scoped) besides the
+  cloudwatch:GetMetricData every card uses (Terraform); no CloudWatch Logs grant.
 - `events`: the event dispatcher's `/metrics` (pending, retry scheduled, terminal failures); no failure list.
 - `jobs`: the five sweeps consultation-draft-sweep, appointment-reminder-sweep, outreach-retention-sweep,
   patient-lifecycle-sweep and verification-quota-prune (the names the backend writes in `hid.sweep.completed` and
@@ -14418,7 +14423,7 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
 
 Fixed reasons: `NOT_CONFIGURED`, `ALARMS_UNAVAILABLE` (the card is built from the alarms, which could not be read),
 `NO_SERVICE_ALARMS`, `NO_ERROR_ALARMS`, `NO_JOB_ALARMS`, `NO_DATABASE_ALARMS`, `NO_DOCUMENT_SCAN_ALARMS`,
-`NO_ABNORMALITY_ALARM`, `NO_ABNORMALITY_LOG_GROUPS`, `QUERY_FAILED`, `QUERY_TIMEOUT`, `TRUNCATED`,
+`NO_ABNORMALITY_ALARM`, `TRUNCATED`,
 `AWS_ACCESS_DENIED`, `AWS_THROTTLED`, `AWS_CREDENTIALS_UNAVAILABLE`, `TIMEOUT`, `NOT_FOUND`, `INVALID_PARAMETER`,
 `INVALID_RECEIPT`, `NO_BUDGET`, `NOT_USD`, `DATABASE_PERMISSION_DENIED`, `DATABASE_NOT_MIGRATED`,
 `DATABASE_UNAVAILABLE`, `UPSTREAM_UNAVAILABLE`, and the dispatcher's `DISPATCHER_NOT_CONFIGURED`, `STATUS_TIMEOUT`,

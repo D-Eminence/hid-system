@@ -38,12 +38,27 @@ export function failureCode(error: unknown): string {
   return 'UPSTREAM_UNAVAILABLE';
 }
 
-/** Runs one section's read; whatever it throws becomes that section's fixed reason. */
-export async function section<Data>(read: () => Promise<Data>): Promise<Section<Data>> {
+/**
+ * Runs one section's read; whatever it throws becomes that section's fixed reason. With a deadline, a read that has
+ * not answered by then is TIMEOUT: the section answers at the deadline whatever the read is still waiting for, and
+ * the signal it was given is aborted so its AWS calls stop.
+ */
+export async function section<Data>(read: (signal: AbortSignal) => Promise<Data>, deadlineMs?: number): Promise<Section<Data>> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = deadlineMs === undefined ? undefined : new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new SectionUnavailable('TIMEOUT'));
+    }, deadlineMs);
+  });
   try {
-    return ok(await read());
+    const reading = read(controller.signal);
+    return ok(await (late ? Promise.race([reading, late]) : reading));
   } catch (error) {
-    return unavailable(failureCode(error));
+    return unavailable(controller.signal.aborted ? 'TIMEOUT' : failureCode(error));
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
