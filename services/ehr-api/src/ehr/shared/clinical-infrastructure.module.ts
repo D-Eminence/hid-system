@@ -4,7 +4,7 @@ import { ClinicalRepository } from './clinical.repository';
 import { NAME_ONLY_CODES_PROVIDER, NameOnlyCodes } from './name-only-codes';
 
 @Module({
-  // NameOnlyCodes: lab tests and diagnoses by name only (0156), each on only while its setting is true.
+  // NameOnlyCodes: lab tests and diagnoses by name only (0166), each on only while its setting is true.
   providers: [ClinicalRepository, OrderRouteReader, NAME_ONLY_CODES_PROVIDER],
   exports: [ClinicalRepository, OrderRouteReader, NameOnlyCodes],
 })

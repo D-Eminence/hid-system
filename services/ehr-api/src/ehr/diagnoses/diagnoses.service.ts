@@ -14,7 +14,7 @@ export interface DiagnosisRow extends QueryResultRow {
   facilityId: string;
   createdBy: string;
   createdByMembershipId: string;
-  /** Both null for a diagnosis saved by its name only (0156, DIAGNOSIS_NAME_ONLY_ENABLED). */
+  /** Both null for a diagnosis saved by its name only (0166, DIAGNOSIS_NAME_ONLY_ENABLED). */
   codeSystem: string | null;
   code: string | null;
   display: string;
@@ -29,7 +29,7 @@ export interface DiagnosisRow extends QueryResultRow {
 }
 
 /**
- * ORD-9's codeStatus on a diagnosis create answer (0156; only while
+ * ORD-9's codeStatus on a diagnosis create answer (0166; only while
  * DIAGNOSIS_NAME_ONLY_ENABLED is on): `in_list`, an ICD-11 code found in the
  * active ICD-11 release; `not_in_list`, an ICD-11 code not found (the
  * diagnosis is still saved); `not_checked`, any other code system, or no
@@ -40,7 +40,7 @@ export type DiagnosisCodeStatus = 'in_list' | 'not_in_list' | 'not_checked' | 'n
 /** A diagnosis as its create answers it: with codeStatus while DIAGNOSIS_NAME_ONLY_ENABLED is on. */
 export type DiagnosisCreated = DiagnosisRow & { codeStatus?: DiagnosisCodeStatus };
 
-/** 0156's lookup: true or false for an ICD-11 code against the active release, null when none is active. */
+/** 0166's lookup: true or false for an ICD-11 code against the active release, null when none is active. */
 export const CODE_LISTED_SQL = 'select ehr.catalog_diagnosis_listed($1, $2) as listed';
 
 /**
@@ -98,7 +98,7 @@ export class DiagnosesService {
   }
 
   /**
-   * A new diagnosis. While DIAGNOSIS_NAME_ONLY_ENABLED is on (0156) it may
+   * A new diagnosis. While DIAGNOSIS_NAME_ONLY_ENABLED is on (0166) it may
    * leave out its code pair (CreateDiagnosisBodyPipe), and the answer carries
    * codeStatus.
    */
@@ -114,7 +114,7 @@ export class DiagnosesService {
    * The diagnosis create inside a transaction the caller already holds (the
    * route's own, or EHR-C5's one-call consultation). The caller writes the
    * `ehr.diagnosis.create` audit row. While DIAGNOSIS_NAME_ONLY_ENABLED is on,
-   * the answer (and a replay's) carries codeStatus (0156).
+   * the answer (and a replay's) carries codeStatus (0166).
    */
   async createInTransaction(
     client: PoolClient,
@@ -153,10 +153,10 @@ export class DiagnosesService {
   }
 
   /**
-   * ORD-9's codeStatus (0156). Only an `ICD-11` code is looked up, through
+   * ORD-9's codeStatus (0166). Only an `ICD-11` code is looked up, through
    * ehr.catalog_diagnosis_listed (SECURITY DEFINER: no runtime may read the
    * list itself), on its first code. The lookup runs in a savepoint in the
-   * save's transaction: any failure of it (a schema without 0156, 42883; a
+   * save's transaction: any failure of it (a schema without 0166, 42883; a
    * statement timeout; anything else) is rolled back to the savepoint, the
    * diagnosis saves as before, and the answer says `not_checked`, with a
    * warning naming the SQLSTATE and the request's correlation id, never the

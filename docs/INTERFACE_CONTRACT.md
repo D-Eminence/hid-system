@@ -1800,11 +1800,12 @@ limits above still apply to the answer it becomes. The staff chat location is
 nested in the gateway's `^~ /api/v1/ehr/` location, because that location
 stops nginx from looking at regex locations outside it. Its history and source
 routes stay on the ordinary EHR proxy. A failed turn is still a 503: ehr-api
-answers `PATIENT_CHAT_UNAVAILABLE`, which the gateway replaces with its own
-`UPSTREAM_UNAVAILABLE` (as it does every 502, 503 and 504), so the browser
-cannot tell the two apart. ehr-api logs only the category (for example
-`timeout`, `model_answer_cut_off`, `model_request_failed` with the provider's
-status), the audience and the correlation ID, never the question, record text,
+answers `PATIENT_CHAT_UNAVAILABLE`, which reaches the browser as ehr-api wrote
+it (the gateway passes ehr-api's own 503s through: "What the website gets",
+under Q108). Only when ehr-api is down or past the gateway's read timeout does
+the browser get the gateway's own `503 UPSTREAM_UNAVAILABLE`. ehr-api logs only
+the category (for example `timeout`, `model_answer_cut_off`,
+`model_request_failed` with the provider's status), the audience and the correlation ID, never the question, record text,
 the model's words or an error message.
 
 ## 18. API Documentation
@@ -4109,7 +4110,8 @@ confirm OCR jobs, never publishes. Only the answer changes.
    clinician with access to this patient to publish it." Nothing is written.
 
 A Migrate staff member working under the cover, with direct-care read access
-(an approval, Access PIN or share) but no direct-care write, now sees step 4
+(an approval or a share; an Access PIN too until 0122, which made a PIN read
+and write for 24 hours) but no direct-care write, now sees step 4
 instead of the 404 they got before. The cover never publishes; since 0113 the
 patient's dedicated records-processing grant publishes an EHR reading as a
 draft (section 42), checked between steps 3 and 4.
@@ -5239,9 +5241,11 @@ outreach-api waits up to 20 seconds for Identity on start and confirm (start sen
 Owner decision (10 Nov 2026, relayed by Ola, clinical owner): a patient's
 Access PIN gives the staff member who enters it read AND write access to all
 of that patient's records for exactly 24 hours (1440 minutes), whatever
-duration is asked, for the same staff roles as today, with no separate "Ask
-for more access". 0122 is unsigned until the owner signs its declaration
-(`reviewed_by` stays empty). Written as 0121 (hid-system#208), renumbered
+duration is asked, for the same staff roles as today (doctor, clinician and
+nurse: the roles that hold `identity.patient-access-pin.verify`, set by 0033
+and checked by the release rehearsal), with no separate "Ask for more
+access". The owner signed 0122 on 17 Nov 2026 (Q84), and it was released with
+0123 (hid-system#253). Written as 0121 (hid-system#208), renumbered
 0120 by the release order on 2026-11-11, and renumbered 0122 on 2026-11-17
 on staging 91e9fb0a, where 0001-0121 are applied (0120 and 0121 are the
 outreach migrations, section 50 and its read-once follow-up, live in
@@ -5275,7 +5279,10 @@ and requires the payload's `scope`, when present, to be the grant's.
 name the migration said "0121", the number it was written under, then
 "0120", and say 0122 since 17 Nov 2026, changed before the declaration was
 signed, so the md5 is that of the body as renumbered); its signature, result, owner, SECURITY DEFINER, search_path and ACL
-are unchanged. Every other rule is kept: the
+are unchanged. 0123 (section 52), released with it, replaces this function
+again to add the sealed QA tenant boundary: one line, nothing else. From 0123
+on, the live body md5 is `6f44fc5433a8e2ddf1febbb711c88037`, the value 0123's
+post-check and `sealed-demo-tenant.integration.sql` pin. Every other rule is kept: the
 permission, direct care only, the exact active membership, the failure
 windows and locks (0075), the sealed demo boundary (0098), the denial answers
 (`verified: false`) and their audit rows.
@@ -5311,6 +5318,13 @@ A staff member whose role loses `identity.patient-access-pin.verify` keeps a
 PIN grant they already have until it ends (24 hours after it was made), unless the
 patient ends it, turns the PIN off, or the membership at that facility ends:
 `has_active_consent_grant` checks the membership, not the permission.
+
+Re-running 0122 by hand on a database where 0123 is applied refuses with
+"0122: a function this migration relies on differs from 0001-0108:
+identity.access_patient_with_pin(text,text,integer) md5 6f44fc54...", and
+nothing is applied. There it means 0122 is already applied and 0123 changed
+the body since, not that the database has drifted. The runner never re-runs
+an applied migration.
 
 To undo: a follow-up migration that puts back 0098's body (60 minutes,
 `read_records`) and narrows the two PIN constraints again, after every
@@ -5352,6 +5366,8 @@ per role:
 | `outreach@healthidentitydirectory.com` | no membership: starts the QA Outreach group |
 | `frontdesk@healthidentitydirectory.com` | receptionist (front desk) at QA Hospital; added by 0151 (QA-2, below) |
 | `nurse@healthidentitydirectory.com` | nurse at QA Hospital; added by 0151 (QA-2, below) |
+| `cashier@healthidentitydirectory.com` | cashier at QA Hospital; added by 0157 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
+| `billing@healthidentitydirectory.com` | billing_officer at QA Hospital; added by 0157 (BILL-1, below; the owner confirmed the mailbox on 26 November 2026, BILL-17) |
 
 Two patient logins: `patient1@healthidentitydirectory.com` (`HID-ZQAAAAA2`, QA
 Patient One) and `patient2@healthidentitydirectory.com` (`HID-ZQAAAAA3`, QA Patient
@@ -6836,10 +6852,11 @@ NIN_REGISTRATION_IN_PROGRESS`, the receptionist's own case.
 
 What the website gets. The public gateway answers every identity `502`, `503`
 and `504` itself (`gateway/nginx.conf.template`: `error_page 502 503 504 =
-@upstream_unavailable` for the whole server; `gateway/proxy-headers.conf`,
-included in `location ^~ /api/v1/identity/`, sets `proxy_intercept_errors
-on`). The browser receives `503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required
-platform service is temporarily unavailable.", with no `retryAfterSeconds`.
+@upstream_unavailable` for the server, which every location except ehr-api's
+keeps; `gateway/proxy-headers.conf`, included in `location ^~
+/api/v1/identity/`, sets `proxy_intercept_errors on`). The browser receives
+`503` `{code: "UPSTREAM_UNAVAILABLE"}`, "A required platform service is
+temporarily unavailable.", with no `retryAfterSeconds`.
 That includes the desk's `504 QOREID_TIMEOUT`, its `503
 NIN_PROVIDER_UNAVAILABLE` (the guard's `NIN_CHECK_UNAVAILABLE` among them)
 and `503 NIN_PROTECTION_UNAVAILABLE`, and `502
@@ -6853,6 +6870,26 @@ receptionist try again with the same `Idempotency-Key` (the guard and the
 stored answer mean a retry after QoreID answered is not charged again). On a
 `409` with `retryAfterSeconds` it shows the message and offers to try again
 after that time, with the same `Idempotency-Key`. It never retries on its own.
+
+ehr-api and Billing are different (owner Q299 A). Every gateway location that
+proxies to ehr-api (`= /api/v1/ehr`, `^~ /api/v1/ehr/` with its nested staff
+chat, `= /api/v1/ehr/me/chat` and Billing's seven `^~ /api/v1/commercial/...`
+locations) sets `error_page 502 504 = @upstream_unavailable` instead, so
+ehr-api's own `503` passes through with its own code and body
+(`APPOINTMENTS_NOT_AVAILABLE`, `ED_BOARD_NOT_AVAILABLE`,
+`PATIENT_CHAT_DISABLED`, `PATIENT_CHAT_UNAVAILABLE`, `BILLING_UNAVAILABLE`,
+`DEPENDENCY_UNAVAILABLE`, `PLATFORM_CONTROL_UNAVAILABLE`,
+`PLATFORM_MAINTENANCE`, ...). Any `502` or `504` there still becomes `503
+UPSTREAM_UNAVAILABLE`: nginx's own (ehr-api down, refusing connections or past
+the read timeout) and ehr-api's own, including the single lab request create's
+`502 LAB_HANDOFF_UNCONFIRMED` (EHR_PLANNED_CONTRACT.md), so behind the public
+gateway the browser receives `503 UPSTREAM_UNAVAILABLE` for it, as before Q299
+A. Q299 A passes through only `503`s. A website treats a `503` with a code it does not know as
+the general "unavailable". Identity, lab, pharmacy, OCR, outreach and support
+`502`/`503`/`504` stay intercepted. The gateway's own `503
+UPSTREAM_UNAVAILABLE` carries the server's security headers
+(`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`,
+`Cross-Origin-Opener-Policy`) and `Cache-Control: no-store`.
 
 ### Details refused before any check
 
@@ -7865,9 +7902,9 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:181`). Free text is
   allowed for the name only. Until this changes, the screen should ask for a
   code, or say the diagnosis cannot be saved without one.
-- **Planned (0156, draft, not live):** with 0156 and its ehr-api, while
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api, while
   `DIAGNOSIS_NAME_ONLY_ENABLED` is on (off by default, and kept off until
-  0155's sensitive-test list build is live), a diagnosis may be
+  0165's sensitive-test list build is live), a diagnosis may be
   saved by its name only, with `codeSystem` and `code` both left out, and
   the create answer carries `codeStatus` (`EHR_PLANNED_CONTRACT.md`, ORD-9,
   "Second slice, second part"). Off, everything above holds.
@@ -7970,9 +8007,9 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   `400 VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:243`). So the
   13 tests the screen fills by name only are refused unless the clinician
   types a code.
-- **Planned (0156, draft, not live):** with 0156 and its ehr-api and
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api and
   lab-api, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on (off by default, and
-  kept off until 0155's sensitive-test list build is live), a request may
+  kept off until 0165's sensitive-test list build is live), a request may
   be saved and sent to Lab by its name only, with `testCodeSystem` and
   `testCode` both left out (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests
   by name only"). Off, everything above holds.
@@ -9180,7 +9217,11 @@ The card (every answer):
 ```
 
 - `stage`: `waiting`, `triage`, `ready`, `with_clinician` (open); `finished`, `left`, `cancelled` (closed).
-- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`.
+- `triageLevel`: 1 (most urgent) to 5, or null. `checkInBasis`: `search` or `own-facility`; with APPT-1 (0155) also
+  `appointment` (checked in from this facility's appointment on its own day, see APPT-1 below); with ED-1 (0163) also
+  `emergency` (put on the emergency board from an emergency search, see ED-1 below).
+- `edAttendanceId` (ED-1, 0163): the open or decided emergency department record of the row, or null (also null on a
+  database without 0163). Show the row as "Emergency department" and link to the board.
 - `checkInDay`: the Lagos calendar day of the check-in. `chartBlocked`: an active deny directive covers this facility.
 - No clinical content. `patientId` opens the chart only through the usual consent check (PIN, approval or 0131's
   own-facility rule); the card itself gives no access.
@@ -9210,7 +9251,8 @@ facility (`ehr.encounter.write` and `ehr.note.write`). Answer 200 with the card.
 clinician or doctor who works at this facility."); 404 `VISIT_QUEUE_ENTRY_NOT_FOUND` (also another facility's row);
 409 `VISIT_QUEUE_ENTRY_CHANGED` ("Someone else changed this patient's place on the waiting list. Reload the list and
 try again."), `VISIT_QUEUE_ENTRY_CLOSED` ("This patient is no longer on the waiting list. Check them in again if they
-are back."). 503 `VISIT_QUEUE_UNAVAILABLE` on a database without 0135.
+are back."), `VISIT_QUEUE_ON_ED_BOARD` (once 0163 is applied and while `ED_BOARD_ENABLED` is on: the row's patient is
+on the emergency department board, whose own routes change it; see ED-1). 503 `VISIT_QUEUE_UNAVAILABLE` on a database without 0135.
 
 Audit, written by the database functions in the request's transaction (refusals included): `ehr.visit-queue.check-in`
 (success with the patient; denied with the internal refusal kind, naming the patient only when one was found and is
@@ -12967,7 +13009,7 @@ writes no version, so it records nothing and ends no refill.
   return; always: 0133's claim and key guard), and no other but, exactly,
   Billing's `zz_billing_stock_and_gate` (`commercial.hook_dispensing()`,
   BEFORE INSERT FOR EACH ROW, origin), which may be there as a sixth should
-  Billing's 0167 be released first (Rahman's release-order review of 25
+  Billing's 0162 be released first (Rahman's release-order review of 25
   November 2026); 0148's owner checks for a
   NOSUPERUSER NOBYPASSRLS owner (one owner of the four tables, the claims,
   the replaced functions, the policy functions the reader repeats and 0133
@@ -13593,6 +13635,594 @@ both from the start (every step before ORD-12's unchanged; nothing of
 refills shown; `fillNumber` and `refillsAllowed` unknown fields). pharmacy-api
 booted from source against a database without 0154 answers `live` 200 and
 `ready` 503 `PHARMACY_SCHEMA_NOT_READY`, and `ready` 200 once 0154 is applied.
+
+## APPT-1. Appointments, with check-in to the waiting list (Release D, migrations 0155 and 0156, renumbered from 0160 and 0161; not live until signed)
+
+Built exactly as `docs/EHR_PLANNED_CONTRACT.md` APPT-1 says, at the recommended option of every open question (not
+yet answered by the owner; the owner can still change them): Q-APPT-1 A (check-in opens the waiting-list row in the
+same transaction), Q-APPT-2 A (timed bookings, server clash check, clinician optional), Q-APPT-3 A (inbox, web push,
+email and the printable call list; SMS built but off), Q-APPT-4 A (staff book; the portal is read only), Q-APPT-5 A
+(who books, table below), Q-APPT-6 A (the appointment is a check-in-only basis on its own day), Q-APPT-7 A (the call
+list shows only the phone this facility recorded). Numbers 0155 and 0156 were given at integration, after 0154
+(Backend release H; built as 0160 and 0161); neither file reads anything 0152-0154 create or change.
+
+Two service flags, `APPOINTMENTS_ENABLED` in ehr-api and in identity-api, both off by default. While off, every route
+below answers 503 `APPOINTMENTS_NOT_AVAILABLE` ("Appointments are not available yet."), the reminder sweep does not
+run and Identity sends no appointment email or SMS. On in staging and at the sealed demo and QA facilities; in
+production only after the clinical lead's checklist and the owner's go-live. A database without 0155 or 0156 also
+answers 503 `APPOINTMENTS_NOT_AVAILABLE`.
+
+Staff routes need `X-Facility-Id` and `X-Purpose-Of-Use: direct-care`; every write needs an `Idempotency-Key` (a
+replay with the same body answers the first answer with `"replayed": true`; another body 409 `IDEMPOTENCY_KEY_REUSED`).
+No Health ID or NIN in any path, query, body or answer: patients by UUID, appointments by UUID, new bookings by a
+search card's `matchRef`.
+
+**Who** (two new codes; clinic and default-length changes reuse `organization.manage`):
+
+| Backend role | `ehr.appointment.read` | `ehr.appointment.write` |
+|---|---|---|
+| `receptionist`, `doctor`, `clinician` | yes | yes |
+| `nurse` | yes | no |
+| `admin`, `org_admin`, `lab`, `pharmacist`, others | no | no |
+
+Check-in also needs 0135's pair `ehr.encounter.read` and `ehr.encounter.write`. A member without the code gets 403
+`APPOINTMENT_NOT_ALLOWED` in plain words (reads: "Only the front desk, nurses, clinicians and doctors of this facility
+can see appointments."; writes: "Only the front desk, clinicians and doctors of this facility can book or change
+appointments."; clinics and length: "Only the hospital administrator can change the clinics and the default
+appointment length."). Staff screens never show the word "permission".
+
+**The staff card** (every staff answer), exactly as the planned contract:
+`{ appointmentId, patientId, fullName, sex, dateOfBirth, healthIdLast4, chartBlocked, departmentCode, clinicId,
+clinicName, clinicianMembershipId, startsAt, endsAt, lengthMinutes, appointmentDay, visitType, reason, status,
+bookingBasis ("search" | "own-facility"), visitQueueEntryId, bookedAt, bookedByMembershipId, statusChangedAt,
+reminderSentAt, rowVersion }`. `appointmentDay` is the Lagos day of `startsAt`. `visitType`: `new_visit`, `follow_up`,
+`results_review`, `antenatal`, `procedure`, `other`. `status`: `booked`, `checked_in`, `cancelled`, `no_show`.
+
+| # | Route | Body or query | Answer |
+|---|---|---|---|
+| 1 | `POST /ehr/appointments` | `{ matchRef | patientId (exactly one), departmentCode, clinicId?, clinicianMembershipId?, startsAt (5-minute step, at most 15 minutes back, at most 366 days ahead), lengthMinutes? (5-240, steps of 5; else the clinic's, the facility's, 30), visitType, reason? (0-200) }` | 201 `{ appointment, replayed }` |
+| 2 | `GET /ehr/appointments` | `?day=YYYY-MM-DD (Lagos) [&clinicId][&clinicianMembershipId][&status=booked,checked_in,cancelled,no_show][&limit=1..200][&cursor]` | `{ items, nextCursor }`, by start time then booking time |
+| 3 | `GET /ehr/appointments/:appointmentId` | | `{ appointment, history: [{ kind, at, byMembershipId, fromStartsAt, toStartsAt, fromClinicianMembershipId, toClinicianMembershipId, reason }] }` |
+| 4 | `GET /ehr/patients/:patientId/appointments` | | `{ items }`: this facility's, upcoming and the last 90 days |
+| 5 | `POST /ehr/appointments/:id/reschedule` | `{ expectedRowVersion, startsAt, lengthMinutes?, clinicianMembershipId? (null removes), reason (8-500) }` | `{ appointment, replayed }` |
+| 6 | `POST /ehr/appointments/:id/cancel` | `{ expectedRowVersion, reason (8-500) }` | `{ appointment, replayed }` |
+| 7 | `POST /ehr/appointments/:id/no-show` | `{ expectedRowVersion }` (only after the start time) | `{ appointment, replayed }` |
+| 8 | `POST /ehr/appointments/:id/check-in` | `{ expectedRowVersion, identityConfirmed: true, matchRef? }` | `{ outcome: "checked_in" | "already_on_list", appointment, entry (EHR-C7 card), replayed }` |
+| 9 | `GET /ehr/appointment-clinics[?includeInactive=true]`, `POST /ehr/appointment-clinics`, `PATCH /ehr/appointment-clinics/:clinicId`, `GET /ehr/appointment-settings`, `PATCH /ehr/appointment-settings` | as planned; the settings write is **PATCH** `{ expectedRowVersion, defaultLengthMinutes }` (the planned PUT: ehr-api's CORS allows GET, POST and PATCH only) | `{ items: [{ clinicId, name, departmentCode, defaultLengthMinutes, active, rowVersion }] }`; `{ clinic, replayed }`; `{ defaultLengthMinutes, rowVersion }` |
+| 10 | `GET /ehr/appointments/bookable-staff` | | `{ items: [{ membershipId }] }` (names from SX-9) |
+| 11 | `GET /identity/appointment-call-list` (identity-api) | `?day=YYYY-MM-DD[&clinicId][&clinicianMembershipId]`, `ehr.appointment.write` here | `{ items: [{ appointmentId, startsAt, clinicName, clinicianMembershipId, fullName, healthIdLast4, phone (E.164 or null), phoneSource ("facility_contact" or null) }] }`, booked only, active patients only (never one who has died or is inactive, merged or deleted), at most 500 |
+| 12 | `GET /ehr/me/appointments` (patient session) | `?when=upcoming|past[&limit=1..50][&cursor]` | `{ items: [{ appointmentId, facilityName, clinicName, departmentCode, clinicianName, startsAt, endsAt, lengthMinutes, visitType, reason, status }], nextCursor }`; a staff session 403 `PATIENT_SESSION_REQUIRED` |
+
+Errors, exactly the planned table: 400 `VALIDATION_FAILED`, `APPOINTMENT_NEEDS_ONE_PATIENT`,
+`APPOINTMENT_TIME_INVALID`, `APPOINTMENT_CLINICIAN_INVALID`, `APPOINTMENT_CLINIC_INVALID`,
+`APPOINTMENT_IDENTITY_NOT_CONFIRMED`, `PURPOSE_OF_USE_REQUIRED`, `IDEMPOTENCY_KEY_REQUIRED`; 403
+`APPOINTMENT_NOT_ALLOWED`, `APPOINTMENT_NEEDS_SEARCH` (the same answer for every reason), `APPOINTMENT_CHECK_IN_NEEDS_SEARCH`,
+`PATIENT_SESSION_REQUIRED`; 404 `APPOINTMENT_NOT_FOUND` (also another facility's); 409 `APPOINTMENT_CLINICIAN_CLASH`,
+`APPOINTMENT_PATIENT_CLASH`, `APPOINTMENT_NOT_BOOKED`, `APPOINTMENT_NO_SHOW_TOO_EARLY`, `APPOINTMENT_CHECK_IN_WRONG_DAY`,
+`IDEMPOTENCY_KEY_REUSED`; 412 `APPOINTMENT_VERSION_CONFLICT`; 503 `APPOINTMENTS_NOT_AVAILABLE`. Added for route 9:
+404 `APPOINTMENT_CLINIC_NOT_FOUND`, 409 `APPOINTMENT_CLINIC_NAME_TAKEN` ("This facility already has a clinic with
+this name."), 412 `APPOINTMENT_CLINIC_VERSION_CONFLICT`, 412 `APPOINTMENT_SETTINGS_VERSION_CONFLICT`; 400
+`INVALID_CURSOR` for a cursor of another day or list.
+
+**Check-in without a 10-minute search (Q-APPT-6 A, the challenger correction).** 0135's check-in takes only a fresh
+matchRef or a patient already this facility's own (0131). A booking made days ahead from a search therefore stores
+its basis (`search` or `own_facility`) and its facility, and the appointment itself is the basis for **one check-in
+only**: at the facility that booked it, by a member with `ehr.appointment.write` and 0135's pair, on the appointment's
+own Lagos day, from `booked` (or `no_show` marked that day, undone and recorded), while the patient is active, not
+merged and allowed by the facility's seal, with `identityConfirmed: true` ("Confirm the patient's name and date of
+birth with them before checking them in."). The waiting-list row gets `checkInBasis: "appointment"` and shows only what
+the appointment list already shows. A booking never makes the patient this facility's own: 0131 is unchanged, and no
+booking or check-in opens the chart without a PIN, approval or 0131. With a `matchRef`, the ref must name the
+appointment's patient and the check-in goes through 0135's own function (basis `search`). Otherwise 403
+`APPOINTMENT_CHECK_IN_NEEDS_SEARCH` ("Search for the patient to check them in.") and the screen offers the search.
+Option B (if Rahman or the DPO choose it): check-in without a `matchRef` refused unless the patient is this facility's
+own.
+
+**Notices (0156).** A booking, a reschedule and a cancel write one inbox item each in the same transaction
+(`APPOINTMENT_BOOKED`, `APPOINTMENT_RESCHEDULED`, `APPOINTMENT_CANCELLED`; resource `appointment`; metadata
+`facilityName` and `startsAt` only), and the reminder sweep writes `APPOINTMENT_REMINDER` about a day before (booked,
+starting within 24 hours, booked at least 12 hours before, 07:00-21:00 Lagos, once). Web push follows by 0097's poll.
+Each inbox item also queues one email in `ehr.appointment_email_outbox`, which identity-api sends to a verified email
+only (0063's rule, checked when each row is leased: a row without such a recipient is never leased or sent; at most 5
+attempts, and a row whose attempts are spent with its last lease lapsed is closed as failed, `attempts_exhausted`) with the generic text "There is an update to your appointments. Sign in to Health ID and open My
+appointments to see it." through notification-api's new `POST /api/v1/notifications/appointment-notice`. No notice
+for check-in or no-show; a patient with no account gets nothing. SMS: the Platform control
+`appointment_sms_reminders_enabled` (seeded off, switchable in the Platform console) gates both the queue and the
+sender; the text is "Reminder: you have an appointment at {facility} on {day} at {time}." to the phone this facility
+recorded (the newest unerased one, read when the sender claims the SMS, as the call list shows it), never the clinic
+or reason, and only to an active patient with notices on (the email's rule, 0063), checked
+when the sweep queues it and again when the sender claims it. The sender claims only between 07:00 and 21:00 Lagos,
+only an SMS whose appointment is still booked, was reminded by the sweep since its last move and starts within the
+next 24 hours (an unsent SMS kept by a move further ahead waits), and only one it can send; each lease is held by one
+sender, and only that sender records the outcome (any other record answers `stale` and changes nothing). An SMS that
+can never be sent is closed unsent: `APPOINTMENT_NOT_BOOKED` (moved away, cancelled, checked in),
+`APPOINTMENT_STARTED`, `PATIENT_NOT_REACHABLE` (the patient has since become inactive, merged, deceased or deleted, or
+turned notices off), `CONTACT_ERASED` (no unerased phone of the patient at the facility is left) or
+`ATTEMPTS_EXHAUSTED` (5 attempts). At most one unsent SMS per appointment: a rescheduled appointment keeps its unsent
+one (the sender reads the new time when it claims it), and gets a new one only after the earlier one was sent or
+failed; an appointment moved while its SMS is being sent, or after that SMS spent its 5 attempts, waits for the next
+sweep, which then sends the new time. The reminder audit row names `sms` only
+when the sweep queued the SMS.
+
+Deviation from the planned contract, for the reviewers: the planned email path was a producer `ehr` on
+`integration.outbox_envelopes` for the event-dispatcher and notification-worker. The worker's claim functions are
+owned by the private command owner `hid_event_delivery_commands`, so a migration run by the NOSUPERUSER migrator cannot
+replace them. 0156 instead keeps its own email outbox, drained by identity-api the way the "records were opened"
+emails are (0095); no integration object, dispatcher or worker changes. The email text is the same generic one.
+
+Audit (in the request's transaction, refusals included; never a name, date of birth, Health ID, phone, reason text or
+clinic name): `ehr.appointment.book`, `.read`, `.list` (+ `.list.shown` per patient), `.patient-list` (+ `.shown`),
+`.reschedule`, `.cancel`, `.no-show`, `.check-in` (plus 0135's `ehr.visit-queue.check-in` with `by: "appointment"`),
+`.clinic.save`, `.settings.save`; `ehr.appointment.patient-read` (patient actor); `identity.appointment-call-list.read`
+(+ `.shown` per patient); system rows `ehr.appointment.reminder` (with the channels), `notification.appointment-email.send`,
+`notification.appointment-sms.send`. 0155 writes seven `auth.role-permission.add` rows and 0156 one
+`platform.control.add` row, as the system actor.
+
+Old images on this schema: nothing calls the new functions; today's ehr-api shows an appointment check-in's basis as
+`search` until the new image ships (no access depends on it); an old identity-api sends no appointment email (they
+wait); its Platform controls read the 11 keys as before.
+
+Database release: 0155 and 0156 apply after Release E (0001-0153) and 0154. Release D ships one department per release,
+in the fixed order 0154 (prescription refills), Appointments, Billing, Emergency (hid-system#258), and the numbers are
+closed up at integration (Appointments' 0160 and 0161 became 0155 and 0156 after 0154). They accept what Billing (0157-0162) and Emergency
+(0163-0164) add to the shared role table and to the waiting-list basis CHECK, so they apply before or after either lane
+(after Emergency's 0163 the CHECK is `search`, `own_facility`, `appointment`, `emergency`, whichever file runs
+first). A role bootstrap after them uses this release's `runtime-grants.sql`, never Release E's or 0154's alone, and the
+new images ship only after that (`docs/MIGRATION_RUNBOOK.md`, Appointments). The appointment history cannot be
+updated, deleted or truncated, even by its owner, and no runtime role may read or advance its sequence.
+
+## BILL-1. Patient billing release 1, with pharmacy point-of-care stock (Release D, migrations 0157-0162, renumbered from 0162-0167; not live until signed)
+
+The backend of `docs/EHR_PLANNED_CONTRACT.md` section "BILL-1" (its routes,
+shapes, errors, codes and roles are the contract; this section records what is
+built and how it is switched). Owner sprint approval of 25 November 2026; the
+decisions BILL-7 to BILL-16 are built at their recommended options and are not
+yet answered. Billing ships in Backend release I with the Emergency board, after
+release H (0001-0156: 0154 ORD-12, 0155-0156 Appointments); its files were
+booked as 0162-0167 and are closed up at integration as 0157-0162 (#258: numbers
+are given in release order). Only the numbers changed. They also apply on
+0001-0153 alone and before the Emergency board's 0163-0164, and before or after
+ORD-11's file (booked as 0159, not yet released): 0162 accepts, both or neither,
+the Emergency board's two triggers on `ehr.visit_queue` and ORD-11's
+`zz_order_notice` on `pharmacy.dispensings` and `pharmacy.dispensing_reversals`.
+
+**Owner decisions of 26 November 2026 (on Rahman's check of #336).**
+- Item 6: there is no upper bound on a till day's opening or counted cash (0
+  kobo or more), in the table and in `day_open` and `day_close`.
+- Item 7: only staff who hold `pharmacy.walk-in.create` or the front desk's
+  `identity.registration.write` (with `billing.bill.create`) put a counter sale
+  on a Health ID (`POST .../bills/:billId/patient`); anyone else, a cashier
+  included, gets 403 `BILLING_NOT_ALLOWED`, checked by the service and again by
+  the database. The pharmacy's walk-in finds the patient as the walk-in does
+  (0161). The front desk finds, by a Health ID alone, only this facility's own
+  patients (registered at its desk, or a consented visit here; 0132's desk
+  rule), so another facility's patient answers 404 `PATIENT_NOT_FOUND` and is
+  never named. A cashier sees only what a bill shows.
+- Item 8: each HMO cover and each waiver is recorded against its bill line:
+  `POST .../payments` with method `hmo` or `waiver` needs `billLineId`, a live
+  line of the bill (400 `VALIDATION_FAILED` with `field: billLineId` when it is
+  missing or not a UUID; 404 `BILL_NOT_FOUND` for another bill's line or a
+  cancelled one; 409 `OVERPAYMENT` when it is more than the line's total less
+  its other cover and waivers); no other method takes one. A bill's lines answer
+  `hmoCoveredKobo` and `waivedKobo`, and its payments and `hmoCovers` answer
+  `billLineId`. When a dispensing reversal takes a line off, that line's cover
+  and waivers are `coverOverKobo` (to cancel; never a refund and never credit
+  for another line), and `refundDueKobo` is only the patient's money beyond
+  what the patient owes for the live lines, so at most what the patient paid
+  for that line. A line that holds a cover or a waiver cannot be cancelled by
+  hand (409 `LINE_CANCEL_BELOW_PAID`). The HMO receivables mark a cover whose
+  line was reversed as `overBill`.
+- BILL-17: the QA `cashier@` and `billing@` logins stay (the owner activates
+  them with Forgot password).
+
+**Switches (environment, default `false`).** `COMMERCIAL_BILLING_ENABLED`
+(ehr-api, pharmacy-api): every route below answers 404 `BILLING_NOT_AVAILABLE`
+at a real facility while it is false; the sealed QA and the four demo
+facilities are on regardless (`commercial.billing_switched_on`).
+`COMMERCIAL_PAY_BEFORE_ENABLED` (ehr-api): saving pay-before is refused
+`PAY_BEFORE_NOT_AVAILABLE` until the clinical lead signs BILL-3.
+`COMMERCIAL_ONLINE_PAYMENT_ENABLED` (ehr-api): the online-payment link and the
+Paystack webhook answer 404 `ONLINE_PAYMENT_NOT_AVAILABLE`; with it on, a link
+still needs the facility's Paystack secret, which release 1 has no reader for
+(the Secrets Manager reader is the step before switching it on).
+
+**Routes.** ehr-api `/api/v1/commercial/`: `payment-settings` (GET, PUT),
+`catalogue-items` (GET, POST, PATCH `:itemId`, GET `unpriced-codes`), `bills`
+(GET, GET `summary`, POST, GET `:billId`, POST `:billId/lines`,
+`lines/:lineId/cancel`, `payments`, `payments/:paymentId/confirm`,
+`payments/:paymentId/void`, `hmo-covers/:coverId/cancel`, `defer`, `patient`,
+`void`, `online-payment-links`, GET `:billId/receipt`), `outstanding`,
+`hmo-receivables`, `shifts` (GET, POST, GET `current`, POST `:shiftId/close`),
+`paystack/webhook`. pharmacy-api `/api/v1/pharmacy/`: `stock` (GET),
+`stock/receipts`, `stock/adjustments`, `stock/:catalogueItemId/movements`,
+`stock/:catalogueItemId/settings` (PUT), `walk-in-orders` (counter sales only),
+`sales/:billId/hand-over`. The gateway sends the seven billing prefixes to
+ehr-api; `pricing` and `demo-requests` stay on identity-api.
+
+- Every route is one SECURITY DEFINER function of the `commercial` (or, for
+  stock, `pharmacy`) schema in one transaction with the request's context. The
+  function checks the member's code at the session facility, locks, writes and
+  writes its audit row; the service checks the code first too, so a missing
+  code answers 403 `BILLING_NOT_ALLOWED` ("Your role here does not include
+  this. Ask a billing officer or administrator."), never "permission" words.
+  A refusal rolls back and is then audited (`commercial.audit_refusal`: the
+  action, the code and the resource id only).
+- Writes need `Idempotency-Key`; a replay answers the same resource with
+  `replayed: true`; the same key with another body is 409
+  `IDEMPOTENCY_KEY_REUSED`. Routes that show patients need
+  `X-Purpose-Of-Use: healthcare-operations` (or `purpose` in the body).
+- `q` shaped like a Health ID or an 11-digit NIN is refused 400
+  `BILLING_SEARCH_TEXT_NOT_ALLOWED` before any search, by the service and again
+  by the database; `q` is never logged or audited. A patient on a bill or
+  receipt carries `healthIdLast4` only.
+- A database without 0157-0162, or any other database failure: 503
+  `BILLING_UNAVAILABLE`, logged with its SQLSTATE only.
+
+**Changed routes.** `POST /pharmacy/work-items/:workItemId/dispensings` takes
+an optional `batchId`; a stock-kept item is taken expiry-first (409
+`OUT_OF_STOCK` with `onHand`, `unit`, `expiredOnHand`; 409
+`STOCK_UNIT_MISMATCH`), and with pay-before on, 409 `PAYMENT_REQUIRED` or
+`PAYMENT_PENDING_CHECK`; an ORD-12 refill of a work item with a line on a
+bill, 409 `REFILL_BILLING_NOT_AVAILABLE` until refills are billed (each
+audited as the dispensing's denied row); the
+dispensing's audit row gains `stockTaken` (batch ids and counts). When that
+dispensing would have accepted the item (ORD-4), the acceptance is recorded on
+its own after the pay-before refusal (audited `pharmacy.work-item.pharmacist-accept`
+with `forPayment: true`), so its bill line stays for the cashier and the next
+Dispense after payment goes through. A dispensing reversal moves no stock; the
+line that bills the reversed dispensing (its work item's first) is always
+cancelled ("Dispensing reversed"), unpaid, part paid or paid, so its unpaid
+balance is never asked for; a reversal of another dispensing changes no bill. The
+reversed line's own HMO cover and waivers are the bill's `coverOverKobo` (to
+cancel), and the patient's money beyond what the live lines still need is its
+`refundDueKobo` (at most what the patient paid for that line);
+while a refund is due the work item's `bill` keeps `dispensingReversed: true`
+with `refundDueKobo` ("Refund due"). Own pharmacy
+work items (list and read) gain `bill` and `stock` when the facility uses
+billing (nothing otherwise, as before). Lab specimen collection answers 409
+`PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
+check-in answer is unchanged (0162 opens the visit bill with the check-in
+charge when one is set).
+
+**Database (0157-0162).** 0157: the 17 codes, roles `cashier` and
+`billing_officer` (no licence; invitable at hospitals and clinics, `cashier` at
+laboratories and pharmacies; given and removed through SX-4), the role rows of
+the planned contract's table, schema `commercial`, and the two sealed QA logins
+(BILL-17; only where 0123 installed the QA tenant). 0158: payment settings,
+HMOs, tills, the one item master `commercial.catalogue_items` (BILL-7) with
+prices, events, gap-free number counters, commands and unpriced codes. 0159:
+bills, lines, payments, HMO covers (BILL-8: owed, never paid) and bill events.
+0160: till days (BILL-10) and the money commands (a payment, void or online
+payment locks its open day FOR SHARE, so one taken while the day closes is
+refused `TILL_DAY_NOT_OPEN` and a closed day's expected cash counts every
+payment in it). 0161: pharmacy stock (batches, receipts, adjustments, the
+append-only movement ledger, `pharmacy.take_stock_expiry_first`) and counter
+sales (the outside prescriber kept on the bill; the hand-over refuses a
+prescription-only line without one, 422 `PRESCRIPTION_REQUIRED`). On a counter
+sale, `POST /commercial/bills` and `POST .../lines` take no prescription-only
+medicine (422 `PRESCRIPTION_REQUIRED`) and no line after the hand-over (409
+`ALREADY_HANDED_OVER`). A bill whose live lines leave nothing to pay is `paid`
+(a sale of free programme medicines is handed over at once). 0162: seven triggers
+(`zz_billing_*`) on the waiting list, the pharmacist acceptance, own lab work
+items, dispensings, reversals and specimen collection; each returns at once
+where the facility does not use billing. Every new table: `facility_id` on
+every row, RLS forced (the owner at the session's facility), no privilege for
+any runtime, no DELETE or TRUNCATE. Each file takes its locks first, NOWAIT
+(busy refusals begin with its number), checks its preconditions, re-runs as
+"016n: already applied", post-checks its objects (md5 pinned) and has an undo
+in `docs/rollback/`. `runtime-grants.sql` gains the same grants (signed with
+the files).
+
+**SX-1 areas.** `billing` (Payments and receipts: show `billing.bill.read`,
+act `billing.payment.record`), `priceList` (show `billing.catalogue.read`,
+act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
+`pharmacyStock` (show `pharmacy.stock.read`, act `pharmacy.stock.manage`).
+The role-matrix fixture gains the Cashier and Billing officer columns and the
+four rows (derived: not rows of Akos's table).
+
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
+cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
+file's precondition, busy and re-run refusals; other lanes' codes and triggers
+first, the Emergency board's and ORD-11's; two sessions paying at once;
+numbers without gaps; a payment while the day closes), ehr-api
+`src/commercial/commercial.spec.ts`, pharmacy-api
+`src/pharmacy/stock/stock.spec.ts` and `src/pharmacy/pharmacist-acceptance.spec.ts`
+(the acceptance kept after a pay-before refusal), lab-api
+`src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
+specs.
+
+## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
+
+Built exactly as `docs/EHR_PLANNED_CONTRACT.md` ED-1 says, at the recommended option of every open question (not yet
+answered by the owner; the owner can still change them): Q-ED-1 A (an ED patient is a row of the live waiting list
+plus an ED record), Q-ED-2 A (who uses the board, table below), Q-ED-3 A (a patient found by this member's emergency
+search, while the member holds an active break-glass grant for them here, may be put on the board), Q-ED-4 A (a short
+presenting complaint, never shown to the front desk), Q-ED-5 A (two-step disposition), Q-ED-6 A (an admission request
+is kept on the ED record until wards ship), Q-ED-7 A (no new write basis: break-glass stays read only). The files
+were booked as 0168 and 0169 and are closed up at integration as 0163 and 0164, in Backend release I with Billing
+(0157-0162), after release H (0001-0156); only the numbers changed. Neither file reads anything 0152-0162 create or
+change. 0163 applies on 0135's waiting-list basis CHECK and on APPT-1's (0155). Release order (Rahman, #258
+7175579690, accepted in 7177085826): 0154, APPT-1, BILL-1, then ED-1 (the owner, 1 December 2026: "approve several
+departments per release", so BILL-1 and ED-1 ship together, in that order); 0163 and 0164 are proved on 0001-0153
+alone, after APPT-1's 0155-0156 and after BILL-1's 0157-0162 as well.
+
+**The triage scale.** The board uses the waiting list's live `triageLevel` (0135: 1 most urgent to 5) and its words
+("Level 1: most urgent" to "Level 5: not urgent"). There is no second scale. The clinical lead must sign off the
+five-level scale before real patients use the board. The Triage & Vitals page's sample priority (Routine, Urgent,
+Emergency) is replaced by the same five levels, not mapped onto them.
+
+One service flag, `ED_BOARD_ENABLED` in ehr-api, off by default. While off, every route below answers 503
+`ED_BOARD_NOT_AVAILABLE`. It is one switch for the whole ehr-api and does not look at the facility: production is
+the one deployment and serves the sealed demo and QA facilities beside the real ones (0098), so the demo and QA
+facilities get the board at the go-live with every other facility, not before. Off in production until the clinical
+lead's checklist (the triage scale first) and the owner's go-live; on only for local development and tests. A
+database without 0163 also answers 503
+`ED_BOARD_NOT_AVAILABLE`. (A 503 answer's `detail` is the service's generic text; screens show their own words for
+the code: "The emergency board is not available yet.")
+
+Staff routes need `X-Facility-Id` and `X-Purpose-Of-Use: direct-care`; the one exception is route 1 with an emergency
+search's `matchRef`, which sends `emergency`. Every write needs an `Idempotency-Key` (a replay with the same body
+answers the first answer with `"replayed": true`; another body 409 `IDEMPOTENCY_KEY_REUSED`). No Health ID or NIN in
+any path, query, body or answer: patients by UUID, ED records by UUID, new arrivals by a search card's `matchRef`.
+
+**Who** (four new codes, 0164; every ED route also needs 0135's pair `ehr.encounter.read` and `ehr.encounter.write`):
+
+| Backend role | `ehr.ed.read` | `ehr.ed.arrive` | `ehr.ed.triage` | `ehr.ed.disposition` |
+|---|---|---|---|---|
+| `receptionist` | yes | yes | no | no |
+| `nurse` | yes | yes | yes | no |
+| `clinician`, `doctor` | yes | yes | yes | yes |
+| `admin`, `org_admin`, `lab`, `pharmacist`, others | no | no | no | no |
+
+Refusals in plain words, never "permission": 403 `ED_BOARD_NOT_ALLOWED` ("Only the front desk, nurses, clinicians and
+doctors of this facility can use the emergency board."), 403 `ED_TRIAGE_NOT_ALLOWED` ("Only nurses, clinicians and
+doctors can triage, record a complaint or move patients on the board.") for triage, the complaint, move, the visit
+link and "Left the department", 403 `ED_DISPOSITION_NOT_ALLOWED` ("Only clinicians and doctors can record where the
+patient goes next."). Session areas (SX-1): `emergencyBoard`, "Emergency department board", shown with `ehr.ed.read`,
+used in full with `ehr.ed.arrive`, `ehr.ed.triage` and `ehr.ed.disposition` (front desk and nurses: view; clinicians
+and doctors: full).
+
+**The board card** (every answer):
+
+```json
+{ "attendanceId": "uuid", "entryId": "uuid", "patientId": "uuid", "fullName": "Tunde Boardone",
+  "recordKind": "standard", "unknownLabel": null, "sex": "male", "dateOfBirth": "1984-03-09",
+  "dateOfBirthEstimated": false, "healthIdLast4": "BB33", "chartBlocked": false,
+  "arrivalBasis": "search", "arrivalMode": "ambulance", "arrivedAt": "2026-12-03T08:10:00.000Z",
+  "minutesInDepartment": 42, "column": "waiting", "stage": "ready", "triageLevel": 2,
+  "triagedAt": "2026-12-03T08:16:00.000Z", "triagedByMembershipId": "uuid",
+  "presentingComplaint": "Fall from motorcycle, left leg pain", "complaintHidden": false,
+  "assignedMembershipId": null, "encounterId": null, "status": "open", "disposition": null,
+  "leftAt": null, "rowVersion": 3 }
+```
+
+- `recordKind`: `standard` or `unknown` (0145). For `unknown`, `fullName` is "Unknown patient U-0007" and
+  `unknownLabel` "U-0007"; once the record is identified, the real name shows by itself. `dateOfBirthEstimated` as
+  0145.
+- `arrivalBasis`: `search`, `own-facility` or `emergency`. `arrivalMode`: `walk_in`, `ambulance`, `brought_by_public`,
+  `police`, `referred`, `other`.
+- `column`: `waiting` (stage `waiting`, `triage` or `ready`), `being_seen` (stage `with_clinician`), `disposition`
+  (status `decided`) or `closed`. `stage`, `triageLevel` and `assignedMembershipId` are the waiting-list row's own
+  fields (0135). `minutesInDepartment`: from `arrivedAt` to now, or to `leftAt` once closed.
+- `presentingComplaint`: `null` with `complaintHidden: true` for a member without `ehr.ed.triage` (the front desk), on
+  every answer. Otherwise the text, or `null` with `complaintHidden: false` when none was recorded.
+- `status`: `open`, `decided` (a decision is recorded, the patient is still in the department) or `closed`.
+- `disposition`: `null`, or `{ "outcome", "decidedAt", "decidedByMembershipId", "admitToDepartmentCode",
+  "admittingMembershipId", "referredToFacilityName" }`. `outcome`: `discharged`, `admit_requested`, `referred_out`,
+  `sent_to_outpatients`, `left_before_seen`, `left_against_advice` or `died`.
+- Staff names come from `GET /identity/facility-staff-names` (SX-9), as on the waiting list.
+
+**1. `POST /api/v1/ehr/ed-attendances`**: put a patient on the board. Body:
+
+| Field | Rule |
+|---|---|
+| `matchRef` or `patientId` | exactly one. `matchRef`: this member's own direct-care staff search in the last 10 minutes here (basis `search`), or, with `X-Purpose-Of-Use: emergency`, this member's own emergency search while this member holds an active, unexpired break-glass grant for that patient here (basis `emergency`). `patientId`: a patient already this facility's own (0131), including every unknown record made here (0145) (basis `own-facility`). Both or neither: 400 `ED_ARRIVAL_NEEDS_ONE_PATIENT` |
+| `arrivalMode` | required, from the list above |
+| `arrivedAt` | optional, ISO UTC ending in `Z`. Left out: now. No more than 6 hours in the past and not in the future (up to 2 minutes ahead, a device clock's difference, is taken as now); otherwise 400 `ED_ARRIVAL_TIME_INVALID` |
+| `triageLevel` | optional, 1-5 (400 `ED_TRIAGE_INVALID` otherwise). Only with `ehr.ed.triage` |
+| `presentingComplaint` | optional, 1-120 characters after trimming, no control characters. Only with `ehr.ed.triage` |
+
+Anything else answers 403 `ED_ARRIVAL_NEEDS_SEARCH` ("Search for the patient first, then add them to the board. A
+search result can be used for 10 minutes."), the same for every reason. Answer 201 `{ "outcome": "arrived" |
+"moved_from_waiting_list" | "already_on_board", "attendance": card, "replayed": false }`: a new waiting-list row and
+ED record; the open outpatient waiting-list row moved to the board (its basis kept); or the record already on the
+board (the body's triage fields are not applied). A triage level on arrival moves the row from `waiting` or `triage`
+to `ready`. The board stays on after a break-glass grant ends; the chart still needs a grant. An arrival is never a
+basis for opening the chart (0131 is unchanged).
+
+**2. `GET /api/v1/ehr/ed-board[?includeClosedToday=true]`**: this facility's open and decided records (with the flag
+also the closed ones that left the department today, Lagos day, whenever they arrived), by column (waiting, being seen, disposition, closed), then triage
+level (1 first, no level last), then arrival time. Answer `{ "items": [card], "counts": { "waiting", "beingSeen",
+"disposition" }, "hasMore": false, "limit": 200 }` (the counts cover every open and decided record). Read it again
+every 30 seconds while shown.
+
+**3. `GET /api/v1/ehr/ed-attendances/:attendanceId`**: `{ "attendance": card, "history": [{ "kind", "at",
+"byMembershipId", "fromStage", "toStage", "triageLevel", "outcome", "reason", "complaintChanged" }] }`. `kind`:
+`arrived`, `moved_from_waiting_list`, `triaged`, `moved`, `visit_linked`, `disposition`, `disposition_changed`,
+`left`, `cancelled`, `closed_on_waiting_list`. The complaint's text is never in the history: `complaintChanged` says
+only that one was recorded or changed. `reason` (the free text of a cancel or a changed disposition) is shown only to
+members who hold `ehr.ed.triage`, as the complaint is; for the front desk it is always `null`, even for its own cancel
+(the card's `complaintHidden: true` says both are hidden).
+
+Every write below answers 200 `{ "attendance": card, "replayed": false }` and takes `expectedRowVersion` (the card's
+`rowVersion`; another answers 412 `ED_VERSION_CONFLICT`, "Someone else changed this patient's place on the board.
+Reload it and try again.").
+
+**4. `POST /api/v1/ehr/ed-attendances/:attendanceId/triage`**: `{ "expectedRowVersion", "triageLevel": 1-5,
+"presentingComplaint"? }` (`null` clears the complaint; left out keeps it). `ehr.ed.triage`; only while `open` (a
+decided record: 409 `ED_ATTENDANCE_DECIDED`). Sets the waiting-list row's level, moves `waiting` or `triage` to
+`ready`, records who triaged and when. Triage again is allowed; every change is in the history.
+
+**5. `POST /api/v1/ehr/ed-attendances/:attendanceId/move`**: `{ "expectedRowVersion", "stage"?: "waiting" | "triage" |
+"ready" | "with_clinician", "assignedMembershipId"? }` (`null` clears), at least one (400 `ED_NOTHING_TO_CHANGE`).
+`ehr.ed.triage`; only while `open`. The assignee follows 0135's rule (400 `ED_ASSIGNEE_INVALID`). "Start care" sends
+`with_clinician` and the member's own membership id.
+
+**6. `POST /api/v1/ehr/ed-attendances/:attendanceId/visit`**: `{ "expectedRowVersion", "encounterId" }`.
+`ehr.ed.triage`; while `open` or `decided`; a linked visit can be replaced. The visit must be this patient's, at this
+facility, not `cancelled` or `entered_in_error`, and either started no earlier than one hour before `arrivedAt`, or
+still open (`planned`, `in_progress` or `on_hold`, not imported from paper) and started earlier on the arrival's Lagos
+day (EHR-C1's one open visit of the day, which the screen's request reuses: a patient moved from the outpatient
+waiting list, or back in the department later the same day); anything else 400 `ED_VISIT_INVALID`, the same for
+every reason. The link reads no clinical content. The screen gets the visit from
+EHR-C1 (`encounterType: "emergency"`, `reuseOpenVisit: true`) after the chart opens under the usual access.
+
+**7. `POST /api/v1/ehr/ed-attendances/:attendanceId/disposition`**: `{ "expectedRowVersion", "outcome",
+"admitToDepartmentCode"?, "admittingMembershipId"?, "referredToFacilityName"?, "reason"? }`. `ehr.ed.disposition`.
+From `open`; from `decided` to change the decision, with `reason` (8-500 characters; 400 `ED_REASON_REQUIRED`).
+- `admit_requested` needs `admitToDepartmentCode`, one of this facility's profile departments (0114 codes; any code
+  when the facility has no profile) other than `emergency` (400 `ED_ADMIT_DEPARTMENT_INVALID`).
+  `admittingMembershipId` is optional: an active clinician or doctor here (400 `VALIDATION_FAILED` otherwise). Both
+  only with `admit_requested`; `referredToFacilityName` (2-120) only with `referred_out` (400 `VALIDATION_FAILED`).
+- `discharged`, `admit_requested` and `referred_out` make the status `decided`; the patient stays in the Disposition
+  column until route 8.
+- `left_before_seen` and `left_against_advice` close the record and the waiting-list row (stage `left`); `died` closes
+  both (stage `finished`; no death certificate and no notice of any kind); `sent_to_outpatients` closes the ED record
+  only and puts the waiting-list row back to `waiting`, with its triage level and nobody down to see the patient (the
+  ED clinician has handed over).
+- Never completes or changes the visit (EHR-C5 as today).
+
+**8. `POST /api/v1/ehr/ed-attendances/:attendanceId/leave`**: `{ "expectedRowVersion" }`. "Left the department" (for an
+admission request, "Handed over to the ward"). `ehr.ed.triage`; only while `decided` (an open record: 409
+`ED_ATTENDANCE_NOT_DECIDED`, "Record where the patient goes next first."). Closes the record and the waiting-list row
+(stage `finished`).
+
+**9. `POST /api/v1/ehr/ed-attendances/:attendanceId/cancel`**: `{ "expectedRowVersion", "reason" }` (8-500; 400
+`ED_REASON_REQUIRED`). For an arrival made in error. `ehr.ed.arrive`; only while `open` with no visit linked and no
+decision (409 `ED_CANCEL_NOT_ALLOWED`). Only the ED record closes; the waiting-list row stays open in every case,
+because an outpatient check-in may have claimed it since the arrival (0135's check-in answers `already_open` with that
+row, APPT-1's `already_on_list`), and one member's cancel must not undo another's check-in. A row moved from the
+outpatient waiting list is put back as it was before the move (its stage, triage level, assignee and stage time, kept
+on the ED record); the row the arrival made goes back to `waiting` with no triage level and nobody down to see the
+patient. So nothing the mistaken arrival wrote stays on the outpatient row. The answer's card shows the row's `stage`;
+the screen says "The patient is still on the outpatient waiting list. Cancel them there if they are not waiting." The
+record is kept.
+
+Other answers: 404 `ED_ATTENDANCE_NOT_FOUND` ("This patient is not on this facility's emergency board.", also another
+facility's record); 409 `ED_ATTENDANCE_CLOSED` ("This patient has left the emergency department. Add them again if they
+are back."); 409 `ED_ATTENDANCE_DECIDED`; 400 `VALIDATION_FAILED` for a body outside the rules (the request
+validation's own wording); 400 `PURPOSE_OF_USE_REQUIRED`; 400 `IDEMPOTENCY_KEY_REQUIRED`. A close by 0145's cancel of
+an unknown record at the same moment as a board write for the same patient answers 412 `ED_VERSION_CONFLICT` (reload
+and try again).
+
+**The waiting list.** EHR-C7's routes are unchanged; their card gains `edAttendanceId` (above). While a row has an open
+or decided ED record, its stage, triage level, assignee and close belong to the board: EHR-C7's
+`PATCH /api/v1/ehr/visit-queue/:entryId` answers 409 `VISIT_QUEUE_ON_ED_BOARD` ("This patient is on the emergency
+department board. Make this change on the board.") for it, for every role (0163's guard). So the ED record's
+`rowVersion` covers every field the board writes, the triage on the board is the only triage (with who did it in the
+history), and the board's roles, reasons and cancel rule cannot be gone around on the waiting list. The one exception
+is 0145's cancel of an unknown record, which makes the patient inactive and cancels the row: the guard lets that close
+through (and no other change of such a row), and the ED record then closes too (history `closed_on_waiting_list`).
+
+**The board's marker (database interface, stable).** Inside the database, the ED functions get past the guard by
+naming the row in the setting `hid.ed_board_closing`. A later file that finishes a board patient's row itself does the
+same; ADT-1's 0171 does this to admit a patient from the board. The caller:
+- sets `set_config('hid.ed_board_closing', <visit_queue row id>::text, true)`, which lasts only for the transaction,
+  immediately before its `UPDATE` of `ehr.visit_queue`, and sets it back to `''` straight after;
+- then closes the ED record itself (`status`, `left_at`, `closed_via`, a history event), because the mirror stays out
+  under the marker;
+- locks the ED record and then the row, `FOR UPDATE`, in that order.
+
+Under the marker the guard checks nothing else: the caller's own rules (who may close the row, and why) are the whole
+check. A marker naming any other value, the ED record's id included, opens nothing, and a waiting-list write of a board
+patient's row without it is refused (55000 `VISIT_QUEUE_ON_ED_BOARD`). The name and value of this setting change only
+together with 0171 (docs/EHR_PLANNED_CONTRACT.md, 0163).
+
+**The board switched off after use (the kill switch).** All of the above holds only while `ED_BOARD_ENABLED` is on.
+While it is off, the board's routes answer 503 and the waiting list treats every row as its own: `edAttendanceId` is
+always `null` on its cards, and `PATCH /api/v1/ehr/visit-queue/:entryId` goes through 0163's
+`ehr.visit_queue_ed_board_off_update` (0135's update under the board's marker). A board patient's row can then be
+finished, cancelled, closed or changed like any other row, with 0135's own outcomes and refusals. When the change is
+made, the row's open or decided ED record closes (`closed_via` `waiting_list`, history `closed_on_waiting_list`, one
+`ehr.ed.closed-on-waiting-list` audit row with `boardOff: true`, as the waiting-list action's actor), so the patient is
+off the board when it is switched on again and no later board save can overwrite the waiting list's change. A refused
+or stale change leaves the ED record as it was. Switching the flag on again restores the guard at once.
+
+**Runbook** (Rahman, #337 7175564791). Before rolling ehr-api back past this image: switch `ED_BOARD_ENABLED` off on
+this image and clear the board's patients through the waiting list, because Release E's image answers 500 for a change
+of a board patient's waiting-list row (it has no branch for the guard's 55000). Before switching the board off: list
+the decided `admit_requested` records and hand those patients over outside the board, because with the board off any
+waiting-list change of their rows closes the record, and a later arrival does not carry the request.
+
+### Audit
+
+Every route writes its rows in the request's transaction, refusals that are answers included (a refusal the database
+raises, for example a missing code, is in ehr-api's request audit): `ehr.ed.arrive` (basis, outcome; for basis
+`emergency`, `consentGrantId`, the id of the member's break-glass grant it relied on; plus 0135's
+`ehr.visit-queue.check-in` with `by: "emergency_department"` when a waiting-list row is made), `ehr.ed.board` (one
+collection row) and `ehr.ed.board.shown` (one row per patient shown), `ehr.ed.record-read`, `ehr.ed.triage`,
+`ehr.ed.move`, `ehr.ed.link-visit`, `ehr.ed.disposition` (outcome), `ehr.ed.leave`, `ehr.ed.cancel`, and
+`ehr.ed.closed-on-waiting-list` (the waiting-list close, as that action's actor). The waiting-list helper writes no row
+of its own. No row holds a name, date of birth, Health ID, presenting complaint, referral facility name or reason text.
+
+### Notifications
+
+None: no inbox notice, push or email on arrival, triage or disposition (the patient is in the department); `died`
+sends nothing to anyone; break-glass keeps its own emergency-contact alert (0084); no staff notices (gap F2).
+
+### Database (0163, 0164)
+
+0163: `ehr.ed_attendances` (one row per arrival, beside its waiting-list row; one open or decided record per row and
+per patient and facility; CHECKs tie the status, the disposition, the admission request and the close together) and
+`ehr.ed_attendance_events` (append only; the Idempotency-Key with the request's SHA-256, unique per membership and
+key), row-level security on and no privilege for any runtime; the waiting-list basis CHECK gains `emergency` (every
+value found kept: 0135's or APPT-1's); the triggers `visit_queue_ed_guard` and `visit_queue_ed_close_mirror` on
+`ehr.visit_queue`; SECURITY DEFINER
+functions `ehr.ed_arrive`, `ehr.ed_board`, `ehr.ed_read`, `ehr.ed_triage`, `ehr.ed_move`, `ehr.ed_link_visit`,
+`ehr.ed_record_disposition`, `ehr.ed_leave`, `ehr.ed_cancel`, `ehr.visit_queue_ed_attendances` and
+`ehr.visit_queue_ed_board_off_update`, EXECUTE for `hid_ehr_runtime` only (as `runtime-grants.sql`, which also takes
+back the schema-wide sequence grants on the history's identity sequence); helpers no role may execute. Without 0164 no role holds an ED code, so
+every function refuses. 0163 writes no audit row. 0164: the four codes, the thirteen role rows of the table above, and
+thirteen `auth.role-permission.add` audit rows as the system actor (reason "ED-1 Emergency department board (Release
+D, recommended Q-ED-2 A)"); no grant. Both files take their locks first, NOWAIT, with busy refusals that begin with
+their own number (the runner's dry-run retry).
+
+### Screen notes
+
+Show times in Lagos whatever the device's zone. Never put a Health ID in a URL: board and record URLs carry the ED
+record's UUID only. An unknown patient shows "Unknown patient U-0007" and "Estimated age". Show a level 1 or 2 card in
+the critical tone, as the waiting list does; no timer colours until the clinical lead names a target. Say on the
+board: "Do not show this board on a screen patients or visitors can see." Show "NIN Verified" / "NIN Not Verified"
+where a patient card shows NIN status. Before go-live keep the sample board at the demo facilities only, with its
+banner, and send nothing.
+
+## EARN-1. Partner Hub rebuilt in HID (own backend release, five migrations provisionally 0210-0214; planned, not live)
+
+Planned, not live: no environment serves these routes, and nothing here is built yet. The contract is
+`docs/PARTNER_HUB_CONTRACT.md` (frozen 2 December 2026): its schema, functions, routes, shapes, problem codes, emails
+and decisions are the contract, and this section only points to it. It moves into this file as a live section when
+its release is signed.
+
+**Decisions.** Owner Q301 A (native rebuild; host earn.healthidentitydirectory.com, staging
+earn.staging.healthidentitydirectory.com) and Q-O1 to Q-O13 at the recommended options, with Q-O10 answered as the
+sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field).
+The database and release reviewer's Q-R1 to Q-R7 are answered (Rahman, comment 7332181513): all seven recommended
+options hold, with corrections that the contract carries (section 2 there). The DPO's Q-D1 to Q-D10 are not answered;
+they are built at the recommended options and marked PENDING in the contract.
+
+**What it adds.**
+- Schema `partner` (owner-only RLS through an owner-relative policy, no runtime table privilege) with 66 SECURITY
+  DEFINER functions granted to `hid_identity_runtime` and `hid_schema_test_runtime`, with USAGE on the schema to the
+  same two roles only; refusals use SQLSTATE class `HP`.
+- Platform codes `platform.partner.read`, `platform.partner.manage`, `platform.partner.ledger`; grantable platform
+  roles `partner_admin` and `partner_finance_admin` (through a replacement of
+  `auth.admin_change_platform_role`, md5-pinned; `PlatformRoleCommandDto`'s role regex widened to match); partner
+  codes `partner.*` fixed per member type in `partner.role_grants`.
+- identity-api routes `/api/v1/commercial/partner/*` (partners, on earn.; site product `partner`, kept out of the staff
+  products) and `/api/v1/admin/partners/*` (admin console). No gateway or VEX change. Every partner and invitation
+  request is audited as an `audit.events` row with `actor_type 'system'` and no subject, by the interceptor or, for a
+  request the guard refuses, by the guard (no `@NoAudit()`); no audit constraint changes.
+- notification-api routes `partner-invitation`, `partner-agreement-accepted` and `partner-payment-recorded`.
+- Flag `PARTNER_HUB_ENABLED` (identity-api, default `false`): while off, partner routes answer 503
+  `PARTNER_UNAVAILABLE` except for sealed QA partners. Through the unchanged gateway a browser receives any of
+  identity-api's 503s as the gateway's 503 `UPSTREAM_UNAVAILABLE`, so the screens branch on the status.
+- CORS: `earn` (production), `earn.staging` and `earn.development` join `browserSubdomains`, so earn. becomes an
+  allowed origin for every API workload (identity-api, ehr-api, lab-api, pharmacy-api, ocr-api, outreach-api).
+- Migration numbers: five files, provisionally 0210-0214 (E1-E5) on #258 and renumbered at integration; the owner
+  signs the final names and sha256s. E2 and E3 take SHARE ROW EXCLUSIVE NOWAIT on `auth.accounts` and on
+  `identity.organizations`, `identity.facilities` and `identity.organization_applications` for their inline foreign
+  keys: account creation, password resets, role and email changes wait on `auth.accounts`, ordinary sign-in, refresh
+  and logout do not.
 
 ## 0179. "Discussed with the patient" (migration 0179, a booking; not live until signed)
 

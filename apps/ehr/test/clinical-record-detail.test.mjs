@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import ts from 'typescript'
 
-// The pure helper the clinical timeline uses for a diagnosis's or a lab request's detail line. From migration 0156
+// The pure helper the clinical timeline uses for a diagnosis's or a lab request's detail line. From migration 0166
 // ehr-api may answer either one saved by its name only, with both codes null.
 const source = await readFile(new URL('../src/api/clinicalRecordDetail.ts', import.meta.url), 'utf8')
 const helper = await import(`data:text/javascript;base64,${Buffer.from(ts.transpileModule(source,

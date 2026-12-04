@@ -87,18 +87,18 @@ test('0152\'s two busy refusals, read from the file, name the versions table and
   assert.ok(lists < sql.indexOf('create or replace function ehr.catalog_status()'), 'before the status is replaced');
 });
 
-// 0156 (lab tests and diagnoses by name only): one NOWAIT statement on the six tables, taken before any of them is
+// 0166 (lab tests and diagnoses by name only): one NOWAIT statement on the six tables, taken before any of them is
 // altered; both refusals are retried. Its size bound (55000) is not a busy refusal, so a dry run stops on it. The
 // bound: 5,000,000 rows (reltuples) for an analysed table, 2 GiB on disk for one never analysed (reltuples -1).
-test('0156\'s two busy refusals, read from the file, name the six tables and are retried', async () => {
-  const file = '0156_name_only_lab_tests_and_diagnoses.sql';
+test('0166\'s two busy refusals, read from the file, name the six tables and are retried', async () => {
+  const file = '0166_name_only_lab_tests_and_diagnoses.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests or '
     + 'lab.order_route_result_reports';
   assert.deepEqual(refusals, [
-    `0156: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+    `0166: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
-    `0156: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+    `0166: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
   ]);
   for (const message of refusals) {
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
@@ -106,7 +106,7 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
     assert.equal(isBusyRefusal(new MigrationFileError('0153_clinician_recent_diagnoses.sql',
       databaseError('55P03', message))), false);
   }
-  const sizeBound = '0156: too large to validate here: ehr.diagnoses (reltuples -1, 2147491840 bytes); nothing applied';
+  const sizeBound = '0166: too large to validate here: ehr.diagnoses (reltuples -1, 2147491840 bytes); nothing applied';
   assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', sizeBound))), false);
   const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
   // The code without its comments (the header names what the code does).
@@ -120,7 +120,7 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   // pg_get_constraintdef and pg_get_expr open the table they print for, and pg_get_triggerdef does for a trigger with
   // a WHEN clause: printed before the locks, behind DDL on one of the six they would wait for the runner's
   // lock_timeout and fail with the server's message, which the dry run does not retry (Rahman's 7231134551, item 7,
-  // as 0158's test). So section 0 prints nothing; the CHECKs are printed in section 1b, under the locks, before any
+  // as 0169's test). So section 0 prints nothing; the CHECKs are printed in section 1b, under the locks, before any
   // table is altered.
   for (const printer of ['pg_get_constraintdef(', 'pg_get_triggerdef(', 'pg_get_expr(']) {
     const first = code.indexOf(printer);
@@ -143,49 +143,49 @@ test('0156\'s two busy refusals, read from the file, name the six tables and are
   assert.equal(Number(pages[1]), 170_000);
   assert.ok(handler < code.indexOf('total_pages > ') && code.indexOf('total_pages > ') < code.indexOf('alter table '),
     'the page bound is read under the locks, before any change');
-  const pageBound = '0156: too long to validate here: the six tables hold 170001 pages together, above 170000 (the '
+  const pageBound = '0166: too long to validate here: the six tables hold 170001 pages together, above 170000 (the '
     + 'hold\'s 1 s rule); nothing applied';
   assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', pageBound))), false);
   // One transaction only (Rahman's 7230409912 nit): section 0's mark, set for its transaction alone, is looked for in
-  // section 1 before the lock and in section 9 before its counts are read; without it each refuses with a "0156: "
+  // section 1 before the lock and in section 9 before its counts are read; without it each refuses with a "0166: "
   // 55000, so plain psql -f stops before any change, and without ON_ERROR_STOP section 9 says why.
-  const outside = [...code.matchAll(/if coalesce\(current_setting\('hid\.m0156_writes', true\), ''\) = '' then\s+raise exception using errcode = '55000',\s+message = '0156: /g)]
+  const outside = [...code.matchAll(/if coalesce\(current_setting\('hid\.m0166_writes', true\), ''\) = '' then\s+raise exception using errcode = '55000',\s+message = '0166: /g)]
     .map((found) => found.index);
   assert.equal(outside.length, 2, 'sections 1 and 9 each refuse outside one transaction');
-  assert.ok(code.indexOf("perform set_config('hid.m0156_writes'") < outside[0] && outside[0] < attempt,
+  assert.ok(code.indexOf("perform set_config('hid.m0166_writes'") < outside[0] && outside[0] < attempt,
     'section 1 refuses before the lock');
-  assert.ok(attempt < outside[1] && outside[1] < code.indexOf("current_setting('hid.m0156_writes', true)::jsonb"),
+  assert.ok(attempt < outside[1] && outside[1] < code.indexOf("current_setting('hid.m0166_writes', true)::jsonb"),
     'section 9 refuses before it reads the counts');
   // No body opens a table when it is made, and the file writes no row.
   assert.doesNotMatch(code, /%rowtype|%type/i);
   assert.doesNotMatch(code, /\b(insert into|update [a-z_]+\.[a-z_]+ set|delete from|truncate)\b/i);
 });
 
-test('0156\'s undo step 0a, in its header, is the one its suite runs, word for word', async () => {
+test('0166\'s undo step 0a, in its header, is the one its suite runs, word for word', async () => {
   // The undo is by hand, from the header's SQL; name-only-codes (case B8e) runs the ledger step as a function with the
   // same body, so the two cannot drift apart.
-  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),
     'utf8')).split('\n');
-  const start = lines.indexOf('--   do $undo0156$');
-  const end = lines.indexOf('--   $undo0156$;');
+  const start = lines.indexOf('--   do $undo0166$');
+  const end = lines.indexOf('--   $undo0166$;');
   assert.ok(start > 0 && end > start, 'the header gives step 0a as a DO block');
   const header = lines.slice(start + 1, end).map((line) => line.replace(/^-- {3}/, '')).join('\n');
   const suite = await readFile(path.join(scripts, '../database/tests/name-only-codes.integration.sql'), 'utf8');
-  const body = /create function pg_temp\.undo_0156_step_0a\(\) returns void language plpgsql as \$undo0156\$\n([\s\S]*?)\n\$undo0156\$;/
+  const body = /create function pg_temp\.undo_0166_step_0a\(\) returns void language plpgsql as \$undo0166\$\n([\s\S]*?)\n\$undo0166\$;/
     .exec(suite);
   assert.ok(body, 'the suite runs step 0a');
   assert.equal(body[1], header);
-  assert.match(header, /left\(ledger\.version, 4\) in \('0158', '0179', '0180'\)/);
-  // 0158 undone as its header gives it keeps its columns (Rahman's 7231133313): the step looks at its guard and the
+  assert.match(header, /left\(ledger\.version, 4\) in \('0169', '0179', '0180'\)/);
+  // 0169 undone as its header gives it keeps its columns (Rahman's 7231133313): the step looks at its guard and the
   // validator, not at the columns.
   assert.match(header, /to_regprocedure\('ehr\.lab_request_group_fixed\(\)'\) is null/);
   assert.doesNotMatch(header, /request_group_id/);
 });
 
-test('0156\'s undo step a and its way out, in its header, are the ones its suite runs, word for word', async () => {
+test('0166\'s undo step a and its way out, in its header, are the ones its suite runs, word for word', async () => {
   // Case B8f adds step a's eleven NOT VALID CHECKs with the header's statements and drops them with the header's way
   // out, so the drop by name the header gives is the one proven to clear them (Rahman's 7230409912, item 5).
-  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),
     'utf8')).split('\n');
   const suite = await readFile(path.join(scripts, '../database/tests/name-only-codes.integration.sql'), 'utf8');
   const sqlOf = (from, to) => lines.slice(from, to).filter((line) => line.startsWith('--   ')).map((line) => line.slice(5));
@@ -218,12 +218,12 @@ test('0156\'s undo step a and its way out, in its header, are the ones its suite
     [...added].sort(), 'the way out drops exactly step a\'s eleven, by name');
 });
 
-test('0156\'s undo, in its header: step 0b looks as the owner with FORCE lifted, step b sets NOT NULL first', async () => {
+test('0166\'s undo, in its header: step 0b looks as the owner with FORCE lifted, step b sets NOT NULL first', async () => {
   // Step 0b (Rahman's 7230409912, item 4): Amazon RDS has no superuser or BYPASSRLS role, so the owner looks, each
   // table in a transaction of its own that is rolled back: row_security off (a look a policy would still filter fails,
   // 42501, instead of answering false), the table locked NOWAIT, FORCE lifted for that look. name-only-codes B8c and
   // B8d run this as the owner and show why each line is there.
-  const lines = (await readFile(path.join(scripts, '../database/migrations/0156_name_only_lab_tests_and_diagnoses.sql'),
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),
     'utf8')).split('\n');
   const stepB0 = lines.indexOf('--   select ledger.version from migration.schema_migrations ledger');
   assert.ok(stepB0 > 0, 'step 0b follows step 0a');

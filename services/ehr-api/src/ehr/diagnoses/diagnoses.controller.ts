@@ -27,7 +27,7 @@ export class DiagnosesController {
 
   /**
    * The body is checked by CreateDiagnosisBodyPipe: today's
-   * CreateDiagnosisDto, or, while DIAGNOSIS_NAME_ONLY_ENABLED is on (0156),
+   * CreateDiagnosisDto, or, while DIAGNOSIS_NAME_ONLY_ENABLED is on (0166),
    * CreateDiagnosisNameOnlyDto, whose code pair may be left out; then the
    * answer carries codeStatus.
    */

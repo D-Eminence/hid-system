@@ -224,7 +224,7 @@ export interface VitalRecord extends ClinicalRecordBase {
 }
 
 export interface DiagnosisRecord extends ClinicalRecordBase {
-  /** Null for a diagnosis saved by its name only (0156). */
+  /** Null for a diagnosis saved by its name only (0166). */
   codeSystem: string | null;
   code: string | null;
   display: string;
@@ -248,7 +248,7 @@ export interface PrescriptionRecord extends ClinicalRecordBase {
 }
 
 export interface LabRequestRecord extends ClinicalRecordBase {
-  /** Null for a lab request saved by its test name only (0156). */
+  /** Null for a lab request saved by its test name only (0166). */
   testCodeSystem: string | null;
   testCode: string | null;
   testDisplay: string;

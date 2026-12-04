@@ -10,7 +10,7 @@ import { NAME_ONLY_CODES_PROVIDER } from '../shared/name-only-codes';
  */
 @Module({
   controllers: [CatalogController, TerminologyController],
-  // NameOnlyCodes: the status's labTestNameOnly and diagnosisNameOnly (0156).
+  // NameOnlyCodes: the status's labTestNameOnly and diagnosisNameOnly (0166).
   providers: [CatalogService, RecentDiagnosesService, NAME_ONLY_CODES_PROVIDER],
 })
 export class CatalogModule {}

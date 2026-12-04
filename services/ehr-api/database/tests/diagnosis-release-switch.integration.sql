@@ -1,10 +1,10 @@
 \set ON_ERROR_STOP on
--- 0156 (ORD-9): diagnosis codes across an ICD-11 release switch. Rollback-only.
+-- 0166 (ORD-9): diagnosis codes across an ICD-11 release switch. Rollback-only.
 -- The clinical owner's design note on #258 (7192389223): the new
 -- ehr.catalog_diagnosis_listed(code_system, code), for codeStatus, and the
 -- recent read, ehr.recent_diagnoses, replaced so that it follows the active
 -- release.
---   1. both functions as 0156 leaves them: body (md5), owner (the owner of
+--   1. both functions as 0166 leaves them: body (md5), owner (the owner of
 --      ehr.catalog_versions), SECURITY DEFINER, STABLE (provolatile 's'),
 --      plpgsql, search_path, result; EXECUTE for the EHR and schema test
 --      runtimes only;
@@ -31,7 +31,7 @@
 --      the three picks of 3f follow it on their first codes (4c);
 --   5. the release switched off (none active): every pick as stored again,
 --      the listed check null;
---   6. as before 0156: a member without ehr.diagnosis.write, or a session at
+--   6. as before 0166: a member without ehr.diagnosis.write, or a session at
 --      another facility, reads nothing under a release; the limit is 1-50;
 --      the pharmacy runtime may run neither function; the EHR runtime reads
 --      no catalogue table.
@@ -124,7 +124,7 @@ insert into auth.account_roles (id, account_id, role_code, scope_type, membershi
   ('d1560000-0000-4000-8000-000000000054', 'd1560000-0000-4000-8000-000000000003', 'doctor', 'facility',
    'd1560000-0000-4000-8000-000000000044', 'd1560000-0000-4000-8000-000000000021', 'Synthetic release switch test');
 
--- 1. Both functions as 0156 leaves them.
+-- 1. Both functions as 0166 leaves them.
 select pg_temp.expect('1a both functions: body, owner (the owner of ehr.catalog_versions), SECURITY DEFINER, STABLE, plpgsql, '
   || 'search_path, result',
   'ehr.catalog_diagnosis_listed(text,text) 28048d5d87de33e9f03e71a93024d214 owner definer s plpgsql '
@@ -265,7 +265,7 @@ select pg_temp.expect('5b ... and the listed check null', 'null null',
   pg_temp.listed(array[['ICD-11', '1F40'], ['ICD-11', '1A07']]));
 reset role;
 
--- 6. As before 0156, under a release.
+-- 6. As before 0166, under a release.
 update ehr.catalog_versions set active = true where id = 'd1560000-0000-4000-8000-000000000102';
 select pg_temp.as_member('staff:156-pharmacist', 'd1560000-0000-4000-8000-000000000043',
   'd1560000-0000-4000-8000-000000000021');
@@ -305,8 +305,8 @@ begin
   select string_agg(format('%s: expected [%s] got [%s]', name, expected, actual), E'\n' order by seq) into failures
     from release_cases where expected is distinct from actual;
   if failures is not null then
-    raise exception E'0156 diagnosis release switch suite failed:\n%', failures;
+    raise exception E'0166 diagnosis release switch suite failed:\n%', failures;
   end if;
-  raise notice '0156 diagnosis release switch suite: % cases passed', (select count(*) from release_cases);
+  raise notice '0166 diagnosis release switch suite: % cases passed', (select count(*) from release_cases);
 end $$;
 rollback;

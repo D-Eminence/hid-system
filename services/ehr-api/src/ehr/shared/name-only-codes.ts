@@ -12,11 +12,11 @@ import {
 } from './clinical.dto';
 
 /**
- * Lab tests and diagnoses by name only (0156; ORD-7 F3 and ORD-9 of the
+ * Lab tests and diagnoses by name only (0166; ORD-7 F3 and ORD-9 of the
  * planned contract; Ola's design note on hid-system#258, 7192389223). Two
  * settings, both off by default:
  * - LAB_REQUEST_NAME_ONLY_ENABLED: a lab request may leave out its test code
- *   pair. It stays off until 0155's sensitive-test list build is live, since
+ *   pair. It stays off until 0165's sensitive-test list build is live, since
  *   a test with no code is hidden from the patient's record chat by its name
  *   alone.
  * - DIAGNOSIS_NAME_ONLY_ENABLED: a diagnosis may leave out its code pair, and
@@ -35,7 +35,7 @@ import {
  *
  * One way once used: the first time either setting goes on in production is
  * recorded (hid-system#258 and the next declaration). After it, lab-api stays
- * at or above 0156's image: an earlier lab-api refuses a null pair
+ * at or above 0166's image: an earlier lab-api refuses a null pair
  * (AcceptEhrOrderDto). Turning a setting off stops new name-only rows; rows
  * already saved keep their nulls.
  */

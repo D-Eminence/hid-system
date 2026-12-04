@@ -35,12 +35,12 @@ export const RECENT_DIAGNOSES_SQL = `select code_system, code, display, last_use
   from ehr.recent_diagnoses($1)`;
 
 /**
- * ORD-9 (0153, 0156): the caller's own last diagnosis picks at this facility,
+ * ORD-9 (0153, 0166): the caller's own last diagnosis picks at this facility,
  * newest first. ehr.recent_diagnoses answers only for the session's
  * membership, and only while it holds ehr.diagnosis.write there; the list
  * holds no patient id (a display may be the clinician's own text, which may
  * name a patient). While no ICD-11 release is active, every pick comes back
- * as saved. From 0156, while one is active, a plain ICD-11 pick comes back
+ * as saved. From 0166, while one is active, a plain ICD-11 pick comes back
  * with the release's current title, a post-coordinated one keeps its saved
  * display, and a pick whose first code the release does not hold is left
  * out (the rest of a post-coordinated code, and other spellings of the code

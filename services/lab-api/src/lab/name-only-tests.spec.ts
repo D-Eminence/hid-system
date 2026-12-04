@@ -14,7 +14,7 @@ import type { AcceptEhrLabOrderCommand } from './lab-work-items.types';
 import { LabOrderRouteAccess } from './order-route-access';
 import { LabOrderRouteCards } from './order-route-cards';
 
-// 0156 (ORD-7 F3): a lab test ordered by its name only. EHR sends it with both
+// 0166 (ORD-7 F3): a lab test ordered by its name only. EHR sends it with both
 // codes null; Lab accepts it, keeps both null in the work item and its
 // requested test, and answers them as null. A pair with one code only is
 // refused. Fictional identifiers only.
@@ -30,7 +30,7 @@ const context = { correlationId: 'name-only-correlation', facilityId,
       'lab.execution.read', 'lab.result.released.read'], facilityIds: [facilityId], facilities: [],
     authenticationMethod: 'local' } } satisfies DataAccessContext;
 
-/** The body EHR sends for version 1 of a request: today's coded test, or (0156) by name only with both codes null. */
+/** The body EHR sends for version 1 of a request: today's coded test, or (0166) by name only with both codes null. */
 const body = (codes: { testCodeSystem?: string | null; testCode?: string | null } = { testCodeSystem: null,
   testCode: null }) => ({ sourceEhrOrderId: orderId, sourceEhrOrderVersion: 1,
   sourceEncounterId: '70000000-0000-4000-8000-000000000001', patientId, orderingFacilityId: facilityId,
@@ -45,7 +45,7 @@ const accepted = (input: unknown) => pipe.transform(input, { type: 'body', metat
 const failed = async (input: Record<string, unknown>) =>
   (await validate(plainToInstance(AcceptEhrOrderDto, input))).map((error) => error.property);
 
-describe('AcceptEhrOrderDto: a test by name only (0156)', () => {
+describe('AcceptEhrOrderDto: a test by name only (0166)', () => {
   it('accepts both codes null, as EHR sends a name-only request, and keeps them null', async () => {
     await expect(accepted(body())).resolves.toMatchObject({ testCodeSystem: null, testCode: null, testName: 'Sickling test' });
   });
@@ -106,7 +106,7 @@ const workItems = (rows: ReturnType<typeof stored>[]) => {
     new LabOrderRouteCards(database)), statements };
 };
 
-describe('LabWorkItemsService.acceptEhrOrder: a test by name only (0156)', () => {
+describe('LabWorkItemsService.acceptEhrOrder: a test by name only (0166)', () => {
   it('accepts it with both codes null in the work item and in its requested test', async () => {
     const command = await accepted(body()) as AcceptEhrLabOrderCommand;
     const { service, statements } = workItems([]);
@@ -147,7 +147,7 @@ describe('LabWorkItemsService.acceptEhrOrder: a test by name only (0156)', () =>
   });
 });
 
-describe('LabExecutionsService: a test by name only answers null codes (0156)', () => {
+describe('LabExecutionsService: a test by name only answers null codes (0166)', () => {
   const specimenId = '80000000-0000-4000-8000-000000000001';
   const executionId = '90000000-0000-4000-8000-000000000001';
   const execution = { id: executionId, accession_id: 'a0000000-0000-4000-8000-000000000001', specimen_id: specimenId,
