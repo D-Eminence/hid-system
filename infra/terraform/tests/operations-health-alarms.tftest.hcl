@@ -288,14 +288,23 @@ run "aws_publishers_have_their_own_scoped_statements" {
     condition = alltrue(flatten([for policy in [aws_kms_key.alerts.policy, aws_sns_topic_policy.alerts.policy] : [
       for statement in slice(jsondecode(policy).Statement, 4, 7) :
       statement.Condition.StringEquals["aws:SourceAccount"] == "123456789012" &&
-      length(keys(statement.Condition)) == 2 &&
-      contains([
+      length(keys(statement.Condition)) == 2
+    ]]))
+    error_message = "Each new publisher statement must be limited to this account and to one source ARN condition."
+  }
+
+  # RDS publishes with the ARN of the DB instance the event is about (the RDS
+  # User Guide's topic policy example scopes it by the db: ARN), so that is
+  # the ARN that must be admitted; the subscription's ARN is kept beside it.
+  assert {
+    condition = alltrue([for policy in [aws_kms_key.alerts.policy, aws_sns_topic_policy.alerts.policy] :
+      [for statement in slice(jsondecode(policy).Statement, 4, 7) : statement.Condition.ArnEquals["aws:SourceArn"]] == [
         "arn:aws:events:eu-west-1:123456789012:rule/hid-staging-backup-job-failed",
         "arn:aws:events:eu-west-1:123456789012:rule/hid-staging-aws-health",
-        "arn:aws:rds:eu-west-1:123456789012:es:hid-staging-database-events",
-      ], statement.Condition.ArnEquals["aws:SourceArn"])
-    ]]))
-    error_message = "Each new publisher statement must be limited to this account and to its own rule or subscription ARN."
+        ["arn:aws:rds:eu-west-1:123456789012:db:hid-staging-postgres", "arn:aws:rds:eu-west-1:123456789012:es:hid-staging-database-events"],
+      ]
+    ])
+    error_message = "Each rule statement must name its own rule ARN, and the RDS statements the DB instance ARN RDS publishes with (and the subscription's)."
   }
 
   assert {

@@ -56,6 +56,12 @@ locals {
   aws_health_rule_arn      = "arn:aws:events:${var.aws_region}:${var.aws_account_id}:rule/${local.aws_health_rule_name}"
   database_events_name     = "${var.name_prefix}-database-events"
   database_events_arn      = "arn:aws:rds:${var.aws_region}:${var.aws_account_id}:es:${local.database_events_name}"
+  # RDS publishes an event with the ARN of the resource the event is about as
+  # aws:SourceArn (here the DB instance, arn:aws:rds:...:db:<name>), not the
+  # subscription's ARN; the RDS User Guide's topic policy example scopes
+  # events.rds.amazonaws.com by the db: ARN. The subscription ARN is listed
+  # too, so the statement holds either way; both are this account's own.
+  database_event_source_arns = compact([var.database_arn, local.database_events_arn])
 
   notify_database_events = var.notify_database_events && var.enable_database && var.database_identifier != null
   notify_backup_failures = var.notify_backup_failures && var.enable_backup_plan

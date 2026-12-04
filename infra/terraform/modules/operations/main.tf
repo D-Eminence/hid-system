@@ -67,7 +67,7 @@ resource "aws_kms_key" "alerts" {
         Action    = ["kms:Decrypt", "kms:GenerateDataKey*"], Resource = "*",
         Condition = {
           StringEquals = { "aws:SourceAccount" = var.aws_account_id }
-          ArnEquals    = { "aws:SourceArn" = local.database_events_arn }
+          ArnEquals    = { "aws:SourceArn" = local.database_event_source_arns }
         }
     }] : [])
   })
@@ -124,7 +124,7 @@ resource "aws_sns_topic_policy" "alerts" {
         Action    = "sns:Publish", Resource = aws_sns_topic.alerts.arn,
         Condition = {
           StringEquals = { "aws:SourceAccount" = var.aws_account_id }
-          ArnEquals    = { "aws:SourceArn" = local.database_events_arn }
+          ArnEquals    = { "aws:SourceArn" = local.database_event_source_arns }
         }
     }] : [])
   })

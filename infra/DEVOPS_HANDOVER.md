@@ -1554,8 +1554,14 @@ failover, availability, low storage, maintenance, recovery, restoration of
 `hid-staging-postgres`), EventBridge rules `hid-staging-backup-job-failed`
 (vault `hid-staging-backup`, FAILED or ABORTED) and `hid-staging-aws-health`.
 Each publishes as a different AWS service, so the topic and key policies get
-one statement each, scoped to `aws:SourceAccount` and that rule's or
-subscription's ARN; the existing statements keep their order.
+one statement each, scoped to `aws:SourceAccount` and an `aws:SourceArn`; the
+existing statements keep their order. For the rules that is the rule's ARN.
+RDS publishes with the ARN of the resource the event is about, here the DB
+instance (`arn:aws:rds:eu-west-1:<account>:db:hid-staging-postgres`), not the
+subscription's ARN: the RDS User Guide's topic policy example for
+`events.rds.amazonaws.com` scopes `aws:SourceArn` to a `db:` ARN. The RDS
+statements therefore admit the instance ARN, with the subscription's ARN
+(`...:es:hid-staging-database-events`) listed beside it.
 
 Production only (`runtime_environment = production`):
 
@@ -1689,6 +1695,16 @@ same plan; stop and report any other change to these resources.
    for `RuleName=hid-staging-service-task-stopped` stays 0. Until that has
    happened, keep every Sentry capture that covers a crash or startup failure
    (ocr-worker's included); apply 2 below removes nothing that sends today.
+   The RDS event subscription cannot be tested by hand without a failover.
+   Check that its status is `active` (`aws rds describe-event-subscriptions
+   --subscription-name hid-staging-database-events --region eu-west-1 --query
+   "EventSubscriptionsList[0].Status"`); RDS sets `no-permission` when the
+   topic refuses it. Check that the topic and key policies show
+   `ScopedRdsEventPublish` and `ScopedRdsEventAlerts` with the instance ARN.
+   Its proof is the next real RDS event (the next maintenance event at the
+   latest): an email arrives, the status is still `active`, the topic's
+   `AWS/SNS` `NumberOfNotificationsFailed` stays 0, and CloudTrail shows no
+   `AccessDenied` for `kms:GenerateDataKey` from `events.rds.amazonaws.com`.
    If any check fails, look at the topic and key policies (`aws sns
    get-topic-attributes`, `aws kms get-key-policy`) and stop.
 3. The sweep, abnormality and server-problem alarms need the backend release
