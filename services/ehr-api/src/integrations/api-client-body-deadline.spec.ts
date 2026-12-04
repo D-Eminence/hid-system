@@ -207,8 +207,16 @@ describe('@hid/api-client: the deadline covers the body', () => {
 
   it('an answer without a body releases the timer at once', async () => {
     const clear = jest.spyOn(globalThis, 'clearTimeout');
-    const { response, payload } = await requestJson({ baseUrl, path: '/no-content', timeoutMs: 5_000, credentials: 'omit' });
-    expect([response.status, payload]).toEqual([204, undefined]);
+    const response = await fetchWithTimeout(`${baseUrl}/no-content`, {}, 5_000);
+    // Nothing is left to read, so fetchWithTimeout lets go of its timer before it returns.
+    expect(response.status).toBe(204);
     expect(clear).toHaveBeenCalledTimes(1);
+    clear.mockClear();
+    // requestJson also starts its own deadline (startRequestDeadline, release K's #374) around fetchWithTimeout:
+    // both timers are released by the time it returns, one clear each.
+    const { response: viaRequestJson, payload } = await requestJson({ baseUrl, path: '/no-content', timeoutMs: 5_000,
+      credentials: 'omit' });
+    expect([viaRequestJson.status, payload]).toEqual([204, undefined]);
+    expect(clear).toHaveBeenCalledTimes(2);
   });
 });
