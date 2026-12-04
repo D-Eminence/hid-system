@@ -5464,6 +5464,10 @@ memberships whose permissions fit the product of the site:
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
 | `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles), or `organization.manage` |
 
+The billing roles (cashier and billing officer, 0157) hold none of these
+codes. They have their own rule, "Billing roles follow the facility's type"
+below.
+
 Each staff site is for its own job (owner decision Q97, "Q97 A", 17 November
 2026): a membership that holds `ehr.encounter.write` without
 `organization.manage` (doctor, clinician, nurse and receptionist) fits `ehr.`
@@ -5583,6 +5587,48 @@ and the lab, pharmacy and outreach roles are unchanged, at any organisation:
 a hospital receptionist, for example, is still admitted on `migrate.`.
 `product-gate.spec.ts` pins these answers; the database suite
 `organization-staff-kinds.integration.sql` pins the function's.
+
+#### Billing roles follow the facility's type (owner decision of 2 December 2026)
+
+Owner decision, verbatim: "1A and migrate too cause we want to be able
+charge per scans".
+
+The cashier and the billing officer (0157, BILL-5) hold only `billing.*`
+codes, so no rule above admits them. The seeds also give
+`billing.bill.read` and `billing.payment.record` to other roles for their own
+work: the receptionist, lab and pharmacist hold both, and the administrators
+hold `billing.bill.read`.
+
+So the gate admits by a billing code only a **billing membership**. A
+membership is a billing membership when all three hold:
+- it holds `billing.bill.read` or `billing.payment.record`;
+- it holds no code that any site above admits a job by (the codes in the
+  first table, and the lab and pharmacy own-job codes);
+- it is not an administrator's.
+
+| The organisation's recorded kinds | A billing membership is admitted on |
+| --- | --- |
+| none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
+| anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
+
+A billing membership is never admitted on `outreach.`.
+
+A billing role held beside another job adds no site, because the other job
+already holds the cashier's codes:
+- a receptionist who is also a cashier keeps `ehr.` and `migrate.`;
+- a hospital lab scientist who is also a cashier keeps `lab.`, and a hospital
+  pharmacist keeps `pharmacy.` (Q97; owner decision 4B).
+
+At the sealed QA tenant, cashier@ and billing@ (QA Hospital) are admitted on
+`ehr.` and `migrate.` only.
+
+In product-gate.ts this rule is `billingMembership` and `billingProducts`.
+`facilityAdmittedOnProduct` admits a membership by the rules above, or else by
+`billingProducts`, which is empty for every other membership. So no other
+membership's sites change. `product-gate.spec.ts` pins this:
+- every seeded role at every kind of place;
+- both billing roles at each kind of place;
+- each billing role beside another role.
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
@@ -7167,7 +7213,9 @@ Answer, newest first:
       "dateOfBirth": "1991-04-05",
       "createdAt": "2026-11-18T10:00:58.000Z",
       "updatedAt": "2026-11-18T10:05:58.000Z",
-      "createdByMe": true
+      "createdByMe": true,
+      "createdByMembershipId": "uuid",
+      "createdByName": "Ada Desk"
     }
   ],
   "nextCursor": null
@@ -7176,9 +7224,20 @@ Answer, newest first:
 
 The item has the same fields as `GET registration-cases/:caseId` (with
 `ninStatus` from ID-0; `patient` only once the case points at a patient), plus
-`fullName`, `dateOfBirth`, `createdAt`, `updatedAt` and `createdByMe`. No NIN
-digits are read or returned (not even the last four), and candidates are not
-listed; open one case for them.
+`fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
+`createdByMembershipId` (the membership at this facility that started the case,
+from `identity.registration_cases.created_by_membership_id`, 0011) and
+`createdByName`, that member's name by SX-9's rule: the login's display name,
+else the staff record's full name, trimmed, a blank name counting as unset;
+`null` once the login is deleted or when neither is set (a disabled or locked
+login is still named, as SX-9 names past staff). Only a name: no contact, account, role or
+licence of theirs is returned. The coordinator agreed it on #258 (25 Nov,
+21:20 UTC): approvers at the same facility may see the display name of the
+member who started a case, and the read needs no migration (Identity's runtime
+already reads `identity.staff_facility_memberships`, `identity.staff` and
+`auth.accounts`, none under row-level security). No NIN digits are read or
+returned (not even the last four), and candidates are not listed; open one
+case for them.
 
 Audit: one `identity.registration-case.list` row per answer, outcome
 `success`, details `{ view, status, page: "first" | "next", count, caseIds,
@@ -7200,8 +7259,10 @@ not null. Opening a row calls `GET registration-cases/:caseId`.
 
 `services/identity-api/src/identity/registration-case-list.spec.ts`: mine and
 facility views, another facility sees nothing, the refusal and its audit row,
-the success audit row, no NIN digits in the answer or the query, paging and
-bad cursors, and query parameters (a Health ID is refused). Those run on a
+the success audit row, no NIN digits in the answer or the query, who started
+each case (membership and name, `null` when the read gives no name, and no
+email, phone, licence or role read), paging and bad cursors, and query
+parameters (a Health ID is refused). Those run on a
 fake database; one test checks that the Postgres suite below runs the read
 the service sends, word for word.
 
@@ -7217,7 +7278,11 @@ A's list; `view=mine` shows only the member's own cases; the status filter;
 paging one case at a time through two cases with the same `created_at`, with
 the cursor's text in Africa/Lagos time; and `ninStatus` for a case with no
 patient yet (verified), a patient with a checked NIN (verified), a patient
-whose NIN was revoked (not verified) and one with none (not verified).
+whose NIN was revoked (not verified) and one with none (not verified); who
+started each case, by membership and by name, with the name rule: the
+display name first, trimmed, else the staff record's full name, no name when
+neither is set or once the login is deleted, and a disabled or locked login
+still named.
 
 `services/identity-api/src/identity/registration-case-list.http.spec.ts`
 (supertest, the real security guard, audit interceptor and the global
@@ -7286,7 +7351,7 @@ which shows these fields; the licence is shown as "Licence number ending
 Akos P1-10. OCR jobs no longer disappear when the page is left: the Migrate
 desk reads this facility's jobs, newest first, a page at a time, and shows
 who started each one by name. (The registration-case list is SX-10, lane A;
-it uses the same names route.)
+it carries the same name itself, as `createdByName`, by the same rule.)
 
 | Route (under `/api/v1`) | Who | Answer |
 | --- | --- | --- |
