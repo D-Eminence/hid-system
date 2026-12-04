@@ -2676,7 +2676,13 @@ and 0166 (names only).
     "hiv stage 4 tuberculosis malaria" puts the 1C62.3 family first on
     every body, the only one that names both words. The fix is an other
     name in the seed follow-up (#342): "mumps with complication" on
-    1D80.1-1D80.Y.
+    1D80.1-1D80.Y. The same holds for the word with typed out and for
+    other plurals of what an entry negates: "mumps with complications",
+    "trichiasis entropions" and "fracture of pubis disruptions" found
+    nothing on 0152 and offer only 1D80.0, 9A04.0 Trichiasis without
+    entropion and NB52.14 Fracture of pubis without disruption of pelvic
+    ring on 0167, as their singulars already do on 0152 (the suite's case
+    5an).
   - The cost of queries of many short words, as each word is counted for
     each of thousands of entries: a junk `q` of 50 one-letter words that
     start words of most entries takes about 280 ms, against about 125 ms

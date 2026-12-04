@@ -103,7 +103,12 @@
 --      call on that review (5al-5am, on rows of the 2026-01 seed, a release
 --      of its own): a qualifier typed after q's own clause with no comma is
 --      excluded, so the severe entries come first, as on 0152 (a known
---      limit); with a comma before it, the entry meant comes first.
+--      limit); with a comma before it, the entry meant comes first. The
+--      review's nits (5an-5ap, on rows of the 2026-01 seed, a release of
+--      their own): the word with typed out, or another plural of what an
+--      entry negates, finds the "without" entry, as the singular does (a
+--      known limit); "hw/o", "w/2" and "w.out" stay as typed; and 0167, run
+--      again where it is applied, is refused "0167: already applied".
 -- Synthetic version ids: prefix c150. The codes and titles are ICD-11's
 -- (WHO, CC BY-ND 3.0 IGO), verbatim; the other names are ours.
 set plpgsql.variable_conflict = error;
@@ -1163,6 +1168,84 @@ select pg_temp.expect('5am with a comma before the qualifier, the entry meant co
   pg_temp.found('bipolar type i depressive without psychotic symptoms, moderate', 10) || '|'
   || pg_temp.found('single episode depressive without psychotic symptoms, moderate', 10) || '|'
   || pg_temp.found('recurrent depressive disorder without psychotic symptoms, moderate', 10));
+
+-- The coordinator's review's nits: a known limit named in the header (the explicit with and other plurals), and the
+-- shorthand that stays as typed. A release of its own (2026-12), its rows the 2026-01 seed's (every entry these
+-- queries find there), WHO's titles verbatim.
+insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at)
+  values ('c1500000-0000-4000-8000-000000000016', 'diagnosis', '2026-12', repeat('a', 64),
+          'synthetic review nits sign-off', repeat('b', 64), now());
+insert into ehr.catalog_diagnoses (version_id, code, title, other_names, chapter, residual) values
+  ('c1500000-0000-4000-8000-000000000016', '1D80.0', 'Mumps without complication', '', '01', false),
+  ('c1500000-0000-4000-8000-000000000016', '9A04.0', 'Trichiasis without entropion', '', '09', false),
+  ('c1500000-0000-4000-8000-000000000016', 'NB52.14', 'Fracture of pubis without disruption of pelvic ring', '', '22',
+   false),
+  ('c1500000-0000-4000-8000-000000000016', '1C60.3', 'HIV disease clinical stage 4 associated with tuberculosis', '',
+   '01', false),
+  ('c1500000-0000-4000-8000-000000000016', '1C60.3Y',
+   'Other specified HIV disease clinical stage 4 associated with tuberculosis', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000016', '1C60.3Z',
+   'HIV disease clinical stage 4 associated with tuberculosis, unspecified', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000016', '1C61.3', 'HIV disease clinical stage 4 associated with malaria', '', '01',
+   false),
+  ('c1500000-0000-4000-8000-000000000016', '1C61.3Y', 'Other specified HIV disease clinical stage 4 associated with malaria',
+   '', '01', true),
+  ('c1500000-0000-4000-8000-000000000016', '1C61.3Z', 'HIV disease clinical stage 4 associated with malaria, unspecified',
+   '', '01', true),
+  ('c1500000-0000-4000-8000-000000000016', '1C62.3',
+   'HIV disease clinical stage 4 without mention of tuberculosis or malaria', '', '01', false),
+  ('c1500000-0000-4000-8000-000000000016', '1C62.3Y',
+   'Other specified HIV disease clinical stage 4 without mention of tuberculosis or malaria', '', '01', true),
+  ('c1500000-0000-4000-8000-000000000016', '1C62.3Z',
+   'HIV disease clinical stage 4 without mention of tuberculosis or malaria, unspecified', '', '01', true);
+update ehr.catalog_versions set active = false where kind = 'diagnosis' and active;
+update ehr.catalog_versions set active = true where id = 'c1500000-0000-4000-8000-000000000016';
+-- Known limit (named in the header beside "mumps complications"): fix 1 also lets the word with typed out, or another
+-- plural of what an entry negates, find the entry without it. On the second attempt mumps, trichiasis and pubis, as
+-- typed, are whole words (on 0152, cut to mump, trichiasi and pubi, they were not, and nothing was found), and
+-- complication, entropion and disruption are words of the "without" entries. So each plural offers only that entry,
+-- as its singular does on 0152 and here.
+select pg_temp.expect('5an a plural of what an entry negates finds the "without" entry, as the singular does (known limit)',
+  '1D80.0 more=false|1D80.0 more=false|9A04.0 more=false|9A04.0 more=false|NB52.14 more=false|NB52.14 more=false',
+  pg_temp.found('mumps with complications', 10) || '|' || pg_temp.found('mumps with complication', 10) || '|'
+  || pg_temp.found('trichiasis entropions', 10) || '|' || pg_temp.found('trichiasis entropion', 10) || '|'
+  || pg_temp.found('fracture of pubis disruptions', 10) || '|' || pg_temp.found('fracture of pubis disruption', 10));
+-- Shorthand that stays as typed (Ola's third addendum, as the header says), each after the 6th word, where it ranks
+-- but does not narrow:
+-- "hw/o" has a letter before the w, so it is the words hw and o. q has the word with and no word without, so each
+-- word counts outside the entries' clauses: the 1C60.3 family names hiv, disease, clinical, stage, 4, with and
+-- tuberculosis (7), and o starts Other, so 1C60.3Y names 8 and comes first. Read as shorthand, the o would be no word
+-- of the count, and 1C60.3 would come first by its shorter title.
+-- "w/2" has a digit after the mark, so it is the words w and 2. q has neither with nor without, so every word counts
+-- in all of each entry's words: the 1C62.3 family names hiv, disease, clinical, stage, 4, tuberculosis, malaria and w
+-- (which starts without), 8, and the 1C60.3 family 7 (w starts with). Read as with 2, q would have the word with,
+-- 1C62.3's clause would be out, and the 1C60.3 family would come first.
+-- "w.out" is no shorthand ("w.o" and "w/out" are), so it is the words w and out. q has the word with: 1C61.3 and
+-- 1C60.3 each name 8 outside their clauses (malaria or tuberculosis, and w), and the shorter 1C61.3 comes first. Read
+-- as without, malaria would be excluded and 1C60.3 would come first (as in 5ac).
+select pg_temp.expect('5ao "hw/o", "w/2" and "w.out" stay as typed',
+  '1C60.3Y 1C60.3 1C61.3Y 1C60.3Z 1C61.3 1C61.3Z 1C62.3Y 1C62.3 1C62.3Z more=false|'
+  || '1C62.3 1C62.3Z 1C62.3Y 1C60.3 1C60.3Z 1C60.3Y more=false|'
+  || '1C61.3 1C60.3 1C61.3Z 1C61.3Y 1C60.3Z 1C60.3Y 1C62.3 1C62.3Z 1C62.3Y more=false',
+  pg_temp.found('hiv disease clinical stage 4 with tuberculosis hw/o', 10) || '|'
+  || pg_temp.found('hiv disease clinical stage 4 tuberculosis malaria w/2', 10) || '|'
+  || pg_temp.found('hiv disease clinical stage 4 with tuberculosis w.out malaria', 10));
+-- 0167 run again where it is applied (the review: the refusals were only text-matched by the pin test): its first
+-- check refuses it, 55000 "0167: already applied". psql runs the file statement by statement, each error rolled back
+-- alone (as 0155's and 0156's suite runs them), so the file's later statements run too, on the search as it is (the
+-- same body, its comment, the post-checks); the savepoint takes them back, and the search is unchanged. On a body
+-- other than 0167's the file is refused otherwise, or applied (0152's), and the case fails.
+\set run0167 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0167_diagnosis_search_ranking.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
+select md5(proc.prosrc) as search_md5_before from pg_proc proc
+ where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure \gset
+savepoint rerun_0167;
+:run0167
+rollback to savepoint rerun_0167;
+select pg_temp.expect('5ap 0167 run again is refused, "0167: already applied", and the search is unchanged',
+  '55000 0167: already applied | ' || :'search_md5_before',
+  :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | '
+  || (select md5(proc.prosrc) from pg_proc proc
+       where proc.oid = 'ehr.search_catalog_diagnoses(text,integer)'::regprocedure));
 
 do $$
 declare
