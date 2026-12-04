@@ -14293,6 +14293,15 @@ query reads as before.
   gated result stays out. A lab-api rollback returns to today's exposure, not
   0179's: no finished-visit rule, and critical results come back unless
   0179's ehr-api is live.
+- lab-api's patient page is slower with 0179: it gates each candidate
+  result in the database (Ola's call S2, 4 December 2026: shipped as
+  built; 0179's header, "Stated limits", has the measurements). At 615
+  results, nine in ten of them unmarked sensitive ones, page 1 takes about
+  4.6 s. At about 2,000 released results of which about 90% are unmarked
+  sensitive ones, page 1 takes longer than ehr-api's 10 s Lab call allows,
+  so that patient's chat carries no Lab result: ehr-api treats Lab as
+  unavailable, which fails safe (nothing is shown too early). A
+  precomputed visibility marker per result is the lane D follow-up.
 
 ### Routes (lab-api; browser routes through the gateway)
 

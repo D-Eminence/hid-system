@@ -511,8 +511,8 @@
 -- is gated. The target, the page within 1.5 times
 -- ab3c698e's, holds at 615 and 2,015 results, not at 215 (1.84 times):
 -- there the gate for 201 ids alone, about 0.63 s (about 3 ms an id), is
--- most of ab3c698e's whole page. That is Ola's call (S2). The clinician's
--- list, its first page (8 gated results among the 200 read) and every
+-- most of ab3c698e's whole page (shipped so: STATED LIMITS, below). The
+-- clinician's list, its first page (8 gated results among the 200 read) and every
 -- page, in ms:
 -- | Results | Analysed: first / all (pages)  | Never analysed: first / all  |
 -- | 215     | 1,973 / 2,272 (2)              | 1,928 / 2,254 (2)            |
@@ -546,8 +546,33 @@
 -- (ehr-api's integrations/lab-api.service.ts:11), and the patient chat then
 -- leaves out every Lab result as unavailable (patient-evidence.service.ts:
 -- 86-92), the marked ones too: that patient's chat would carry no Lab
--- result at all, where ab3c698e's query answers in about 2 s. This is Ola's
--- call (S2); the design above is unchanged until she makes it.
+-- result at all, where ab3c698e's query answers in about 2 s.
+-- STATED LIMITS (Ola's call S2, 4 December 2026: ship as built, with the
+-- measured numbers in the release declaration; RELEASE, below):
+-- - The patient's page is slower than ab3c698e's except at 615 and 2,015
+--   results with few gated: page 1 at 215 results 1.44 s against 0.78 s
+--   (1.84 times), and for a patient whose results are mostly unmarked
+--   sensitive ones 1.55 to 9.6 times (615 results, 90% sensitive: 4.6 s
+--   against 0.6 s; 2,015 results, 90%: 18.3 s against 1.9 s).
+-- - At about 2,000 released results of which about 90% are unmarked
+--   sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, so
+--   that patient's chat carries no Lab result, the marked ones included. It
+--   fails safe: nothing is shown too early. At realistic sizes (615
+--   results, 90% sensitive: page 1 about 4.6 s) it works, slower than
+--   before.
+-- - Why (Ola's): the gate's safety benefit (no sensitive or critical result
+--   reaches the patient before a clinician has discussed it, or before the
+--   visit is finished) outweighs the latency. The variant measured, in which
+--   the gate skips the visit walk for a gated, unmarked candidate, is about
+--   a quarter faster there (page 1 13.3 s against 18.4 s at 2,015 results,
+--   90% sensitive) and still misses at the extreme, so it is not worth its
+--   code now.
+-- - A follow-up design is booked (lane D, no number yet): a precomputed
+--   visibility marker per result, kept by the mark, withdraw, release and
+--   visit-completion paths, so the patient query reads an index instead of
+--   gating each candidate.
+-- - The clinician's list meets its target: its longest page took 4.4 s at
+--   2,015 results, against lab-api's 15 s statement timeout.
 --
 -- ONE TRANSACTION. The file works only inside one transaction: the
 -- runner's (plan, dry run and apply each run a file in one), the
@@ -568,7 +593,9 @@
 -- what is applied (0178's image never calls these functions). The release
 -- plan quotes the dry-run hold; with 0166 pending beside it, lab.work_items
 -- would stay locked from 0166's lock to the dry run's end, so 0166 goes
--- alone (0166's header).
+-- alone (0166's header). The release declaration carries the patient
+-- page's numbers and its limit, as STATED LIMITS (above) gives them, in the
+-- words docs/MIGRATION_RUNBOOK.md ("Before 0179") sets out for it.
 -- Before signing (the pre-sign query, docs/MIGRATION_RUNBOOK.md, "Before
 -- 0179"): the real-facility doctors and clinicians who gain
 -- lab.result.discuss, counted on production, a widening for the owner to
@@ -617,8 +644,10 @@
 -- table, audit.events, and at ROW SHARE every table its rows' foreign key
 -- checks open (even for a null key): lab.result_releases, identity.patients,
 -- identity.facilities and identity.staff_facility_memberships for the
--- withdrawals, and identity.organizations and auth.accounts for the audit
--- rows; it takes each version's advisory lock without waiting. So no
+-- withdrawals (lab.result_releases kept there by Ola's call of 4 December
+-- 2026: a system row's foreign key check opens it), and
+-- identity.organizations and auth.accounts for the audit rows; it takes
+-- each version's advisory lock without waiting. So no
 -- statement after the first waits for a lock; busy, it refuses (55P03,
 -- nothing changed): run it again. A mark command that passed its permission
 -- check before the block committed may still write its mark after it, so

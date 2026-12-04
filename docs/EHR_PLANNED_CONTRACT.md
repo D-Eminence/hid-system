@@ -4089,7 +4089,8 @@ Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep")
 Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. With 0179:
 - the patient chat reads a Lab result only from a finished visit (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
 - a sensitive test or a critical result (`critical_candidate`) reaches the patient chat only while a clinician's mark is active on its last released version; the answer then ends with "Talk to your doctor about what this result means.";
-- a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, diagnoses and medicines stay out, mark or not. The staff chat is unchanged.
+- a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, diagnoses and medicines stay out, mark or not. The staff chat is unchanged;
+- the patient's Lab page is slower (Ola's call S2, 4 December 2026: shipped as built; 0179's header has the numbers). For a patient with about 2,000 released results, nine in ten of them unmarked sensitive ones, it takes longer than ehr-api's 10 s Lab call allows, so that patient's chat carries no Lab result. That fails safe. A precomputed visibility marker per result is the lane D follow-up.
 
 ### Routes
 

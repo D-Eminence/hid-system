@@ -547,6 +547,21 @@ select assignment.role_code, count(distinct membership.id) as members
 The last row (no role code) counts each member once. Record the time and the counts in the schema declaration's
 evidence.
 
+**The patient's page, in the declaration** (Ola's call S2, 4 December 2026: ship as built). 0179's header, "Stated
+limits", has the measurements. The schema declaration states them in these words:
+
+> With 0179, lab-api gates each candidate result of the patient's Lab page in the database, and the page is slower
+> than before. Measured on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of three, tables analysed),
+> page 1 took 1.44 s at 215 released results (0.78 s before 0179), 1.85 s at 615 (2.26 s before) and 3.23 s at 2,015
+> (7.58 s before) when about 1 result in 20 is gated; and, when nine in ten are unmarked sensitive results, 4.6 s at
+> 615 (0.6 s before) and 18.3 s at 2,015 (1.9 s before). At about 2,000 released results of which about 90% are
+> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, so that patient's chat carries no Lab
+> result: it fails safe, and nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
+> 4.6 s) it works, slower than before. It ships as built because the gate's safety benefit (no sensitive or critical
+> result reaches the patient before a clinician has discussed it, or before the visit is finished) outweighs the
+> latency. A precomputed visibility marker per result, kept by the mark, withdraw, release and visit-completion paths,
+> is the lane D follow-up that lets the patient query read an index instead of gating each candidate.
+
 **The hold.** From its lock step to commit 0179 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
 row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
 Lab queries), `lab.result_releases`, `identity.patients`, `identity.facilities` and
@@ -565,15 +580,17 @@ plain `psql -f` it refuses before any lock.
 **The undo** (by hand, owner-signed, one transaction, as the tables' owner; exact SQL in 0179's header): every active
 mark is withdrawn first, each by a system row that names no member (`actor_kind` `system`, the three actor columns
 null, reason code `other`, the reason "Withdrawn by the owner-signed undo of 0179", which the clinician's list shows
-for the row; never the marking clinician's ids), with one system audit row each, then the two role rows go (with
-their audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a
-system row: the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all
-three actor ids and a system row that is a mark or has another reason code. Then the header's count of active marks
-once more, after commit: a mark sent while the undo ran is withdrawn by running the block again. The block takes every
-lock it needs first, NOWAIT (the event table and the role table at SHARE ROW EXCLUSIVE, `audit.events`, and at ROW
-SHARE every table its rows' foreign key checks open, `identity.organizations` and `auth.accounts` among them), so no
-statement after the first waits; busy, it refuses with nothing changed: run it again. A lab-api rollback is not this
-undo: it returns to today's exposure (no finished-visit rule, no critical gate), not 0179's.
+for the row; never the marking clinician's ids), with one system audit row each, then the two role rows go (with their
+audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a system row:
+the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all three actor
+ids and a system row that is a mark or has another reason code. Then the header's count of active marks once more,
+after commit: a mark sent while the undo ran is withdrawn by running the block again. The block takes every lock it
+needs first, NOWAIT (the event table and the role table at SHARE ROW EXCLUSIVE, `audit.events`, and at ROW SHARE every
+table its rows' foreign key checks open: `lab.result_releases`, kept there by Ola's call of 4 December 2026,
+`identity.patients`, `identity.facilities` and `identity.staff_facility_memberships` for the withdrawals, and
+`identity.organizations` and `auth.accounts` for the audit rows), so no statement after the first waits; busy, it
+refuses with nothing changed: run it again. A lab-api rollback is not this undo: it returns to today's exposure (no
+finished-visit rule, no critical gate), not 0179's.
 
 **If the tables change owner.** 0179's policy on `lab.work_items` admits whoever owns the table when a statement
 runs (0145's owner-relative form: for PUBLIC, asking `pg_class` for the owner), so a transfer of the tables to another
