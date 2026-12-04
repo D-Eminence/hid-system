@@ -1,17 +1,18 @@
--- 0207 ID-8a: merge requests and the review list (no merge yet). The planned
+-- 0172 ID-8a: merge requests and the review list (no merge yet). The planned
 -- contract's "ID-8: Merge an unknown or duplicate record into the real one,
 -- with a 30-day undo", routes 1, 2, 3, 5 and 6; Rahman's design note on
 -- hid-system#258 (part "ID-8a"). Written on staging at 0cfddcc9 (0001-0153
--- applied: Release E, live). The number is provisional: numbers are given at
--- integration, in release order (#258). The declaration in
+-- applied: Release E, live) as provisional 0207; numbered 0172 for release J
+-- (#258, 4 Dec): after lane D's 0165-0169, #397's 0170 and SX-6's 0171,
+-- before ID-8b's 0173 and CHW-1's 0174. The declaration in
 -- config/production-schema-compatibility.json stays unsigned until the owner
 -- signs this file.
 --
--- ID-8b (the merge itself and the 30-day undo, 0208) is NOT in this file: its
+-- ID-8b (the merge itself and the 30-day undo, 0173) is NOT in this file: its
 -- mechanism waits for the owner's decision. Here a member asks, an approver
 -- refuses, the asker cancels; nothing moves, no record changes, and no
 -- clinical table is touched. identity-api answers the approve and undo routes
--- 503 MERGE_UNAVAILABLE while 0208 is absent.
+-- 503 MERGE_UNAVAILABLE while 0173 is absent.
 --
 -- Owner decision Q127 A (19 November 2026): two different staff members (one
 -- asks, another decides); the source is an unknown (ID-7) or NIN Not Verified
@@ -28,8 +29,8 @@
 --    version, the decision (who, when, the refusal's reason), the cancel, and
 --    the Idempotency-Key and the request's SHA-256 of each command (request,
 --    refuse, cancel; unique per account and key). merged_at, undo_until,
---    undone_at, undone_by_*, undo_reason and the undo key are null in 0207:
---    they are reserved for ID-8b (approve uses the decision columns), so 0208
+--    undone_at, undone_by_*, undo_reason and the undo key are null in 0172:
+--    they are reserved for ID-8b (approve uses the decision columns), so 0173
 --    needs no ALTER TABLE on this table; the status CHECK already admits
 --    merged and undone with their shapes. A partial UNIQUE keeps at most one
 --    request per source while it is 'requested' (MERGE_ALREADY_OPEN).
@@ -158,7 +159,7 @@
 -- transaction already holds an earlier migration's locks that stop other
 -- sessions' reads or writes (the runner's dry run applies every pending file
 -- in one transaction), one attempt and no sleep: 55P03 at once, nothing
--- applied. Both refusals begin "0207: " and end "run the release again at a
+-- applied. Both refusals begin "0172: " and end "run the release again at a
 -- quieter time", so the runner's dry run rolls back and tries again (#306).
 --
 -- Old images on this schema: nothing calls the new functions; identity-api's
@@ -177,10 +178,10 @@
 -- 0. The locks (one attempt, made up to 50 times while a table is busy).
 -- 1. Preconditions (55000, nothing applied): 0001-0153 applied (a marker of
 --    0153, and of 0002, 0003, 0032, 0051, 0120, 0130, 0131, 0132 and 0145,
---    whose objects the functions read); "0207: already applied" when the
---    table and the eleven functions are there, "0207: the schema is not in
+--    whose objects the functions read); "0172: already applied" when the
+--    table and the eleven functions are there, "0172: the schema is not in
 --    the reviewed state" for any part of them or any other identity function
---    named like patient_merge; "0207: an ID-8b object is already there" for
+--    named like patient_merge; "0172: an ID-8b object is already there" for
 --    identity.patient_merge_moves, identity.patients.merged_into_patient_id or
 --    an approve or undo function; the bodies the functions call md5-pinned;
 --    the policies D4 reads through, 0130's registration_cases_owner_read and
@@ -245,13 +246,13 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0207: identity.patients or identity.staff_facility_memberships (the new table''s foreign keys), '
+        message = '0172: identity.patients or identity.staff_facility_memberships (the new table''s foreign keys), '
           || 'or identity.patient_search_refs (whose rules it reads), is busy, and this transaction already holds an '
           || 'earlier migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0207: identity.patients or identity.staff_facility_memberships (the new table''s foreign keys), '
+        message = '0172: identity.patients or identity.staff_facility_memberships (the new table''s foreign keys), '
           || 'or identity.patient_search_refs (whose rules it reads), stayed busy for 5 seconds; nothing applied; run '
           || 'the release again at a quieter time';
     end if;
@@ -274,7 +275,7 @@ begin
      or to_regclass('identity.patient_search_refs') is null
      or to_regclass('identity.unknown_patients') is null
      or to_regclass('ehr.unknown_patient_cancel_scans') is null then
-    raise exception using errcode = '55000', message = '0207: 0001-0153 must be applied first';
+    raise exception using errcode = '55000', message = '0172: 0001-0153 must be applied first';
   end if;
 
   -- Already applied (all of this file), a half state (any part of it), or ID-8b already there.
@@ -286,14 +287,14 @@ begin
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%'
              and proc.proname not in ('approve_patient_merge', 'undo_patient_merge')) = 11 then
-    raise exception using errcode = '55000', message = '0207: already applied';
+    raise exception using errcode = '55000', message = '0172: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%'
                    and proc.proname not in ('approve_patient_merge', 'undo_patient_merge')) then
     raise exception using errcode = '55000',
-      message = '0207: the schema is not in the reviewed state (part of 0207 is there); nothing applied';
+      message = '0172: the schema is not in the reviewed state (part of 0172 is there); nothing applied';
   end if;
   if to_regclass('identity.patient_merge_moves') is not null
      or exists (select 1 from pg_attribute attribute
@@ -301,7 +302,7 @@ begin
                    and attribute.attname = 'merged_into_patient_id' and not attribute.attisdropped)
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
                  where namespace.nspname = 'identity' and proc.proname in ('approve_patient_merge', 'undo_patient_merge')) then
-    raise exception using errcode = '55000', message = '0207: an ID-8b object is already there; nothing applied';
+    raise exception using errcode = '55000', message = '0172: an ID-8b object is already there; nothing applied';
   end if;
 
   -- The bodies the functions call or mirror, as 0001-0153 left them.
@@ -323,7 +324,7 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0207: these bodies are not as 0001-0153 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0172: these bodies are not as 0001-0153 left them: ' || v_mismatch;
   end if;
   if to_regprocedure('platform.current_actor_subject()') is null
      or to_regprocedure('platform.current_membership_id()') is null
@@ -331,7 +332,7 @@ begin
      or to_regprocedure('platform.current_correlation_id()') is null
      or to_regprocedure('platform.current_purpose_of_use()') is null
      or to_regprocedure('auth.account_id_for_subject(text)') is null then
-    raise exception using errcode = '55000', message = '0207: a function this file calls is missing';
+    raise exception using errcode = '55000', message = '0172: a function this file calls is missing';
   end if;
 
   -- D4: the policies the counts read through, exactly: 0131's encounters_owner_read and 0145's seven
@@ -386,7 +387,7 @@ begin
     end if;
   end loop;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0207: these policies are not as 0001-0153 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0172: these policies are not as 0001-0153 left them: ' || v_mismatch;
   end if;
   -- The eight clinical tables' row-level security is forced and they are one owner's (the owner the policies test),
   -- and the marker table is that owner's; no hid_ role but the owner is a member of it (0145 D11's premise, 0133's
@@ -408,7 +409,7 @@ begin
                    and pg_has_role(role_row.oid, (select relation.relowner from pg_class relation
                                                    where relation.oid = 'ehr.vitals'::regclass), 'MEMBER')) then
     raise exception using errcode = '55000',
-      message = '0207: the clinical tables are not as 0145 left them (one owner, row-level security forced, no hid_ '
+      message = '0172: the clinical tables are not as 0145 left them (one owner, row-level security forced, no hid_ '
         || 'role a member of the owner)';
   end if;
 
@@ -466,7 +467,7 @@ begin
      or (select count(*) from pg_attribute attribute
           where attribute.attrelid = 'identity.patient_search_refs'::regclass and attribute.attnum > 0
             and not attribute.attisdropped) <> 9 then
-    raise exception using errcode = '55000', message = '0207: these columns are not as 0001-0153 left them: '
+    raise exception using errcode = '55000', message = '0172: these columns are not as 0001-0153 left them: '
       || coalesce(v_mismatch, 'identity.patient_search_refs has other columns');
   end if;
   if (select string_agg(pg_get_constraintdef(constraint_row.oid), ' | ' order by constraint_row.conname)
@@ -478,7 +479,7 @@ begin
        || 'CHECK ((purpose_of_use = ANY (ARRAY[''direct-care''::text, ''emergency''::text]))) | '
        || 'CHECK ((expires_at = (created_at + ''00:10:00''::interval)))' then
     raise exception using errcode = '55000',
-      message = '0207: identity.patient_search_refs'' purpose, mode and 10-minute rules are not as 0132 left them';
+      message = '0172: identity.patient_search_refs'' purpose, mode and 10-minute rules are not as 0132 left them';
   end if;
   -- D4 counts notes and vitals through the source's visits: each row's (encounter_id, patient_id, facility_id)
   -- references its visit's (id, patient_id, facility_id), validated, and encounter_id is not null, as 0004 left them
@@ -501,7 +502,7 @@ begin
                  where attribute.attrelid in ('ehr.clinical_notes'::regclass, 'ehr.vitals'::regclass)
                    and attribute.attname = 'encounter_id' and not attribute.attnotnull) then
     raise exception using errcode = '55000',
-      message = '0207: ehr.clinical_notes'' or ehr.vitals'' reference to its visit is not as 0004 left it';
+      message = '0172: ehr.clinical_notes'' or ehr.vitals'' reference to its visit is not as 0004 left it';
   end if;
   -- The membership key D1 references (0002), by its exact column set.
   if not exists (select 1 from pg_constraint constraint_row
@@ -513,7 +514,7 @@ begin
                                                       and attribute.attnum = key_column.attnum)
                         = array['id', 'facility_id', 'account_id']) then
     raise exception using errcode = '55000',
-      message = '0207: identity.staff_facility_memberships has no unique key on (id, facility_id, account_id)';
+      message = '0172: identity.staff_facility_memberships has no unique key on (id, facility_id, account_id)';
   end if;
 
   v_owner := (select pg_get_userbyid(proowner) from pg_proc
@@ -522,7 +523,7 @@ begin
   if v_owner_oid is distinct from (select relation.relowner from pg_class relation
                                     where relation.oid = 'ehr.unknown_patient_cancel_scans'::regclass) then
     raise exception using errcode = '55000',
-      message = '0207: the marker table is not the owner''s of 0003''s consent functions; nothing applied';
+      message = '0172: the marker table is not the owner''s of 0003''s consent functions; nothing applied';
   end if;
 
   -- 2. D1. The requests.
@@ -613,10 +614,10 @@ begin
   alter table identity.patient_merges enable row level security;
   revoke all on identity.patient_merges from public;
   comment on table identity.patient_merges is
-    '0207 (ID-8a, owner Q127 A): one row per request to merge a record into another. ID-8a writes requested, refused and cancelled; merged and undone, and the columns merged_at, undo_until, undone_*, undo_reason and the undo key, are reserved for ID-8b (0208) and null until then. Only the patient-merge functions read and write it, as its owner; no runtime role has a privilege on it.';
-  comment on column identity.patient_merges.merged_at is '0207: reserved for ID-8b (0208); null in 0207.';
-  comment on column identity.patient_merges.undo_until is '0207: reserved for ID-8b (0208): merged_at + 30 days; null in 0207.';
-  comment on column identity.patient_merges.undone_at is '0207: reserved for ID-8b (0208); null in 0207.';
+    '0172 (ID-8a, owner Q127 A): one row per request to merge a record into another. ID-8a writes requested, refused and cancelled; merged and undone, and the columns merged_at, undo_until, undone_*, undo_reason and the undo key, are reserved for ID-8b (0173) and null until then. Only the patient-merge functions read and write it, as its owner; no runtime role has a privilege on it.';
+  comment on column identity.patient_merges.merged_at is '0172: reserved for ID-8b (0173); null in 0172.';
+  comment on column identity.patient_merges.undo_until is '0172: reserved for ID-8b (0173): merged_at + 30 days; null in 0172.';
+  comment on column identity.patient_merges.undone_at is '0172: reserved for ID-8b (0173); null in 0172.';
 
   -- D5. Helpers (no role may execute them; the entry points run them as their owner).
   -- The caller: a staff session at its facility for healthcare operations, an active unheld membership there; which
@@ -1173,17 +1174,17 @@ begin
   $fn$;
 
   comment on function identity.request_patient_merge(uuid, text, text, text, text) is
-    '0207 (ID-8a, owner Q127 A): ask to merge this facility''s unknown or NIN Not Verified record that nobody signs in to into the record behind the member''s own direct-care search matchRef (identity.registration.write, healthcare operations). Nothing moves: ID-8b (0208) carries out the merge. Idempotent by the caller''s key.';
+    '0172 (ID-8a, owner Q127 A): ask to merge this facility''s unknown or NIN Not Verified record that nobody signs in to into the record behind the member''s own direct-care search matchRef (identity.registration.write, healthcare operations). Nothing moves: ID-8b (0173) carries out the merge. Idempotent by the caller''s key.';
   comment on function identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid) is
-    '0207 (ID-8a): merge requests at this facility, newest first: mine (identity.registration.write) or facility (identity.registration.approve). Writes no audit row; identity-api writes .list and .list.shown.';
+    '0172 (ID-8a): merge requests at this facility, newest first: mine (identity.registration.write) or facility (identity.registration.approve). Writes no audit row; identity-api writes .list and .list.shown.';
   comment on function identity.read_patient_merge(uuid) is
-    '0207 (ID-8a): one merge request, for the member who asked or an approver at this facility.';
+    '0172 (ID-8a): one merge request, for the member who asked or an approver at this facility.';
   comment on function identity.refuse_patient_merge(uuid, bigint, text, text, text) is
-    '0207 (ID-8a): an approver (identity.registration.approve), never the member who asked, refuses an open request.';
+    '0172 (ID-8a): an approver (identity.registration.approve), never the member who asked, refuses an open request.';
   comment on function identity.cancel_patient_merge(uuid, bigint, text, text) is
-    '0207 (ID-8a): the member who asked withdraws an open request.';
+    '0172 (ID-8a): the member who asked withdraws an open request.';
   comment on function identity.patient_merge_source_state(uuid, uuid) is
-    '0207 (ID-8a): not_found (not active or not this facility''s own unknown or desk record), not_allowed (a verified NIN, a login or an open outreach claim) or allowed. ID-8b re-checks it under its locks.';
+    '0172 (ID-8a): not_found (not active or not this facility''s own unknown or desk record), not_allowed (a verified NIN, a login or an open outreach claim) or allowed. ID-8b re-checks it under its locks.';
 
   -- The owner (the owner of 0003's consent functions, as 0145) and EXECUTE: the five entry points to the Identity
   -- runtime alone; the six helpers to nobody.
@@ -1213,7 +1214,7 @@ begin
                        lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
                  where relation.oid = 'identity.patient_merges'::regclass and acl.grantee <> relation.relowner) then
     raise exception using errcode = '55000',
-      message = '0207: post-check failed (the table is not the owner''s, is granted to a role, or its row-level security is not enabled and unforced without a policy)';
+      message = '0172: post-check failed (the table is not the owner''s, is granted to a role, or its row-level security is not enabled and unforced without a policy)';
   end if;
   -- Its foreign keys with their actions, its CHECKs, its unique keys and indexes.
   if (select string_agg(constraint_row.conname || ' ' || pg_get_constraintdef(constraint_row.oid), ' | '
@@ -1259,7 +1260,7 @@ begin
           || 'USING btree (undone_by_account_id, undo_idempotency_key) WHERE (undo_idempotency_key IS NOT NULL)'
      or exists (select 1 from pg_trigger trigger_row where trigger_row.tgrelid = 'identity.patient_merges'::regclass
                   and not trigger_row.tgisinternal) then
-    raise exception using errcode = '55000', message = '0207: post-check failed (the table''s keys, CHECKs or indexes)';
+    raise exception using errcode = '55000', message = '0172: post-check failed (the table''s keys, CHECKs or indexes)';
   end if;
   -- The eleven functions: the owner's; SECURITY DEFINER exactly on the five entry points; the fixed search_path on
   -- all; each body as written here (md5).
@@ -1286,7 +1287,7 @@ begin
      or (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
           where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') <> 11 then
     raise exception using errcode = '55000',
-      message = '0207: post-check failed (a function''s owner, security, search_path or body): ' || coalesce(v_mismatch, 'count');
+      message = '0172: post-check failed (a function''s owner, security, search_path or body): ' || coalesce(v_mismatch, 'count');
   end if;
   -- EXECUTE: hid_identity_runtime on each entry point (when the role exists), never with grant option; no other role
   -- (PUBLIC included) on any of the eleven.
@@ -1300,9 +1301,9 @@ begin
      or (exists (select 1 from pg_roles role_row where role_row.rolname = 'hid_identity_runtime')
          and exists (select 1 from unnest(v_entry_points) entry(signature)
                       where not has_function_privilege('hid_identity_runtime', entry.signature, 'EXECUTE'))) then
-    raise exception using errcode = '55000', message = '0207: post-check failed (the functions'' grants)';
+    raise exception using errcode = '55000', message = '0172: post-check failed (the functions'' grants)';
   end if;
 
-  raise notice '0207: merge requests installed (identity.patient_merges, five entry points for the Identity runtime); nothing moves until ID-8b.';
+  raise notice '0172: merge requests installed (identity.patient_merges, five entry points for the Identity runtime); nothing moves until ID-8b.';
 end
 $id8a$;

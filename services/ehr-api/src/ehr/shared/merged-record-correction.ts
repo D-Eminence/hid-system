@@ -20,7 +20,7 @@ import { chartRecordIds, chartRecordSql } from './patient-record-ids';
  * patient (write_records) as before, and the audit row is the command's own,
  * under the chart patient, with `viaMerge` and the row's own patient
  * (`recordPatientId`) in its details. Row-level security decides the write:
- * 0208's gate answers write_records on a live source by the kept record's
+ * 0173's gate answers write_records on a live source by the kept record's
  * basis, and only while the transaction's app.merged_record_correction
  * names that source (beginMergedRecordCorrection, below); it does not itself
  * limit which rows or changes that opens. That limit is here: every other
@@ -74,7 +74,7 @@ export async function correctionRecordPatient(
 export const MERGED_RECORD_CORRECTION_SQL = "select set_config('app.merged_record_correction', $1, true)";
 
 /**
- * Tells 0208's gate that this transaction now makes a named correction of a
+ * Tells 0173's gate that this transaction now makes a named correction of a
  * row of the linked record recordPatientId: the transaction-local setting
  * app.merged_record_correction, set to that record's id. The gate answers
  * write_records on a live source (by the kept record's basis) only while the

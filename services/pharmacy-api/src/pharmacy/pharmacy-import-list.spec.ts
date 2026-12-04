@@ -120,7 +120,7 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
     const page = await service.listImports(context, { patientId: ids.patient });
     expect(page.items.map((item) => item.id)).toEqual([row(1).id]);
     expect(audit.recordWithClient.mock.calls[0]?.[4]).toMatchObject({ returnedCount: 1, importIds: [row(1).id] });
-    // ID-8b (0208): the chart patient's record ids (its own and a record linked to it by a merge), in both places.
+    // ID-8b (0173): the chart patient's record ids (its own and a record linked to it by a merge), in both places.
     expect(PATIENT_IMPORTS_QUERY).toContain('where e.patient_id=any((select chart.record_ids from chart)::uuid[]) and e.facility_id=$2');
     expect(PATIENT_IMPORTS_QUERY).toContain('where c.id=$3 and c.patient_id=any((select chart.record_ids from chart)::uuid[]) and c.facility_id=$2');
   });
@@ -150,13 +150,13 @@ describe('GET pharmacy/imports (one patient\'s imported medications)', () => {
 });
 
 /*
- * ID-8b (0208): GET pharmacy/imports?patientId=<chart patient> lists the
+ * ID-8b (0173): GET pharmacy/imports?patientId=<chart patient> lists the
  * imported medicines of a record linked to the chart by a merge too (case
  * MR-MED-5): the statement reads the chart's record ids once, in the page and
  * in the cursor's lookup, and the service keeps a row only when its patient is
  * the one asked for or one of the chart's record ids the statement read. Each
  * item still names its own patient; the audit row names the chart patient,
- * with viaMerge and the linked ids. A schema without 0208 lists the chart
+ * with viaMerge and the linked ids. A schema without 0173 lists the chart
  * patient's alone.
  */
 describe('ID-8b (F12): opening an import of a record merged into a chart by id', () => {
@@ -201,7 +201,7 @@ describe('ID-8b: imported medicines of a record linked to the chart', () => {
       }, { returnedCount: 2, importIds: [row(1).id, row(2).id], paged: false, viaMerge: true, sourcePatientIds: [source] });
     });
 
-  it('on a schema without 0208 (42883) rolls back to its savepoint and lists the chart patient\'s alone', async () => {
+  it('on a schema without 0173 (42883) rolls back to its savepoint and lists the chart patient\'s alone', async () => {
     const { service, query } = harness([]);
     const fallback = PATIENT_IMPORTS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
       '(select array[$1::uuid])::uuid[]');

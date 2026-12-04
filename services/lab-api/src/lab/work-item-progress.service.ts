@@ -65,7 +65,7 @@ interface ProgressRow extends QueryResultRow {
  * route). Every Lab table is read under row-level security, which the
  * clinician passes with their own consent grant (lab.context_allows), never a
  * laboratory member's. A sample counts once taken (collected or received; not
- * one rejected, cancelled or entered in error). ID-8b (0208): the patient is
+ * one rejected, cancelled or entered in error). ID-8b (0173): the patient is
  * the chart's, so the work items are those of the chart's record ids
  * (identity.patient_record_ids, called once): a lab request of a record
  * linked to the chart by a merge answers its own progress ('some_results_ready'
@@ -194,7 +194,7 @@ export class LabWorkItemProgressService {
    */
   private async readPatient(client: PoolClient, context: DataAccessContext, input: LabWorkItemProgressDto,
     breakGlass: boolean, extra: { via?: 'batch' } = {}): Promise<LabProgressItem[]> {
-    // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone.
+    // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
     const rows = (await queryChartRecords<ProgressRow>(client, LAB_WORK_ITEM_PROGRESS_QUERY,
       [input.patientId, context.facilityId, input.sourceEhrOrderIds])).rows;
     await this.audit.recordWithClient(client, this.event(context, input.patientId, 'success', {

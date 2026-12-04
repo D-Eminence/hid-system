@@ -12,7 +12,7 @@ import { PATIENT_MERGE_ID8B_FUNCTIONS, patientMergeApproveEnabled, patientMergeC
   patientMergeCommandValues } from './patient-merges';
 
 /**
- * ID-8a (0207): the database decides every rule (identity.request_patient_merge,
+ * ID-8a (0172): the database decides every rule (identity.request_patient_merge,
  * list_patient_merges, read_patient_merge, refuse_patient_merge,
  * cancel_patient_merge) and writes the audit row of each request, read,
  * refusal and cancel it carries out, replays included. This service maps the
@@ -21,7 +21,7 @@ import { PATIENT_MERGE_ID8B_FUNCTIONS, patientMergeApproveEnabled, patientMergeC
  * answers the target's patient id. Nothing here logs or audits a name, a date
  * of birth, a phone or a Health ID.
  *
- * ID-8b (0208): with PATIENT_MERGE_APPROVE_ENABLED on, approve and undo call
+ * ID-8b (0173): with PATIENT_MERGE_APPROVE_ENABLED on, approve and undo call
  * identity.approve_patient_merge and identity.undo_patient_merge, which decide
  * every rule and write their own rows (one for the source and one for the
  * target, one close row per grant or access request ended); a refusal is
@@ -46,10 +46,10 @@ export const REFUSE_PATIENT_MERGE_SQL = `select merge, replayed
   from identity.refuse_patient_merge($1::uuid, $2, $3, $4, $5)`;
 export const CANCEL_PATIENT_MERGE_SQL = `select merge, replayed
   from identity.cancel_patient_merge($1::uuid, $2, $3, $4)`;
-/** ID-8b (0208): built from PATIENT_MERGE_ID8B_COMMANDS, the one place their argument lists are written. */
+/** ID-8b (0173): built from PATIENT_MERGE_ID8B_COMMANDS, the one place their argument lists are written. */
 export const APPROVE_PATIENT_MERGE_SQL = patientMergeCommandSql('approve');
 export const UNDO_PATIENT_MERGE_SQL = patientMergeCommandSql('undo');
-/** Whether ID-8b's command of this name exists (0208 applied). */
+/** Whether ID-8b's command of this name exists (0173 applied). */
 export const PATIENT_MERGE_ID8B_PRESENT_SQL = `select exists (
   select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
    where namespace.nspname = 'identity' and proc.proname = $1) as present`;
@@ -79,7 +79,7 @@ export interface PatientMergeMoves {
   visits: number; notes: number; vitals: number; diagnoses: number; prescriptions: number; labRequests: number;
   documents: number; allergies: number;
 }
-/** One request as 0207's functions answer it (jsonb). */
+/** One request as 0172's functions answer it (jsonb). */
 export interface PatientMergeItem {
   mergeId: string;
   status: PatientMergeStatus;
@@ -98,9 +98,9 @@ export interface PatientMergeItem {
   targetPatientId: string;
   moves: PatientMergeMoves;
   /**
-   * ID-8b (0208), approve's and undo's answers only: the source's grants (any facility) and pending access requests
+   * ID-8b (0173), approve's and undo's answers only: the source's grants (any facility) and pending access requests
    * the command ended. Undo can only find ones made on the source in a race with approve (0 when nothing raced it).
-   * An answer without them (a 0208 that did not count them) is read as 0.
+   * An answer without them (a 0173 that did not count them) is read as 0.
    */
   grantsClosed?: number;
   requestsClosed?: number;
@@ -172,7 +172,7 @@ export function encodePatientMergeCursor(requestedAt: string, mergeId: string): 
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A request time as 0207 answers it (PostgreSQL's jsonb timestamptz: ISO-8601 with an offset, to the microsecond). */
+/** A request time as 0172 answers it (PostgreSQL's jsonb timestamptz: ISO-8601 with an offset, to the microsecond). */
 const CURSOR_TIME = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-](\d{2})(:\d{2})?)$/;
 
 /** A request time PostgreSQL takes: the shape, a real calendar day (JavaScript rolls 30 February over) and an offset PostgreSQL allows. */
@@ -201,7 +201,7 @@ export function decodePatientMergeCursor(cursor: string | undefined): { requeste
 }
 
 /**
- * What MERGE_SOURCE_IN_CARE's DETAIL names as still open on the source (0208,
+ * What MERGE_SOURCE_IN_CARE's DETAIL names as still open on the source (0173,
  * Q4): `waiting_list`, `emergency_department`, `appointments`, `lab_work`,
  * `pharmacy_work`, `consultation_draft`. Only short lower-case kinds pass
  * (never an id or free text), each once, in the database's order.
@@ -218,7 +218,7 @@ export function refusalOpenItems(error: unknown): string[] {
   }
 }
 
-/** The ids a refusal's DETAIL carries (0207 sets them only when the caller may see the request). */
+/** The ids a refusal's DETAIL carries (0172 sets them only when the caller may see the request). */
 export function refusalIds(error: unknown): { mergeId?: string; sourcePatientId?: string; targetPatientId?: string } {
   const detail = typeof error === 'object' && error !== null ? (error as { detail?: unknown }).detail : undefined;
   if (typeof detail !== 'string') return {};
@@ -294,7 +294,7 @@ export class PatientMergesService {
     try {
       row = await this.database.withTransaction(context, async (client) => {
         const found = (await client.query<MergeRow>(READ_PATIENT_MERGE_SQL, [mergeId])).rows[0];
-        // 0207's .read row names the source; the target's card is shown too, so the target gets its own row (as
+        // 0172's .read row names the source; the target's card is shown too, so the target gets its own row (as
         // .list.shown names both patients), in the read's transaction.
         if (found) {
           await this.audit.recordWithClient(client, this.event(context, PATIENT_MERGE_ACTIONS.readShown, 'success',
@@ -340,7 +340,7 @@ export class PatientMergesService {
   }
 
   /**
-   * ID-8b (0208): an approver (never the member who asked) links the source
+   * ID-8b (0173): an approver (never the member who asked) links the source
    * to the kept record. 200 with the merge (`merged`, `mergedAt`,
    * `undoUntil`), how many of the source's grants and pending access requests
    * ended, and `replayed`. Never the target's patient id. While
@@ -366,7 +366,7 @@ export class PatientMergesService {
   }
 
   /**
-   * ID-8b (0208): any approver at this facility unlinks a merge within 30
+   * ID-8b (0173): any approver at this facility unlinks a merge within 30
    * days, with a typed reason. 200 with the merge (`undone`), how many of the
    * source's grants and pending access requests undo ended (only what raced
    * approve can be left; 0 when the database does not answer them), and
@@ -395,7 +395,7 @@ export class PatientMergesService {
 
   /**
    * Approve and undo while PATIENT_MERGE_APPROVE_ENABLED is off: 503
-   * MERGE_UNAVAILABLE and one denied row, whether 0208's command exists or
+   * MERGE_UNAVAILABLE and one denied row, whether 0173's command exists or
    * not (nothing is called; the row says which).
    */
   async unavailable(command: 'approve' | 'undo', mergeId: string, _input: VersionedPatientMergeDto | UndoPatientMergeDto,
@@ -408,7 +408,7 @@ export class PatientMergesService {
       present = null;
     }
     if (present) {
-      // 0208 is applied but the approve setting is off: expected until the reads are green; never a patient detail.
+      // 0173 is applied but the approve setting is off: expected until the reads are green; never a patient detail.
       this.logger.warn({ event: 'identity.patient_merge.id8b_present_approve_off', command,
         correlationId: context.correlationId });
     }
@@ -528,7 +528,7 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = Ob
   IDEMPOTENCY_KEY_REUSED: [409, 'IDEMPOTENCY_KEY_REUSED',
     'This request was already sent with different details. Please reload and try again.'],
   VERSION_CONFLICT: [412, 'VERSION_CONFLICT', 'Someone else changed this merge request. Reload it and try again.'],
-  // ID-8b (0208): approve.
+  // ID-8b (0173): approve.
   MERGE_CHAIN: [409, 'MERGE_CHAIN',
     'Other records are merged into this record, so it cannot be merged into another. Undo those merges first.'],
   MERGE_SOURCE_HELD: [409, 'MERGE_SOURCE_HELD', 'This record is under a legal hold and cannot be merged.'],
@@ -536,7 +536,7 @@ const REFUSALS: Readonly<Record<string, readonly [number, string, string]>> = Ob
     'The record to keep has an account deletion pending, so it cannot receive a merge.'],
   MERGE_SOURCE_IN_CARE: [409, 'MERGE_SOURCE_IN_CARE',
     'This record is still in care here. Finish or close what is open on it, then approve again.'],
-  // ID-8b (0208): undo.
+  // ID-8b (0173): undo.
   MERGE_NOT_MERGED: [409, 'MERGE_NOT_MERGED', 'This merge request is not merged, so there is nothing to undo.'],
   MERGE_UNDO_EXPIRED: [409, 'MERGE_UNDO_EXPIRED', 'The 30 days to undo this merge have passed.'],
 });
@@ -544,11 +544,11 @@ const STATES = new Set(['P0001', '22023', '42501', '40001', '23505']);
 
 /**
  * The answer to a database refusal of these routes. A missing function or
- * table (0207 or 0208 not applied), 0208's MERGE_CARE_CHECK_UNAVAILABLE
+ * table (0172 or 0173 not applied), 0173's MERGE_CARE_CHECK_UNAVAILABLE
  * (55000) and any other database failure is 503 MERGE_UNAVAILABLE (approve's
  * and undo's 40P01 only once their retries are spent); the
  * one-open-request index (two requests in a race) is MERGE_ALREADY_OPEN, and
- * 0208's one-live-link index MERGE_SOURCE_NOT_ALLOWED (the source is already
+ * 0173's one-live-link index MERGE_SOURCE_NOT_ALLOWED (the source is already
  * merged). MERGE_SOURCE_IN_CARE carries `open`: what is still open on the
  * source, as kinds only.
  */

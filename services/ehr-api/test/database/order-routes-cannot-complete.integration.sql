@@ -1738,8 +1738,8 @@ insert into d18_pins values
   ('ehr.require_order_route_first_event()', 'ae41186236e61c14f252bfa38a008e6a'),
   ('ehr.write_order_route_change(ehr.order_routes,ehr.order_routes,text,text,text)', 'b11691bfe99d65a93d60eefe0fc8c0c1'),
   -- 0104 (owner decision 34(1)) gave the consent gate one more alternative,
-  -- the records-processing cover, which it reaches. 0208 (ID-8b) looks up a
-  -- live merge link inline (no new function reached): its body once 0208 is
+  -- the records-processing cover, which it reaches. 0173 (ID-8b) looks up a
+  -- live merge link inline (no new function reached): its body once 0173 is
   -- applied.
   ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)',
    case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '2e5710f9308b70eebf20f9e0efb6bcc1'
@@ -1759,9 +1759,9 @@ insert into d18_pins values
   -- 0133 gave the Lab chain tables a second read policy, staff_own_work_read (the
   -- facility's own lab staff, item by item), which reaches the two halves of
   -- its member test (the row's half for lab work); 0086's lab.context_allows
-  -- is kept. 0208 (ID-8b, Q10 A) replaced the row's half (L9: a live merge
+  -- is kept. 0173 (ID-8b, Q10 A) replaced the row's half (L9: a live merge
   -- source as an active patient, both records' deny directives, no new
-  -- function reached): its body once 0208 is applied.
+  -- function reached): its body once 0173 is applied.
   ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
    case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '70dea723a784207f6d66451bd223708b'
         else 'ef568a87ef2d6d35004638e12796f969' end),

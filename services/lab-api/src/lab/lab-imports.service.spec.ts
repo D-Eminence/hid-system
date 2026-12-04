@@ -199,7 +199,7 @@ describe('LabImportsService.listForPatient', () => {
   /**
    * A stand-in database that applies the WHERE clauses the service sends: patient, facility, cursor and limit.
    * ID-8b: `linked` are the records a merge links to the chart patient, which identity.patient_record_ids adds;
-   * `helperMissing` is a schema without 0208, where that call fails (42883). `queries` leaves the savepoint's
+   * `helperMissing` is a schema without 0173, where that call fails (42883). `queries` leaves the savepoint's
    * statements out; `statements` has every statement, in order.
    */
   const harness = (stored: ReturnType<typeof evidence>[], decision = { allowed: true, breakGlass: false },
@@ -301,7 +301,7 @@ describe('LabImportsService.listForPatient', () => {
     expect((audit.recordWithClient as jest.Mock).mock.calls[0][1].details).toEqual({ recordCount: 0, observationCount: 0, importIds: [] });
   });
 
-  describe('ID-8b: a record linked to the chart by a merge (0208)', () => {
+  describe('ID-8b: a record linked to the chart by a merge (0173)', () => {
     const sourceId = '50000000-0000-4000-8000-0000000000a1';
 
     it('reads the chart\'s record ids once, with the chart patient bound once, in the page and in the cursor alike', () => {
@@ -333,7 +333,7 @@ describe('LabImportsService.listForPatient', () => {
         viaMerge: true, sourcePatientIds: [sourceId] });
     });
 
-    it('on a schema without 0208 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+    it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
       const { service, queries, statements, audit } = harness([evidence(1), evidence(2, sourceId)], undefined,
         { linked: [sourceId], helperMissing: true });
       const page = await service.listForPatient(context, { patientId });

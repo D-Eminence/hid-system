@@ -82,7 +82,7 @@ interface Setup {
   rows?: Partial<Record<'visits' | 'problems' | 'medications' | 'labRequests' | 'allergies' | 'vitals', unknown[]>>;
   /** ID-8b: the records linked to the chart by a live merge (MERGED_RECORDS_SQL's answer). */
   sourcePatientIds?: string[];
-  /** ID-8b: false plays a schema without 0208, as the transaction's opening statement reports it. */
+  /** ID-8b: false plays a schema without 0173, as the transaction's opening statement reports it. */
   linked?: boolean;
   profile?: () => Promise<Record<string, unknown>>;
   results?: (cursor?: string) => Promise<{ records: unknown[]; nextCursor: string | null }>;
@@ -102,7 +102,7 @@ function setup(options: Setup = {}) {
     if (sql === LATEST_VITALS_SQL) return { rows: rows.vitals ?? [vitalRow] };
     if (sql === MERGED_RECORDS_SQL) return { rows: [{ sourcePatientIds: options.sourcePatientIds ?? [] }] };
     if (options.linked === false && !sql.includes('identity.patient_record_ids')) {
-      // A schema without 0208: the same statements with the chart patient alone.
+      // A schema without 0173: the same statements with the chart patient alone.
       const own = (constant: string) => constant.replace(
         /\(select identity\.patient_record_ids\((\$\d+)::uuid\)\)::uuid\[\]/g, '(select array[$1::uuid])::uuid[]');
       if (sql === own(RECENT_VISITS_SQL) || sql === own(EMERGENCY_VISITS_SQL)) return { rows: rows.visits ?? [visit] };
@@ -527,7 +527,7 @@ describe('ID-8b chart summary: records linked by a merge (MR-CHART-1)', () => {
     expect(answer.sections.recentResults?.items.map((item) => item.fromMergedRecord)).toEqual([true, true, false]);
   });
 
-  it('on a schema without 0208 sends each list with the chart patient alone and answers no linked record', async () => {
+  it('on a schema without 0173 sends each list with the chart patient alone and answers no linked record', async () => {
     const { service, queries } = setup({ linked: false, sourcePatientIds: [sourceId] });
     const answer = await service.read(contextFor(ROLES.doctor!), patientId);
     expect(answer.mergedRecords).toEqual(NO_MERGED_RECORDS);

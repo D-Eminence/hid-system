@@ -7,9 +7,9 @@ import { CHART_RECORDS_SAVEPOINT, chartRecordIds, mergedReadDetails, ownRecordOn
   queryChartRecords } from './patient-record-ids';
 
 /*
- * ID-8b (0208): the chart's reads in Pharmacy take the chart's record ids
+ * ID-8b (0173): the chart's reads in Pharmacy take the chart's record ids
  * (identity.patient_record_ids) once per statement, with the chart patient
- * bound once; on a schema without 0208 each runs with the chart patient alone.
+ * bound once; on a schema without 0173 each runs with the chart patient alone.
  */
 const CHART_READS = { WORK_ITEM_PROGRESS_QUERY, PATIENT_IMPORTS_QUERY };
 
@@ -78,7 +78,7 @@ describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
       expect(sql).not.toMatch(/patient_id\s*=\s*\$1\b/);
       // Never once per row: the call is a scalar subquery (one InitPlan), cast so that any() reads an array.
       expect(sql).not.toMatch(/any\(identity\.patient_record_ids/);
-      // On a schema without 0208, the same statement with the chart patient alone.
+      // On a schema without 0173, the same statement with the chart patient alone.
       const own = ownRecordOnly(sql);
       expect(own).not.toContain('patient_record_ids');
       expect(own).toContain('(select array[$1::uuid])::uuid[]');
@@ -99,7 +99,7 @@ describe('ID-8b: the chart reads that take the chart\'s record ids', () => {
   });
 });
 
-describe('queryChartRecords: in a savepoint, with the chart patient alone on a schema without 0208', () => {
+describe('queryChartRecords: in a savepoint, with the chart patient alone on a schema without 0173', () => {
   const sql = `select id from pharmacy.work_items where patient_id=any(${chartRecordIds(1)}) and facility_id=$2`;
   const values = ['patient-chart', 'facility-a'];
   const client = (answer: (statement: string) => unknown) => {

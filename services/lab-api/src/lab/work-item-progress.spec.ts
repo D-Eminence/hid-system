@@ -154,7 +154,7 @@ describe('POST lab/work-items/progress (ORD-3)', () => {
 });
 
 /*
- * ID-8b (0208): ehr-api asks about the chart patient, whose chart lists the
+ * ID-8b (0173): ehr-api asks about the chart patient, whose chart lists the
  * lab requests of a record linked to it by a merge. The statement reads the
  * chart's record ids, so such a request answers its own progress
  * ('some_results_ready' once a result is released), never 'not_received'
@@ -193,7 +193,7 @@ describe('ID-8b: progress of a lab request of a record linked to the chart', () 
         viaMerge: true, sourcePatientIds: [source] } }));
   });
 
-  it('on a schema without 0208 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+  it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
     const { service, query } = harness([]);
     const missing = Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
     query.mockImplementation(async (sql: string) => {

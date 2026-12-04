@@ -17,7 +17,7 @@ import { DomainProblem } from '../common/problem';
  * record; the screen says "NIN added at <facility>".
  */
 /**
- * records_merged_in and records_merge_undone (0208, ID-8b): an approver at a
+ * records_merged_in and records_merge_undone (0173, ID-8b): an approver at a
  * facility merged another record into this one (the screen says "Records from
  * <facility> were added to your Health ID"), or undid that merge. Only the
  * kept record's log has them; the linked rows themselves are never shown in

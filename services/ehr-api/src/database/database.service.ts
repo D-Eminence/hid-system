@@ -31,11 +31,11 @@ export const OWN_FACILITY_WORK = '0133';
 export const VITALS_STATUS_AWARE = '0142';
 
 /*
- * ID-8b (0208): the opening statement of withTransaction's staff
+ * ID-8b (0173): the opening statement of withTransaction's staff
  * transactions also answers whether the database has
  * identity.patient_record_ids (to_regprocedure, as ehr-api asks for its other
  * optional functions), at no extra round trip. The clinical reads go through
- * a record linked by a merge only where it does; on a schema without 0208 they
+ * a record linked by a merge only where it does; on a schema without 0173 they
  * read the chart patient alone (ehr/shared/patient-record-ids.ts). The answer
  * holds for that transaction only and is forgotten when its client goes back.
  */

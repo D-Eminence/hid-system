@@ -133,7 +133,7 @@ interface ProgressRow extends QueryResultRow {
  * 2,500). The same answers as the one before, row for row, in all of these
  * and with a random set of reversals on 100 items and with fills hidden from
  * the session by row-level security. It needs 0154's `fill_number`.
- * ID-8b (0208): the patient is the chart's, so the work items are those of the
+ * ID-8b (0173): the patient is the chart's, so the work items are those of the
  * chart's record ids (identity.patient_record_ids, called once): a
  * prescription of a record linked to the chart by a merge answers its own
  * progress (dispensed, with `lastFilledAt` from its latest fill, a refill
@@ -240,7 +240,7 @@ export class PharmacyWorkItemProgressService {
       throw new DomainProblem(403, 'PHARMACY_ACCESS_DENIED', 'Pharmacy access is not authorized');
     }
     return this.database.withTransaction(context, async (client) => {
-      // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone; a
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone; a
       // read that reached a linked record adds viaMerge and the linked ids to its row, which names the chart patient.
       const rows = (await queryChartRecords<ProgressRow>(client, WORK_ITEM_PROGRESS_QUERY,
         [input.patientId, context.facilityId, input.sourceEhrPrescriptionIds])).rows;

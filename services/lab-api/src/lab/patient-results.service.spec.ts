@@ -37,7 +37,7 @@ function staffSetup() {
 }
 it('reads exact current released results under the delegated staff facility and consent context',async()=>{
  const s=staffSetup();const result=await s.service.readStaff(s.request,'patient-a');
- // ID-8b: the statement runs in its savepoint (a schema without 0208 falls back inside it).
+ // ID-8b: the statement runs in its savepoint (a schema without 0173 falls back inside it).
  expect(s.query.mock.calls.map(call=>call[0])).toEqual(['savepoint lab_chart_record_ids',STAFF_LAB_QUERY,'release savepoint lab_chart_record_ids']);
  expect(result.records[0]!.fields.numericValue).toBe('20.05');expect(s.query.mock.calls[1][1]).toEqual(['patient-a','']);
  expect(s.transaction.mock.calls[0]![0]).toMatchObject({facilityId:'facility-a',membershipId:'membership-a',purposeOfUse:'direct-care'});
@@ -53,11 +53,11 @@ it('does not use patient-self credentials or absent released-result permission f
 });
 
 /*
- * ID-8b (0208): the chart's recent results and the staff chat read the chart's
+ * ID-8b (0173): the chart's recent results and the staff chat read the chart's
  * record ids, so a released result of a record linked to the chart by a merge
  * is answered, marked fromMergedRecord, with no id of that record; the audit
  * row keeps its action under the chart patient and adds viaMerge and the
- * linked ids. A schema without 0208 reads the chart patient alone.
+ * linked ids. A schema without 0173 reads the chart patient alone.
  */
 describe('ID-8b: released results of a record linked to the chart',()=>{
  const linkedRows=[{id:'result-a',version:'1:release-a',title:'Haemoglobin',recordedAt:'2026-11-30T10:00:00Z',effectiveAt:null,
@@ -87,7 +87,7 @@ describe('ID-8b: released results of a record linked to the chart',()=>{
   await s.service.readStaff(s.request,'patient-a');
   expect(s.audit.recordWithClient.mock.calls[0][1].details).toEqual({recordCount:1});
  });
- it('on a schema without 0208 (42883) rolls back to its savepoint and reads the chart patient alone',async()=>{
+ it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone',async()=>{
   const s=linkedSetup(async sql=>{
    if(sql===STAFF_LAB_QUERY)throw Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'),{code:'42883'});
    return {rows:sql.includes('select array[$1::uuid]')?[linkedRows[0]]:[]};

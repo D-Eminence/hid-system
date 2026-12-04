@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- ID-8b (0208): a merge links two records. Rollback-only, fictional values
+-- ID-8b (0173): a merge links two records. Rollback-only, fictional values
 -- only. The commands run as the Identity API's runtime role
 -- (hid_identity_api_runtime) in the staff context identity-api sets; the
 -- reads as the EHR, Lab and Pharmacy API runtimes in a clinician's context.
@@ -9,7 +9,7 @@
 --      search_path, owner) and who may execute it, approve and undo for the
 --      Identity runtime alone, the two owner readers for the owner alone,
 --      no new function named like patient_merge but approve and undo; 0133's
---      two own-work tests with 0133's attributes, owner and grants, 0208's
+--      two own-work tests with 0133's attributes, owner and grants, 0173's
 --      bodies (L9) and the functions 0133's reach;
 --   2. inert by data: with no live link the gate answers as 0104's body over
 --      a matrix of patients, members, actions and purposes, and the helper
@@ -62,11 +62,11 @@
 --      read it; a member whose only grant is on the source (one made while
 --      approve ran) reads and writes nothing, with the setting too; no other
 --      action; as defence, on route rows the fixture makes (a source never
---      has an order route: V12 needs the patient's app account and 0207
+--      has an order route: V12 needs the patient's app account and 0172
 --      refuses a source with one), a route's basis is not the gate's (a lab
 --      result made, the pharmacy wrapper true; refused once the route's
 --      writes end); the deny directives of both records apply, under direct
---      care and under the records-processing cover; Q10 A (0208 L9), as the
+--      care and under the records-processing cover; Q10 A (0173 L9), as the
 --      real Lab and Pharmacy runtimes, H's own lab and pharmacy without a
 --      grant: the lab still lists the source's item and its collected sample
 --      (the request completed early), receives it, enters, checks and
@@ -116,7 +116,7 @@ select set_config('app.merged_record_correction', 'e2086000-0000-4000-8000-00000
 begin;
 create temporary sequence m208_link_passed;
 -- The schema's owner, read from the catalogue (the owner of 0003's identity.consent_grants, which 0104's gate reads;
--- 0208 makes its functions the gate's owner's), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS)
+-- 0173 makes its functions the gate's owner's), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS)
 -- in production, the acceptance run's own user (a superuser) in CI. No case names the role.
 select pg_get_userbyid(relation.relowner) as m208_owner,
        (select role_row.rolsuper or role_row.rolbypassrls from pg_roles role_row where role_row.oid = relation.relowner)
@@ -407,7 +407,7 @@ $f$;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception '0208 merge link suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
+    raise exception '0173 merge link suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.m208_link_passed');
 end
@@ -421,7 +421,7 @@ create function pg_temp.audited(correlation text) returns text language sql as $
                              order by event.sequence_id), 'none')
     from audit.events event where event.correlation_id = correlation;
 $f$;
--- 0104's gate, rebuilt from 0208's text (the same text with the effective patient, the correction test for
+-- 0104's gate, rebuilt from 0173's text (the same text with the effective patient, the correction test for
 -- write_records on a live source, and the source's deny in the cover branch) and checked by its md5, for the inert
 -- comparison.
 do $$
@@ -431,24 +431,24 @@ declare
   clause_start integer;
   clause_end integer;
 begin
-  clause_start := strpos(body, E'\n    -- 0208 (ID-8b): write_records on a live source');
+  clause_start := strpos(body, E'\n    -- 0173 (ID-8b): write_records on a live source');
   clause_end := strpos(body, E'\n    )\n    and exists (\n      select 1\n      from identity.purpose_of_use_codes purpose');
   if clause_start = 0 or clause_end < clause_start then
-    raise exception '0208 merge link suite failed: the gate''s correction test is not where 0208 puts it';
+    raise exception '0173 merge link suite failed: the gate''s correction test is not where 0173 puts it';
   end if;
   body := left(body, clause_start - 1) || substr(body, clause_end + length(E'\n    )'));
-  clause_start := strpos(body, E'\n        -- 0208 (ID-8b): the cover tests');
-  clause_end := strpos(body, E'\n      )\n    )\n  -- 0208 (ID-8b): the effective patient');
+  clause_start := strpos(body, E'\n        -- 0173 (ID-8b): the cover tests');
+  clause_end := strpos(body, E'\n      )\n    )\n  -- 0173 (ID-8b): the effective patient');
   if clause_start = 0 or clause_end < clause_start then
-    raise exception '0208 merge link suite failed: the gate''s cover clause is not where 0208 puts it';
+    raise exception '0173 merge link suite failed: the gate''s cover clause is not where 0173 puts it';
   end if;
   body := left(body, clause_start - 1) || substr(body, clause_end);
   body := replace(body, 'directive.patient_id in (effective.patient_id, request_patient_id)',
     'directive.patient_id = request_patient_id');
   body := replace(body, 'effective.patient_id', 'request_patient_id');
-  body := regexp_replace(body, '\n  -- 0208 \(ID-8b\).*$', E'\n');
+  body := regexp_replace(body, '\n  -- 0173 \(ID-8b\).*$', E'\n');
   if md5(body) <> '732d11892dd4e27e1ff9093ae3b7de5a' then
-    raise exception '0208 merge link suite failed: 0104''s gate could not be rebuilt (md5 %)', md5(body);
+    raise exception '0173 merge link suite failed: 0104''s gate could not be rebuilt (md5 %)', md5(body);
   end if;
   execute format('create function pg_temp.gate_0104(request_patient_id uuid, request_subject text, '
     || 'request_membership_id uuid, request_facility_id uuid, request_action text, request_purpose text, '
@@ -463,7 +463,7 @@ grant execute on all functions in schema pg_temp to hid_identity_api_runtime, hi
 select pg_temp.expect('1a the live-link index',
   'CREATE UNIQUE INDEX patient_merges_one_live_link_per_source_ux ON identity.patient_merges USING btree (source_patient_id) WHERE (status = ''merged''::text)',
   (select pg_get_indexdef('identity.patient_merges_one_live_link_per_source_ux'::regclass)));
-select pg_temp.expect('1b the gate keeps 0104''s attributes and owner; its body is 0208''s',
+select pg_temp.expect('1b the gate keeps 0104''s attributes and owner; its body is 0173''s',
   format('sql/s/t/{"search_path=identity, auth, pg_temp"}/%s/2e5710f9308b70eebf20f9e0efb6bcc1', :'m208_owner'),
   (select format('%s/%s/%s/%s/%s/%s', language.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
                  pg_get_userbyid(proc.proowner), md5(proc.prosrc))
@@ -503,7 +503,7 @@ select pg_temp.expect('1f the API runtimes'' EXECUTE through their groups; OCR n
     has_function_privilege('hid_ocr_api_runtime', 'identity.patient_record_ids(uuid)', 'EXECUTE'),
     has_function_privilege('hid_identity_api_runtime', 'identity.approve_patient_merge(uuid,bigint,text,text)', 'EXECUTE'),
     has_function_privilege('hid_ehr_api_runtime', 'identity.approve_patient_merge(uuid,bigint,text,text)', 'EXECUTE')));
-select pg_temp.expect('1g identity functions named like patient_merge: 0207''s eleven, approve and undo',
+select pg_temp.expect('1g identity functions named like patient_merge: 0172''s eleven, approve and undo',
   '13 approve_patient_merge,undo_patient_merge',
   (select count(*) || ' ' || string_agg(proc.proname, ',' order by proc.proname)
             filter (where proc.proname in ('approve_patient_merge', 'undo_patient_merge'))
@@ -513,7 +513,7 @@ select pg_temp.expect('1h the portal''s context is not changed (Q3: 0096''s body
   '9878cfbd3dec68263d2e4bffc7cd9975',
   (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'ehr.patient_self_context(uuid)'::regprocedure));
 select pg_temp.expect('1i 0133''s two own-work tests keep 0133''s attributes, owner and grants (each to its own runtime and the '
-    || 'schema test runtime); their bodies are 0208''s (L9), reaching the same functions as 0133''s',
+    || 'schema test runtime); their bodies are 0173''s (L9), reaching the same functions as 0133''s',
   format('lab sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/hid_lab_runtime,hid_schema_test_runtime/'
     || '70dea723a784207f6d66451bd223708b | pharmacy sql/s/t/t/{"search_path=pg_catalog, pg_temp"}/%1$s/'
     || 'hid_pharmacy_runtime,hid_schema_test_runtime/4e37b8bb62577b7dfc7c44ec4a31ec2f | reaches platform.current_actor_subject '
@@ -556,7 +556,7 @@ select pg_temp.expect('2d before the link member 4 (T''s grant) sees none of S1'
   pg_temp.chart(4) || ' | ' || pg_temp.chart(5));
 select identity.own_facility_basis(pg_temp.patient(2), 'e2081000-0000-4000-8000-000000000001') as basis_before \gset
 
--- Requests (0207): M1 S1 -> T by member 1; MU U -> T by member 1; M4 S4 -> T by member 1; M5 S5 -> T by member 2
+-- Requests (0172): M1 S1 -> T by member 1; MU U -> T by member 1; M4 S4 -> T by member 1; M5 S5 -> T by member 2
 -- (an approver who asked); M10 S10 -> T6; M8 S8 -> S7; M9 S9 -> T.
 select pg_temp.merge_id(pg_temp.request(1, pg_temp.patient(1), pg_temp.patient(2), 'm1')) as m1 \gset
 select pg_temp.merge_id(pg_temp.request(1, pg_temp.patient(3), pg_temp.patient(2), 'mu')) as mu \gset
@@ -658,7 +658,7 @@ create function pg_temp.lab_item(item integer, request uuid, route uuid default 
     'merge-link-lab-item-' || lpad(item::text, 4, '0'), repeat('a', 64), 'merge-link-lab-item-' || item, route
     from ehr.lab_requests request_row where request_row.id = request;
 $f$;
--- 0208's marker read of lab.work_items (L8): the table's owner sees the item only while this transaction holds the
+-- 0173's marker read of lab.work_items (L8): the table's owner sees the item only while this transaction holds the
 -- marker; a runtime holding it sees nothing more by it.
 create function pg_temp.items_seen(role_name text, member integer) returns text language sql as $f$
   select pg_temp.as_role(role_name, member, 'healthcare-operations',
@@ -843,7 +843,7 @@ update pharmacy.prescription_item_claims set dispensed_at = clock_timestamp() wh
 select pg_temp.expect('3s ... dispensed does not refuse', 'ok -', pg_temp.in_care());
 rollback to savepoint care;
 select pg_temp.lane_tables() as lane_tables \gset
-\echo '0208 merge link suite: the lanes'' tables here: ' :lane_tables
+\echo '0173 merge link suite: the lanes'' tables here: ' :lane_tables
 set local session_replication_role = replica;
 select pg_temp.ed_record(pg_temp.patient(4), 'decided', pg_temp.queue_entry(pg_temp.patient(4), 'finished')),
   pg_temp.ed_record(pg_temp.patient(1), 'open', pg_temp.queue_entry(pg_temp.patient(1), 'finished')),
@@ -959,7 +959,7 @@ select pg_temp.expect('4f approve holds both records'' allergy keys (as ehr-api'
                      and held.objid = (hashtext('ehr.allergy:' || patient.id::text)::bigint & 4294967295)::oid
                      and held.objsubid = 1)));
 select pg_temp.expect('4f2 approve and undo lock the source''s row FOR UPDATE and the target''s FOR NO KEY UPDATE, in UUID order, '
-    || 'after the unknown record, 0207''s key and the allergy keys (a write naming the source in flight commits first)',
+    || 'after the unknown record, 0172''s key and the allergy keys (a write naming the source in flight commits first)',
   'approve true | undo true',
   (select string_agg(label || ' ' || (strpos(proc.prosrc, 'from identity.unknown_patients unknown_record') > 0
        and strpos(proc.prosrc, 'from identity.unknown_patients unknown_record')
@@ -982,7 +982,7 @@ select pg_temp.expect('4h the same key with another request', '23505 IDEMPOTENCY
   pg_temp.outcome(pg_temp.approve(2, :'m1', 1, 'm1', 'm1-other')));
 select pg_temp.expect('4i another approve of a merged request', 'P0001 MERGE_ALREADY_DECIDED',
   pg_temp.outcome(pg_temp.approve(3, :'m1', 2, 'm1-again')));
-select pg_temp.expect('4j a merged source cannot be asked for again (not active: 0207''s source rule)', 'P0001 PATIENT_NOT_FOUND',
+select pg_temp.expect('4j a merged source cannot be asked for again (not active: 0172''s source rule)', 'P0001 PATIENT_NOT_FOUND',
   pg_temp.outcome(pg_temp.request(1, pg_temp.patient(1), pg_temp.patient(2), 'm1-again')));
 select pg_temp.expect('4k a merged source is no target either', 'P0001 MERGE_TARGET_NOT_ALLOWED',
   pg_temp.outcome(pg_temp.request(1, pg_temp.patient(11), pg_temp.patient(1), 'into-merged')));
@@ -1151,7 +1151,7 @@ select pg_temp.expect('5q2 inside a correction (the setting names S1) the databa
     || 'command decides the change', '1 | 1', pg_temp.stray_writes(pg_temp.patient(1)::text));
 rollback to savepoint corrections;
 -- Defence only: a merge source never has an order route (ehr.send_order_route, V12, needs the patient's active app
--- account; 0207 refuses a source with an account, and no path clears account_id; an unknown record refuses a login),
+-- account; 0172 refuses a source with an account, and no path clears account_id; an unknown record refuses a login),
 -- so the route rows below are made by this fixture, not by any path a source can take. They show that if one existed,
 -- the link would not change it (Q7): 0086's wrappers (lab.context_allows, pharmacy.context_allows, the work items'
 -- lab.work_item_allows) OR the gate with the route's basis, and ehr.order_route_access_allows reads the route of the
@@ -1350,7 +1350,7 @@ select pg_temp.merge_id(pg_temp.request(1, pg_temp.patient(9), pg_temp.patient(2
 select pg_temp.expect('5o a requested link maps nothing', 'requested v1 false', pg_temp.merge_state(:'m9c') || ' ' || pg_temp.maps_s9());
 
 -- Q10 A (owner, 1 December 2026, hid-system#258 7328240646): "after approve, the facility's own lab and pharmacy keep
--- working on their existing items for the merged record; no new items on it." 0208 L9: 0133's two own-work tests (the
+-- working on their existing items for the merged record; no new items on it." 0173 L9: 0133's two own-work tests (the
 -- row's half of every staff_own_work_* policy: identity.lab_work_patient_allows, identity.pharmacy_work_patient_allows)
 -- accept a live merge source where they accept an active patient; every other rule is 0133's.
 -- The fixture, as lab-api and pharmacy-api wrote it before approve (owner SQL, replica mode; approve writes none of
@@ -1461,7 +1461,7 @@ create function pg_temp.own_work_tests(member integer, action text default 'writ
       || '%L, %L, %L), false)::text', pg_temp.patient(2), pg_temp.facility_of(member), action)));
 $f$;
 select pg_temp.expect('5s S1 is merged (a live link); H''s own lab (member 9) and pharmacy (member 10), without a grant, keep '
-    || 'their own-work basis on S1 at H, as on T (0208 L9, Q10 A)',
+    || 'their own-work basis on S1 at H, as on T (0173 L9, Q10 A)',
   'merged merged v2 | lab S1 true T true | pharmacy S1 false T false | lab S1 false T false | pharmacy S1 true T true',
   (select patient.status || ' ' || pg_temp.merge_state(:'m1') from identity.patients patient where patient.id = pg_temp.patient(1))
   || ' | ' || split_part(pg_temp.own_work_tests(9), ' | ', 1) || ' | ' || split_part(pg_temp.own_work_tests(9), ' | ', 2)
@@ -1718,7 +1718,7 @@ select pg_temp.expect('5s9 another facility''s lab (member 11) and pharmacy (mem
     || '''none'')', pg_temp.patient(1), pg_temp.id(14, 33)))
   || ' | ' || split_part(pg_temp.own_work_tests(11, 'read_records'), ' | ', 1)
   || ' | ' || split_part(pg_temp.own_work_tests(12, 'read_records'), ' | ', 2));
--- The deny directives of both records apply (0208 L9, as the gate's read through the link): a directive on the kept
+-- The deny directives of both records apply (0173 L9, as the gate's read through the link): a directive on the kept
 -- record of a live link counts as one on its source. A deny on T (the kept record) for H stops H's own lab and pharmacy
 -- on T's items and on S1's, as it hides the chart's reads of S1's rows; a deny on S1 for H stops them on S1's items
 -- only. After undo only the item's own patient's directives count (5s13).
@@ -1785,7 +1785,7 @@ begin
               where proc.oid = format('identity.%s_work_patient_allows(uuid,uuid,uuid,text)', kind)::regprocedure);
     body := replace(body, $b$                 where patient.id = row_patient_id
                    and (patient.status = 'active'
-                     -- 0208 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
+                     -- 0173 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
                      -- row 'merged'): the facility's own lab or pharmacy keeps working on the items it already holds
                      -- for it.
                      or (patient.status = 'merged'
@@ -1795,7 +1795,7 @@ begin
 $b$, $b$                 where patient.id = row_patient_id and patient.status = 'active')
 $b$);
     body := replace(body, $b$       where directive.patient_id in (row_patient_id,
-               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- 0173 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
                -- directives of both records apply, as in the gate).
                (select merge_row.target_patient_id from identity.patient_merges merge_row
                  where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
@@ -1803,7 +1803,7 @@ $b$, $b$       where directive.patient_id = row_patient_id
 $b$);
     expected := case kind when 'lab' then 'ef568a87ef2d6d35004638e12796f969' else 'cfc636db0a3457b5661adde458d4d07a' end;
     if md5(body) <> expected then
-      raise exception '0208 merge link suite failed: 0133''s % test could not be rebuilt (md5 %)', kind, md5(body);
+      raise exception '0173 merge link suite failed: 0133''s % test could not be rebuilt (md5 %)', kind, md5(body);
     end if;
     execute format('create function pg_temp.%I(session_membership_id uuid, row_patient_id uuid, row_facility_id uuid, '
       || 'requested_action text) returns boolean language sql stable strict set search_path = pg_catalog, pg_temp as %L',
@@ -2167,7 +2167,7 @@ insert into chart_catalogue values
   ('ehr.documents', true, 'helper read', 'the documents list (F9)'),
   ('ehr.document_scan_events', true, 'helper read', 'read with their document (ehr.documents_effective)'),
   ('ehr.imported_medical_records', true, 'not a chart read',
-   'imported history comes from the cutover (migration runs); a merge source is a desk or unknown record made here (0207 D2)'),
+   'imported history comes from the cutover (migration runs); a merge source is a desk or unknown record made here (0172 D2)'),
   ('ehr.imported_medical_record_versions', true, 'not a chart read', 'with its imported record'),
   ('ehr.imported_medical_record_files', true, 'not a chart read', 'with its imported record'),
   ('ehr.imported_attachment_bindings', true, 'not a chart read', 'with its imported record'),
@@ -2256,5 +2256,5 @@ select pg_temp.expect('10c the forced tables classified here', '36 ehr, 20 lab, 
      from chart_catalogue));
 
 select last_value as passed from pg_temp.m208_link_passed \gset
-\echo '0208 merge link suite: ' :passed ' cases passed'
+\echo '0173 merge link suite: ' :passed ' cases passed'
 rollback;

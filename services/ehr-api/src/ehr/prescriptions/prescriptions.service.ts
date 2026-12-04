@@ -308,7 +308,7 @@ export class PrescriptionsService {
           ? this.recordPatient(await correctionRecordPatient(client, 'prescriptions', prescriptionId, patientId,
             context.facilityId, encounterId))
           : patientId;
-        // "Stop or hold" of a linked record's prescription: 0208's gate lets this transaction write that record
+        // "Stop or hold" of a linked record's prescription: 0173's gate lets this transaction write that record
         // (nothing for the chart patient's own row). Before the lock, where the row policy for updates applies.
         if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a prescription can only be put

@@ -2894,7 +2894,7 @@ Akos items:
 Status: planned, not live.
 
 **Corrections, ID-8b (owner, 1 December 2026: "link with Ola's condition"; Rahman's design note on #258).** A merge is a **link**, not a move. Where the text below says rows move, a manifest is kept, or undo moves rows back, read it as corrected here; docs/INTERFACE_CONTRACT.md sections ID-8a and ID-8b are what is built:
-- **Nothing moves.** Every row stays on the source. Approve sets 0207's `identity.patient_merges` row to `merged` (a live link) and undo sets it to `undone`. There is no `identity.patient_merge_moves` table and no `identity.patients.merged_into_patient_id` column.
+- **Nothing moves.** Every row stays on the source. Approve sets 0172's `identity.patient_merges` row to `merged` (a live link) and undo sets it to `undone`. There is no `identity.patient_merge_moves` table and no `identity.patients.merged_into_patient_id` column.
 - **Reads follow the link:** the consent gate maps a live source to its kept record for `read_records` and `write_records` (the kept record's grants, break-glass and cover decide; a grant that names the source opens nothing; both records' deny directives apply), and the EHR, Lab and Pharmacy reads take `identity.patient_record_ids`. Identity's authorize refuses the source itself for every scope and purpose. Approve stays closed behind identity-api's `PATIENT_MERGE_APPROVE_ENABLED` (default off, 503 `MERGE_UNAVAILABLE`) until the reads of allergies, medicines, diagnoses, results, alerts and visits all follow the link, each pinned by a suite case (Ola's condition).
 - **The chart says so:** the chart summary answers `mergedRecords: { included, count }` and each row `fromMergedRecord`; the patient lookup and the open-patient card answer `mergedRecords` too.
 - **Refusals:** `MERGE_SOURCE_HAS_OPEN_ROUTED_ORDER` is dropped (nothing moves under another facility's work). New: `MERGE_CHAIN` (the source is the kept record of a live link), `MERGE_SOURCE_HELD` (a legal hold on the source), `MERGE_TARGET_DELETION_PENDING`, `MERGE_SOURCE_IN_CARE` (with `open`: what is still open on the source; nothing is closed automatically), and for undo `MERGE_NOT_MERGED` besides `MERGE_UNDO_EXPIRED`.
@@ -3775,7 +3775,7 @@ Audit:
 ### Depends on
 
 - ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (no refill notices).
-- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. (Corrected for ID-8b: a merge links and moves nothing, so there is no foreign-key coverage. Under Q9 notices name the kept record; 0208 leaves notices as they are, so naming the kept record is this package's work. Its migration applies before 0208, or is re-pinned to 0208's consent gate.)
+- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. (Corrected for ID-8b: a merge links and moves nothing, so there is no foreign-key coverage. Under Q9 notices name the kept record; 0173 leaves notices as they are, so naming the kept record is this package's work. Its migration applies before 0173, or is re-pinned to 0173's consent gate.)
 - Q128 A (owner decision, 19 Nov 2026).
 
 ### Target

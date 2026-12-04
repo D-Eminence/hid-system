@@ -134,6 +134,6 @@ export const PATIENT_EVIDENCE_QUERY = evidenceQuery('patient');
 /**
  * Params $1 the chart patient, $2/$3 keyset cursor, $4 the source kinds the
  * staff member may read. Sent through chartRecordSql (the chart patient alone
- * on a schema without 0208).
+ * on a schema without 0173).
  */
 export const STAFF_EVIDENCE_QUERY = evidenceQuery('staff');

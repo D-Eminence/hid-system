@@ -9,10 +9,10 @@ import { ListPatientMergesDto, RefusePatientMergeDto, RequestPatientMergeDto, Un
 import { PatientMergesService } from './patient-merges.service';
 
 /**
- * ID-8a (0207): merge requests at the X-Facility-ID facility, for healthcare
+ * ID-8a (0172): merge requests at the X-Facility-ID facility, for healthcare
  * operations (POST bodies carry `purpose`, GETs the X-Purpose-Of-Use header).
  * Every write needs an Idempotency-Key. Routes 1, 2, 3, 5 and 6 of the
- * contract; approve (4) and undo (7) are ID-8b's (0208) and answer 503
+ * contract; approve (4) and undo (7) are ID-8b's (0173) and answer 503
  * MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. The list and
  * the read take no fixed permission here: the
  * list's view decides (mine: identity.registration.write; facility:
@@ -68,7 +68,7 @@ export class PatientMergesController {
     return this.merges.cancel(mergeId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 
-  /** ID-8b (0208): link the source to the kept record; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
+  /** ID-8b (0173): link the source to the kept record; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
   @Post(':mergeId/approve')
   @HttpCode(200)
   @RequirePermissions('identity.registration.approve')
@@ -79,7 +79,7 @@ export class PatientMergesController {
     return this.merges.approve(mergeId, input, idempotencyKey, requireRequestContext(request, input.purpose));
   }
 
-  /** ID-8b (0208): unlink within 30 days; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
+  /** ID-8b (0173): unlink within 30 days; 503 MERGE_UNAVAILABLE while PATIENT_MERGE_APPROVE_ENABLED is off. */
   @Post(':mergeId/undo')
   @HttpCode(200)
   @RequirePermissions('identity.registration.approve')

@@ -299,16 +299,16 @@ const environmentSchema = z.object({
   // time, only once 0140 is applied: with it on, Identity refuses to start
   // while the table or one of its grants is missing (OpenPatientStartupCheck).
   STAFF_OPEN_PATIENT_ENABLED: booleanString,
-  // ID-8a (0207): merge requests and the review list (no merge until ID-8b,
-  // 0208). Off (the default): every /identity/patient-merges route answers
-  // 404. Turn it on only once 0207 is applied: with it on, Identity refuses to
-  // start while one of 0207's five functions or the runtime's EXECUTE on it
+  // ID-8a (0172): merge requests and the review list (no merge until ID-8b,
+  // 0173). Off (the default): every /identity/patient-merges route answers
+  // 404. Turn it on only once 0172 is applied: with it on, Identity refuses to
+  // start while one of 0172's five functions or the runtime's EXECUTE on it
   // is missing (PatientMergeStartupCheck). 'true' or 'false' only; any other
   // value refuses to boot.
   PATIENT_MERGE_REQUESTS_ENABLED: booleanString,
-  // ID-8b (0208): approve and undo carry out the merge (a link) and unlink it.
+  // ID-8b (0173): approve and undo carry out the merge (a link) and unlink it.
   // Off (the default): both routes answer 503 MERGE_UNAVAILABLE with a denied
-  // audit row, as in ID-8a. Turn it on last, only once 0208, the service
+  // audit row, as in ID-8a. Turn it on last, only once 0173, the service
   // reads and both suites are green on the integrated build: with it on,
   // Identity refuses to start while identity.approve_patient_merge,
   // identity.undo_patient_merge or the runtime's EXECUTE on either is missing

@@ -77,16 +77,16 @@ export interface HidEnvironmentConfig {
   readonly staffOpenPatientEnabled: boolean;
   // Off unless HID_PATIENT_MERGE_REQUESTS_ENABLED=true at synth time:
   // identity-api then serves the merge requests and the review list (ID-8a,
-  // 0207). Synthesize true only once 0207 and its grants are applied:
-  // identity-api refuses to start while the runtime cannot execute 0207's five
+  // 0172). Synthesize true only once 0172 and its grants are applied:
+  // identity-api refuses to start while the runtime cannot execute 0172's five
   // functions, and the deploy rolls back. To roll back the feature, synthesize
   // false again (the routes then answer 404).
   readonly patientMergeRequestsEnabled: boolean;
   // Off unless HID_PATIENT_MERGE_APPROVE_ENABLED=true at synth time:
   // identity-api then carries out approve and undo of a merge request (ID-8b,
-  // 0208: a link, undone within 30 days). Synthesize true last, only once
-  // 0208, the reads that follow the link and both suites are green:
-  // identity-api refuses to start while the runtime cannot execute 0208's
+  // 0173: a link, undone within 30 days). Synthesize true last, only once
+  // 0173, the reads that follow the link and both suites are green:
+  // identity-api refuses to start while the runtime cannot execute 0173's
   // approve or undo, and the deploy rolls back. It does nothing while
   // patientMergeRequestsEnabled is false. To roll back, synthesize false again
   // (approve and undo then answer 503 MERGE_UNAVAILABLE).
@@ -215,9 +215,9 @@ export interface EnvironmentSettings {
   staffFacilitySelectionMode?: string | undefined;
   /** HID_STAFF_OPEN_PATIENT_ENABLED: true or false (default false). SX-8, Release B. */
   staffOpenPatientEnabled?: string | undefined;
-  /** HID_PATIENT_MERGE_REQUESTS_ENABLED: true or false (default false). ID-8a, 0207. */
+  /** HID_PATIENT_MERGE_REQUESTS_ENABLED: true or false (default false). ID-8a, 0172. */
   patientMergeRequestsEnabled?: string | undefined;
-  /** HID_PATIENT_MERGE_APPROVE_ENABLED: true or false (default false). ID-8b, 0208. */
+  /** HID_PATIENT_MERGE_APPROVE_ENABLED: true or false (default false). ID-8b, 0173. */
   patientMergeApproveEnabled?: string | undefined;
 }
 

@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- ID-8a (0207): merge requests and the review list. Rollback-only, fictional
+-- ID-8a (0172): merge requests and the review list. Rollback-only, fictional
 -- values only. Every command runs as the Identity API's runtime role
 -- (hid_identity_api_runtime) in the staff context identity-api sets.
 --
@@ -54,7 +54,7 @@
 --      cancel, notes and vitals counted through the visits equal to the
 --      source's rows by patient, an inactive or held membership.
 begin;
--- The schema's owner, read from the catalogue (identity.patient_merges' owner: 0207 makes it the consent functions'
+-- The schema's owner, read from the catalogue (identity.patient_merges' owner: 0172 makes it the consent functions'
 -- owner), and whether it bypasses row-level security: relb_migrator (NOBYPASSRLS) in production, the acceptance run's
 -- own user (a superuser) in CI. No case names the role. 0142's restrictive policy hides a reading entered in error
 -- from every reader subject to row-level security, the owner included, so the moves leave it out; an owner that
@@ -274,7 +274,7 @@ begin
   return jsonb_build_object('rows', answer);
 exception when others then
   get stacked diagnostics state = returned_sqlstate, message = message_text, detail = pg_exception_detail;
-  -- 0207's refusals carry JSON; any other error's DETAIL (a foreign key's, say) is kept as text.
+  -- 0172's refusals carry JSON; any other error's DETAIL (a foreign key's, say) is kept as text.
   begin
     return jsonb_build_object('error', state || ' ' || message, 'detail', nullif(detail, '')::jsonb);
   exception when invalid_text_representation then
@@ -303,7 +303,7 @@ $f$;
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception '0207 suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
+    raise exception '0172 suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
   end if;
   perform set_config('m207.passed', (coalesce(nullif(current_setting('m207.passed', true), ''), '0')::integer + 1)::text, true);
 end
@@ -621,7 +621,7 @@ select pg_temp.expect('8a no marker is left behind', '0',
 select set_config('app.actor_subject', '', true), set_config('app.membership_id', '', true),
   set_config('app.facility_id', '', true), set_config('app.purpose_of_use', '', true);
 \if :m207_owner_bypasses_rls
-\echo '0207 merge requests suite: 8b not run: the owner bypasses row-level security, so it reads every row with or without 0145''s marker'
+\echo '0172 merge requests suite: 8b not run: the owner bypasses row-level security, so it reads every row with or without 0145''s marker'
 \else
 set local role :"m207_owner";
 select pg_temp.expect('8b outside the marker the owner reads no note, vital, diagnosis, prescription, lab request, document or allergy',
@@ -914,5 +914,5 @@ select pg_temp.expect('10p no marker is left behind by these either', '0',
   (select count(*)::text from ehr.unknown_patient_cancel_scans scan where scan.backend_pid = pg_backend_pid()));
 
 select current_setting('m207.passed') as passed \gset
-\echo '0207 merge requests suite: ' :passed ' cases passed'
+\echo '0172 merge requests suite: ' :passed ' cases passed'
 rollback;

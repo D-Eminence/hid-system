@@ -180,10 +180,10 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
-  // ID-8a (merge requests and the review list), number provisional (given at integration, in release order: #258), unsigned.
-  ['0207_patient_merge_requests.sql', 'a6b5a31db7520f87947a7cb4db7be6cc5de8a11fb6527c259defaefbd54272e7'],
-  // ID-8b (a merge links two records), number provisional (given at integration, in release order: #258), unsigned.
-  ['0208_patient_merge_link.sql', 'b6202127a7067494e949e8d1d8d65b53f7766b7f69dbde66268a959fe242497d'],
+  // ID-8a (merge requests and the review list), 0172 in release J (#258), unsigned.
+  ['0172_patient_merge_requests.sql', 'f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197'],
+  // ID-8b (a merge links two records), 0173 in release J (#258), unsigned.
+  ['0173_patient_merge_link.sql', '3812927dd353e78bbd97b9f3a3267272b8e15514cfcbc8d6a90488d11b3d0a40'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

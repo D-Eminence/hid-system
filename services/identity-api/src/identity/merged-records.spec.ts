@@ -8,7 +8,7 @@ import type { IdentityProvider } from './identity.types';
 import { MERGED_RECORDS_SQL, MergedRecordsReader, NO_MERGED_RECORDS, PATIENT_RECORD_IDS_PRESENT_SQL } from './merged-records';
 import { PostgresIdentityProvider } from './postgres-identity.provider';
 
-// ID-8b (0208): the patient header's line "includes records from a merged
+// ID-8b (0173): the patient header's line "includes records from a merged
 // record". identity.patient_record_ids(p) answers p and its live sources only
 // while the session's own gate allows read_records on p, so the count is what
 // the chart shows; the database suites
@@ -38,7 +38,7 @@ function client(present: boolean | Error, merged: unknown = 0) {
   return { query, client: { query } as unknown as PoolClient };
 }
 
-describe('MergedRecordsReader (ID-8b, 0208)', () => {
+describe('MergedRecordsReader (ID-8b, 0173)', () => {
   it('reads the count through identity.patient_record_ids, once the helper is there, and asks for it only until it is',
     async () => {
       const reader = new MergedRecordsReader();
@@ -58,7 +58,7 @@ describe('MergedRecordsReader (ID-8b, 0208)', () => {
     expect(MERGED_RECORDS_SQL).not.toContain('patient_merges');
   });
 
-  it('before 0208: nothing merged in, and the next read asks again', async () => {
+  it('before 0173: nothing merged in, and the next read asks again', async () => {
     const reader = new MergedRecordsReader();
     const { query, client: pool } = client(false, 5);
     await expect(reader.read(pool, patientId)).resolves.toEqual(NO_MERGED_RECORDS);
@@ -81,7 +81,7 @@ describe('MergedRecordsReader (ID-8b, 0208)', () => {
   });
 });
 
-describe('PostgresIdentityProvider.mergedRecords (ID-8b, 0208)', () => {
+describe('PostgresIdentityProvider.mergedRecords (ID-8b, 0173)', () => {
   it('reads as the member at the facility with the request\'s purpose, read-only', async () => {
     const { client: pool } = client(true, 1);
     const withTransaction = jest.fn(async (_context: DataAccessContext, work: (c: PoolClient) => Promise<unknown>,
@@ -92,7 +92,7 @@ describe('PostgresIdentityProvider.mergedRecords (ID-8b, 0208)', () => {
   });
 });
 
-describe('IdentityService.lookupPatient: the header\'s mergedRecords (ID-8b, 0208)', () => {
+describe('IdentityService.lookupPatient: the header\'s mergedRecords (ID-8b, 0173)', () => {
   const patient = { id: patientId, hidCode: 'HID-QX7K2M', firstName: 'Ada', lastName: 'Fictional', fullName: 'Ada Fictional',
     dateOfBirth: '1991-04-05', gender: 'female', rowVersion: 3, ninVerified: true, recordKind: 'standard' as const };
   const allow = { allowed: true, patientId, facilityId, membershipId, scope: 'read_records' as const,

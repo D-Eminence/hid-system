@@ -1,7 +1,7 @@
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 
 /*
- * ID-8b (0208, provisional): a merge links two records. The source's rows
+ * ID-8b (0173): a merge links two records. The source's rows
  * stay on the source; while the link is live (identity.patient_merges,
  * status 'merged') the chart of the record kept (the target) reads them too,
  * through identity.patient_record_ids(p): [p] followed by the live sources
@@ -20,8 +20,8 @@ import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
  * subquery's rows (uuid = uuid[], 42883). A statement that needs the ids
  * twice reads them from a materialized CTE holding that one call.
  *
- * A schema without 0208 has no such function and can hold no link (only
- * 0208's approve writes one). Pharmacy asks for it as it asks for its other
+ * A schema without 0173 has no such function and can hold no link (only
+ * 0173's approve writes one). Pharmacy asks for it as it asks for its other
  * optional database functions (0133's and ORD-4's own-work readers, the work
  * list's 0133 statement): the read runs in a
  * savepoint, and a schema without the function (42883) rolls back to it and
@@ -49,14 +49,14 @@ export function chartRecordIds(parameter: number): string {
   return `(select ${PATIENT_RECORD_IDS_FUNCTION}($${parameter}::uuid))::uuid[]`;
 }
 
-/** The same statement on a schema without 0208: the chart patient alone. */
+/** The same statement on a schema without 0173: the chart patient alone. */
 export function ownRecordOnly(sql: string): string {
   return sql.replace(RECORD_IDS_CALL, (_call, parameter: string) => `(select array[${parameter}::uuid])::uuid[]`);
 }
 
 /**
  * Runs a chart read written with chartRecordIds, in a savepoint in the
- * caller's transaction. On a schema without 0208 (42883) it rolls back to the
+ * caller's transaction. On a schema without 0173 (42883) it rolls back to the
  * savepoint and runs ownRecordOnly(sql) instead; a statement with no helper
  * call, and any other failure, is passed on unchanged.
  */

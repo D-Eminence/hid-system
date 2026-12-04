@@ -379,8 +379,8 @@ drop function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text,
   ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean);
 drop table ehr.ed_attendance_events, ehr.ed_attendances;
 drop function ehr.ed_attendance_events_immutable();
--- On a build with 0208 (ID-8b), 0163 pins 0145's decide_unknown_patient, which 0208 replaced: put 0145's body back for
--- this transaction (0208's two edits reversed, checked by 0145's md5).
+-- On a build with 0173 (ID-8b), 0163 pins 0145's decide_unknown_patient, which 0173 replaced: put 0145's body back for
+-- this transaction (0173's two edits reversed, checked by 0145's md5).
 do $$
 declare
   decide constant regprocedure := 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text)';
@@ -391,7 +391,7 @@ begin
   end if;
   select proc.prosrc into body from pg_proc proc where proc.oid = decide;
   body := replace(body, $b$   for update;
-  -- 0208 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
+  -- 0173 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
   -- after the row lock, which approve takes too, so a merge approved meanwhile is seen.
   if found and exists (select 1 from identity.patient_merges merge_row
                         where merge_row.source_patient_id = record_row.patient_id and merge_row.status = 'merged') then

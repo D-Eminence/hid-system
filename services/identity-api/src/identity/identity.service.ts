@@ -93,7 +93,7 @@ export class IdentityService {
       await this.record(context, 'identity.patient.lookup', 'denied', patient.id, purpose, { lookupResult: result });
       throw new ForbiddenException('Patient access is not authorized');
     }
-    // ID-8b (0208): the header's line "includes records from a merged record",
+    // ID-8b (0173): the header's line "includes records from a merged record",
     // read only now that the decision allows; a failed read fails the lookup
     // (its own failure row), never a header that hides merged rows.
     let mergedRecords: MergedRecords = { ...NO_MERGED_RECORDS };
@@ -127,7 +127,7 @@ export class IdentityService {
         ninStatus: ninStatusOf(patient.ninVerified),
         // ID-7 (0145): an unknown record's first and last names are placeholders.
         recordKind: patient.recordKind ?? 'standard',
-        // ID-8b (0208): whether this chart includes records merged into it (never their ids).
+        // ID-8b (0173): whether this chart includes records merged into it (never their ids).
         mergedRecords: { included: mergedRecords.included, count: mergedRecords.count },
       },
       authorization: {

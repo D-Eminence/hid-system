@@ -174,7 +174,7 @@ describe('ID-8b: the helper and its fallback (shared/patient-record-ids.ts)', ()
     for (const bad of [0, -1, 1.5, Number.NaN]) expect(() => chartRecordIds(bad)).toThrow();
   });
 
-  it('on a schema without 0208 replaces each call with the chart patient alone, keeping its parameter', () => {
+  it('on a schema without 0173 replaces each call with the chart patient alone, keeping its parameter', () => {
     for (const [, sql, parameter] of LINKED_READS) {
       const own = ownRecordOnly(sql);
       expect(own).not.toContain('identity.patient_record_ids');
@@ -332,7 +332,7 @@ describe('ID-8b: Ola\'s condition in the EHR\'s own reads', () => {
       expect(sql).not.toContain('patient_record_ids');
       expect(values).toEqual([T]);
     }
-    // The allergy lock stays the chart patient's (approve takes both records' locks, 0208).
+    // The allergy lock stays the chart patient's (approve takes both records' locks, 0173).
     const locks = (client.query.mock.calls as [string, unknown[]][]).filter(([sql]) => sql.includes('ehr.allergy:'));
     expect(locks.map(([, values]) => values)).toEqual([[T]]);
   });

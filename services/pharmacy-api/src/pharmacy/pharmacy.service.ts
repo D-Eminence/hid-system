@@ -219,7 +219,7 @@ export const WORK_LIST_QUERY_0133 = `with withdrawn as materialized (select x.wo
  * or null), $4 rows to read. Row-level security (pharmacy_imports_read, 0023)
  * applies as well; the facility filter matches the
  * pharmacy_imported_medication_patient_idx index. A cursor that is not one of
- * this patient's records here answers an empty page. ID-8b (0208): the
+ * this patient's records here answers an empty page. ID-8b (0173): the
  * patient is the chart's, so the records are those of the chart's record ids
  * (identity.patient_record_ids, called once, from the materialized `chart`
  * CTE), in the page and in the cursor's lookup alike: an import of a record
@@ -1347,7 +1347,7 @@ export class PharmacyService {
     const limit = query.limit ?? IMPORT_PAGE_DEFAULT;
     await this.authorize(query.patientId, context, 'read_records');
     return this.database.withTransaction(context, async (client) => {
-      // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone.
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
       const rows = (await queryChartRecords<ImportRow>(client, PATIENT_IMPORTS_QUERY,
         [query.patientId, context.facilityId, query.cursor ?? null, limit + 1])).rows;
       const page = rows.filter((row) => row.facility_id === context.facilityId && (row.patient_id === query.patientId

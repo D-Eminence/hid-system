@@ -578,7 +578,7 @@ try {
   // mirror of a close on the waiting list.
   evidence.checks.ed_board_runtime = JSON.parse(command('exact-role emergency department board',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-ed-board-runtime.mjs')], workflowEnvironment));
-  // 0207 and 0208 (ID-8a, ID-8b; Ola's condition): a merge request and its approve (refused while the source is in
+  // 0172 and 0173 (ID-8a, ID-8b; Ola's condition): a merge request and its approve (refused while the source is in
   // care), the kept record's chart reading the source's rows through the link as each service's exact runtime role
   // (the allergy gate, duplicate medicines, current medicines with pharmacy progress, problems, latest vitals, open
   // lab requests, Lab's released result, the visit list, the per-visit reads and emergency mode, each audited with

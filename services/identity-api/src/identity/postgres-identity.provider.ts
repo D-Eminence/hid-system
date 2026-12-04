@@ -33,7 +33,7 @@ export const RECORD_KIND_SQL = 'select identity.patient_record_kind($1::uuid) as
  * The consent gate's answer and, in the same statement, whether the patient
  * is a merged record.
  *
- * ID-8b (0208): approve sets the source of a merge to status 'merged'. Its
+ * ID-8b (0173): approve sets the source of a merge to status 'merged'. Its
  * chart is then reached only through the kept record: the link shows the
  * source's rows on the kept record's chart, under the kept record's basis.
  * So a merged record is never authorized itself, for any scope or purpose,
@@ -45,7 +45,7 @@ export const RECORD_KIND_SQL = 'select identity.patient_record_kind($1::uuid) as
  * The status is read under the session's row security, as the member at the
  * facility: the merged row is visible to a member who may read the kept
  * record (through the link) and to a member with a registration permission
- * here. Where it is not visible, the gate alone decides, and 0208's gate
+ * here. Where it is not visible, the gate alone decides, and 0173's gate
  * answers a merged record on the kept record's basis, never on a grant that
  * names the merged record. Other statuses are not read here: they decide as
  * before.
@@ -65,7 +65,7 @@ interface GrantRow {
 export class PostgresIdentityProvider implements IdentityProvider {
   /** Once 0145 is seen it stays (a migration is never undone); before that, each read asks again. */
   private recordKindPresent = false;
-  /** ID-8b (0208): the header's merged-records read (asks whether the helper exists until it does). */
+  /** ID-8b (0173): the header's merged-records read (asks whether the helper exists until it does). */
   private readonly mergedRecordsReader = new MergedRecordsReader();
 
   constructor(private readonly database: DatabaseService) {}
@@ -110,9 +110,9 @@ export class PostgresIdentityProvider implements IdentityProvider {
   }
 
   /**
-   * ID-8b (0208): read as the member at the facility with the request's
+   * ID-8b (0173): read as the member at the facility with the request's
    * purpose (identity.patient_record_ids checks the same gate the decision
-   * did); before 0208, nothing merged in.
+   * did); before 0173, nothing merged in.
    */
   async mergedRecords(patientId: string, context: DataAccessContext): Promise<MergedRecords> {
     return this.database.withTransaction(context, (client) => this.mergedRecordsReader.read(client, patientId),
@@ -132,7 +132,7 @@ export class PostgresIdentityProvider implements IdentityProvider {
           request.purpose,
         ],
       );
-      // ID-8b (0208): a merged record (the source of a live link) is refused
+      // ID-8b (0173): a merged record (the source of a live link) is refused
       // here, with no grant read: see AUTHORIZATION_GATE_SQL.
       if (policyResult.rows[0]?.merged === true) return this.refused(request);
       const allowed = policyResult.rows[0]?.allowed === true;

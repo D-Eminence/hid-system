@@ -85,7 +85,7 @@ function linkedRow(table: string, row: Record<string, unknown>, lockPatientAt: n
 
 const writes = (calls: Call[], table: string) => calls.filter((call) => new RegExp(`^\\s*update ehr\\.${table}`).test(call.sql));
 const inserts = (calls: Call[]) => calls.filter((call) => /insert into ehr\./.test(call.sql));
-/** The statements that opened a named correction for the transaction (0208's gate): app.merged_record_correction. */
+/** The statements that opened a named correction for the transaction (0173's gate): app.merged_record_correction. */
 const correctionSettings = (calls: Call[]) => calls.filter((call) => /app\.merged_record_correction/.test(call.sql));
 
 describe('ID-8b, Q1: the helpers', () => {
@@ -376,7 +376,7 @@ describe('ID-8b, Q1 (5) and F15: end a linked record\'s visit from the kept reco
   });
 });
 
-describe('ID-8b, Q1 and 0208: app.merged_record_correction, set only for a named correction of a linked record\'s row', () => {
+describe('ID-8b, Q1 and 0173: app.merged_record_correction, set only for a named correction of a linked record\'s row', () => {
   const reason = 'Recorded on the wrong record before the merge';
   const noRoutes = () => ({ summaries: jest.fn(async () => new Map()), summary: jest.fn(async () => null),
     crossFacilityOrdersEnabled: async () => false });

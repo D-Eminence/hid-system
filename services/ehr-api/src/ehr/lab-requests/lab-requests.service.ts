@@ -376,7 +376,7 @@ export class LabRequestsService {
           ? this.recordPatient(await correctionRecordPatient(client, 'lab_requests', requestId, patientId,
             context.facilityId, encounterId))
           : patientId;
-        // "Cancel" of a linked record's request: 0208's gate lets this transaction write that record (nothing
+        // "Cancel" of a linked record's request: 0173's gate lets this transaction write that record (nothing
         // for the chart patient's own row). Before the lock, where the row policy for updates applies.
         if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         // EHR-C8a: on a visit entered in error a lab request can only be put

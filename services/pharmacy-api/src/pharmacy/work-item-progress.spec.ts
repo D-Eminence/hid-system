@@ -303,7 +303,7 @@ describe('POST pharmacy/work-items/progress (ORD-3)', () => {
   it('reads this facility\'s own work only, read-only, under row-level security', () => {
     expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.order_route_id is null/);
     expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.facility_id=\$2::uuid/);
-    // ID-8b (0208): the chart patient's record ids (its own and a record linked to it by a merge), called once.
+    // ID-8b (0173): the chart patient's record ids (its own and a record linked to it by a merge), called once.
     expect(WORK_ITEM_PROGRESS_QUERY).toMatch(/w\.patient_id=any\(\(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\]\)/);
     expect(WORK_ITEM_PROGRESS_QUERY).not.toMatch(/\b(insert|update|delete|for update|for share)\b/i);
   });
@@ -546,7 +546,7 @@ describe('ORD-12: refills in the prescriber\'s progress', () => {
 });
 
 /*
- * ID-8b (0208): ehr-api asks about the chart patient, whose chart lists the
+ * ID-8b (0173): ehr-api asks about the chart patient, whose chart lists the
  * prescriptions of a record linked to it by a merge. The statement reads the
  * chart's record ids (identity.patient_record_ids, once), so such a
  * prescription answers its own progress, never 'not_received': dispensed with
@@ -609,7 +609,7 @@ describe('ID-8b: progress of a prescription of a record linked to the chart', ()
       sourcePatientIds: [source] });
   });
 
-  it('on a schema without 0208 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+  it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
     const { service, query } = build();
     const missing = Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
     const fallback = WORK_ITEM_PROGRESS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',

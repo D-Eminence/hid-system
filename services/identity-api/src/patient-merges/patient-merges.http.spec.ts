@@ -17,7 +17,7 @@ import { PatientMergesModule } from './patient-merges.module';
 import { encodePatientMergeCursor, PATIENT_MERGE_DEADLOCK_PAUSE_MS, PATIENT_MERGE_DEADLOCK_RETRIES, type PatientMergeItem,
   PatientMergesService } from './patient-merges.service';
 
-// ID-8a (0207): the seven routes through the real PatientMergesModule (its
+// ID-8a (0172): the seven routes through the real PatientMergesModule (its
 // controller, service, start-up check and its own wiring of
 // PatientMergesOffMiddleware), SecurityGuard, AuditInterceptor and main.ts's
 // pipe and filter. Only DatabaseService and AuditService, which AppModule's
@@ -62,7 +62,7 @@ const APPROVER = ['identity.registration.write', 'identity.registration.approve'
 const databaseError = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(message), { code, ...extra });
 
-describe('merge requests over HTTP (ID-8a, 0207)', () => {
+describe('merge requests over HTTP (ID-8a, 0172)', () => {
   const original = { ...process.env };
   let app: INestApplication | undefined;
   const handlers: Record<string, (values: unknown[]) => unknown> = {};
@@ -202,7 +202,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
             targetMatchRef: matchRef, reason: 'Identified by family at the bedside today',
             purpose: 'healthcare-operations' })]);
         // The pairing (contract: a direct-care search's matchRef, resolved whatever the request's own purpose): the
-        // request runs under healthcare-operations and hands the ref to 0207, which reads it as direct-care; Identity
+        // request runs under healthcare-operations and hands the ref to 0172, which reads it as direct-care; Identity
         // never asks 0132's resolver, which answers only a ref of the session's purpose.
         expect(call?.purpose).toBe('healthcare-operations');
         expect(sqlCalls('resolve_patient_search_ref')).toEqual([]);
@@ -275,7 +275,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
         expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(PERSONAL);
       });
 
-    it('answers a database without 0207 503 MERGE_UNAVAILABLE and writes no refusal row', async () => {
+    it('answers a database without 0172 503 MERGE_UNAVAILABLE and writes no refusal row', async () => {
       await boot();
       handlers['identity.request_patient_merge'] = () => { throw databaseError('42883', 'function does not exist'); };
       const answer = await post('').send(requestBody);
@@ -485,7 +485,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
   });
 
   describe('POST :mergeId/approve and :mergeId/undo (ID-8b)', () => {
-    it('answer 503 MERGE_UNAVAILABLE while 0208 is absent, with a denied row; nothing is called', async () => {
+    it('answer 503 MERGE_UNAVAILABLE while 0173 is absent, with a denied row; nothing is called', async () => {
       await boot();
       as(APPROVER);
       handlers['proc.proname = $1'] = () => ({ rows: [{ present: false }] });
@@ -503,7 +503,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
       expect(database.withTransaction).not.toHaveBeenCalled();
     });
 
-    it('still answer 503 when 0208 is there (this image does not call it), and need the approver, the key and the body', async () => {
+    it('still answer 503 when 0173 is there (this image does not call it), and need the approver, the key and the body', async () => {
       await boot();
       handlers['proc.proname = $1'] = () => ({ rows: [{ present: true }] });
       const desk = await post(`/${mergeId}/approve`).send({ expectedVersion: 1, purpose: 'healthcare-operations' });
@@ -522,7 +522,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
     });
   });
 
-  describe('POST :mergeId/approve and :mergeId/undo with PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0208)', () => {
+  describe('POST :mergeId/approve and :mergeId/undo with PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0173)', () => {
     const approveBody = { expectedVersion: 1, purpose: 'healthcare-operations' };
     const undoBody = { expectedVersion: 2, reason: 'Merged the wrong record at the desk', purpose: 'healthcare-operations' };
     const merged = (overrides: Partial<PatientMergeItem> = {}) => item({ status: 'merged', version: 2,
@@ -652,7 +652,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
         expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(PERSONAL);
       });
 
-    it('approve: the care check unavailable, a database without 0208 or a lost grant is 503 with no refusal row', async () => {
+    it('approve: the care check unavailable, a database without 0173 or a lost grant is 503 with no refusal row', async () => {
       await boot('true', 'true');
       as(APPROVER);
       for (const error of [databaseError('55000', 'MERGE_CARE_CHECK_UNAVAILABLE', { detail: 'ehr.appointments is not readable' }),
@@ -731,7 +731,7 @@ describe('merge requests over HTTP (ID-8a, 0207)', () => {
       expect([replay.body.replayed, replay.body.grantsClosed, replay.body.requestsClosed]).toEqual([true, 2, 1]);
     });
 
-    it('undo: an answer without counts (an older 0208) says 0, never undefined; a malformed count says 0', async () => {
+    it('undo: an answer without counts (an older 0173) says 0, never undefined; a malformed count says 0', async () => {
       await boot('true', 'true');
       as(APPROVER);
       handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),

@@ -11,7 +11,7 @@ import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/
 
 /*
  * Staff chat and the chart's recent results: every released current version,
- * with the correction reason. ID-8b (0208): the chart patient's results and,
+ * with the correction reason. ID-8b (0173): the chart patient's results and,
  * while a merge links a record to it, that record's too (the chart's record
  * ids, identity.patient_record_ids, called once, from the materialized `chart`
  * CTE; lab.context_allows still decides every row). Each row answers
@@ -139,7 +139,7 @@ export class PatientResultsService {
     if(!decision.allowed||decision.breakGlass||decision.patientId!==patientId||decision.facilityId!==context.facilityId
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
     return this.database.withTransaction(context,async client=>{
-      // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone.
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
       const rows=(await queryChartRecords<StaffLabRow>(client,STAFF_LAB_QUERY,[patientId,cursor])).rows;
       const page=rows.slice(0,200);
       const records=page.map(({patientId:_rowPatientId,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true}));

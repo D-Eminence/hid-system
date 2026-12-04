@@ -25,7 +25,7 @@ export const OPEN_PATIENT_MESSAGES = {
 
 /**
  * The card a restore carries: a 0132 search card's fields, with no full
- * Health ID and no matchRef, and (ID-8b, 0208) whether the chart includes
+ * Health ID and no matchRef, and (ID-8b, 0173) whether the chart includes
  * records merged into it, as the patient lookup answers it.
  */
 export interface OpenPatientCard {
@@ -178,7 +178,7 @@ type StaffSignIn = ActorContext & { sessionId: string };
 @Injectable()
 export class OpenPatientService {
   private readonly logger = new Logger(OpenPatientService.name);
-  /** ID-8b (0208): the card's merged-records read, in the card's own transaction. */
+  /** ID-8b (0173): the card's merged-records read, in the card's own transaction. */
   private readonly mergedRecords = new MergedRecordsReader();
 
   constructor(

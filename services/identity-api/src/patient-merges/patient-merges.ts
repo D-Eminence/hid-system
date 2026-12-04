@@ -3,13 +3,13 @@ import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 
 /**
- * ID-8a (0207): merge requests and the review list. A member asks to merge
+ * ID-8a (0172): merge requests and the review list. A member asks to merge
  * this facility's unknown (ID-7) or NIN Not Verified record that nobody signs
  * in to into the record behind their own direct-care search matchRef; an
  * approver refuses, the member who asked cancels.
  * PATIENT_MERGE_REQUESTS_ENABLED switches the routes on.
  *
- * ID-8b (0208): approve links the source to the kept record (nothing moves:
+ * ID-8b (0173): approve links the source to the kept record (nothing moves:
  * the source's rows stay on it, and the reads follow the link), and undo
  * unlinks it within 30 days. PATIENT_MERGE_APPROVE_ENABLED switches the two
  * commands on; while it is off they answer 503 MERGE_UNAVAILABLE, as in ID-8a.
@@ -25,7 +25,7 @@ export function patientMergeApproveEnabled(): boolean {
   return getEnvironment().PATIENT_MERGE_APPROVE_ENABLED;
 }
 
-/** The five functions 0207 grants to the Identity runtime. */
+/** The five functions 0172 grants to the Identity runtime. */
 export const PATIENT_MERGE_FUNCTIONS = Object.freeze([
   'identity.request_patient_merge(uuid,text,text,text,text)',
   'identity.list_patient_merges(text,text,integer,timestamp with time zone,uuid)',
@@ -35,7 +35,7 @@ export const PATIENT_MERGE_FUNCTIONS = Object.freeze([
 ] as const);
 
 /**
- * ID-8b's two commands (0208), by name: while PATIENT_MERGE_APPROVE_ENABLED is
+ * ID-8b's two commands (0173), by name: while PATIENT_MERGE_APPROVE_ENABLED is
  * off, approve and undo only ask whether the command of this name exists (for
  * the denied row) and answer 503 MERGE_UNAVAILABLE.
  */
@@ -45,10 +45,10 @@ export const PATIENT_MERGE_ID8B_FUNCTIONS = Object.freeze({
 } as const);
 
 /**
- * ID-8b's two commands (0208) with their argument lists, in order: the one
+ * ID-8b's two commands (0173) with their argument lists, in order: the one
  * place they are written. The calls (patientMergeCommandSql and
  * patientMergeCommandValues) and the start-up check
- * (PATIENT_MERGE_ID8B_SIGNATURES) are made from it. They mirror 0207's cancel
+ * (PATIENT_MERGE_ID8B_SIGNATURES) are made from it. They mirror 0172's cancel
  * (approve: the merge, the version, the key and the request's SHA-256) and
  * refuse (undo: the same with the typed reason after the version).
  */
@@ -97,12 +97,12 @@ export function patientMergeStartupSql(signatures: readonly string[]): string {
 
 /**
  * The start-up check's one read with PATIENT_MERGE_APPROVE_ENABLED off:
- * EXECUTE on each of 0207's five functions, asked separately. For a missing
+ * EXECUTE on each of 0172's five functions, asked separately. For a missing
  * function the answer is null, never an error.
  */
 export const PATIENT_MERGE_STARTUP_SQL = patientMergeStartupSql(PATIENT_MERGE_FUNCTIONS);
 
-/** The same read with PATIENT_MERGE_APPROVE_ENABLED on: 0207's five, then approve and undo (0208). */
+/** The same read with PATIENT_MERGE_APPROVE_ENABLED on: 0172's five, then approve and undo (0173). */
 export const PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS = Object.freeze([...PATIENT_MERGE_FUNCTIONS,
   PATIENT_MERGE_ID8B_SIGNATURES.approve, PATIENT_MERGE_ID8B_SIGNATURES.undo] as const);
 export const PATIENT_MERGE_APPROVE_STARTUP_SQL = patientMergeStartupSql(PATIENT_MERGE_APPROVE_STARTUP_FUNCTIONS);
@@ -115,8 +115,8 @@ type StartupRow = Record<`function_${number}`, boolean | null>;
 
 /**
  * With PATIENT_MERGE_REQUESTS_ENABLED=true, Identity refuses to start unless
- * it has a definite answer that it may execute each of 0207's five functions,
- * and, with PATIENT_MERGE_APPROVE_ENABLED=true as well, 0208's approve and
+ * it has a definite answer that it may execute each of 0172's five functions,
+ * and, with PATIENT_MERGE_APPROVE_ENABLED=true as well, 0173's approve and
  * undo: the deploy then fails its health checks and rolls back, and the
  * running tasks keep serving. A failed read is tried again,
  * PATIENT_MERGE_STARTUP_ATTEMPTS times in all, PATIENT_MERGE_STARTUP_RETRY_MS
@@ -145,22 +145,22 @@ export class PatientMergeStartupCheck implements OnModuleInit {
         this.logger.warn({ event: 'identity.patient_merge.startup_check_unavailable', attempt });
         if (attempt >= PATIENT_MERGE_STARTUP_ATTEMPTS) {
           throw new Error(`PATIENT_MERGE_REQUESTS_ENABLED is true${approve ? ' (and PATIENT_MERGE_APPROVE_ENABLED)' : ''}, `
-            + `but whether ${approve ? '0207\'s and 0208\'s' : '0207\'s'} functions and grants are there `
+            + `but whether ${approve ? '0172\'s and 0173\'s' : '0172\'s'} functions and grants are there `
             + `could not be read after ${PATIENT_MERGE_STARTUP_ATTEMPTS} attempts: Identity does not start without that answer`);
         }
         await this.pause(PATIENT_MERGE_STARTUP_RETRY_MS);
       }
     }
     const missing = signatures.filter((_signature, index) => row?.[`function_${index}`] !== true);
-    const missing0207 = missing.filter((signature) => (PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
-    const missing0208 = missing.filter((signature) => !(PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
-    if (missing0207.length > 0) {
-      throw new Error(`PATIENT_MERGE_REQUESTS_ENABLED is true, but the Identity runtime cannot execute ${missing0207.join(', ')}: `
-        + 'apply migration 0207 and its grants, or set PATIENT_MERGE_REQUESTS_ENABLED=false');
+    const missing0172 = missing.filter((signature) => (PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
+    const missing0173 = missing.filter((signature) => !(PATIENT_MERGE_FUNCTIONS as readonly string[]).includes(signature));
+    if (missing0172.length > 0) {
+      throw new Error(`PATIENT_MERGE_REQUESTS_ENABLED is true, but the Identity runtime cannot execute ${missing0172.join(', ')}: `
+        + 'apply migration 0172 and its grants, or set PATIENT_MERGE_REQUESTS_ENABLED=false');
     }
-    if (missing0208.length > 0) {
-      throw new Error(`PATIENT_MERGE_APPROVE_ENABLED is true, but the Identity runtime cannot execute ${missing0208.join(', ')}: `
-        + 'apply migration 0208 and its grants, or set PATIENT_MERGE_APPROVE_ENABLED=false');
+    if (missing0173.length > 0) {
+      throw new Error(`PATIENT_MERGE_APPROVE_ENABLED is true, but the Identity runtime cannot execute ${missing0173.join(', ')}: `
+        + 'apply migration 0173 and its grants, or set PATIENT_MERGE_APPROVE_ENABLED=false');
     }
   }
 

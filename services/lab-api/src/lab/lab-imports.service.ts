@@ -33,7 +33,7 @@ const IMPORT_SELECT = `select id::text,patient_id::text,facility_id::text,source
 /**
  * One page of a chart's imported Lab evidence, newest received first: $1 the
  * chart patient, $2 the facility, $3 the cursor (the last import id of the
- * previous page, or null), $4 rows to read. ID-8b (0208): the chart's record
+ * previous page, or null), $4 rows to read. ID-8b (0173): the chart's record
  * ids (identity.patient_record_ids, called once, from the materialized `chart`
  * CTE), in the page and in the cursor's lookup alike, so an import of a record
  * linked to the chart by a merge is listed, and a cursor that is one of them
@@ -101,7 +101,7 @@ export class LabImportsService {
     const cursor = query.cursor ?? null;
     await this.authorize(patientId, context, 'read_records');
     return this.database.withTransaction(context, async (client) => {
-      // ID-8b: through the chart's linked records where the database has 0208, else the chart patient alone.
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
       const page = await queryChartRecords<ImportRow>(client, LAB_PATIENT_IMPORTS_QUERY,
         [patientId, context.facilityId, cursor, limit + 1]);
       const rows = page.rows.slice(0, limit);

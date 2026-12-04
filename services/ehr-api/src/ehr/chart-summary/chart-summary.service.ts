@@ -131,7 +131,7 @@ export interface ReleasedResult extends FromMergedRecord {
 /**
  * ID-8b: whether the chart includes the rows of records merged into it, and
  * how many such records are linked (0 and false where there is no link, or on
- * a schema without 0208).
+ * a schema without 0173).
  */
 export interface MergedRecords { included: boolean; count: number }
 export const NO_MERGED_RECORDS: MergedRecords = Object.freeze({ included: false, count: 0 }) as MergedRecords;
@@ -317,7 +317,7 @@ export class ChartSummaryService {
    * The EHR's own sections, inside the one authorized transaction (row-level
    * security applies), and the records linked to the chart (ID-8b): every
    * list reads through the link where the transaction's database has it
-   * (0208, as the transaction's opening statement found), else the chart
+   * (0173, as the transaction's opening statement found), else the chart
    * patient alone.
    */
   private async readLocal(client: PoolClient, context: DataAccessContext, patientId: string,

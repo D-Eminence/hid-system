@@ -51,7 +51,7 @@ function harness(options: {
   card?: Record<string, unknown>[] | Error;
   cleared?: { patient_id: string }[] | Error;
   audit?: Error;
-  /** ID-8b (0208): whether identity.patient_record_ids exists, and what the merged count read answers. */
+  /** ID-8b (0173): whether identity.patient_record_ids exists, and what the merged count read answers. */
   helper?: boolean;
   merged?: number | Error;
 } = {}) {
@@ -395,8 +395,8 @@ describe('OpenPatientService (SX-8, 0140)', () => {
           .toEqual(['dateOfBirth', 'fullName', 'healthIdLast4', 'mergedRecords', 'ninStatus', 'sex']);
       });
 
-    describe('ID-8b (0208): the card says whether the chart includes merged records', () => {
-      it('before 0208 (no helper): nothing merged in, and only the presence is asked after the card', async () => {
+    describe('ID-8b (0173): the card says whether the chart includes merged records', () => {
+      it('before 0173 (no helper): nothing merged in, and only the presence is asked after the card', async () => {
         const { service, statements } = harness({ read: [stored()], helper: false });
         await expect(service.restore(actor(), request)).resolves.toMatchObject({ state: 'restored',
           card: { mergedRecords: { included: false, count: 0 } } });
@@ -404,7 +404,7 @@ describe('OpenPatientService (SX-8, 0140)', () => {
           normalized(PATIENT_RECORD_IDS_PRESENT_SQL)]);
       });
 
-      it('with 0208: the count of live sources the session may read with the chart, read after the card as the member',
+      it('with 0173: the count of live sources the session may read with the chart, read after the card as the member',
         async () => {
           const { service, statements, contexts } = harness({ read: [stored({ purpose: 'emergency' })], helper: true,
             merged: 2 });

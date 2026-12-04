@@ -124,7 +124,7 @@ export class AllergiesService {
         }
         // The allergy's own patient (the chart patient's, or a linked record's): the lock and the update name it.
         const ownPatientId = visible.patientId;
-        // A linked record's allergy: 0208's gate lets this transaction write that record (nothing for the
+        // A linked record's allergy: 0173's gate lets this transaction write that record (nothing for the
         // chart patient's own allergy). Before the lock, where the row policy for updates applies.
         await beginMergedRecordCorrection(client, ownPatientId, patientId);
         const current = single(await find(client, ownPatientId, allergyId, true));

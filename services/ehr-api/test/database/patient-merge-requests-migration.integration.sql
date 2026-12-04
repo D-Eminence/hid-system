@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
--- 0207 (ID-8a): the migration file itself, run as written (psql \ir) the way
+-- 0172 (ID-8a): the migration file itself, run as written (psql \ir) the way
 -- the runner runs it inside its transaction. Rollback-only, apart from the
--- dblink extension below. On a migrated database 0207 has run already:
+-- dblink extension below. On a migrated database 0172 has run already:
 --   1. busy refusals, first, before this transaction locks any table: each
 --      lock the header declares (SHARE ROW EXCLUSIVE on identity.patients and
 --      identity.staff_facility_memberships, ACCESS SHARE on
@@ -14,7 +14,7 @@
 --      (ROW SHARE, EXCLUSIVE) it goes past its lock step and answers "already
 --      applied". Then the second session writes to
 --      identity.patients (ROW EXCLUSIVE, as a registration does): the file
---      tries for about 5 seconds and refuses with 55P03 "0207: ... stayed
+--      tries for about 5 seconds and refuses with 55P03 "0172: ... stayed
 --      busy for 5 seconds; nothing applied; run the release again at a
 --      quieter time"; while this transaction already holds another file's
 --      strong lock, it refuses at once ("... so it does not wait; ...").
@@ -23,18 +23,18 @@
 --   2. a second run answers "already applied" (55000) and changes nothing;
 --      a helper missing, or another identity function named like
 --      patient_merge, is a half state;
---   3. 0207 taken away for this transaction: a half state (the table alone),
+--   3. 0172 taken away for this transaction: a half state (the table alone),
 --      a changed pinned body (0132's resolver, 0145's marker test), a changed
 --      policy it reads through (a cancel-check policy, 0131's and 0130's owner
 --      reads, 0120's claims owner policy), a hid_ role a member of the
 --      clinical tables' owner, a changed 0132 table, a changed visit key of
 --      the notes or vitals, 0153 missing, and each ID-8b object already there
---      each refuse with 55000 and apply nothing; 0207 applies while a second
+--      each refuse with 55000 and apply nothing; 0172 applies while a second
 --      session holds every ehr., lab. and pharmacy. table, and
 --      identity.registration_cases and identity.outreach_health_id_claims, in
 --      ACCESS EXCLUSIVE (so the file locks none of them, not even for a
 --      moment), and refuses at once while that session holds
---      identity.patient_search_refs so; then 0207 applies: the table and the
+--      identity.patient_search_refs so; then 0172 applies: the table and the
 --      eleven functions; it takes no lock beyond its header's, holds every
 --      lock its header declares, and holds no lock at all on any ehr., lab. or
 --      pharmacy. table; a second run answers "already applied".
@@ -57,27 +57,27 @@ create extension dblink with schema public;
 
 begin;
 
-\set run0207 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0207_patient_merge_requests.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
+\set run0172 '\\set ON_ERROR_STOP off \\set ON_ERROR_ROLLBACK on \\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\ir ../../database/migrations/0172_patient_merge_requests.sql \\set QUIET off \\set ON_ERROR_ROLLBACK off \\set ON_ERROR_STOP on'
 
 -- A case: stops the suite at once when it fails. (Functions only until 1 is done: a temporary table or sequence
 -- would be a relation this transaction holds at ACCESS EXCLUSIVE.)
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $$
 begin
   if expected is distinct from coalesce(actual, 'null') then
-    raise exception '0207 migrations suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
+    raise exception '0172 migrations suite failed: %: expected [%] got [%]', case_name, expected, coalesce(actual, 'null');
   end if;
   perform nextval('pg_temp.m207_passed');
 end
 $$;
 -- The runner's test for a file's own busy refusal (dry-run-attempts.mjs).
 create function pg_temp.answer(sqlstate text, message text) returns text language sql immutable as $$
-  select case when sqlstate = '55P03' and message ~ '^0207: '
+  select case when sqlstate = '55P03' and message ~ '^0172: '
                    and message ~ '(so it does not wait|stayed busy for 5 seconds)(; nothing applied)?; run the release again at a quieter time$'
               then 'busy refusal: ' || substring(message from '(so it does not wait|stayed busy for 5 seconds)')
               when sqlstate = '00000' then 'applied'
               else sqlstate || ' ' || message end;
 $$;
--- What the file makes, in one line (ID-8b's approve and undo, 0208's, are not 0207's).
+-- What the file makes, in one line (ID-8b's approve and undo, 0173's, are not 0172's).
 create function pg_temp.made() returns text language sql as $$
   select (select count(*) from pg_class where oid = to_regclass('identity.patient_merges')) || ' table, '
       || (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
@@ -127,37 +127,37 @@ select pg_temp.made() as made_before \gset
 \set lc_table identity.patients \set lc_hold 'row exclusive' \set lc_case '1a2 identity.patients held in ROW EXCLUSIVE: busy at once'
 select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \gset
 :hold
-:run0207
+:run0172
 :check
 \set lc_table identity.patients \set lc_hold share \set lc_case '1a2 identity.patients held in SHARE: busy at once'
 :hold
-:run0207
+:run0172
 :check
 \set lc_table identity.staff_facility_memberships \set lc_hold 'row exclusive' \set lc_case '1a2 identity.staff_facility_memberships held in ROW EXCLUSIVE: busy at once'
 :hold
-:run0207
+:run0172
 :check
 \set lc_table identity.staff_facility_memberships \set lc_hold share \set lc_case '1a2 identity.staff_facility_memberships held in SHARE: busy at once'
 :hold
-:run0207
+:run0172
 :check
-select '55000 0207: already applied | ' || :'made_before' as lc_expected \gset
+select '55000 0172: already applied | ' || :'made_before' as lc_expected \gset
 \set lc_table identity.patients \set lc_hold 'row share' \set lc_case '1a2 identity.patients held in ROW SHARE: past the lock step'
 :hold
-:run0207
+:run0172
 :check
 \set lc_table identity.staff_facility_memberships \set lc_hold 'row share' \set lc_case '1a2 identity.staff_facility_memberships held in ROW SHARE: past the lock step'
 :hold
-:run0207
+:run0172
 :check
 \set lc_table identity.patient_search_refs \set lc_hold exclusive \set lc_case '1a2 identity.patient_search_refs held in EXCLUSIVE: past the lock step'
 :hold
-:run0207
+:run0172
 :check
 select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \gset
 \set lc_table identity.patient_search_refs \set lc_hold 'access exclusive' \set lc_case '1a2 identity.patient_search_refs held in ACCESS EXCLUSIVE: busy at once'
 :hold
-:run0207
+:run0172
 :check
 -- (The tables the file must not lock at all are in 3: here the file stops at "already applied" before it reads
 -- them.)
@@ -168,56 +168,56 @@ set local lock_timeout = default;
 select public.dblink_exec('m207_blocker', 'begin') as began \gset
 select public.dblink_exec('m207_blocker', 'lock table identity.patients in row exclusive mode') as blocked \gset
 select clock_timestamp() as busy_started \gset
-:run0207
-select pg_temp.expect('1b a write in flight on identity.patients: 0207 tries for 5 seconds, then refuses as the runner retries',
+:run0172
+select pg_temp.expect('1b a write in flight on identity.patients: 0172 tries for 5 seconds, then refuses as the runner retries',
   'busy refusal: stayed busy for 5 seconds | ' || :'made_before' || ' | waited',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | '
   || case when clock_timestamp() - :'busy_started'::timestamptz >= interval '4.5 seconds' then 'waited' else 'did not wait' end);
 savepoint holding;
 lock table ehr.catalog_versions in share mode;
-:run0207
+:run0172
 select pg_temp.made() as made_holding \gset
 rollback to savepoint holding;
-select pg_temp.expect('1c the same while this transaction holds an earlier file''s lock: 0207 refuses at once',
+select pg_temp.expect('1c the same while this transaction holds an earlier file''s lock: 0172 refuses at once',
   'busy refusal: so it does not wait | ' || :'made_before',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'made_holding');
 select public.dblink_exec('m207_blocker', 'rollback') as ended \gset
 select public.dblink_exec('m207_blocker', 'begin') as began \gset
 select public.dblink_exec('m207_blocker', 'lock table identity.staff_facility_memberships in row exclusive mode') as blocked \gset
-:run0207
+:run0172
 select pg_temp.expect('1d a write in flight on the memberships: the same refusal', 'busy refusal: stayed busy for 5 seconds | '
   || :'made_before', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 select public.dblink_exec('m207_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('m207_blocker') as disconnected \gset
 \else
-\echo '0207 migrations suite: dblink is not available on this server, so 1 (the busy refusals) is skipped'
+\echo '0172 migrations suite: dblink is not available on this server, so 1 (the busy refusals) is skipped'
 \endif
 
 -- 2. A second run.
 select pg_temp.made() as made_applied \gset
-select pg_temp.expect('2a 0207 is applied here', '1 table, 11 functions, 5 granted', :'made_applied');
-:run0207
-select pg_temp.expect('2b 0207 again: already applied, nothing changed', '55000 0207: already applied | ' || :'made_applied',
+select pg_temp.expect('2a 0172 is applied here', '1 table, 11 functions, 5 granted', :'made_applied');
+:run0172
+select pg_temp.expect('2b 0172 again: already applied, nothing changed', '55000 0172: already applied | ' || :'made_applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 savepoint s2;
 drop function identity.patient_merge_refusal(text, text, uuid, uuid, uuid);
-:run0207
+:run0172
 rollback to savepoint s2;
 select pg_temp.expect('2c a helper missing: a half state, not "already applied"',
-  '55000 0207: the schema is not in the reviewed state (part of 0207 is there); nothing applied',
+  '55000 0172: the schema is not in the reviewed state (part of 0172 is there); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 create function identity.patient_merge_extra() returns integer language sql as 'select 1';
-:run0207
+:run0172
 rollback to savepoint s2;
 select pg_temp.expect('2d another identity function named like patient_merge: a half state',
-  '55000 0207: the schema is not in the reviewed state (part of 0207 is there); nothing applied',
+  '55000 0172: the schema is not in the reviewed state (part of 0172 is there); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
--- 3. 0207 taken away for this transaction. On a build with 0208 (ID-8b), what 0207's run needs first, for this
--- transaction only: 0104's consent gate (0207 pins that body; 0208's is the same text with the effective patient of a
+-- 3. 0172 taken away for this transaction. On a build with 0173 (ID-8b), what 0172's run needs first, for this
+-- transaction only: 0104's consent gate (0172 pins that body; 0173's is the same text with the effective patient of a
 -- live link, the correction test for write_records on a live source, and the merged record's own deny directives in
 -- the cover branch, so 0104's is rebuilt from it and checked by its md5), and no approve or undo (ID-8b's objects,
--- which 0207 refuses). 0208's other objects name nothing 0207 checks.
+-- which 0172 refuses). 0173's other objects name nothing 0172 checks.
 do $$
 declare
   gate constant regprocedure := 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamp with time zone)';
@@ -232,22 +232,22 @@ begin
   drop function if exists identity.approve_patient_merge(uuid, bigint, text, text),
     identity.undo_patient_merge(uuid, bigint, text, text, text);
   select proc.prosrc into body from pg_proc proc where proc.oid = gate;
-  clause_start := strpos(body, E'\n    -- 0208 (ID-8b): write_records on a live source');
+  clause_start := strpos(body, E'\n    -- 0173 (ID-8b): write_records on a live source');
   clause_end := strpos(body, E'\n    )\n    and exists (\n      select 1\n      from identity.purpose_of_use_codes purpose');
   if clause_start > 0 and clause_end > clause_start then
     body := left(body, clause_start - 1) || substr(body, clause_end + length(E'\n    )'));
   end if;
-  clause_start := strpos(body, E'\n        -- 0208 (ID-8b): the cover tests');
-  clause_end := strpos(body, E'\n      )\n    )\n  -- 0208 (ID-8b): the effective patient');
+  clause_start := strpos(body, E'\n        -- 0173 (ID-8b): the cover tests');
+  clause_end := strpos(body, E'\n      )\n    )\n  -- 0173 (ID-8b): the effective patient');
   if clause_start > 0 and clause_end > clause_start then
     body := left(body, clause_start - 1) || substr(body, clause_end);
   end if;
   body := replace(body, 'directive.patient_id in (effective.patient_id, request_patient_id)',
     'directive.patient_id = request_patient_id');
   body := replace(body, 'effective.patient_id', 'request_patient_id');
-  body := regexp_replace(body, '\n  -- 0208 \(ID-8b\).*$', E'\n');
+  body := regexp_replace(body, '\n  -- 0173 \(ID-8b\).*$', E'\n');
   if md5(body) <> '732d11892dd4e27e1ff9093ae3b7de5a' then
-    raise exception '0207 migrations suite failed: 0104''s consent gate could not be rebuilt from 0208''s (md5 %)', md5(body);
+    raise exception '0172 migrations suite failed: 0104''s consent gate could not be rebuilt from 0173''s (md5 %)', md5(body);
   end if;
   execute format('create or replace function identity.has_active_consent_grant(request_patient_id uuid, '
     || 'request_subject text, request_membership_id uuid, request_facility_id uuid, request_action text, '
@@ -262,51 +262,51 @@ drop function identity.request_patient_merge(uuid, text, text, text, text),
   identity.patient_merge_source_state(uuid, uuid), identity.patient_merge_target(text, uuid, uuid, uuid),
   identity.patient_merge_items(uuid[], uuid), identity.patient_merge_refusal(text, text, uuid, uuid, uuid);
 drop table identity.patient_merges;
-select pg_temp.expect('3a the state before 0207, for this transaction', '0 table, 0 functions, 0 granted', pg_temp.made());
+select pg_temp.expect('3a the state before 0172, for this transaction', '0 table, 0 functions, 0 granted', pg_temp.made());
 savepoint s3;
 create table identity.patient_merges (id uuid);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3b a half state (its table alone) is refused, nothing applied',
-  '55000 0207: the schema is not in the reviewed state (part of 0207 is there); nothing applied | 0 table, 0 functions, 0 granted',
+  '55000 0172: the schema is not in the reviewed state (part of 0172 is there); nothing applied | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 create table identity.patient_merge_moves (id uuid);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3c an ID-8b object already there is refused, nothing applied',
-  '55000 0207: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
+  '55000 0172: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 do $$
 begin
   execute regexp_replace(pg_get_functiondef('identity.resolve_patient_search_ref(text,text)'::regprocedure),
     '\mselect\M', 'select /* changed */');
 end $$;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3d a body it mirrors changed (0132''s resolver) is refused, nothing applied',
-  '55000 0207: these bodies are not as 0001-0153 left them: identity.resolve_patient_search_ref(text,text) | '
+  '55000 0172: these bodies are not as 0001-0153 left them: identity.resolve_patient_search_ref(text,text) | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop policy vitals_cancel_check_read on ehr.vitals;
 create policy vitals_cancel_check_read on ehr.vitals for select using (true);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3e a cancel-check policy that is not 0145''s is refused, nothing applied',
-  '55000 0207: these policies are not as 0001-0153 left them: ehr.vitals.vitals_cancel_check_read | '
+  '55000 0172: these policies are not as 0001-0153 left them: ehr.vitals.vitals_cancel_check_read | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter table identity.patient_search_refs drop constraint patient_search_refs_mode_purpose_ck;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3f 0132''s purpose rules changed: refused, nothing applied',
-  '55000 0207: identity.patient_search_refs'' purpose, mode and 10-minute rules are not as 0132 left them | '
+  '55000 0172: identity.patient_search_refs'' purpose, mode and 10-minute rules are not as 0132 left them | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter table identity.patient_search_refs add column extra_note text;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g 0132''s table with another column: refused, nothing applied',
-  '55000 0207: these columns are not as 0001-0153 left them: identity.patient_search_refs has other columns | '
+  '55000 0172: these columns are not as 0001-0153 left them: identity.patient_search_refs has other columns | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
@@ -314,40 +314,40 @@ select pg_temp.expect('3g 0132''s table with another column: refused, nothing ap
 -- role is named: relb_migrator in production, the acceptance run's own user in CI.)
 select format('grant %I to hid_identity_runtime', pg_get_userbyid(relation.relowner))
   from pg_class relation where relation.oid = 'ehr.encounters'::regclass \gexec
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2a a hid_ role a member of the clinical tables'' owner (0145 D11''s premise): refused, nothing applied',
-  '55000 0207: the clinical tables are not as 0145 left them (one owner, row-level security forced, no hid_ role a member of the owner) | '
+  '55000 0172: the clinical tables are not as 0145 left them (one owner, row-level security forced, no hid_ role a member of the owner) | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter policy outreach_health_id_claims_owner on identity.outreach_health_id_claims using (false);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2b the outreach claims'' owner policy (D2''s claim check reads through it) changed: refused, nothing applied',
-  '55000 0207: these policies are not as 0001-0153 left them: identity.outreach_health_id_claims.outreach_health_id_claims_owner | '
+  '55000 0172: these policies are not as 0001-0153 left them: identity.outreach_health_id_claims.outreach_health_id_claims_owner | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter policy registration_cases_owner_read on identity.registration_cases using (true);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2c 0130''s registration_cases_owner_read changed: refused, nothing applied',
-  '55000 0207: these policies are not as 0001-0153 left them: identity.registration_cases.registration_cases_owner_read | '
+  '55000 0172: these policies are not as 0001-0153 left them: identity.registration_cases.registration_cases_owner_read | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter policy encounters_owner_read on ehr.encounters using (true);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2d 0131''s encounters_owner_read changed: refused, nothing applied',
-  '55000 0207: these policies are not as 0001-0153 left them: ehr.encounters.encounters_owner_read | '
+  '55000 0172: these policies are not as 0001-0153 left them: ehr.encounters.encounters_owner_read | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 -- A policy that names a column of its own table cannot be read without opening the table: it counts as changed (and
 -- the file does not open the table to find out).
 alter policy diagnoses_cancel_check_read on ehr.diagnoses using (patient_id is not null);
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2d2 a cancel-check policy that names its table''s column: refused, nothing applied',
-  '55000 0207: these policies are not as 0001-0153 left them: ehr.diagnoses.diagnoses_cancel_check_read | '
+  '55000 0172: these policies are not as 0001-0153 left them: ehr.diagnoses.diagnoses_cancel_check_read | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 do $$
@@ -355,41 +355,41 @@ begin
   execute regexp_replace(pg_get_functiondef('ehr.unknown_patient_cancel_scan_open()'::regprocedure),
     '\mselect exists\M', 'select /* changed */ exists');
 end $$;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2e 0145''s marker test changed: refused, nothing applied',
-  '55000 0207: these bodies are not as 0001-0153 left them: ehr.unknown_patient_cancel_scan_open() | '
+  '55000 0172: these bodies are not as 0001-0153 left them: ehr.unknown_patient_cancel_scan_open() | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter table identity.patients add column merged_into_patient_id uuid;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2f identity.patients.merged_into_patient_id (ID-8b) already there: refused, nothing applied',
-  '55000 0207: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
+  '55000 0172: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 create function identity.approve_patient_merge() returns integer language sql as 'select 1';
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2g an ID-8b approve function already there: refused, nothing applied',
-  '55000 0207: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
+  '55000 0172: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 create function identity.undo_patient_merge() returns integer language sql as 'select 1';
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2g2 an ID-8b undo function already there: refused, nothing applied',
-  '55000 0207: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
+  '55000 0172: an ID-8b object is already there; nothing applied | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop table ehr.clinician_recent_diagnoses;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2h 0153 not applied: refused, nothing applied',
-  '55000 0207: 0001-0153 must be applied first | 0 table, 0 functions, 0 granted',
+  '55000 0172: 0001-0153 must be applied first | 0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter table ehr.vitals drop constraint vitals_encounter_id_patient_id_facility_id_fkey;
-:run0207
+:run0172
 rollback to savepoint s3;
 select pg_temp.expect('3g2i the vitals'' reference to their visit dropped (D4 counts vitals through the visits): refused',
-  '55000 0207: ehr.clinical_notes'' or ehr.vitals'' reference to its visit is not as 0004 left it | '
+  '55000 0172: ehr.clinical_notes'' or ehr.vitals'' reference to its visit is not as 0004 left it | '
   || '0 table, 0 functions, 0 granted',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
@@ -415,8 +415,8 @@ select string_agg(format('%I.%I', namespace.nspname, relation.relname), ', ' ord
         or relation.oid in ('identity.registration_cases'::regclass, 'identity.outreach_health_id_claims'::regclass)) \gset
 select public.dblink_exec('m207_blocker', 'begin') as began \gset
 select public.dblink_exec('m207_blocker', 'lock table ' || :'held_tables' || ' in access exclusive mode nowait') as held \gset
-:run0207
-select pg_temp.expect('3g3a every ehr., lab. and pharmacy. table and the two read-through identity tables held in ACCESS EXCLUSIVE by another session: 0207 applies all the same',
+:run0172
+select pg_temp.expect('3g3a every ehr., lab. and pharmacy. table and the two read-through identity tables held in ACCESS EXCLUSIVE by another session: 0172 applies all the same',
   'applied | 1 table, 11 functions, 5 granted | held ' || :'held_count' || ' of ' || :'held_count',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | held '
   || (select count(*) from pg_locks held join pg_class relation on relation.oid = held.relation
@@ -431,7 +431,7 @@ select pg_temp.expect('3g3b that run is rolled back with its savepoint', '0 tabl
 select pg_temp.lock_hold('identity.patient_search_refs', 'access exclusive');
 savepoint holding;
 lock table ehr.catalog_versions in share mode;
-:run0207
+:run0172
 rollback to savepoint holding;
 select pg_temp.lock_release();
 select pg_temp.expect('3g3c identity.patient_search_refs held in ACCESS EXCLUSIVE: busy at once, nothing applied',
@@ -440,7 +440,7 @@ select pg_temp.expect('3g3c identity.patient_search_refs held in ACCESS EXCLUSIV
 select public.dblink_disconnect('m207_blocker') as disconnected \gset
 set local lock_timeout = default;
 \else
-\echo '0207 migrations suite: dblink is not available on this server, so 3g3 (no clinical table even for a moment) is skipped'
+\echo '0172 migrations suite: dblink is not available on this server, so 3g3 (no clinical table even for a moment) is skipped'
 \endif
 
 -- The locks the file adds, on tables that were there before it ran.
@@ -467,11 +467,11 @@ select pg_temp.expect('3h before the run this transaction holds no lock on any e
              where held.pid = pg_backend_pid() and held.locktype = 'relation'
                and namespace.nspname in ('ehr', 'lab', 'pharmacy')), ''));
 select pg_temp.record_locks('before');
-:run0207
+:run0172
 select pg_temp.record_locks('after');
-select pg_temp.expect('3i 0207 applies: the table, the eleven functions, five granted',
+select pg_temp.expect('3i 0172 applies: the table, the eleven functions, five granted',
   'applied | 1 table, 11 functions, 5 granted', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
-select pg_temp.expect('3j 0207 takes no lock beyond its header''s (on the tables that were there before it)', '',
+select pg_temp.expect('3j 0172 takes no lock beyond its header''s (on the tables that were there before it)', '',
   coalesce((select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
               from (select after_run.table_name, after_run.mode from locks_seen after_run
                      where after_run.label = 'after' and after_run.table_name <> 'identity.patient_merges'
@@ -496,12 +496,12 @@ select pg_temp.expect('3m the owner is the consent functions'' owner; no runtime
   (select pg_get_userbyid(relation.relowner) from pg_class relation where relation.oid = 'identity.patient_merges'::regclass)
   || ' ' || (select count(*) from pg_class relation, lateral aclexplode(relation.relacl) acl
               where relation.oid = 'identity.patient_merges'::regclass and acl.grantee <> relation.relowner));
-:run0207
-select pg_temp.expect('3n and answers already applied again', '55000 0207: already applied',
+:run0172
+select pg_temp.expect('3n and answers already applied again', '55000 0172: already applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
 select last_value as passed from pg_temp.m207_passed \gset
-\echo '0207 migrations suite: ' :passed ' cases passed'
+\echo '0172 migrations suite: ' :passed ' cases passed'
 rollback;
 
 \if :m207_dblink_available

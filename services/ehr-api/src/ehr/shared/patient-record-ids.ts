@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
 
 /*
- * ID-8b (0208, provisional): a merge links two records. The source's rows
+ * ID-8b (0173): a merge links two records. The source's rows
  * stay on the source; while the link is live (identity.patient_merges,
  * status 'merged') the chart of the record kept (the target) reads them too,
  * through identity.patient_record_ids(p): [p] followed by the live sources
@@ -18,8 +18,8 @@ import type { PoolClient } from 'pg';
  * uuid[], 42883). A row read through the link is told apart by
  * `patient_id <> $n::uuid` (fromMergedRecord).
  *
- * A schema without 0208 has no such function (a call would fail with 42883)
- * and can hold no link either: only 0208's approve writes one. There the
+ * A schema without 0173 has no such function (a call would fail with 42883)
+ * and can hold no link either: only 0173's approve writes one. There the
  * chart patient alone is the whole answer, so each statement goes with the
  * call replaced by `(select array[$n::uuid])::uuid[]` (ownRecordOnly). Whether the
  * function is there is asked as ehr-api asks for its other optional
@@ -30,7 +30,7 @@ import type { PoolClient } from 'pg';
  */
 
 /**
- * Whether 0208's helper is installed. to_regprocedure raises 42501 for a role
+ * Whether 0173's helper is installed. to_regprocedure raises 42501 for a role
  * without USAGE on schema identity (which could not call the helper anyway),
  * and this runs in every staff transaction's opening statement, so it asks
  * that first: such a role reads the chart patient alone instead of failing.
@@ -50,7 +50,7 @@ export function chartRecordIds(parameter: number): string {
   return `(select identity.patient_record_ids($${parameter}::uuid))::uuid[]`;
 }
 
-/** The same statement on a schema without 0208: the chart patient alone. */
+/** The same statement on a schema without 0173: the chart patient alone. */
 export function ownRecordOnly(sql: string): string {
   return sql.replace(RECORD_IDS_CALL, (_call, parameter: string) => `(select array[${parameter}::uuid])::uuid[]`);
 }
@@ -72,7 +72,7 @@ export function forgetPatientRecordLink(client: object): void {
  * Whether the transaction's database has the helper. A client the opening
  * statement did not report on (none in the service: every clinical read runs
  * in withTransaction; a test's fake client) reads through the link, as on a
- * schema with 0208, where a missing function fails loudly (42883) rather than
+ * schema with 0173, where a missing function fails loudly (42883) rather than
  * leave a linked record's rows out.
  */
 export function patientRecordLink(client: PoolClient): boolean {
@@ -99,7 +99,7 @@ export const LINKED_RECORD_IDS_SQL = `select coalesce(ids[2:], '{}'::uuid[])::te
 
 /**
  * The records linked to the chart (LINKED_RECORD_IDS_SQL), for a read whose
- * rows do not say whose they are; none on a schema without 0208 (no
+ * rows do not say whose they are; none on a schema without 0173 (no
  * statement is sent there).
  */
 export async function linkedRecordIds(client: PoolClient, chartPatientId: string): Promise<string[]> {

@@ -775,7 +775,7 @@ select pg_temp.assert('the work lists'' strict policies', (select array_agg(p.po
       || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') order by p.polrelid::regclass::text, p.polname)
     from pg_policy p where p.polrelid in ('lab.work_items'::regclass, 'pharmacy.work_items'::regclass))
   = array_remove(array[
-    -- 0208 (ID-8b, L8), once applied: the owner reads the lab work items only under 0145's marker (approve's care
+    -- 0173 (ID-8b, L8), once applied: the owner reads the lab work items only under 0145's marker (approve's care
     -- check); whitespace folded.
     case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then
       'lab.work_items:lab_work_items_cancel_check_read:r:( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM '

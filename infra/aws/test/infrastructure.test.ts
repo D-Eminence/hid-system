@@ -152,7 +152,7 @@ test('environment names are typed and production is multi-AZ', () => {
   assert.equal(environmentConfig('staging', { stagingMode: 'economy', staffOpenPatientEnabled: 'false' }).staffOpenPatientEnabled, false);
   assert.equal(environmentConfig('production', { staffOpenPatientEnabled: 'true' }).staffOpenPatientEnabled, true);
   assert.equal(environmentSettingsFrom({ HID_STAFF_OPEN_PATIENT_ENABLED: 'true' }).staffOpenPatientEnabled, 'true');
-  // ID-8a (0207): merge requests and the review list. Off unless true is given
+  // ID-8a (0172): merge requests and the review list. Off unless true is given
   // at synth time; anything else refuses to synthesize.
   for (const invalid of ['on', 'TRUE', 'True', ' true', 'true ', '', '1', 'yes']) {
     assert.throws(() => environmentConfig('staging', { stagingMode: 'economy', patientMergeRequestsEnabled: invalid }),
@@ -166,7 +166,7 @@ test('environment names are typed and production is multi-AZ', () => {
   assert.equal(environmentConfig('production', { patientMergeRequestsEnabled: 'true' }).patientMergeRequestsEnabled, true);
   assert.equal(environmentConfig('production', { patientMergeRequestsEnabled: 'true' }).staffOpenPatientEnabled, false);
   assert.equal(environmentSettingsFrom({ HID_PATIENT_MERGE_REQUESTS_ENABLED: 'true' }).patientMergeRequestsEnabled, 'true');
-  // ID-8b (0208): approve and undo. Off unless true is given at synth time;
+  // ID-8b (0173): approve and undo. Off unless true is given at synth time;
   // anything else refuses to synthesize; independent of the requests setting.
   for (const invalid of ['on', 'TRUE', 'True', ' true', 'true ', '', '1', 'yes']) {
     assert.throws(() => environmentConfig('staging', { stagingMode: 'economy', patientMergeApproveEnabled: invalid }),
@@ -790,7 +790,7 @@ test('the open patient setting (SX-8, 0140) is passed to identity-api only, fals
   }
 });
 
-test('the merge requests setting (ID-8a, 0207) is passed to identity-api only, false unless true is given', () => {
+test('the merge requests setting (ID-8a, 0172) is passed to identity-api only, false unless true is given', () => {
   const cases: Array<[typeof regional, string]> = [
     [regional, 'false'], [stagingRegional, 'false'], [fidelityRegional, 'false'], [sleepRegional, 'false'],
     [qoreIdStagingRegional, 'false'], [openPatientRegional, 'false'], [mergeRequestsRegional, 'true'],
@@ -814,7 +814,7 @@ test('the merge requests setting (ID-8a, 0207) is passed to identity-api only, f
   }
 });
 
-test('the merge approve setting (ID-8b, 0208) is passed to identity-api only, false unless true is given', () => {
+test('the merge approve setting (ID-8b, 0173) is passed to identity-api only, false unless true is given', () => {
   const cases: Array<[typeof regional, string]> = [
     [regional, 'false'], [stagingRegional, 'false'], [fidelityRegional, 'false'], [sleepRegional, 'false'],
     [qoreIdStagingRegional, 'false'], [openPatientRegional, 'false'], [mergeRequestsRegional, 'false'],

@@ -19,14 +19,14 @@ import {
   REQUEST_PATIENT_MERGE_SQL, UNDO_PATIENT_MERGE_SQL,
 } from './patient-merges.service';
 
-// ID-8a (0207): the pieces of the patient-merges module that need no HTTP
+// ID-8a (0172): the pieces of the patient-merges module that need no HTTP
 // stack. The database's own decisions are the suites'
 // (services/ehr-api/test/database/patient-merge-requests.integration.sql and
 // patient-merge-requests-migration.integration.sql).
 
-const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0207_patient_merge_requests.sql'), 'utf8');
-// ID-8b's migration (0208, provisional number): approve, undo and the link helper.
-const LINK_MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0208_patient_merge_link.sql'), 'utf8');
+const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0172_patient_merge_requests.sql'), 'utf8');
+// ID-8b's migration (0173): approve, undo and the link helper.
+const LINK_MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0173_patient_merge_link.sql'), 'utf8');
 const databaseError = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(message), { code, ...extra });
 
@@ -47,7 +47,7 @@ function mergeItem(overrides: Partial<PatientMergeItem> = {}): PatientMergeItem 
   };
 }
 
-describe('ID-8a (0207): the routes', () => {
+describe('ID-8a (0172): the routes', () => {
   function route(name: string) {
     const handler = (PatientMergesController.prototype as unknown as Record<string, object>)[name]!;
     return { base: Reflect.getMetadata(PATH_METADATA, PatientMergesController), path: Reflect.getMetadata(PATH_METADATA, handler),
@@ -80,8 +80,8 @@ describe('ID-8a (0207): the routes', () => {
   });
 });
 
-describe('ID-8a (0207): the statements against the migration', () => {
-  it('calls each of 0207\'s five entry points with its arguments, and checks EXECUTE on each at start-up', () => {
+describe('ID-8a (0172): the statements against the migration', () => {
+  it('calls each of 0172\'s five entry points with its arguments, and checks EXECUTE on each at start-up', () => {
     const calls: [string, string, number][] = [
       [REQUEST_PATIENT_MERGE_SQL, 'identity.request_patient_merge', 5],
       [LIST_PATIENT_MERGES_SQL, 'identity.list_patient_merges', 5],
@@ -116,7 +116,7 @@ describe('ID-8a (0207): the statements against the migration', () => {
   });
 });
 
-describe('ID-8a (0207): the answer', () => {
+describe('ID-8a (0172): the answer', () => {
   it('answers the contract\'s shape and never the target\'s patient id', () => {
     const answer = patientMergeAnswer(mergeItem());
     expect(answer).toEqual({
@@ -173,7 +173,7 @@ describe('ID-8a (0207): the answer', () => {
   });
 });
 
-describe('ID-8a (0207): the refusals', () => {
+describe('ID-8a (0172): the refusals', () => {
   it.each([
     ['42501', 'MERGE_DENIED', 403, 'PERMISSION_DENIED'],
     ['22023', 'MERGE_INVALID', 400, 'VALIDATION_FAILED'],
@@ -234,26 +234,26 @@ describe('ID-8a (0207): the refusals', () => {
   });
 });
 
-describe('ID-8b (0208): the two commands against the migration', () => {
-  // The argument names 0208 gives each parameter, for the names this module uses.
+describe('ID-8b (0173): the two commands against the migration', () => {
+  // The argument names 0173 gives each parameter, for the names this module uses.
   const PARAMETERS: Record<string, string> = { mergeId: 'requested_merge_id', expectedVersion: 'requested_expected_version',
     reason: 'requested_reason', idempotencyKey: 'requested_idempotency_key', requestSha256: 'requested_request_sha256' };
 
-  it.each(['approve', 'undo'] as const)('%s: one argument list, the same names, types and order as 0208 creates it',
+  it.each(['approve', 'undo'] as const)('%s: one argument list, the same names, types and order as 0173 creates it',
     (command) => {
       const { name, arguments: list } = PATIENT_MERGE_ID8B_COMMANDS[command];
       const created = new RegExp(`create function ${name.replace('.', '\\.')}\\(([^)]*)\\)`).exec(LINK_MIGRATION);
       expect(created).not.toBeNull();
       const parameters = created![1]!.split(',').map((parameter) => parameter.trim().split(/\s+/));
       expect(parameters).toEqual(list.map(([key, type]) => [PARAMETERS[key], type]));
-      // 0208's own signature constant, its EXECUTE to the Identity runtime alone, and the start-up check.
+      // 0173's own signature constant, its EXECUTE to the Identity runtime alone, and the start-up check.
       expect(LINK_MIGRATION).toContain(`'${PATIENT_MERGE_ID8B_SIGNATURES[command]}'`);
       expect(PATIENT_MERGE_APPROVE_STARTUP_SQL).toContain(`to_regprocedure('${PATIENT_MERGE_ID8B_SIGNATURES[command]}')`);
       expect(PATIENT_MERGE_STARTUP_SQL).not.toContain(name);
       expect(PATIENT_MERGE_ID8B_FUNCTIONS[command]).toBe(name.slice('identity.'.length));
     });
 
-  it('approve mirrors 0207\'s cancel and undo mirrors refuse (with the reason after the version)', () => {
+  it('approve mirrors 0172\'s cancel and undo mirrors refuse (with the reason after the version)', () => {
     expect(PATIENT_MERGE_ID8B_SIGNATURES).toEqual({ approve: 'identity.approve_patient_merge(uuid,bigint,text,text)',
       undo: 'identity.undo_patient_merge(uuid,bigint,text,text,text)' });
     expect(PATIENT_MERGE_ID8B_SIGNATURES.approve.slice(PATIENT_MERGE_ID8B_SIGNATURES.approve.indexOf('(')))
@@ -277,12 +277,12 @@ describe('ID-8b (0208): the two commands against the migration', () => {
       const body = LINK_MIGRATION.slice(LINK_MIGRATION.indexOf(`create function ${name}(`));
       expect(body.slice(0, 400)).toContain('returns table (merge jsonb, replayed boolean)');
     }
-    // The helper the header reads is not named like a merge function (0207's re-run counts those).
+    // The helper the header reads is not named like a merge function (0172's re-run counts those).
     expect(LINK_MIGRATION).toContain('create function identity.patient_record_ids(requested_patient_id uuid)');
     expect('patient_record_ids').not.toMatch(/patient_merge/);
   });
 
-  it('reads the same refusal codes 0208 raises, and the live-link index by name', () => {
+  it('reads the same refusal codes 0173 raises, and the live-link index by name', () => {
     for (const code of ['MERGE_DENIED', 'MERGE_INVALID', 'MERGE_NOT_FOUND', 'IDEMPOTENCY_KEY_REUSED',
       'MERGE_ALREADY_DECIDED', 'MERGE_SECOND_PERSON_REQUIRED', 'VERSION_CONFLICT', 'MERGE_SOURCE_NOT_ALLOWED',
       'MERGE_TARGET_NOT_ALLOWED', 'MERGE_CHAIN', 'MERGE_SOURCE_HELD', 'MERGE_TARGET_DELETION_PENDING',
@@ -299,8 +299,8 @@ describe('ID-8b (0208): the two commands against the migration', () => {
   });
 });
 
-describe('ID-8b (0208): every refusal approve and undo raise has its documented answer', () => {
-  /** One command's body in 0208, from its create to the end of its $fn$ quote. */
+describe('ID-8b (0173): every refusal approve and undo raise has its documented answer', () => {
+  /** One command's body in 0173, from its create to the end of its $fn$ quote. */
   function body(name: string): string {
     const start = LINK_MIGRATION.indexOf(`create function ${name}(`);
     expect(start).toBeGreaterThan(-1);
@@ -308,7 +308,7 @@ describe('ID-8b (0208): every refusal approve and undo raise has its documented 
     expect(end).toBeGreaterThan(start);
     return LINK_MIGRATION.slice(start, end);
   }
-  /** Every (SQLSTATE, message) the body raises, directly or through 0207's identity.patient_merge_refusal. */
+  /** Every (SQLSTATE, message) the body raises, directly or through 0172's identity.patient_merge_refusal. */
   function raised(text: string): { pairs: string[]; raises: number } {
     const direct = [...text.matchAll(/raise exception using errcode = '([0-9A-Z]{5})',\s*message = '([A-Z][A-Z0-9_]*)'/g)];
     const refusals = [...text.matchAll(/identity\.patient_merge_refusal\('([0-9A-Z]{5})', '([A-Z][A-Z0-9_]*)'/g)];
@@ -345,7 +345,7 @@ describe('ID-8b (0208): every refusal approve and undo raise has its documented 
       'MERGE_UNDO_EXPIRED', 'VERSION_CONFLICT'],
   } as const;
 
-  it.each(['approve', 'undo'] as const)('%s: 0208 raises exactly the contract\'s codes, each with a SQLSTATE Identity maps',
+  it.each(['approve', 'undo'] as const)('%s: 0173 raises exactly the contract\'s codes, each with a SQLSTATE Identity maps',
     (command) => {
       const { pairs, raises } = raised(body(PATIENT_MERGE_ID8B_COMMANDS[command].name));
       expect(raises).toBeGreaterThan(0);
@@ -372,7 +372,7 @@ describe('ID-8b (0208): every refusal approve and undo raise has its documented 
   });
 });
 
-describe('ID-8b (0208): the refusals of approve and undo', () => {
+describe('ID-8b (0173): the refusals of approve and undo', () => {
   const ids = { detail: JSON.stringify({ mergeId: '70000000-0000-4000-8000-000000000001',
     sourcePatientId: '50000000-0000-4000-8000-000000000001', targetPatientId: '50000000-0000-4000-8000-000000000009' }) };
 
@@ -415,7 +415,7 @@ describe('ID-8b (0208): the refusals of approve and undo', () => {
     expect(refusalOpenItems(new Error('plain'))).toEqual([]);
   });
 
-  it('the live-link index in a race is MERGE_SOURCE_NOT_ALLOWED; the care check unavailable and a missing 0208 are 503', () => {
+  it('the live-link index in a race is MERGE_SOURCE_NOT_ALLOWED; the care check unavailable and a missing 0173 are 503', () => {
     const race = patientMergeProblem(databaseError('23505', 'duplicate key value violates unique constraint',
       { constraint: 'patient_merges_one_live_link_per_source_ux' })) as DomainProblem;
     expect([race.getStatus(), race.code]).toEqual([409, 'MERGE_SOURCE_NOT_ALLOWED']);
@@ -429,7 +429,7 @@ describe('ID-8b (0208): the refusals of approve and undo', () => {
   });
 });
 
-describe('ID-8b (0208): approve and undo cancelled as a deadlock (40P01; round-2 R2-1)', () => {
+describe('ID-8b (0173): approve and undo cancelled as a deadlock (40P01; round-2 R2-1)', () => {
   it('runs the call again twice at most (three tries in all)', () => {
     expect(PATIENT_MERGE_DEADLOCK_RETRIES).toBe(2);
   });

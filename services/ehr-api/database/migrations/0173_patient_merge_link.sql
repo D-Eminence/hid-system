@@ -1,15 +1,15 @@
--- 0208 ID-8b: a merge links two records (owner, 1 December 2026: "link with
+-- 0173 ID-8b: a merge links two records (owner, 1 December 2026: "link with
 -- Ola's condition"). The planned contract's "ID-8: Merge an unknown or
 -- duplicate record into the real one, with a 30-day undo", routes 4 and 7;
 -- Rahman's design note on hid-system#258 (1 December 2026, "ID-8b"). Written on
--- ID-8a (0207, #352) merged with Release G (0001-0154). The number is
--- provisional: numbers are given at integration, in release order (#258). The
--- declaration in config/production-schema-compatibility.json stays unsigned
+-- ID-8a (0172, #352) merged with Release G (0001-0154), as provisional 0208;
+-- numbered 0173 for release J (#258, 4 Dec): after lane D's 0165-0169, #397's
+-- 0170, SX-6's 0171 and ID-8a's 0172, before CHW-1's 0174. The declaration in config/production-schema-compatibility.json stays unsigned
 -- until the owner signs this file.
 --
 -- Nothing moves: rows stay on the record they were written on (the source),
--- and 0207's identity.patient_merges row, status 'merged', links the source to
--- the kept record (the target); undo sets it to 'undone'. 0207 reserved every
+-- and 0172's identity.patient_merges row, status 'merged', links the source to
+-- the kept record (the target); undo sets it to 'undone'. 0172 reserved every
 -- column this needs, so there is no ALTER TABLE. The owner's answers are
 -- built: the gate maps read_records, and write_records only inside a named
 -- correction (Q1: the kept record's chart may correct the source's existing
@@ -80,7 +80,7 @@
 --    ehr.order_route_allows for work items), which reads the route of the
 --    row's own patient and never the gate (Q7). A merge source never has an
 --    order route: ehr.send_order_route (V12) needs the patient's active app
---    account, 0207 refuses a source with an account (no path clears
+--    account, 0172 refuses a source with an account (no path clears
 --    account_id), and an unknown record refuses a login; so no routed work
 --    on a source exists to carry over, and nothing here would change one
 --    (the link suite's 5r cases keep this as defence, on route rows its
@@ -106,7 +106,7 @@
 --    filters every row. EXECUTE to hid_ehr_runtime, hid_lab_runtime,
 --    hid_pharmacy_runtime, hid_identity_runtime and hid_schema_test_runtime,
 --    each where it exists; nothing to PUBLIC. Its name is not like
---    patient_merge (0207's re-run counts those).
+--    patient_merge (0172's re-run counts those).
 -- L4 0145's unknown-record functions guard a live source: the list
 --    (identity.list_unknown_patients) does not list it; identify and decide
 --    (identity.identify_unknown_patient, identity.decide_unknown_patient)
@@ -125,19 +125,19 @@
 --    patient_account_deletion_open_uq).
 -- L6 identity.approve_patient_merge(merge, expected version, key, sha256) and
 --    identity.undo_patient_merge(merge, expected version, reason, key,
---    sha256), SECURITY DEFINER, as 0207's refuse and cancel: each needs
+--    sha256), SECURITY DEFINER, as 0172's refuse and cancel: each needs
 --    identity.patient_merge_actor() with identity.registration.approve at the
 --    merge's facility (MERGE_DENIED), checks its input (MERGE_INVALID), replays
 --    by key (the same SHA-256 answers again, replayed: true and audited;
 --    another one, or the key on another request, is 23505
 --    IDEMPOTENCY_KEY_REUSED), and answers (merge jsonb, replayed boolean),
---    0207's item; refusals raise through identity.patient_merge_refusal (the
+--    0172's item; refusals raise through identity.patient_merge_refusal (the
 --    DETAIL carries the merge's and both patients' ids) and write nothing.
 --    Approve: never the member who asked (MERGE_SECOND_PERSON_REQUIRED, Q127
 --    A); 'requested' only (MERGE_ALREADY_DECIDED; a replay of an approve
 --    since undone too); the version (40001 VERSION_CONFLICT). Then the locks,
 --    in this order: the source's identity.unknown_patients row (FOR UPDATE, if
---    any), 0207's advisory key of the source, both records' allergy keys
+--    any), 0172's advisory key of the source, both records' allergy keys
 --    (hashtext('ehr.allergy:' || id), as ehr-api's check) in UUID order, and
 --    last both identity.patients rows in UUID order: the source FOR UPDATE,
 --    the target FOR NO KEY UPDATE. FOR UPDATE conflicts with the KEY SHARE a
@@ -147,7 +147,7 @@
 --    writes such a row later waits until approve commits; the target's
 --    lighter lock leaves the kept record's own writes alone. The order is
 --    not deadlock-free. identify and decide take the unknown record first,
---    0207's request takes the source's key before it writes, and every taker
+--    0172's request takes the source's key before it writes, and every taker
 --    of both patients rows (approve, undo) takes them last, in UUID order;
 --    but an ehr-api create on the source (an allergy, or a prescription
 --    through its allergy check) inserts its ehr.idempotency_keys row, whose
@@ -169,7 +169,7 @@
 --    grant opens nothing (L2) and undo revokes it; its access request can
 --    never be approved (a source has no login) and undo expires it; its
 --    waiting-list entry stays open until the desk closes it. After the locks:
---    the source rule (0207 D2) and the target rule (active, standard,
+--    the source rule (0172 D2) and the target rule (active, standard,
 --    the seals) again (MERGE_SOURCE_NOT_ALLOWED, MERGE_TARGET_NOT_ALLOWED);
 --    MERGE_CHAIN (the source is the target of a live link); MERGE_SOURCE_HELD
 --    (an unreleased legal hold on the source); MERGE_TARGET_DELETION_PENDING
@@ -221,7 +221,7 @@
 --    merged', one close row each); the answer adds grantsClosed and
 --    requestsClosed (zero when nothing raced).
 --    EXECUTE to hid_identity_runtime alone, where it exists.
--- L7 Audit, in the command's transaction, through 0207's
+-- L7 Audit, in the command's transaction, through 0172's
 --    identity.patient_merge_audit (ids, outcome and counts only; never a
 --    name, date of birth, phone or Health ID): approve and undo write one row
 --    for the source (details record 'source', targetPatientId, ...) and one
@@ -359,10 +359,10 @@
 -- 55P03 (nothing applied). When this transaction already holds an earlier
 -- migration's locks that stop other sessions' reads or writes (the runner's
 -- dry run), one attempt and no sleep: 55P03 at once, nothing applied. Both
--- refusals begin "0208: " and end "run the release again at a quieter time"
+-- refusals begin "0173: " and end "run the release again at a quieter time"
 -- (#306).
 --
--- Release order: 0207 first. Three earlier files pin a body L9 replaces in
+-- Release order: 0172 first. Three earlier files pin a body L9 replaces in
 -- their preconditions (0144, 0148 and 0154 pin 0133's
 -- identity.pharmacy_work_patient_allows): they apply before this file by
 -- their numbers, so they still find 0133's; any file after this one that
@@ -370,9 +370,8 @@
 -- replaces:
 -- Emergency's 0163 (release I, the ED board) pins decide_unknown_patient and
 -- applies before this file by its number; ORD-11's order notices (Ola's lane,
--- #345, file 0159 at 57e24dc4, not released and to be renumbered from 0165)
--- pins the gate (0104's md5), so it must apply before this file, or be
--- re-pinned to this file's gate. Their suites re-apply their own file in a
+-- #345, 0168 in release J) pins the gate (0104's md5) and applies before this
+-- file by its number too. Their suites re-apply their own file in a
 -- savepoint and need 0145's decide_unknown_patient body (0163's
 -- ed-board-migrations) or 0104's gate (ORD-11's order-notices) put back there
 -- first. This file is inert by data: no row is 'merged' until approve runs,
@@ -395,11 +394,11 @@
 -- The whole file is one statement (do $id8b$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The locks (one attempt, made up to 50 times while a table is busy).
--- 1. Preconditions (55000, nothing applied): 0001-0154 and 0207 applied
---    (markers of 0154, 0207 and of 0096, 0104, 0133, 0135, 0138, 0141, 0145,
---    whose objects the functions read); "0208: already applied" when the
+-- 1. Preconditions (55000, nothing applied): 0001-0154 and 0172 applied
+--    (markers of 0154, 0172 and of 0096, 0104, 0133, 0135, 0138, 0141, 0145,
+--    whose objects the functions read); "0173: already applied" when the
 --    index, the five functions, the seven replaced bodies and the policy are
---    all as this file leaves them; "0208: the schema is not in the reviewed
+--    all as this file leaves them; "0173: the schema is not in the reviewed
 --    state" for any part of them, another identity function named like
 --    patient_merge, or an option-A object; the bodies it replaces or calls
 --    md5-pinned; the policies it reads through (0145's lab-request marker
@@ -475,7 +474,7 @@ declare
     || 'relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
     || 'ehr.unknown_patient_cancel_scan_open() ELSE false END AS "case")';
 begin
-  -- 0. The locks, NOWAIT (the tables are 0207's, 0003's, 0018's and 0145's: without them, nothing to lock and 1
+  -- 0. The locks, NOWAIT (the tables are 0172's, 0003's, 0018's and 0145's: without them, nothing to lock and 1
   -- refuses).
   if to_regclass('identity.patient_merges') is null or to_regclass('identity.consent_grants') is null
      or to_regclass('auth.accounts') is null or to_regclass('identity.purpose_of_use_codes') is null
@@ -483,7 +482,7 @@ begin
      or to_regclass('identity.staff_facility_memberships') is null or to_regclass('identity.unknown_patients') is null
      or to_regclass('identity.own_work_patients') is null or to_regclass('identity.patients') is null
      or to_regclass('lab.work_items') is null then
-    raise exception using errcode = '55000', message = '0208: 0001-0154 and 0207 must be applied first';
+    raise exception using errcode = '55000', message = '0173: 0001-0154 and 0172 must be applied first';
   end if;
   loop
   v_attempt := v_attempt + 1;
@@ -498,7 +497,7 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0208: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
+        message = '0173: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
           || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
           || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
           || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
@@ -507,7 +506,7 @@ begin
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0208: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
+        message = '0173: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
           || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
           || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
           || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
@@ -519,7 +518,7 @@ begin
   end loop;
 
   -- 1. Preconditions.
-  -- 0001-0154 and 0207 applied: a marker of 0154 and 0207, and of every earlier file whose objects the functions read.
+  -- 0001-0154 and 0172 applied: a marker of 0154 and 0172, and of every earlier file whose objects the functions read.
   if to_regclass('pharmacy.refill_scans') is null
      or to_regprocedure('identity.request_patient_merge(uuid,text,text,text,text)') is null
      or to_regclass('platform.legal_holds') is null or to_regclass('identity.patient_account_deletion_requests') is null
@@ -529,7 +528,7 @@ begin
      or to_regclass('ehr.consultation_drafts') is null or to_regclass('identity.unknown_patients') is null
      or to_regclass('ehr.unknown_patient_cancel_scans') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)') is null then
-    raise exception using errcode = '55000', message = '0208: 0001-0154 and 0207 must be applied first';
+    raise exception using errcode = '55000', message = '0173: 0001-0154 and 0172 must be applied first';
   end if;
 
   -- Already applied (all of this file), or a half state (any part of it), or another design's object.
@@ -547,7 +546,7 @@ begin
   if v_present = 14
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') = 13 then
-    raise exception using errcode = '55000', message = '0208: already applied';
+    raise exception using errcode = '55000', message = '0173: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
@@ -565,10 +564,10 @@ begin
                  where attribute.attrelid = 'identity.patients'::regclass
                    and attribute.attname = 'merged_into_patient_id' and not attribute.attisdropped) then
     raise exception using errcode = '55000',
-      message = '0208: the schema is not in the reviewed state (part of 0208, or another merge design, is there); nothing applied';
+      message = '0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied';
   end if;
 
-  -- The bodies this file replaces, as 0001-0154 left them, and the bodies its functions call, as 0001-0154 and 0207
+  -- The bodies this file replaces, as 0001-0154 left them, and the bodies its functions call, as 0001-0154 and 0172
   -- left them.
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
     from (select v_replaced[item][1] as signature, v_replaced[item][2] as body_md5
@@ -604,7 +603,7 @@ begin
       or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0208: these bodies are not as 0001-0154 and 0207 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0173: these bodies are not as 0001-0154 and 0172 left them: ' || v_mismatch;
   end if;
   -- The gate's attributes (L2 keeps them), the two own-work tests' (L9 keeps 0133's: SQL, STABLE, STRICT, SECURITY
   -- DEFINER, search_path pg_catalog, pg_temp), and one owner for the seven replaced bodies (CREATE OR REPLACE keeps it).
@@ -620,11 +619,11 @@ begin
      or (select count(distinct proc.proowner) from generate_subscripts(v_replaced, 1) item
            join pg_proc proc on proc.oid = to_regprocedure(v_replaced[item][1])) <> 1 then
     raise exception using errcode = '55000',
-      message = '0208: the consent gate''s or the own-work tests'' attributes, or the owner of the bodies this file '
+      message = '0173: the consent gate''s or the own-work tests'' attributes, or the owner of the bodies this file '
         || 'replaces, are not as 0001-0154 left them';
   end if;
 
-  -- The owner: the consent gate's, which owns 0207's table and functions (0207 D1-D6) and the tables below.
+  -- The owner: the consent gate's, which owns 0172's table and functions (0172 D1-D6) and the tables below.
   v_owner := (select pg_get_userbyid(proc.proowner) from pg_proc proc where proc.oid = to_regprocedure(v_replaced[1][1]));
   v_owner_oid := (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner);
   v_holds_owner := (select pg_get_userbyid(relation.relowner) from pg_class relation
@@ -633,7 +632,7 @@ begin
                          where relation.oid = 'identity.patient_account_deletion_requests'::regclass);
   -- The tables the new and replaced functions read or write directly are the owner's: row-level security not forced
   -- (the owner reads and writes them), except ehr.lab_requests and ehr.consultation_drafts, read through the policies
-  -- pinned below, and lab.work_items, read through L8's. 0207's helpers are the owner's.
+  -- pinned below, and lab.work_items, read through L8's. 0172's helpers are the owner's.
   select string_agg(expected.table_name, ', ' order by expected.table_name) into v_mismatch
     from (values
       ('identity.patient_merges', false), ('identity.patients', false), ('identity.unknown_patients', false),
@@ -650,7 +649,7 @@ begin
                  where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%'
                    and proc.proowner <> v_owner_oid) then
     raise exception using errcode = '55000',
-      message = '0208: these tables are not the consent gate owner''s as this file reads them: ' || coalesce(v_mismatch, '0207''s functions');
+      message = '0173: these tables are not the consent gate owner''s as this file reads them: ' || coalesce(v_mismatch, '0172''s functions');
   end if;
   -- 0145's marker test is executable by PUBLIC (0145 D11): PostgreSQL checks EXECUTE on every function of a plan,
   -- so with L8 every reader of lab.work_items needs it.
@@ -658,13 +657,13 @@ begin
                   where proc.oid = to_regprocedure('ehr.unknown_patient_cancel_scan_open()') and acl.grantee = 0
                     and acl.privilege_type = 'EXECUTE') then
     raise exception using errcode = '55000',
-      message = '0208: ehr.unknown_patient_cancel_scan_open() is not executable by PUBLIC as 0145 left it';
+      message = '0173: ehr.unknown_patient_cancel_scan_open() is not executable by PUBLIC as 0145 left it';
   end if;
   -- No hid_ role but the owner is a member of the owner (0145 D11's premise, which the marker read relies on).
   if exists (select 1 from pg_roles role_row
               where role_row.rolname like 'hid\_%' and role_row.oid <> v_owner_oid
                 and pg_has_role(role_row.oid, v_owner_oid, 'MEMBER')) then
-    raise exception using errcode = '55000', message = '0208: a hid_ role is a member of the consent gate''s owner';
+    raise exception using errcode = '55000', message = '0173: a hid_ role is a member of the consent gate''s owner';
   end if;
 
   -- The policies read through, exactly (pg_get_expr(expression, 0): naming no relation, it opens none): 0145's
@@ -710,7 +709,7 @@ begin
     end if;
   end loop;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0208: these policies are not as 0001-0154 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0173: these policies are not as 0001-0154 left them: ' || v_mismatch;
   end if;
 
   -- The columns the functions read or write, by type (the catalog only).
@@ -778,16 +777,16 @@ begin
                         and attribute.attname = expected.column_name and not attribute.attisdropped
                         and format_type(attribute.atttypid, attribute.atttypmod) = expected.type_name);
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0208: these columns are not as 0001-0154 and 0207 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0173: these columns are not as 0001-0154 and 0172 left them: ' || v_mismatch;
   end if;
-  -- 0207's statuses (catalog: identity.patient_merges is locked already, so its CHECK may be named).
+  -- 0172's statuses (catalog: identity.patient_merges is locked already, so its CHECK may be named).
   if not exists (select 1 from pg_constraint constraint_row
                   where constraint_row.conrelid = 'identity.patient_merges'::regclass
                     and constraint_row.conname = 'patient_merges_status_check'
                     and pg_get_constraintdef(constraint_row.oid)
                         = 'CHECK ((status = ANY (ARRAY[''requested''::text, ''merged''::text, ''undone''::text, '
                           || '''refused''::text, ''cancelled''::text])))') then
-    raise exception using errcode = '55000', message = '0208: identity.patient_merges'' statuses are not as 0207 left them';
+    raise exception using errcode = '55000', message = '0173: identity.patient_merges'' statuses are not as 0172 left them';
   end if;
   -- The ACLs of the replaced bodies, kept by CREATE OR REPLACE (compared after).
   select jsonb_object_agg(v_replaced[item][1], (select proc.proacl::text from pg_proc proc
@@ -814,7 +813,7 @@ begin
     and request_purpose is not null
     and length(btrim(request_purpose)) > 0
     and coalesce(request_action in ('read_records', 'write_records'), false)
-    -- 0208 (ID-8b): write_records on a live source only inside a named
+    -- 0173 (ID-8b): write_records on a live source only inside a named
     -- correction, while this transaction's setting names that source.
     and (
       effective.patient_id is not distinct from request_patient_id
@@ -908,7 +907,7 @@ begin
           from identity.records_processing_direct_care_cover(effective.patient_id, request_subject,
             request_membership_id, request_facility_id, request_action, at_time) cover
         )
-        -- 0208 (ID-8b): the cover tests the kept record's deny directives; the
+        -- 0173 (ID-8b): the cover tests the kept record's deny directives; the
         -- source's apply too, read as the cover reads them.
         and (
           effective.patient_id = request_patient_id
@@ -941,7 +940,7 @@ begin
         )
       )
     )
-  -- 0208 (ID-8b): the effective patient, looked up inline. A record merged into another (a live link: its
+  -- 0173 (ID-8b): the effective patient, looked up inline. A record merged into another (a live link: its
   -- identity.patient_merges row with status merged) is read on the kept record's grants, break-glass (read only,
   -- as above) and records-processing cover, and written on them only while app.merged_record_correction names it
   -- (above); the deny directives of both records apply; a grant on the merged record itself opens nothing. The gate
@@ -1004,7 +1003,7 @@ begin
             from identity.unknown_patients unknown_record
            where unknown_record.facility_id = actor.actor_facility
              and (requested_status = 'all' or unknown_record.status in ('open', 'sent_for_review'))
-             -- 0208 (ID-8b): a record merged into another (a live link) is not listed.
+             -- 0173 (ID-8b): a record merged into another (a live link) is not listed.
              and not exists (select 1 from identity.patient_merges merge_row
                               where merge_row.source_patient_id = unknown_record.patient_id
                                 and merge_row.status = 'merged')
@@ -1090,7 +1089,7 @@ begin
   select unknown_record.* into record_row from identity.unknown_patients unknown_record
    where unknown_record.patient_id = requested_patient_id and unknown_record.facility_id = actor.actor_facility
    for update;
-  -- 0208 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
+  -- 0173 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
   -- after the row lock, which approve takes too, so a merge approved meanwhile is seen.
   if found and exists (select 1 from identity.patient_merges merge_row
                         where merge_row.source_patient_id = record_row.patient_id and merge_row.status = 'merged') then
@@ -1292,7 +1291,7 @@ begin
   select unknown_record.* into record_row from identity.unknown_patients unknown_record
    where unknown_record.patient_id = requested_patient_id and unknown_record.facility_id = actor.actor_facility
    for update;
-  -- 0208 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
+  -- 0173 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
   -- after the row lock, which approve takes too, so a merge approved meanwhile is seen.
   if found and exists (select 1 from identity.patient_merges merge_row
                         where merge_row.source_patient_id = record_row.patient_id and merge_row.status = 'merged') then
@@ -1549,7 +1548,7 @@ $fn$;
     end if;
 
     -- The locks, in this order: the source's unknown record (identify and decide lock it first too), the source's
-    -- request key (0207), both allergy keys in UUID order (ehr-api's check), and last both records in UUID order,
+    -- request key (0172), both allergy keys in UUID order (ehr-api's check), and last both records in UUID order,
     -- the source FOR UPDATE and the target FOR NO KEY UPDATE. FOR UPDATE conflicts with the KEY SHARE that a foreign
     -- key check takes: a transaction that has already written a row naming the source (a waiting-list entry, a
     -- grant, an access request, a clinical row) commits before anything below is read, so the checks see its row
@@ -1577,7 +1576,7 @@ $fn$;
       end if;
     end loop;
 
-    -- After the locks: the source and target rules again (0207 D2, D3).
+    -- After the locks: the source and target rules again (0172 D2, D3).
     if identity.patient_merge_source_state(merge_row.source_patient_id, merge_row.facility_id) <> 'allowed' then
       perform identity.patient_merge_refusal('P0001', 'MERGE_SOURCE_NOT_ALLOWED', merge_row.id,
         merge_row.source_patient_id, merge_row.target_patient_id);
@@ -1650,7 +1649,7 @@ $fn$;
     -- Open own-facility lab work: an open (active, on hold) lab request of the source that a facility's own lab has
     -- taken in (an own work item, no route, for that request). A request no lab has taken in carries over: the kept
     -- record's chart may cancel it (Q1). The no-route test is defence: a source never has an order route (V12
-    -- needs the patient's app account; 0207 refuses a source with one). The requests and the items are read
+    -- needs the patient's app account; 0172 refuses a source with one). The requests and the items are read
     -- through 0145's marker (0145 D11, and L8 for lab.work_items), held only around this read.
     marked := null;
     insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
@@ -1942,7 +1941,7 @@ begin
            event.facility_id,
            -- 0138: a desk link's outcome (nin_linked, or already_linked).
            case when event.action = 'identity.patient.nin-link' then event.details ->> 'outcome' end as link_outcome,
-           -- 0208 (ID-8b): which record a merge's or an undo's row is written for (source or target); a replay's
+           -- 0173 (ID-8b): which record a merge's or an undo's row is written for (source or target); a replay's
            -- row is not a second merge.
            case when event.action in ('identity.patient-merge.approve', 'identity.patient-merge.undo')
                  and event.details ->> 'replayed' = 'false'
@@ -1970,7 +1969,7 @@ begin
         -- 0138 (ID-6): "NIN added at <facility>", when a desk linked the NIN.
         when raw.actor_type = 'staff' and raw.action = 'identity.patient.nin-link'
           and raw.link_outcome = 'nin_linked' then 'nin_added'
-        -- 0208 (ID-8b): "Records from another record were added to yours at <facility>", and the undo of that;
+        -- 0173 (ID-8b): "Records from another record were added to yours at <facility>", and the undo of that;
         -- the kept record's (target's) rows only.
         when raw.actor_type = 'staff' and raw.action = 'identity.patient-merge.approve'
           and raw.merge_record = 'target' then 'records_merged_in'
@@ -2130,7 +2129,7 @@ as $body$
     and exists (select 1 from identity.patients patient
                  where patient.id = row_patient_id
                    and (patient.status = 'active'
-                     -- 0208 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
+                     -- 0173 (ID-8b, Q10 A): or merged into another record by a live link (its identity.patient_merges
                      -- row 'merged'): the facility's own lab or pharmacy keeps working on the items it already holds
                      -- for it.
                      or (patient.status = 'merged'
@@ -2147,7 +2146,7 @@ as $body$
           on membership.id = session_membership_id
          and membership.facility_id = row_facility_id
        where directive.patient_id in (row_patient_id,
-               -- 0208 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
+               -- 0173 (ID-8b): and the kept record of a live link whose source is the row's patient (the deny
                -- directives of both records apply, as in the gate).
                (select merge_row.target_patient_id from identity.patient_merges merge_row
                  where merge_row.status = 'merged' and merge_row.source_patient_id = row_patient_id))
@@ -2168,8 +2167,8 @@ $create$, v_kind || '_work_patient_allows', v_kind);
       format('0133 D1, the row''s half for %1$s work, given the session''s half''s answer (STRICT): false unless that '
         || 'membership is still the session''s, at the row''s facility, active and not on hold, of an active account '
         || 'whose subject is the session''s actor; then the patient has own %1$s work at the row''s facility (D15''s list), '
-        || 'is active or (0208 L9, owner''s decision Q10 A) merged into another record by a live link, so the facility '
-        || 'keeps working on the items it already holds for it, and no deny directive of it, or (0208 L9) of the kept '
+        || 'is active or (0173 L9, owner''s decision Q10 A) merged into another record by a live link, so the facility '
+        || 'keeps working on the items it already holds for it, and no deny directive of it, or (0173 L9) of the kept '
         || 'record of its live link, covers that member for the action. Read again on every row, so a statement that '
         || 'changes its settings after '
         || 'the session''s half ran sees nothing more. It does not ask the member''s roles, staff record, facility or '
@@ -2180,19 +2179,19 @@ $create$, v_kind || '_work_patient_allows', v_kind);
   end loop;
 
   comment on index identity.patient_merges_one_live_link_per_source_ux is
-    '0208 (ID-8b): at most one live link (status merged) per source record.';
+    '0173 (ID-8b): at most one live link (status merged) per source record.';
   comment on function identity.patient_record_ids(uuid) is
-    '0208 (ID-8b): the records of a chart, for the services'' reads (patient_id = any(...), once per statement): the patient, then its live merged sources (by merged_at, source id) when the session may read the patient''s records (the consent gate, read_records); the patient alone otherwise. Row-level security still filters every row.';
+    '0173 (ID-8b): the records of a chart, for the services'' reads (patient_id = any(...), once per statement): the patient, then its live merged sources (by merged_at, source id) when the session may read the patient''s records (the consent gate, read_records); the patient alone otherwise. Row-level security still filters every row.';
   comment on function identity.approve_patient_merge(uuid, bigint, text, text) is
-    '0208 (ID-8b, owner Q127 A): an approver (identity.registration.approve), never the member who asked, links the source to the kept record: the source''s status becomes merged, its grants end and its pending access requests expire. Refused while the source is still in care (MERGE_SOURCE_IN_CARE), held, a live target, or the target has an account deletion open. Nothing moves. Idempotent by the caller''s key.';
+    '0173 (ID-8b, owner Q127 A): an approver (identity.registration.approve), never the member who asked, links the source to the kept record: the source''s status becomes merged, its grants end and its pending access requests expire. Refused while the source is still in care (MERGE_SOURCE_IN_CARE), held, a live target, or the target has an account deletion open. Nothing moves. Idempotent by the caller''s key.';
   comment on function identity.undo_patient_merge(uuid, bigint, text, text, text) is
-    '0208 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Idempotent by the caller''s key.';
+    '0173 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Idempotent by the caller''s key.';
   comment on policy lab_work_items_cancel_check_read on lab.work_items is
-    '0208 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which approve_patient_merge holds around its care check (an open lab request taken in by a facility''s own lab).';
+    '0173 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which approve_patient_merge holds around its care check (an open lab request taken in by a facility''s own lab).';
   comment on function identity.record_merge_source_held(uuid) is
-    '0208 (ID-8b): whether an unreleased legal hold (0096) names this patient. Owned by platform.legal_holds'' owner, whose policy alone reads the holds; executed by approve only.';
+    '0173 (ID-8b): whether an unreleased legal hold (0096) names this patient. Owned by platform.legal_holds'' owner, whose policy alone reads the holds; executed by approve only.';
   comment on function identity.record_merge_target_deletion_pending(uuid) is
-    '0208 (ID-8b): whether this patient has an account deletion awaiting confirmation or pending (0096). Owned by the deletion requests'' owner, whose policy alone reads them; executed by approve only.';
+    '0173 (ID-8b): whether this patient has an account deletion awaiting confirmation or pending (0096). Owned by the deletion requests'' owner, whose policy alone reads them; executed by approve only.';
 
   -- Owners and EXECUTE: the helper and the commands are the gate owner's; each reader its table owner's, executable by
   -- the gate's owner alone. The replaced bodies keep their owners and ACLs.
@@ -2228,7 +2227,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
   end if;
 
   -- 3. Post-checks.
-  -- L1: the index, exactly, and 0207's five partial unique indexes beside it.
+  -- L1: the index, exactly, and 0172's five partial unique indexes beside it.
   if (select pg_get_indexdef(index_row.indexrelid) from pg_index index_row
         join pg_class index_class on index_class.oid = index_row.indexrelid
        where index_row.indrelid = 'identity.patient_merges'::regclass
@@ -2237,7 +2236,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
      or (select count(*) from pg_index index_row
           where index_row.indrelid = 'identity.patient_merges'::regclass and index_row.indisunique
             and index_row.indpred is not null) <> 5 then
-    raise exception using errcode = '55000', message = '0208: post-check failed (the live-link index)';
+    raise exception using errcode = '55000', message = '0173: post-check failed (the live-link index)';
   end if;
   -- The replaced bodies: as written here, their owners and ACLs kept; the gate's and the own-work tests' attributes
   -- kept (SQL and STABLE; the own-work tests STRICT, as 0133 made them, and the gate not).
@@ -2255,7 +2254,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                                                       where language.lanname = 'sql'))));
   if v_mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0208: post-check failed (a replaced body, its owner, ACL or attributes): ' || v_mismatch;
+      message = '0173: post-check failed (a replaced body, its owner, ACL or attributes): ' || v_mismatch;
   end if;
   -- The new functions: owner, SECURITY DEFINER, the fixed search_path, volatility, strictness, md5.
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
@@ -2280,7 +2279,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
      or (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
           where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') <> 13 then
     raise exception using errcode = '55000',
-      message = '0208: post-check failed (a new function''s owner, security, search_path or body): ' || coalesce(v_mismatch, 'count');
+      message = '0173: post-check failed (a new function''s owner, security, search_path or body): ' || coalesce(v_mismatch, 'count');
   end if;
   -- EXECUTE: the helper to exactly the five runtimes that exist, the commands to hid_identity_runtime alone (where
   -- it exists), each reader to the gate's owner alone (when it is another role); never PUBLIC, never with grant
@@ -2303,7 +2302,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                  where not has_function_privilege(role_row.oid, wanted.signature, 'EXECUTE'))
      or not has_function_privilege(v_owner, v_held, 'EXECUTE')
      or not has_function_privilege(v_owner, v_deletion, 'EXECUTE') then
-    raise exception using errcode = '55000', message = '0208: post-check failed (the functions'' grants)';
+    raise exception using errcode = '55000', message = '0173: post-check failed (the functions'' grants)';
   end if;
   -- Each reader's owner is admitted by its table's policy (pinned in 1), or bypasses row-level security.
   if not exists (select 1 from pg_class relation
@@ -2313,7 +2312,7 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                      where relation.oid = 'identity.patient_account_deletion_requests'::regclass
                        and relation.relowner = (select proc.proowner from pg_proc proc
                                                  where proc.oid = to_regprocedure(v_deletion))) then
-    raise exception using errcode = '55000', message = '0208: post-check failed (a reader is not its table owner''s)';
+    raise exception using errcode = '55000', message = '0173: post-check failed (a reader is not its table owner''s)';
   end if;
   -- L8: the policy exactly (permissive, for SELECT, to PUBLIC, no WITH CHECK, the marker test), the only one of its
   -- name on the table, and the table's owner still the consent gate's.
@@ -2329,9 +2328,9 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                     and policy_row.polwithcheck is null and relation.relowner = v_owner_oid
                     and relation.relforcerowsecurity)
      or v_qual is distinct from v_work_items_expression then
-    raise exception using errcode = '55000', message = '0208: post-check failed (the marker read of lab.work_items)';
+    raise exception using errcode = '55000', message = '0173: post-check failed (the marker read of lab.work_items)';
   end if;
 
-  raise notice '0208: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker read of lab.work_items, the own-work tests); inert until a merge is approved.';
+  raise notice '0173: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker read of lab.work_items, the own-work tests); inert until a merge is approved.';
 end
 $id8b$;

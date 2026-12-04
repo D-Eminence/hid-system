@@ -209,7 +209,7 @@ export class DiagnosesService {
           ? this.recordPatient(await correctionRecordPatient(client, 'diagnoses', diagnosisId, patientId,
             context.facilityId, encounterId))
           : patientId;
-        // "Entered in error" on a linked record's diagnosis: 0208's gate lets this transaction write that record
+        // "Entered in error" on a linked record's diagnosis: 0173's gate lets this transaction write that record
         // (nothing for the chart patient's own row). Before the lock, where the row policy for updates applies.
         if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
         const current = await this.lock(client, context, recordPatientId, encounterId, diagnosisId);

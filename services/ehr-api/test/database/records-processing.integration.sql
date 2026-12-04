@@ -95,10 +95,10 @@ select pg_temp.expect('1f who may list', 'identity=t ehr=f lab=f pharmacy=f ocr=
     has_function_privilege('hid_ocr_api_runtime', 'identity.list_my_access_requests()', 'EXECUTE')));
 -- The commands around the new trigger are unchanged (the bodies 0091, 0094,
 -- 0095 and 0098 pin, create_access_request with 0123's QA clause); the consent gate has 0104's body
--- (decision 34(1), D9), or 0208's (ID-8b: the same text with the effective
+-- (decision 34(1), D9), or 0173's (ID-8b: the same text with the effective
 -- patient of a live merge link, write_records on a merged record only inside
 -- a named correction, and the merged record's own deny directives in the
--- cover branch) once 0208 is applied.
+-- cover branch) once 0173 is applied.
 select pg_temp.expect('1g bodies', case when to_regprocedure('identity.patient_record_ids(uuid)') is not null
     then '2e5710f9308b70eebf20f9e0efb6bcc1' else '732d11892dd4e27e1ff9093ae3b7de5a' end || ' 2745e91d666f16a6ad79019d31f0380a '
   || 'af9482ccb8b9d9aa8486035478ac4e94 65e3eaff93fe729fd5c5b986b80c9dd6',

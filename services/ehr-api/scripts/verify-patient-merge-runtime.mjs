@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A merge links two records (0207 and 0208, ID-8a and ID-8b; docs/INTERFACE_CONTRACT.md, ID-8b), end to end over
+// A merge links two records (0172 and 0173, ID-8a and ID-8b; docs/INTERFACE_CONTRACT.md, ID-8b), end to end over
 // HTTP: Identity, EHR, Lab and Pharmacy each booted from its own source (its own main.ts) in its own process, each
 // connected as its exact runtime role, the services calling each other over loopback with local-secret workload
 // identity, Identity with PATIENT_MERGE_REQUESTS_ENABLED and PATIENT_MERGE_APPROVE_ENABLED on. Only the outbound
@@ -37,7 +37,7 @@
 // audit row under the target with viaMerge and the source's id (F14), and the target's own access log shows
 // records_merged_in. The source itself is refused: its chart (403), its staff chat (403), its own-facility opening
 // (404), and Lab's released results of its order (F12, 403).
-// Q10 A (0208 L9): the hospital's own Lab and pharmacy keep working on their existing items for the merged record. The
+// Q10 A (0173 L9): the hospital's own Lab and pharmacy keep working on their existing items for the merged record. The
 // lab scientist still lists the item and corrects the released result, which the second scientist verifies and
 // releases; the pharmacist reverses the dispensing (201 each, on the own-work basis; 404 before L9); the target's chart
 // then reads the corrected result through the link. Nothing new is made on the merged record: a new lab request or
@@ -49,7 +49,7 @@
 // its audit row (the command's own, under the target) carries viaMerge and the source as recordPatientId. Any
 // other edit of a source row answers 404 CLINICAL_RESOURCE_NOT_FOUND (a reading entered in error, 404
 // VITAL_NOT_FOUND), a new row on a source visit through the target's chart answers 404, and a write naming the
-// source answers 403, as does the hold itself sent naming the source, outside a correction (0208's gate writes a
+// source answers 403, as does the hold itself sent naming the source, outside a correction (0173's gate writes a
 // live source only while app.merged_record_correction, which ehr-api sets inside the five corrections alone, names
 // it), leaving the medicine as it was.
 // Undo (the approver, with a reason): the target's reads drop every source row and mergedRecords, no later read is
@@ -271,12 +271,12 @@ const signupCollectedFields = (label) => ({
 });
 const collectedFieldsKey = randomBytes(32).toString('base64');
 const temporary = await mkdtemp(join(tmpdir(), 'hid-patient-merge-'));
-const evidence = { migrations: ['0207', '0208'],
+const evidence = { migrations: ['0172', '0173'],
   setting: { PATIENT_MERGE_REQUESTS_ENABLED: 'true', PATIENT_MERGE_APPROVE_ENABLED: 'true' }, steps };
 const startedAt = Date.now();
 let failure;
 try {
-  // The database holds 0207 and 0208: approve and undo with the argument lists identity-api calls, the helper the
+  // The database holds 0172 and 0173: approve and undo with the argument lists identity-api calls, the helper the
   // reads name, and the live-link index.
   const database = await one(`select to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)')::text as approve,
       to_regprocedure('identity.undo_patient_merge(uuid,bigint,text,text,text)')::text as undo,
@@ -284,7 +284,7 @@ try {
       to_regclass('identity.patient_merges')::text as merges`);
   assert.deepEqual(database, { approve: 'identity.approve_patient_merge(uuid,bigint,text,text)',
     undo: 'identity.undo_patient_merge(uuid,bigint,text,text,text)', helper: 'identity.patient_record_ids(uuid)',
-    merges: 'identity.patient_merges' }, `a database with 0207 and 0208: ${JSON.stringify(database)}`);
+    merges: 'identity.patient_merges' }, `a database with 0172 and 0173: ${JSON.stringify(database)}`);
   evidence.database = Object.values(database);
   await new Promise(done => stub.listen(0, '127.0.0.1', done));
   const stubUrl = `http://127.0.0.1:${stub.address().port}`;
@@ -624,7 +624,7 @@ try {
   `approve's answer: ${JSON.stringify(approved)}`);
   assert.deepEqual(await one(`select status from identity.patients where id = $1`, [source.id]), { status: 'merged' });
   assert.equal(await activeGrantsOn(source.id), 0, 'every grant on the source ended');
-  // 0208's rows: one approve row per record, one close row per grant ended (cause record-merged); the kept record's
+  // 0173's rows: one approve row per record, one close row per grant ended (cause record-merged); the kept record's
   // own access log shows records_merged_in (Q3: the portal shows no linked row, only this entry).
   const approveRows = await all(`select patient_id::text as patient, details->>'record' as record from audit.events
     where action = 'identity.patient-merge.approve' and outcome = 'success' and resource_id = $1 order by sequence_id`,
@@ -880,7 +880,7 @@ try {
 
   // ── Q10 A: the facility's own lab and pharmacy keep working on their existing items for the merged record ──
   // The owner's decision (#258 7328240646): "after approve, the facility's own lab and pharmacy keep working on their
-  // existing items for the merged record; no new items on it." 0208 L9: 0133's own-work tests accept a live merge
+  // existing items for the merged record; no new items on it." 0173 L9: 0133's own-work tests accept a live merge
   // source, so lab-api's and pharmacy-api's own-work basis holds on the source's items (before L9 each lookup below
   // answered 404: the basis ended with the merge). The lab scientist, without a grant, still lists the item, corrects the
   // released result (a new version), and the second scientist checks and releases the correction; the pharmacist reverses
@@ -949,7 +949,7 @@ try {
   'Q1: a source reading entered in error');
   await notFound(onTarget(doctor, 'POST', `${v2}/prescriptions`, { ...medicine, status: 'draft' },
     { key: freshKey('prescription') }), 'Q1: a new prescription on a source visit');
-  // Outside a correction (0208: the gate writes a live source only while the transaction's
+  // Outside a correction (0173: the gate writes a live source only while the transaction's
   // app.merged_record_correction names it, which ehr-api sets inside the five corrections alone): the very change
   // the first correction below makes, sent naming the source rather than from the kept record's chart, is refused,
   // and the medicine is left as it was.

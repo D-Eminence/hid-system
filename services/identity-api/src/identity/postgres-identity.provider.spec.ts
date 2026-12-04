@@ -10,7 +10,7 @@ const until = new Date('2026-11-04T09:00:00.000Z');
 
 interface Answers {
   allowed: boolean;
-  /** ID-8b (0208): the gate statement's status column (absent: an older answer, read as not merged). */
+  /** ID-8b (0173): the gate statement's status column (absent: an older answer, read as not merged). */
   merged?: boolean | null;
   grants?: Array<{ id: string; scope: string; expires_at: Date; break_glass: boolean }>;
   cover?: Array<{ id: string; covered_until: Date }>;
@@ -72,7 +72,7 @@ describe('PostgresIdentityProvider records-processing cover (0104, owner decisio
   });
 });
 
-describe('PostgresIdentityProvider: a merged record (ID-8b, 0208)', () => {
+describe('PostgresIdentityProvider: a merged record (ID-8b, 0173)', () => {
   const stray = { id: 'stray-grant', scope: 'write_records', expires_at: until, break_glass: false };
   const cover = [{ id: 'dc-grant', covered_until: until }];
   const cases = (['direct-care', 'emergency', 'healthcare-operations'] as const)

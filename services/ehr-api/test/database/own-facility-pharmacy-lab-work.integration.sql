@@ -356,7 +356,7 @@ begin
     from (values
       ('identity.facility_work_member_allows(text,uuid,uuid,text)', '941d81ffe593640b321875ed329f65bb', 's'),
       ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f', 's'),
-      -- The two row's halves: 0133's bodies, or once 0208 (ID-8b, Q10 A) is applied its L9 bodies (a live merge source
+      -- The two row's halves: 0133's bodies, or once 0173 (ID-8b, Q10 A) is applied its L9 bodies (a live merge source
       -- accepted as an active patient is, and its kept record's deny directives applied too; every other rule 0133's).
       ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
        case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '4e37b8bb62577b7dfc7c44ec4a31ec2f'
@@ -3112,7 +3112,7 @@ drop function ehr.own_pharmacy_send_withdrawn_on_change();
 drop function ehr.send_prescription_to_own_pharmacy(uuid, bigint);
 drop function ehr.withdraw_own_pharmacy_send(uuid);
 drop function pharmacy.own_work_item_states(uuid[]);
--- On a build with 0208 (ID-8b), its approve reads the sends table too (the source still in care, Q4): 0208 is undone
+-- On a build with 0173 (ID-8b), its approve reads the sends table too (the source still in care, Q4): 0173 is undone
 -- before 0133, so its approve goes first here.
 drop function if exists identity.approve_patient_merge(uuid, bigint, text, text);
 select pg_temp.expect('no function left reads the sends table', (select coalesce(string_agg(oid::regprocedure::text, ', '),

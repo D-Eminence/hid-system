@@ -1026,15 +1026,15 @@ begin
 end
 $$;
 
--- Merge by link (0208, ID-8b), once 0208 is applied: exactly the grants its
+-- Merge by link (0173, ID-8b), once 0173 is applied: exactly the grants its
 -- block of runtime-grants.sql gives. The bootstrap revokes every runtime
 -- grant before it applies a file, so an older file (Release G's, or one with
--- only 0207's block) run after 0208 would drop the chart helper's EXECUTE
+-- only 0172's block) run after 0173 would drop the chart helper's EXECUTE
 -- from the EHR, Lab, Pharmacy, Identity and schema test runtimes (every read
 -- that takes the helper would fail with 42501) and approve's and undo's from
 -- the Identity runtime, and still report "provisioned and verified". Here
--- that bootstrap fails instead. Before 0208 (an older database) nothing is
--- asked; a database with only part of 0208 fails (a missing function).
+-- that bootstrap fails instead. Before 0173 (an older database) nothing is
+-- asked; a database with only part of 0173 fails (a missing function).
 do $$
 declare
   role_name text;
@@ -1052,19 +1052,19 @@ begin
   foreach role_name in array array['hid_ehr_runtime', 'hid_lab_runtime', 'hid_pharmacy_runtime', 'hid_identity_runtime',
       'hid_schema_test_runtime'] loop
     if not has_function_privilege(role_name, helper, 'EXECUTE') then
-      raise exception '0208 merge link: % cannot execute % (an older runtime-grants.sql after 0208?)', role_name, helper;
+      raise exception '0173 merge link: % cannot execute % (an older runtime-grants.sql after 0173?)', role_name, helper;
     end if;
   end loop;
   foreach signature in array commands loop
     if not has_function_privilege('hid_identity_runtime', signature, 'EXECUTE') then
-      raise exception '0208 merge link: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0208?)',
+      raise exception '0173 merge link: hid_identity_runtime cannot execute % (an older runtime-grants.sql after 0173?)',
         signature;
     end if;
   end loop;
   foreach role_name in array array['hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime',
       'hid_event_dispatcher', 'hid_audit_writer', 'hid_document_scanner'] loop
     if has_function_privilege(role_name, helper, 'EXECUTE') then
-      raise exception '0208 merge link: % may execute %, which only the EHR, Lab, Pharmacy, Identity and schema test runtimes may',
+      raise exception '0173 merge link: % may execute %, which only the EHR, Lab, Pharmacy, Identity and schema test runtimes may',
         role_name, helper;
     end if;
   end loop;
@@ -1073,7 +1073,7 @@ begin
       'hid_ehr_api_runtime', 'hid_lab_api_runtime', 'hid_pharmacy_api_runtime'] loop
     foreach signature in array commands loop
       if has_function_privilege(role_name, signature, 'EXECUTE') then
-        raise exception '0208 merge link: % may execute %, which only the Identity runtime may', role_name, signature;
+        raise exception '0173 merge link: % may execute %, which only the Identity runtime may', role_name, signature;
       end if;
     end loop;
   end loop;
@@ -1084,13 +1084,13 @@ begin
                   and not pg_has_role(role_row.oid, (select proc.proowner from pg_proc proc
                                                       where proc.oid = signature::regprocedure), 'MEMBER')
                   and has_function_privilege(role_row.oid, signature, 'EXECUTE')) then
-      raise exception '0208 merge link: a runtime role may execute %', signature;
+      raise exception '0173 merge link: a runtime role may execute %', signature;
     end if;
   end loop;
   foreach signature in array array[helper] || commands || readers loop
     if exists (select 1 from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
                 where proc.oid = signature::regprocedure and acl.grantee = 0 and acl.privilege_type = 'EXECUTE') then
-      raise exception '0208 merge link: PUBLIC can execute %', signature;
+      raise exception '0173 merge link: PUBLIC can execute %', signature;
     end if;
   end loop;
 end

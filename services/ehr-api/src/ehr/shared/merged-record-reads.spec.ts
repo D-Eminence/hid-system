@@ -203,7 +203,7 @@ describe('ID-8b, F14: the allergy check and the prescribing gates name the linke
     }
   });
 
-  it('asks for the linked records only where 0208 is installed', async () => {
+  it('asks for the linked records only where 0173 is installed', async () => {
     const { client, calls } = linkClient([]);
     rememberPatientRecordLink(client, false);
     const { repository, audit } = repositoryOver(client);
