@@ -437,7 +437,7 @@ export class TokenService {
    * (a session that no longer fits it ends here, 401, before anything
    * changes); a new session id, access token id, product-bound refresh token
    * and CSRF token are made; `commit` (the caller's transaction, which runs
-   * 0205's auth.change_own_password with the refresh token's SHA-256 only)
+   * 0171's auth.change_own_password with the refresh token's SHA-256 only)
    * stores the renewed session and answers the new token version and the
    * idle end it kept (never past the sign-in's absolute end); the access
    * token is then signed at that version. Nothing is stored here.

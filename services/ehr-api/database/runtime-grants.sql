@@ -2265,8 +2265,8 @@ revoke all on ehr.ed_attendances, ehr.ed_attendance_events from public;
 revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid_ehr_runtime, hid_schema_test_runtime;
 
 -- Changing your own password while signed in and editing your own name
--- (0205, SX-6; design note on hid-system#258, 26 November 2026, at the
--- recommended defaults), exactly as 0205 grants them: the password change,
+-- (0171, SX-6; design note on hid-system#258, 26 November 2026, at the
+-- recommended defaults), exactly as 0171 grants them: the password change,
 -- the name edit and the own profile version to the Identity runtime alone.
 -- The name rule auth.staff_person_name_acceptable is executed by no role
 -- (the name edit runs it as its owner). No role has any privilege on

@@ -15,7 +15,7 @@ import { StaffProfileChangesService } from './staff-profile-changes.service';
 import { StaffProfileService } from './staff-profile.service';
 
 /**
- * SX-6 (0205): the signed-in staff member changes their own password, or
+ * SX-6 (0171): the signed-in staff member changes their own password, or
  * their own name. Staff sessions only (a patient session is refused by the
  * guard, 403 PATIENT_SCOPE_DENIED), including a platform administrator with
  * no membership; X-Facility-ID optional and, when sent, must be one of the
@@ -25,7 +25,7 @@ import { StaffProfileService } from './staff-profile.service';
  * OwnNameChangeOffMiddleware).
  *
  * Audit: not through the global interceptor (NoAudit), as SX-5: a staff
- * 'api.' row needs a facility. A success's row is written by 0205's function
+ * 'api.' row needs a facility. A success's row is written by 0171's function
  * in the change's own transaction (auth.password.change or
  * auth.staff-profile.update, resource 'session', no facility); a replay's and
  * a refusal's (outcome denied for 4xx, failure otherwise) are written here,
@@ -34,7 +34,7 @@ import { StaffProfileService } from './staff-profile.service';
  * their own auth.authorization.denied row, and a 400 VALIDATION_FAILED from
  * the body's validation has none. A name edit that has committed but whose
  * profile read then fails answers 503 DEPENDENCY_UNAVAILABLE with no refusal
- * row (0205 wrote its success row; a retry with the same key is answered as
+ * row (0171 wrote its success row; a retry with the same key is answered as
  * a replay). No row, log or digest ever holds a password.
  */
 @Controller('identity')

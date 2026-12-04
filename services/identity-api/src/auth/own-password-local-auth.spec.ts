@@ -11,7 +11,7 @@ import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { LocalAuthProvider } from './local-auth.provider';
 
-// SX-6 (0205): what the password change asks of LocalAuthProvider: the lock read that counts no try, the stored-hash
+// SX-6 (0171): what the password change asks of LocalAuthProvider: the lock read that counts no try, the stored-hash
 // check with both verifications every time, and the lockout key a success clears.
 
 const PEPPER = 'abcdefghijklmnopqrstuvwxyz123456';

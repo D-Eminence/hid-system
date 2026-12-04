@@ -8,14 +8,14 @@ import {
 } from './staff-profile-changes';
 import { StaffProfileModule } from './staff-profile.module';
 
-// SX-6 (0205): with STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED true, Identity starts only on a
-// definite answer that the runtime may execute the 0205 functions that setting needs, so a deploy made before 0205
+// SX-6 (0171): with STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED true, Identity starts only on a
+// definite answer that the runtime may execute the 0171 functions that setting needs, so a deploy made before 0171
 // rolls back and the old tasks keep serving (OpenPatientStartupCheck's form).
 
 type Row = { can_change_password: boolean | null; can_change_name: boolean | null; can_read_version: boolean | null };
 const ALL: Row = { can_change_password: true, can_change_name: true, can_read_version: true };
 
-describe('the start-up check of SX-6\'s settings (0205)', () => {
+describe('the start-up check of SX-6\'s settings (0171)', () => {
   const original = { ...process.env };
   let warn: jest.SpyInstance;
   let pause: jest.SpyInstance;
@@ -85,7 +85,7 @@ describe('the start-up check of SX-6\'s settings (0205)', () => {
     expect(OWN_PROFILE_STARTUP_SQL).toContain("to_regprocedure('auth.own_profile_version()')");
   });
 
-  it('the password setting refuses to start without EXECUTE on the password change (0205 missing)', async () => {
+  it('the password setting refuses to start without EXECUTE on the password change (0171 missing)', async () => {
     environment({ STAFF_PASSWORD_CHANGE_ENABLED: 'true' });
     await expect(check({ ...ALL, can_change_password: null }).check.onModuleInit())
       .rejects.toThrow(/STAFF_PASSWORD_CHANGE_ENABLED is true, but the Identity runtime cannot execute auth\.change_own_password/);

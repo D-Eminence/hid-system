@@ -13,8 +13,8 @@ import {
 } from './staff-profile-changes';
 import { StaffProfileChangesService } from './staff-profile-changes.service';
 
-// SX-6 (0205): the service's order of checks and what it hands the database, the token service and the email. The
-// database itself is mocked (own-password-and-name.integration.sql runs 0205's functions); the passwords below are
+// SX-6 (0171): the service's order of checks and what it hands the database, the token service and the email. The
+// database itself is mocked (own-password-and-name.integration.sql runs 0171's functions); the passwords below are
 // fictional.
 
 const ACCOUNT = '20000000-0000-4000-8000-000000000001';
@@ -318,7 +318,7 @@ describe('StaffProfileChangesService.changePassword (SX-6)', () => {
 });
 
 describe('StaffProfileChangesService.changeName (SX-6)', () => {
-  it('trims the name, checks it by the invitee rule, and hands 0205 the name, version, key and session', async () => {
+  it('trims the name, checks it by the invitee rule, and hands 0171 the name, version, key and session', async () => {
     const s = setup();
     expect(await s.service.changeName(request(), { name: '  Ada Bello ', expectedVersion: 1 }, KEY))
       .toEqual({ replayed: false, profileVersion: 2 });

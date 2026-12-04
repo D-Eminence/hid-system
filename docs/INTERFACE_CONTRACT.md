@@ -7360,19 +7360,19 @@ Screen change (Akos frontend branch): the account menu gains "My profile",
 which shows these fields; the licence is shown as "Licence number ending
 4567".
 
-## SX-6. Change your own password while signed in, and edit your own name (migration 0205, behind settings)
+## SX-6. Change your own password while signed in, and edit your own name (migration 0171, behind settings)
 
-Akos P1-8, edit part. Database: migration 0205 (provisional number), its
+Akos P1-8, edit part. Database: migration 0171 (release J), its
 functions `auth.change_own_password`, `auth.change_own_display_name` and
 `auth.own_profile_version` (EXECUTE for the Identity runtime only, granted by
-0205 and by `runtime-grants.sql`), and two append-only tables only those
+0171 and by `runtime-grants.sql`), and two append-only tables only those
 functions use (`auth.staff_name_changes`, `auth.password_change_requests`).
 Each route is off by default and answers a plain `404` while off:
 
 | Setting | Route | While off |
 | --- | --- | --- |
 | `STAFF_PASSWORD_CHANGE_ENABLED` (`true`/`false`, default `false`) | `POST /identity/me/password` | `404`; also `404` whenever `AUTH_MODE` is not `local` (no Identity session to renew) |
-| `STAFF_NAME_CHANGE_ENABLED` (`true`/`false`, default `false`) | `POST /identity/me/staff-profile` | `404`, and SX-5 sends no `profileVersion`; also both whenever `AUTH_MODE` is not `local` (a session then has no Identity session id for 0205 to check, so every edit would answer `401`) |
+| `STAFF_NAME_CHANGE_ENABLED` (`true`/`false`, default `false`) | `POST /identity/me/staff-profile` | `404`, and SX-5 sends no `profileVersion`; also both whenever `AUTH_MODE` is not `local` (a session then has no Identity session id for 0171 to check, so every edit would answer `401`) |
 
 Both are identity-api settings (`services/identity-api/.env.example`). In
 AWS they would be set at synth time as `HID_STAFF_PASSWORD_CHANGE_ENABLED`
@@ -7381,9 +7381,9 @@ and `HID_STAFF_NAME_CHANGE_ENABLED`, as SX-8's
 still to be made, so until it lands both stay off in AWS.
 
 With either setting on, Identity refuses to start unless its runtime may
-execute the 0205 functions that setting needs (the deploy then fails its
+execute the 0171 functions that setting needs (the deploy then fails its
 health checks and the running tasks keep serving). Turn a setting on only
-after 0205 and its grants are applied.
+after 0171 and its grants are applied.
 
 Who: any staff session, including a platform administrator with no facility
 membership (as SX-5). A patient session: `403 PATIENT_SCOPE_DENIED`. An
@@ -7473,7 +7473,7 @@ whole number of at least 1, SX-5's `profileVersion`) only, else
 `400 VALIDATION_FAILED`. The name, trimmed, must be a person's name by the
 invitee-name rule (`acceptableStaffPersonName`, `staff-names.ts`), else
 `400 STAFF_NAME_INVALID`. The database checks it again with the same rule
-(0205's `auth.staff_person_name_acceptable`: Unicode letters and every
+(0171's `auth.staff_person_name_acceptable`: Unicode letters and every
 combining mark, so Arabic, Devanagari, Thai and Hebrew names with their
 marks pass as in Identity; 2 to 80 characters counted as JavaScript counts
 them). The one difference is the Unicode version of letters: a letter newer
@@ -7549,7 +7549,7 @@ read at view time. The email route is `notification-otp.client.ts` lines
 `auth.password.change` and `auth.staff-profile.update`, actor staff, resource
 `session` (the renewed session for a password change, the presented one for
 a name), no facility, purpose `healthcare-operations`. A success's row is
-written by 0205's function in the change's own transaction: the password
+written by 0171's function in the change's own transaction: the password
 row holds only `otherSignInsEnded` and `changeId`, the name row
 `previousName`, `newName` and `profileVersion` (staff data, not patient
 data). A replay (`details.replayed: true`) and every refusal after the guard
@@ -7560,20 +7560,20 @@ and the like) record its row instead (`auth.authorization.denied`, or
 `security.authorization` when a facility was resolved); a patient session's
 `403 PATIENT_SCOPE_DENIED` and a `400 VALIDATION_FAILED` from the body's
 validation get no row of these actions. A name edit that committed but whose profile read failed (`503`) gets
-no refusal row beside 0205's success row. No row, log, request
+no refusal row beside 0171's success row. No row, log, request
 digest or stored value holds a password. A wrong current password also
 writes the sign-in lockout's `login_failed` session event, as a failed
 sign-in does. No patient is read.
 
 Tests: `services/ehr-api/test/database/own-password-and-name.integration.sql`
-(0205's tables and functions as the Identity runtime, rollback-only) and
+(0171's tables and functions as the Identity runtime, rollback-only) and
 `own-password-and-name-migration.integration.sql` (the file itself: busy
 refusals, already applied, half states, pinned bodies, its locks);
 `services/identity-api/src/staff-profile/staff-profile-changes.http.spec.ts`
 (supertest through the real module, guard, middlewares, pipe and filter),
 `staff-profile-changes.service.spec.ts`, `staff-profile-changes-startup.spec.ts`,
 `staff-profile-changes-sql.spec.ts` (the suite runs Identity's statements
-verbatim; 0205's name rule has JavaScript's marks and reserved words),
+verbatim; 0171's name rule has JavaScript's marks and reserved words),
 `staff-profile.spec.ts`, `src/auth/token-renewal.spec.ts` and
 `src/auth/own-password-local-auth.spec.ts`.
 

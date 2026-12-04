@@ -25,7 +25,7 @@ import type { CurrentStaffContextService } from './current-staff-context.service
 import { NoActiveFacilityMembershipProblem } from './product-gate';
 import { type SessionRenewal, TokenService } from './token.service';
 
-// SX-6 (0205): TokenService.renewSignIn, the presented staff sign-in renewed in its own family after the password
+// SX-6 (0171): TokenService.renewSignIn, the presented staff sign-in renewed in its own family after the password
 // change raised the account's token version. The database call is the caller's (commit); this checks what it is
 // given and what comes back.
 

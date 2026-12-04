@@ -1,11 +1,11 @@
--- 0205 SX-6: change your own password while signed in, and edit your own name
+-- 0171 SX-6: change your own password while signed in, and edit your own name
 -- (Akos P1-8, edit part; the planned contract's "SX-6: Change password while
 -- signed in, and edit own profile"). Written on staging at 0cfddcc9
--- (0001-0153, live). The number is provisional: numbers are given at
--- integration, in release order (#258). This file uses only objects of 0001,
--- 0002, 0003, 0008, 0096, 0098 and 0123 (step 1 below names each), and
--- nothing 0154-0204 create or change, so it applies on 0001-0153 and after
--- any of them alike. The declaration in config/production-schema-compatibility.json
+-- (0001-0153, live) as provisional 0205; numbered 0171 for release J
+-- (#258, 4 Dec): after lane D's 0165-0169 and #397's 0170, before ID-8a,
+-- ID-8b and CHW-1 (0172-0174). This file uses only objects of 0001, 0002,
+-- 0003, 0008, 0096, 0098 and 0123 (step 1 below names each), and nothing
+-- 0154-0170 create or change, so it applies on 0001-0170 alike. The declaration in config/production-schema-compatibility.json
 -- stays unsigned until the owner signs this file.
 --
 -- Decisions taken at Rahman's recommended defaults (design note on
@@ -148,7 +148,7 @@
 -- When this transaction already holds an earlier migration's locks that stop
 -- other sessions' reads or writes (the runner's dry run applies every pending
 -- file in one transaction), one attempt and no sleep: 55P03 at once, nothing
--- applied. Both refusals begin "0205: " and end "run the release again at a
+-- applied. Both refusals begin "0171: " and end "run the release again at a
 -- quieter time", so the runner's dry run rolls back and tries again (#306).
 --
 -- Old images on this schema: nothing calls the new functions, and no
@@ -165,7 +165,7 @@
 -- B5, B6 and B3, and the two tables (their rows are history only; the audit
 -- rows stay). Names already changed stay as they are.
 --
--- The whole file is one statement (do $sx6own0205$), so whatever raises in it,
+-- The whole file is one statement (do $sx6own0171$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The lock (one attempt, made up to 50 times while the table is busy).
 -- 1. Preconditions (55000, nothing applied): the objects this file uses
@@ -176,8 +176,8 @@
 --    platform.current_actor_subject, platform.current_correlation_id and
 --    platform.reject_mutation; 0008's auth.account_id_for_subject; 0096's
 --    auth.protect_deleted_account; 0098's identity.sealed_demo_account; 0123's
---    identity.sealed_qa_account); "0205: already applied" when every object of
---    this file is there with its reviewed body; "0205: the schema is not in
+--    identity.sealed_qa_account); "0171: already applied" when every object of
+--    this file is there with its reviewed body; "0171: the schema is not in
 --    the reviewed state" for any other state with one of them.
 -- 2. B1-B6, owners and grants.
 -- 3. Post-checks (0148's and 0152's form): auth.accounts' owner, privileges
@@ -189,7 +189,7 @@
 --    not, each with the fixed search_path, its exact EXECUTE list and its
 --    reviewed body.
 
-do $sx6own0205$
+do $sx6own0171$
 declare
   v_attempt integer := 0;
   v_holding boolean := exists (
@@ -221,12 +221,12 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0205: auth.accounts is busy, and this transaction already holds an earlier migration''s locks, '
+        message = '0171: auth.accounts is busy, and this transaction already holds an earlier migration''s locks, '
           || 'so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0205: auth.accounts stayed busy for 5 seconds; nothing applied; run the release again at a '
+        message = '0171: auth.accounts stayed busy for 5 seconds; nothing applied; run the release again at a '
           || 'quieter time';
     end if;
     perform pg_sleep(0.1);
@@ -281,7 +281,7 @@ begin
                      where collation_row.collname = 'und-x-icu' and collation_row.collprovider = 'i'
                        and collation_row.collnamespace = 'pg_catalog'::regnamespace) then
     raise exception using errcode = '55000',
-      message = '0205: the objects it uses are not there (0002''s accounts and sessions, 0003''s audit, 0096''s '
+      message = '0171: the objects it uses are not there (0002''s accounts and sessions, 0003''s audit, 0096''s '
         || 'deleted-account trigger, the ICU collation und-x-icu)' || coalesce(': ' || v_mismatch, '');
   end if;
 
@@ -302,7 +302,7 @@ begin
                               to_regprocedure('auth.change_own_display_name(text, bigint, text, uuid, inet, text)'),
                               to_regprocedure('auth.own_profile_version()')))
          = c_display_name_md5 || ',' || c_password_md5 || ',' || c_profile_version_md5 || ',' || c_name_rule_md5 then
-    raise exception using errcode = '55000', message = '0205: already applied';
+    raise exception using errcode = '55000', message = '0171: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_proc proc
@@ -310,7 +310,7 @@ begin
                    and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
                                         'change_own_display_name', 'own_profile_version')) then
     raise exception using errcode = '55000',
-      message = '0205: the schema is not in the reviewed state (part of 0205 is there); nothing applied';
+      message = '0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied';
   end if;
 
   -- The bodies the functions call, as 0001-0153 leave them.
@@ -327,7 +327,7 @@ begin
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(expected.signature))
          is distinct from expected.body_md5;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0205: these bodies are not as 0001-0153 left them: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0171: these bodies are not as 0001-0153 left them: ' || v_mismatch;
   end if;
 
   -- auth.accounts as found: owner, privileges and triggers (the post-check compares).
@@ -353,7 +353,7 @@ begin
   alter table auth.staff_name_changes enable row level security;
   revoke all on auth.staff_name_changes from public;
   comment on table auth.staff_name_changes is
-    '0205 (SX-6): one row per change of an account''s own name (auth.accounts.display_name): the profile version it made, when, its Idempotency-Key and the SHA-256 of the new name. An account''s profile version is its largest here, else 1. Append only. Only auth.change_own_display_name and auth.own_profile_version, as the owner, use it.';
+    '0171 (SX-6): one row per change of an account''s own name (auth.accounts.display_name): the profile version it made, when, its Idempotency-Key and the SHA-256 of the new name. An account''s profile version is its largest here, else 1. Append only. Only auth.change_own_display_name and auth.own_profile_version, as the owner, use it.';
   create trigger staff_name_changes_append_only
     before update or delete on auth.staff_name_changes
     for each row execute function platform.reject_mutation();
@@ -375,7 +375,7 @@ begin
   alter table auth.password_change_requests enable row level security;
   revoke all on auth.password_change_requests from public;
   comment on table auth.password_change_requests is
-    '0205 (SX-6): one row per change of an account''s own password while signed in: its Idempotency-Key, the change id (the password-updated email''s key), the renewed session, how many other sign-ins it ended, and when. Nothing derived from any password. Append only. Only auth.change_own_password, as the owner, uses it.';
+    '0171 (SX-6): one row per change of an account''s own password while signed in: its Idempotency-Key, the change id (the password-updated email''s key), the renewed session, how many other sign-ins it ended, and when. Nothing derived from any password. Append only. Only auth.change_own_password, as the owner, uses it.';
   create trigger password_change_requests_append_only
     before update or delete on auth.password_change_requests
     for each row execute function platform.reject_mutation();
@@ -458,7 +458,7 @@ begin
   $fn$;
   revoke all on function auth.staff_person_name_acceptable(text) from public;
   comment on function auth.staff_person_name_acceptable(text) is
-    '0205 (SX-6): identity-api''s acceptableStaffPersonName in SQL, the same names (2-6 words of letters and combining marks joined by one space, apostrophe or hyphen; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
+    '0171 (SX-6): identity-api''s acceptableStaffPersonName in SQL, the same names (2-6 words of letters and combining marks joined by one space, apostrophe or hyphen; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
 
   -- B4. Change the password while signed in.
   create function auth.change_own_password(
@@ -648,7 +648,7 @@ begin
   end
   $fn$;
   comment on function auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text) is
-    '0205 (SX-6): the signed-in staff member changes their own password (Node verified the current one and hashed the new one): compare-and-swap on the hash, token version + 1, every other sign-in ended, the presented sign-in renewed in its family, one audit row. Without a new hash, only the replay read of the Idempotency-Key.';
+    '0171 (SX-6): the signed-in staff member changes their own password (Node verified the current one and hashed the new one): compare-and-swap on the hash, token version + 1, every other sign-in ended, the presented sign-in renewed in its family, one audit row. Without a new hash, only the replay read of the Idempotency-Key.';
 
   -- B5. Edit the own name.
   create function auth.change_own_display_name(
@@ -754,7 +754,7 @@ begin
   end
   $fn$;
   comment on function auth.change_own_display_name(text, bigint, text, uuid, inet, text) is
-    '0205 (SX-6): the signed-in staff member changes their own name (auth.accounts.display_name only; identity.staff.full_name is never changed): the name rule, the expected profile version, at most 3 changes in 24 hours, one audit row with the previous and the new name.';
+    '0171 (SX-6): the signed-in staff member changes their own name (auth.accounts.display_name only; identity.staff.full_name is never changed): the name rule, the expected profile version, at most 3 changes in 24 hours, one audit row with the previous and the new name.';
 
   -- B6. The own profile version, for SX-5.
   create function auth.own_profile_version()
@@ -770,7 +770,7 @@ begin
       from (select auth.account_id_for_subject(platform.current_actor_subject()) as account_id) own
   $fn$;
   comment on function auth.own_profile_version() is
-    '0205 (SX-6): the profile version of the session''s own account (its largest name change, else 1), for GET /identity/me/staff-profile; null with no active account in the session.';
+    '0171 (SX-6): the profile version of the session''s own account (its largest name change, else 1), for GET /identity/me/staff-profile; null with no active account in the session.';
 
   -- Owners and EXECUTE (here and in runtime-grants.sql).
   if v_owner <> current_user then
@@ -806,7 +806,7 @@ begin
               or has_any_column_privilege('hid_identity_runtime', 'auth.accounts', 'UPDATE')
               or has_table_privilege('hid_identity_runtime', 'auth.accounts', 'DELETE')
               or has_table_privilege('hid_identity_runtime', 'auth.accounts', 'TRUNCATE'))) then
-    raise exception using errcode = '55000', message = '0205: post-check failed (auth.accounts is not as found)';
+    raise exception using errcode = '55000', message = '0171: post-check failed (auth.accounts is not as found)';
   end if;
   -- The two tables: plain tables of the owner, row-level security enabled and not forced, no policy, no privilege
   -- for any role but the owner.
@@ -822,7 +822,7 @@ begin
                  where policy_row.polrelid in ('auth.staff_name_changes'::regclass,
                                                'auth.password_change_requests'::regclass)) then
     raise exception using errcode = '55000',
-      message = '0205: post-check failed (a new table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
+      message = '0171: post-check failed (a new table is granted to a role, is not the owner''s, or its row-level security is not enabled and unforced without a policy)';
   end if;
   -- Their triggers (pg_trigger.tgtype: 1 for each row, 2 before, 8 delete, 16 update, 32 truncate): 27 before update
   -- or delete for each row, 34 before truncate; no WHEN, no column list, no argument; enabled in origin mode; 0001's
@@ -838,7 +838,7 @@ begin
             and trigger_row.tgqual is null and trigger_row.tgattr = ''::int2vector and trigger_row.tgnargs = 0
             and ((trigger_row.tgname like '%\_append\_only' and trigger_row.tgtype = 27)
                  or (trigger_row.tgname like '%\_no\_truncate' and trigger_row.tgtype = 34))) <> 4 then
-    raise exception using errcode = '55000', message = '0205: post-check failed (the new tables'' triggers)';
+    raise exception using errcode = '55000', message = '0171: post-check failed (the new tables'' triggers)';
   end if;
   -- The four functions: the owner's; B4-B6 SECURITY DEFINER, B3 not; the fixed search_path; the reviewed bodies;
   -- EXECUTE only for hid_identity_runtime on B4-B6 and for no role on B3.
@@ -874,9 +874,9 @@ begin
                where proc.pronamespace = 'auth'::regnamespace
                  and proc.proname in ('change_own_password', 'change_own_display_name', 'own_profile_version')
                  and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE')) <> 3) then
-    raise exception using errcode = '55000', message = '0205: post-check failed (the functions'' security, owner, body or grants)';
+    raise exception using errcode = '55000', message = '0171: post-check failed (the functions'' security, owner, body or grants)';
   end if;
 
-  raise notice '0205: own password change and own name edit installed (two tables, four functions); nothing is changed for any account until Identity calls them.';
+  raise notice '0171: own password change and own name edit installed (two tables, four functions); nothing is changed for any account until Identity calls them.';
 end
-$sx6own0205$;
+$sx6own0171$;

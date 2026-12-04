@@ -146,7 +146,7 @@ describe('GET identity/me/staff-profile (SX-5)', () => {
     }
   });
 
-  describe('with SX-6 (0205) on', () => {
+  describe('with SX-6 (0171) on', () => {
     function transactional(found: Record<string, unknown> | undefined, version: string | null = '3') {
       const client = { query: jest.fn(async (text: string) => (text === OWN_PROFILE_VERSION_SQL
         ? { rows: [{ profile_version: version }] } : { rows: found ? [found] : [] })) };
@@ -156,7 +156,7 @@ describe('GET identity/me/staff-profile (SX-5)', () => {
         service: new StaffProfileService({ query, withTransaction } as unknown as DatabaseService) };
     }
 
-    it('the name edit on: profileVersion from 0205, read in one read-only transaction with the account-only context', async () => {
+    it('the name edit on: profileVersion from 0171, read in one read-only transaction with the account-only context', async () => {
       useEnvironment({ STAFF_NAME_CHANGE_ENABLED: 'true' });
       const s = transactional(row);
       const profile = await s.service.read(actor, FACILITY, 'staff-profile-correlation');
@@ -176,7 +176,7 @@ describe('GET identity/me/staff-profile (SX-5)', () => {
       expect(profile.canChange).toEqual({ name: false, password: false, preferences: false });
     });
 
-    it('the name edit on: an account no longer active is still 401, and 0205 is not asked', async () => {
+    it('the name edit on: an account no longer active is still 401, and 0171 is not asked', async () => {
       useEnvironment({ STAFF_NAME_CHANGE_ENABLED: 'true' });
       const s = transactional(undefined);
       await expect(s.service.read(actor, FACILITY, 'staff-profile-correlation')).rejects.toMatchObject({ code: 'AUTHENTICATION_REQUIRED' });

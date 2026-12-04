@@ -12,8 +12,8 @@ import { StaffProfileService } from './staff-profile.service';
 /**
  * Lane B staff reads with no migration: the signed-in member's own profile
  * (SX-5) and the names of a facility's staff for its saved lists (SX-9); and
- * SX-6 (0205), the member's own password change and name edit, each behind
- * its setting (a 404 while off) and refusing to start while 0205 is missing
+ * SX-6 (0171), the member's own password change and name edit, each behind
+ * its setting (a 404 while off) and refusing to start while 0171 is missing
  * with its setting on. TokenService, LocalAuthProvider,
  * AuthSessionAuditService and NotificationOtpClient come from the global
  * AuthModule; DatabaseService and AuditService from the global modules.

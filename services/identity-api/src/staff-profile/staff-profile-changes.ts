@@ -6,14 +6,14 @@ import { DatabaseService } from '../database/database.service';
 import { databaseMessage, isDatabaseError } from '../patient-safety/database-error';
 
 /**
- * SX-6 (0205): change your own password while signed in (POST
+ * SX-6 (0171): change your own password while signed in (POST
  * /identity/me/password) and edit your own name (POST
  * /identity/me/staff-profile). Each is behind its own setting, off by
  * default; while off, its route answers 404 and SX-5 says it cannot be
  * changed.
  */
 
-/** The audit actions of SX-6, success (written by 0205's functions) or refusal (written here). */
+/** The audit actions of SX-6, success (written by 0171's functions) or refusal (written here). */
 export const OWN_PASSWORD_AUDIT_ACTION = 'auth.password.change';
 export const OWN_NAME_AUDIT_ACTION = 'auth.staff-profile.update';
 
@@ -31,7 +31,7 @@ export function ownPasswordChangeEnabled(): boolean {
 /**
  * Whether the name edit is on: STAFF_NAME_CHANGE_ENABLED, and Identity's own
  * sessions (AUTH_MODE=local), as the password change. With AUTH_MODE=oidc a
- * session carries no Identity session id, so 0205 could never find the
+ * session carries no Identity session id, so 0171 could never find the
  * presented session and every edit would answer 401: the route does not
  * exist (404), and SX-5 sends no profileVersion and canChange.name false.
  * Read each time, so tests can change it.
@@ -41,14 +41,14 @@ export function ownNameChangeEnabled(): boolean {
   return environment.STAFF_NAME_CHANGE_ENABLED && environment.AUTH_MODE === 'local';
 }
 
-/** 0205's functions, as to_regprocedure names them. */
+/** 0171's functions, as to_regprocedure names them. */
 export const CHANGE_OWN_PASSWORD_FUNCTION =
   'auth.change_own_password(uuid,uuid,text,text,text,uuid,uuid,text,timestamp with time zone,inet,text)';
 export const CHANGE_OWN_DISPLAY_NAME_FUNCTION = 'auth.change_own_display_name(text,bigint,text,uuid,inet,text)';
 export const OWN_PROFILE_VERSION_FUNCTION = 'auth.own_profile_version()';
 
 /**
- * The password change (0205 B4), in the request's transaction with the
+ * The password change (0171 B4), in the request's transaction with the
  * account-only context: $1 the presented session, $2 its access token id, $3
  * the stored hash Node verified (compare-and-swap), $4 the new argon2id hash,
  * $5 the Idempotency-Key, $6-$9 the renewed session (id, access token id,
@@ -67,11 +67,11 @@ export const OWN_PASSWORD_REPLAY_SQL = `select result.change_id::text, result.to
        result.session_expires_at, result.replayed
   from auth.change_own_password(null, null, null, null, $1, null, null, null, null, null, null) result`;
 
-/** The name edit (0205 B5): $1 the name, $2 the expected profile version, $3 the key, $4 the session, $5 IP, $6 agent. */
+/** The name edit (0171 B5): $1 the name, $2 the expected profile version, $3 the key, $4 the session, $5 IP, $6 agent. */
 export const CHANGE_OWN_DISPLAY_NAME_SQL = `select result.profile_version::text, result.display_name, result.replayed
   from auth.change_own_display_name($1, $2::bigint, $3, $4::uuid, $5::inet, $6) result`;
 
-/** The session's own profile version (0205 B6), in a transaction with the account-only context. */
+/** The session's own profile version (0171 B6), in a transaction with the account-only context. */
 export const OWN_PROFILE_VERSION_SQL = 'select auth.own_profile_version()::text as profile_version';
 
 /**
@@ -113,7 +113,7 @@ export const OWN_PROFILE_MESSAGES = {
 } as const;
 
 /**
- * 0205's refusals (SQLSTATE and message key) as the route answers them.
+ * 0171's refusals (SQLSTATE and message key) as the route answers them.
  * Anything else from the database is 503 DEPENDENCY_UNAVAILABLE, with nothing
  * of the database's message in the answer.
  */
@@ -177,7 +177,7 @@ export class OwnNameChangeOffMiddleware implements NestMiddleware {
 
 /**
  * The start-up check's one read: whether the Identity runtime may execute
- * each of 0205's functions. For a missing function the answer is null, never
+ * each of 0171's functions. For a missing function the answer is null, never
  * an error.
  */
 export const OWN_PROFILE_STARTUP_SQL = `select
@@ -198,7 +198,7 @@ export const OWN_PROFILE_STARTUP_RETRY_MS = 2_000;
 /**
  * With STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED true,
  * Identity refuses to start unless it has a definite answer that the
- * runtime may execute 0205's functions that setting needs (the password
+ * runtime may execute 0171's functions that setting needs (the password
  * change; the name edit and the profile version): the deploy then fails its
  * health checks and rolls back, and the running tasks keep serving. A failed
  * read is tried again, OWN_PROFILE_STARTUP_ATTEMPTS times in all; a database
@@ -225,7 +225,7 @@ export class StaffProfileChangeStartupCheck implements OnModuleInit {
         // No SQL diagnostics or identifiers may enter service logs.
         this.logger.warn({ event: 'auth.own_profile.startup_check_unavailable', attempt });
         if (attempt >= OWN_PROFILE_STARTUP_ATTEMPTS) {
-          throw new Error('STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED is true, but whether 0205\'s '
+          throw new Error('STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED is true, but whether 0171\'s '
             + `functions are there could not be read after ${OWN_PROFILE_STARTUP_ATTEMPTS} attempts: Identity does not `
             + 'start without that answer');
         }
@@ -234,11 +234,11 @@ export class StaffProfileChangeStartupCheck implements OnModuleInit {
     }
     if (password && row.can_change_password !== true) {
       throw new Error(`STAFF_PASSWORD_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
-        + `${CHANGE_OWN_PASSWORD_FUNCTION}: apply migration 0205 and its grants, or set STAFF_PASSWORD_CHANGE_ENABLED=false`);
+        + `${CHANGE_OWN_PASSWORD_FUNCTION}: apply migration 0171 and its grants, or set STAFF_PASSWORD_CHANGE_ENABLED=false`);
     }
     if (name && (row.can_change_name !== true || row.can_read_version !== true)) {
       throw new Error(`STAFF_NAME_CHANGE_ENABLED is true, but the Identity runtime cannot execute `
-        + `${CHANGE_OWN_DISPLAY_NAME_FUNCTION} and ${OWN_PROFILE_VERSION_FUNCTION}: apply migration 0205 and its `
+        + `${CHANGE_OWN_DISPLAY_NAME_FUNCTION} and ${OWN_PROFILE_VERSION_FUNCTION}: apply migration 0171 and its `
         + 'grants, or set STAFF_NAME_CHANGE_ENABLED=false');
     }
   }

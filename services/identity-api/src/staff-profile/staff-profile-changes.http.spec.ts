@@ -24,10 +24,10 @@ import { StaffProfileChangesService } from './staff-profile-changes.service';
 import { STAFF_PROFILE_SQL } from './staff-profile.service';
 import { StaffProfileModule } from './staff-profile.module';
 
-// SX-6 (0205): POST /identity/me/password and POST /identity/me/staff-profile as served: the real
+// SX-6 (0171): POST /identity/me/password and POST /identity/me/staff-profile as served: the real
 // StaffProfileModule (its two off-middlewares, its start-up check, both controllers, StaffProfileChangesService and
 // SX-5's read), the real SecurityGuard, and main.ts's validation pipe and problem filter. The database, the token
-// service's verify and renewal, the password check, the audit store and the email client are stand-ins; 0205
+// service's verify and renewal, the password check, the audit store and the email client are stand-ins; 0171
 // itself is own-password-and-name.integration.sql. Every password here is fictional.
 
 const EHR = 'https://ehr.staging.healthidentitydirectory.com';
@@ -39,7 +39,7 @@ const ACCOUNT = randomUUID();
 const facility: FacilityAssignment = { id: randomUUID(), membershipId: randomUUID(), organizationId: randomUUID(),
   name: 'Fictional Alpha General', roles: ['doctor'], permissions: ['ehr.encounter.read'], isPrimary: true };
 
-describe('own password and name (SX-6, 0205) as served', () => {
+describe('own password and name (SX-6, 0171) as served', () => {
   const original = { ...process.env };
   let app: INestApplication | undefined;
   let logs: jest.SpyInstance[];
@@ -270,7 +270,7 @@ describe('own password and name (SX-6, 0205) as served', () => {
       expect(tokens.renewSignIn).toHaveBeenCalledWith(expect.objectContaining({ product: 'ehr', origin: EHR }), expect.any(Function));
       expect(database.withTransaction).toHaveBeenCalledWith(expect.objectContaining({ facilityId: '', membershipId: '',
         purposeOfUse: 'healthcare-operations' }), expect.any(Function));
-      // The success row is 0205's (in the change's transaction): none written here.
+      // The success row is 0171's (in the change's transaction): none written here.
       expect(rows()).toEqual([]);
       await app!.get(StaffProfileChangesService).settleConfirmations();
       expect(notification.deliverPasswordUpdated).toHaveBeenCalledWith(expect.objectContaining({ recipient: 'ada@example.test',
@@ -433,7 +433,7 @@ describe('own password and name (SX-6, 0205) as served', () => {
       expect((await changePassword(signIn())).status).toBe(404);
     });
 
-    it('changes the name: 200 with the SX-5 profile, the new name and version; the success row is 0205\'s', async () => {
+    it('changes the name: 200 with the SX-5 profile, the new name and version; the success row is 0171\'s', async () => {
       const response = await changeName(signIn(), { name: ' Ada Ọlá Bello ', expectedVersion: 1 });
       expect(response.status).toBe(200);
       expect(response.body).toMatchObject({ accountId: ACCOUNT, name: 'Ada Ọlá Bello', profileVersion: 2,
@@ -466,7 +466,7 @@ describe('own password and name (SX-6, 0205) as served', () => {
       expect(response.status).toBe(503);
       expect(response.body).toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE',
         detail: 'The service could not complete the request.' });
-      // 0205 wrote the success row with the change; Identity writes no failure row beside it.
+      // 0171 wrote the success row with the change; Identity writes no failure row beside it.
       expect(state.displayName).toBe('Ada Bello');
       expect(rows()).toEqual([]);
     });

@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0205",
+    "last": "0171",
     "count": 166,
     "files": [
       {
@@ -759,8 +759,8 @@
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
       },
       {
-        "name": "0205_own_password_and_name.sql",
-        "sha256": "b9ac47f72815cc9c5085716dbd1782827c248f9da9657f1696c1683c002fcbb8"
+        "name": "0171_own_password_and_name.sql",
+        "sha256": "02fc0d9f88a410ecb913d705ab6ed1b87e3bf874133abc087b490f2c4bdec18a"
       }
     ]
   },

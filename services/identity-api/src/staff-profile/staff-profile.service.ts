@@ -53,7 +53,7 @@ export function licenceNumberHint(value: string | null): string | null {
 
 /**
  * SX-5 (Akos P1-8, read part): "My profile" for staff. The changes are SX-6
- * (password while signed in, the name; 0205, each behind its setting) and
+ * (password while signed in, the name; 0171, each behind its setting) and
  * SX-7 (preferences, shortcuts). Memberships come from the session already
  * resolved by the guard (every active membership the product gate admits on
  * this site). canChange.name is true while STAFF_NAME_CHANGE_ENABLED is on
@@ -71,7 +71,7 @@ export class StaffProfileService {
     let row: StaffProfileRow | undefined;
     let profileVersion: number | undefined;
     if (nameEditable && correlationId) {
-      // SX-6 (0205): the profile version, through 0205's function (the runtime has no grant on its table), in one
+      // SX-6 (0171): the profile version, through 0171's function (the runtime has no grant on its table), in one
       // read-only transaction with the account-only context it reads the session's account from. The setting is
       // on only once the start-up check has found the function and its EXECUTE.
       ({ row, profileVersion } = await this.database.withTransaction({ actor, facilityId: '', membershipId: '',

@@ -180,8 +180,8 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
-  // SX-6 (own password and name), number provisional (given at integration, in release order: #258), unsigned.
-  ['0205_own_password_and_name.sql', 'b9ac47f72815cc9c5085716dbd1782827c248f9da9657f1696c1683c002fcbb8'],
+  // SX-6 (own password and name), 0171 in release J (after lane D 0165-0169 and #397's 0170; #258), unsigned.
+  ['0171_own_password_and_name.sql', '02fc0d9f88a410ecb913d705ab6ed1b87e3bf874133abc087b490f2c4bdec18a'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
