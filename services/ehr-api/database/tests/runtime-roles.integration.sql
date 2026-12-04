@@ -1047,11 +1047,12 @@ begin
   end if;
   select string_agg(granted.entry, ', ' order by granted.entry collate "C") into offender
     from (select case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
-                   || ':' || acl.privilege_type as entry, acl.grantee, acl.privilege_type
+                   || ':' || acl.privilege_type || case when acl.is_grantable then ' with grant option' else '' end
+                   as entry, acl.grantee, acl.privilege_type, acl.is_grantable
             from pg_namespace namespace,
                  lateral aclexplode(coalesce(namespace.nspacl, acldefault('n', namespace.nspowner))) acl
            where namespace.nspname = 'partner' and acl.grantee <> namespace.nspowner) granted
-   where not (granted.privilege_type = 'USAGE'
+   where not (granted.privilege_type = 'USAGE' and not granted.is_grantable
               and granted.grantee <> 0 and pg_get_userbyid(granted.grantee) = any (usage_roles));
   if offender is not null then
     raise exception 'partner: schema partner grants more than USAGE to the identity and schema test runtimes: %',

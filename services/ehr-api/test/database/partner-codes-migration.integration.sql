@@ -95,11 +95,14 @@ $$;
 
 -- 1. Busy refusals. Each run is timed: a busy refusal waits about 5 seconds (50 tries 100 ms apart) unless this
 -- transaction holds an earlier file's lock, when it refuses at once. A lock E1 did not take NOWAIT would wait for
--- lock_timeout instead (set here so that such a wait fails the case rather than hanging the suite).
+-- lock_timeout on each try instead. lock_timeout raises 55P03, the code a NOWAIT miss raises, so E1 retries it and
+-- ends with the same busy refusal; only the time tells them apart. So lock_timeout is short (1 s: 50 tries take at
+-- least 50 s) and anything from 6.5 s is 'too long', which no case expects.
 \if :e1_dblink_available
-set local lock_timeout = '8s';
+set local lock_timeout = '1s';
 create function pg_temp.elapsed(started double precision) returns text language sql as $$
-  select case when extract(epoch from clock_timestamp()) - started >= 4.5 then 'waited'
+  select case when extract(epoch from clock_timestamp()) - started >= 6.5 then 'too long'
+              when extract(epoch from clock_timestamp()) - started >= 4.5 then 'waited'
               when extract(epoch from clock_timestamp()) - started < 1 then 'at once'
               else round((extract(epoch from clock_timestamp()) - started)::numeric, 1)::text || ' s' end;
 $$;
@@ -187,7 +190,7 @@ select pg_temp.expect('3a E1 taken away', '0 codes, 0 roles, 0 rows, 0 audit row
   pg_temp.made());
 select pg_temp.expect('3a the command''s settings are as E1 found them', :'settings_applied',
   pg_temp.command_settings());
-\set reviewed '55000 earn1a: the role table is not in the reviewed state (schema partner, a partner code or role, or a row of one, exists with other content than this file leaves); nothing applied'
+\set reviewed '55000 earn1a: the role table is not in the reviewed state (schema partner, a partner code or role, a row of one, or an audit row of this file, exists with other content than this file leaves); nothing applied'
 
 savepoint half;
 create schema partner;
@@ -242,6 +245,14 @@ delete from auth.role_permissions where role_code = 'platform_super_admin' and p
 :runE1
 select pg_temp.expect('3i the super admin without platform.admin.access',
   '55000 earn1a: platform.admin.access, or platform_super_admin holding it, is missing or inactive; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+insert into audit.events (correlation_id, actor_type, action, outcome, resource_type, resource_id, purpose_of_use,
+  reason, provenance, source_system, details)
+values ('earn1-partner-codes', 'system', 'auth.role.add', 'success', 'role', 'partner_admin', 'healthcare-operations',
+  'Synthetic: an audit row the undo note leaves', 'migration', 'hid-earn1', '{}'::jsonb);
+:runE1
+select pg_temp.expect('3l E1''s audit rows alone (as after the undo note)', :'reviewed',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 select pg_temp.expect('3j nothing applied by any refusal', '0 codes, 0 roles, 0 rows, 0 audit rows, no schema, body 887c26b3',

@@ -5,8 +5,9 @@
 -- 0210-0214 for E1-E5 on #258 and is renumbered at integration, in release
 -- order (docs/PARTNER_HUB_CONTRACT.md, section 16, Q-R3). No number appears
 -- in this file's DO tag, refusals, correlation id, source system, audit
--- details, pins or preconditions, so renumbering changes only the file name
--- and its sha256. The declaration in config/production-schema-compatibility.json
+-- details, pins or preconditions: renumbering renames the file and changes
+-- only the comments that name its number (the header's first lines and the
+-- undo note's file name), and so the sha256; no statement changes. The declaration in config/production-schema-compatibility.json
 -- stays as it is until the owner signs this file.
 --
 -- Owner decisions, verbatim: "EARN-1: I approve Q-O1–Q-O13 at the recommended
@@ -116,8 +117,9 @@
 --       is there (schema partner, the three codes and two roles active, the
 --       nine rows, the function's new body, the 14 audit rows), whatever
 --       other files have added since; "earn1a: ... not in the reviewed state"
---       when schema partner, a code, a role or a row of either new role
---       exists otherwise;
+--       when schema partner, a code, a role, a row of either new role or an
+--       audit row of this file's correlation exists otherwise (so a re-apply
+--       after the undo note, which keeps the 14 audit rows, refuses here);
 --    b. auth.admin_change_platform_role exactly as 0064 made it: the body's
 --       md5, SECURITY DEFINER, volatile, search_path, the role list once in
 --       it, and no EXECUTE for PUBLIC or for any role but
@@ -221,7 +223,8 @@ begin
      or exists (select 1 from auth.roles where code in (select value->>0 from jsonb_array_elements(new_roles)))
      or exists (select 1 from auth.role_permissions
                  where role_code in (select value->>0 from jsonb_array_elements(new_roles))
-                    or permission_code in (select value->>0 from jsonb_array_elements(new_codes))) then
+                    or permission_code in (select value->>0 from jsonb_array_elements(new_codes)))
+     or exists (select 1 from audit.events event_row where event_row.correlation_id = correlation) then
     if to_regnamespace('partner') is not null
        and (select count(*) from auth.permissions
              where code in (select value->>0 from jsonb_array_elements(new_codes)) and active) = 3
@@ -238,8 +241,8 @@ begin
       raise exception using errcode = '55000', message = 'earn1a: already applied';
     end if;
     raise exception using errcode = '55000',
-      message = 'earn1a: the role table is not in the reviewed state (schema partner, a partner code or role, or a '
-        || 'row of one, exists with other content than this file leaves); nothing applied';
+      message = 'earn1a: the role table is not in the reviewed state (schema partner, a partner code or role, a '
+        || 'row of one, or an audit row of this file, exists with other content than this file leaves); nothing applied';
   end if;
 
   -- b. The platform role command as 0064 made it.
@@ -372,7 +375,7 @@ begin
   if (select nspowner from pg_namespace where nspname = 'partner') is distinct from applier
      or (select string_agg(granted.entry, ',' order by granted.entry collate "C")
            from (select case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
-                          || ':' || acl.privilege_type as entry
+                          || ':' || acl.privilege_type || case when acl.is_grantable then '*' else '' end as entry
                    from pg_namespace namespace,
                         lateral aclexplode(coalesce(namespace.nspacl, acldefault('n', namespace.nspowner))) acl
                   where namespace.nspname = 'partner' and acl.grantee <> namespace.nspowner) granted)
@@ -383,6 +386,7 @@ begin
   if (select count(*) from audit.events event_row
        where event_row.correlation_id = correlation and event_row.actor_type = 'system'
          and event_row.actor_account_id is null and event_row.actor_membership_id is null
+         and event_row.actor_subject is null and event_row.organization_id is null
          and event_row.facility_id is null and event_row.patient_id is null
          and event_row.source_system = 'hid-earn1' and event_row.provenance = 'migration') <> 14
      or (select count(*) from audit.events event_row where event_row.correlation_id = correlation) <> 14 then

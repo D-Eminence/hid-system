@@ -667,14 +667,17 @@ export async function verifyMachineConfiguration(configuration) {
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
   // EARN-1 (#258; docs/PARTNER_HUB_CONTRACT.md section 16): E1 keeps its provisional 0210 until EARN-1 is renumbered
-  // at integration, in release order. While that file is listed, only the numbers after the last file below it, and
-  // never before 0165 (0164 was staging's last file when E1 was written), may be absent. Every number below them is
-  // still required, so a release that lacks an earlier file, its last one included, still fails here. Renaming the
-  // file at integration ends this exception.
+  // at integration, in release order. While that file is listed, the numbers after EARN_BASE_LAST, staging's last
+  // file under this branch, and before 0210 may be absent, and nothing else: the last file below 0210 must be exactly
+  // EARN_BASE_LAST. The floor is pinned, not read from the files present, so a release that lacks any earlier file,
+  // its last one included (release J's 0174, say), still fails here. Raise EARN_BASE_LAST, deliberately, when the
+  // release before EARN-1 merges in (release J: 0174). Renaming the file at integration ends this exception.
+  const EARN_BASE_LAST = 164
   const earnProvisional = migration.files.some(({ name }) => name === '0210_partner_codes_and_schema.sql')
-  const earnGapFrom = earnProvisional
-    ? Math.max(165, ...numbers.map(Number).filter(value => value < 210).map(value => value + 1))
-    : 210
+  if (earnProvisional && Math.max(...numbers.map(Number).filter(value => value < 210)) !== EARN_BASE_LAST) {
+    fail('components config.migration.files', 'missing migration prefix')
+  }
+  const earnGapFrom = earnProvisional ? EARN_BASE_LAST + 1 : 210
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
