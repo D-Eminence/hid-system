@@ -81,6 +81,8 @@ export class AdminActivityService {
     const registrations = series((row) => row.registrations_completed);
     const appointments = series((row) => row.appointments_booked);
     const active = series((row) => row.active_accounts);
+    // 0165 counts as accounts only patients with a sign-in account, and verified and profile-complete among them, so
+    // both percentages share that denominator.
     const accounts = whole(summary.accounts);
     const share = (part: string) => accounts > 0 ? Math.round(100 * whole(part) / accounts) : null;
     return {
