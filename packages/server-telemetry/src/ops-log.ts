@@ -54,7 +54,17 @@ export const INVALID_STEP = 'invalid_step';
 /** A server problem with no code, or one that is not CODE_PATTERN-shaped, is written with this code. */
 export const UNCODED_SERVER_PROBLEM = 'UNCODED_SERVER_PROBLEM';
 
-const DELIBERATE_UNAVAILABLE_CODES = new Set(['PLATFORM_MAINTENANCE']);
+/**
+ * Deliberate 503 codes that do not end in one of the suffixes below:
+ * PLATFORM_MAINTENANCE, and ehr-api's OFFLINE_ESCROW_UNAVAILABLE (answered
+ * while OFFLINE_ESCROW_ENABLED is off, which production holds off on purpose).
+ * test/service-sources.spec.ts lists every 503 code the services answer and
+ * how it is classified, so a new one cannot page by accident.
+ */
+const DELIBERATE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
+  'PLATFORM_MAINTENANCE',
+  'OFFLINE_ESCROW_UNAVAILABLE',
+]);
 const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
 
 /** True for a deliberate "switched off" 503 that must not be reported. */

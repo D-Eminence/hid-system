@@ -202,7 +202,8 @@ export function isHttpExceptionLike(error: unknown): boolean {
 /*
  * A 503 the platform answers on purpose, because something is switched off,
  * paused or deferred rather than broken, is never reported:
- * PLATFORM_MAINTENANCE, and any *_DISABLED, *_NOT_AVAILABLE, *_PAUSED or
+ * PLATFORM_MAINTENANCE, OFFLINE_ESCROW_UNAVAILABLE (offline escrow switched
+ * off), and any *_DISABLED, *_NOT_AVAILABLE, *_PAUSED or
  * *_DEFERRED code (QOREID_DISABLED, EMERGENCY_CONTACT_DELIVERY_DISABLED,
  * APPOINTMENTS_NOT_AVAILABLE, INTEGRATION_PAUSED, OCR_PUBLICATION_PAUSED,
  * NIN_PROVIDER_DEFERRED, ...). Those are HttpExceptions and so are not sent

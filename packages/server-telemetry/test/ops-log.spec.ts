@@ -155,10 +155,12 @@ describe('reportServerProblemLine', () => {
 
   it('never writes a deliberate "switched off" 503', () => {
     for (const code of ['PLATFORM_MAINTENANCE', 'EMERGENCY_CONTACT_DELIVERY_DISABLED', 'LAB_ORDERS_NOT_AVAILABLE',
-      'OUTREACH_PAUSED', 'SYNC_DEFERRED']) reportServerProblemLine(503, code);
+      'OUTREACH_PAUSED', 'SYNC_DEFERRED', 'OFFLINE_ESCROW_UNAVAILABLE']) reportServerProblemLine(503, code);
     expect(lines).toEqual([]);
     reportServerProblemLine(500, 'PLATFORM_MAINTENANCE');
-    expect(parsed()).toEqual([{ event: 'hid.server_problem', status: 500, code: 'PLATFORM_MAINTENANCE' }]);
+    reportServerProblemLine(500, 'OFFLINE_ESCROW_UNAVAILABLE');
+    expect(parsed()).toEqual([{ event: 'hid.server_problem', status: 500, code: 'PLATFORM_MAINTENANCE' },
+      { event: 'hid.server_problem', status: 500, code: 'OFFLINE_ESCROW_UNAVAILABLE' }]);
   });
 
   it('writes nothing for a status that is not a server error', () => {
