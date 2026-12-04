@@ -5462,6 +5462,10 @@ memberships whose permissions fit the product of the site:
 | `migrate.` | `ehr.encounter.write`, `organization.manage` only (lab staff are not admitted, although they hold `ocr.job.*`) |
 | `outreach.` | `outreach.registration.read`, `outreach.campaign.read` (outreach roles), or `organization.manage` |
 
+The billing roles (cashier and billing officer, 0157) hold none of these
+codes. They have their own rule, "Billing roles follow the facility's type"
+below.
+
 Each staff site is for its own job (owner decision Q97, "Q97 A", 17 November
 2026): a membership that holds `ehr.encounter.write` without
 `organization.manage` (doctor, clinician, nurse and receptionist) fits `ehr.`
@@ -5581,6 +5585,48 @@ and the lab, pharmacy and outreach roles are unchanged, at any organisation:
 a hospital receptionist, for example, is still admitted on `migrate.`.
 `product-gate.spec.ts` pins these answers; the database suite
 `organization-staff-kinds.integration.sql` pins the function's.
+
+#### Billing roles follow the facility's type (owner decision of 2 December 2026)
+
+Owner decision, verbatim: "1A and migrate too cause we want to be able
+charge per scans".
+
+The cashier and the billing officer (0157, BILL-5) hold only `billing.*`
+codes, so no rule above admits them. The seeds also give
+`billing.bill.read` and `billing.payment.record` to other roles for their own
+work: the receptionist, lab and pharmacist hold both, and the administrators
+hold `billing.bill.read`.
+
+So the gate admits by a billing code only a **billing membership**. A
+membership is a billing membership when all three hold:
+- it holds `billing.bill.read` or `billing.payment.record`;
+- it holds no code that any site above admits a job by (the codes in the
+  first table, and the lab and pharmacy own-job codes);
+- it is not an administrator's.
+
+| The organisation's recorded kinds | A billing membership is admitted on |
+| --- | --- |
+| none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
+| anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
+
+A billing membership is never admitted on `outreach.`.
+
+A billing role held beside another job adds no site, because the other job
+already holds the cashier's codes:
+- a receptionist who is also a cashier keeps `ehr.` and `migrate.`;
+- a hospital lab scientist who is also a cashier keeps `lab.`, and a hospital
+  pharmacist keeps `pharmacy.` (Q97; owner decision 4B).
+
+At the sealed QA tenant, cashier@ and billing@ (QA Hospital) are admitted on
+`ehr.` and `migrate.` only.
+
+In product-gate.ts this rule is `billingMembership` and `billingProducts`.
+`facilityAdmittedOnProduct` admits a membership by the rules above, or else by
+`billingProducts`, which is empty for every other membership. So no other
+membership's sites change. `product-gate.spec.ts` pins this:
+- every seeded role at every kind of place;
+- both billing roles at each kind of place;
+- each billing role beside another role.
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
