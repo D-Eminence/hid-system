@@ -602,10 +602,11 @@
 -- sensitive, page 1 is three statements of 225, 1,608 and 180 candidates
 -- (3.2, 12.2 and 3.0 s; the second near lab-api's 15 s statement timeout,
 -- lab-api's database.service.ts:197). ehr-api's Lab call times out at 10 s
--- (ehr-api's integrations/lab-api.service.ts:11), and the patient chat then
--- leaves out every Lab result as unavailable (patient-evidence.service.ts:
--- 86-92), the marked ones too: that patient's chat would carry no Lab
--- result at all, where ab3c698e's query answers in about 2 s.
+-- (ehr-api's integrations/lab-api.service.ts:11), and ehr-api then marks Lab
+-- unavailable and leaves out every Lab result (patient-evidence.service.ts:
+-- 79-91), the marked ones too, where ab3c698e's query answers in about 2 s.
+-- More than the Lab results fail (the backend review of #404, S4): see
+-- STATED LIMITS.
 -- STATED LIMITS (Ola's call S2, 4 December 2026: ship as built, with the
 -- measured numbers in the release declaration; RELEASE, below):
 -- - The patient's page is slower than ab3c698e's except at 615 and 2,015
@@ -614,11 +615,32 @@
 --   sensitive ones 1.55 to 9.6 times (615 results, 90% sensitive: 4.6 s
 --   against 0.6 s; 2,015 results, 90%: 18.3 s against 1.9 s).
 -- - At about 2,000 released results of which about 90% are unmarked
---   sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, so
---   that patient's chat carries no Lab result, the marked ones included. It
---   fails safe: nothing is shown too early. At realistic sizes (615
+--   sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout
+--   (integrations/lab-api.service.ts:11), and ehr-api treats Lab as
+--   unavailable (patient-evidence.service.ts:79-91). For that patient this
+--   is more than "no Lab result" (the backend review of #404, S4, checked
+--   against ehr-api's code at this branch):
+--   - when the Lab page fails, PatientChatHistoryService.readCurrent throws
+--     503 CHAT_HISTORY_SOURCE_UNAVAILABLE if any of the last 10 exchanges of
+--     the past 30 days is bound to a lab_result
+--     (patient-chat-history.service.ts:135-141). Every chat turn reads its
+--     history first (patient-chat.service.ts:86-87, context(), :150-160),
+--     and the history view reads it too (read(), :93-100;
+--     patient-records.controller.ts:30). So every chat question and the
+--     history view fail for that patient until those exchanges age out (30
+--     days, or 10 newer exchanges: prune(), :34-38) or the patient clears
+--     the chat (clear(), :172-177);
+--   - without Lab-bound history, each turn still answers without Lab
+--     results, after waiting up to 10 s on each evidence read that asks
+--     Lab: the history read (:153), the record answer's (patient-chat.service
+--     .ts:176) and the save (:57);
+--   - a lab-api image running ahead of 0179 (its patient query calls
+--     lab.patient_self_result_gates, not yet there) has the same effect.
+--   It fails safe: nothing is shown too early. At realistic sizes (615
 --   results, 90% sensitive: page 1 about 4.6 s) it works, slower than
---   before.
+--   before. ehr-api is not changed here; that the patient path hide
+--   Lab-bound exchanges while Lab is unavailable, rather than refuse, is a
+--   lane D follow-up (the PR's What waits).
 -- - Why (Ola's): the gate's safety benefit (no sensitive or critical result
 --   reaches the patient before a clinician has discussed it, or before the
 --   visit is finished) outweighs the latency. The variant measured, in which

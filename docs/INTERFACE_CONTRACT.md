@@ -14373,9 +14373,19 @@ query reads as before.
   results, nine in ten of them unmarked sensitive ones, page 1 takes about
   4.6 s. At about 2,000 released results of which about 90% are unmarked
   sensitive ones, page 1 takes longer than ehr-api's 10 s Lab call allows,
-  so that patient's chat carries no Lab result: ehr-api treats Lab as
-  unavailable, which fails safe (nothing is shown too early). A
-  precomputed visibility marker per result is the lane D follow-up.
+  and ehr-api treats Lab as unavailable, which fails safe (nothing is shown
+  too early) but is more than "no Lab result": when the Lab page fails,
+  ehr-api's patient chat history (`PatientChatHistoryService.readCurrent`)
+  answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` if any of the last 10
+  exchanges of the past 30 days is bound to a `lab_result`. Every chat turn
+  reads that history first, and so does the history view, so every chat
+  question and the history view fail for that patient until those
+  exchanges age out or the patient clears the chat. Without Lab-bound
+  history, each turn still waits up to 10 s on each evidence read that asks
+  Lab, and answers without Lab results. A lab-api image running ahead of
+  0179 has the same effect. A precomputed visibility marker per result is
+  the lane D follow-up, and so is the optional ehr-api change that hides
+  Lab-bound exchanges while Lab is unavailable instead of refusing.
 
 ### Routes (lab-api; browser routes through the gateway)
 

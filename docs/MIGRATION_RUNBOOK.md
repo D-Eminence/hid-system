@@ -557,12 +557,17 @@ limits", has the measurements. The schema declaration states them in these words
 > page 1 took 1.44 s at 215 released results (0.78 s before 0179), 1.85 s at 615 (2.26 s before) and 3.23 s at 2,015
 > (7.58 s before) when about 1 result in 20 is gated; and, when nine in ten are unmarked sensitive results, 4.6 s at
 > 615 (0.6 s before) and 18.3 s at 2,015 (1.9 s before). At about 2,000 released results of which about 90% are
-> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, so that patient's chat carries no Lab
-> result: it fails safe, and nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
+> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, and ehr-api treats Lab as unavailable.
+> For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result, ehr-api's chat
+> history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view fail until those
+> exchanges age out or the patient clears the chat; without such exchanges, each chat turn waits up to 10 s on each
+> evidence read that asks Lab and answers without Lab results. A lab-api image deployed ahead of 0179 has the same
+> effect. It fails safe: nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
 > 4.6 s) it works, slower than before. It ships as built because the gate's safety benefit (no sensitive or critical
 > result reaches the patient before a clinician has discussed it, or before the visit is finished) outweighs the
 > latency. A precomputed visibility marker per result, kept by the mark, withdraw, release and visit-completion paths,
-> is the lane D follow-up that lets the patient query read an index instead of gating each candidate.
+> is the lane D follow-up that lets the patient query read an index instead of gating each candidate; an ehr-api
+> change that hides Lab-bound exchanges while Lab is unavailable, instead of refusing them, is another.
 
 **The hold.** From its lock step to commit 0179 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
 row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
