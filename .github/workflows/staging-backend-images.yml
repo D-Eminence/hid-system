@@ -213,5 +213,6 @@ jobs:
             build-evidence/${{ matrix.component }}/grype.raw.json
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 30
           if-no-files-found: error

@@ -403,7 +403,9 @@ minors 3, 5 and 6 of its security review).
     image's diff_ids must start with node-runtime's, so it was built on it.
   - What it reads: the config and every layer, with whiteouts applied as the OCI
     layer spec says. A layer may not write under a symlink or a missing directory,
-    nor hold a path twice, and each tar header checksum is verified.
+    nor place a whiteout under a symlink or a file (containerd would follow the
+    link), nor hold a path twice. A whiteout under a missing directory does
+    nothing. Each tar header checksum is verified.
   - Config: `User` is `65532:65532`. `Entrypoint` is `["/nodejs/bin/node"]` and
     node-runtime's. `Env` is node-runtime's `PATH` and `SSL_CERT_FILE`, unchanged
     and first, then exactly the service's pairs from `finalStageEnv`, each name
@@ -430,6 +432,11 @@ minors 3, 5 and 6 of its security review).
     Dockerfile outside the node-runtime contract). It writes
     `build-evidence/<component>/node-image-check.json` either way; a failed job
     keeps it in its diagnostics artifact.
+  - Binding: `pack` saves a Node image only when that report has passed for the
+    same tag and image ID, and `build.json` records the report's sha256 as
+    `node_image_check_sha256` (null for the gateway). `publish` re-hashes the
+    report and checks it again against the loaded image before it pushes. The
+    report is kept with the 30-day digest evidence.
   - Tests: `scripts/tests/check-node-image.test.mjs` builds image archives in
     memory (ustar, GNU and PAX headers, gzip layers, whiteouts and symlinks) and
     checks each refusal. A local run on three of #394's CI images (identity-api,
@@ -443,8 +450,12 @@ minors 3, 5 and 6 of its security review).
 - What it does not cover: bytes under `/app` are not compared with anything,
   since the build output is what the image is for. A build step that copies
   registry-image files into `/app`, or a symlinked `COPY` source, still yields
-  ordinary files there. ELF files there are refused by the `elf_inventory` gate;
-  other files rest on review, and npm packages on Grype.
+  ordinary files there. ELF files there are refused by the `elf_inventory` gate
+  only when the raw scan has a High row, since only then does the workflow run
+  the runtime assessment that holds the inventory. Every Node image has such
+  rows today. With a clean scan nothing inventories them, so ELF files under
+  `/app` then rest on review, like the other files there, and npm packages rest
+  on Grype.
 - Token directory mode: the built identity-api image has
   `/var/run/hid/workload-tokens` at 0755, not 0700. BuildKit creates the `COPY`
   destination itself with 0755 and the `--chown` owner, and `--chmod=0700`

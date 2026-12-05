@@ -64,6 +64,17 @@ export function nodeImageTarget(component) {
   }
   return input(`${JSON.stringify(component)} is not a Node image (the 11 services and database-migration)`)
 }
+export const nodeImageComponents = Object.freeze([...nodeRuntimeServices, 'database-migration'])
+
+// The pack and publish steps of production-backend-build.mjs and staging-backend-build.mjs
+// call this, so the image they save and push is the one this check passed, by image ID.
+export function assertPassedCheck(report, component, image, imageId) {
+  if (report?.schema !== schema || report.component !== component || report.image !== image || report.status !== 'passed'
+    || !Array.isArray(report.problems) || report.problems.length !== 0 || !/^sha256:[0-9a-f]{64}$/.test(imageId ?? '')
+    || report.image_id !== imageId) {
+    throw Error(`node-image-check.json is not a passed check of ${image} (${imageId}) for ${component}`)
+  }
+}
 
 // ---- tar ----------------------------------------------------------------------------
 const block = 512
@@ -280,11 +291,13 @@ export function readImageArchive(buffer, where = 'archive') {
 // Applies the layers in order and returns the final filesystem as a Map of path to entry.
 // Whiteouts hide only what lower layers hold (OCI image layer spec), so each layer's
 // whiteouts go first: D/.wh..wh..opq hides everything under D, D/.wh.NAME hides D/NAME
-// and everything under it, and a whiteout of an absent path does nothing. Then its
-// entries in tar order: each parent must already be a directory, so no layer writes
-// through a symlink; a non-directory replaces the path and anything under it; a
-// directory over a directory keeps the children. A hardlink takes its target's content
-// and gives its own mode, owner and xattrs to that inode, as Docker applies it.
+// and everything under it, and a whiteout of an absent path does nothing. A whiteout
+// under a symlink or a file is refused: containerd resolves a symlinked parent inside the
+// root, so lib/.wh..wh..opq would empty /usr/lib on a node. Then the layer's entries in
+// tar order: each parent must already be a directory, so no layer writes through a
+// symlink; a non-directory replaces the path and anything under it; a directory over a
+// directory keeps the children. A hardlink takes its target's content and gives its own
+// mode, owner and xattrs to that inode, as Docker applies it.
 export function mergeLayers(layers) {
   const files = new Map()
   const deleteUnder = path => {
@@ -301,6 +314,10 @@ export function mergeLayers(layers) {
       const name = entry.path.slice(entry.path.lastIndexOf('/') + 1)
       const parent = parentOf(entry.path)
       if (!name.startsWith('.wh.')) { additions.push(entry); continue }
+      for (let up = parent; up !== ''; up = parentOf(up)) {
+        const at = files.get(up)
+        if (at && at.type !== 'dir') refuse(`${where}: whiteout ${show(entry.path)} is under a ${at.type} (${show(up)})`)
+      }
       if (name === '.wh..wh..opq') { deleteUnder(parent); continue }
       const hidden = name.slice(4)
       if (name.startsWith('.wh..wh.') || hidden === '' || hidden === '.' || hidden === '..') {

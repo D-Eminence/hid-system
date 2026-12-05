@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import {
-  checkNodeImage, expectedConfig, ImageError, InputError, main, mergeLayers, nodeImageTarget, readImageArchive, readTar, resolveInImage,
+  assertPassedCheck, checkNodeImage, expectedConfig, ImageError, InputError, main, mergeLayers, nodeImageComponents, nodeImageTarget,
+  readImageArchive, readTar, resolveInImage,
 } from '../check-node-image.mjs'
 import { finalStageEnv, nodeRuntimeServices } from '../verify-node-runtime-base.mjs'
 
@@ -287,6 +288,8 @@ test('the entrypoint must be node-runtime\'s ["/nodejs/bin/node"]', () => {
   const shell = { ...distrolessConfig, Entrypoint: ['/bin/sh'] }
   fails(check('ehr-api', withConfig('ehr-api', config => { config.Entrypoint = ['/bin/sh'] }), nodeRuntime(shell)),
     /^Config\.Entrypoint: expected \["\/nodejs\/bin\/node"\]/)
+  // The image keeps the literal while node-runtime's changed: the comparison with node-runtime fails alone.
+  fails(check('ehr-api', goodImage('ehr-api'), nodeRuntime(shell)), /^Config\.Entrypoint: expected node-runtime's \["\/bin\/sh"\], found \["\/nodejs\/bin\/node"\]$/)
 })
 
 test('the command is the stage\'s one exec-form CMD', () => {
@@ -307,6 +310,9 @@ test('the environment is node-runtime\'s plus exactly the service\'s pairs', () 
   ]) fails(check('ehr-api', image), /^Config\.Env: expected/, name)
   fails(check('event-dispatcher', env('event-dispatcher', each => each.filter(pair => !pair.startsWith('EVENT_DISPATCHER_STATUS_HOST=')))), /^Config\.Env: expected/)
   fails(check('ehr-api', env('ehr-api', each => [...each, 'NODE_ENV=production'])), /^Config\.Env: NODE_ENV appears more than once/)
+  // No Env at all (absent or null) is not node-runtime's Env plus the service's pairs.
+  fails(check('ehr-api', withConfig('ehr-api', config => { delete config.Env })), /^Config\.Env: expected .*, found \[\]$/, 'Env absent')
+  fails(check('ehr-api', withConfig('ehr-api', config => { config.Env = null })), /^Config\.Env: expected .*, found \[\]$/, 'Env null')
   // The order of the service's own pairs does not matter; node-runtime's must stay first and in place.
   passes(check('event-dispatcher', env('event-dispatcher', each => [...each.slice(0, 2), ...each.slice(2).toReversed()])))
   fails(check('event-dispatcher', env('event-dispatcher', each => [...each.slice(2), ...each.slice(0, 2)])), /^Config\.Env: expected/)
@@ -336,6 +342,11 @@ test('working directory, volumes, ports, health check, stop signal, labels and e
   passes(check('ehr-api', withConfig('ehr-api', config => { config.OnBuild = null; config.Volumes = null })))
   fails(check('ehr-api', goodImage('ehr-api', { top: { architecture: 'amd64' } })), /^architecture: expected node-runtime's "arm64"/)
   fails(check('ehr-api', goodImage('ehr-api', { top: { variant: 'v8' } })), /^variant/)
+  // Both built for amd64: they agree with each other, and the platform must still be linux/arm64.
+  const amd64 = check('ehr-api', goodImage('ehr-api', { top: { architecture: 'amd64' } }), parsed(distrolessConfig, runtimeLayers(), { architecture: 'amd64' }))
+  assert.deepEqual(amd64.problems, ['platform: expected linux/arm64, found linux/amd64'])
+  // A node-runtime of another OS: the image's os must be node-runtime's.
+  fails(check('ehr-api', goodImage('ehr-api'), parsed(distrolessConfig, runtimeLayers(), { os: 'freebsd' })), /^os: expected node-runtime's "freebsd", found "linux"$/)
   // The image must be built on this node-runtime: its diff_ids start with node-runtime's.
   const other = layer([{ path: './', type: 'dir' }, { path: 'etc', type: 'dir' }, { path: 'usr', type: 'dir' }, { path: 'usr/lib', type: 'dir' }])
   fails(check('ehr-api', goodImage('ehr-api', { layers: [other, stripLayer(), appLayer('ehr-api')] })), /^rootfs\.diff_ids: the image does not start with node-runtime's 2 layers/)
@@ -379,12 +390,34 @@ test('archives: blob digests, diff_ids, manifest.json and tar headers are verifi
   assert.throws(() => readTar(good.subarray(0, 1536)), /ends without an end-of-archive block/)
   assert.throws(() => readTar(good.subarray(0, 1024)), /truncated/)
   assert.deepEqual(readTar(tar([{ path: 'x', content: 'y', xattrs: { 'user.a': 'b' } }]))[0].xattrs, { 'user.a': Buffer.from('b').toString('base64') })
+  // PAX records: uid and gid override the header; any record the check does not read is refused,
+  // so a capability in another vendor's xattr record is not dropped unseen.
+  const paxTar = records => {
+    const data = paxData(records)
+    return Buffer.concat([header({ name: 'PaxHeaders/x', flag: 'x', size: data.length }), pad(data), header({ name: 'app/x' }), Buffer.alloc(1024)])
+  }
+  assert.deepEqual(readTar(paxTar({ uid: '70000', gid: '70001', mtime: '1733400000.5' })).map(each => [each.path, each.uid, each.gid]), [['app/x', 70000, 70001]])
+  assert.throws(() => readTar(paxTar({ 'LIBARCHIVE.xattr.security.capability': 'AQAAAg' })),
+    error => error instanceof InputError && /unknown PAX record "LIBARCHIVE\.xattr\.security\.capability"/.test(error.message))
+  assert.throws(() => readTar(paxTar({ 'GNU.sparse.major': '1' })), /sparse files are not supported/)
+  // A contiguous file (type 7) is an ordinary file.
+  assert.deepEqual(readTar(tar([{ path: 'app/x', flag: '7', content: 'x' }])).map(each => [each.type, each.sha256]), [['file', sha('x')]])
+  // The archive holds each path once, and only files and directories.
+  const twice = [...files, files.find(([path]) => path === 'manifest.json')]
+  assert.throws(() => readImageArchive(packArchive(twice)), error => error instanceof InputError && /manifest\.json appears twice/.test(error.message))
+  assert.throws(() => readImageArchive(tar([{ path: 'blobs', type: 'dir' }, { path: 'manifest.json', type: 'symlink', linkname: 'other.json' }])),
+    error => error instanceof InputError && /unexpected symlink manifest\.json/.test(error.message))
   // Layers.
   assert.throws(() => mergeLayers([layer([{ path: 'app', type: 'dir' }, { path: 'app/x' }, { path: 'app/x' }]).entries]), /layer 1: \/app\/x appears twice/)
   const throughLink = goodImage('ehr-api', { layers: [...goodLayers('ehr-api'), layer([{ path: 'app/link', type: 'symlink', linkname: '/etc' }]),
     layer([{ path: 'app/link/x', content: 'x' }])] })
   assert.throws(() => check('ehr-api', throughLink), error => error instanceof ImageError && /\/app\/link\/x is under a non-directory/.test(error.message))
   assert.throws(() => mergeLayers([layer([{ path: 'app/x' }]).entries]).size, /under a non-directory or a missing parent/)
+  assert.throws(() => mergeLayers([layer([{ path: './', content: '' }]).entries]), error => error instanceof ImageError && /layer 1: the root is a file/.test(error.message))
+  // A non-directory over a directory drops everything under it.
+  const replaced = mergeLayers([layer([{ path: 'd', type: 'dir' }, { path: 'd/e', type: 'dir' }, { path: 'd/e/f', content: 'f' }, { path: 'd/l', type: 'symlink', linkname: '/etc' }]).entries,
+    layer([{ path: 'd', type: 'symlink', linkname: '/tmp' }]).entries])
+  assert.deepEqual([...replaced.keys()], ['d'])
 })
 
 // ---- 9. outside /app ----------------------------------------------------------------------------------
@@ -407,8 +440,23 @@ test('any file added, removed or changed outside /app fails', () => {
     ['a file replaced by a directory', [{ path: 'etc', type: 'dir' }, { path: 'etc/passwd', type: 'dir' }], /^\/etc\/passwd: type "file" in node-runtime, "dir" in the image/],
     ['a char device in /dev', [{ path: 'dev', type: 'dir' }, { path: 'dev/mem', type: 'char', mode: 0o666, devmajor: 1, devminor: 1 }], /^\/dev\/mem: not in node-runtime \(char 0666 0:0 1,1\)/],
     ['libssl added back after the strip', [{ path: libs, type: 'dir' }, { path: `${libs}/libssl.so.3`, content: 'SSL' }], /^\/usr\/lib\/aarch64-linux-gnu\/libssl\.so\.3: not in node-runtime/],
+    // /app ends at its own name: a sibling such as /app-evil is outside it.
+    ['a sibling of /app', [{ path: 'app-evil', type: 'dir' }, { path: 'app-evil/x', content: 'x' }], /^\/app-evil: not in node-runtime \(dir 0755 0:0\)$/],
+    ['a file in a sibling of /app', [{ path: 'app-evil', type: 'dir' }, { path: 'app-evil/x', content: 'x' }], /^\/app-evil\/x: not in node-runtime/],
+    ['/appx', [{ path: 'appx', content: 'x' }], /^\/appx: not in node-runtime/],
+    // A file over a directory: the type change, and every path that was under it is gone.
+    ['/etc/ssl replaced by a file', [{ path: 'etc/ssl', content: 'x' }], /^\/etc\/ssl: type "dir" in node-runtime, "file" in the image/],
+    ['/etc/ssl replaced by a file, its contents', [{ path: 'etc/ssl', content: 'x' }], /^\/etc\/ssl\/certs\/ca-certificates\.crt: removed/],
   ]
   for (const [name, specs, pattern] of cases) fails(check('ehr-api', withLayers('ehr-api', layer(specs))), pattern, name)
+  // A device node-runtime holds must keep its major and minor numbers.
+  const device = (major, minor) => layer([{ path: 'dev', type: 'dir' }, { path: 'dev/null', type: 'char', mode: 0o666, devmajor: major, devminor: minor }])
+  const withDevice = parsed(distrolessConfig, [...runtimeLayers(), device(1, 3)])
+  const onDevice = (...extra) => check('ehr-api', parsed(goodConfig('ehr-api'), [...runtimeLayers(), device(1, 3), appLayer('ehr-api'), ...extra]), withDevice)
+  passes(onDevice())
+  passes(onDevice(device(1, 3)))
+  assert.deepEqual(onDevice(device(1, 5)).problems, ['/dev/null: devminor 3 in node-runtime, 5 in the image'])
+  assert.deepEqual(onDevice(device(7, 3)).problems, ['/dev/null: devmajor 1 in node-runtime, 7 in the image'])
   // A directory over a directory with the same metadata keeps its children and changes nothing.
   passes(check('ehr-api', withLayers('ehr-api', layer([{ path: 'etc', type: 'dir' }, { path: 'var', type: 'dir' }, { path: 'var/run', type: 'dir' }]))))
 })
@@ -420,6 +468,18 @@ test('identity-api\'s token directory is an empty directory of the runtime UID, 
     /^\/var\/run\/hid\/workload-tokens: expected no entries in it, found \/var\/run\/hid\/workload-tokens\/token/)
   fails(identity([tokenLayer({ extra: [{ path: 'var/run/hid/workload-tokens/token', content: 'jwt', ...owned }] })]), /^\/var\/run\/hid\/workload-tokens\/token: not in node-runtime/)
   fails(identity([tokenLayer({ tokens: { uid: 0 } })]), /^\/var\/run\/hid\/workload-tokens: expected dir 0755 65532:65532/)
+  // The owner's uid, its gid and the type are each held on their own, for both directories.
+  const token = '/var/run/hid/workload-tokens: expected dir 0755 65532:65532 with no xattrs, found'
+  const parent = '/var/run/hid: expected dir 0755 65532:65532 with no xattrs, found'
+  const prefix = [{ path: 'var', type: 'dir' }, { path: 'var/run', type: 'dir' }]
+  for (const [name, layers, problem] of [
+    ['token directory 65532:0', [tokenLayer({ tokens: { gid: 0 } })], `${token} dir 0755 65532:0`],
+    ['token directory 0:65532', [tokenLayer({ tokens: { uid: 0, gid: 65532 } })], `${token} dir 0755 0:65532`],
+    ['token path a 0755 65532:65532 file', [tokenLayer({ tokens: { type: 'file', mode: 0o755 } })], `${token} file 0755 65532:65532 0 bytes sha256:${sha('').slice(0, 12)}`],
+    ['/var/run/hid 65532:0', [tokenLayer({ parent: { gid: 0 } })], `${parent} dir 0755 65532:0`],
+    ['/var/run/hid 0:65532', [tokenLayer({ parent: { uid: 0, gid: 65532 } })], `${parent} dir 0755 0:65532`],
+    ['/var/run/hid a 0755 65532:65532 file', [layer([...prefix, { path: 'var/run/hid', mode: 0o755, ...owned }])], `${parent} file 0755 65532:65532 0 bytes sha256:${sha('').slice(0, 12)}`],
+  ]) assert.ok(identity(layers).problems.includes(problem), `${name}: ${JSON.stringify(identity(layers).problems)}`)
   fails(identity([tokenLayer({ tokens: { mode: 0o777 } })]), /^\/var\/run\/hid\/workload-tokens: expected dir 0755 65532:65532 with no xattrs, found dir 0777/)
   fails(identity([layer([{ path: 'var', type: 'dir' }, { path: 'var/run', type: 'dir' }, { path: 'var/run/hid', type: 'dir', ...owned },
     { path: 'var/run/hid/workload-tokens', type: 'symlink', linkname: '/tmp', ...owned }])]), /^\/var\/run\/hid\/workload-tokens: expected dir 0755 65532:65532 with no xattrs, found symlink/)
@@ -451,6 +511,9 @@ test('a symlink under /app must resolve inside /app, physically', () => {
   fails(physical, /^\/app\/z: symlink -> deep\/s\/\.\. resolves to \/, outside \/app/)
   assert.ok(!physical.problems.some(each => each.startsWith('/app/deep/s:')))
   fails(links([{ path: 'app/l1', type: 'symlink', linkname: 'l2' }, { path: 'app/l2', type: 'symlink', linkname: 'l1' }]), /^\/app\/l1: symlink loop/)
+  // /app ends at its own name: /appx and /app-evil are outside it.
+  fails(links([{ path: 'app/l', type: 'symlink', linkname: '/appx/y' }]), /^\/app\/l: symlink -> \/appx\/y resolves to \/appx\/y, outside \/app$/)
+  fails(links([{ path: 'app/l', type: 'symlink', linkname: '../app-evil' }]), /^\/app\/l: symlink -> \.\.\/app-evil resolves to \/app-evil, outside \/app$/)
   // Through a symlink outside /app that node-runtime has: /lib -> usr/lib, so /lib/../app is /usr/app.
   fails(links([{ path: 'app/l', type: 'symlink', linkname: '/lib/../app' }]), /^\/app\/l: symlink -> \/lib\/\.\.\/app resolves to \/usr\/app, outside/)
   passes(links([{ path: 'app/l', type: 'symlink', linkname: '/lib/../../app' }]))
@@ -479,6 +542,13 @@ test('under /app: no setuid or setgid, device, fifo or file capability, and hard
   // A hardlink gives its own mode to the shared inode, as Docker applies it.
   fails(app([{ path: 'app/x', type: 'hardlink', linkname: 'app/services/ehr-api/dist/main.js', mode: 0o4755 }]), /^\/app\/services\/ehr-api\/dist\/main\.js: setuid or setgid/)
   assert.throws(() => app([{ path: 'app/x', type: 'hardlink', linkname: 'app/missing' }]), /hardlink \/app\/x to \/app\/missing, which is not a file/)
+  // A hardlink to a symlink is that symlink read from another directory: app/a/b/s -> ../../x
+  // stays inside /app, but from /app it would be /x. A hardlink to a directory is refused too.
+  assert.throws(() => app([{ path: 'app/a', type: 'dir' }, { path: 'app/a/b', type: 'dir' }, { path: 'app/a/b/s', type: 'symlink', linkname: '../../x' },
+    { path: 'app/h', type: 'hardlink', linkname: 'app/a/b/s' }]), error => error instanceof ImageError && /hardlink \/app\/h to \/app\/a\/b\/s, which is not a file/.test(error.message))
+  passes(app([{ path: 'app/a', type: 'dir' }, { path: 'app/a/b', type: 'dir' }, { path: 'app/a/b/s', type: 'symlink', linkname: '../../x' }]))
+  assert.throws(() => app([{ path: 'app/h', type: 'hardlink', linkname: 'app/services' }]),
+    error => error instanceof ImageError && /hardlink \/app\/h to \/app\/services, which is not a file/.test(error.message))
   // /app itself must be a directory.
   const linked = check('ehr-api', goodImage('ehr-api', { layers: [...runtimeLayers(), layer([{ path: 'app', type: 'symlink', linkname: '/tmp' }])] }))
   fails(linked, /^\/app: expected a directory, found symlink/)
@@ -507,8 +577,23 @@ test('whiteouts hide what lower layers hold, and the check compares what is left
     layer([{ path: 'etc', type: 'dir' }, { path: 'etc/passwd', content: 'b' }, { path: 'etc/.wh.passwd' }]).entries])
   assert.equal(same.get('etc/passwd').sha256, sha('b'))
   fails(check('ehr-api', withLayers('ehr-api', layer([{ path: 'etc', type: 'dir' }, { path: 'etc/passwd', content: 'b' }, { path: 'etc/.wh.passwd' }]))), /^\/etc\/passwd: size/)
-  // A whiteout of an absent path does nothing.
+  // A whiteout of an absent path, or under an absent directory, does nothing.
   passes(check('ehr-api', withLayers('ehr-api', layer([{ path: 'app/.wh.never-there' }]))))
+  passes(check('ehr-api', withLayers('ehr-api', layer([{ path: 'app/none/.wh..wh..opq' }, { path: 'app/none/.wh.x' }]))))
+  // A whiteout under a symlink or a file is refused: containerd would follow node-runtime's
+  // /lib -> usr/lib inside the root and empty /usr/lib, while the paths as written hold nothing.
+  for (const [path, at] of [['lib/.wh..wh..opq', 'symlink (/lib)'], ['lib/.wh.aarch64-linux-gnu', 'symlink (/lib)'],
+    ['lib/aarch64-linux-gnu/.wh.libc.so.6', 'symlink (/lib)'], ['etc/passwd/.wh.x', 'file (/etc/passwd)'],
+    ['app/services/ehr-api/node_modules/.bin/x/.wh..wh..opq', 'symlink (/app/services/ehr-api/node_modules/.bin/x)']]) {
+    assert.throws(() => check('ehr-api', withLayers('ehr-api', layer([{ path }]))),
+      error => error instanceof ImageError && error.message === `layer 4: whiteout /${path} is under a ${at}`, path)
+  }
+  // A directory under /app replaced by a file drops what was under it, an escaping link included.
+  const linked = layer([{ path: dist, type: 'dir', ...owned }, { path: `${dist}/etc`, type: 'symlink', linkname: '/etc', ...owned }])
+  fails(check('ehr-api', withLayers('ehr-api', linked)), /^\/app\/services\/ehr-api\/dist\/etc: symlink -> \/etc resolves to \/etc, outside \/app$/)
+  const replaced = withLayers('ehr-api', linked, layer([{ path: dist, content: 'not a directory', ...owned }]))
+  assert.ok(![...mergeLayers(replaced.layers).keys()].some(key => key.startsWith(`${dist}/`)))
+  passes(check('ehr-api', replaced))
   // The whiteout of a directory hides everything under it.
   const removed = mergeLayers([...goodImage('ehr-api').layers, layer([{ path: 'app/.wh.packages' }]).entries])
   assert.ok(![...removed.keys()].some(key => key.startsWith('app/packages')))
@@ -584,6 +669,20 @@ test('the command line builds node-runtime from the same Dockerfile, saves both 
     assert.equal(report().image_id, good.id)
     assert.equal(report().target, 'migration')
     assert.match(logs.at(-1), /^check-node-image: database-migration \(migration\) matches node-runtime: 20 paths outside \/app, \d+ under \/app$/)
+    // pack and publish take only this passed report, for this image and image ID.
+    assert.deepEqual(nodeImageComponents, targets)
+    const passed = report()
+    assertPassedCheck(passed, 'database-migration', image, good.id)
+    for (const [name, args] of [
+      ['another image ID', [passed, 'database-migration', image, `sha256:${'0'.repeat(64)}`]],
+      ['no image ID', [passed, 'database-migration', image, undefined]],
+      ['another component', [passed, 'ehr-api', image, good.id]],
+      ['another image', [passed, 'database-migration', `hid-ci/database-migration:${'f'.repeat(40)}`, good.id]],
+      ['a failed report', [{ ...passed, status: 'failed' }, 'database-migration', image, good.id]],
+      ['a passed report that lists a problem', [{ ...passed, problems: ['x'] }, 'database-migration', image, good.id]],
+      ['another schema', [{ ...passed, schema: 'hid.node-image-check/v0' }, 'database-migration', image, good.id]],
+      ['no report', [null, 'database-migration', image, good.id]],
+    ]) assert.throws(() => assertPassedCheck(...args), /^Error: node-image-check\.json is not a passed check of /, name)
     // The image breaks the contract.
     const bad = archive({ ...goodConfig('database-migration'), User: '0' }, goodLayers('database-migration'))
     assert.equal(run(['database-migration', image], fakeDocker({ image: bad, runtime })), 1)
@@ -591,6 +690,12 @@ test('the command line builds node-runtime from the same Dockerfile, saves both 
     assert.match(report().problems[0], /^Config\.User/)
     assert.match(logs.at(-1), /^check-node-image: database-migration FAILED with 1 problem$/)
     assert.deepEqual(readdirSync(runnerTemp), [])
+    assert.throws(() => assertPassedCheck(report(), 'database-migration', image, report().image_id), /is not a passed check/)
+    // The revision label must name the commit in the image tag.
+    const otherRevision = structuredClone(goodConfig('database-migration'))
+    otherRevision.Labels['org.opencontainers.image.revision'] = 'f'.repeat(40)
+    assert.equal(run(['database-migration', image], fakeDocker({ image: archive(otherRevision, goodLayers('database-migration')), runtime })), 1)
+    assert.deepEqual(report().problems, [`Config.Labels: org.opencontainers.image.revision must be ${revision}, found "${'f'.repeat(40)}"`])
     // A digest mismatch inside the archive is the image's problem too.
     const tampered = Buffer.from(good.bytes)
     const at = tampered.indexOf(Buffer.from('telemetry'))
@@ -618,6 +723,14 @@ test('the command line builds node-runtime from the same Dockerfile, saves both 
     assert.equal(run(['ehr-api'], none), 2)
     assert.match(report().problems[0], /^usage/)
     assert.match(logs.at(-1), /could not be checked with 1 problem$/)
+    // A Dockerfile outside the node-runtime contract stops the check before docker runs.
+    const outside = join(temporary, 'repository')
+    mkdirSync(join(outside, 'services', 'ehr-api'), { recursive: true })
+    writeFileSync(join(outside, 'services', 'ehr-api', 'Dockerfile'), dockerfile('ehr-api').replace('USER 65532:65532\nEXPOSE', 'USER 0\nEXPOSE'))
+    const untouched = []
+    assert.equal(main(['ehr-api', `hid-ci/ehr-api:${revision}`], { run: (...args) => { untouched.push(args); return '' }, env, repository: outside, log: () => {} }), 2)
+    assert.deepEqual(untouched, [])
+    assert.match(report().problems[0], /^ehr-api Dockerfile is outside the node-runtime contract: /)
   } finally {
     rmSync(temporary, { recursive: true, force: true })
   }

@@ -437,22 +437,39 @@ test('the production PR check runs the staging script tests and watches the stag
 });
 // Q304 A follow-up: the build job checks every Node image against node-runtime built from
 // the same Dockerfile, right after the build and before anything scans or packs it, and
-// keeps the report when the job fails.
+// keeps the report when the job fails. pack saves the image only with a passed report for
+// its image ID, the receipt hashes the report, and publish re-checks both.
 test('every Node image is checked against node-runtime right after its build',()=>{
   const check=['      - name: Verify the Node image against node-runtime',
     "        if: matrix.component != 'gateway'",
     '        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"',''].join('\n');
+  const report='build-evidence/${{ matrix.component }}/node-image-check.json';
   for(const [file,script] of [['production-backend-images.yml','production-backend-build.mjs'],['staging-backend-images.yml','staging-backend-build.mjs']]){
     const text=readFileSync(new URL(`../.github/workflows/${file}`,import.meta.url),'utf8');
     const build=['      - name: Build ARM64 image without cloud credentials',`        run: node scripts/${script} build "$COMPONENT"`,''].join('\n');
     assert.equal(text.split(check).length,2,`${file}: the check step appears once`);
     assert.equal(text.split(build).length,2,`${file}: the build step appears once`);
-    assert.ok(text.includes(build+check),`${file}: the check is the step right after the build`);
+    // The step ends at its run line (the next line starts the next step), and nothing in
+    // the workflow may fail without failing its job.
+    assert.ok(text.includes(build+check+'      - name: '),`${file}: the check is the step right after the build, and the whole of it`);
+    assert.ok(!/continue-on-error/.test(text),`${file}: no step or job continues on error`);
     assert.ok(text.indexOf(check)<text.indexOf('syft "docker:hid-ci/$COMPONENT:$GITHUB_SHA"'),`${file}: the check runs before the SBOM`);
     assert.ok(text.indexOf(check)<text.indexOf(`run: node scripts/${script} pack "$COMPONENT"`),`${file}: the check runs before pack`);
     const upload=text.slice(text.indexOf('        if: failure()\n        with:'));
-    assert.ok(upload.slice(0,upload.indexOf('retention-days')).includes('build-evidence/${{ matrix.component }}/node-image-check.json'),
-      `${file}: a failed job keeps the check's report`);
+    assert.ok(upload.slice(0,upload.indexOf('retention-days')).includes(report),`${file}: a failed job keeps the check's report`);
+    const digest=text.slice(text.indexOf('-digest-${{ matrix.component }}'));
+    assert.ok(digest.slice(0,digest.indexOf('retention-days')).includes(report),`${file}: the digest evidence keeps the check's report`);
+    const source=readFileSync(new URL(script,import.meta.url),'utf8');
+    const bind='if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);';
+    assert.ok(source.includes("const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;"),script);
+    const pack=source.slice(source.indexOf("if(mode==='pack')"),source.indexOf("if(mode!=='publish')"));
+    const publish=source.slice(source.indexOf("if(mode!=='publish')"));
+    assert.ok(pack.indexOf(bind)>0&&pack.indexOf(bind)<pack.indexOf("run('docker',['save'"),`${script}: pack binds the passed check before it saves the image`);
+    assert.ok(pack.includes('node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null'),`${script}: the receipt hashes the report`);
+    assert.ok(publish.includes("if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');"),
+      `${script}: publish re-hashes the report`);
+    assert.ok(publish.indexOf(bind)>publish.indexOf("throw Error('Loaded image mismatch')")&&publish.indexOf(bind)<publish.indexOf("run('docker',['push'"),
+      `${script}: publish re-checks the report against the loaded image before it pushes`);
   }
 });
 // Coverage guard for the changed-path selector. Each production image's inputs are

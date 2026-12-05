@@ -249,6 +249,11 @@ test('the node-runtime contract refuses syntax BuildKit reads differently, and u
     'build stage through docker.io/library': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM docker.io/library/${nodeBuildImage} AS build\n`),
     'build stage on another Node major': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM ${nodeBuildImage.replace('node:22-', 'node:24-')} AS build\n`),
     'build stage with a --platform flag': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM --platform=linux/arm64 ${nodeBuildImage} AS build\n`),
+    // Stage names are whole: a reviewed name with a suffix is another stage.
+    'build stage name with a suffix': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM ${nodeBuildImage} AS buildx\nRUN true\n\nFROM ${nodeBuildImage} AS build\n`),
+    'production-dependencies stage name with a suffix': swap(`FROM ${nodeBuildImage} AS production-dependencies\n`,
+      `FROM ${nodeBuildImage} AS production-dependencies-2\nRUN true\n\nFROM ${nodeBuildImage} AS production-dependencies\n`),
+    'runtime stage name with a suffix': swap('FROM node-runtime AS runtime\n', 'FROM node-runtime AS runtimex\nUSER 65532:65532\n\nFROM node-runtime AS runtime\n'),
   }
   for (const [name, mutated] of Object.entries(mutations)) {
     assert.notEqual(mutated, text, name)
