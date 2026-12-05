@@ -58,8 +58,9 @@
 --    the member's leads. E2's member functions call it and are not replaced.
 -- Seeds: the eight categories of 5.3 and the eight services of 5.3 with their
 --    product codes, all active, with no rates. The services' descriptions are
---    empty until the owner supplies the hub's texts; the seed list below holds
---    them, so the texts and the post-check change together.
+--    empty until the owner supplies the hub's texts (contract 5.3: PENDING the
+--    owner's texts); the seed list below holds them, so the texts and the
+--    post-check change together. The import never brings them.
 -- No audit row and no partner event: this file changes no existing row.
 --
 -- Which file creates each function of contract section 6. Signatures never
@@ -173,13 +174,19 @@
 --     (complete_organization_profile), Health ID review, approval and
 --     rejection, and the self-service steps (activation, preparation, lapse,
 --     withdrawal, review, release, rejection, refusal waiver, administrator
---     licence);
+--     licence, administrator role and end of probation:
+--     admin_set_self_service_administrator_role,
+--     admin_end_self_service_probation);
 --   identity.organizations: an organisation's creation at approval, at
 --     self-service activation and for an outreach group
 --     (create_outreach_group), and its release
 --     (admin_release_self_service_facility);
---   identity.facilities: a facility's creation at the same three points and
---     every lifecycle change by a platform admin (admin_transition_facility);
+--   identity.facilities: a facility's creation at the same three points,
+--     every lifecycle change by a platform admin (admin_transition_facility)
+--     and its alert phone set by a platform admin
+--     (admin_set_facility_alert_phone);
+--   all three: the ops steps that install the sealed QA and demo tenants
+--     (identity.sealed_qa_install, identity.sealed_demo_install);
 --   partner.members: every partner member write (an admin creating or
 --     updating a member, a master inviting or editing an agent, an invitation
 --     accepted).
@@ -203,8 +210,11 @@
 -- transaction. Dropping partner.leads (or one of its identity foreign keys)
 -- takes ACCESS EXCLUSIVE on identity.organizations, identity.facilities and
 -- identity.organization_applications, so every reader of a facility waits
--- while the undo runs: run it at a quiet time behind its own NOWAIT lock. This
--- file writes no audit row, so after the undo it applies again as written.
+-- while the undo runs: run it at a quiet time behind its own NOWAIT lock on
+-- the six tables, partner.members and the three identity tables, taken before
+-- anything is dropped (a drop that waited for a reader of a partner table
+-- would hold the identity tables meanwhile). This file writes no audit row,
+-- so after the undo it applies again as written.
 --
 -- The whole file is one statement (do $earn1c$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -236,8 +246,9 @@
 --    (permissive, for all, to PUBLIC, USING equal to WITH CHECK, its md5); the
 --    constraints and the indexes of the six tables as made (one md5 each), the
 --    three identity foreign keys among them and no other leaving the schema,
---    E2's unchanged; the generated columns; exactly the 12 triggers here and
---    E2's 23, and on each identity table exactly two new internal triggers,
+--    E2's unchanged; the columns that may be null; the generated columns;
+--    exactly the 12 triggers here and E2's 23, and on each identity table
+--    exactly two new internal triggers,
 --    both of this file's foreign keys; each function the applier's, SECURITY
 --    DEFINER, the fixed search_path, its volatility and body md5
 --    (member_totals at this file's); EXECUTE on the 16 entry points for
@@ -342,15 +353,15 @@ declare
     'partner.services_list()=s=7c10947bde08166bc729a3aa07a664bc',
     'partner.categories_list()=s=1a9734b939ba1ee16da293586b3342e6',
     'partner.admin_services_list()=s=6fb80cc2c84a8e2e4c330a3b09300b8a',
-    'partner.admin_services_save(uuid,jsonb,bigint,text,text)=v=57fd56ca171fb823ff17c074da5df30b',
+    'partner.admin_services_save(uuid,jsonb,bigint,text,text)=v=270b245883774afe17459d986e74378c',
     'partner.admin_categories_list()=s=b526f6e4fa0a303e51c5f58a00ebb3e6',
-    'partner.admin_categories_save(uuid,jsonb,bigint,text,text)=v=62c2bed88c70ed0938b04752702a75ba',
+    'partner.admin_categories_save(uuid,jsonb,bigint,text,text)=v=cfab4e39632d3f057213d551ba45565d',
     'partner.admin_leads_list(jsonb,integer,integer)=s=b005cec3784584153b4ea50475bec68e',
     'partner.admin_lead_get(uuid)=s=72e39f10b80fd7f363908b3cd3898baa',
-    'partner.admin_lead_create(jsonb,uuid[],text,text,text)=v=00b0f80a8dd8b0dc1ff1e32854247193',
-    'partner.admin_lead_update(uuid,jsonb,uuid[],text,bigint,text,text)=v=545c2f580e52bb760dada63a2adc5db7',
-    'partner.admin_lead_link(uuid,uuid,uuid,uuid,bigint,text,text)=v=7e0c306f0a4bf8044a53f71a3cae048a',
-    'partner.admin_lead_unlink(uuid,bigint,text,text)=v=8a65679edf0fb4d5cae77f6cd34363a0'];
+    'partner.admin_lead_create(jsonb,uuid[],text,text,text)=v=01ffd23674dfda9b16ce42b09c8ceeae',
+    'partner.admin_lead_update(uuid,jsonb,uuid[],text,bigint,text,text)=v=7fab1e22245ff65c216a5bacf3dfd3c4',
+    'partner.admin_lead_link(uuid,uuid,uuid,uuid,bigint,text,text)=v=c3324d0c8df55db8cd769e2d4bbf110b',
+    'partner.admin_lead_unlink(uuid,bigint,text,text)=v=5a70a5d655c25552a265b71d8a4d2591'];
   member_totals_pin constant text := 'partner.member_totals(uuid)=s=a92ad8ab86bc55eb0bb25ca96b2370ad';
   e3_functions constant text[] := array(select split_part(pin.item, '=', 1)
                                           from unnest(e3_pins) with ordinality pin(item, position)
@@ -1673,6 +1684,7 @@ begin
 
   -- 6.4 #37 admin_services_save: POST (id and version null) or PATCH of a service, under the ledger lock (a rate is
   -- configuration the ledger reads), ending with validate_rates. A name another service has, in any case, is 409.
+  -- A replay of a service that no longer exists (only after an undo) is 404, as for the admin lead writes below.
   create function partner.admin_services_save(requested_service_id uuid, requested_service jsonb,
     requested_row_version bigint, requested_key text, requested_sha256 text)
   returns jsonb
@@ -1695,6 +1707,9 @@ begin
   begin
     v_id := partner.command_replay($4, $5, v_command);
     v_replayed := v_id is not null;
+    if v_replayed and not exists (select 1 from partner.services service_row where service_row.id = v_id) then
+      raise exception using errcode = 'HP404', message = 'SERVICE_NOT_FOUND';
+    end if;
     if not v_replayed then
       if v_body is null or jsonb_typeof(v_body) <> 'object' or ($1 is not null and v_body = '{}'::jsonb) then
         raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "service"}';
@@ -1827,7 +1842,8 @@ begin
   revoke all on function partner.admin_categories_list() from public;
 
   -- 6.4 #39 admin_categories_save: POST (id and version null) or PATCH of a category. No advisory lock: a category
-  -- holds no rate; its row lock and the unique index on lower(name) are enough.
+  -- holds no rate; its row lock and the unique index on lower(name) are enough. A replay of a category that no
+  -- longer exists (only after an undo) is 404.
   create function partner.admin_categories_save(requested_category_id uuid, requested_category jsonb,
     requested_row_version bigint, requested_key text, requested_sha256 text)
   returns jsonb
@@ -1848,6 +1864,9 @@ begin
   begin
     v_id := partner.command_replay($4, $5, v_command);
     v_replayed := v_id is not null;
+    if v_replayed and not exists (select 1 from partner.categories category_row where category_row.id = v_id) then
+      raise exception using errcode = 'HP404', message = 'CATEGORY_NOT_FOUND';
+    end if;
     if not v_replayed then
       if v_body is null or jsonb_typeof(v_body) <> 'object' or ($1 is not null and v_body = '{}'::jsonb) then
         raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "category"}';
@@ -2087,7 +2106,8 @@ begin
 
   -- 6.4 #45 admin_lead_create: a lead for any active member. A duplicate on the member's side is kept only with a
   -- reason of at least 10 characters (one review row per match); without one it is 409 with the matched ids, which
-  -- the console shows. The answer carries identityNameMatch.
+  -- the console shows. The answer carries identityNameMatch. A replay of this or any admin lead write whose lead no
+  -- longer exists (only after an undo: leads are never deleted) is 404, as the partner replays are.
   create function partner.admin_lead_create(requested_lead jsonb, requested_service_ids uuid[],
     requested_duplicate_reason text, requested_key text, requested_sha256 text)
   returns jsonb
@@ -2113,6 +2133,9 @@ begin
   begin
     v_lead := partner.command_replay($4, $5, 'admin.partner.lead.create');
     if v_lead is not null then
+      if not exists (select 1 from partner.leads lead_row where lead_row.id = v_lead) then
+        raise exception using errcode = 'HP404', message = 'LEAD_NOT_FOUND';
+      end if;
       return (select jsonb_build_object('id', lead_row.id, 'identityNameMatch', partner.identity_name_match(lead_row.name),
                        'replayed', true)
                 from partner.leads lead_row where lead_row.id = v_lead);
@@ -2279,6 +2302,9 @@ begin
   begin
     v_replayed := partner.command_replay($6, $7, 'admin.partner.lead.update');
     if v_replayed is not null then
+      if not exists (select 1 from partner.leads lead_row where lead_row.id = v_replayed) then
+        raise exception using errcode = 'HP404', message = 'LEAD_NOT_FOUND';
+      end if;
       return partner.lead_json(v_replayed, true) || jsonb_build_object('replayed', true);
     end if;
     perform pg_advisory_xact_lock(hashtextextended('hid-partner-leads', 0));
@@ -2488,6 +2514,9 @@ begin
   begin
     v_replayed := partner.command_replay($6, $7, 'admin.partner.lead.link');
     if v_replayed is not null then
+      if not exists (select 1 from partner.leads lead_row where lead_row.id = v_replayed) then
+        raise exception using errcode = 'HP404', message = 'LEAD_NOT_FOUND';
+      end if;
       return partner.lead_json(v_replayed, true) || jsonb_build_object('replayed', true);
     end if;
     perform pg_advisory_xact_lock(hashtextextended('hid-partner-leads', 0));
@@ -2563,6 +2592,9 @@ begin
   begin
     v_replayed := partner.command_replay($3, $4, 'admin.partner.lead.unlink');
     if v_replayed is not null then
+      if not exists (select 1 from partner.leads lead_row where lead_row.id = v_replayed) then
+        raise exception using errcode = 'HP404', message = 'LEAD_NOT_FOUND';
+      end if;
       return partner.lead_json(v_replayed, true) || jsonb_build_object('replayed', true);
     end if;
     perform pg_advisory_xact_lock(hashtextextended('hid-partner-leads', 0));
@@ -2713,6 +2745,20 @@ begin
            from pg_index index_row
           where index_row.indrelid::regclass::text = any (e2_tables)) is distinct from 'c8d55e4d3348a3e1cd80a30f0d12f75e' then
     raise exception using errcode = '55000', message = 'earn1c: post-check failed: the indexes';
+  end if;
+  -- The columns of the six tables that may be null, exactly (pg_constraint does not hold NOT NULL in PostgreSQL 16,
+  -- so the constraints' md5 above does not see it): every other column is NOT NULL.
+  if (select string_agg(class_row.relname || '.' || attribute_row.attname, ' '
+                        order by class_row.relname collate "C", attribute_row.attname collate "C")
+        from pg_attribute attribute_row
+        join pg_class class_row on class_row.oid = attribute_row.attrelid
+       where class_row.oid::regclass::text = any (e3_tables) and attribute_row.attnum > 0
+         and not attribute_row.attisdropped and not attribute_row.attnotnull)
+     is distinct from 'lead_status_history.changed_by_account_id lead_status_history.from_status leads.contact_email '
+                      || 'leads.created_by_account_id leads.facility_id leads.linked_at leads.linked_by_account_id '
+                      || 'leads.name_key leads.organization_application_id leads.organization_id leads.phone_digits '
+                      || 'services.commission_type services.default_commission_value services.product_code' then
+    raise exception using errcode = '55000', message = 'earn1c: post-check failed: the columns that may be null';
   end if;
   -- The generated columns of schema partner: E2's body_sha256 and the two keys here, with the contract's
   -- expressions.

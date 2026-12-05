@@ -11,7 +11,7 @@ edit an admin made to them (names, rates, status). Export what Health ID must ke
 the partners registered, and the customer links say which Health ID organization each became. The `partner.events`
 rows about leads, services and categories stay (append-only, with no foreign key to these tables), and so do the
 audit rows the functions wrote (`audit.events` is append-only) and the `partner.commands` rows: a replay of an undone
-command then answers 404.
+command then answers 404 (`LEAD_NOT_FOUND`, `SERVICE_NOT_FOUND` or `CATEGORY_NOT_FOUND`), partner and admin alike.
 
 ## The lock
 
@@ -19,13 +19,20 @@ Dropping `partner.leads` takes ACCESS EXCLUSIVE on `identity.organizations`, `id
 `identity.organization_applications` (and on `partner.members`), because of its three foreign keys; dropping only
 `leads_organization_id_fkey` takes it on `identity.organizations` (measured). ACCESS EXCLUSIVE blocks readers too, so
 every staff request that reads a facility or an organisation waits until the undo commits. Run it at a quiet time,
-behind its own NOWAIT lock, so it never queues behind a request and holds everyone else up while it waits.
+behind its own NOWAIT lock on E3's six tables, `partner.members` and the three identity tables, all in one statement
+before anything is dropped. Then a busy table refuses the undo at once, and it never queues behind a request while
+it holds the others. The six tables come first: without them in the lock, the drop would queue behind any reader of a
+partner table (a partner or admin route, E2's member lists through `member_totals`, autovacuum) while it already held
+the identity tables, and every reader of a facility or an organisation would wait with it until the drop's lock
+timeout (measured: a plain facility read waited 4.5 seconds behind such a drop; with the six tables in the lock, the
+undo refused at once and the read did not wait).
 
 ```sql
 begin;
 set local lock_timeout = '5s';
-lock table identity.organizations, identity.facilities, identity.organization_applications, partner.members
-  in access exclusive mode nowait;
+lock table partner.duplicate_reviews, partner.lead_status_history, partner.lead_services, partner.leads,
+  partner.services, partner.categories, partner.members, identity.organizations, identity.facilities,
+  identity.organization_applications in access exclusive mode nowait;
 -- Check by hand first: E4 and E5 are undone (schema partner holds only E2's nine tables and E3's six, and 75
 -- functions):
 --   select relname from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r' order by 1;

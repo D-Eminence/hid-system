@@ -10,22 +10,25 @@
 --      second session (dblink) writes identity.organizations,
 --      identity.organization_applications, identity.facilities or
 --      partner.members (ROW EXCLUSIVE), or holds an identity table as vacuum
---      or analyze does (SHARE UPDATE EXCLUSIVE) or as an index build does
---      (SHARE): E3 tries for about 5 seconds and refuses with 55P03 "earn1c:
---      ... stayed busy for 5 seconds; nothing applied; run the release again
---      at a quieter time"; while this transaction holds another file's strong
---      lock it refuses at once ("... so it does not wait; ..."); readers and
---      row locks do not stop it;
+--      or analyze does (SHARE UPDATE EXCLUSIVE) or an identity table or
+--      partner.members as an index build does (SHARE): E3 tries for about 5
+--      seconds and refuses with 55P03 "earn1c: ... stayed busy for 5 seconds;
+--      nothing applied; run the release again at a quieter time"; while this
+--      transaction holds another file's strong lock it refuses at once ("...
+--      so it does not wait; ..."), but the runner's own ledger table altered
+--      in it is no such lock; readers and row locks do not stop it;
 --   2. a second run answers "earn1c: already applied", also after a later
 --      file's replacements and with a later file's table beside it;
 --   3. E3 (and anything after it) taken away and E2 applied again for this
 --      transaction: the half states and the preconditions (E1 and E2 absent
 --      by their objects, E2 not as reviewed, every pinned body, SECURITY
---      DEFINER and search_path, each audit pin, every pinned column, key and
---      check, row level security on an identity table, the ownership and
---      privilege checks) refuse, nothing applied;
+--      DEFINER and search_path, E2's grants, indexes, triggers and owners,
+--      each audit pin, every pinned column and its type, key and check, row
+--      level security on an identity table, each ownership and privilege
+--      check) refuse, nothing applied;
 --   4. E3 applies within its four declared locks, makes exactly its objects,
---      seeds, policies, constraints, triggers, functions and grants, replaces
+--      seeds, policies, constraints (NOT NULL among them), triggers, functions
+--      and grants, leaves schema partner's ACL as it was, replaces
 --      member_totals, writes no shared row, answers "already applied" again,
 --      and a missing piece (a function, a seeded category) is not "already
 --      applied"; without hid_schema_test_runtime it grants to
@@ -44,7 +47,9 @@
 --      member);
 --   9. the admin lead functions: lists, reads, creates with duplicate reviews,
 --      reassignment, the customer link and its refusals, the admin roles;
---  10. idempotency of every write;
+--  10. idempotency of every write: a replay is built as its first answer
+--      (a partner's LeadRow, an admin's AdminLeadRow), and a replay whose
+--      resource no longer exists answers 404;
 --  11. the audit rows' actors, no name, contact, address, note or reason in
 --      any audit row or event, no other network's ids in an event a partner
 --      reads, and no write without a correlation id;
@@ -276,6 +281,17 @@ select pg_temp.expect('1f partner.members written by another session: E3 tries f
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
   || pg_temp.made());
 select public.dblink_exec('e3_blocker', 'rollback') as ended \gset
+-- SHARE on partner.members (an index build on it) conflicts with SHARE ROW EXCLUSIVE but not with SHARE: E3 takes the
+-- mode CREATE TABLE of leads needs, NOWAIT, or that CREATE TABLE would queue for it.
+select public.dblink_exec('e3_blocker', 'begin') as began \gset
+select public.dblink_exec('e3_blocker', 'lock table partner.members in share mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:runE3
+select pg_temp.expect('1f partner.members held as an index build holds it (SHARE): E3 tries for 5 seconds, then refuses',
+  'busy refusal: stayed busy for 5 seconds | waited | ' || :'made_before_busy',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
+  || pg_temp.made());
+select public.dblink_exec('e3_blocker', 'rollback') as ended \gset
 select public.dblink_exec('e3_blocker', 'begin') as began \gset
 select public.dblink_exec('e3_blocker', 'lock table identity.organizations, identity.facilities, '
   || 'identity.organization_applications, partner.members in access share mode') as blocked \gset
@@ -289,6 +305,27 @@ select pg_temp.expect('1g readers and row locks (as a foreign key check takes) d
   :'already' || ' | at once', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || pg_temp.elapsed(:started));
 select public.dblink_exec('e3_blocker', 'rollback') as ended \gset
+-- The runner's dry run alters its own ledger table in the transaction before the first file (apply-migrations.mjs,
+-- its bootstrap): that lock is no earlier file's, so E3 still tries for 5 seconds and the runner can retry it.
+select to_regclass('migration.schema_migrations') is not null as e3_ledger_table \gset
+\if :e3_ledger_table
+select public.dblink_exec('e3_blocker', 'begin') as began \gset
+select public.dblink_exec('e3_blocker', 'lock table identity.organizations in row exclusive mode') as blocked \gset
+savepoint ledger;
+reset role;
+alter table migration.schema_migrations add column if not exists effective_checksum_sha256 char(64);
+set local role :"e3_owner";
+select extract(epoch from clock_timestamp()) as started \gset
+:runE3
+select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
+       || pg_temp.made() as answer_ledger \gset
+rollback to savepoint ledger;
+select pg_temp.expect('1h the runner''s ledger table altered in this transaction (as its bootstrap does) is no earlier file''s lock: E3 tries for 5 seconds, then refuses',
+  'busy refusal: stayed busy for 5 seconds | waited | ' || :'made_before_busy', :'answer_ledger');
+select public.dblink_exec('e3_blocker', 'rollback') as ended \gset
+\else
+\echo 'EARN-1 E3 suite: no migration.schema_migrations here; case 1h is skipped'
+\endif
 select public.dblink_disconnect('e3_blocker') as disconnected \gset
 set local lock_timeout = 0;
 \else
@@ -438,6 +475,43 @@ select pg_temp.expect('3f a policy of E2 replaced',
   '55000 earn1c: E2 is not as reviewed: row level security, the policy or the privileges of partner.settings; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+grant select on partner.members to hid_identity_runtime;
+:runE3
+select pg_temp.expect('3f a grant on an E2 table (SELECT on partner.members to identity-api''s runtime)',
+  '55000 earn1c: E2 is not as reviewed: row level security, the policy or the privileges of partner.members; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+drop trigger members_guard on partner.members;
+create trigger members_guard before update on partner.members for each row when (old.id is not null)
+  execute function partner.members_guard();
+drop trigger invitations_guard on partner.invitations;
+create trigger invitations_guard before update on partner.invitations for each row
+  execute function partner.invitations_guard('e3-suite');
+:runE3
+select pg_temp.expect('3f E2''s triggers changed (members_guard with a WHEN condition, invitations_guard with an argument)',
+  '55000 earn1c: E2 is not as reviewed: the triggers (partner.invitations invitations_guard, partner.members members_guard); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+\if :e3_superuser
+reset role;
+update pg_index set indisvalid = false where indexrelid = 'partner.events_scope_idx'::regclass;
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3f an E2 index marked invalid (as a failed concurrent build leaves it)',
+  '55000 earn1c: E2 is not as reviewed: the indexes of its tables; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+alter function partner.members_list(jsonb, integer, integer) owner to hid_schema_test_runtime;
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3f an E2 function owned by another role',
+  '55000 earn1c: E2 is not as reviewed: these functions are not as E2 made them: partner.members_list(jsonb,integer,integer); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+\else
+\echo 'EARN-1 E3 suite: not a superuser session; the index and owner cases of 3f are skipped'
+\endif
 \set functions_refusal '55000 earn1c: these functions are missing or not as 0001-0164 left them (body, SECURITY DEFINER, volatility or search_path): '
 select pg_temp.touch('identity.sealed_qa_ids(text)');
 :runE3
@@ -541,6 +615,12 @@ select pg_temp.expect('3h pinned columns gone: each is named',
   || 'identity.sealed_qa_members.member_kind; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+alter table identity.facilities alter column name type varchar(500);
+:runE3
+select pg_temp.expect('3h a pinned column of another type (identity.facilities.name as varchar)',
+  '55000 earn1c: these columns are missing or of another type: identity.facilities.name; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
 \set keys_refusal '55000 earn1c: these keys or checks are missing or not as 0001-0164 left them: '
 alter table identity.facilities rename constraint facilities_id_organization_id_key to e3_suite_key;
 :runE3
@@ -589,6 +669,21 @@ rollback to savepoint half;
 revoke execute on function identity.sealed_qa_ids(text) from :"e3_owner";
 :runE3
 select pg_temp.expect('3i the applier may not execute identity.sealed_qa_ids',
+  '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+revoke select on identity.organizations from :"e3_owner";
+:runE3
+select pg_temp.expect('3i the applier may not read identity.organizations',
+  '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+revoke select on identity.facilities from :"e3_owner";
+:runE3
+select pg_temp.expect('3i the applier may not read identity.facilities',
+  '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+revoke references on identity.organization_applications from :"e3_owner";
+:runE3
+select pg_temp.expect('3i the applier may not reference identity.organization_applications',
   '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 \if :e3_superuser
@@ -641,6 +736,8 @@ select string_agg(count::text, ' ' order by relation) as identity_triggers_befor
          group by tgrelid) counted \gset
 :runE3
 select pg_temp.expect('4a E3 applies', 'applied', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('4a schema partner''s owner and ACL as they were (E3 grants nothing on the schema)', :'schema_before',
+  pg_temp.schema_state());
 select pg_temp.expect('4b its four declared locks are held', '',
   coalesce((select string_agg(wanted.name, ', ')
               from (values ('identity.organizations'), ('identity.facilities'), ('identity.organization_applications'),
@@ -676,7 +773,7 @@ select pg_temp.expect('4g the four other tables are empty', '0 0 0 0',
 -- Read under the fixed search_path the file reads them under, then put back.
 select current_setting('search_path') as e3_path \gset
 set local search_path = pg_catalog, pg_temp;
-select pg_temp.expect('4h each table: row level security enabled and forced, one owner policy (its md5), the owner''s ACL only',
+select pg_temp.expect('4h each table: row level security enabled and forced, one owner policy (its md5), the owner''s ACL only, no column grant',
   'categories 34b331850ffdc5064f3a5ec56a1b90b4, duplicate_reviews 2a85f6df0783b262e0f4798a1f01d974, '
   || 'lead_services e65d843788d16602b591393d232b10bb, lead_status_history b9396535e2e8f29286c83002930dd727, '
   || 'leads 8d5295012116b0936850d61d1bb869f4, services b48d684ceaf6b9b75679b1a069793076',
@@ -690,6 +787,9 @@ select pg_temp.expect('4h each table: row level security enabled and forced, one
       and policy_row.polroles = array[0]::oid[]
       and pg_get_expr(policy_row.polqual, policy_row.polrelid) = pg_get_expr(policy_row.polwithcheck, policy_row.polrelid)
       and not exists (select 1 from aclexplode(class_row.relacl) acl where acl.grantee <> class_row.relowner)
+      and not exists (select 1 from pg_attribute attribute_row
+                       where attribute_row.attrelid = class_row.oid and attribute_row.attnum > 0
+                         and attribute_row.attacl is not null)
       and (select count(*) from pg_policy other where other.polrelid = class_row.oid) = 1));
 select pg_temp.expect('4i the three foreign keys leaving the schema: inline, validated, on delete restrict, match simple; the composite one to facilities(id, organization_id)',
   'leads_facility_id_organization_id_fkey FOREIGN KEY (facility_id, organization_id) REFERENCES identity.facilities(id, organization_id) ON DELETE RESTRICT r s t, '
@@ -719,6 +819,27 @@ select pg_temp.expect('4i each identity table gained exactly two internal trigge
                         where tgrelid in ('identity.organizations'::regclass, 'identity.facilities'::regclass,
                                           'identity.organization_applications'::regclass)
                         group by tgrelid) counted));
+select pg_temp.expect('4i the constraints of the six tables exactly as made (every CHECK, key and foreign key: the md5 the file''s post-check compares)',
+  '4249a053ec553412586ec24027aae462',
+  (select md5(string_agg(constraint_row.conrelid::regclass::text || ' ' || constraint_row.conname || ' '
+                         || pg_get_constraintdef(constraint_row.oid), chr(10)
+                         order by constraint_row.conrelid::regclass::text collate "C", constraint_row.conname collate "C"))
+     from pg_constraint constraint_row
+    where constraint_row.conrelid::regclass::text in ('partner.categories', 'partner.services', 'partner.leads',
+                                                      'partner.lead_services', 'partner.lead_status_history',
+                                                      'partner.duplicate_reviews')));
+select pg_temp.expect('4j the columns that may be null, exactly: every other column of the six tables is NOT NULL',
+  'lead_status_history.changed_by_account_id lead_status_history.from_status leads.contact_email '
+  || 'leads.created_by_account_id leads.facility_id leads.linked_at leads.linked_by_account_id leads.name_key '
+  || 'leads.organization_application_id leads.organization_id leads.phone_digits services.commission_type '
+  || 'services.default_commission_value services.product_code',
+  (select string_agg(class_row.relname || '.' || attribute_row.attname, ' '
+                     order by class_row.relname collate "C", attribute_row.attname collate "C")
+     from pg_attribute attribute_row join pg_class class_row on class_row.oid = attribute_row.attrelid
+    where class_row.relnamespace = 'partner'::regnamespace
+      and class_row.relname in ('categories', 'services', 'leads', 'lead_services', 'lead_status_history',
+                                'duplicate_reviews')
+      and attribute_row.attnum > 0 and not attribute_row.attisdropped and not attribute_row.attnotnull));
 select pg_temp.expect('4j the generated columns: name_key and phone_digits with the contract''s expressions',
   'name_key lower(regexp_replace(name, ''[^[:alnum:]]''::text, ''''::text, ''g''::text)) | phone_digits regexp_replace(contact_phone, ''[^0-9]''::text, ''''::text, ''g''::text)',
   (select string_agg(attname || ' ' || pg_get_expr(adbin, adrelid), ' | ' order by attname)
@@ -1663,6 +1784,8 @@ select pg_temp.expect('8f services replaced in full by an array, emptied by [], 
     (select pg_temp.q(format('select count(*) filter (where details = ''{"servicesChanged": true}'') || '' '' || count(*) filter (where action = ''lead.updated'' and details = ''{"servicesChanged": false}'') from partner.events where entity_id = %L', pg_temp.lid('lead m1')))
        from (select pg_temp.edit('e services same', 'm1', pg_temp.lid('lead m1'), '{}',
                                  array[pg_temp.svc('Hospital EMR'), pg_temp.svc('Laboratory Management')])) called)));
+select pg_temp.expect('8f once lead_update has replaced a lead''s services, partner.lead_services_replace names no lead', '',
+  coalesce(current_setting('partner.lead_services_replace', true), ''));
 savepoint inactive_catalogue;
 select pg_temp.expect('8f a service or category made inactive while on the lead may stay; a new inactive one may not',
   'ok ok | ok | HP422 SERVICE_INACTIVE {"field": "serviceIds"} | ok | HP422 CATEGORY_INACTIVE {"field": "categoryId"}',
@@ -1683,6 +1806,16 @@ select pg_temp.expect('8f the duplicate check runs only when the name, phone or 
       jsonb_build_object('memberId', pg_temp.member_of(204))), '{}', 'Two branches of one clinic group'),
     pg_temp.edit('e dup notes', 'm2', pg_temp.lid('dup kept'), '{"notes": "Branch two"}'),
     pg_temp.edit('e dup name', 'm2', pg_temp.lid('dup kept'), '{"name": "Bright Star Clinic", "contactPhone": "0802 555 0102"}')));
+savepoint changed_contact;
+select pg_temp.expect('8f three leads of one name, with other phones (the first with an email)', 'ok ok ok',
+  concat_ws(' ', pg_temp.lead('gate a', 'm2', pg_temp.body('Second Gate Clinic', '0809 555 0001', 'gate.desk@example.test')),
+            pg_temp.lead('gate b', 'm2', pg_temp.body('Second Gate Clinic', '0809 555 0002')),
+            pg_temp.lead('gate c', 'm2', pg_temp.body('Second Gate Clinic', '0809 555 0003'))));
+select pg_temp.expect('8f the duplicate check runs on a change of the phone alone, and of the email alone',
+  'HP409 POTENTIAL_DUPLICATE | HP409 POTENTIAL_DUPLICATE',
+  concat_ws(' | ', pg_temp.edit('gate phone', 'm2', pg_temp.lid('gate b'), '{"contactPhone": "0809-555-0001"}'),
+            pg_temp.edit('gate email', 'm2', pg_temp.lid('gate c'), '{"contactEmail": "GATE.DESK@example.test"}')));
+rollback to savepoint changed_contact;
 select pg_temp.expect('8f a change that runs the check never matches the lead itself (a new phone; the name and email still its own)',
   'ok 08035550111', pg_temp.edit('e own phone', 'm1', pg_temp.lid('lead m1'), '{"contactPhone": "0803 555 0111"}')
   || ' ' || pg_temp.q(format('select phone_digits from partner.leads where id = %L', pg_temp.lid('lead m1'))));
@@ -1787,6 +1920,27 @@ select pg_temp.expect('8h lead_get: LeadRow with its status history, the caller'
                   from jsonb_array_elements(pg_temp.v('get m1')->'activity') with ordinality listed(item, ordinal))
                = (select array_agg(id::text order by created_at desc, id desc) from partner.events
                    where entity_type = 'lead' and entity_id = pg_temp.lid('lead m1')))::text);
+savepoint later_event;
+select count(*) as recorded
+  from (select pg_temp.as_actor(pg_temp.s('padmin'))) acting,
+       lateral (values (partner.record_event('platform', pg_temp.id(2), null, pg_temp.member_of(202), 'team',
+                          'transaction.recorded', 'transaction', pg_temp.id(990), jsonb_build_object('leadId', pg_temp.lid('lead a1')))),
+                       (partner.record_event('platform', pg_temp.id(2), null, pg_temp.member_of(204), 'team',
+                          'transaction.recorded', 'transaction', pg_temp.id(991), jsonb_build_object('leadId', pg_temp.lid('lead a1')))))
+               recorded(id) \gset
+select pg_temp.expect('8h activity also holds an event that names the lead in details.leadId (E4''s transaction.recorded), in the caller''s scope only; the admin''s holds both',
+  'ok true false | ok true true',
+  pg_temp.call('8h later', 'm1', format('select partner.lead_get(%L)', pg_temp.lid('lead a1')))
+  || ' ' || exists (select 1 from jsonb_array_elements(pg_temp.v('8h later')->'activity') item
+                     where item->>'entityId' = pg_temp.id(990)::text)::text
+  || ' ' || exists (select 1 from jsonb_array_elements(pg_temp.v('8h later')->'activity') item
+                     where item->>'entityId' = pg_temp.id(991)::text)::text
+  || ' | ' || pg_temp.call('8h later admin', 'padmin', format('select partner.admin_lead_get(%L)', pg_temp.lid('lead a1')))
+  || ' ' || exists (select 1 from jsonb_array_elements(pg_temp.v('8h later admin')->'activity') item
+                     where item->>'entityId' = pg_temp.id(990)::text)::text
+  || ' ' || exists (select 1 from jsonb_array_elements(pg_temp.v('8h later admin')->'activity') item
+                     where item->>'entityId' = pg_temp.id(991)::text)::text);
+rollback to savepoint later_event;
 select pg_temp.rows() as rows_before \gset
 select pg_temp.expect('8i replays: lead_create answers the first call''s id, lead_update the current row; nothing written',
   'ok true true | ok true true | ' || :'rows_before',
@@ -1932,6 +2086,29 @@ select pg_temp.expect('9d a name change on the same side matching another lead: 
                                  'Owner confirmed two sites')
   || ' ' || pg_temp.q(format('select count(*) from partner.duplicate_reviews where lead_id = %L', pg_temp.lid('same phone')))
   || ' ' || pg_temp.q(format('select action || '' '' || details::text from partner.events where entity_id = %L order by created_at desc, id desc limit 1', pg_temp.lid('same phone'))));
+savepoint review_moves;
+select pg_temp.expect('9d an admin lead for A2, moved to F3 with a status and a note in the same PATCH', 'ok ok',
+  pg_temp.admin_lead('move all', 'padmin', pg_temp.body('Third Gate Clinic', '0809 444 0001', null,
+    jsonb_build_object('memberId', pg_temp.member_of(205))))
+  || ' ' || pg_temp.admin_edit('move all edit', 'padmin', pg_temp.lid('move all'),
+              jsonb_build_object('memberId', pg_temp.member_of(206), 'onboardingStatus', 'contacted', 'notes', 'Moved with its status')));
+select pg_temp.expect('9d every event of that PATCH is scoped to the new member (none to the old network)',
+  'lead.reassigned Dayo Bello | lead.status-changed Dayo Bello | lead.updated Dayo Bello',
+  (select string_agg(event_row.action || ' ' || member_row.full_name, ' | ' order by event_row.action)
+     from partner.events event_row join partner.members member_row on member_row.id = event_row.scope_member_id
+    where event_row.correlation_id = pg_temp.corr('move all edit')));
+select pg_temp.expect('9d two QA leads of one name with other phones', 'ok ok',
+  pg_temp.lead('qa side a', 'qa1', pg_temp.body('Fourth Gate Clinic', '0809 666 0001'))
+  || ' ' || pg_temp.lead('qa side b', 'qa1', pg_temp.body('Fourth Gate Clinic', '0809 666 0002')));
+select pg_temp.expect('9d on the QA side, an update that matches another QA lead is a duplicate: the partner''s 409, and the admin''s with the match',
+  'HP409 POTENTIAL_DUPLICATE | HP409 POTENTIAL_DUPLICATE ' || jsonb_build_object('matchedLeadIds', jsonb_build_array(pg_temp.lid('qa side a')))::text,
+  pg_temp.edit('qa side edit', 'qa1', pg_temp.lid('qa side b'), '{"contactPhone": "0809 666 0001"}')
+  || ' | ' || pg_temp.admin_edit('qa side admin', 'padmin', pg_temp.lid('qa side b'), '{"contactPhone": "0809 666 0001"}'));
+select pg_temp.admin_edit('replaced by the admin', 'padmin', pg_temp.lid('lead a1'), '{}',
+  array[pg_temp.svc('Hospital EMR')]) as replaced_by_admin \gset
+select pg_temp.expect('9d once admin_lead_update has replaced a lead''s services, partner.lead_services_replace names no lead',
+  'ok []', :'replaced_by_admin' || ' [' || coalesce(current_setting('partner.lead_services_replace', true), '') || ']');
+rollback to savepoint review_moves;
 select pg_temp.expect('9e admin_lead_link refusals in order: no organization, an unknown one, another organization''s or an unknown facility, a pending application, another organization''s or an unknown application, an application of another facility of the organization, a stale version, an unknown lead',
   'HP400 VALIDATION_FAILED {"field": "organizationId"} | HP404 ORGANIZATION_NOT_FOUND | HP422 LINK_MISMATCH {"field": "facilityId"} | HP422 LINK_MISMATCH {"field": "facilityId"} | HP422 APPLICATION_NOT_APPROVED | HP422 LINK_MISMATCH {"field": "applicationId"} | HP422 LINK_MISMATCH {"field": "applicationId"} | HP422 LINK_MISMATCH {"field": "applicationId"} | HP412 VERSION_CONFLICT | HP404 LEAD_NOT_FOUND',
   concat_ws(' | ',
@@ -1980,6 +2157,17 @@ select pg_temp.expect('9e admitted: a QA lead to the QA organization and its fac
       || ' ' || concat_ws(' ', pg_temp.v('relink f3')->>'organizationId', pg_temp.v('relink f3')->>'facilityId',
                           coalesce(pg_temp.v('relink f3')->>'organizationApplicationId', 'null'),
                           pg_temp.v('relink f3')->>'rowVersion')));
+savepoint sealed_organization;
+insert into identity.organizations (id, name, slug, source_system) values
+  (pg_temp.id(861), 'E3 Suite Sealed Group', 'e3-suite-sealed-group', 'hid');
+insert into identity.facilities (id, organization_id, name, code, active, timezone, source_system, lifecycle_status)
+values (pg_temp.id(862), pg_temp.id(861), 'Sealed Group Open Ward', 'E3-SUITE-862', true, 'Africa/Lagos', 'hid', 'verified');
+insert into identity.sealed_qa_members (member_kind, member_id) values ('organization', pg_temp.id(861));
+select pg_temp.expect('9e a QA lead and a facility that is not sealed, in a sealed organization: QA_SIDE_MISMATCH; the organization alone links',
+  'HP422 QA_SIDE_MISMATCH | ok',
+  concat_ws(' | ', pg_temp.link_lead('9e 15', 'padmin', pg_temp.lid('lead qm'), pg_temp.id(861), pg_temp.id(862)),
+            pg_temp.link_lead('9e 16', 'padmin', pg_temp.lid('lead qm'), pg_temp.id(861))));
+rollback to savepoint sealed_organization;
 select pg_temp.expect('9f admin_lead_unlink: the five columns cleared, version up by 1, lead.unlinked with no detail, the audit row naming the organization; the organization free for another lead',
   'ok null null null null false ' || (:f3_version + 3) || ' | null | lead.unlinked {} | true | ok',
   pg_temp.unlink_lead('unlink f3', 'padmin', pg_temp.lid('lead f3'))
@@ -2000,6 +2188,17 @@ select pg_temp.expect('9f a lead with no link: its row unchanged, no event, the 
   || ' | ' || pg_temp.q(format('select details->>''changed'' from audit.events where correlation_id = %L', pg_temp.corr('unlink none')))
   || ' | ' || pg_temp.unlink_lead('9f 1', 'padmin', pg_temp.lid('lead f3'), 99)
   || ' | ' || pg_temp.unlink_lead('9f 2', 'padmin', pg_temp.id(999), 1));
+select pg_temp.expect('9f no row version (no If-Match) on a lead write that takes one: 412 from lead_update, admin_lead_update, admin_lead_link and admin_lead_unlink',
+  repeat('HP412 VERSION_CONFLICT | ', 3) || 'HP412 VERSION_CONFLICT',
+  concat_ws(' | ',
+    pg_temp.call('9f v1', 'm1', format('select partner.lead_update(%L, ''{"notes": "No version"}'', null, null, %L, %L)',
+      pg_temp.lid('lead m1'), pg_temp.k('9f v1'), pg_temp.h('9f v1'))),
+    pg_temp.call('9f v2', 'padmin', format('select partner.admin_lead_update(%L, ''{"notes": "No version"}'', null, null, null, %L, %L)',
+      pg_temp.lid('lead m1'), pg_temp.k('9f v2'), pg_temp.h('9f v2'))),
+    pg_temp.call('9f v3', 'padmin', format('select partner.admin_lead_link(%L, %L, null, null, null, %L, %L)',
+      pg_temp.lid('lead f3'), pg_temp.id(851), pg_temp.k('9f v3'), pg_temp.h('9f v3'))),
+    pg_temp.call('9f v4', 'padmin', format('select partner.admin_lead_unlink(%L, null, %L, %L)',
+      pg_temp.lid('lead m1'), pg_temp.k('9f v4'), pg_temp.h('9f v4')))));
 select pg_temp.expect('9g the codes: the finance admin reads but writes no lead; the review admin does nothing',
   'ok ok | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED',
   pg_temp.call('9g', 'pfinance', format('select partner.admin_lead_get(%L)', pg_temp.lid('lead m1'))) || ' '
@@ -2043,6 +2242,17 @@ select pg_temp.expect('10a every E3 write replayed: lead_create, lead_update, ad
     pg_temp.unlink_lead('unlink f3', 'padmin', pg_temp.lid('lead f3')) || ' ' || (pg_temp.v('unlink f3')->>'replayed') || ' '
       || (pg_temp.v('unlink f3')->>'id' = pg_temp.lid('lead f3')::text)::text,
     pg_temp.rows()));
+select pg_temp.expect('10a each lead replay is built as its first answer: the partner''s LeadRow (no Health ID id, on a linked lead), the admin''s AdminLeadRow; admin_lead_create''s identityNameMatch is the lead''s',
+  'true | true | true | true | ok true true',
+  concat_ws(' | ',
+    (pg_temp.v('e2') = partner.lead_json(pg_temp.lid('lead a1'), false) || '{"replayed": true}'::jsonb
+     and pg_temp.q(format('select organization_id from partner.leads where id = %L', pg_temp.lid('lead a1'))) is not null)::text,
+    (pg_temp.v('9d dup ok') = partner.lead_json(pg_temp.lid('same phone'), true) || '{"replayed": true}'::jsonb)::text,
+    (pg_temp.v('link f3') = partner.lead_json(pg_temp.lid('lead f3'), true) || '{"replayed": true}'::jsonb)::text,
+    (pg_temp.v('unlink f3') = partner.lead_json(pg_temp.lid('lead f3'), true) || '{"replayed": true}'::jsonb)::text,
+    pg_temp.admin_lead('lead ikeja', 'padmin', pg_temp.body('Another Body', '', null,
+      jsonb_build_object('memberId', pg_temp.member_of(201))))
+    || ' ' || (pg_temp.v('lead ikeja')->>'replayed') || ' ' || (pg_temp.v('lead ikeja')->>'identityNameMatch')));
 create function pg_temp.reuse(label text, who text, statement text, hash_label text) returns text language sql as $$
   select pg_temp.go(label || ' reuse', pg_temp.s(who),
     replace(replace(statement, '<key>', quote_literal(pg_temp.k(label))), '<hash>', quote_literal(pg_temp.h(hash_label))))
@@ -2084,6 +2294,45 @@ select pg_temp.expect('10b a key reused, with its hash, for another command (cre
     pg_temp.call('10b', 'padmin', format('select partner.admin_lead_unlink(%L, %s, %L, ''not-a-hash'')',
       pg_temp.lid('lead m1'), pg_temp.version_of(pg_temp.lid('lead m1')), pg_temp.k('10b'))),
     pg_temp.rows()));
+
+-- A replay whose resource no longer exists (only after E3's undo, which keeps partner.commands) answers that
+-- resource's 404, partner and admin alike: commands made here name a resource id that is no row.
+savepoint gone;
+insert into partner.commands (account_id, idempotency_key, request_sha256, command, resource_id)
+select item.account, pg_temp.k('10c ' || item.command), pg_temp.h('10c ' || item.command), item.command, pg_temp.id(996)
+  from (values (pg_temp.id(2), 'admin.partner.lead.create'), (pg_temp.id(2), 'admin.partner.lead.update'),
+               (pg_temp.id(2), 'admin.partner.lead.link'), (pg_temp.id(2), 'admin.partner.lead.unlink'),
+               (pg_temp.id(2), 'admin.partner.service.create'), (pg_temp.id(2), 'admin.partner.service.update'),
+               (pg_temp.id(2), 'admin.partner.category.create'), (pg_temp.id(2), 'admin.partner.category.update'),
+               (pg_temp.id(201), 'partner.lead.create'), (pg_temp.id(201), 'partner.lead.update')) item(account, command);
+select pg_temp.rows() as rows_gone \gset
+create function pg_temp.gone(who text, command text, statement text) returns text language sql as $$
+  select pg_temp.call('10c ' || command, who, replace(replace(statement, '<key>', quote_literal(pg_temp.k('10c ' || command))),
+                                                     '<hash>', quote_literal(pg_temp.h('10c ' || command))))
+$$;
+select pg_temp.expect('10c a replay whose resource no longer exists: 404 for the lead, the service or the category (every admin write and the partner lead writes); nothing written',
+  repeat('HP404 LEAD_NOT_FOUND | ', 4) || repeat('HP404 SERVICE_NOT_FOUND | ', 2) || repeat('HP404 CATEGORY_NOT_FOUND | ', 2)
+  || repeat('HP404 LEAD_NOT_FOUND | ', 2) || :'rows_gone',
+  concat_ws(' | ',
+    pg_temp.gone('padmin', 'admin.partner.lead.create', format('select partner.admin_lead_create(%L::jsonb, ''{}''::uuid[], null, <key>, <hash>)',
+      pg_temp.body('Gone Suite Clinic', '', null, jsonb_build_object('memberId', pg_temp.member_of(201))))),
+    pg_temp.gone('padmin', 'admin.partner.lead.update', format('select partner.admin_lead_update(%L, ''{"notes": "Gone"}'', null, null, 1, <key>, <hash>)',
+      pg_temp.id(996))),
+    pg_temp.gone('padmin', 'admin.partner.lead.link', format('select partner.admin_lead_link(%L, %L, null, null, 1, <key>, <hash>)',
+      pg_temp.id(996), pg_temp.id(851))),
+    pg_temp.gone('padmin', 'admin.partner.lead.unlink', format('select partner.admin_lead_unlink(%L, 1, <key>, <hash>)', pg_temp.id(996))),
+    pg_temp.gone('padmin', 'admin.partner.service.create', 'select partner.admin_services_save(null, ''{"name": "Gone Suite"}'', null, <key>, <hash>)'),
+    pg_temp.gone('padmin', 'admin.partner.service.update', format('select partner.admin_services_save(%L, ''{"name": "Gone Suite"}'', 1, <key>, <hash>)',
+      pg_temp.id(996))),
+    pg_temp.gone('padmin', 'admin.partner.category.create', 'select partner.admin_categories_save(null, ''{"name": "Gone Suite"}'', null, <key>, <hash>)'),
+    pg_temp.gone('padmin', 'admin.partner.category.update', format('select partner.admin_categories_save(%L, ''{"name": "Gone Suite"}'', 1, <key>, <hash>)',
+      pg_temp.id(996))),
+    pg_temp.gone('m1', 'partner.lead.create', format('select partner.lead_create(%L::jsonb, ''{}''::uuid[], <key>, <hash>)',
+      pg_temp.body('Gone Suite Clinic'))),
+    pg_temp.gone('m1', 'partner.lead.update', format('select partner.lead_update(%L, ''{"notes": "Gone"}'', null, 1, <key>, <hash>)',
+      pg_temp.id(996))),
+    pg_temp.rows()));
+rollback to savepoint gone;
 
 -- 11. Audit rows and events.
 select pg_temp.expect('11a partner.lead.* rows: the system actor with the partner''s account and partnerMemberId, nothing else of a staff actor',
@@ -2182,8 +2431,9 @@ select pg_temp.expect('12a duplicate_matches: by name key and phone digits, on t
             pg_temp.matches('Other Suite Clinic', '0801 555 0500', 'helper@example.test', null, false),
             pg_temp.matches('Helper Suite Clinic', '0801 555 0599', 'other@example.test', null, false)));
 rollback to savepoint helpers;
-select pg_temp.expect('12b identity_name_match: a facility''s name in any case and punctuation; not a longer name, an empty key or none',
-  'true false false false', concat_ws(' ', partner.identity_name_match('IKEJA SUITE CLINIC')::text,
+select pg_temp.expect('12b identity_name_match: a facility''s name in any case and punctuation, a sealed QA facility''s too (every facility); not a longer name, an empty key or none',
+  'true true false false false', concat_ws(' ', partner.identity_name_match('IKEJA SUITE CLINIC')::text,
+    partner.identity_name_match('qa suite clinic')::text,
     partner.identity_name_match('Ikeja Suite Clinics')::text, partner.identity_name_match('***')::text,
     partner.identity_name_match(null)::text));
 select pg_temp.expect('12c a lead of M1 onboarded', 'ok onboarded',
@@ -2215,6 +2465,16 @@ select pg_temp.expect('12c E2''s member functions show the counts: team_performa
 select pg_temp.expect('12d lead_commissions: none yet (the stand-in), for one member or all', '[] []',
   partner.lead_commissions(pg_temp.lid('lead m1'), pg_temp.member_of(201))::text || ' '
   || partner.lead_commissions(pg_temp.lid('lead m1'), null)::text);
+savepoint echo_commissions;
+create or replace function partner.lead_commissions(lead uuid, member uuid) returns jsonb language sql stable
+security definer set search_path = pg_catalog, pg_temp as $fn$ select jsonb_build_array($2) $fn$;
+select pg_temp.expect('12d lead_get asks lead_commissions for the caller''s own (a master reading its agent''s lead: the master''s), admin_lead_get for every member''s (null)',
+  'ok ' || jsonb_build_array(pg_temp.member_of(201))::text || ' | ok [null]',
+  pg_temp.call('12d get', 'm1', format('select partner.lead_get(%L)', pg_temp.lid('lead a1')))
+  || ' ' || (pg_temp.v('12d get')->'commissions')::text
+  || ' | ' || pg_temp.call('12d admin get', 'padmin', format('select partner.admin_lead_get(%L)', pg_temp.lid('lead a1')))
+  || ' ' || (pg_temp.v('12d admin get')->'commissions')::text);
+rollback to savepoint echo_commissions;
 select pg_temp.expect('12f the lead writes lock the lead for no key update and never for update (an E4 transaction''s key share check would wait behind it); the catalogue saves lock their row the same way',
   '4 4 0 | 2 0',
   (select count(*) || ' ' || count(*) filter (where prosrc ~* 'for no key update of lead_row') || ' '
@@ -2240,6 +2500,27 @@ select pg_temp.expect('12f the leads lock comes before the duplicate check in th
   || ' | ' || (select string_agg(proname, ' ' order by proname) from pg_proc
                 where pronamespace = 'partner'::regnamespace and proname like 'admin_%_save'
                   and strpos(prosrc, 'hid-partner-ledger') = 0 and strpos(prosrc, 'hid-partner-leads') = 0));
+select pg_temp.expect('12f the services save takes the ledger lock before it locks the service, checks the name, writes it or validates the rates',
+  'true',
+  (select (strpos(prosrc, 'hid-partner-ledger') > 0
+           and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'for no key update')
+           and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'other_row')
+           and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'insert into partner.services')
+           and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'update partner.services')
+           and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'partner.validate_rates()'))::text
+     from pg_proc where oid = 'partner.admin_services_save(uuid,jsonb,bigint,text,text)'::regprocedure));
+select pg_temp.expect('12f no function of E3 names identity.sealed_qa_members: admin_lead_link reads the seal through identity.sealed_qa_ids, for the organization and the facility',
+  '0 true',
+  (select count(*) from pg_proc
+    where pronamespace = 'partner'::regnamespace and strpos(prosrc, 'sealed_qa_members') > 0
+      and proname in ('normalize_name_key', 'normalize_phone_digits', 'duplicate_matches', 'identity_name_match',
+                      'lead_json', 'lead_commissions', 'lead_services_guard', 'leads_list', 'lead_get', 'lead_create',
+                      'lead_update', 'services_list', 'categories_list', 'admin_services_list', 'admin_services_save',
+                      'admin_categories_list', 'admin_categories_save', 'admin_leads_list', 'admin_lead_get',
+                      'admin_lead_create', 'admin_lead_update', 'admin_lead_link', 'admin_lead_unlink'))
+  || ' ' || (select (strpos(prosrc, 'identity.sealed_qa_ids(''organization'')') > 0
+                     and strpos(prosrc, 'identity.sealed_qa_ids(''facility'')') > 0)::text
+               from pg_proc where oid = 'partner.admin_lead_link(uuid,uuid,uuid,uuid,bigint,text,text)'::regprocedure));
 
 rollback;
 
