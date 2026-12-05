@@ -2274,3 +2274,29 @@ revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid
 -- revokes or grants above: its tables have no privilege for any runtime and
 -- its functions are granted one by one, by E2-E5 and here.
 grant usage on schema partner to hid_identity_runtime, hid_schema_test_runtime;
+
+-- EARN-1 E2 (Partner Hub members, invitations and agreements;
+-- docs/PARTNER_HUB_CONTRACT.md section 6, Q-R5 A): EXECUTE on the 29 functions
+-- of 6.2-6.4 that E2 makes, to the identity and schema test runtimes only.
+-- E2's helpers get nothing. Unguarded, so a mistyped signature fails here. A
+-- later EARN file appends its own lines below.
+grant execute on function
+  partner.session_member(uuid), partner.account_is_partner(uuid), partner.invitation_email(uuid),
+  partner.invitation_open(uuid, text, text, text, text, boolean),
+  partner.invitation_accept(uuid, uuid, text, boolean), partner.invitation_send_result(uuid, boolean),
+  partner.audit_refusal(text, text, uuid),
+  partner.me(), partner.agreement_current(), partner.agreement_accept(text, text, text, text),
+  partner.members_list(jsonb, integer, integer), partner.member_get(uuid),
+  partner.member_invite(jsonb, uuid, text, text, text, text, text),
+  partner.member_update(uuid, jsonb, bigint, text, text),
+  partner.invitation_resend(uuid, text, uuid, text, text, text, text, text),
+  partner.team_performance(), partner.activity_list(integer, integer),
+  partner.admin_members_list(jsonb, integer, integer), partner.admin_member_get(uuid),
+  partner.admin_member_create(jsonb, uuid, text, text, text, boolean, text, text),
+  partner.admin_member_update(uuid, jsonb, bigint, text, text),
+  partner.admin_invitation_resend(uuid, text, uuid, text, text, text, boolean, text, text),
+  partner.admin_agreements_list(), partner.admin_agreement_publish(text, text, date, text, boolean, text, text),
+  partner.admin_agreement_activate(text, text, text), partner.admin_acceptances_list(jsonb, integer, integer),
+  partner.admin_settings_get(), partner.admin_settings_put(jsonb, bigint, text, text),
+  partner.admin_events_list(jsonb, integer, integer)
+  to hid_identity_runtime, hid_schema_test_runtime;

@@ -38,8 +38,9 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none) and EARN-1's E1 (0210,
-// provisional) fourteen (3 codes, 2 roles, 9 role rows, as the system actor). Each dry run and each apply takes that
-// many numbers from audit.events' identity sequence.
+// provisional) fourteen (3 codes, 2 roles, 9 role rows, as the system actor); EARN-1's E2 (0211, provisional) writes
+// none (it changes no existing row). Each dry run and each apply takes that many numbers from audit.events' identity
+// sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 14;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
@@ -487,6 +488,26 @@ try {
       action: 'auth.role.add', resource_type: 'role', resource_id: resource }))]
       .map((row) => ({ ...row, provenance: 'migration', source_system: 'hid-earn1' })),
     'EARN-1 E1 must write exactly its fourteen audit rows');
+    // EARN-1's E2: its seeds and nothing else (it writes no audit row): the 17 partner codes, the settings row with
+    // every default, agreement 1.0 seeded inactive, and its six other tables empty.
+    assert.deepEqual((await client.query(`select member_type, count(*)::int as n from partner.role_grants
+      group by member_type order by member_type`)).rows, [{ member_type: 'field', n: 7 }, { member_type: 'master', n: 10 }],
+    'EARN-1 E2 must seed exactly the 17 partner codes');
+    assert.deepEqual((await client.query(`select organization_name, support_email, currency, agreement_required,
+        row_version::int, updated_by_account_id from partner.settings`)).rows,
+    [{ organization_name: 'Health ID', support_email: '', currency: 'NGN', agreement_required: true, row_version: 1,
+      updated_by_account_id: null }], 'EARN-1 E2 must seed the settings row with every default');
+    assert.deepEqual((await client.query(`select version, sequence, is_active, requires_reacceptance,
+        published_by_account_id from partner.agreement_versions`)).rows,
+    [{ version: '1.0', sequence: 1, is_active: false, requires_reacceptance: true, published_by_account_id: null }],
+    'EARN-1 E2 must seed agreement 1.0, inactive');
+    assert.deepEqual((await client.query(`select (select count(*) from partner.members)::int as members,
+        (select count(*) from partner.member_parent_history)::int as history,
+        (select count(*) from partner.invitations)::int as invitations,
+        (select count(*) from partner.agreement_acceptances)::int as acceptances,
+        (select count(*) from partner.events)::int as events, (select count(*) from partner.commands)::int as commands`)).rows,
+    [{ members: 0, history: 0, invitations: 0, acceptances: 0, events: 0, commands: 0 }],
+    'EARN-1 E2 must leave its six other tables empty');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
       'Only 0150, 0155, 0156, 0157, 0164 and EARN-1 E1 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
