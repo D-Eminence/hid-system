@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
-test('release accepts 165 retained filenames through 0164, including duplicate prefixes and the unused 0065 slot', async () => {
+test('release accepts 166 retained filenames through 0210, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
-  assert.equal(configuration.components.migration.count, 165);
-  assert.equal(configuration.components.migration.last, '0164');
+  assert.equal(configuration.components.migration.count, 166);
+  assert.equal(configuration.components.migration.last, '0210');
   assert.ok(!configuration.components.migration.files.some(file => file.name.startsWith('0065_')));
   await verifyMachineConfiguration(configuration);
 });
@@ -18,5 +18,31 @@ test('release rejects omission, checksum substitution and duplicate retained fil
   ]) {
     const configuration = await loadConfiguration(); mutation(configuration.components);
     await assert.rejects(verifyMachineConfiguration(configuration));
+  }
+});
+// Fictional records (name and a sha256 of zeros) before 0210: the prefix rule refuses before any file is read.
+function addBefore0210(components, prefixes) {
+  const at = components.migration.files.findIndex(f => f.name === '0210_partner_codes_and_schema.sql');
+  components.migration.files.splice(at, 0, ...prefixes.map(p => ({ name: `${p}_fictional_release_j_file.sql`, sha256: '0'.repeat(64) })));
+  components.migration.count += prefixes.length;
+}
+test('EARN-1 E1 provisional 0210: only the numbers after the pinned floor 0164 may be absent, and only by name', async () => {
+  for (const mutation of [
+    // The last earlier file is still required (it is not absorbed into the gap before 0210).
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0164_emergency_department_board_access.sql'), 1); c.migration.count--; },
+    // A middle file too.
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0163_emergency_department_board.sql'), 1); c.migration.count--; },
+    // Another name at 0210 gets no exception.
+    c => { c.migration.files.find(f => f.name === '0210_partner_codes_and_schema.sql').name = '0210_partner_codes_and_schema_x.sql'; },
+    // The floor is pinned at 0164 (Ola's review of #400, S1): release J's files 0165-0168 without its 0169, or
+    // without 0168 and 0169, are refused, and so are all of 0165-0169 until EARN_BASE_LAST is raised on purpose.
+    c => addBefore0210(c, ['0165', '0166', '0167', '0168']),
+    c => addBefore0210(c, ['0165', '0166', '0167']),
+    c => addBefore0210(c, ['0165', '0166', '0167', '0168', '0169']),
+    // A file inside the gap alone is refused too.
+    c => addBefore0210(c, ['0205']),
+  ]) {
+    const configuration = await loadConfiguration(); mutation(configuration.components);
+    await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
   }
 });

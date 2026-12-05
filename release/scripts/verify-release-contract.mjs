@@ -666,10 +666,23 @@ export async function verifyMachineConfiguration(configuration) {
   if (numbers.some(number => !number)) fail('components config.migration.files', 'invalid migration filename')
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
+  // EARN-1 (#258; docs/PARTNER_HUB_CONTRACT.md section 16): E1 keeps its provisional 0210 until EARN-1 is renumbered
+  // at integration, in release order. While that file is listed, the numbers after EARN_BASE_LAST, staging's last
+  // file under this branch, and before 0210 may be absent, and nothing else: the last file below 0210 must be exactly
+  // EARN_BASE_LAST. The floor is pinned, not read from the files present, so a release that lacks any earlier file,
+  // its last one included (release J's 0174, say), still fails here. Raise EARN_BASE_LAST, deliberately, when the
+  // release before EARN-1 merges in (release J: 0174). Renaming the file at integration ends this exception.
+  const EARN_BASE_LAST = 164
+  const earnProvisional = migration.files.some(({ name }) => name === '0210_partner_codes_and_schema.sql')
+  if (earnProvisional && Math.max(...numbers.map(Number).filter(value => value < 210)) !== EARN_BASE_LAST) {
+    fail('components config.migration.files', 'missing migration prefix')
+  }
+  const earnGapFrom = earnProvisional ? EARN_BASE_LAST + 1 : 210
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
+    if (number >= earnGapFrom && number < 210) continue
     if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
   }
   const migrationDirectory = resolve(repositoryRoot, 'services', 'ehr-api', 'database', 'migrations')

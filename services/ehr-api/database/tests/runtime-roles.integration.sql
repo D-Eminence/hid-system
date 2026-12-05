@@ -1026,6 +1026,48 @@ begin
 end
 $$;
 
+-- EARN-1 (Partner Hub; docs/PARTNER_HUB_CONTRACT.md 5.1, Q-R5 A), once E1 has
+-- made schema partner; before E1 nothing is asked. E1 and the EARN-1 block at
+-- the end of runtime-grants.sql give USAGE on the schema to the identity and
+-- schema test runtimes and to no other role, and nobody but its owner may
+-- create in it. A grants file without that block, run on a database whose
+-- runtime roles were made after E1 (so E1 granted nothing), leaves identity-api
+-- without USAGE: its start-up probe then raises 42501 and every partner route
+-- answers 503. That fails here. E2-E5 add their tables (row level security
+-- enabled and forced, exactly one policy, the owner's ACL entry only) and their
+-- functions to this block.
+do $$
+declare
+  usage_roles constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
+  runtime_role text;
+  offender text;
+begin
+  if to_regnamespace('partner') is null then
+    return;
+  end if;
+  select string_agg(granted.entry, ', ' order by granted.entry collate "C") into offender
+    from (select case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
+                   || ':' || acl.privilege_type || case when acl.is_grantable then ' with grant option' else '' end
+                   as entry, acl.grantee, acl.privilege_type, acl.is_grantable
+            from pg_namespace namespace,
+                 lateral aclexplode(coalesce(namespace.nspacl, acldefault('n', namespace.nspowner))) acl
+           where namespace.nspname = 'partner' and acl.grantee <> namespace.nspowner) granted
+   where not (granted.privilege_type = 'USAGE' and not granted.is_grantable
+              and granted.grantee <> 0 and pg_get_userbyid(granted.grantee) = any (usage_roles));
+  if offender is not null then
+    raise exception 'partner: schema partner grants more than USAGE to the identity and schema test runtimes: %',
+      offender;
+  end if;
+  foreach runtime_role in array usage_roles loop
+    if exists (select 1 from pg_roles where rolname = runtime_role)
+       and not has_schema_privilege(runtime_role, 'partner', 'USAGE') then
+      raise exception 'partner: % has no USAGE on schema partner (a runtime-grants.sql without the EARN-1 block?)',
+        runtime_role;
+    end if;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,

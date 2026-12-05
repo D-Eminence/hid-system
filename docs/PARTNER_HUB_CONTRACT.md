@@ -1774,8 +1774,10 @@ No agreement acceptances and no invitations are imported.
 
 - EARN-1 is its own backend release, renumbered at integration (Q-R3). The ledger check, `check:db`, runtime-roles
   and the rehearsal need concrete file names, so EARN-1 takes a provisional block on #258, as releases H and I did:
-  **0210–0214 for E1–E5** (0205–0209 are held by Rahman's drafts; Ola's lane renumbers from 0165). #258 is the
-  authority. Staging's last applied file is 0164; production's is read from `migration.schema_migrations` at
+  **0210–0214 for E1–E5** (release J, decided on #258 on 4 Dec, takes 0165–0174: lane D, #397 and Rahman's
+  four; inpatient and Ola's later files follow it). #258 is the authority. The release contract's gap before 0210
+  starts after `EARN_BASE_LAST` (0164), raised on purpose when the release before EARN-1 merges in.
+  Staging's last applied file is 0164; production's is read from `migration.schema_migrations` at
   integration. The owner signs the final names and sha256s; until then the names below are provisional.
 - Number rules:
   - The DO tags stay neutral (`$earn1a$` … `$earn1e$`), and so do refusal prefixes (`earn1a:` … `earn1e:`).
