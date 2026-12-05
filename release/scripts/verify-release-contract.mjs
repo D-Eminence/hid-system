@@ -670,6 +670,9 @@ export async function verifyMachineConfiguration(configuration) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
+    // Release J (#258): ORD-7's 0165 (#347) comes before this branch's 0166 in release order and may be absent until
+    // its pull request merges. This exception goes with 0165's merge, when the series is contiguous again.
+    if (number === 165) continue
     if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
   }
   const migrationDirectory = resolve(repositoryRoot, 'services', 'ehr-api', 'database', 'migrations')
