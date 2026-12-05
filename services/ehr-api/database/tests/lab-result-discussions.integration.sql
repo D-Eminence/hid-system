@@ -2023,7 +2023,7 @@ select pg_temp.lrd_case('G11h the target helper is the owner''s alone',
   '42501 permission denied for function result_discussion_target',
   format('select * from lab.result_discussion_target(%L, %L)', pg_temp.lrd_id(1006, 1), pg_temp.r(1)));
 
--- 5. Marking (R1-R16), withdrawing (W1-W5) and versions (G10), in order.
+-- 5. Marking (R1-R17), withdrawing (W1-W10) and versions (G10), in order.
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('R1 a doctor with a write grant marks result 1 v1', 'ok',
   pg_temp.lrd_q(pg_temp.mark(1, 1, 'lrd-key-0001-record', repeat('1', 64)), '(1,discussed,t,f)'));
@@ -2056,6 +2056,20 @@ select pg_temp.lrd_case('R9 a doctor with a break-glass grant only', '42501 PATI
 select pg_temp.as_staff(5);
 select pg_temp.lrd_case('R10 a doctor with a read grant only', '42501 PATIENT_ACCESS_DENIED',
   pg_temp.mark(1, 1, 'lrd-key-0010-record', repeat('a', 64)));
+-- D-C for the withdrawal (the backend review of #404, minor): withdrawing needs the write grant too, so the same three
+-- doctors cannot withdraw result 1's active mark (a check loosened to read_records would let W10 through).
+select pg_temp.as_staff(3);
+select pg_temp.lrd_case('W8 withdraw: a doctor with no grant', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.withdraw(1, 1, 'marked_in_error', 'Fictional withdrawal reason eight', 'lrd-key-0118-withdraw',
+    repeat('8', 64)));
+select pg_temp.as_staff(4);
+select pg_temp.lrd_case('W9 withdraw: a doctor with a break-glass grant only', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.withdraw(1, 1, 'marked_in_error', 'Fictional withdrawal reason nine', 'lrd-key-0119-withdraw',
+    repeat('9', 64)));
+select pg_temp.as_staff(5);
+select pg_temp.lrd_case('W10 withdraw: a doctor with a read grant only', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.withdraw(1, 1, 'marked_in_error', 'Fictional withdrawal reason ten', 'lrd-key-0120-withdraw',
+    repeat('a', 64)));
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('R10b version 0', '22023 RESULT_DISCUSSION_INVALID',
   pg_temp.mark(1, 0, 'lrd-key-0011-record', repeat('b', 64)));
@@ -2611,6 +2625,9 @@ select pg_temp.lrd_case('N-R1 non-bypass owner: mark result 14', 'ok',
   pg_temp.lrd_q(pg_temp.mark(14, 1, 'lrd-key-0201-record', repeat('1', 64)), '(1,discussed,t,f)'));
 select pg_temp.as_patient(1);
 select pg_temp.lrd_case('N-G10a non-bypass owner: discussed', 'ok', pg_temp.lrd_q(pg_temp.gate(1, 14), '(1,t,t)'));
+select pg_temp.as_staff(5);
+select pg_temp.lrd_case('N-W10 non-bypass owner: withdraw with a read grant only', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.withdraw(14, 1, 'other', 'Fictional withdrawal reason eleven', 'lrd-key-0206-withdraw', repeat('6', 64)));
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('N-W1 non-bypass owner: withdraw', 'ok',
   pg_temp.lrd_q(pg_temp.withdraw(14, 1, 'other', 'Fictional withdrawal reason six', 'lrd-key-0202-withdraw',
