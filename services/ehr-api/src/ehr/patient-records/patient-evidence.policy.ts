@@ -52,9 +52,13 @@ const FREE_TEXT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
 const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version']);
 
 /*
- * Sensitive tests, conditions and medicines (S4). Until the clinician
- * "Discussed with the patient" mark exists, these are left out of the patient
- * chat outright: hiding is the safe direction. The list is a default for Ola
+ * Sensitive tests, conditions and medicines (S4). A sensitive Lab result (and
+ * a critical one) reaches the patient chat only while a clinician's
+ * "Discussed with the patient" mark is active on its last released version
+ * (0179; lab-api says so in `_discussed`); sensitive test requests, diagnoses
+ * and medicines are still left out outright: hiding is the safe direction. A
+ * mark changes only whether a gated result is read, never which results are
+ * gated: the lists below are unchanged by it. The list is a default for Ola
  * to approve (D7, D10). Fragments use only syntax that means the same in a
  * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], ?, *, |, (?:)),
  * so the SQL filter and this policy agree. They never contain a quote.
@@ -270,7 +274,8 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
   switch (record.kind) {
-    case 'lab_result': case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
+    // A Lab result is judged by gatedLabResult() in excluded(), with the clinician's mark.
+    case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
@@ -404,9 +409,19 @@ function excluded(record: Evidence): boolean {
       if (!ALLOWED_ORDER_STATUSES.has(text(f.status)) || f._encounterStatus !== 'completed') return true; break;
     case 'note': if (f._encounterStatus !== 'completed') return true; break;
     case 'encounter': if (f.status !== 'completed') return true; break;
+    // A sensitive test or a critical result is shown only while a clinician's "Discussed with the patient"
+    // mark is active on its last released version (0179): lab-api says so in `_discussed` (true, and
+    // nothing else, is a mark), which internal() then strips. lab-api reads only results from a finished
+    // visit, and gates them the same way; an older lab-api image sends no `_discussed`, so this holds them.
+    case 'lab_result': return gatedLabResult(record) && f._discussed !== true;
     default: break;
   }
   return sensitive(record);
+}
+/** A sensitive test (by name, code or LOINC code, as before 0179) or a critical result: what a mark lets through. */
+function gatedLabResult(record: Evidence): boolean {
+  const f = record.fields;
+  return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title) || f.recordedFlag === 'critical_candidate';
 }
 
 /** The patient's Health ID profile as the chat may see it: age and sex only. */

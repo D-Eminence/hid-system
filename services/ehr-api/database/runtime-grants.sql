@@ -2272,3 +2272,25 @@ revoke all on sequence ehr.ed_attendance_events_sequence_no_seq from public, hid
 -- above. No table privilege changes.
 grant execute on function ehr.catalog_diagnosis_listed(text, text) to hid_ehr_runtime, hid_schema_test_runtime;
 revoke all on function ehr.catalog_diagnosis_listed(text, text) from public;
+
+-- Lab result discussions, "Discussed with the patient" (0179, a port of #177's
+-- 0107; the clinical owner's design note on hid-system#258, 27 November
+-- 2026), exactly as 0179 grants them: the patient gate the Lab API's patient
+-- query calls with its page's result ids, and the clinician's record,
+-- withdraw and list (paged) commands, to the
+-- Lab runtime and the schema test runtime only, never PUBLIC. Each command
+-- checks lab.result.discuss (or lab.result.released.read to list) and the
+-- patient's direct-care grant itself. The visit check and the target helper
+-- are the owner's alone; the event table is granted to no role (the commands
+-- write it as its owner). 0179's removal before 0166's undo (its header)
+-- takes these lines out before the next role bootstrap.
+grant execute on function lab.patient_self_result_gates(uuid, uuid[]),
+  lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
+  lab.list_result_discussions(uuid, uuid, integer) to hid_lab_runtime, hid_schema_test_runtime;
+revoke all on function lab.patient_self_result_gates(uuid, uuid[]),
+  lab.record_result_discussion(uuid, uuid, bigint, text, text),
+  lab.withdraw_result_discussion(uuid, uuid, bigint, text, text, text, text),
+  lab.list_result_discussions(uuid, uuid, integer), lab.result_visit_finished(uuid, uuid, uuid),
+  lab.result_discussion_target(uuid, uuid) from public;
+revoke all on lab.result_discussion_events from public;

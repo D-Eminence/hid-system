@@ -52,6 +52,114 @@ export interface PatientLabPage {
   nextCursor: string | null;
 }
 
+/**
+ * "Discussed with the patient" (migration 0179; owner Q24 b; not live until
+ * 0179 is signed and applied). Browser routes through the gateway, staff only,
+ * at a facility, under direct care, never an internal caller:
+ * - GET /api/v1/lab/patients/:patientId/result-discussions?cursor=&limit=
+ *   (lab.result.released.read and a direct-care read grant): one
+ *   LabResultDiscussionList page (LabResultDiscussionListQuery);
+ * - POST /api/v1/lab/patients/:patientId/results/:resultId/discussion
+ *   (lab.result.discuss, a direct-care write grant, Idempotency-Key), a
+ *   LabRecordResultDiscussionInput: 201 LabResultDiscussionRecorded;
+ * - POST .../results/:resultId/discussion/withdrawal (the same), a
+ *   LabWithdrawResultDiscussionInput: 200 LabResultDiscussionWithdrawn.
+ * The reason codes are 0179's result_discussion_events_reason_ck.
+ */
+export const LAB_RESULT_DISCUSSION_REASON_CODES = ['marked_in_error', 'not_yet_discussed', 'wrong_patient', 'other'] as const;
+export type LabResultDiscussionReasonCode = (typeof LAB_RESULT_DISCUSSION_REASON_CODES)[number];
+
+export interface LabRecordResultDiscussionInput {
+  resultVersion: number;
+}
+
+/**
+ * The reason, 8-500 characters (code points: a character outside the Basic
+ * Multilingual Plane counts once) once the spaces at either end are taken off,
+ * is stored only in Lab's event table; it is never answered or audited.
+ */
+export interface LabWithdrawResultDiscussionInput {
+  resultVersion: number;
+  reasonCode: LabResultDiscussionReasonCode;
+  reason: string;
+}
+
+/**
+ * The latest event on a result version, as 0179's actor CHECK allows it. A
+ * clinician's (actorKind 'staff') names the member who wrote it. One written by
+ * 0179's owner-signed undo (actorKind 'system') names no member, is always a
+ * withdrawal with reason code 'other', and carries its own words in bySystem
+ * ("Withdrawn by the owner-signed undo of 0179"). A screen branches on
+ * actorKind and shows bySystem as given. A clinician's reason text is never
+ * returned.
+ */
+export type LabResultDiscussionEvent =
+  | { state: 'discussed' | 'withdrawn'; eventNo: number; at: string; actorKind: 'staff'; byMembershipId: string;
+    bySystem: null; reasonCode: LabResultDiscussionReasonCode | null }
+  | { state: 'withdrawn'; eventNo: number; at: string; actorKind: 'system'; byMembershipId: null; bySystem: string;
+    reasonCode: 'other' };
+
+/** One sensitive or critical result the clinician may mark, at its last released version. */
+export interface LabResultDiscussionItem {
+  resultId: string;
+  resultVersion: number;
+  /** A test ordered by its name only (0166) has both codes null. */
+  test: { codeSystem: string | null; code: string | null; name: string | null };
+  releasedAt: string;
+  gate: { sensitive: boolean; critical: boolean };
+  /** D-F: a result from an unfinished visit may be marked, but it stays out of the patient chat. */
+  finishedVisit: boolean;
+  discussion: LabResultDiscussionEvent | null;
+  /** Its visit is finished and a mark on this version is active. */
+  visibleToPatient: boolean;
+}
+
+/**
+ * GET .../result-discussions query, as GET lab/imports pages: `cursor` is the
+ * previous page's `nextCursor` (omit it for the first page); `limit` is the
+ * most results a page returns, 1-100 (50 when omitted).
+ */
+export interface LabResultDiscussionListQuery {
+  cursor?: string;
+  limit?: number;
+}
+
+/**
+ * One page, newest released first. A page reads at most 200 of the patient's
+ * results at this facility and returns the sensitive or critical ones among
+ * them, so it may hold fewer than its limit, or none, while `nextCursor` is
+ * set: follow `nextCursor` until it is null. `nextCursor` is opaque (the
+ * release the page's last row showed); the next page goes on from where this
+ * one ended even if that result is corrected or entered in error meanwhile, so
+ * no row is repeated or skipped. A correction released while a clinician
+ * pages is at the top of the next first page. A cursor that is not this
+ * patient's at this facility gives an empty last page.
+ */
+export interface LabResultDiscussionList {
+  results: LabResultDiscussionItem[];
+  nextCursor: string | null;
+}
+
+export interface LabResultDiscussionRecorded {
+  resultId: string;
+  resultVersion: number;
+  state: 'discussed';
+  eventNo: number;
+  discussedAt: string;
+  visibleToPatient: boolean;
+  replayed: boolean;
+}
+
+export interface LabResultDiscussionWithdrawn {
+  resultId: string;
+  resultVersion: number;
+  state: 'withdrawn';
+  eventNo: number;
+  withdrawnAt: string;
+  visibleToPatient: false;
+  replayed: boolean;
+}
+
 /** One imported (OCR or external) Lab report with its transcribed observations, as GET /api/v1/lab/imports returns it. */
 export interface LabImportedEvidence {
   id: string; patientId: string; facilityId: string; sourceType: 'IMPORTED_EXTERNAL'; status: string;

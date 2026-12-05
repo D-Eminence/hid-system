@@ -1,0 +1,270 @@
+import { Injectable } from '@nestjs/common';
+import type { LabResultDiscussionEvent, LabResultDiscussionItem, LabResultDiscussionList, LabResultDiscussionRecorded,
+  LabResultDiscussionWithdrawn } from '@hid/api-client';
+import type { PoolClient } from 'pg';
+import { AuditService, type AuditEventInput } from '../audit/audit.service';
+import { requestDigest } from '../common/idempotency';
+import { DomainProblem } from '../common/problem';
+import { requireRequestContext, type DataAccessContext, type HidRequest } from '../common/request-context';
+import { DatabaseService } from '../database/database.service';
+import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
+  WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
+  type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
+import { isGatedLabResult } from './patient-results.service';
+
+/**
+ * "Discussed with the patient" (patient chat part 2, migration 0179, owner
+ * Q24 b; a port of #177's lab-api). A clinician with care access to the
+ * patient marks a released sensitive or critical result as discussed; while
+ * the mark on the result's last released version is active (and its visit is
+ * finished), the result may reach the patient's own chat, where ehr-api adds
+ * the talk-to-your-doctor line. A mark can be withdrawn with a reason code and
+ * a reason. The reason is stored only in lab.result_discussion_events: never
+ * in audit.events, a log, an error or a response.
+ *
+ * Every call that reaches the database writes an ids-only audit row: in its
+ * transaction on success, and after the rollback on a refusal (the guard's
+ * refusals, and the request checks', come first and are not here). A
+ * refusal's row names the patient only when the id is one: an id that is no
+ * patient (audit.events refuses it, 23503) is written in
+ * details.requestedPatientId instead, with no patientId
+ * (AuditService.recordRequestedPatient; the backend review of #404, S2), so an
+ * unknown patient answers 403 PATIENT_ACCESS_DENIED with its row, as a
+ * patient the member may not see does, never 503. The database writes the
+ * clinician's row (actor_kind staff, the session's account, membership and
+ * facility); a row that names no member (actor_kind system) is written only
+ * by 0179's owner-signed undo, and the list shows its words.
+ */
+
+type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
+interface Resource { resourceType: string; resourceId: string; patientId: string }
+
+interface CommandRow { event_id: string; event_no: number | string; state: string; occurred_at: Date | string;
+  finished_visit: boolean; replayed: boolean }
+/**
+ * A row of lab.list_result_discussions (0179). release_id is the release (for
+ * a routed result, the released report) the row shows: the cursor for the
+ * page after it.
+ */
+interface ListRow { result_id: string; result_version: number | string; test_code_system: string | null; test_code: string | null;
+  test_name: string | null; abnormal_flag: string | null; released_at: Date | string; finished_visit: boolean;
+  discussion_state: string | null; discussion_event_no: number | string | null; discussion_at: Date | string | null;
+  discussion_by_membership_id: string | null; discussion_by_system: string | null; withdrawal_reason_code: string | null;
+  release_id: string }
+
+export type ResultDiscussionItem = LabResultDiscussionItem;
+
+/**
+ * The most of the patient's results one page of the list reads (one call of
+ * lab.list_result_discussions with one more row, which says more follow; 0179
+ * refuses a limit above 201). The gate is lab-api's (D-G), so a page reads this
+ * many results whatever their gate, and returns the gated ones among them: a
+ * page may hold fewer than its limit, or none, and still have a next page.
+ * Bounded so a page stays well under lab-api's 15-second statement timeout for
+ * a patient with thousands of results (Ola's call S2; measured in 0179's header).
+ */
+export const RESULT_DISCUSSION_PAGE_READ = 200;
+
+const iso = (value: Date | string) => (value instanceof Date ? value : new Date(value)).toISOString();
+const unavailable = (cause?: unknown) => new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE',
+  'The laboratory service could not complete the request', undefined, cause === undefined ? undefined : { cause });
+
+const CONFLICTS: Readonly<Record<string, string>> = {
+  RESULT_VERSION_CHANGED: 'The result has a newer version; reload it',
+  RESULT_NOT_RELEASED: 'This version of the result is not released',
+  RESULT_ENTERED_IN_ERROR: 'This result was entered in error',
+  RESULT_NOT_DISCUSSED: 'This result is not marked as discussed',
+  RESULT_DISCUSSION_CHANGED: 'The mark on this result was changed after this request; reload it',
+  IDEMPOTENCY_KEY_REUSED: 'The Idempotency-Key was used for another request',
+};
+
+/** The problem for an error of a result-discussion command (0179). Never the database's text. */
+export function resultDiscussionProblem(error: unknown): DomainProblem {
+  if (error instanceof DomainProblem) return error;
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  const message = typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string'
+    ? (error as { message: string }).message : '';
+  const cause = { cause: error };
+  switch (code) {
+    case '42501':
+      if (message === 'PERMISSION_DENIED') return new DomainProblem(403, 'PERMISSION_DENIED', 'Required Lab permission is missing', undefined, cause);
+      if (message === 'PATIENT_ACCESS_DENIED') return new DomainProblem(403, 'PATIENT_ACCESS_DENIED', 'Patient access is not authorized', undefined, cause);
+      if (message === 'PURPOSE_OF_USE_REQUIRED') return new DomainProblem(400, 'PURPOSE_OF_USE_REQUIRED', 'Direct care is required', undefined, cause);
+      return unavailable(error);
+    case '22023':
+      return new DomainProblem(400, 'RESULT_DISCUSSION_INVALID', 'The request is invalid', undefined, cause);
+    case 'P0002':
+      return new DomainProblem(404, 'RESULT_NOT_FOUND', 'The result was not found', undefined, cause);
+    case 'P0001': {
+      const detail = CONFLICTS[message];
+      return detail ? new DomainProblem(409, message, detail, undefined, cause) : unavailable(error);
+    }
+    default:
+      return unavailable(error);
+  }
+}
+
+@Injectable()
+export class ResultDiscussionsService {
+  constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
+
+  /**
+   * GET lab/patients/:patientId/result-discussions: one page of the patient's
+   * gated results this facility can see, with their marks, newest released
+   * first, paged as GET lab/imports pages, on a key that never changes: the
+   * cursor (the previous page's nextCursor) names the release, or for a routed
+   * result the released report, of the last row that page returned or read,
+   * and the database goes on from that release's time and result id, so a
+   * correction or an entered-in-error report since the page before neither
+   * repeats a row nor skips one (a correction released meanwhile is at the top
+   * of the next first page). The limit is the most results a page returns. The
+   * page reads at most RESULT_DISCUSSION_PAGE_READ of the patient's results
+   * after the cursor and keeps the gated ones; nextCursor is the last gated
+   * row's release when more gated ones followed within what it read, else the
+   * last row read's release when the list goes on, else null.
+   */
+  async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
+    const context = this.context(request);
+    const limit = Math.min(Math.max(query.limit ?? RESULT_DISCUSSION_PAGE_DEFAULT, 1), RESULT_DISCUSSION_PAGE_MAX);
+    const cursor = query.cursor ?? null;
+    const resource = { resourceType: 'released-result-collection', resourceId: patientId, patientId };
+    return this.audited(context, 'lab.result.discussion.list', resource, { limit, cursor: cursor !== null }, async (client) => {
+      const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1,$2,$3)',
+        [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
+      const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);
+      const results: LabResultDiscussionItem[] = [];
+      let nextCursor: string | null = null, lastReturned: string | null = null;
+      for (const row of read) {
+        const gate = isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag);
+        if (!gate.sensitive && !gate.critical) continue;
+        if (results.length === limit) { nextCursor = lastReturned; break; }
+        results.push(listItem(row, gate));
+        lastReturned = row.release_id;
+      }
+      if (nextCursor === null && rows.length > RESULT_DISCUSSION_PAGE_READ) nextCursor = read.at(-1)!.release_id;
+      return { value: { results, nextCursor },
+        details: { recordCount: results.length, readCount: read.length, limit, nextPage: nextCursor !== null } };
+    });
+  }
+
+  /** POST .../results/:resultId/discussion: marks that released version as discussed with the patient. */
+  async record(request: HidRequest, patientId: string, resultId: string, input: RecordResultDiscussionDto,
+    idempotencyKey: string): Promise<LabResultDiscussionRecorded> {
+    const context = this.context(request);
+    const resultVersion = input.resultVersion;
+    const digest = requestDigest('lab.result.discussion.record', { patientId, resultId, resultVersion });
+    const resource = { resourceType: 'lab-result', resourceId: resultId, patientId };
+    return this.audited(context, 'lab.result.discussion.record', resource, { resultVersion }, async (client) => {
+      const row = (await client.query<CommandRow>('select * from lab.record_result_discussion($1,$2,$3,$4,$5)',
+        [patientId, resultId, resultVersion, idempotencyKey, digest])).rows[0];
+      if (!row || row.state !== 'discussed') throw unavailable();
+      const eventNo = Number(row.event_no), replayed = row.replayed === true, finishedVisit = row.finished_visit === true;
+      return { value: { resultId, resultVersion, state: 'discussed' as const, eventNo, discussedAt: iso(row.occurred_at),
+        visibleToPatient: finishedVisit, replayed },
+        details: { resultVersion, eventNo, replayed, finishedVisit } };
+    });
+  }
+
+  /** POST .../results/:resultId/discussion/withdrawal: withdraws the mark, with a reason code and a reason. */
+  async withdraw(request: HidRequest, patientId: string, resultId: string, input: WithdrawResultDiscussionDto,
+    idempotencyKey: string): Promise<LabResultDiscussionWithdrawn> {
+    const context = this.context(request);
+    const { resultVersion, reasonCode } = input;
+    // The trimmed text, counted in characters (code points) as 0179 counts it.
+    const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
+    const characters = [...reason].length;
+    if (characters < WITHDRAWAL_REASON_MIN || characters > WITHDRAWAL_REASON_MAX) {
+      throw new DomainProblem(400, 'RESULT_DISCUSSION_INVALID', 'A reason of 8 to 500 characters is required');
+    }
+    // The reason is part of the digest, so a reused key with another reason is refused, but it is never audited.
+    const digest = requestDigest('lab.result.discussion.withdraw', { patientId, resultId, resultVersion, reasonCode, reason });
+    const resource = { resourceType: 'lab-result', resourceId: resultId, patientId };
+    return this.audited(context, 'lab.result.discussion.withdraw', resource, { resultVersion, reasonCode }, async (client) => {
+      const row = (await client.query<CommandRow>('select * from lab.withdraw_result_discussion($1,$2,$3,$4,$5,$6,$7)',
+        [patientId, resultId, resultVersion, reasonCode, reason, idempotencyKey, digest])).rows[0];
+      if (!row || row.state !== 'withdrawn') throw unavailable();
+      const eventNo = Number(row.event_no), replayed = row.replayed === true;
+      return { value: { resultId, resultVersion, state: 'withdrawn' as const, eventNo, withdrawnAt: iso(row.occurred_at),
+        visibleToPatient: false as const, replayed },
+        details: { resultVersion, eventNo, replayed, reasonCode } };
+    });
+  }
+
+  /** Staff only, under direct care at a facility. */
+  private context(request: HidRequest): DataAccessContext {
+    if (request.actor?.kind === 'patient' || !request.actor) {
+      throw new DomainProblem(403, 'PERMISSION_DENIED', 'Required Lab permission is missing');
+    }
+    if (request.header('x-purpose-of-use') !== 'direct-care') {
+      throw new DomainProblem(400, 'PURPOSE_OF_USE_REQUIRED', 'Direct care is required');
+    }
+    return requireRequestContext(request, 'direct-care');
+  }
+
+  /**
+   * Runs the command in one transaction with its success audit row. A refusal
+   * rolls the transaction back and is then audited on its own (ids, the
+   * problem code and the given details only), before the mapped problem is
+   * thrown; its row names the requested patient only if it is one.
+   */
+  private async audited<T>(context: DataAccessContext, action: Action, resource: Resource,
+    refusalDetails: Record<string, unknown>,
+    work: (client: PoolClient) => Promise<{ value: T; details: Record<string, unknown> }>): Promise<T> {
+    let problem: DomainProblem;
+    try {
+      return await this.database.withTransaction(context, async (client) => {
+        const { value, details } = await work(client);
+        await this.audit.recordWithClient(client, this.event(context, action, 'success', resource, details));
+        return value;
+      });
+    } catch (error) {
+      problem = resultDiscussionProblem(error);
+    }
+    const status = problem.getStatus();
+    await this.audit.recordRequestedPatient(this.event(context, action, status === 403 ? 'denied' : 'failure', resource,
+      { ...refusalDetails, code: problem.code, status }));
+    throw problem;
+  }
+
+  private event(context: DataAccessContext, action: Action, outcome: AuditEventInput['outcome'], resource: Resource,
+    details: Record<string, unknown>): AuditEventInput {
+    return { correlationId: context.correlationId, actorType: 'staff', actorSubject: context.actor.subject,
+      actorAccountId: context.actor.accountId, actorMembershipId: context.membershipId,
+      organizationId: context.actor.facility?.organizationId, facilityId: context.facilityId, patientId: resource.patientId,
+      action, resourceType: resource.resourceType, resourceId: resource.resourceId, outcome, purposeOfUse: context.purposeOfUse,
+      details, sourceSystem: 'lab-api' };
+  }
+}
+
+const REASON_CODES = new Set<string>(WITHDRAWAL_REASON_CODES);
+
+/**
+ * The latest event as 0179's actor CHECK allows it: a clinician's names the
+ * member; one the owner-signed undo wrote names no member, is a withdrawal
+ * with reason code other, and carries its words (discussion_by_system). Any
+ * other shape is shown as no discussion (the result is then not visible to the
+ * patient, the safe direction).
+ */
+function discussionOf(row: ListRow): LabResultDiscussionEvent | null {
+  const state = row.discussion_state === 'discussed' || row.discussion_state === 'withdrawn' ? row.discussion_state : null;
+  if (!state || !row.discussion_at || row.discussion_event_no === null) return null;
+  const eventNo = Number(row.discussion_event_no), at = iso(row.discussion_at);
+  const reasonCode = state === 'withdrawn' && row.withdrawal_reason_code !== null && REASON_CODES.has(row.withdrawal_reason_code)
+    ? row.withdrawal_reason_code as (typeof WITHDRAWAL_REASON_CODES)[number] : null;
+  if (row.discussion_by_membership_id && !row.discussion_by_system) {
+    return { state, eventNo, at, actorKind: 'staff', byMembershipId: row.discussion_by_membership_id, bySystem: null, reasonCode };
+  }
+  if (!row.discussion_by_membership_id && row.discussion_by_system && state === 'withdrawn' && reasonCode === 'other') {
+    return { state, eventNo, at, actorKind: 'system', byMembershipId: null, bySystem: row.discussion_by_system, reasonCode };
+  }
+  return null;
+}
+
+function listItem(row: ListRow, gate: { sensitive: boolean; critical: boolean }): LabResultDiscussionItem {
+  const finishedVisit = row.finished_visit === true;
+  const discussion = discussionOf(row);
+  return { resultId: row.result_id, resultVersion: Number(row.result_version),
+    test: { codeSystem: row.test_code_system, code: row.test_code, name: row.test_name },
+    releasedAt: iso(row.released_at), gate, finishedVisit, discussion,
+    visibleToPatient: finishedVisit && discussion?.state === 'discussed' };
+}

@@ -102,6 +102,11 @@ export const outsideTestInputs = [
   // SX-8: open-patient-sql.spec.ts holds this suite to Identity's open-patient statements.
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
+  // 0179 (Ola's call S1): lab-api's discussion-suite-fixtures.spec.ts holds the suite's sensitive fixtures to
+  // ehr-api's isSensitiveTest (the policy and the types file it imports) and to lab-api's gate.
+  ['services/ehr-api/database/tests/lab-result-discussions.integration.sql',['lab-api']],
+  ['services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',['lab-api']],
+  ['services/ehr-api/src/ehr/patient-records/patient-evidence.types.ts',['lab-api']],
   ['services/ocr-worker/src/',['ocr-api']],
   ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['outreach-api']],
   ['gateway/nginx.conf.template',['outreach-api']],
