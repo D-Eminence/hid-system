@@ -387,11 +387,17 @@
 -- The ledger row stays.
 -- Later files first (the clinical owner's call on #258, 7241746749;
 -- Rahman's 7230409912, item 6). The undo runs only while 0166 is the
--- newest applied file that needs it. 0169 (ORD-6 groups, #350; its final
--- number is given at integration, and its file ends
--- _lab_request_groups.sql), 0179 and 0180 build on 0166, and 0180 may call
--- ehr.catalog_diagnosis_listed, which this undo drops; any later file that
--- requires 0166 says so in its header. Undone after 0169, 0166's undo
+-- newest applied file that needs it. Three lane D files build on 0166:
+-- ORD-6's groups (0169, #350), "Discussed with the patient" (booked 0179,
+-- #404) and ORD-8's order sets and templates (booked 0180, not yet
+-- written), which may call ehr.catalog_diagnosis_listed, which this undo
+-- drops; any later file that requires 0166 says so in its header. Each
+-- one's number is given when it ships, after 0166 is applied, and 0166
+-- cannot change once applied (the runner refuses a changed checksum), so
+-- step 0a knows each one by how its file name ends, at any number:
+-- _lab_request_groups.sql, _lab_result_discussions.sql and
+-- _order_sets_and_templates.sql (ORD-8's file name, fixed here and in
+-- docs/EHR_PLANNED_CONTRACT.md, ORD-8). Undone after 0169, 0166's undo
 -- leaves a state no file can move forward from: 0169 refuses to run again
 -- ("0001-0153 and 0166 must be applied first"), and 0166 refuses its own
 -- pin on lab.validate_work_item(), whose body is then 0169's. So with such
@@ -406,9 +412,11 @@
 -- (Rahman's 7231133313, undo nits). With 0169 applied: 0169's undo, then
 -- this one; afterwards 0166 applies again, and 0169 again once its columns
 -- are dropped (0169's own rule).
--- Step 0a, the ledger: it refuses (55000) on 0169 (unless undone), 0179 or
--- 0180, then lists every applied file after 0166; read each one's header,
--- and stop if it requires 0166.
+-- Step 0a, the ledger: it refuses (55000) on an applied file whose name
+-- ends in one of those three (the groups file unless undone), naming it,
+-- then lists every applied file after 0166; read each one's header, and
+-- stop if it requires 0166. It looks at no number: by the time it runs,
+-- 0179 or 0180 may be another lane's file, which is listed, not refused.
 --   do $undo0166$
 --   declare
 --     later text;
@@ -416,8 +424,9 @@
 --     select string_agg(ledger.version, ', ' order by ledger.version) into later
 --       from migration.schema_migrations ledger
 --      where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
---        and (left(ledger.version, 4) in ('0169', '0179', '0180')
---             or ledger.version like '%\_lab\_request\_groups.sql')
+--        and (ledger.version like '%\_lab\_request\_groups.sql'
+--             or ledger.version like '%\_lab\_result\_discussions.sql'
+--             or ledger.version like '%\_order\_sets\_and\_templates.sql')
 --        and not (ledger.version like '%\_lab\_request\_groups.sql'
 --                 and to_regprocedure('ehr.lab_request_group_fixed()') is null
 --                 and not exists (select 1 from pg_trigger trigger_row

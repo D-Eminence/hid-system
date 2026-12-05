@@ -598,7 +598,9 @@ owner needs no step for it; the rehearsal's suite moves them to a fresh NOSUPERU
 still answers. No runtime role is a member of the owner, with or without INHERIT (0179 checks both before and after),
 so the policy admits the owner alone.
 
-**With 0166's undo.** 0166's undo refuses while 0179's ledger row is there. Before 0166's undo, and only while no mark
+**With 0166's undo.** 0166's undo refuses while 0179's ledger row is there: its step 0a finds the file by how its
+name ends, `_lab_result_discussions.sql`, at any number, so the file keeps that ending whatever number it ships at.
+Before 0166's undo, and only while no mark
 or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
 the ledger row; each change audited), taking every lock first, NOWAIT: `lab.work_items`, the event table,
 `lab.result_releases`, `identity.facilities`, `identity.staff_facility_memberships` and `identity.patients` at ACCESS

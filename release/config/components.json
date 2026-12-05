@@ -760,11 +760,11 @@
       },
       {
         "name": "0166_name_only_lab_tests_and_diagnoses.sql",
-        "sha256": "2385484b3bf37274b8da6f8eb7e866f327123422b19d643ae6dafad8917aa83a"
+        "sha256": "e3a84bbada1661626e9662a140d2fd0fe24bce0ee8ff35c038fa59e9d0e34f4a"
       },
       {
         "name": "0179_lab_result_discussions.sql",
-        "sha256": "5bbac2461f201b3dd944b80fa21a9f3842c07698bbe91dcf52e5b6aa3a9ae07e"
+        "sha256": "684feaeaef241cfac1a92e80d0d09cb5470c3015de9b0dbdf3cfe1e7b957e1f8"
       }
     ]
   },

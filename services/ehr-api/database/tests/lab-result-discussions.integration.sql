@@ -26,7 +26,9 @@
 --    2. the header's removal (before 0166's undo): with no event recorded it
 --       takes 0179 out whole (policy, functions, table, role rows,
 --       permission, ledger row) and 0166's step 0a no longer stops on 0179;
---       0179 then applies again, as written; and each of the header's two
+--       0179 then applies again, as written; step 0a finds the file by how
+--       its name ends, so the ledger row renumbered 0183 is refused too;
+--       and each of the header's two
 --       blocks takes every lock it needs first, NOWAIT: while another
 --       session reads identity.patients the removal refuses at once (A2b),
 --       and while one holds it the undo does (A2c), nothing changed; while
@@ -451,8 +453,9 @@ begin
   select string_agg(ledger.version, ', ' order by ledger.version) into later
     from migration.schema_migrations ledger
    where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
-     and (left(ledger.version, 4) in ('0169', '0179', '0180')
-          or ledger.version like '%\_lab\_request\_groups.sql')
+     and (ledger.version like '%\_lab\_request\_groups.sql'
+          or ledger.version like '%\_lab\_result\_discussions.sql'
+          or ledger.version like '%\_order\_sets\_and\_templates.sql')
      and not (ledger.version like '%\_lab\_request\_groups.sql'
               and to_regprocedure('ehr.lab_request_group_fixed()') is null
               and not exists (select 1 from pg_trigger trigger_row
@@ -564,6 +567,16 @@ select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0179, then 017
   || ' | ' || :'q179_removal_rows' || ' | ' || :'LAST_ERROR_MESSAGE' || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
 rollback to savepoint removal;
+-- A2 renumbered: 0166's step 0a finds this file by how its name ends, at any number (#346's a3d55351; the backend
+-- review of #404, S1), so a final number other than the booked 0179 is refused all the same, by its own name.
+savepoint removal_renumbered;
+delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';
+insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
+values ('0183_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
+select pg_temp.expect('A2 renumbered: 0166''s step 0a refuses on the file at another number, naming it',
+  '55000 undo 0166: 0183_lab_result_discussions.sql needs 0166; undo it first, or do not undo 0166',
+  pg_temp.outcome('select pg_temp.undo_0166_step_0a()'));
+rollback to savepoint removal_renumbered;
 
 -- A2b, A2c and A2d. Each of the header's two blocks takes every lock it needs first, NOWAIT, so a busy table refuses
 -- it at once and nothing changes. The removal drops the event table, and with it the foreign key triggers on the four

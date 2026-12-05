@@ -175,7 +175,17 @@ test('0166\'s undo step 0a, in its header, is the one its suite runs, word for w
     .exec(suite);
   assert.ok(body, 'the suite runs step 0a');
   assert.equal(body[1], header);
-  assert.match(header, /left\(ledger\.version, 4\) in \('0169', '0179', '0180'\)/);
+  // Each later file that builds on 0166 is found by how its name ends, never by its number: each number is given when
+  // the file ships, after 0166 is applied and its bytes are fixed (the backend review of #404, S1). A number would miss
+  // a renumbered file and refuse on another lane's file that took the booked number.
+  assert.match(header, new RegExp(String.raw`and \(ledger\.version like '%\\_lab\\_request\\_groups\.sql'\n {10}`
+    + String.raw`or ledger\.version like '%\\_lab\\_result\\_discussions\.sql'\n {10}`
+    + String.raw`or ledger\.version like '%\\_order\\_sets\\_and\\_templates\.sql'\)\n`));
+  assert.doesNotMatch(header, /left\(|'[0-9]{4}'/);
+  // ORD-8's file name is fixed in its planned contract, as the name this step looks for.
+  const contract = await readFile(path.join(scripts, '../../../docs/EHR_PLANNED_CONTRACT.md'), 'utf8');
+  const ord8 = contract.slice(contract.indexOf('\n## ORD-8: '), contract.indexOf('\n## ', contract.indexOf('\n## ORD-8: ') + 1));
+  assert.match(ord8, /must be named `<number>_order_sets_and_templates\.sql`/);
   // 0169 undone as its header gives it keeps its columns (Rahman's 7231133313): the step looks at its guard and the
   // validator, not at the columns.
   assert.match(header, /to_regprocedure\('ehr\.lab_request_group_fixed\(\)'\) is null/);
@@ -437,7 +447,8 @@ test('0179\'s undo and its removal before 0166\'s undo, in its header, are the o
   assert.ok(removal.indexOf('if exists (select 1 from lab.result_discussion_events)') < removal.indexOf('drop table')
     && removal.indexOf('drop table')
       < removal.indexOf("delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';"));
-  // The suite's copy of 0166's step 0a is 0166's header's, word for word, and lists 0179.
+  // The suite's copy of 0166's step 0a is 0166's header's, word for word, and finds this file by how its name ends,
+  // at any number (#346's a3d55351; the backend review of #404, S1).
   const lines0166 = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),
     'utf8')).split('\n');
   const step0a = lines0166.slice(lines0166.indexOf('--   do $undo0166$') + 1, lines0166.indexOf('--   $undo0166$;'))
@@ -446,7 +457,10 @@ test('0179\'s undo and its removal before 0166\'s undo, in its header, are the o
     .exec(suite);
   assert.ok(copy, 'the suite runs 0166\'s step 0a');
   assert.equal(copy[1], step0a);
-  assert.match(step0a, /'0179'/);
+  assert.match(step0a, /or ledger\.version like '%\\_lab\\_result\\_discussions\.sql'\n/);
+  assert.deepEqual((await readdir(path.join(scripts, '../database/migrations')))
+    .filter((name) => name.endsWith('_lab_result_discussions.sql')), ['0179_lab_result_discussions.sql']);
+  assert.doesNotMatch(step0a, /'0179'/);
 });
 
 test('anything else is not retried', () => {

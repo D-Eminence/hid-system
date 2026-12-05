@@ -732,7 +732,10 @@
 -- false and keeps the finished-visit gate.
 -- ORDER WITH 0166's UNDO. 0166's undo runs only while 0166 is the newest
 -- applied file that needs it, and its step 0a refuses while 0179's ledger
--- row is there (it lists 0179, with no "unless undone" as for 0169). So
+-- row is there, with no "unless undone" as for 0169: it finds this file by
+-- how its name ends, _lab_result_discussions.sql, at any number (#346's
+-- a3d55351; the backend review of #404, S1), so the name keeps that ending
+-- whatever number the file is given. So
 -- 0179 is undone before 0166's undo, and for that the undo above is not
 -- enough: it keeps 0179's table, functions and ledger row by design. Before
 -- 0166's undo, and only then, 0179 is taken out whole, by the block below,
