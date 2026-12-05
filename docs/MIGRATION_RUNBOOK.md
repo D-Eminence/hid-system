@@ -603,7 +603,11 @@ finished-visit rule, no critical gate), not 0179's.
 runs (0145's owner-relative form: for PUBLIC, asking `pg_class` for the owner), so a transfer of the tables to another
 owner needs no step for it; the rehearsal's suite moves them to a fresh NOSUPERUSER NOBYPASSRLS owner and the gate
 still answers. No runtime role is a member of the owner, with or without INHERIT (0179 checks both before and after),
-so the policy admits the owner alone.
+so the policy admits the owner alone. Staging's own owner policies are another matter, outside 0179: after such a
+transfer 50 policies name the old owner and no longer admit the new one, 29 from 0061-0137 (USING exactly
+`(CURRENT_USER = '<owner>'::name)`, 0095's family) and 21 Billing and stock `facility_owner_rows` policies from
+0158-0161 (that test AND the session's facility). A production transfer would strand all 50; 0179's suite re-points
+only the 29 its section D needs, inside its savepoint.
 
 **With 0166's undo.** 0166's undo refuses while 0179's ledger row is there: its step 0a finds the file by how its
 name ends, `_lab_result_discussions.sql`, at any number, so the file keeps that ending whatever number it ships at.

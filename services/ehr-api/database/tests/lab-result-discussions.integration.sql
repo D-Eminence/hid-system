@@ -2985,13 +2985,15 @@ select pg_temp.expect('C4 the removal with events recorded: refused, nothing cha
 -- Clinician cannot list a real patient. Rolled back.
 savepoint qa_tenant;
 -- After an ownership transfer, staging's owner policies stop admitting the owner, and 0123's install is refused (Ola's
--- call of 4 December 2026, question 5). Staging's 0095 and a family of other files (0061 to 0137: 29 policies on this
--- tree) name the owner at migration time: USING and WITH CHECK exactly (CURRENT_USER = '<the owner then>'::name), as
--- 0095's patient_consent_shares_owner does. Once the tables move to another owner (as the rehearsal's non-superuser
+-- call of 4 December 2026, question 5). After the rehearsal's transfer, 50 policies on this tree name the old owner
+-- (the backend review of #404, minor): 29 from 0095 and a family of other files (0061 to 0137), whose USING is
+-- exactly (CURRENT_USER = '<the owner then>'::name), as 0095's patient_consent_shares_owner's is, and 21 Billing and
+-- stock facility_owner_rows policies (0158-0161), whose USING is that test AND the session's facility. Section D needs
+-- only the 29 and re-points only those; the 21 stay as they are (nothing here reads Billing or stock). Once the tables move to another owner (as the rehearsal's non-superuser
 -- ownership check moves every object to a NOLOGIN NOSUPERUSER NOBYPASSRLS owner), those policies no longer match it,
 -- and identity.sealed_qa_install(), a SECURITY DEFINER function now running as the new owner, is refused by row-level
 -- security ("new row violates row-level security policy for table patient_consent_shares"). Those policies are
--- staging's, not 0179's, and an ownership transfer in production would strand them too; that is outside 0179. So here,
+-- staging's, not 0179's, and an ownership transfer in production would strand all 50; that is outside 0179. So here,
 -- inside this savepoint and nowhere else, each policy whose USING is exactly (CURRENT_USER = '<x>'::name), with <x> not
 -- the table's current owner, is re-pointed to the current owner, with its WITH CHECK re-pointed when it is the same
 -- clause and kept as it is otherwise. With the owner the policies name (any build the runner made), nothing matches and
@@ -3018,8 +3020,14 @@ begin
            then format(' with check (current_user = %L::name)', stranded.owner_name) else '' end);
     repointed := repointed + 1;
   end loop;
-  raise notice '0179 suite, section D: % stranded owner policies re-pointed to the current owner, inside the savepoint',
-    repointed;
+  raise notice '0179 suite, section D: % stranded owner policies re-pointed to the current owner, inside the savepoint; '
+    '% other policies still name another owner and are left as they are (Billing''s and stock''s facility_owner_rows)',
+    repointed,
+    (select count(*) from pg_policy policy_row
+       join pg_class relation on relation.oid = policy_row.polrelid
+       join pg_roles owner_row on owner_row.oid = relation.relowner
+      where pg_get_expr(policy_row.polqual, policy_row.polrelid) ~ 'CURRENT_USER = ''[a-z0-9_]+''::name'
+        and pg_get_expr(policy_row.polqual, policy_row.polrelid) !~ format('CURRENT_USER = %L::name', owner_row.rolname));
 end
 $repoint$;
 update platform.control_settings set enabled = true where control_key = 'outreach_organiser_signup_enabled';
