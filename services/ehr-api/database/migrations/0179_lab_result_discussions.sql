@@ -692,6 +692,49 @@
 -- marking and withdrawing a sensitive result, and QA Patient One's gate
 -- reading it discussed only while it is marked. 0180 (ORD-8) then pins both
 -- roles' codes, this file's row included.
+-- RENUMBERING (the backend review of #404, minor: one checklist, every
+-- place the number appears, so the final number is given in one pass). No
+-- number is in any of the six bodies, the policy or the CHECKs, so every md5
+-- stays; the file's sha256 changes. Rename together:
+-- - the file name's number only: the name keeps its ending
+--   _lab_result_discussions.sql, by which 0166's undo step 0a finds it;
+-- - in this file: "0179: " at the start of every message (sections 0, 1, 1b
+--   and 7, the busy refusals among them), the comments, the table's,
+--   functions' and policy's comments, pg_temp.result_discussions_0179_holds,
+--   the settings hid.m0179_section0, hid.m0179_roles_before and
+--   hid.m0179_codes_before, and the audit rows' correlation id
+--   0179-lab-result-discussions, source system hid-0179 and details
+--   'migration', '0179';
+-- - in the header's undo and removal: source system hid-0179-undo, the
+--   correlation ids undo-0179-lab-result-discussions and
+--   remove-0179-lab-result-discussions, the idempotency key and digest
+--   'undo-0179:' || the mark's id, details 'migration', '0179', the reasons
+--   "Owner-signed undo of 0179" and "Owner-signed removal of 0179 before
+--   0166's undo", the refusals "undo 0179: ..." and "remove 0179: ...", the
+--   tags $undo0179$ and $remove0179$, and the stored words "Withdrawn by the
+--   owner-signed undo of 0179", quoted also in both contracts, the runbook,
+--   @hid/api-client's lab.ts, lab-api's result-discussions.service.spec.ts,
+--   ehr-api's scripts/test-patient-evidence-runtime.mjs and the suite;
+-- - the ledger and its pins: release/config/components.json (name and
+--   sha256), scripts/verify-migration-ledger.mjs and
+--   release/test/staging-migration-ledger.test.mjs (the last file);
+-- - scripts/tuf-staging-migration-rehearsal.mjs: its audit row counts and its
+--   query by correlation id 0179-lab-result-discussions;
+-- - runtime-grants.sql's 0179 block comment and runtime-roles.integration.sql's
+--   0179 block;
+-- - the suites: lab-result-discussions (its \ir path, the q179 variables and
+--   every expected text that names 0179), order-routes-privileges,
+--   doctors-start-readings and role-permission-changes (comments and case
+--   names), and services/ehr-api/scripts/dry-run-attempts.test.mjs (the file
+--   name and the "0179: " refusals); name-only-codes' B8e and B8e2 rows test
+--   the booked number on purpose and stay;
+-- - the comments that name it in lab-api, ehr-api, @hid/api-client,
+--   scripts/production-backend-build.mjs and
+--   services/ehr-api/scripts/verify-order-routes-runtime.mjs, and the docs:
+--   the live contract's section "0179.", the planned contract, the runbook's
+--   "Before 0179" and the DPIA.
+-- Then measure the pins again, run the suites, and the owner signs the new
+-- sha256.
 -- Open for the owner (the note's owner questions): 3, should nurses mark
 -- results as discussed (not in this file); 4, is own-facility write access
 -- enough to mark and withdraw (today withdrawing needs a write grant, so a
