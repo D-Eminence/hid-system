@@ -2318,3 +2318,19 @@ grant execute on function
   partner.admin_lead_link(uuid, uuid, uuid, uuid, bigint, text, text),
   partner.admin_lead_unlink(uuid, bigint, text, text)
   to hid_identity_runtime, hid_schema_test_runtime;
+
+-- EARN-1 E4 (Partner Hub commission ledger; docs/PARTNER_HUB_CONTRACT.md
+-- section 6, Q-R5 A): EXECUTE on the 8 functions of 6.3 and 6.4 that E4
+-- makes, to the identity and schema test runtimes only. E4's helpers get
+-- nothing, and the functions it replaces keep their grants. Unguarded, so a
+-- mistyped signature fails here.
+grant execute on function
+  partner.transactions_list(jsonb, integer, integer),
+  partner.admin_rules_list(jsonb, integer, integer),
+  partner.admin_rules_save(uuid, jsonb, bigint, text, text),
+  partner.admin_rule_revisions(uuid),
+  partner.admin_preview(uuid, uuid, bigint, date),
+  partner.admin_transactions_list(jsonb, integer, integer),
+  partner.admin_record_transaction(jsonb, text, text, text),
+  partner.admin_commissions_list(jsonb, integer, integer)
+  to hid_identity_runtime, hid_schema_test_runtime;

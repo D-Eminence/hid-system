@@ -1366,6 +1366,146 @@ begin
 end
 $$;
 
+-- EARN-1 E4 (Partner Hub commission ledger; contract 5.1, 5.4 and 6, Q-R5 A),
+-- once E4 is applied, found by its objects: nothing is asked while none of its
+-- five tables and 15 functions exists, and any one of them means all must be
+-- there. Then EXECUTE on each of its 8 entry points is held directly by
+-- exactly the identity and schema test runtimes (each where it exists), never
+-- by PUBLIC, never with grant option, and by no other runtime through
+-- membership; its seven helpers, and partner.validate_rates,
+-- partner.member_totals and partner.lead_commissions which it replaces, are
+-- granted to nobody (E2's block keeps checking partner.admin_member_create
+-- and partner.member_invite, which it also replaces); every one of its tables
+-- and functions is owned by schema partner's owner; and each of its five
+-- tables has row level security enabled and forced, exactly one policy
+-- (partner_owner_rows: permissive, for all, to PUBLIC, USING equal to WITH
+-- CHECK, its expression's md5, read under a fixed search_path), an ACL of the
+-- owner's entry only, no column-level grant, and no privilege for a runtime
+-- role that is not a member of its owner. (The owner being no runtime and
+-- having none among its members is E2's block's check.)
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime',
+    'hid_lab_runtime', 'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime',
+    'hid_event_dispatcher', 'hid_schema_test_runtime'];
+  granted_roles constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
+  entry_points constant text[] := array['partner.transactions_list(jsonb,integer,integer)',
+    'partner.admin_rules_list(jsonb,integer,integer)', 'partner.admin_rules_save(uuid,jsonb,bigint,text,text)',
+    'partner.admin_rule_revisions(uuid)', 'partner.admin_preview(uuid,uuid,bigint,date)',
+    'partner.admin_transactions_list(jsonb,integer,integer)', 'partner.admin_record_transaction(jsonb,text,text,text)',
+    'partner.admin_commissions_list(jsonb,integer,integer)'];
+  helpers constant text[] := array['partner.resolve_rate(uuid,uuid,date,text)', 'partner.commission_balance(uuid)',
+    'partner.rule_json(uuid)', 'partner.transaction_json(uuid,boolean)', 'partner.earning_json(uuid,boolean)',
+    'partner.compute_commissions(uuid,uuid,bigint,date)', 'partner.commission_rules_guard()'];
+  -- The functions E4 replaces that are granted to nobody.
+  replaced constant text[] := array['partner.validate_rates()', 'partner.member_totals(uuid)',
+    'partner.lead_commissions(uuid,uuid)'];
+  -- Each table and the md5 of its policy's expression (contract 5.1).
+  tables constant text[] := array[
+    'partner.commission_rules=8cf58e6ad0a52e38eaa946109a1a3e1d',
+    'partner.commission_rule_revisions=5d17351f04d82f8fd6527c7bc3372080',
+    'partner.transactions=7173fe7a708932f007fee87347c742d4', 'partner.commissions=b278f6822bce4d90350cd012ed5244cc',
+    'partner.commission_adjustments=8adc3ca02fefbd23b9da278d75184e16'];
+  saved_path text := current_setting('search_path');
+  present integer;
+  entry text;
+  signature text;
+  role_name text;
+  expected_names text[];
+  grantee_names text[];
+  owner_oid oid;
+begin
+  select count(*) into present
+    from (select to_regclass(split_part(item, '=', 1))::oid as object_id from unnest(tables) item
+          union all select to_regprocedure(item)::oid from unnest(entry_points || helpers) item) objects
+   where objects.object_id is not null;
+  if present = 0 then
+    return;
+  end if;
+  foreach signature in array entry_points || helpers loop
+    if to_regprocedure(signature) is null then
+      raise exception 'partner: % is missing (only part of E4 applied?)', signature;
+    end if;
+  end loop;
+  foreach entry in array tables loop
+    if to_regclass(split_part(entry, '=', 1)) is null then
+      raise exception 'partner: table % is missing (only part of E4 applied?)', split_part(entry, '=', 1);
+    end if;
+  end loop;
+  select coalesce(array_agg(name order by name), '{}'::text[]) into expected_names
+    from unnest(granted_roles) name where exists (select 1 from pg_roles where rolname = name);
+  foreach signature in array entry_points || helpers || replaced loop
+    -- Directly: exactly the two runtimes on an entry point, nobody on a helper; never PUBLIC or with grant option.
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end
+                   || case when acl.is_grantable then ' with grant option' else '' end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = to_regprocedure(signature) and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from (case when signature = any (entry_points) then expected_names
+                                            else '{}'::text[] end) then
+      raise exception 'partner: EXECUTE on % is held by %, not by % (a runtime-grants.sql without the EARN-1 E4 lines?)',
+        signature, grantee_names, case when signature = any (entry_points) then expected_names else '{}'::text[] end;
+    end if;
+    -- Through membership: no other runtime of the usual list.
+    foreach role_name in array runtimes loop
+      if exists (select 1 from pg_roles where rolname = role_name)
+         and not (signature = any (entry_points) and role_name = any (expected_names))
+         and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'partner: % may execute %, which the EARN-1 E4 lines do not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  -- The owner: schema partner's, of every table and function.
+  select namespace.nspowner into owner_oid from pg_namespace namespace where namespace.nspname = 'partner';
+  foreach entry in array tables loop
+    if (select relation.relowner from pg_class relation where relation.oid = split_part(entry, '=', 1)::regclass)
+       <> owner_oid then
+      raise exception 'partner: table % is not owned by schema partner''s owner %', split_part(entry, '=', 1),
+        owner_oid::regrole;
+    end if;
+  end loop;
+  foreach signature in array entry_points || helpers loop
+    if (select proc.proowner from pg_proc proc where proc.oid = to_regprocedure(signature)) <> owner_oid then
+      raise exception 'partner: % is not owned by schema partner''s owner %', signature, owner_oid::regrole;
+    end if;
+  end loop;
+  -- The tables, read under a fixed search_path (a policy's text names its schema only when the schema is not on
+  -- the path), which is then put back.
+  perform set_config('search_path', 'pg_catalog, pg_temp', true);
+  foreach entry in array tables loop
+    signature := split_part(entry, '=', 1);
+    if not exists (select 1 from pg_class relation
+                    where relation.oid = signature::regclass and relation.relrowsecurity
+                      and relation.relforcerowsecurity)
+       or (select count(*) from pg_policy policy_row where policy_row.polrelid = signature::regclass) <> 1
+       or not exists (select 1 from pg_policy policy_row
+                       where policy_row.polrelid = signature::regclass and policy_row.polname = 'partner_owner_rows'
+                         and policy_row.polpermissive and policy_row.polcmd = '*'
+                         and policy_row.polroles = array[0]::oid[]
+                         and pg_get_expr(policy_row.polqual, policy_row.polrelid)
+                             = pg_get_expr(policy_row.polwithcheck, policy_row.polrelid)
+                         and md5(pg_get_expr(policy_row.polqual, policy_row.polrelid)) = split_part(entry, '=', 2)) then
+      raise exception 'partner: % lacks row level security enabled and forced, or its one owner policy', signature;
+    end if;
+    if exists (select 1 from pg_class relation,
+                      lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+                where relation.oid = signature::regclass and acl.grantee <> relation.relowner)
+       or exists (select 1 from pg_attribute attribute_row
+                   where attribute_row.attrelid = signature::regclass and attribute_row.attnum > 0
+                     and attribute_row.attacl is not null)
+       or exists (select 1 from pg_roles role_row
+                   where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                     and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                     and (has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                          or has_any_column_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,REFERENCES'))) then
+      raise exception 'partner: a role other than the owner holds a privilege on % (or on one of its columns)', signature;
+    end if;
+  end loop;
+  perform set_config('search_path', saved_path, true);
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
