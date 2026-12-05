@@ -1149,6 +1149,8 @@ select pg_temp.expect('A5c lab.work_items read by another session, and this sess
 create function pg_temp.race_fixtures(remove boolean) returns text language sql immutable as $race$
   select case when remove then $sql$do $d$ begin
   perform set_config('session_replication_role', 'replica', true);
+  -- 0133's own-work list: its trigger on lab.work_items fires always, even with triggers off.
+  delete from identity.own_work_patients where facility_id::text like 'c17e%';
   delete from lab.result_discussion_events where result_id::text like 'c17e%';
   delete from lab.result_releases where id::text like 'c17e%';
   delete from lab.result_verifications where id::text like 'c17e%';
@@ -1335,7 +1337,26 @@ select count(*) || ' event, ' || coalesce(string_agg(event.event_no || ':' || ev
          'none') as q179_race_events
   from lab.result_discussion_events event where event.result_id = 'c17e1014-0000-4000-8000-000000000001' \gset
 select public.dblink_exec('q179_setup', pg_temp.race_fixtures(true)) as cleaned \gset
-select count(*) as q179_race_left from identity.patients where id::text like 'c17e%' \gset
+-- Every table the case wrote, the own-work row 0133's trigger adds included.
+select (select count(*) from identity.organizations where id::text like 'c17e%')
+       + (select count(*) from identity.facilities where id::text like 'c17e%')
+       + (select count(*) from auth.accounts where id::text like 'c17e%')
+       + (select count(*) from identity.staff where id::text like 'c17e%')
+       + (select count(*) from identity.staff_facility_memberships where id::text like 'c17e%')
+       + (select count(*) from auth.account_roles where id::text like 'c17e%')
+       + (select count(*) from identity.patients where id::text like 'c17e%')
+       + (select count(*) from identity.consent_grants where id::text like 'c17e%')
+       + (select count(*) from ehr.encounters where id::text like 'c17e%')
+       + (select count(*) from ehr.lab_requests where id::text like 'c17e%')
+       + (select count(*) from lab.work_items where id::text like 'c17e%')
+       + (select count(*) from identity.own_work_patients where facility_id::text like 'c17e%')
+       + (select count(*) from lab.work_item_requested_tests where id::text like 'c17e%')
+       + (select count(*) from lab.test_executions where id::text like 'c17e%')
+       + (select count(*) from lab.results where id::text like 'c17e%')
+       + (select count(*) from lab.result_revisions where id::text like 'c17e%')
+       + (select count(*) from lab.result_verifications where id::text like 'c17e%')
+       + (select count(*) from lab.result_releases where id::text like 'c17e%')
+       + (select count(*) from lab.result_discussion_events where result_id::text like 'c17e%') as q179_race_left \gset
 select public.dblink_disconnect('q179_first') as disconnected \gset
 select public.dblink_disconnect('q179_setup') as disconnected \gset
 select pg_temp.expect('A6 a duplicate sent while the first is in flight waits for the version''s advisory lock and '
