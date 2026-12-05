@@ -1293,10 +1293,13 @@ exception when others then
 end
 $f$;
 -- Whether the first request is in flight: marked, not committed (in its pg_sleep), waiting up to 5 seconds for it; and
--- whether it holds an advisory lock meanwhile.
+-- whether it holds an advisory lock meanwhile. pg_stat_activity's state is read once per transaction and then kept
+-- (wait_event is read live), and the suite is one transaction: each poll discards that snapshot first, or a first
+-- poll that finds the first request still idle would find it idle at every poll.
 create function pg_temp.race_in_flight(first_pid integer) returns text language plpgsql as $f$
 begin
   for attempt in 1 .. 200 loop
+    perform pg_stat_clear_snapshot();
     if exists (select 1 from pg_stat_activity activity
                 where activity.pid = first_pid and activity.state = 'active' and activity.wait_event = 'PgSleep') then
       return 'in flight, ' || case when exists (select 1 from pg_locks held
