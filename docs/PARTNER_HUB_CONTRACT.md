@@ -790,17 +790,23 @@ not null <> 0`, `reason text not null` (btrim length 5–500), `source text not 
 
 **`partner.payments`** (append-only): `id uuid pk`, `member_id uuid not null` FK, `amount_kobo bigint not null > 0`,
 `payment_date date not null` (not after Lagos today, checked by the function), `payment_method text not null` (btrim
-length 1–60), `reference text null` (partial unique index where not null), `notes text not null default ''` (≤ 2000),
+length 1–60), `reference text null` (btrimmed, at most 200, a blank one stored as null; partial unique index where not
+null, as stored: case counts; independent of transaction references, 5.4), `notes text not null default ''` (≤ 2000),
 `source text not null in ('manual','import')`, `recorded_by_account_id uuid null` (null only for imports, CHECK),
-`created_at`. No bank account or card data. PENDING Q-D2 (recommended option assumed).
+`created_at`. No bank account or card data. PENDING Q-D2 (recommended option assumed). Read indexes: `(member_id,
+payment_date)` and `(payment_date)`.
 
 **`partner.payment_allocations`** (append-only): `id uuid pk`, `payment_id uuid not null` FK, `commission_id uuid not
 null` FK, `amount_kobo bigint not null > 0`, `source text not null in ('manual','import')`, `created_at`. Unique
-`(payment_id, commission_id)`.
+`(payment_id, commission_id)`; a read index on `commission_id`. An allocation's commission belongs to its payment's
+member, and a payment's allocations never exceed its amount: the functions enforce both (`admin_record_payment` by
+construction, `admin_import` by its checks at the end, 15.2), and no trigger does, as for the other ledger rules
+(5.4).
 
 **`partner.payment_reversals`** (append-only; Q-O5 A): `id uuid pk`, `payment_id uuid not null unique` FK, `reason
-text not null` (btrim length 10–1000), `reversed_by_account_id uuid not null`, `created_at`. A reversed payment and
-its allocations count as zero in every derived figure.
+text not null` (btrimmed, length 10–1000), `reversed_by_account_id uuid not null`, `created_at`. A reversed payment and
+its allocations count as zero in every derived figure; their rows stay, and lists and reports show the payment with
+`reversed: true`.
 
 ### 5.6 Derived values (never stored)
 
@@ -813,7 +819,8 @@ For a commission c:
 - `paymentStatus` = `paid` when allocated ≥ earned, `partially_paid` when allocated > 0, else `unpaid` (the hub's rule).
 
 For a member: `earnedKobo` = sum of earned; `paidKobo` = sum of its non-reversed payments; `outstandingKobo` =
-earnedKobo − sum of its non-reversed allocations. `facilities` = count of its leads; `onboarded` = count with
+earnedKobo − the allocations to its commissions whose payment is not reversed (equal to the allocations of its own
+payments, as an allocation stays with the payee, 5.5). `facilities` = count of its leads; `onboarded` = count with
 `onboarding_status = 'onboarded'`.
 
 Naming: a commission's share of payments is always `allocatedKobo` (`allocated_kobo` in SQL: `EarningRow`,
@@ -867,9 +874,11 @@ partner's agent has left its scope (moved to another master, or made independent
 `member_update` on it answers 404 `MEMBER_NOT_FOUND`, as a first call would (4.4). So do a partner's `lead_create`
 and `lead_update` replays once the lead has left the caller's scope (404 `LEAD_NOT_FOUND`). A replay whose resource
 no longer exists answers the 404 a first call naming it would (`LEAD_NOT_FOUND`, `SERVICE_NOT_FOUND`,
-`CATEGORY_NOT_FOUND`, `RULE_NOT_FOUND`; `TRANSACTION_NOT_FOUND` for a recorded transaction, which no first call names);
-leads, services, categories, rules and transactions are never deleted, so that happens only after an undo (E3's or
-E4's).
+`CATEGORY_NOT_FOUND`, `RULE_NOT_FOUND`; `TRANSACTION_NOT_FOUND` for a recorded transaction, which no first call names;
+`PAYMENT_NOT_FOUND` for a recorded or reversed payment; `COMMISSION_NOT_FOUND` for an adjustment whose row is gone);
+leads, services, categories, rules, transactions, adjustments, payments and reversals are never deleted, so that
+happens only after an undo (E3's, E4's or E5's). A payment replay answers its allocations as recorded, and a
+reversal replay its `reversedAt`.
 Every write's answer carries `replayed`, `false` on a first call, the PATCH and PUT answers included (sections 9
 and 10).
 
@@ -888,7 +897,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `member_invite`, `admin_member_create` | `{id, invitationId, invitationSent, replayed}` | first call: `{invitationId, recipient, memberType, expiresAt, sendCount}` (`recipient` the invitation address); replay: null |
 | `invitation_resend`, `admin_invitation_resend` | `{invitationId, invitationSent, replayed}` | as above |
 | `agreement_accept` | `{acceptanceId, version, acceptedAt, replayed}` | first call and replay: `{partner: {recipient, acceptanceId, version, title, effectiveOn, bodySha256, acceptedAt}, ops: {acceptanceId, memberId, version, acceptedAt}}` (`recipient` the account's email) |
-| `admin_record_payment` | `{id, allocations, replayed}` | first call and replay: `{paymentId, recipient}` (`recipient` the payee's account email, or null when the member has no account: nothing is sent). PENDING Q-D6 (recommended option assumed) |
+| `admin_record_payment` | `{id, allocations, replayed}` | first call and replay: `{paymentId, recipient}` (`recipient` the payee's account email, `lower(btrim)`, or null when the member has no account: nothing is sent; rebuilt on a replay even after a reversal, so an undelivered email still goes out once and says only that a payment was recorded). PENDING Q-D6 (recommended option assumed) |
 
 - `invitationSent` in `body` is set by the function to `last_sent_at is not null` for that invitation (so false on a
   first call). When `notify` is present identity-api replaces it with the send's outcome (true only when
@@ -919,11 +928,14 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `partner.override_beneficiary(member uuid, on_day date)` | uuid | the parent on that day from `member_parent_history` (Q-O9 A) |
 | `partner.compute_commissions(lead uuid, service uuid, amount_kobo bigint, on_day date)` | jsonb | the preview rows and their hash (6.4, `admin_preview`); shared by preview and record |
 | `partner.validate_rates()` | void | for every (member, parent on day d) pair and service, over d in {Lagos today} ∪ every rule's `effective_from` ∪ every `member_parent_history.valid_from`: direct % + override % > 10000 bp is HP422 `RATE_TOTAL_EXCEEDS_100`; an inactive historical parent is still checked. Only percentages count (a fixed amount is checked per transaction by `COMMISSION_TOTAL_EXCEEDS_AMOUNT`); members of any status. Read as date ranges (the parent, the direct rate and the override rate change only on those days, so the first day of any overlap is one of them): the same violations as reading every day, without a loop. The detail names the first violation: `{"memberId", "serviceId", "onDay"}` (a refused `member_invite` names the agent it would have made, which is not kept) |
-| `partner.commission_balance(commission uuid)` | table (earned_kobo bigint, allocated_kobo bigint, outstanding_kobo bigint, payment_status text) | 5.6. E4 makes it as a stand-in, exact while no payment table exists (allocated 0, so a commission whose earned is 0 reads `paid`); E5 replaces it with the allocations of payments not reversed, and every figure built on it follows |
+| `partner.commission_balance(commission uuid)` | table (earned_kobo bigint, allocated_kobo bigint, outstanding_kobo bigint, payment_status text) | 5.6. E4 makes it as a stand-in, exact while no payment table exists (allocated 0, so a commission whose earned is 0 reads `paid`); E5 replaces it with the allocations of payments not reversed, and every figure built on it follows. It stays `language sql` |
 | `partner.rule_json(rule uuid)` | jsonb | RuleRow (section 10), built in one place; a revision's `before` and `after` are its five keys |
 | `partner.transaction_json(transaction uuid, admin_view boolean)` | jsonb | TransactionRow (section 9), or AdminTransactionRow when `admin_view` (section 10), built in one place |
 | `partner.earning_json(commission uuid, with_member boolean)` | jsonb | EarningRow (section 9), its balance from `commission_balance`, with `memberId` and `memberName` when `with_member` (GET `/commissions`), built in one place |
-| `partner.member_totals(member uuid)` | table (earned_kobo bigint, paid_kobo bigint, outstanding_kobo bigint, facilities integer, onboarded integer) | 5.6 |
+| `partner.member_totals(member uuid)` | table (earned_kobo bigint, paid_kobo bigint, outstanding_kobo bigint, facilities integer, onboarded integer) | 5.6. E5 replaces E4's (paid 0) for the last time: paid and outstanding count the payments not reversed. It stays `language sql`, so every member figure of E2, E3 and E4 follows without their functions being replaced |
+| `partner.payment_json(payment uuid, admin_view boolean)` | jsonb | PaymentRow (section 9), or AdminPaymentRow when `admin_view` (section 10), built in one place; allocations as recorded, oldest commission first; never the notes, the recorder or the reversal without `admin_view`; null for an unknown id |
+| `partner.registrations_json(members uuid[])` | jsonb | the `registrations` of both overviews: the leads of those members registered in each Lagos month, this month and the five before, oldest first, a month with none included |
+| `partner.report_rows(kind text, filters jsonb, caller uuid, admin_view boolean)` | jsonb | the `{kind, rows}` of section 9.1 for a partner (`caller` its member) or an admin (`caller` null, `admin_view`), so both have one shape |
 | `partner.normalize_email(text)`, `partner.normalize_name_key(text)`, `partner.normalize_phone_digits(text)` | text | as the generated columns |
 | `partner.body_sha256(body text)` | text | IMMUTABLE: `encode(sha256(convert_to(body, 'UTF8')), 'hex')`, the expression of the generated column `agreement_versions.body_sha256` (5.2) |
 | `partner.member_json(member uuid, admin_view boolean)` | jsonb | MemberRow (section 9), or AdminMemberRow when `admin_view` (section 10), built in one place |
@@ -994,7 +1006,9 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
   `identity.sealed_qa_members` itself, section 14), check that `current_user` owns `identity.sealed_qa_members` and pin
   0123's helpers (`identity.sealed_qa_account`, `identity.sealed_qa_ids`, `identity.sealed_qa_recipient`,
   `identity.sealed_qa_members_not_demo`, `identity.demo_members_never_qa`) and 0098's `identity.sealed_demo_account` by
-  md5. The applier must be that owner itself, not a role that inherits it (stricter than 0151, on purpose):
+  md5. E5 also pins `identity.sealed_qa_facility` (0151's install check, which its QA step copies, section 14), and
+  checks the ownership on every database, the QA tenant installed or not, as E2 does. The applier must be that owner
+  itself, not a role that inherits it (stricter than 0151, on purpose):
   `invitation_accept` is SECURITY DEFINER and writes the table at run time as its own owner, which is `current_user`
   when the file runs, and 0123's policy `sealed_qa_members_owner` admits only that owner by name. No change to 0123: a new member kind would replace 0123's CHECK under ACCESS
   EXCLUSIVE, which blocks every patient read.
@@ -1069,6 +1083,16 @@ Rules beyond the route tables:
   `scope_member_id` is the caller.
 - `report`: kinds `commission-earnings`, `recorded-payments` and `outstanding-balances` are limited to
   `finance_member()`; the others to `visible_members()`.
+- `overview`: `facilities`, `onboarded` and `inProgress` count the leads of `visible_members()`; `teamMembers` is a
+  master's direct agents of any status, null for a field agent; `conversionBasisPoints` is `round(onboarded * 10000 /
+  facilities)`, half away from zero, 0 without leads; `registrations` as `registrations_json` (6.1) over the same
+  members. `earnings` is the caller's own only (Q-D5): `directKobo` and `overrideKobo` the earned (original plus
+  adjustments) of its own commissions of each kind, `outstandingKobo` its `member_totals`. `recentActivity` is the
+  eight newest events `activity_list` would show.
+- `earnings_list`, `payments_list` and `payment_get` read the caller's own rows only (Q-D5): a master never sees an
+  agent's commissions or payments. `earnings_list` is newest transaction day first; `payments_list` newest
+  `paymentDate` first, reversed payments included with `reversed: true`. Another member's payment, or an unknown one, is
+  HP404 `PAYMENT_NOT_FOUND`.
 
 ### 6.4 Admin functions (actor: a platform account; each calls `partner.admin_caller(code)` first)
 
@@ -1212,15 +1236,45 @@ Rules beyond the route tables:
   `btrim` is under 5 characters is HP422 `REASON_TOO_SHORT` with detail `{"field": "reason", "minLength": 5}`, which
   identity-api answers as 422 with `errors: [{field: "reason", messages: ["Give a reason of at least 5
   characters."]}]` (design defect 15: "returned as an HP422 field error"). The DTO checks only that `reason` is a
-  string of at most 500 characters, so the minimum is never a 400.
+  string of at most 500 characters, so the minimum is never a 400. In this order: the request's own checks (HP400
+  `commissionId`; `amountKobo` null, 0, or 2^53 or more either way; `reason` null or over 500), then `REASON_TOO_SHORT`, both
+  before the ledger lock; then HP404 `COMMISSION_NOT_FOUND` (a QA member's commission is found) and
+  `ADJUSTMENT_BELOW_ALLOCATED` (field `amountKobo`). It writes the adjustment (the reason btrimmed), the finance event
+  `adjustment.recorded` `{commissionId, amountKobo}` for the beneficiary, the audit row (ids and the amount, never the
+  reason) and the command.
 - `admin_record_payment`: member exists; `paymentDate` not after Lagos today (HP422 `DATE_IN_FUTURE`); eligible
   commissions are the member's with outstanding > 0, all of them (FIFO by `commissions.created_at, id`) or the given
   ids in that same order; a given id that is not the member's or has nothing outstanding is HP422
   `COMMISSION_NOT_ELIGIBLE`; an amount above the eligible outstanding is HP422 `PAYMENT_EXCEEDS_OUTSTANDING`; the
-  amount is allocated in full. `reference` in use is HP409 `REFERENCE_IN_USE`.
+  amount is allocated in full. `reference` in use is HP409 `REFERENCE_IN_USE`. Made exact:
+  - The body is exactly `memberId`, `amountKobo` (an integer from 1 to 2^53 − 1), `paymentDate` (`YYYY-MM-DD`),
+    `paymentMethod` (1–60 after btrim) and optionally `reference` (at most 200 after btrim; null or blank is none) and
+    `notes` (at most 2000 after btrim); any other key is HP400 with that key as `field`. So is `commissionIds`: the
+    selection travels as its own argument, `requested_commission_ids`, as E4's expected preview hash does. A selection
+    that is empty, holds a null or repeats an id is HP400 `commissionIds`; a null argument (none given) means every
+    eligible commission.
+  - In this order: those HP400s; the ledger lock; HP404 `MEMBER_NOT_FOUND` (a member of any status, a QA one too:
+    the money was paid outside HID); `DATE_IN_FUTURE` (field `paymentDate`); `COMMISSION_NOT_ELIGIBLE`, detail
+    `{"field": "commissionIds", "commissionId": "<the first ineligible in FIFO order, unknown ids last>"}` (admins
+    only); `PAYMENT_EXCEEDS_OUTSTANDING` (field `amountKobo`); `REFERENCE_IN_USE`.
+  - Each eligible commission in FIFO order takes the smaller of its outstanding and what remains, until nothing
+    remains. A selected commission reached after that gets no row; the answer's `allocations` lists those that did.
+  - Events: `payment.recorded` `{amountKobo, allocations}` (the number of rows), then one `allocation.recorded`
+    `{paymentId, commissionId, amountKobo}` per row, in FIFO order, all scoped to the payee. The audit row holds ids,
+    the amount and the number of rows, never the method, reference or notes.
 - `admin_reverse_payment`: HP409 `PAYMENT_ALREADY_REVERSED`; a reason whose `btrim` is under 10 characters is HP422
   `REASON_TOO_SHORT` with detail `{"field": "reason", "minLength": 10}`, answered as for `admin_adjust` (the DTO
-  checks a string of at most 1000 characters).
+  checks a string of at most 1000 characters). In this order: HP400 `paymentId` or `reason` (null, or over 1000 after
+  btrim), then `REASON_TOO_SHORT`, both before the ledger lock; then HP404 `PAYMENT_NOT_FOUND` (a QA payment is found)
+  and `PAYMENT_ALREADY_REVERSED`. It writes the reversal (the reason btrimmed), the finance event `payment.reversed`
+  `{reversalId, amountKobo}` for the payee (no reason), the audit row (ids and the amount) and the command, whose
+  resource is the payment.
+- `admin_payments_list`'s filters: `includeQa` (payments whose payee is QA left out by default), `memberId` (the
+  payee), `from`, `to` (on `paymentDate`) and `q` (the reference or the method, case-insensitive); newest
+  `paymentDate` first. Any other key is HP400. `admin_payment_get` finds any payment, a QA one too.
+- `admin_overview` takes only `includeQa`. Its counts, earnings and registrations are over every member (QA members
+  and their leads left out by default); `aggregatorPerformance` is the 10 members with the highest `earnedKobo` (ties
+  by name, then id). The full list is the `aggregator-performance` report.
 - `admin_agreement_publish`: version taken HP409 `AGREEMENT_VERSION_EXISTS`; `sequence` = the greatest + 1; inactive.
 - `admin_agreement_activate`: HP404 `AGREEMENT_NOT_FOUND`; HP409 `AGREEMENT_ALREADY_ACTIVE`; HP409
   `AGREEMENT_SEQUENCE` when an active version has a higher sequence.
@@ -1274,8 +1328,8 @@ Domain problems:
 | 404 | `LEAD_NOT_FOUND` | lead reads and writes, preview, transaction |
 | 404 | `SERVICE_NOT_FOUND`, `CATEGORY_NOT_FOUND`, `RULE_NOT_FOUND` | catalogue and rule writes |
 | 404 | `TRANSACTION_NOT_FOUND` | a replay of `admin_record_transaction` whose transaction no longer exists (only after E4's undo; section 6, "Replays") |
-| 404 | `COMMISSION_NOT_FOUND` | `admin_adjust` |
-| 404 | `PAYMENT_NOT_FOUND` | payment reads, reversal |
+| 404 | `COMMISSION_NOT_FOUND` | `admin_adjust`, and its replay once the adjustment is gone (only after an undo) |
+| 404 | `PAYMENT_NOT_FOUND` | payment reads (another member's payment too), reversal, and a payment or reversal replay once the payment is gone (only after an undo) |
 | 404 | `NO_ACTIVE_AGREEMENT` | `agreement_current` |
 | 404 | `AGREEMENT_NOT_FOUND` | `admin_agreement_activate` |
 | 404 | `ORGANIZATION_NOT_FOUND` | `admin_lead_link` |
@@ -1499,7 +1553,18 @@ day), inclusive. Problems: section 7.
 | `recorded-payments` | finance (own) | from/to on `paymentDate` | `{paymentId, memberName, paymentDate, amountKobo, paymentMethod, reference, reversed}` |
 | `outstanding-balances` | finance (own) | none | `{memberId, memberName, earnedKobo, paidKobo, outstandingKobo}` |
 
-At most 10 000 rows (422 `REPORT_TOO_LARGE`). CSV is built by the client (BOM, CRLF, quoting, and a leading `= + - @`
+Each kind takes exactly the filters of its row; any other key is 400 `VALIDATION_FAILED` with the key as `field`. The
+admin's GET `/reports/:kind` (#65) is over every member and also takes `includeQa` on every kind and `memberId` on the
+three finance kinds. `memberId` names the attributed member only (an agent's id gives that agent's rows; an id outside
+the scope finds nothing). The checks run in this order: an unknown kind (404 `REPORT_NOT_FOUND`), the keys, their
+values, then the row count, counted before any row is built. Rows: `aggregator-list`, `aggregator-performance` and
+`outstanding-balances` by name, then id; `facility-registrations` and `onboarding-conversions` newest `registeredOn`
+first, then name, then id; `commission-earnings` newest first (the Lagos day it was created, then its creation, then
+id); `recorded-payments` newest `paymentDate` first (then creation, then id), reversed ones included with `reversed:
+true`. `outstanding-balances` lists every member in scope, zero balances included, so a partner's always has its one
+row.
+
+At most 10 000 rows (422 `REPORT_TOO_LARGE`, detail `{"limit": 10000}`). CSV is built by the client (BOM, CRLF, quoting, and a leading `= + - @`
 TAB or CR prefixed with `'`).
 
 ## 10. Routes: Health ID administration
@@ -1535,7 +1600,7 @@ member's acceptances and the events scoped to it. GET `/leads` takes no `status`
 
 | Method and path | Code | `@AuditAction` | Request | 2xx response | Function |
 |---|---|---|---|---|---|
-| GET `/overview?includeQa` | read | `admin.partner.overview.read.request` | | 200 `{counts: {masters, fieldAgents, activeMembers, facilities, onboarded}, earnings: {earnedKobo, paidKobo, outstandingKobo}, registrations: [{month, count}] (6), aggregatorPerformance: [{memberId, fullName, memberType, facilities, onboarded, earnedKobo}]}` | 30 |
+| GET `/overview?includeQa` | read | `admin.partner.overview.read.request` | | 200 `{counts: {masters, fieldAgents, activeMembers, facilities, onboarded}, earnings: {earnedKobo, paidKobo, outstandingKobo}, registrations: [{month, count}] (6), aggregatorPerformance: [{memberId, fullName, memberType, facilities, onboarded, earnedKobo}] (the top 10 by earnedKobo, 6.4)}` | 30 |
 | GET `/members` | read | `admin.partner.member.list.request` | | 200 `Page<AdminMemberRow>` | 31 |
 | GET `/members/:memberId` | read | `admin.partner.member.read.request` | | 200 `AdminMemberRow & {parentHistory: [{parentMemberId, validFrom}], acceptances: [{version, acceptedAt}]}` | 32 |
 | POST `/members` | manage | `admin.partner.member.create.request` | `{fullName, email, phone, memberType, parentMemberId?, state, city, address, notes?, isQa?, initialRule?: {serviceId, directPercentBasisPoints}}` | 201 `{id, invitationId, invitationSent, replayed}` | 33 |
@@ -1562,7 +1627,7 @@ member's acceptances and the events scoped to it. GET `/leads` takes no `status`
 | POST `/transactions` | ledger | `admin.partner.transaction.record.request` | `{leadId, serviceId, description, amountKobo, transactionDate, reference?, notes?, expectedPreviewSha256}` | 201 `{id, commissions: [{id, memberId, earningKind, commissionAmountKobo}], replayed}` | 51 |
 | GET `/commissions?includeQa&memberId&paymentStatus&from&to&page&pageSize` | read | `admin.partner.commission.list.request` | | 200 `Page<EarningRow & {memberId, memberName}>` | 52 |
 | POST `/commissions/:commissionId/adjustments` | ledger | `admin.partner.adjustment.record.request` | `{amountKobo, reason}` (`reason` ≥ 5, else 422 `REASON_TOO_SHORT`) | 201 `{id, commissionId, earnedKobo, outstandingKobo, replayed}` | 53 |
-| GET `/payments` | read | `admin.partner.payment.list.request` | | 200 `Page<AdminPaymentRow>` | 54 |
+| GET `/payments?includeQa&memberId&from&to&q&page&pageSize` | read | `admin.partner.payment.list.request` | | 200 `Page<AdminPaymentRow>` | 54 |
 | GET `/payments/:paymentId` | read | `admin.partner.payment.read.request` | | 200 `AdminPaymentRow` | 55 |
 | POST `/payments` | ledger | `admin.partner.payment.record.request` | `{memberId, amountKobo, paymentDate, paymentMethod, reference?, notes?, commissionIds?}` | 201 `{id, allocations: [{commissionId, amountKobo}], replayed}` | 56 |
 | POST `/payments/:paymentId/reversal` | ledger | `admin.partner.payment.reverse.request` | `{reason}` (≥ 10, else 422 `REASON_TOO_SHORT`) | 201 `{paymentId, reversedAt, replayed}` | 57 |
@@ -1703,7 +1768,9 @@ design's `…rule.save` is `admin.partner.rule.create` / `admin.partner.rule.upd
 | `payment.recorded`, `allocation.recorded`, `payment.reversed` | finance | the payee |
 | `import.loaded` | finance | null (admin only) |
 
-Imported hub activity becomes events with `actor_kind 'system'` and `details.imported = true`, scoped by these rules.
+Imported hub activity becomes events with `actor_kind 'system'` and `details.imported = true`, scoped by these rules;
+`admin_import` checks a document's scope against them (15.2 step 8). For `transaction.recorded` the lead's member is
+the one when the sale was recorded, the transaction's member.
 
 ## 13. The agreement gate
 
@@ -1742,6 +1809,22 @@ E5's QA step copies 0151's QA steps (its order, its checks and its refusals), ex
   recorded in E5's header (and in the footprint on #258, section 16). Refusals, with the neutral tag in place of a
   number (section 16): "earn1e: SEALED_QA_ADDRESS_TAKEN" when an address is held elsewhere, "earn1e:
   SEALED_QA_ID_TAKEN" when a fixed id is.
+- The ids: accounts `c0a00003-0000-4000-8000-0000000000e1` (earn@, subject `sealed-qa:` and the id) and
+  `…0000000000e2` (earn2@); members `c0a0000e-0000-4000-8000-0000000000e1` (the master) and `…0000000000e2` (the field
+  member). Partner members take a new kind, `e`, in 0123's id space. History rows take generated ids.
+- An address is also held elsewhere when a partner member that is not this step's has it (an admin can make a QA
+  member with `earn@` at a stop point between E4 and E5; without the check E5 would fail on the unique email).
+- The audit row: correlation `earn1-sealed-qa-partner-logins`, source `hid-sealed-qa`, resource `partner-member`,
+  details `{memberId, accountId, memberType, decision: 'Q-O10'}` (no number, so no `migration` key as 0151 has); no
+  `partner.events` row.
+- A redo after E5's undo: the undo cannot remove these rows (the tables refuse it). When both accounts (id, subject)
+  and both members (id, account, type, `is_qa`, source `qa_seed`) are exactly this step's and both accounts are sealed
+  QA members, the step writes nothing and says so in its NOTICE; any other holder of a fixed id is
+  `SEALED_QA_ID_TAKEN`. The undo leaves both logins inactive and disabled, and a redo keeps them so until the owner
+  decides. Before the two it sets inactive every active member whose parent is one of them (the field member and the
+  agents the QA master invited), since a master with an active agent cannot be set inactive (5.2). Those agents'
+  accounts stay as they are: such an account may be another QA login too, and an inactive member's sign-in answers
+  401 `PARTNER_NOT_ACTIVE` (4.5).
 - E5 checks that `current_user` owns `identity.sealed_qa_members` and pins 0123's helpers by md5 (6.2). This is
   stricter than 0151 on purpose: 0151 (header 1f) also accepts an applier that inherits that owner and may SET ROLE to
   it, and writes its rows as that owner. E5 cannot: E2 to E5 already require `current_user` to own schema `partner`
@@ -1841,14 +1924,14 @@ whitespace), so `admin_import` takes the verified hash as `requested_document_sh
 any non-QA member exists, and HP422 `IMPORT_INVALID` (with
 `errors` naming the first failing path) on any unknown name, CHECK, uniqueness or reference failure; nothing is
 written then.
-1. `categories`: each is matched to an existing row by `lower(name)`. A match takes the document's `status`; no match
-   inserts a new category.
+1. `categories`: each is matched to an existing row by `lower(btrim(name))`. A match takes the document's `status`; no
+   match inserts a new category.
 2. `services`: matched the same way. A match takes the document's `status`, `commissionType` and
    `defaultCommissionValue` (both null or both set, the `services_rate_ck`): this is where the default rates come
    from, as E3 seeds the services with none. No match inserts a new service with `description` '' and `product_code`
    null.
 3. Names used elsewhere (`categoryName` and `serviceNames` on leads, `serviceName` on rules and transactions) resolve
-   by `lower(name)` against the tables after steps 1 and 2. A name that resolves to nothing is an unknown name.
+   by `lower(btrim(name))` against the tables after steps 1 and 2. A name that resolves to nothing is an unknown name.
 4. `members`: inserted with `account_id` null, `is_qa` false, `source 'import'`, `created_by_account_id` null; no
    invitation (their `invitationStatus` is `none` until an admin resends). Masters are inserted first, then field
    members, so every parent exists before its agents. Each member is inserted with its document `status`, and a field
@@ -1864,7 +1947,14 @@ written then.
 7. `transactions`, `commissions`, `adjustments`, `payments`, `allocations`: inserted as given with `source='import'`,
    null recorders, `preview_sha256` null and `created_at` = `createdAt` (allocations: the payment's). Commissions keep
    their frozen type, value and amount; nothing is recomputed from rules.
-8. `events`: inserted with `actor_kind 'system'` and `details.imported = true`, scoped by 12.3.
+8. `events`: inserted with `actor_kind 'system'` and `details.imported = true`, scoped by 12.3. Each names its
+   action's entity type, as the functions write it (`agreement-acceptance` for `agreement.accepted`, otherwise the
+   action's first word). Its `entityId` is null or one of the document's own members, leads, rules, transactions,
+   commissions, adjustments or payments of that type; no other type has an id in the document, so the others take
+   null. When it names one, its `scopeMemberId` is the member 12.3 gives, read from the document's rows: the member
+   itself, the lead's member, the transaction's member (the lead's member when the sale was recorded, as E4 writes
+   it), the commission's or adjustment's beneficiary, or the payment's payee. Else `IMPORT_INVALID` at that field.
+   Without an entity the scope is one of the document's members, or null where 12.3 says so.
 9. Checks over the result: `validate_rates()` (HP422 `RATE_TOTAL_EXCEEDS_100`); every commission's earned is ≥ 0 and ≥
    its allocated, and no payment's allocations exceed its amount (else `IMPORT_INVALID`). Then the event
    `import.loaded`.
@@ -1872,9 +1962,32 @@ No agreement acceptances and no invitations are imported.
 
 - 201 answer: `{imported: {categories, services, members, leads, rules, transactions, commissions, adjustments,
   payments, allocations, events}, totals: [{memberId, earnedKobo, paidKobo, outstandingKobo, facilities, onboarded}],
-  agentsUnderInactiveMaster: [memberId], replayed}`. `categories` and `services` count the rows inserted or updated;
+  agentsUnderInactiveMaster: [memberId], replayed}`. `totals` lists every member with `source 'import'`, by id. `categories` and `services` count the rows inserted or updated;
   the others count rows inserted. `agentsUnderInactiveMaster` lists the active field members whose parent is inactive
   (sorted by id; empty when none), for 15.1 step 6.
+
+Made exact while building E5:
+- `IMPORT_INVALID`'s detail is `{"field": "<path>"}`, dotted and zero-based (`document.members.3.email`), for the
+  document's shape too (`document.format`, a missing or unknown key, a wrong type, an element with other keys), so
+  identity-api answers `errors: [{field, messages}]`. The shape is checked first, then each row in the order above,
+  inserted on its own, so a CHECK, unique, foreign key or guard failure names its row, and its field where the
+  constraint's name gives one.
+- An imported row names only the document's own members, leads, transactions, commissions and payments, never a row
+  already in the schema (a QA member's), else `IMPORT_INVALID` at that reference; so does an imported event's
+  `entityId` (step 8). An allocation's commission must be its payment's member's (`IMPORT_INVALID`, field
+  `commissionId`), so `member_totals` reads the same through payments or commissions (5.5).
+- Every free-text value (a name, a contact, address or note field, a description, a reason, a payment method, a
+  reference) is btrimmed before it is written (5.1), and a blank transaction or payment `reference` is stored as null
+  (5.4, 5.5), as the record functions do; an email is stored `lower(btrim())`, a blank contact email as null. A code (a
+  status, type, scope or kind) is taken as given and must be one of its values. Names match by `lower(btrim(name))`
+  (steps 1 to 3), so a padded name matches the same row whether it is new in the document or already there.
+- `admin_import` takes the leads lock after the ledger lock (the order of the lead functions), and refuses an
+  invalid `requested_document_sha256` (lowercase hex) HP400 `documentSha256` before both.
+- Not done: no event per row beyond the document's `events` and `import.loaded`; no duplicate check on leads; no "not
+  after today" check on imported days; a lead's `updated_at` is its `createdAt`; `exportedAt` is checked (an
+  instant), not stored.
+- The `import.loaded` event's details are the hash and the eleven counts; it is the command's resource. A replay
+  answers `imported` as loaded (from that event) and `totals` and `agentsUnderInactiveMaster` as they are now.
 
 ## 16. Numbering, files and release
 
@@ -1914,7 +2027,19 @@ No agreement acceptances and no invitations are imported.
     lock for their foreign keys to them; measured). A member, service or lead write waits for E4's commit; readers and
     row locks do not.
   - E5 `0214_partner_payments_and_reports.sql`: payments, payment_allocations, payment_reversals; the sealed QA step
-    (section 14).
+    (section 14). Its locks, NOWAIT in one attempt, the same on every database, the QA tenant installed or not: SHARE
+    ROW EXCLUSIVE on `partner.members` and `partner.commissions` (the payment tables' foreign keys); ROW EXCLUSIVE on
+    the four tables the QA step writes (`partner.member_parent_history`, `identity.sealed_qa_members`,
+    `auth.accounts`, `audit.events`), as 0151 does; SHARE on `identity.staff_invitations`,
+    `identity.organization_applications` and `identity.staff`, so no invitation, application or staff record takes
+    a QA address between the check and the commit; ACCESS SHARE on `partner.leads` and
+    `partner.commission_adjustments` (the two replaced bodies stay `language sql`, and their CREATE OR REPLACE takes
+    that lock on what they name; measured), `identity.sealed_demo_members` and `identity.facilities`; and 0123's
+    install lock and the ledger lock, each tried, never waited for. Writers that wait until E5 commits: a member
+    created, updated or accepting its invitation; a transaction recorded; a staff invitation sent, accepted or
+    cancelled, an organization application submitted or reviewed, a staff record created or edited. Readers, sign-in
+    and ordinary account, audit and sealed member writes do not wait. A ledger write or a 0123 install in flight makes
+    the attempt try again.
 - What the locks of E2 and E3 block (Q-R7, measured by Rahman with 300,000 fictional accounts). The locks exist only
   for the FKs that Q-R7 A keeps (5.1). SHARE ROW EXCLUSIVE on `auth.accounts` blocks less than the design said:
   - Not blocked: ordinary sign-in, refresh and logout write sessions and events, not the account row, so they go on.
@@ -1935,7 +2060,7 @@ No agreement acceptances and no invitations are imported.
 - The shared-object footprint, posted on #258 with the booking: 3 permissions, 2 roles, 9 role rows;
   `auth.admin_change_platform_role` replaced, pinned at `887c26b3…`; the shared-table locks above (`auth.accounts` in
   SHARE ROW EXCLUSIVE and `auth.permissions` in ACCESS SHARE in E2; `identity.organizations`, `identity.facilities`,
-  `identity.organization_applications` in E3); E5's fixed QA ids (section 14).
+  `identity.organization_applications` in E3); E5's locks above and its four fixed QA ids (section 14).
 - Which file creates each function of section 6 is L1's choice, recorded in each file's header. A function is created
   in the file that holds the tables it needs, or replaced (md5-pinned, CREATE OR REPLACE with the same signature;
   section 6) in a later file when it gains a dependency (for example `admin_member_create`'s `initialRule` and
@@ -1995,3 +2120,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
 | 5 Dec 2026 | Settled while building E3 (no owner decision changed). (1) Three internal functions with no grant: `partner.lead_json` (LeadRow and AdminLeadRow in one place), `partner.lead_commissions` (a stand-in answering `[]` until E4 or E5 builds EarningRow, so no lead entry point is replaced) and the trigger `partner.lead_services_guard()` (5.3, 6.1). (2) `services_rate_ck` requires the value when a type is set (5.3). (3) A partner naming a member outside its scope gets 404 `MEMBER_NOT_FOUND`; `lead_update` refuses a lead whose member is inactive; unknown categories and services are 422 like inactive ones, and on an update only a changed category and added services are checked (6.3). (4) The admin's `POTENTIAL_DUPLICATE` carries `matchedLeadIds`; reason rules (6.4). (5) `admin_lead_link`'s order, a facility's side and the application's facility, field details on `LINK_MISMATCH`, relink in place, unlink of five columns and of an unlinked lead, empty link event details (6.4). (6) E3 also locks `partner.members` NOWAIT (16). After review of E3 (no owner decision changed): (7) the admin leads list's own filters, with no `status`, and what `memberId` means on each admin list: the member and its direct agents on the members list, the attributed member only on the leads list (6.4, 10); (8) the services' descriptions are PENDING the owner's texts: E3 seeds '' until the owner supplies them, and the import never brings them (5.3); (9) an empty `name_key` matches nothing in `duplicate_matches` and `identity_name_match`, which reads every facility (6.1); (10) a list filter that names an id outside the scope answers an empty page (4.4, 6.3); (11) a lead's activity is the events whose entity is the lead or whose `details.leadId` names it, and `transaction.recorded` carries `leadId` (6.3, 6.4, 12.3); (12) a partner's lead replays answer 404 once the lead has left its scope, and a replay whose resource no longer exists (only after an undo) answers that resource's 404 (6, "Replays"). |
 | 5 Dec 2026 | Settled while building E4 (no owner decision changed). (1) Three internal helpers with no grant build the ledger's answers in one place: `partner.rule_json` (RuleRow; a revision's `before` and `after` are its five keys), `partner.transaction_json` (TransactionRow and AdminTransactionRow) and `partner.earning_json` (EarningRow, with the beneficiary for GET `/commissions`); E4 also makes `partner.commission_balance` as a stand-in (allocated 0, exact while no payment table exists), so EarningRow, `lead_commissions` (replaced once, here) and GET `/commissions` are E4's and E5 replaces only `commission_balance` and `member_totals` (6.1). (2) `validate_rates()` counts percentages only, checks members of any status, is read as date ranges with the same violations as the literal reading, and names the first violation in its detail `{memberId, serviceId, onDay}` (6.1). (3) `resolve_rate` skips an inactive rule (the active one before it applies again) and answers no row for a null argument (6.1). (4) The percentage formula is computed in `numeric` with the same results; amounts and rate values of 2^53 or more are HP400; a 100% split can round above the amount and is refused as written (5.1). (5) The preview's refusal order and field details; a preview writes no audit row; the record holds the lead `FOR SHARE`, takes the expected hash as lowercase hex only (else HP400 `expectedPreviewSha256`), and its events' and audit row's details (6.4). (6) A transaction's `reference` is btrimmed, at most 200, blank stored as null, unique as stored (5.4). (7) HP404 `TRANSACTION_NOT_FOUND` for a replay whose transaction no longer exists, and `RULE_NOT_FOUND` for a rule's (7; 6, "Replays"). (8) The admin rules, transactions and commissions lists' filters, the commissions list's days on the transaction day (6.4, 10). (9) Rule saves: past and future days, inactive members and services allowed; the PATCH's keys and the merged percentage; `rule.saved`'s and the audit row's details (6.4). (10) `initialRule`'s errors and the audit row's `ruleId` (6.4). (11) E4's lock on `partner.members`, `partner.services` and `partner.leads`, and no shared table (16). After review of E4 (no owner decision changed): (12) E4 also replaces `member_invite` (E2's body, pinned, with one line added): it ends with `validate_rates()` under the ledger lock it already takes, after the new agent's first history row, so a master's invite that would put a rate total above 100% is refused (HP422 `RATE_TOTAL_EXCEEDS_100`, nothing written; the detail names the agent it would have made, which is not kept). Every parent change now runs the check, as 7 says. Without it the violation would stay, and every later admin rate, service, member create and parent or status save, for any member, would be refused until a rule changed; moving or deactivating the agent would not clear it. E2's note (2) above, that no member function but `admin_member_create` is replaced, no longer holds (6.1, 6.3). |
+| 5 Dec 2026 | Settled while building E5 (no owner decision changed; Q-D2, Q-D3, Q-D5 and Q-D6 still built at their recommended options). (1) Payment references follow E4's transaction rule (btrimmed, at most 200, blank null, unique as stored); three read indexes; the rule that an allocation stays with its payment's member and within the payment's amount is the functions', not a trigger's (5.5). (2) A member's outstanding counts the allocations to its commissions (5.6). (3) Replays of a payment, reversal or adjustment whose row is gone answer 404 `PAYMENT_NOT_FOUND` or `COMMISSION_NOT_FOUND` (only after an undo); the payment email is rebuilt on a replay even after a reversal (section 6, 7). (4) Three internal helpers with no grant: `payment_json`, `registrations_json` and `report_rows`; `commission_balance` and `member_totals` stay `language sql` (6.1). (5) E5 also pins `identity.sealed_qa_facility` and checks the ownership of `identity.sealed_qa_members` on every database (6.2). (6) The partner overview's figures and the partner's own reads (6.3). (7) `admin_record_payment`: the body's keys, `commissionIds` as its own argument only, an empty or repeated selection refused, the refusal order, a selected commission that gets nothing, `COMMISSION_NOT_ELIGIBLE`'s detail, payments to inactive or QA members allowed, and the events' details; `REASON_TOO_SHORT` before the ledger lock and before the 404s in `admin_adjust` and `admin_reverse_payment`; the admin payments list's filters; the admin overview's top 10 (6.4, 10). (8) The report filters, order and rows (9.1). (9) The QA step's ids, the partner-member address rule, its audit row and the redo after the undo (14). (10) The import's error path, its own-rows rule, the cross-member allocation check, what it does not do and its replay (15.2). (11) E5's locks and the writers that wait (16). Not changed: a payment's recipient is null only when the member has no account (section 6, as written). After review of E5 (no owner decision changed): (12) the import btrims every free-text value, stores a blank transaction or payment reference as null and matches names by `lower(btrim(name))`, as the record functions do (15.2); (13) an imported event names its action's entity type, its `entityId` is null or the document's own row of that type, and when it names one its scope is the member 12.3 gives from that row; the transaction's member for `transaction.recorded` (12.3, 15.2); (14) the undo sets inactive the agents under the QA master before the master; their accounts stay (14). |
