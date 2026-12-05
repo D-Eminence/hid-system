@@ -16,7 +16,9 @@ marker change. A marker in a bullet, a table row or a paragraph covers that bull
 paragraph introduces), or only the part it names where it names one (for example "`email` and `phone`: PENDING Q-D5
 ..."). A marker on a heading, or on the line that introduces a table or code block, covers everything under it up to
 the next heading of the same or a higher level. The database and release reviewer's questions Q-R1 to Q-R7 are
-answered (Rahman, comment 7332181513; section 2), and their markers are gone.
+answered (Rahman, comment 7332181513; section 2), and their markers are gone. One line rests on the owner instead:
+**PENDING the owner's texts** (5.3, the services' descriptions) is built with empty texts until the owner supplies
+them.
 
 Contents:
 1. Scope
@@ -311,7 +313,9 @@ codes each; the table holds one row per code.)
   It scopes members, leads, team transactions and `scope_kind='team'` events.
 - `finance_member()`: the caller's own member only. It scopes commissions, adjustments, payments, allocations,
   reversals, the finance report kinds and `scope_kind='finance'` events.
-- Anything outside the scope answers 404 (never 403), so existence is not disclosed.
+- Anything outside the scope answers 404 (never 403), so existence is not disclosed. A list filter is the one
+  exception: a filter that names an id outside the scope (a `memberId` of another network on GET `/leads`) finds
+  nothing, and the list answers an empty page, which discloses nothing either.
 
 ### 4.5 The session actor (identity-api)
 
@@ -660,10 +664,15 @@ Healthcare Organization, Other Eligible Customer.
 | `created_at`, `updated_at` | timestamptz | not null |
 
 CHECK `services_rate_ck`: `(commission_type is null and default_commission_value is null) or (commission_type is not
-null and default_commission_value >= 0 and (commission_type <> 'percentage' or default_commission_value <= 10000))`.
+null and default_commission_value is not null and default_commission_value >= 0 and (commission_type <> 'percentage' or
+default_commission_value <= 10000))` (without `is not null` a type with a null value would pass, as null is not false).
 Seeded with no rates: Health ID Patient Identity (null), Hospital EMR (`ehr`), Laboratory Management (`laboratory`),
 Pharmacy Management (`pharmacy`), Medical Outreach (`outreach`), HID Migrate (`migrate`), Health ID API Integration
-(`api`), Other Services (null), each with the hub's description.
+(`api`), Other Services (null), each with the hub's description: **PENDING the owner's texts** (they are not in the
+repository). E3 is built with `description` '' for all eight. The owner's eight texts go into E3's seed list before
+E3 is signed, and its sha256 and its seed post-check change with them. If they arrive after E3 is live, a platform
+admin writes each one through PATCH `/services/:serviceId` (section 10). The import never brings them: a match takes
+only the status and the rate (15.2 step 2).
 
 **`partner.leads`** (the hub's facilities; no delete)
 
@@ -703,7 +712,9 @@ Pharmacy Management (`pharmacy`), Medical Outreach (`outreach`), HID Migrate (`m
 
 **`partner.lead_services`**: `lead_id uuid` FK `partner.leads(id)`, `service_id uuid` FK `partner.services(id)`,
 primary key both. Replaced in full on each save that carries service ids (DELETE allowed only inside the save
-functions; no truncate).
+functions; no truncate). Its trigger `partner.lead_services_guard()` (pinned) refuses every UPDATE, and a DELETE unless
+the transaction-local setting `partner.lead_services_replace` names the row's lead, which the save functions set right
+before they replace a lead's services and clear right after.
 
 **`partner.lead_status_history`** (append-only): `id uuid pk`, `lead_id uuid not null` FK, `from_status text null`,
 `to_status text not null`, `changed_by_account_id uuid null`, `changed_at timestamptz not null`.
@@ -848,8 +859,12 @@ hash) writes nothing and answers the first call's status with the resource's **c
 first call. Clients treat a replay as the first call's success and re-read the resource for current figures. The same
 key with another hash is HP409 `IDEMPOTENCY_KEY_REUSED`. A replay shows only what the caller may still see: once a
 partner's agent has left its scope (moved to another master, or made independent), a replay of the partner's
-`member_update` on it answers 404 `MEMBER_NOT_FOUND`, as a first call would (4.4). Every write's answer carries
-`replayed`, `false` on a first call, the PATCH and PUT answers included (sections 9 and 10).
+`member_update` on it answers 404 `MEMBER_NOT_FOUND`, as a first call would (4.4). So do a partner's `lead_create`
+and `lead_update` replays once the lead has left the caller's scope (404 `LEAD_NOT_FOUND`). A replay whose resource
+no longer exists answers the 404 a first call naming it would (`LEAD_NOT_FOUND`, `SERVICE_NOT_FOUND`,
+`CATEGORY_NOT_FOUND`); leads, services and categories are never deleted, so that happens only after E3's undo.
+Every write's answer carries `replayed`, `false` on a first call, the PATCH and PUT answers included (sections 9
+and 10).
 
 **Returns.** Every function of 6.3 and 6.4 returns `jsonb`, camelCase. All but six return exactly the response body
 of their route (sections 9 and 10), which the service passes through unchanged. Page arguments: `requested_page
@@ -903,8 +918,11 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `partner.body_sha256(body text)` | text | IMMUTABLE: `encode(sha256(convert_to(body, 'UTF8')), 'hex')`, the expression of the generated column `agreement_versions.body_sha256` (5.2) |
 | `partner.member_json(member uuid, admin_view boolean)` | jsonb | MemberRow (section 9), or AdminMemberRow when `admin_view` (section 10), built in one place |
 | `partner.event_json(event_row partner.events, admin_view boolean)` | jsonb | Event (section 9), with `actorAccountId`, `scopeMemberId` and `correlationId` when `admin_view` |
-| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6) |
-| `partner.identity_name_match(name text)` | boolean | the normalised name equals a normalised `identity.facilities.name` (an admin hint only) |
+| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6). A name whose `name_key` is empty (only punctuation, or under the C ctype only letters outside ASCII) matches nothing |
+| `partner.identity_name_match(name text)` | boolean | the normalised name equals a normalised `identity.facilities.name`, over every facility (sealed QA and demo ones included); an empty `name_key` matches nothing (an admin hint only) |
+| `partner.lead_json(lead uuid, admin_view boolean)` | jsonb | LeadRow (section 9), or AdminLeadRow when `admin_view` (section 10), built in one place |
+| `partner.lead_commissions(lead uuid, member uuid)` | jsonb | the lead's commissions as EarningRow (section 9), only `member`'s when it is not null. E3 makes it as a stand-in answering `[]` (no commission table yet); whichever of E4 and E5 builds EarningRow replaces it, so `lead_get` and `admin_lead_get` are never replaced |
+| trigger `partner.lead_services_guard()` | trigger | 5.3 |
 | triggers `partner.members_guard()`, `partner.members_hierarchy()`, `partner.invitations_guard()`, `partner.agreement_versions_guard()`, `partner.acceptances_guard()`, `partner.commission_rules_guard()` | trigger | 5.2 to 5.4 |
 
 ### 6.2 Session and invitation functions (the writes called with actor `system:auth`; #1 to #3 check no actor)
@@ -1012,13 +1030,25 @@ Rules beyond the route tables:
 - `member_invite`, `invitation_resend` and `agreement_accept` return the internal envelope of section 6 ("Returns").
 - `member_update` on the caller's own member takes only `fullName`, `phone`, `state`, `city`, `address`; on an agent the
   same (needs `partner.team.write`). Any other key is HP400 `VALIDATION_FAILED`.
-- `lead_create` / `lead_update`: `memberId` must be in `visible_members()` and active (HP422 `MEMBER_INACTIVE`); for a
-  partner, `lead_update` never changes `memberId` (HP400 `VALIDATION_FAILED`, field `memberId`); category active (HP422
-  `CATEGORY_INACTIVE`), every service active (HP422 `SERVICE_INACTIVE`); `registeredOn` not after Lagos today (HP422
+- `lead_create` / `lead_update`: `memberId` must be in `visible_members()` (else HP404 `MEMBER_NOT_FOUND`, as for any
+  out-of-scope id, 4.4) and active (HP422 `MEMBER_INACTIVE`); `lead_update` refuses a lead whose member is inactive
+  (HP422 `MEMBER_INACTIVE`); for a partner, `lead_update` never changes `memberId` (HP400 `VALIDATION_FAILED`, field
+  `memberId`); category active (HP422 `CATEGORY_INACTIVE`, also for an unknown id), every service active (HP422
+  `SERVICE_INACTIVE`, also for an unknown id; on an update only a category that changes and a service that is added are
+  checked, so ones already on the lead may stay); `registeredOn` not after Lagos today (HP422
   `DATE_IN_FUTURE`); a duplicate (`duplicate_matches` on the attributed member's side) is HP409 `POTENTIAL_DUPLICATE`
   with no detail about the other lead. The update runs the duplicate check only when name, phone or email changes. An
   onboarding status change writes `lead_status_history`. A match from `identity_name_match` adds nothing to the
   partner's answer.
+- `leads_list`: the leads whose member is in `visible_members()`. Its filters (GET `/leads`, section 9):
+  `onboardingStatus`, `categoryId`, `serviceId`, `memberId` (the attributed member only: a master naming an agent gets
+  that agent's leads; an id outside the scope finds nothing, 4.4), `from`, `to` (on `registeredOn`) and `q` (name,
+  contact person or contact email). Any other key, `status` among them, is HP400 `VALIDATION_FAILED` with the key as
+  `field`.
+- `lead_get`: `commissions` is `partner.lead_commissions(lead, caller)`, the caller's own only. `activity` is the team
+  events whose `scope_member_id` is in `visible_members()` and whose entity is the lead or whose `details.leadId` is
+  the lead, newest first, at most 50. So an event of a later file that names the lead in `details.leadId` (E4's
+  `transaction.recorded`, 12.3) shows there without `lead_get` being replaced.
 - `transactions_list` returns transactions whose `member_id` is in `visible_members()` plus those where a commission's
   beneficiary is the caller (override-backed); never `notes` or the recorder.
 - `team_performance`: `totalPaidKobo` is null on every row but the caller's own.
@@ -1103,18 +1133,32 @@ Rules beyond the route tables:
 - `admin_services_save` and `admin_rules_save` end with `validate_rates()`. `admin_rules_save` writes a revision every
   time. A duplicate `(member, service, scope, effectiveFrom)` is HP409 `RULE_EXISTS`; a duplicate service or category
   name is HP409 `NAME_IN_USE`.
+- `admin_leads_list`: every lead, those of QA members only with `includeQa`. Its filters (GET `/leads`, section 10):
+  `includeQa`, `memberId` (the attributed member only, not its agents' leads, as the partner list reads it),
+  `onboardingStatus`, `categoryId`, `serviceId`, `q`, `from` and `to`. It takes no `status`: a lead's status is
+  `onboardingStatus` (HP400 `VALIDATION_FAILED`, field `status`).
+- `admin_lead_get`: `commissions` is `partner.lead_commissions(lead, null)`, every member's. `activity` is every event
+  whose entity is the lead or whose `details.leadId` is the lead, with no scope, newest first, at most 50.
 - `admin_lead_create` / `admin_lead_update`: as the partner versions, any member, `memberId` may change (reassign). A
   lead stays on one side (Q-R6): a reassignment goes only to a member with the same `is_qa` as the lead's current member
   (HP422 `QA_SIDE_MISMATCH`), and the duplicate check runs on that side only (6.1). A duplicate is allowed only with
-  `requested_duplicate_reason` of at least 10 characters; one `duplicate_reviews` row per match; without it HP409
-  `POTENTIAL_DUPLICATE`. The answer carries `identityNameMatch`.
-- `admin_lead_link`: the organization exists (HP404 `ORGANIZATION_NOT_FOUND`); a facility must be the organization's
-  (HP422 `LINK_MISMATCH`); an application must be `approved` and of that organization (HP422
-  `APPLICATION_NOT_APPROVED`, `LINK_MISMATCH`); the organization is not attributed to another lead (HP409
-  `ORGANIZATION_ALREADY_ATTRIBUTED`); the organization is on the lead's side (Q-R6): a QA member's lead links only to
-  an organization in `identity.sealed_qa_ids('organization')` (0123's helper over `identity.sealed_qa_members`, pinned
-  by md5, 6.2; the table itself is not read directly), any other lead only to one not in it (HP422
-  `QA_SIDE_MISMATCH`). `admin_lead_unlink` clears the four link columns. Both write events.
+  `requested_duplicate_reason` of at least 10 characters after trimming; one `duplicate_reviews` row per match; without
+  it HP409 `POTENTIAL_DUPLICATE` with detail `{"matchedLeadIds": [...]}` (admins only, so the console can show what to
+  review; a partner's 409 has no detail). A reason over 1000 characters is HP400 (field `duplicateReviewReason`); a
+  reason with no match is ignored. Without a reassignment `admin_lead_update` does not check the member's status, so an
+  inactive agent's lead can be annotated or moved. The answer carries `identityNameMatch`.
+- `admin_lead_link`, in this order: the organization exists (HP404 `ORGANIZATION_NOT_FOUND`); a facility must exist and
+  be the organization's (HP422 `LINK_MISMATCH`, field `facilityId`); an application must exist (HP422 `LINK_MISMATCH`,
+  field `applicationId`), be `approved` (HP422 `APPLICATION_NOT_APPROVED`) and be of that organization, and of the
+  facility given when it names one (HP422 `LINK_MISMATCH`, field `applicationId`); the organization is not attributed
+  to another lead (HP409 `ORGANIZATION_ALREADY_ATTRIBUTED`); the organization and a facility given are on the lead's
+  side (Q-R6): a QA member's lead links only to an organization in `identity.sealed_qa_ids('organization')` (0123's
+  helper over `identity.sealed_qa_members`, pinned by md5, 6.2; the table itself is not read directly), any other lead
+  only to one not in it, and the same for a facility and `identity.sealed_qa_ids('facility')` (a sealed QA facility can
+  sit in an organization that is not sealed) (HP422 `QA_SIDE_MISMATCH`). A linked lead is relinked in place.
+  `admin_lead_unlink` clears the five link columns (`linked_by_account_id` with the four others); a lead with no link
+  answers its row unchanged, with no event (the command and its audit row are recorded). Both write events whose
+  details are empty: the ids go in the admin audit row only, as a partner reads the events.
 - `admin_preview` and `admin_record_transaction` refuse: a service not among the lead's services, or inactive (HP422
   `SERVICE_NOT_ON_LEAD`); the lead's member inactive (HP422 `MEMBER_INACTIVE`); no direct rate and no service default
   (HP422 `NO_DIRECT_RATE`); total commissions above the amount (HP422 `COMMISSION_TOTAL_EXCEEDS_AMOUNT`); a date after
@@ -1444,7 +1488,12 @@ type PreviewRow = { memberId: string; memberName: string; earningKind: 'direct' 
   commissionType: 'percentage' | 'fixed'; commissionValue: number; commissionAmountKobo: Kobo };
 ```
 List filters common to admin lists: `includeQa` (default `false`: QA members and their rows are left out), `memberId`,
-`status`, `q`, `from`, `to`, `page`, `pageSize`.
+`status`, `q`, `from`, `to`, `page`, `pageSize`. Each list takes those that apply to its rows, and its own, and
+answers any other key HP400 `VALIDATION_FAILED` with the key as `field` (6.4). `memberId` narrows a list to that
+member's rows: on GET `/members` the member and its direct agents; on GET `/leads` the leads attributed to that
+member, not its agents' (as the partner list reads it, section 9); on GET `/acceptances` and GET `/activity` that
+member's acceptances and the events scoped to it. GET `/leads` takes no `status`: a lead's status is
+`onboardingStatus`.
 
 | Method and path | Code | `@AuditAction` | Request | 2xx response | Function |
 |---|---|---|---|---|---|
@@ -1464,7 +1513,7 @@ List filters common to admin lists: `includeQa` (default `false`: QA members and
 | POST `/commission-rules` | manage | `admin.partner.rule.create.request` | `{memberId, serviceId, ruleScope, commissionType, commissionValue, effectiveFrom, status?}` | 201 `RuleRow` | 41 |
 | PATCH `/commission-rules/:ruleId` | manage; If-Match | `admin.partner.rule.update.request` | `{commissionType?, commissionValue?, effectiveFrom?, status?}` | 200 `RuleRow` | 41 |
 | GET `/commission-rules/:ruleId/revisions` | read | `admin.partner.rule.revisions.request` | | 200 `{items: [{revision, before, after, changedByAccountId, createdAt}]}` | 42 |
-| GET `/leads` | read | `admin.partner.lead.list.request` | | 200 `Page<AdminLeadRow>` | 43 |
+| GET `/leads?includeQa&memberId&onboardingStatus&categoryId&serviceId&from&to&q&page&pageSize` | read | `admin.partner.lead.list.request` | | 200 `Page<AdminLeadRow>` | 43 |
 | GET `/leads/:leadId` | read | `admin.partner.lead.read.request` | | 200 `AdminLeadRow & {statusHistory, duplicateReviews: [{matchedLeadId, reason, reviewedAt}], commissions: EarningRow[], activity: Event[]}` | 44 |
 | POST `/leads` | manage | `admin.partner.lead.create.request` | the partner body with `memberId` required, plus `duplicateReviewReason?` (≥ 10) | 201 `{id, identityNameMatch, replayed}` | 45 |
 | PATCH `/leads/:leadId` | manage; If-Match | `admin.partner.lead.update.request` | the same fields, optional, `memberId` included (reassign), plus `duplicateReviewReason?` | 200 `AdminLeadRow` | 46 |
@@ -1611,7 +1660,7 @@ design's `…rule.save` is `admin.partner.rule.create` / `admin.partner.rule.upd
 | `agreement.published`, `agreement.activated`, `settings.updated`, `service.saved`, `category.saved` | team | null (admin only) |
 | `rule.saved` | finance | null (admin only) |
 | `lead.created`, `lead.updated`, `lead.status-changed`, `lead.reassigned`, `lead.linked`, `lead.unlinked`, `lead.duplicate-reviewed` | team | the lead's member |
-| `transaction.recorded` | team (no amount) | the lead's member |
+| `transaction.recorded` | team (no amount; `details.leadId` is the lead, so the event is in the lead's activity, 6.3) | the lead's member |
 | `commission.created`, `adjustment.recorded` | finance | the beneficiary |
 | `payment.recorded`, `allocation.recorded`, `payment.reversed` | finance | the payee |
 | `import.loaded` | finance | null (admin only) |
@@ -1818,7 +1867,9 @@ No agreement acceptances and no invitations are imported.
     `identity.sealed_qa_members` (6.2) and `identity.patients` (5.1).
   - E3 `0212_partner_leads_and_catalogue.sql`: categories, services, leads, lead_services, lead_status_history,
     duplicate_reviews; the three lead link FKs inline, under SHARE ROW EXCLUSIVE NOWAIT on `identity.organizations`,
-    `identity.facilities` and `identity.organization_applications`.
+    `identity.facilities` and `identity.organization_applications`, and on `partner.members` in the same attempt (the
+    CREATE TABLE of `leads` takes that lock for its FK to members, so without it first E3 would queue behind a member
+    write; measured). E3 does not read `auth.permissions`: E1 and E2 are found by their objects.
   - E4 `0213_partner_commission_ledger.sql`: commission_rules, commission_rule_revisions, transactions, commissions,
     commission_adjustments.
   - E5 `0214_partner_payments_and_reports.sql`: payments, payment_allocations, payment_reversals; the sealed QA step
@@ -1901,3 +1952,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 2 Dec 2026 | Rahman's database answers (comment 7332181513, to the questions in comment 7329913726): Q-R1 to Q-R7 decided at the recommended options with his corrections; every PENDING Q-Rn marker removed (Q-Dn markers kept); no owner decision changed. (1) Q-R1 B with partner HTTP requests audited: no `@NoAudit()` on the product; a request whose actor carries `partner` is a `system` row with the account, action `api.<method>.<path>` and details `{method, route, status, partnerMemberId}`; who writes what; `partner.events.correlation_id` (no index on `audit.events`); E2's audit pins (12.1, 5.2, sections 7 to 9). (2) Q-R2 must-fix: the policy is owner-relative (`(select current_user) = (select pg_get_userbyid(c.relowner) ...)`, exact equality, pinned by md5); E2 to E5 check that `current_user` owns schema `partner`; the rationale is functional; suite and runtime-roles tests (5.1). (3) Q-R3: provisional 0210–0214 for E1–E5 on #258, pending the owner's signature of the final names; neutral DO tags and refusal prefixes; no number in a body, pin or precondition; staging 0164, production read at integration; the shared-object footprint; E1's check compares only EARN's own role rows; the 2026-12-12 VEX and runtime assessment expiry (section 16; section 14 refusals now `earn1e:`). (4) Q-R4: the partner branch is the first step of `CurrentStaffContextService.resolve()`; no platform authority on an earn. actor; the provider-portal switch and maintenance mode close earn.; `PARTNER_NOT_ACTIVE` is a DomainProblem (one `auth.login.refused` row, no lockout count); deactivated mid-session stated; `@PartnerAllowed()` only on `/auth/session` and `/auth/logout`. 8.4 becomes the simpler public route Rahman offered: the account's password plus the acceptance cookie, no session, so the pending-invitation actor and the cookie threading through sign-in, refresh and every request are dropped; an expired cookie answers "Invalid credentials" and counts toward the lockout; function 3 becomes `partner.invitation_email(uuid)` (its only use is 8.4); the cookie path narrows to the invitation routes (section 3, 4.5, 6.2, 8). (5) Q-R5: the partner block at the end of `runtime-grants.sql` keeps release I's file an exact prefix; `partner` out of the schema-wide revokes; a per-file partner block in `runtime-roles.integration.sql`; CREATE OR REPLACE with the same signature; no `to_regprocedure` guards (section 6). (6) Q-R6 must-fix: a member and its account are on the same side, else 403 `ACCOUNT_NOT_ELIGIBLE` with nothing written; the seal is written only in `new_account` mode; CHECK `members_qa_address_ck`; the lead link, reassignment and duplicate check stay within one side (new HP422 `QA_SIDE_MISMATCH`; `duplicate_matches` takes `qa_side`); E5 copies 0151's QA steps; ownership check and md5 pins of 0123's helpers (5.2, 6.1, 6.2, 6.4, 7, 14). (7) Q-R7: the narrower description of what waits on `auth.accounts`; FKs inline in CREATE TABLE; E2 and E3 run outside outreach and onboarding peaks and with no vacuum or analyze on those tables; headers name the waiting writers; the design's "as 0158 does" corrected; no FK on `*_by_account_id` (5.1, section 16). Contract points: (a) L2 widens `PlatformRoleCommandDto`; 4.2 lists what `platform.admin.access` alone gives; E1 pins `admin_change_platform_role` at `887c26b3…`. (b) USAGE: without it the probe raises 42501; granted in E1 and `runtime-grants.sql` to the two roles only; any probe error is absent (section 3, 5.1). (c) Import exception: relaxes only "parent active", keyed on a new immutable `members.source` column (`created_by_account_id` also immutable); step 6 enforced in the database with HP422 `PARENT_NOT_ACTIVE_MASTER` on invite, resend and accept (5.2, 6.2 to 6.4, 15). (d) `workforceSql`: `account_is_partner` checks no actor and reads no `app.*` setting; identity-api re-runs the lookup without the term on 3F000, 42883, 42P01 or 42501 and marks the probe absent; the undo document restarts identity-api with the term off; Health ID and phone sign-in need no term under Q-D9 A, with a suite case (4.5, 16). INTERFACE_CONTRACT and EHR_PLANNED_CONTRACT's EARN-1 entries follow. |
 | 2 Dec 2026 | Fixes after the review of Rahman's answers (no decision changed). (1) 12.1: for a partner actor the interceptor also drops `actorSubject` (and the membership, organization, facility and patient ids), as `AuditService` refuses a `system` row with a subject, and its failure path records `status`; both are code changes beside `actorType()`. (2) 12.1: a request `SecurityGuard` refuses never reaches the interceptor; the guard's `auth.authorization.denied` row for a partner actor follows the same `system` rule (Q-R1 row in section 2 follows). (3) 12.1: `/auth/session` and `/auth/logout` are on the `@AuditFailuresOnly()` auth controller, so only their failures get an interceptor row. (4) 12.1 "Who writes what": `actor_account_id` is null for `partner.invitation.open` and `partner.invitation.send-result`, and `details.partnerMemberId` is left out when no member is known (`not_found`). (5) 4.5: `performLogin`'s refusal branch is widened to admit `PartnerNotActiveProblem`; `isProductGateRefusal` is not widened. (6) Section 3: the 8.4 DTO also checks `partner-invitation`. (7) 6.2: `new_account` mode meets the same-side rule by construction. (8) 6.4: `admin_lead_link` reads the QA organizations through `identity.sealed_qa_ids('organization')`, and the file that creates it makes the ownership check and pins the helpers (6.2). (9) Section 16: no SHARE ROW EXCLUSIVE NOWAIT precedent on `identity.organizations` and `identity.organization_applications` (weaker NOWAIT modes exist). (10) 4.2: `platform.admin.access` alone opens the imported configuration route but lists no row. (11) Section 14 and 6.2: E5's ownership check is stricter than 0151's on purpose, and why. |
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
+| 5 Dec 2026 | Settled while building E3 (no owner decision changed). (1) Three internal functions with no grant: `partner.lead_json` (LeadRow and AdminLeadRow in one place), `partner.lead_commissions` (a stand-in answering `[]` until E4 or E5 builds EarningRow, so no lead entry point is replaced) and the trigger `partner.lead_services_guard()` (5.3, 6.1). (2) `services_rate_ck` requires the value when a type is set (5.3). (3) A partner naming a member outside its scope gets 404 `MEMBER_NOT_FOUND`; `lead_update` refuses a lead whose member is inactive; unknown categories and services are 422 like inactive ones, and on an update only a changed category and added services are checked (6.3). (4) The admin's `POTENTIAL_DUPLICATE` carries `matchedLeadIds`; reason rules (6.4). (5) `admin_lead_link`'s order, a facility's side and the application's facility, field details on `LINK_MISMATCH`, relink in place, unlink of five columns and of an unlinked lead, empty link event details (6.4). (6) E3 also locks `partner.members` NOWAIT (16). After review of E3 (no owner decision changed): (7) the admin leads list's own filters, with no `status`, and what `memberId` means on each admin list: the member and its direct agents on the members list, the attributed member only on the leads list (6.4, 10); (8) the services' descriptions are PENDING the owner's texts: E3 seeds '' until the owner supplies them, and the import never brings them (5.3); (9) an empty `name_key` matches nothing in `duplicate_matches` and `identity_name_match`, which reads every facility (6.1); (10) a list filter that names an id outside the scope answers an empty page (4.4, 6.3); (11) a lead's activity is the events whose entity is the lead or whose `details.leadId` names it, and `transaction.recorded` carries `leadId` (6.3, 6.4, 12.3); (12) a partner's lead replays answer 404 once the lead has left its scope, and a replay whose resource no longer exists (only after an undo) answers that resource's 404 (6, "Replays"). |
