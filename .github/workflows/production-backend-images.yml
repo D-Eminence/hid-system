@@ -50,6 +50,7 @@ jobs:
         run: |
           node --test scripts/production-backend-build.test.mjs
           node --test scripts/staging-backend-build.test.mjs
+          node --test scripts/tests/node-runtime-base.test.mjs
           python3 -m unittest discover -s scripts -p 'test_production*.py'
           python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'
           python3 scripts/production_release_compatibility.py --repository . --baseline e078bd53a1601c1d2e533108169a96ec2e7dbd0f --candidate "$GITHUB_SHA" --output production-source-admission.json

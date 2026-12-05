@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveDevelopmentPorts } from './ports.mjs'
+import { dockerfileInstructions, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
@@ -304,7 +305,6 @@ assert.deepEqual(dispatcherIam.Statement[0].Action.sort(),
 assert.doesNotMatch(dispatcherIam.Statement[0].Resource, /\*/,
   'Event dispatcher IAM example must bind an exact event bus ARN')
 
-const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:af2e7dd3017037b3ba73238b818c7273f3b4349c005f8bd1454b78d580fe7e37'
 const dockerContracts = new Map([
   ['identity-api', 'CMD ["dist/main.js"]'],
   ['ehr-api', 'CMD ["dist/main.js"]'],
@@ -314,16 +314,19 @@ const dockerContracts = new Map([
   ['ocr-worker', 'CMD ["dist/main.js"]'],
   ['outreach-api', 'CMD ["dist/main.js"]'],
   ['event-dispatcher', 'CMD ["dist/main.js"]'],
+  ['support-api', 'CMD ["dist/main.mjs"]'],
 ])
 for (const [directory, command] of dockerContracts) {
   const dockerfile = await readFile(join(repository, 'services', directory, 'Dockerfile'), 'utf8')
   assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/)
   assert.match(dockerfile, /npm ci/)
-  assert.ok(dockerfile.includes(`FROM ${distrolessNodeRuntime} AS runtime`),
-    `${directory} Dockerfile must use the pinned Distroless final runtime`)
-  const runtime = dockerfile.slice(dockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
+  // Q304 A: the final runtime is the reviewed node-runtime base (pinned Distroless Node
+  // less libssl3t64, libzstd1 and zlib1g); verify-node-runtime-base.mjs holds it exactly.
+  const runtime = nodeRuntimeStage(directory, dockerfile, 'runtime')
+  assert.ok(dockerfile.endsWith(runtime), `${directory} Dockerfile must end with the runtime stage`)
   assert.match(runtime, /USER 65532:65532/)
-  assert.ok(runtime.includes(command), `${directory} Dockerfile has the wrong production command`)
+  assert.deepEqual(dockerfileInstructions(directory, runtime).filter(each => each.keyword === 'CMD').map(each => each.text), [command],
+    `${directory} Dockerfile has the wrong production command`)
 }
 
 process.stdout.write(JSON.stringify({
