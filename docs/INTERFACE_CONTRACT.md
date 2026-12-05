@@ -14524,7 +14524,7 @@ then the database.
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
 | 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark of a version that was entered in error |
 | 409 | `RESULT_NOT_DISCUSSED` | This result is not marked as discussed | a withdrawal with no active mark on that version |
-| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state |
+| 409 | `RESULT_DISCUSSION_CHANGED` | The mark on this result was changed after this request; reload it | a repeated request whose event is no longer the version's current state, or a repeated mark whose version a later released version (for a routed result, one reported back) has replaced |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | The Idempotency-Key was used for another request | the key was used for another request |
 | 503 | `IDENTITY_SERVICE_UNAVAILABLE` | The service could not complete the request. | Identity could not be reached |
 | 503 | `LAB_SERVICE_UNAVAILABLE` | The service could not complete the request. | anything else; the database's text is never sent. Before 0179 is applied, the list answers this (its function is not there); a mark or a withdrawal is refused earlier, by the guard's 403 `PERMISSION_DENIED` |

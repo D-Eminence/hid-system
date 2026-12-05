@@ -2080,6 +2080,26 @@ select pg_temp.lrd_case('R14c correction pending: the patient gate counts the v1
 select pg_temp.as_staff(1);
 select pg_temp.lrd_case('R14b correction pending: v2 not released', 'P0001 RESULT_NOT_RELEASED',
   pg_temp.mark(11, 2, 'lrd-key-0017-record', repeat('c', 64)));
+-- Once that correction is released, a replay of R14a's mark of v1 would claim a mark the patient chat no longer
+-- honours (D-E): refused, as a replay after a withdrawal is (the backend review of #404, minor). The same on the
+-- routed path once v2 is reported back. Rolled back.
+select pg_temp.lrd_case('R14d before the correction is released, a replay of R14a''s mark answers its event', 'ok',
+  pg_temp.lrd_q(pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), '(1,discussed,t,t)'));
+savepoint corrected;
+select pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.mark(15, 1, 'lrd-key-0027-record', repeat('d', 64)),
+  '(1,discussed,t,f)'), true) as q179_routed_marked \gset
+set local session_replication_role = replica;
+select pg_temp.lrd_release(11, 2);
+select pg_temp.lrd_report(15, 'released', 2);
+set local session_replication_role = origin;
+select pg_temp.expect('R14e a replay of a v1 mark once v2 is released (local) or reported back (routed, v1 of result 15 '
+  || 'marked first): refused, never "discussed"; a new mark of v1 is a changed version',
+  'ok | P0001 RESULT_DISCUSSION_CHANGED | P0001 RESULT_DISCUSSION_CHANGED | P0001 RESULT_VERSION_CHANGED',
+  :'q179_routed_marked' || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0016-record', repeat('c', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(15, 1, 'lrd-key-0027-record', repeat('d', 64)), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(11, 1, 'lrd-key-0028-record', repeat('c', 64)), false));
+rollback to savepoint corrected;
 select pg_temp.lrd_case('R15 invalidated', 'P0001 RESULT_ENTERED_IN_ERROR',
   pg_temp.mark(12, 1, 'lrd-key-0018-record', repeat('c', 64)));
 select pg_temp.lrd_case('R16a routed: the ordering facility marks a released report', 'ok',

@@ -359,7 +359,8 @@
 --      RESULT_NOT_FOUND, P0001 RESULT_VERSION_CHANGED, RESULT_NOT_RELEASED,
 --      RESULT_ENTERED_IN_ERROR (record), RESULT_NOT_DISCUSSED (withdraw) and
 --      RESULT_DISCUSSION_CHANGED (a repeated request whose event is no
---      longer the version's current state). The record command checks the
+--      longer the version's current state, or, for a mark, whose version a
+--      later released version has replaced: D-E). The record command checks the
 --      local path's version against the result's last released version (the
 --      one the list and the patient gate use), not
 --      lab.results.current_version, which moves to a correction before it
@@ -1736,8 +1737,10 @@ begin
    limit 1;
   -- 9. A repeated request, looked up again under the lock (a duplicate sent
   -- while the first was in flight finds it now): its event, while that is still
-  -- the version's state; after a later withdrawal the replay would claim a mark
-  -- the patient chat no longer honours.
+  -- the version's state and the version is still the last released one (on the
+  -- routed path, the last reported back); after a later withdrawal, or once a
+  -- later version is released, the replay would claim a mark the patient chat
+  -- no longer honours (D-E).
   if v_prior.id is null then
     select * into v_prior
       from lab.result_discussion_events prior_event
@@ -1751,7 +1754,11 @@ begin
     end if;
   end if;
   if v_prior.id is not null then
-    if v_latest.kind is distinct from 'discussed' then
+    if v_latest.kind is distinct from 'discussed'
+       or (not v_target.routed and exists (select 1 from lab.result_releases released
+                                            where released.result_id = p_result_id
+                                              and released.result_version > p_result_version))
+       or (v_target.routed and v_target.current_version > p_result_version) then
       raise exception using errcode = 'P0001', message = 'RESULT_DISCUSSION_CHANGED';
     end if;
     return query select v_prior.id, v_prior.event_no, 'discussed'::text, v_prior.occurred_at, v_finished, true;
@@ -1783,7 +1790,7 @@ begin
 end
 $$;
 comment on function lab.record_result_discussion(uuid, uuid, bigint, text, text) is
-  '0179: marks one released Lab result version (the last released one) as discussed with the patient (D-A to D-F). 42501 LAB_CONTEXT_REQUIRED, PURPOSE_OF_USE_REQUIRED, PERMISSION_DENIED (lab.result.discuss), PATIENT_ACCESS_DENIED (direct-care write_records); 22023 RESULT_DISCUSSION_INVALID; P0001 IDEMPOTENCY_KEY_REUSED, RESULT_VERSION_CHANGED, RESULT_NOT_RELEASED, RESULT_ENTERED_IN_ERROR, RESULT_DISCUSSION_CHANGED (a repeated request whose mark was withdrawn since); P0002 RESULT_NOT_FOUND. A repeated request or a version already discussed answers the existing mark with replayed true.';
+  '0179: marks one released Lab result version (the last released one) as discussed with the patient (D-A to D-F). 42501 LAB_CONTEXT_REQUIRED, PURPOSE_OF_USE_REQUIRED, PERMISSION_DENIED (lab.result.discuss), PATIENT_ACCESS_DENIED (direct-care write_records); 22023 RESULT_DISCUSSION_INVALID; P0001 IDEMPOTENCY_KEY_REUSED, RESULT_VERSION_CHANGED, RESULT_NOT_RELEASED, RESULT_ENTERED_IN_ERROR, RESULT_DISCUSSION_CHANGED (a repeated request whose mark was withdrawn, or whose version a later released version replaced, since); P0002 RESULT_NOT_FOUND. A repeated request or a version already discussed answers the existing mark with replayed true.';
 
 create function lab.withdraw_result_discussion(p_patient_id uuid, p_result_id uuid, p_result_version bigint,
   p_reason_code text, p_reason text, p_idempotency_key text, p_request_sha256 text)
@@ -2206,7 +2213,7 @@ begin
         'TABLE(result_id uuid, released_version bigint, finished_visit boolean, discussed boolean)', 'd048306b0d0726e516ffb008c56b83ea'),
       ('lab.record_result_discussion(uuid,uuid,bigint,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
-        || 'finished_visit boolean, replayed boolean)', '5343f544099ae85ce28e0e58fda928c4'),
+        || 'finished_visit boolean, replayed boolean)', 'b17f1b52ffb92101abc9461f18cbd2a2'),
       ('lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)', true, 'v', 'plpgsql',
         'TABLE(event_id uuid, event_no integer, state text, occurred_at timestamp with time zone, '
         || 'finished_visit boolean, replayed boolean)', 'bd89987538538787964d6a3e50f7bcc8'),
