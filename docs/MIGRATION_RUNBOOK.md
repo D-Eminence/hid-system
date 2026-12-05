@@ -524,7 +524,9 @@ role bootstrap, which otherwise fails (42883).
 
 0179 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
 results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
-roles. It ships in a release of its own, after 0165-0169, then lab-api (its patient query needs 0179's gate; before
+roles. It ships in a release of its own, after release J's files (0165-0174), following ID-8b's 0173, whose consent
+gate it depends on (0179 applies with the gate as 0001-0154 and 0166 leave it, or as 0173 replaces it, and no other;
+if 0173 is renumbered its body's md5 changes, and 0179's pin moves with it), then lab-api (its patient query needs 0179's gate; before
 0179 that query fails and the patient chat treats Lab as unavailable), then ehr-api, then the health website.
 
 **Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician

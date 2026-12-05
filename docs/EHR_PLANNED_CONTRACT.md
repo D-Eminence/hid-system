@@ -4124,7 +4124,7 @@ Release C (lane D). Size **L**:
 Akos items:
 - none; owner question Q24 b (the clinician's "Discussed with the patient" mark, for the health website's results screen, health#366)
 
-Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after 0165-0169. The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
+Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after release J's files (0165-0174), following ID-8b's 0173, whose consent gate it depends on (a merged record's results can be listed on the kept record's grant but not marked or withdrawn; 0179's header, D-C). The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
 
 Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. With 0179:
 - the patient chat reads a Lab result only from a finished visit (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);

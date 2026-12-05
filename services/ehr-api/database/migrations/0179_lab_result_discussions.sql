@@ -9,19 +9,24 @@
 -- 0107_lab_result_discussions.sql (f11044c6; "#177's 0107" below, not
 -- staging's 0107), changed as the note and the addendum say (CHANGES,
 -- below).
--- The number is a booking: the coordinator gives final numbers at each
--- release, in release order (lane D from 0165, in release J, after releases
--- H and I's 0155-0164; the later bookings 0178-0180 keep their numbers for
--- now: #258, 7376330388). No migration number appears inside a function
--- body, a policy, a trigger or a CHECK, so renumbering leaves every md5;
--- the messages, comments, the busy refusals and the audit rows' correlation
--- id carry it and are renamed with the file. This file requires 0001-0154
--- and 0166 (#346, names only, booked as 0156 until release J), and none of
--- releases H and I's 0155-0164 or lane D's 0165, 0167, 0168, 0169 or 0178:
--- it is built and measured on #346's head ab3c698e over staging 75fbc62a
--- (Release G: 0001-0154, and names-only there as 0156). It ships after
--- 0165-0169, in a release of its own (RELEASE, below). The declaration is
--- signed separately.
+-- The number is a booking: the coordinator gives the final number when the
+-- file ships (release J's order, #258 7424399546: lane D's 0165-0169, #397's
+-- 0170, SX-6's 0171, ID-8a's 0172 and ID-8b's 0173, CHW-1's 0174, then
+-- inpatient; lane D's 0178 and this file take their final numbers when they
+-- ship). No migration number appears inside a function body, a policy, a
+-- trigger or a CHECK, so renumbering leaves every md5 of this file's; the
+-- messages, comments, the busy refusals, the audit rows and the undo carry
+-- it and are renamed with the file (RENUMBERING, below). This file requires
+-- 0001-0154 and 0166 (#346, names only), and none of releases H and I's
+-- 0155-0164 or lane D's 0165, 0167, 0168, 0169 or 0178: it is built and
+-- measured on #346's head ab3c698e over staging 75fbc62a (Release G:
+-- 0001-0154, and names-only there as 0156). It ships after ID-8b (0173,
+-- #361) and depends on its gate: section 0 c accepts the consent gate as
+-- 0001-0154 and 0166 leave it, or as ID-8b (0173) replaces it, and D-C says
+-- what the commands do under ID-8b's gate. 0173's body names 0173 in its
+-- comments, so if 0173 is renumbered its md5 changes and this pin moves with
+-- it. Checked on release J's order (below). It ships in a release of its
+-- own (RELEASE, below). The declaration is signed separately.
 --
 -- Owner decisions (D-Eminence, in chat): Q24, 4 November 2026, "yes":
 -- build patient chat part 2 now: (a) Lab results reach the PATIENT chat only
@@ -46,6 +51,40 @@
 --       grant (identity.has_active_consent_grant, which never counts
 --       break-glass); listing needs read_records. Withdrawing needs the
 --       write grant too (owner question 4, below).
+--       Under ID-8b's gate (0173, before this file in release J; Ola's call
+--       of 5 December 2026 on the backend review of #404, M1, 7427580230):
+--       the gate answers a record merged into another (a live link: its
+--       identity.patient_merges row 'merged') on the kept record's grants,
+--       with the deny directives of both records, and a grant on the merged
+--       record itself opens nothing; write_records on a merged record holds
+--       only while app.merged_record_correction names it, which ehr-api sets
+--       inside its five named corrections alone. A mark or a withdrawal is
+--       none of them, and lab-api never sets it. So:
+--       - a merged record's result: the list, asked for that record, shows
+--         it on the kept record's read grant, as every read of a merged
+--         record; mark and withdraw answer PATIENT_ACCESS_DENIED, whoever
+--         holds a grant. Its marks stay as they were, and they reach no
+--         patient: a merged record has no login, and the kept record's
+--         patient chat never reads a merged record's results (ID-8b's Q3:
+--         the portal shows no linked rows; lab.patient_self_context is
+--         unchanged). After an undo of the merge they are that record's own
+--         again, on its own grants. A session that names the merged record
+--         as a correction (lab-api never does) is answered on the kept
+--         record's write grant, never on the merged record's own;
+--       - the kept record: mark, withdraw and list answer for its own results
+--         only, on its own grants, as before. They do not follow the link
+--         (as order routes do not, ID-8b's Q7): a merged record's result
+--         asked for by the kept record's id is RESULT_NOT_FOUND, and the
+--         list leaves it out, since no mark could bring it to the kept
+--         record's chat.
+--       So no clinician marks, withdraws or lists through a merge without
+--       the kept record's grant, and a merge makes nothing visible to
+--       another patient: a mark binds its result's own patient (the gate
+--       joins event.patient_id to the release's) and the gate answers only
+--       that patient's own session. If the owner lets the portal show
+--       linked rows, the gate, the list and the commands follow the link
+--       together, in a file of their own. The suite's section E runs this on
+--       release J's order.
 --   D-D a withdrawal names a reason code (marked_in_error,
 --       not_yet_discussed, wrong_patient, other) and a reason of 8-500
 --       characters. A clinician's reason text is stored only in
@@ -136,8 +175,8 @@
 --    any existing row of that code refuses, 55000); before, both roles'
 --    codes as 0001-0153 leave them, written out with their md5 (0150's
 --    form) and required as a subset, as 0155 does (0155, 0157 and 0164,
---    releases H and I, add doctor and clinician codes, and so do 0173 and
---    0177, which by the bookings ship before 0179); after, each role's codes
+--    releases H and I, add doctor and clinician codes; no release J file
+--    does, and a later file's would be accepted too); after, each role's codes
 --    are its codes before plus lab.result.discuss, and every other row of
 --    the role table is as before;
 --    three audit rows, one auth.permission.add and one
@@ -378,14 +417,14 @@
 -- foreign key to identity.patients. ID-8b finds clinical tables by their
 -- foreign keys to identity.patients, and every one must be on its "moved" or
 -- its "kept" list (the planned contract, ID-8b); this table is on "kept":
--- the events never move. The trade-off: if a merge rewrites the results'
--- patient, the gate's patient join (event.patient_id = result.patient_id)
--- drops the mark, which is the safe direction (the result is hidden until a
--- clinician marks it again), and the list loses the result's history until
--- an undo of the merge moves the results back. Under Rahman's B for ID-8b
--- (7192277109) nothing moves. ORD-11 keeps its foreign key too (0168; 0159 at
--- 5857690e); its notices follow the owner's A/B choice for ID-8b, and these
--- marks stay "kept", as decided on review.
+-- the events never move. ID-8b as built (0173, #361: the owner's "link
+-- with Ola's condition", 1 December 2026) moves nothing: results and marks
+-- stay on the record they were written on, and the merge is a link the
+-- consent gate reads (D-C says what the commands do with it). Had a merge
+-- rewritten the results' patient, the gate's patient join
+-- (event.patient_id = result.patient_id) would have dropped the mark, the
+-- safe direction. ORD-11 keeps its foreign key too (0168), and these marks
+-- stay "kept", as decided on review.
 --
 -- Old services on this schema: today's lab-api never calls the new
 -- functions; its staff and patient Lab queries read exactly as before (the
@@ -588,8 +627,10 @@
 -- transaction ...; nothing applied"). Any refusal or error inside one
 -- transaction applies nothing: there is no partial state.
 --
--- RELEASE. After 0165-0169, never in a release with them, at its final
--- number. 0179, then lab-api (its patient query calls
+-- RELEASE. After release J's files (0165-0174: lane D's 0165-0169, #397's
+-- 0170, SX-6's 0171, ID-8a's 0172, ID-8b's 0173, CHW-1's 0174), never in a
+-- release with them, at its final number; it follows ID-8b (0173) and
+-- depends on its gate (D-C; section 0 c). 0179, then lab-api (its patient query calls
 -- lab.patient_self_result_gates; before 0179 that query fails and the
 -- patient chat treats Lab as unavailable; lab-api's routes list, mark and
 -- withdraw), then ehr-api (it lets "_discussed" results through), then the
@@ -878,6 +919,27 @@
 -- this file reads but Billing's zz_billing_lab_work_item on lab.work_items
 -- (S2). The hold and the page measurements above are ab3c698e's, not
 -- measured again on the merge.
+-- Checked on release J's order (5 December 2026; the backend review of
+-- #404, M1): staging ed7cbf7b (release K), then each release J file at its
+-- PR's head and at the number release J gives it (0165 #347 21b72f53, 0166
+-- #346 a3d55351, 0167 #357 ce725358, 0168 #345 f225e8f1, 0169 #350
+-- 6329b3f9, 0170 #397 92ef6abf (its branch's 0165_admin_dashboard_counts.sql,
+-- renamed only), 0171 #349 6baa5311, 0172 and 0173 #361 02c16fb7, 0174
+-- #351 c6fac4c2; runtime-grants.sql each file's block in that order), then
+-- this file at 0179, with both appliers: the plan, the dry run, the apply
+-- (0179 after 0173's gate, e71c7b0e), the role bootstrap and its
+-- verification pass, 0 pending after, and the suite passes on it, pg_locks
+-- (A3), S2 (section 10) and ID-8b's cases (section E) included. Before
+-- section 0 c took 0173's body, the dry run stopped at this file: "0179: a
+-- function this migration relies on differs from 0001-0154 and 0166:
+-- identity.has_active_consent_grant(...) md5 e71c7b0e...". Inpatient
+-- (#343, claude/sprint-inpatient-backend 54cd2ab8) is not in that order: its
+-- first file (as 0175) stops on the gate 0173 replaces ("0170: these bodies
+-- are not as 0001-0151 left them:
+-- identity.has_active_consent_grant(...)"), and its admission charges file
+-- stops on Billing's bodies on staging alone; both are #343's to refresh.
+-- No release J file adds a doctor or clinician code, replaces a body this
+-- file pins, or changes a column or policy it pins.
 --
 -- 0. Preconditions (catalog reads only, no table opened; 55000, or 42501
 --    for privileges; nothing applied): a. 0001-0154 and 0166 (0166's two
@@ -975,27 +1037,30 @@ begin
                    and policy_row.polname = 'lab_work_items_patient_result_gate') then
     raise exception using errcode = '55000', message = '0179: already applied';
   end if;
-  -- c. The bodies relied on, as 0001-0154 and 0166 leave them (md5 of pg_proc.prosrc).
+  -- c. The bodies relied on, as 0001-0154 and 0166 leave them (md5 of pg_proc.prosrc); the consent gate as 0001-0154
+  -- and 0166 leave it, or as ID-8b (0173) replaces it, and no other body (D-C, under ID-8b's gate). 0173's body
+  -- names 0173 in its comments: renumbered, its md5 changes, and this pin moves with it.
   select string_agg(format('%s md5 %s', expected.proc, coalesce(md5(proc.prosrc), 'none (missing)')), '; ')
     into mismatch
     from (values
-      ('lab.patient_self_context(uuid)', '39aeca12d2c59b69877800a9a3a7c50b'),
-      ('ehr.patient_self_context(uuid)', '9878cfbd3dec68263d2e4bffc7cd9975'),
+      ('lab.patient_self_context(uuid)', array['39aeca12d2c59b69877800a9a3a7c50b']),
+      ('ehr.patient_self_context(uuid)', array['9878cfbd3dec68263d2e4bffc7cd9975']),
       ('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)',
-        '732d11892dd4e27e1ff9093ae3b7de5a'),
-      ('auth.membership_has_permission(text,uuid,uuid,text)', '65e3eaff93fe729fd5c5b986b80c9dd6'),
-      ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
-      ('platform.current_membership_id()', '641989704fea95f885fbc38c6feb5aa5'),
-      ('platform.current_facility_id()', 'c4a7c2989e83d9cedbf1f7b785a5aaed'),
-      ('platform.current_purpose_of_use()', '74f7f2ea17dbbe825f7cfe543ad3e83f'),
-      ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223'),
-      ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def'))
-         expected(proc, digest)
+        array['732d11892dd4e27e1ff9093ae3b7de5a', 'e71c7b0e27a5ec62c308043ca6ee0f0b']),
+      ('auth.membership_has_permission(text,uuid,uuid,text)', array['65e3eaff93fe729fd5c5b986b80c9dd6']),
+      ('platform.current_actor_subject()', array['cf14c2d4a16d44a79ea9dbef9dc79c2b']),
+      ('platform.current_membership_id()', array['641989704fea95f885fbc38c6feb5aa5']),
+      ('platform.current_facility_id()', array['c4a7c2989e83d9cedbf1f7b785a5aaed']),
+      ('platform.current_purpose_of_use()', array['74f7f2ea17dbbe825f7cfe543ad3e83f']),
+      ('platform.current_correlation_id()', array['48d3bf187101d33bfda51dac829aa223']),
+      ('platform.reject_mutation()', array['398738f39f6eebed2c54da5009495def']))
+         expected(proc, digests)
     left join pg_proc proc on proc.oid = to_regprocedure(expected.proc)
-   where proc.oid is null or md5(proc.prosrc) <> expected.digest;
+   where proc.oid is null or md5(proc.prosrc) <> all(expected.digests);
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = format('0179: a function this migration relies on differs from 0001-0154 and 0166: %s', mismatch);
+      message = format('0179: a function this migration relies on is not as 0001-0154 and 0166 leave it (the consent '
+        || 'gate: as 0001-0154 and 0166 leave it, or as ID-8b (0173) replaces it): %s', mismatch);
   end if;
   -- d. The columns read, with their types and NOT NULLs: the two code pairs nullable (0166), and the encounter's
   -- imported_paper_records boolean NOT NULL (0113), which D-F reads.
@@ -1307,8 +1372,8 @@ begin
         || 'auth.role_permissions); nothing applied';
   end if;
   -- Each role's codes as 0001-0153 leave them (0154 and 0166 add none), in byte order, each list's md5 joined by ','
-  -- (0150's form). Every code must still be held; codes a later file adds (0155, 0157 and 0164, on this tree, and
-  -- 0173 and 0177, which by the bookings ship before 0179, add doctor and clinician codes) are accepted, as 0155 does.
+  -- (0150's form). Every code must still be held; codes a later file adds (0155, 0157 and 0164 add doctor and
+  -- clinician codes; no release J file does) are accepted, as 0155 does.
   select string_agg(wanted.role_code, ', ' order by wanted.role_code) into mismatch
     from (values
       ('doctor', '9da3f7c9be69ae834e9f7a7555eb3e07',

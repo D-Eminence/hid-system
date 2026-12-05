@@ -14304,7 +14304,16 @@ the release. Nothing here is live until the owner signs the declaration that
 names the file. The database is 0179's header and `docs/MIGRATION_RUNBOOK.md`
 ("Before 0179"); this section is the services.
 
-Release order: after 0165-0169, in a release of its own. 0179, then lab-api
+Release order: after release J's files (0165-0174, #258 7424399546), in a
+release of its own. It follows ID-8b's 0173 and depends on its consent gate:
+0179 applies with the gate as 0001-0154 and 0166 leave it, or as 0173
+replaces it, and no other. Under ID-8b's gate a record merged into another
+(a live link) is read on the kept record's grants, and mark and withdraw on
+a merged record answer 403 `PATIENT_ACCESS_DENIED` (a write on a merged
+record holds only inside ehr-api's named corrections, and lab-api makes
+none); the kept record's list and commands see its own results only, and a
+merged record's result asked for by the kept record's id is 404
+`RESULT_NOT_FOUND` (0179's header, D-C). 0179, then lab-api
 (its patient query joins 0179's gate: before 0179 is applied that query
 fails and the patient chat treats Lab as unavailable; its three routes call
 0179's commands), then ehr-api, then the health website (health#366, after

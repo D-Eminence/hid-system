@@ -99,6 +99,14 @@
 --    policies that name the owner at migration time (0095's and its family,
 --    0061 to 0137; not 0179's) are re-pointed to the table's current owner
 --    inside its rolled-back savepoint first.
+-- E. ID-8b's gate (D-C under 0173; the backend review of #404, M1), where
+--    0173 is applied (the release J build): a merged record's result cannot
+--    be marked or withdrawn, whoever holds a grant, and its pre-merge mark
+--    stays; the list asked for the merged record answers on the kept
+--    record's grant only; a session naming it as a correction is answered on
+--    the kept record's write grant; the kept record's list, commands and own
+--    session see its own results only; after an undo of the merge the merged
+--    record's own grant works again.
 --
 -- Fixtures are inserted with session_replication_role = replica (no triggers
 -- or foreign-key checks; CHECK constraints still apply). Every data case then
@@ -543,6 +551,9 @@ savepoint removal;
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
 values ('0179_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
 \endif
+-- Another lane D file that builds on 0166 and is applied (ORD-6's groups file, on release J's build) is named too.
+select coalesce(string_agg(version || ', ', '' order by version), '') as q179_groups_file
+  from migration.schema_migrations where version like '%\_lab\_request\_groups.sql' \gset
 select pg_temp.outcome('select pg_temp.undo_0166_step_0a()') as q179_step0a_before \gset
 set local role :"q179_owner";
 select pg_temp.outcome('select pg_temp.remove_0179()') as q179_removed \gset
@@ -560,9 +571,11 @@ set local role :"q179_owner";
 reset role;
 select pg_temp.expect('A2 the removal: 0166''s step 0a stopped on 0179, then 0179 is out whole (its ledger row too) '
   || 'and step 0a passes; 0179 applies again exactly as the runner made it',
-  '55000 undo 0166: 0179_lab_result_discussions.sql needs 0166; undo it first, or do not undo 0166 | ok | '
-  || 'table none | functions 0 | policy 0 | permission 0 | role rows 0 | ok | 0 ledger row, 3 audit rows | '
-  || 'applied | as made',
+  '55000 undo 0166: ' || :'q179_groups_file' || '0179_lab_result_discussions.sql needs 0166; undo it first, or do not '
+  || 'undo 0166 | ok | table none | functions 0 | policy 0 | permission 0 | role rows 0 | '
+  || coalesce('55000 undo 0166: ' || nullif(rtrim(:'q179_groups_file', ', '), '') || ' needs 0166; undo it first, or do '
+              || 'not undo 0166', 'ok')
+  || ' | 0 ledger row, 3 audit rows | applied | as made',
   :'q179_step0a_before' || ' | ' || :'q179_removed' || ' | ' || :'q179_made_removed' || ' | ' || :'q179_step0a_after'
   || ' | ' || :'q179_removal_rows' || ' | ' || :'LAST_ERROR_MESSAGE' || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
@@ -574,7 +587,8 @@ delete from migration.schema_migrations where version = '0179_lab_result_discuss
 insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
 values ('0183_lab_result_discussions.sql', repeat('0', 64), 'lab-result-discussions suite', 1);
 select pg_temp.expect('A2 renumbered: 0166''s step 0a refuses on the file at another number, naming it',
-  '55000 undo 0166: 0183_lab_result_discussions.sql needs 0166; undo it first, or do not undo 0166',
+  '55000 undo 0166: ' || :'q179_groups_file' || '0183_lab_result_discussions.sql needs 0166; undo it first, or do not '
+  || 'undo 0166',
   pg_temp.outcome('select pg_temp.undo_0166_step_0a()'));
 rollback to savepoint removal_renumbered;
 
@@ -799,9 +813,35 @@ set local role :"q179_owner";
 \set QUIET off
 rollback to savepoint tamper;
 select pg_temp.expect('A4e a pinned body replaced (platform.current_facility_id)',
-  '55000 0179: a function this migration relies on differs from 0001-0154 and 0166: platform.current_facility_id()',
+  '55000 0179: a function this migration relies on is not as 0001-0154 and 0166 leave it (the consent gate: as '
+  || '0001-0154 and 0166 leave it, or as ID-8b (0173) replaces it): platform.current_facility_id()',
   -- The message ends with the md5 found.
   regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), ' md5 [0-9a-f]{32}$', ''));
+-- The consent gate: exactly two bodies pass, 0001-0154 and 0166's and ID-8b's 0173's (the release J build runs this
+-- suite after 0173, section E); any other refuses. The gate as this build has it, with one comment line more.
+savepoint tamper;
+select pg_temp.before_0179();
+select md5(prosrc) as q179_gate_md5 from pg_proc
+ where oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'::regprocedure \gset
+do $$ begin
+  execute regexp_replace(pg_get_functiondef('identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'
+                                              ::regprocedure),
+                         '\$function\$\s*$', E'-- A4e2: a body neither 0001-0154 and 0166 nor 0173 leave\n$function$');
+end $$;
+set local role :"q179_owner";
+\set ON_ERROR_STOP off
+:run0179
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint tamper;
+select pg_temp.expect('A4e2 the consent gate is the one 0001-0154 and 0166 leave (732d1189) or the one ID-8b''s 0173 '
+  || 'leaves (e71c7b0e), and any other body refuses',
+  'this build: 732d1189 or e71c7b0e | 55000 0179: a function this migration relies on is not as 0001-0154 and 0166 '
+  || 'leave it (the consent gate: as 0001-0154 and 0166 leave it, or as ID-8b (0173) replaces it): '
+  || 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)',
+  'this build: ' || case when :'q179_gate_md5' in ('732d11892dd4e27e1ff9093ae3b7de5a', 'e71c7b0e27a5ec62c308043ca6ee0f0b')
+                         then '732d1189 or e71c7b0e' else :'q179_gate_md5' end || ' | '
+  || regexp_replace(pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'), ' md5 [0-9a-f]{32}$', ''));
 savepoint tamper;
 select pg_temp.before_0179();
 insert into auth.permissions (code, description, active)
@@ -2813,11 +2853,166 @@ select pg_temp.expect('D2 the seal holds: a real facility''s doctor cannot list 
   '42501 PATIENT_ACCESS_DENIED | 42501 PATIENT_ACCESS_DENIED',
   :'q179_qa_real_doctor' || ' | ' || :'q179_qa_real_patient');
 
+-- E. ID-8b's gate (D-C under 0173: Ola's call of 5 December 2026 on the backend review of #404, M1, 7427580230). Only
+-- where 0173's gate is in place (its body, e71c7b0e, and 0172's identity.patient_merges): the release J build, which
+-- applies 0165-0174 at release J's numbers and then this file (on a build without 0173 the section says so and runs no
+-- case). Fixtures, as the suite owner: patient PS (4), the merged record (no login, status merged, as 0173's approve
+-- leaves it), with two released results from finished visits at FA, 41 (marked by staff 1 before the merge, on PS's
+-- own grant) and 42 (unmarked); patient PT (5), the kept record, with its own login and session and result 43; the
+-- link, an identity.patient_merges row 'merged' from PS to PT. Grants (direct care): staff 1 write on PT and on PS
+-- (the grant on PS, which 0173's approve revokes, kept here to show it opens nothing), staff 5 read on PT, staff 3
+-- write on PS only. As hid_lab_runtime, with the app.* settings as lab-api sets them:
+-- E1-E3 the merged record: mark and withdraw refused, whoever holds a grant, and the pre-merge mark stays; the list,
+--       asked for PS, answers on PT's grant (write or read) with PS's results only, and a grant on PS alone opens
+--       nothing;
+-- E4    a session that names PS as a correction (app.merged_record_correction, which lab-api never sets): the mark is
+--       answered on PT's write grant, never on PS's own, and not on PT's read grant;
+-- E5-E6 the kept record: the list shows PT's own results only; a merged record's result asked for by PT's id is not
+--       found; PT's own result is marked and withdrawn as before;
+-- E7    PT's own session: the gate answers PT's own results only, never PS's, marked or not; and PS has no session;
+-- E8    after an undo of the merge (the row 'undone', PS active again, as 0173's undo leaves them): PS's own grant
+--       withdraws the pre-merge mark.
+select to_regclass('identity.patient_merges') is not null
+       and coalesce((select md5(prosrc) = 'e71c7b0e27a5ec62c308043ca6ee0f0b' from pg_proc
+                       where oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'
+                                     ::regprocedure), false) as q179_merge_link \gset
+\if :q179_merge_link
+savepoint merge_link;
+set local session_replication_role = replica;
+insert into auth.accounts (id, subject, email, display_name, status)
+values (pg_temp.lrd_id(1003, 15), 'synthetic:lrd-15', 'lrd-15@example.invalid', 'Discussion Suite 15', 'active');
+insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, gender, dob, status) values
+  (pg_temp.lrd_id(1006, 4), null, 'HID-LRDPATS', 'Unknown', 'Fictional', 'Unknown Fictional', 'female', '1990-04-04',
+   'active'),
+  (pg_temp.lrd_id(1006, 5), pg_temp.lrd_id(1003, 15), 'HID-LRDPATT', 'Ebele', 'Fictional', 'Ebele Fictional',
+   'female', '1990-04-04', 'active');
+insert into auth.sessions (id, account_id, family_id, refresh_token_sha256, access_jti, account_token_version,
+  authentication_method, issued_at, expires_at, absolute_expires_at, session_kind, patient_id)
+values (pg_temp.lrd_id(1007, 5), pg_temp.lrd_id(1003, 15), pg_temp.lrd_id(1007, 5),
+  md5('lrd-session-5') || md5('lrd-session-5'), gen_random_uuid(), 1, 'password', clock_timestamp() - interval '1 minute',
+  clock_timestamp() + interval '1 hour', clock_timestamp() + interval '2 hours', 'patient', pg_temp.lrd_id(1006, 5));
+insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope,
+  status, reason, starts_at, expires_at, break_glass, purpose_of_use)
+select pg_temp.lrd_id(1008, g.n), pg_temp.lrd_id(1006, g.patient), pg_temp.lrd_id(1004, g.staff),
+       pg_temp.lrd_id(1003, g.staff), pg_temp.lrd_id(1005, g.staff), pg_temp.lrd_id(1002, 1), g.scope, 'active',
+       'Synthetic discussion suite grant', clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 day',
+       false, 'direct-care'
+  from (values (21, 5, 1, 'write_records'), (22, 4, 1, 'write_records'), (23, 5, 5, 'read_records'),
+               (24, 4, 3, 'write_records')) g(n, patient, staff, scope);
+select pg_temp.lrd_chain(41, 4, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
+select pg_temp.lrd_chain(42, 4, 1, 1, 'completed', 'active', null, 1, 1, 'critical_candidate', false, 'Potassium');
+select pg_temp.lrd_chain(43, 5, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
+set local session_replication_role = origin;
+-- Before the merge: staff 1 marks PS's result 41 on PS's own grant.
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('E0 before the merge: staff 1 marks PS''s result 41 on PS''s own grant', 'ok',
+  pg_temp.lrd_q(pg_temp.mark(41, 1, 'lrd-e-key-0001-premerge', repeat('e', 64), 4), '(1,discussed,t,f)'));
+-- The link, as 0173's approve leaves it: the merge row 'merged' (decided by staff 3, not the member who asked), PS's
+-- status merged.
+reset role;
+set local session_replication_role = replica;
+insert into identity.patient_merges (id, facility_id, source_patient_id, target_patient_id, requested_by_account_id,
+  requested_by_membership_id, reason, status, version, request_idempotency_key, request_sha256, decided_by_account_id,
+  decided_by_membership_id, decided_at, decision_idempotency_key, decision_request_sha256, merged_at, undo_until)
+values (pg_temp.lrd_id(1041, 1), pg_temp.lrd_id(1002, 1), pg_temp.lrd_id(1006, 4), pg_temp.lrd_id(1006, 5),
+  pg_temp.lrd_id(1003, 1), pg_temp.lrd_id(1005, 1), 'Synthetic duplicate record', 'merged', 2,
+  'lrd-e-merge-request-0001', repeat('f', 64), pg_temp.lrd_id(1003, 3), pg_temp.lrd_id(1005, 3), clock_timestamp(),
+  'lrd-e-merge-approve-0001', repeat('f', 64), timestamptz '2026-12-01 09:00+00',
+  timestamptz '2026-12-01 09:00+00' + interval '30 days');
+update identity.patients set status = 'merged' where id = pg_temp.lrd_id(1006, 4);
+set local session_replication_role = origin;
+-- E1-E3. The merged record.
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('E1 a merged record''s result: mark refused (write on a merged record outside a named '
+  || 'correction), though staff 1 holds write grants on both records', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.mark(42, 1, 'lrd-e-key-0002-mark', repeat('e', 64), 4), false);
+select pg_temp.lrd_case('E2 a merged record''s pre-merge mark: withdraw refused the same way', '42501 PATIENT_ACCESS_DENIED',
+  pg_temp.withdraw(41, 1, 'marked_in_error', 'Fictional withdrawal on a merged record', 'lrd-e-key-0003-withdraw',
+    repeat('e', 64), 4), false);
+select pg_temp.lrd_case('E2b the pre-merge mark stays, the only event on result 41',
+  'ok', pg_temp.lrd_q(format('select e.event_no || '':'' || e.kind || '':'' || e.actor_kind from lab.result_discussion_events e '
+    || 'where e.result_id = %L', pg_temp.r(41)), '(1:discussed:staff)'), true, null);
+select pg_temp.lrd_case('E3 the list asked for the merged record, on the kept record''s write grant: its own results, '
+  || 'with the pre-merge mark',
+  'ok', pg_temp.lrd_q(pg_temp.list_rows('l.result_id = ' || quote_literal(pg_temp.r(41))
+    || ' or l.result_id = ' || quote_literal(pg_temp.r(42)) || ' as known, l.test_name, coalesce(l.discussion_state, ''none'')',
+    4), '(t,Haemoglobin,discussed)|(t,Potassium,none)'));
+select pg_temp.as_staff(5);
+select pg_temp.expect('E3b the list asked for the merged record, on the kept record''s read grant: the same rows; '
+  || 'mark refused', 'ok | 42501 PATIENT_ACCESS_DENIED',
+  pg_temp.lrd_try('hid_lab_runtime', pg_temp.lrd_q(pg_temp.list_rows('l.result_id', 4),
+    format('(%s)|(%s)', least(pg_temp.r(41), pg_temp.r(42)), greatest(pg_temp.r(41), pg_temp.r(42)))), true)
+  || ' | ' || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(42, 1, 'lrd-e-key-0004-mark', repeat('e', 64), 4), false));
+select pg_temp.as_staff(3);
+select pg_temp.expect('E3c a grant on the merged record alone (staff 3) opens nothing: list, mark and withdraw refused',
+  '42501 PATIENT_ACCESS_DENIED | 42501 PATIENT_ACCESS_DENIED | 42501 PATIENT_ACCESS_DENIED',
+  pg_temp.lrd_try('hid_lab_runtime', pg_temp.list_rows('l.result_id', 4), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(42, 1, 'lrd-e-key-0005-mark', repeat('e', 64), 4), false) || ' | '
+  || pg_temp.lrd_try('hid_lab_runtime', pg_temp.withdraw(41, 1, 'marked_in_error', 'Fictional withdrawal on a merged record',
+       'lrd-e-key-0006-withdraw', repeat('e', 64), 4), false));
+-- E4. A session that names PS as a correction (ehr-api's five named corrections do; lab-api never does).
+select pg_temp.as_staff(1);
+select set_config('app.merged_record_correction', pg_temp.lrd_id(1006, 4)::text, true);
+select pg_temp.lrd_case('E4 named as a correction: the mark is answered on the kept record''s write grant (staff 1)',
+  'ok', pg_temp.lrd_q(pg_temp.mark(42, 1, 'lrd-e-key-0007-mark', repeat('e', 64), 4), '(1,discussed,t,f)'),
+  false);
+select pg_temp.as_staff(5);
+select set_config('app.merged_record_correction', pg_temp.lrd_id(1006, 4)::text, true);
+select pg_temp.lrd_case('E4b named as a correction: not on the kept record''s read grant (staff 5)',
+  '42501 PATIENT_ACCESS_DENIED', pg_temp.mark(42, 1, 'lrd-e-key-0008-mark', repeat('e', 64), 4), false);
+select pg_temp.as_staff(3);
+select set_config('app.merged_record_correction', pg_temp.lrd_id(1006, 4)::text, true);
+select pg_temp.lrd_case('E4c named as a correction: never on the merged record''s own grant (staff 3)',
+  '42501 PATIENT_ACCESS_DENIED', pg_temp.mark(42, 1, 'lrd-e-key-0009-mark', repeat('e', 64), 4), false);
+select set_config('app.merged_record_correction', '', true);
+-- E5-E6. The kept record.
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('E5 the kept record''s list: its own result only, not the merged record''s',
+  'ok', pg_temp.lrd_q(pg_temp.list_rows('l.result_id', 5), '(' || pg_temp.r(43) || ')'));
+select pg_temp.expect('E5b a merged record''s result asked for by the kept record''s id: not found, to mark or '
+  || 'to withdraw', '(P0002 RESULT_NOT_FOUND) | (P0002 RESULT_NOT_FOUND)',
+  '(' || pg_temp.lrd_try('hid_lab_runtime', pg_temp.mark(42, 1, 'lrd-e-key-0010-mark', repeat('e', 64), 5), false)
+  || ') | (' || pg_temp.lrd_try('hid_lab_runtime', pg_temp.withdraw(41, 1, 'wrong_patient', 'Fictional withdrawal by the kept record',
+       'lrd-e-key-0011-withdraw', repeat('e', 64), 5), false) || ')');
+select pg_temp.lrd_case('E6 the kept record''s own result: marked as before',
+  'ok', pg_temp.lrd_q(pg_temp.mark(43, 1, 'lrd-e-key-0012-mark', repeat('e', 64), 5), '(1,discussed,t,f)'));
+-- E7. PT's own session.
+select pg_temp.as_patient(5);
+select pg_temp.lrd_case('E7 the kept record''s own session: its own result, discussed; the merged record''s results '
+  || '(41 marked, 42 not) give no row',
+  'ok', pg_temp.lrd_q(format('select g.result_id || '':'' || g.released_version || '':'' || g.finished_visit || '':'' '
+    || '|| g.discussed from lab.patient_self_result_gates(%L, array[%L, %L, %L]::uuid[]) g', pg_temp.lrd_id(1006, 5),
+    pg_temp.r(41), pg_temp.r(42), pg_temp.r(43)), '(' || pg_temp.r(43) || ':1:true:true)'));
+select pg_temp.lrd_case('E7b the kept record''s own session asking for the merged record: no row',
+  'ok', pg_temp.lrd_q(format('select count(*) from lab.patient_self_result_gates(%L, array[%L, %L]::uuid[])',
+    pg_temp.lrd_id(1006, 4), pg_temp.r(41), pg_temp.r(42)), '(0)'));
+-- E8. After an undo of the merge, as 0173's undo leaves it (the row undone, PS active again).
+reset role;
+set local session_replication_role = replica;
+update identity.patient_merges
+   set status = 'undone', version = 3, undone_at = clock_timestamp(), undone_by_account_id = pg_temp.lrd_id(1003, 3),
+       undone_by_membership_id = pg_temp.lrd_id(1005, 3), undo_reason = 'Synthetic undo of the merge',
+       undo_idempotency_key = 'lrd-e-merge-undo-0001', undo_request_sha256 = repeat('f', 64)
+ where id = pg_temp.lrd_id(1041, 1);
+update identity.patients set status = 'active' where id = pg_temp.lrd_id(1006, 4);
+set local session_replication_role = origin;
+select pg_temp.as_staff(1);
+select pg_temp.lrd_case('E8 after an undo of the merge: PS''s own grant withdraws the pre-merge mark',
+  'ok', pg_temp.lrd_q(pg_temp.withdraw(41, 1, 'not_yet_discussed', 'Fictional withdrawal after the undo',
+    'lrd-e-key-0013-withdraw', repeat('e', 64), 4), '(2,withdrawn,t,f)'));
+reset role;
+select pg_temp.as_nobody();
+select pg_temp.lrd_outcome('section E (ID-8b''s gate)');
+rollback to savepoint merge_link;
+\else
+do $$ begin raise notice '0179 suite: section E (ID-8b''s gate) not run: 0173 is not applied on this build'; end $$;
+\endif
+
 -- 11. The outcome.
 select pg_temp.lrd_outcome('lab result discussion suite');
 do $$
 begin
-  raise notice '0179 lab result discussions suite: % part A, C and D cases passed', currval('pg_temp.q179_passed');
+  raise notice '0179 lab result discussions suite: % part A, C, D and E cases passed', currval('pg_temp.q179_passed');
 end $$;
 
 rollback;
