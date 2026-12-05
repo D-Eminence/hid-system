@@ -86,8 +86,9 @@
 -- replaces it (contract 16: a feature a later file brings).
 --
 -- Pins (measured on a copy of the live schema at 0164; confirm on live
--- e822557e before signing). md5 of pg_proc.prosrc, with SECURITY DEFINER and
--- volatility:
+-- e822557e before signing). md5 of pg_proc.prosrc, with SECURITY DEFINER,
+-- volatility and the function's settings (auth.*: search_path=auth, pg_temp;
+-- identity.*: search_path=pg_catalog, pg_temp; platform.*: none):
 --   platform.reject_mutation()                398738f39f6eebed2c54da5009495def  invoker, volatile
 --   platform.current_account_id()             b715ffe72856836d13ab16656fa6e94a  invoker, stable
 --   platform.current_actor_subject()          cf14c2d4a16d44a79ea9dbef9dc79c2b  invoker, stable
@@ -110,8 +111,9 @@
 --   the system/subject check, found by its definition (its name is
 --   generated; events_check2 on live), exactly one:
 --                            00e01007dbbeaae3cbdabec2d9602933
---   audit.authorize_platform_event() 41e4102669ab23df53ac4d73badc8a8c, and its
---   trigger audit_platform_authority (before insert, for each row, enabled).
+--   audit.authorize_platform_event() 41e4102669ab23df53ac4d73badc8a8c (definer,
+--   search_path=audit, auth, pg_temp), and its trigger
+--   audit_platform_authority (before insert, for each row, enabled).
 -- The columns the functions read or write, by name and type: auth.accounts
 -- (id, subject, email, status, disabled_until, created_at), the account_id of
 -- auth.account_roles, identity.staff, identity.staff_facility_memberships and
@@ -180,7 +182,8 @@
 --       identity.staff_facility_memberships and insert into audit.events.
 -- 2. T1-T9, F1, F2, the seeds and the grants.
 -- 3. Post-checks: schema partner holds exactly the nine tables (their row and
---    array types, their indexes) and the 52 functions; each table is a plain
+--    array types, their indexes, whose names and definitions are pinned by one
+--    md5) and the 52 functions; each table is a plain
 --    table of the applier, row level security enabled and forced, every ACL
 --    entry the owner's, exactly the one policy (permissive, for all, to
 --    PUBLIC, USING equal to WITH CHECK, its md5); the constraints of the nine
@@ -246,7 +249,7 @@ declare
     || 'master partner.lead.write,master partner.report.read,master partner.self.read,master partner.self.write,'
     || 'master partner.team.invite,master partner.team.read,master partner.team.write';
   -- Agreement v1.0 (Q-O6 A). A placeholder until the owner supplies the hub's text with its placeholders; then the
-  -- text below and agreement_sha change together.
+  -- text below and agreement_sha change together. Its first and last characters are not spaces (the body CHECK).
   agreement_body constant text := $body$# Aggregator Participation Agreement
 
 Version 1.0. Draft for Legal Review.
@@ -342,26 +345,33 @@ begin
         || 'there); nothing applied';
   end if;
 
-  -- c. The pins.
+  -- c. The pins: each function's body, SECURITY DEFINER, volatility and settings (its search_path, or none).
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def', false, 'v'),
-      ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a', false, 's'),
-      ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b', false, 's'),
-      ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223', false, 's'),
-      ('auth.account_id_for_subject(text)', '4678770cf6a210034740f09422fdfbaa', true, 's'),
-      ('auth.account_has_platform_permission(uuid,text)', '2145c72b864abf1b69d23d96265e5ba7', true, 's'),
-      ('identity.sealed_qa_account(uuid)', '2c19c76bff02b394097724f99e09fc9d', true, 's'),
-      ('identity.sealed_qa_ids(text)', '9c981f879f71bd5c21768a49d5eeb8c0', true, 's'),
-      ('identity.sealed_qa_recipient(text)', '7bb9434e607271d72c1e02f0961bce13', false, 'i'),
-      ('identity.sealed_qa_members_not_demo()', 'b306df4f70f9d207467cedbf75a5c7aa', true, 'v'),
-      ('identity.demo_members_never_qa()', '36d7fcc27e5c496a6b5dba46b4901386', true, 'v'),
-      ('identity.sealed_demo_account(uuid)', '16eae1d6c33b3bef793796cf66f1cdf6', true, 's')
-    ) expected(signature, body_md5, security_definer, volatility)
+      ('platform.reject_mutation()', '398738f39f6eebed2c54da5009495def', false, 'v', ''),
+      ('platform.current_account_id()', 'b715ffe72856836d13ab16656fa6e94a', false, 's', ''),
+      ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b', false, 's', ''),
+      ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223', false, 's', ''),
+      ('auth.account_id_for_subject(text)', '4678770cf6a210034740f09422fdfbaa', true, 's', 'search_path=auth, pg_temp'),
+      ('auth.account_has_platform_permission(uuid,text)', '2145c72b864abf1b69d23d96265e5ba7', true, 's',
+       'search_path=auth, pg_temp'),
+      ('identity.sealed_qa_account(uuid)', '2c19c76bff02b394097724f99e09fc9d', true, 's',
+       'search_path=pg_catalog, pg_temp'),
+      ('identity.sealed_qa_ids(text)', '9c981f879f71bd5c21768a49d5eeb8c0', true, 's', 'search_path=pg_catalog, pg_temp'),
+      ('identity.sealed_qa_recipient(text)', '7bb9434e607271d72c1e02f0961bce13', false, 'i',
+       'search_path=pg_catalog, pg_temp'),
+      ('identity.sealed_qa_members_not_demo()', 'b306df4f70f9d207467cedbf75a5c7aa', true, 'v',
+       'search_path=pg_catalog, pg_temp'),
+      ('identity.demo_members_never_qa()', '36d7fcc27e5c496a6b5dba46b4901386', true, 'v',
+       'search_path=pg_catalog, pg_temp'),
+      ('identity.sealed_demo_account(uuid)', '16eae1d6c33b3bef793796cf66f1cdf6', true, 's',
+       'search_path=pg_catalog, pg_temp')
+    ) expected(signature, body_md5, security_definer, volatility, settings)
    where not exists (select 1 from pg_proc proc
                       where proc.oid = to_regprocedure(expected.signature) and md5(proc.prosrc) = expected.body_md5
                         and proc.prosecdef = expected.security_definer
-                        and proc.provolatile::text = expected.volatility);
+                        and proc.provolatile::text = expected.volatility
+                        and coalesce(array_to_string(proc.proconfig, chr(10)), '') = expected.settings);
   if not exists (select 1 from pg_trigger trigger_row
                   where trigger_row.tgrelid = 'identity.sealed_qa_members'::regclass
                     and trigger_row.tgfoid = to_regprocedure('identity.sealed_qa_members_not_demo()')
@@ -370,7 +380,8 @@ begin
   end if;
   if mismatch is not null then
     raise exception using errcode = '55000',
-      message = 'earn1b: these functions are missing or not as 0001-0164 left them: ' || mismatch || '; nothing applied';
+      message = 'earn1b: these functions are missing or not as 0001-0164 left them (body, SECURITY DEFINER, volatility '
+        || 'or search_path): ' || mismatch || '; nothing applied';
   end if;
   select string_agg(expected.name, ', ' order by expected.name) into mismatch
     from (values ('audit_actor_type_ck', 'd630642d19ec60d7d0cfab2d90533dba'),
@@ -389,7 +400,8 @@ begin
   end if;
   if not exists (select 1 from pg_proc proc
                   where proc.oid = to_regprocedure('audit.authorize_platform_event()')
-                    and md5(proc.prosrc) = '41e4102669ab23df53ac4d73badc8a8c')
+                    and md5(proc.prosrc) = '41e4102669ab23df53ac4d73badc8a8c' and proc.prosecdef
+                    and proc.proconfig is not distinct from array['search_path=audit, auth, pg_temp'])
      or not exists (select 1 from pg_trigger trigger_row
                      where trigger_row.tgrelid = 'audit.events'::regclass
                        and trigger_row.tgname = 'audit_platform_authority' and trigger_row.tgtype = 7
@@ -600,7 +612,7 @@ begin
 
   -- T4 partner.invitations (never deleted).
   create table partner.invitations (
-    id uuid not null,
+    id uuid not null default gen_random_uuid(),
     member_id uuid not null,
     email text not null,
     token_hmac text not null,
@@ -675,7 +687,7 @@ begin
       and version ~ '^[0-9A-Za-z][0-9A-Za-z.-]*$'),
     constraint agreement_versions_sequence_ck check (sequence > 0),
     constraint agreement_versions_title_ck check (btrim(title) <> '' and title = btrim(title) and length(title) <= 200),
-    constraint agreement_versions_body_ck check (btrim(body_markdown) <> '')
+    constraint agreement_versions_body_ck check (btrim(body_markdown) <> '' and body_markdown = btrim(body_markdown))
   );
   comment on table partner.agreement_versions is
     'EARN-1 E2: the published versions of the partner agreement and which are active. Only the partner functions read '
@@ -1094,7 +1106,9 @@ begin
   -- audit (contract 12.1, "Who writes what"): partner.* actions as the system actor (no subject, no facility,
   -- membership, organization or patient; the account is the partner's, the accepting account for
   -- partner.invitation.accept, none for partner.invitation.open and partner.invitation.send-result); admin.partner.*
-  -- actions as the platform actor with its subject and account, purpose healthcare-operations (0064's checks).
+  -- actions as the platform actor with its subject and account, purpose healthcare-operations (0064's checks). The
+  -- row carries the request's correlation id, the one record_event writes on the command's events; without one the
+  -- command is refused (HP403 PARTNER_NOT_ALLOWED; identity-api always sets it), so the two never differ.
   create function partner.audit(action text, outcome text, resource_type text, resource_id uuid, details jsonb)
   returns void
   language plpgsql
@@ -1105,9 +1119,12 @@ begin
   declare
     v_action text := $1;
     v_details jsonb := coalesce($5, '{}'::jsonb);
-    v_correlation text := coalesce(platform.current_correlation_id(), 'partner-' || gen_random_uuid()::text);
+    v_correlation text := platform.current_correlation_id();
     v_account uuid;
   begin
+    if v_correlation is null then
+      raise exception using errcode = 'HP403', message = 'PARTNER_NOT_ALLOWED';
+    end if;
     if v_action is null or not (v_action like 'partner.%' or v_action like 'admin.partner.%')
        or $2 is null or $2 not in ('success', 'denied', 'failure')
        or $3 is null or $3 !~ '^[a-z][a-z-]{1,40}$' or jsonb_typeof(v_details) <> 'object' then
@@ -1131,8 +1148,9 @@ begin
   $fn$;
   revoke all on function partner.audit(text, text, text, uuid, jsonb) from public;
 
-  -- record_event: one partner.events row with the request's correlation id. Details are flat (contract 9: strings,
-  -- numbers, booleans and nulls) and a team event never carries a key ending in Kobo.
+  -- record_event: one partner.events row with the request's correlation id (without one the command is refused, as
+  -- partner.audit refuses it). Details are flat (contract 9: strings, numbers, booleans and nulls) and a team event
+  -- never carries a key ending in Kobo.
   create function partner.record_event(actor_kind text, actor_account_id uuid, actor_member_id uuid,
     scope_member_id uuid, scope_kind text, action text, entity_type text, entity_id uuid, details jsonb)
   returns uuid
@@ -1145,6 +1163,9 @@ begin
     v_details jsonb := coalesce($9, '{}'::jsonb);
     v_event uuid;
   begin
+    if platform.current_correlation_id() is null then
+      raise exception using errcode = 'HP403', message = 'PARTNER_NOT_ALLOWED';
+    end if;
     if jsonb_typeof(v_details) <> 'object'
        or exists (select 1 from jsonb_each(v_details) entry where jsonb_typeof(entry.value) in ('object', 'array')) then
       raise exception using errcode = '22023', message = 'PARTNER_EVENT_DETAILS_NOT_FLAT';
@@ -1522,11 +1543,17 @@ begin
          order by invitation_row.created_at desc, invitation_row.id desc limit 1 for update;
       end if;
     end if;
+    -- QA only (the flag off): a pair that matched an invitation that is not QA is 503, nothing written. A pair that
+    -- matched nothing answers as for an unknown address (nothing counted, no member named), so the answer never tells
+    -- whether an address has a pending invitation that is not QA.
     if v_invitation.id is not null then
       select member_row.member_type, member_row.full_name, member_row.is_qa into v_member
         from partner.members member_row where member_row.id = v_invitation.member_id;
       if $6 and not v_member.is_qa then
-        raise exception using errcode = 'HP503', message = 'PARTNER_UNAVAILABLE';
+        if v_matched then
+          raise exception using errcode = 'HP503', message = 'PARTNER_UNAVAILABLE';
+        end if;
+        v_invitation := null;
       end if;
     end if;
     if not v_matched then
@@ -1557,13 +1584,15 @@ begin
     else
       v_outcome := 'opened';
     end if;
-    -- The audit row names the invitation and its member when this call matched it or counted an attempt on it.
+    -- The audit row names the invitation and its member whenever this call reached one: it matched it, counted an
+    -- attempt on it, or found the address's pending invitation locked (contract 12.1). Only not_found with nothing
+    -- counted names none.
     v_details := jsonb_build_object('outcome', v_outcome, 'pair', case when v_link then 'link' else 'code' end);
-    if v_matched or v_counted then
+    if v_counted or v_outcome <> 'not_found' then
       v_details := v_details || jsonb_build_object('partnerMemberId', v_invitation.member_id);
     end if;
     perform partner.audit('partner.invitation.open', case when v_outcome = 'opened' then 'success' else 'denied' end,
-      'partner-invitation', case when v_matched or v_counted then v_invitation.id end, v_details);
+      'partner-invitation', case when v_counted or v_outcome <> 'not_found' then v_invitation.id end, v_details);
     if v_outcome <> 'opened' then
       return query select v_outcome, null::uuid, null::text, null::text, null::text, null::text, null::boolean,
                           null::timestamptz;
@@ -1717,7 +1746,10 @@ begin
 
   -- 6.2 #7 audit_refusal: one denied row after a command rolled back, with the refused request's actor (no actor
   -- check). The action is one of the 30 command actions (12.2 and section 10), all listed here so no later file
-  -- replaces this function; the resource type is partner- and the action's noun.
+  -- replaces this function; the resource type is partner- and the action's noun. partnerMemberId (contract 12.1): for
+  -- the three invitation actions identity-api calls as system:auth (open, accept, send-result), the member of the
+  -- invitation named as the resource; for another partner.* action, the acting partner's member; left out when there
+  -- is none.
   create function partner.audit_refusal(requested_action text, requested_code text, requested_resource_id uuid)
   returns void
   language plpgsql
@@ -1742,12 +1774,15 @@ begin
        or $2 is null or $2 !~ '^[A-Z][A-Z0-9_]{2,63}$' then
       raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED';
     end if;
-    if $1 like 'partner.%' then
+    if $1 in ('partner.invitation.open', 'partner.invitation.accept', 'partner.invitation.send-result') then
+      select invitation_row.member_id into v_member from partner.invitations invitation_row
+       where invitation_row.id = $3;
+    elsif $1 like 'partner.%' then
       select member_row.id into v_member from partner.members member_row
        where member_row.account_id = platform.current_account_id();
-      if v_member is not null then
-        v_details := v_details || jsonb_build_object('partnerMemberId', v_member);
-      end if;
+    end if;
+    if v_member is not null then
+      v_details := v_details || jsonb_build_object('partnerMemberId', v_member);
     end if;
     perform partner.audit($1, 'denied',
       'partner-' || split_part($1, '.', case when $1 like 'admin.%' then 3 else 2 end), $3, v_details);
@@ -2098,7 +2133,9 @@ begin
   revoke all on function partner.member_invite(jsonb, uuid, text, text, text, text, text) from public;
 
   -- 6.3 #15 member_update: the caller's own name, phone, state, city and address, or a direct agent's (with
-  -- partner.team.write). PATCH: requested_row_version is the If-Match value.
+  -- partner.team.write). PATCH: requested_row_version is the If-Match value. A replay answers only while the member
+  -- is still in that scope (an agent moved to another master, or made independent, is 404 to its old master, as for
+  -- a first call; contract 4.4).
   create function partner.member_update(requested_member_id uuid, requested_changes jsonb,
     requested_row_version bigint, requested_key text, requested_sha256 text)
   returns jsonb
@@ -2118,6 +2155,17 @@ begin
   begin
     v_replayed := partner.command_replay($4, $5, 'partner.member.update');
     if v_replayed is not null then
+      if not exists (select 1 from partner.members member_row
+                      where member_row.id = v_replayed
+                        and (member_row.id = v_caller
+                             or (member_row.parent_member_id = v_caller
+                                 and exists (select 1 from partner.role_grants grant_row
+                                               join partner.members caller_row
+                                                 on caller_row.member_type = grant_row.member_type
+                                              where caller_row.id = v_caller
+                                                and grant_row.code = 'partner.team.write')))) then
+        raise exception using errcode = 'HP404', message = 'MEMBER_NOT_FOUND';
+      end if;
       return partner.member_json(v_replayed, false)
         || jsonb_build_object('address', (select member_row.address from partner.members member_row
                                            where member_row.id = v_replayed), 'replayed', true);
@@ -2646,8 +2694,12 @@ begin
         raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "agentDisposition"}';
       end if;
     end if;
+    -- The member and (below) its agents are locked FOR NO KEY UPDATE, not FOR UPDATE: an agent's own write that holds
+    -- its row (member_update, agreement_accept) checks its foreign keys to its master FOR KEY SHARE, which FOR UPDATE
+    -- would block while this command waits for that agent: a deadlock. Writers still exclude each other, and the
+    -- hierarchy trigger's FOR SHARE still waits.
     perform pg_advisory_xact_lock(hashtextextended('hid-partner-ledger', 0));
-    select member_row.* into v_member from partner.members member_row where member_row.id = $1 for update;
+    select member_row.* into v_member from partner.members member_row where member_row.id = $1 for no key update;
     if not found then
       raise exception using errcode = 'HP404', message = 'MEMBER_NOT_FOUND';
     end if;
@@ -2711,7 +2763,7 @@ begin
       for v_agent in
         select agent_row.id from partner.members agent_row
          where agent_row.parent_member_id = v_member.id and agent_row.status = 'active'
-         order by agent_row.id for update
+         order by agent_row.id for no key update
       loop
         update partner.members agent_row
            set parent_member_id = v_new_master, row_version = agent_row.row_version + 1, updated_at = clock_timestamp()
@@ -2912,7 +2964,7 @@ begin
       select coalesce(max(version_row.sequence), 0) + 1 into v_sequence from partner.agreement_versions version_row;
       insert into partner.agreement_versions (version, sequence, title, effective_on, body_markdown,
         requires_reacceptance, is_active, published_by_account_id)
-      values ($1, v_sequence, btrim($2), $3, $4, $5, false, v_admin);
+      values ($1, v_sequence, btrim($2), $3, btrim($4), $5, false, v_admin);
       v_event := partner.record_event('platform', v_admin, null, null, 'team', 'agreement.published', 'agreement',
         null, jsonb_build_object('version', $1, 'sequence', v_sequence));
       perform partner.audit('admin.partner.agreement.publish', 'success', 'partner-agreement', null,
@@ -3351,7 +3403,7 @@ begin
                             order by constraint_row.conrelid::regclass::text collate "C",
                                      constraint_row.conname collate "C"))
         from pg_constraint constraint_row
-       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'db62b922452418c02ec76bc6d337967c'
+       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6'
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid::regclass::text = any (e2_tables) and not constraint_row.convalidated)
      or (select string_agg(constraint_row.conname || ' ' || constraint_row.confrelid::regclass::text || ' '
@@ -3361,6 +3413,18 @@ begin
             and constraint_row.confrelid::regclass::text <> all (e2_tables))
         is distinct from 'members_account_id_fkey auth.accounts r' then
     raise exception using errcode = '55000', message = 'earn1b: post-check failed: the constraints';
+  end if;
+  -- The indexes of the nine tables exactly as made (one md5 of their names and definitions), each valid: the unique
+  -- ones are the backstops of contract 5.2's uniqueness rules, the partial one on a member's pending invitation
+  -- among them.
+  if (select md5(string_agg(index_row.indexrelid::regclass::text || ' ' || pg_get_indexdef(index_row.indexrelid),
+                            chr(10) order by index_row.indexrelid::regclass::text collate "C"))
+        from pg_index index_row
+       where index_row.indrelid::regclass::text = any (e2_tables)) is distinct from 'c8d55e4d3348a3e1cd80a30f0d12f75e'
+     or exists (select 1 from pg_index index_row
+                 where index_row.indrelid::regclass::text = any (e2_tables)
+                   and not (index_row.indisvalid and index_row.indisready)) then
+    raise exception using errcode = '55000', message = 'earn1b: post-check failed: the indexes';
   end if;
   -- Exactly the 23 triggers (pg_trigger.tgtype: 1 for each row, 2 before, 4 insert, 8 delete, 16 update,
   -- 32 truncate), each with its function, its UPDATE OF columns (members_hierarchy only), no WHEN condition and no
@@ -3424,22 +3488,22 @@ begin
       ('partner.activity_list(integer,integer)', 's', 'c87632a798863cb5ceebcf725437622f'),
       ('partner.admin_acceptances_list(jsonb,integer,integer)', 's', '7a44adcb2580a48c368f52f3980bf259'),
       ('partner.admin_agreement_activate(text,text,text)', 'v', '8f843c03aa10a8f348a7cab4c81393b2'),
-      ('partner.admin_agreement_publish(text,text,date,text,boolean,text,text)', 'v', 'e81cdbd881227c3b4dc7d92f90f270a4'),
+      ('partner.admin_agreement_publish(text,text,date,text,boolean,text,text)', 'v', '244ffe1d56f76191f9308023b795e2b7'),
       ('partner.admin_agreements_list()', 's', '6844a6c358e3f559c8182369d77941a5'),
       ('partner.admin_caller(text)', 's', 'dac4e3e5d8d8b2db69fb367753fbb0fb'),
       ('partner.admin_events_list(jsonb,integer,integer)', 's', '9f04e1a9239e48faeb6fc8bb6621a914'),
       ('partner.admin_invitation_resend(uuid,text,uuid,text,text,text,boolean,text,text)', 'v', 'd6cb2c548d35855fb0ce9dfa101b02df'),
       ('partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)', 'v', '01f33f75ca79b5a088ef6a87bd45ce56'),
       ('partner.admin_member_get(uuid)', 's', 'c01c6c0ea3f5b73fb556df24a1640889'),
-      ('partner.admin_member_update(uuid,jsonb,bigint,text,text)', 'v', '9d5cd6a9b11fbe3cc43b9bca333be704'),
+      ('partner.admin_member_update(uuid,jsonb,bigint,text,text)', 'v', 'd5f409fd6609017153b0d63cbbf8c88a'),
       ('partner.admin_members_list(jsonb,integer,integer)', 's', 'ee88355ce9c9ae6eab900e8da66b68af'),
       ('partner.admin_settings_get()', 's', 'ed447518c19d87cc31138ec30b005c8a'),
       ('partner.admin_settings_put(jsonb,bigint,text,text)', 'v', '4cdf0a7572a23e209b006d78883c05fb'),
       ('partner.agreement_accept(text,text,text,text)', 'v', 'f749251ead0004126a50e914a0f1c5e0'),
       ('partner.agreement_current()', 's', '23820ff08e105ca1555a0cdb7b61d4aa'),
       ('partner.agreement_versions_guard()', 'v', '19bc4b8aacb5d92a5440739d943b5553'),
-      ('partner.audit(text,text,text,uuid,jsonb)', 'v', '36165395ba84cf0adfa9a17e5f464822'),
-      ('partner.audit_refusal(text,text,uuid)', 'v', '7856ab48005b74ffce830e9566747058'),
+      ('partner.audit(text,text,text,uuid,jsonb)', 'v', '35b0d86063ec83427be95fb7598d6e46'),
+      ('partner.audit_refusal(text,text,uuid)', 'v', '13866b6abdeda85032919400ec10b00c'),
       ('partner.body_sha256(text)', 'i', '4b096d5d002ab8eecf1f112f3e2034f4'),
       ('partner.caller(text,boolean)', 's', 'bf32e01680b2491773ff67dd7d419652'),
       ('partner.command_record(text,text,text,uuid)', 'v', '30bcdd4ff9c7b87aed402e682926e01d'),
@@ -3450,7 +3514,7 @@ begin
       ('partner.invitation_accept(uuid,uuid,text,boolean)', 'v', 'bb2ae87cd98d9e4a5d8e088d3ea2ee2a'),
       ('partner.invitation_email(uuid)', 's', '6ea8723adc1bb29e45461ddd531b193e'),
       ('partner.invitation_issue(uuid,uuid,uuid,uuid,text,text,text)', 'v', '9a2fd15fb757b172b51934548fe4d594'),
-      ('partner.invitation_open(uuid,text,text,text,text,boolean)', 'v', '4773059db008c6d57bfcb8a76fe525a2'),
+      ('partner.invitation_open(uuid,text,text,text,text,boolean)', 'v', 'd5876bc473926f238ab6a8ea9ce076fd'),
       ('partner.invitation_resend(uuid,text,uuid,text,text,text,text,text)', 'v', '8cb6c9aea5273b667b2f83e1d03f7887'),
       ('partner.invitation_send_result(uuid,boolean)', 'v', '81c61ab76c2edfff1b8484eb5f7991db'),
       ('partner.invitations_guard()', 'v', '6446782c564ad6f75c6a65af7866bf1d'),
@@ -3460,13 +3524,13 @@ begin
       ('partner.member_invite(jsonb,uuid,text,text,text,text,text)', 'v', 'c2e42096c62fb5b3509e30c5634cd7c5'),
       ('partner.member_json(uuid,boolean)', 's', '43714a648ed4eafa2ca31cee9d732e04'),
       ('partner.member_totals(uuid)', 's', '9693c2a083a9cecc34ff5c2543f2fa18'),
-      ('partner.member_update(uuid,jsonb,bigint,text,text)', 'v', '38318da39308877593904182d02fef82'),
+      ('partner.member_update(uuid,jsonb,bigint,text,text)', 'v', '13591e7184ff325ef7b74f15229188b9'),
       ('partner.members_guard()', 'v', 'c5fbe2da2efeaefda3e715dafd7f357c'),
       ('partner.members_hierarchy()', 'v', 'f35f4c6d2601d433f424d8a84db645be'),
       ('partner.members_list(jsonb,integer,integer)', 's', '890f7a791514e48cb879a06031332458'),
       ('partner.normalize_email(text)', 'i', 'c3ccb6e31143fba0db04c695576824b8'),
       ('partner.override_beneficiary(uuid,date)', 's', 'c07231aa86dbfec2b4d84928231a6090'),
-      ('partner.record_event(text,uuid,uuid,uuid,text,text,text,uuid,jsonb)', 'v', 'c30699f94f397ef9b5569a0c57a110f8'),
+      ('partner.record_event(text,uuid,uuid,uuid,text,text,text,uuid,jsonb)', 'v', '9407a03d161fbd30a9fe4a09af65024e'),
       ('partner.session_member(uuid)', 's', '78053a9842337d0b3f541c0fb4355268'),
       ('partner.team_performance()', 's', 'ccde6f7b8dc25ba0ba4c21c209f219fc'),
       ('partner.validate_rates()', 's', 'b100756ba6861f6cccbb57d0b4f3ffa9'),

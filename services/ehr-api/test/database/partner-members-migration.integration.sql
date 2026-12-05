@@ -8,8 +8,9 @@
 -- ownership cases need a superuser session and are skipped otherwise):
 --   1. busy refusals, first, before this transaction locks any table: a
 --      second session (dblink) writes auth.accounts (ROW EXCLUSIVE), holds it
---      as vacuum or analyze does (SHARE UPDATE EXCLUSIVE), or holds
---      auth.permissions (ACCESS EXCLUSIVE): E2 tries for about 5 seconds and
+--      as vacuum or analyze does (SHARE UPDATE EXCLUSIVE) or as an index build
+--      does (SHARE), or holds auth.permissions (ACCESS EXCLUSIVE): E2 tries
+--      for about 5 seconds and
 --      refuses with 55P03 "earn1b: ... stayed busy for 5 seconds; nothing
 --      applied; run the release again at a quieter time"; while this
 --      transaction holds another file's strong lock it refuses at once ("...
@@ -18,18 +19,21 @@
 --      file's replacements and with a later file's table beside it;
 --   3. E2 taken away for this transaction (it wrote no audit row, so its
 --      objects are all): the half states and the preconditions (E1 absent by
---      its objects, each pin family, the audit pins, a pinned column, the
---      ownership checks) refuse, nothing applied;
+--      each of its objects, every pinned body, SECURITY DEFINER and
+--      search_path, each audit pin, every pinned column, the ownership and
+--      privilege checks) refuse, nothing applied;
 --   4. E2 applies within its two declared locks, makes exactly its objects,
 --      seeds, policies, constraints, triggers, functions and grants, writes no
---      shared row, answers "already applied" again, and a missing piece is
---      not "already applied"; without hid_schema_test_runtime it grants to
+--      shared row, answers "already applied" again, and a missing piece (a
+--      function, a code, the settings row, version 1.0) is not "already
+--      applied"; without hid_schema_test_runtime it grants to
 --      hid_identity_runtime alone;
 --   5. the runtimes: identity-api's login role executes an entry point and
 --      nothing else of the schema; ehr-api's and pharmacy-api's execute
 --      nothing; a member of the owner reads no row;
---   6. the table rules: truncate, update and delete refused, the guards, the
---      hierarchy, the CHECKs, the event rules;
+--   6. the table rules: truncate, update and delete refused, each rule of the
+--      guards, the hierarchy, the CHECKs, the unique backstops, the event
+--      rules;
 --   7. the session and invitation functions as system:auth;
 --   8. the agreement gate and the agreement functions;
 --   9. the partner functions over a matrix of callers (masters, their agents,
@@ -37,9 +41,10 @@
 --      master, a QA master and agent, a platform admin with no member);
 --  10. the admin functions over the admin roles;
 --  11. idempotency of every write;
---  12. the audit rows' actors, and no name, address or phone in any audit row
---      or event;
---  13. the helpers override_beneficiary and the stand-ins.
+--  12. the audit rows' actors, no name, address or phone in any audit row or
+--      event, and no write without a correlation id;
+--  13. the helpers override_beneficiary and finance_member, and the
+--      stand-ins.
 -- Fictional people and addresses only; ids start e2.
 set plpgsql.variable_conflict = error;
 
@@ -193,6 +198,16 @@ select pg_temp.expect('1e auth.permissions held by another session: E2 tries for
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
   || pg_temp.made());
 select public.dblink_exec('e2_blocker', 'rollback') as ended \gset
+-- SHARE conflicts with E2's SHARE ROW EXCLUSIVE but not with SHARE: this case holds the lock mode itself.
+select public.dblink_exec('e2_blocker', 'begin') as began \gset
+select public.dblink_exec('e2_blocker', 'lock table auth.accounts in share mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:runE2
+select pg_temp.expect('1e auth.accounts held as an index build holds it (SHARE): E2 tries for 5 seconds, then refuses',
+  'busy refusal: stayed busy for 5 seconds | waited | ' || :'made_before_busy',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
+  || pg_temp.made());
+select public.dblink_exec('e2_blocker', 'rollback') as ended \gset
 select public.dblink_exec('e2_blocker', 'begin') as began \gset
 select public.dblink_exec('e2_blocker', 'lock table auth.accounts in access share mode') as blocked \gset
 select count(*) as blocked from public.dblink('e2_blocker', 'select 1 from auth.accounts limit 1 for update')
@@ -263,11 +278,23 @@ update auth.permissions set active = false where code = 'platform.partner.manage
 :runE2
 select pg_temp.expect('3e E1''s code inactive', :'e1_absent', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+update auth.permissions set active = false where code = 'platform.admin.access';
+:runE2
+select pg_temp.expect('3e platform.admin.access inactive', :'e1_absent', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+update auth.permissions set active = false where code = 'platform.partner.read';
+:runE2
+select pg_temp.expect('3e platform.partner.read inactive', :'e1_absent', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+update auth.permissions set active = false where code = 'platform.partner.ledger';
+:runE2
+select pg_temp.expect('3e platform.partner.ledger inactive', :'e1_absent', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
 drop schema partner;
 :runE2
 select pg_temp.expect('3e E1''s schema absent', :'e1_absent', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
-\set functions_refusal '55000 earn1b: these functions are missing or not as 0001-0164 left them: '
+\set functions_refusal '55000 earn1b: these functions are missing or not as 0001-0164 left them (body, SECURITY DEFINER, volatility or search_path): '
 select pg_temp.touch('platform.reject_mutation()');
 :runE2
 select pg_temp.expect('3f platform.reject_mutation changed', :'functions_refusal' || 'platform.reject_mutation(); nothing applied',
@@ -295,11 +322,56 @@ select pg_temp.expect('3f the QA seal''s demo trigger disabled',
   :'functions_refusal' || 'the trigger of identity.sealed_qa_members_not_demo(); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+do $$
+declare
+  signature text;
+begin
+  foreach signature in array array['platform.reject_mutation()', 'platform.current_account_id()',
+    'platform.current_actor_subject()', 'platform.current_correlation_id()', 'auth.account_id_for_subject(text)',
+    'auth.account_has_platform_permission(uuid,text)', 'identity.sealed_qa_account(uuid)', 'identity.sealed_qa_ids(text)',
+    'identity.sealed_qa_recipient(text)', 'identity.sealed_qa_members_not_demo()', 'identity.demo_members_never_qa()',
+    'identity.sealed_demo_account(uuid)'] loop
+    perform pg_temp.touch(signature);
+  end loop;
+end
+$$;
+:runE2
+select pg_temp.expect('3f every pinned body changed: each of the twelve is named',
+  :'functions_refusal' || 'auth.account_has_platform_permission(uuid,text), auth.account_id_for_subject(text), '
+  || 'identity.demo_members_never_qa(), identity.sealed_demo_account(uuid), identity.sealed_qa_account(uuid), '
+  || 'identity.sealed_qa_ids(text), identity.sealed_qa_members_not_demo(), identity.sealed_qa_recipient(text), '
+  || 'platform.current_account_id(), platform.current_actor_subject(), platform.current_correlation_id(), '
+  || 'platform.reject_mutation(); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+alter function identity.sealed_qa_ids(text) security invoker;
+alter function auth.account_has_platform_permission(uuid,text) reset search_path;
+alter function platform.current_correlation_id() set search_path = pg_catalog, pg_temp;
+:runE2
+select pg_temp.expect('3f a helper made SECURITY INVOKER, a search_path taken away, one added',
+  :'functions_refusal' || 'auth.account_has_platform_permission(uuid,text), identity.sealed_qa_ids(text), platform.current_correlation_id(); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
 \set audit_refusal '55000 earn1b: the audit constraints or the platform audit trigger are not as reviewed: '
 alter table audit.events drop constraint audit_platform_scope_ck;
 alter table audit.events add constraint audit_platform_scope_ck check (actor_type <> 'platform' or actor_account_id is not null) not valid;
 :runE2
 select pg_temp.expect('3g audit_platform_scope_ck replaced', :'audit_refusal' || 'audit_platform_scope_ck; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+alter table audit.events drop constraint audit_actor_type_ck, drop constraint audit_actor_facility_ck,
+  drop constraint audit_platform_scope_ck;
+alter table audit.events add constraint audit_actor_type_ck check (true) not valid,
+  add constraint audit_actor_facility_ck check (true) not valid, add constraint audit_platform_scope_ck check (true) not valid;
+:runE2
+select pg_temp.expect('3g each of the three named checks replaced: each is named',
+  :'audit_refusal' || 'audit_actor_facility_ck, audit_actor_type_ck, audit_platform_scope_ck; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+alter function audit.authorize_platform_event() reset search_path;
+:runE2
+select pg_temp.expect('3g audit.authorize_platform_event''s search_path taken away',
+  :'audit_refusal' || 'audit.authorize_platform_event() or its trigger audit_platform_authority; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 select conname as e2_system_check from pg_constraint
@@ -332,6 +404,31 @@ select pg_temp.expect('3h a pinned column gone',
   '55000 earn1b: these columns are missing or of another type: identity.patients.account_id; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+do $$
+declare
+  item text[];
+begin
+  foreach item slice 1 in array array[['auth.accounts', 'id'], ['auth.accounts', 'subject'], ['auth.accounts', 'email'],
+    ['auth.accounts', 'status'], ['auth.accounts', 'disabled_until'], ['auth.accounts', 'created_at'],
+    ['auth.account_roles', 'account_id'], ['identity.staff', 'account_id'],
+    ['identity.staff_facility_memberships', 'account_id'], ['identity.patients', 'account_id'],
+    ['identity.sealed_qa_members', 'member_kind'], ['identity.sealed_qa_members', 'member_id'],
+    ['audit.events', 'correlation_id'], ['audit.events', 'outcome'], ['audit.events', 'resource_id'],
+    ['audit.events', 'provenance'], ['audit.events', 'source_system'], ['audit.events', 'details']] loop
+    execute format('alter table %s rename column %I to %I', item[1], item[2], 'e2_suite_gone_' || item[2]);
+  end loop;
+end
+$$;
+:runE2
+select pg_temp.expect('3h every pinned column the audit checks do not name gone: each is named',
+  '55000 earn1b: these columns are missing or of another type: audit.events.correlation_id, audit.events.details, '
+  || 'audit.events.outcome, audit.events.provenance, audit.events.resource_id, audit.events.source_system, '
+  || 'auth.account_roles.account_id, auth.accounts.created_at, auth.accounts.disabled_until, auth.accounts.email, '
+  || 'auth.accounts.id, auth.accounts.status, auth.accounts.subject, identity.patients.account_id, '
+  || 'identity.sealed_qa_members.member_id, identity.sealed_qa_members.member_kind, identity.staff.account_id, '
+  || 'identity.staff_facility_memberships.account_id; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
 \if :e2_superuser
 reset role;
 alter schema partner owner to hid_schema_test_runtime;
@@ -355,6 +452,14 @@ set local role :"e2_owner";
 :runE2
 select pg_temp.expect('3i identity.patients owned by another role',
   '42501 earn1b: ' || :'e2_owner' || ' must own identity.patients, which hid_schema_test_runtime owns (the partner functions read or write it as their owner); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+revoke select on auth.account_roles from :"e2_owner";
+set local role :"e2_owner";
+:runE2
+select pg_temp.expect('3i the applier may not read auth.account_roles',
+  '42501 earn1b: ' || :'e2_owner' || ' may not read auth.accounts, auth.account_roles, identity.staff or identity.staff_facility_memberships, or insert into audit.events; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 \else
@@ -445,7 +550,7 @@ select pg_temp.expect('4j EXECUTE: the 29 entry points to exactly the two runtim
   (select string_agg(grantee || ' ' || n, ' | ' order by grantee)
      from (select pg_get_userbyid(acl.grantee) as grantee, count(*) as n
              from pg_proc proc, aclexplode(proc.proacl) acl
-            where proc.pronamespace = 'partner'::regnamespace and acl.grantee <> proc.proowner
+            where proc.pronamespace = 'partner'::regnamespace and acl.grantee <> proc.proowner and not acl.is_grantable
             group by acl.grantee) granted));
 set local search_path to :e2_path;
 select pg_temp.expect('4k no audit row, no account or sealed QA row written by E2', :'audit_inserts_before',
@@ -466,6 +571,24 @@ set local session_replication_role = origin;
 set local role :"e2_owner";
 :runE2
 select pg_temp.expect('4n one role_grants row deleted: not "already applied"', :'reviewed',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint piece;
+reset role;
+set local session_replication_role = replica;
+delete from partner.settings;
+set local session_replication_role = origin;
+set local role :"e2_owner";
+:runE2
+select pg_temp.expect('4n the settings row deleted: not "already applied"', :'reviewed',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint piece;
+reset role;
+set local session_replication_role = replica;
+delete from partner.agreement_versions where version = '1.0';
+set local session_replication_role = origin;
+set local role :"e2_owner";
+:runE2
+select pg_temp.expect('4n agreement version 1.0 deleted: not "already applied"', :'reviewed',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint piece;
 -- As on a new database, where runtime-grants.sql runs after the migrations: hid_schema_test_runtime absent.
@@ -719,6 +842,10 @@ select pg_temp.expect('6c members_guard: the immutable columns, the account once
     pg_temp.owner_try(format('update partner.members set email = ''e2-other@example.test'', row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set phone = ''1'', row_version = row_version + 2 where id = %L', pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set phone = phone, row_version = row_version + 1 where id = %L', pg_temp.member_of(201)))));
+select pg_temp.expect('6c members_guard: the id; the address in the update that links an account',
+  :'immutable_member' || ' | ' || :'immutable_member',
+  pg_temp.owner_try(format('update partner.members set id = gen_random_uuid(), row_version = row_version + 1 where id = %L', pg_temp.member_of(201)))
+  || ' | ' || pg_temp.owner_try(format('update partner.members set email = ''e2-a5-new@example.test'', account_id = %L, row_version = row_version + 1 where id = %L', pg_temp.id(4), pg_temp.id(306))));
 savepoint rules;
 select pg_temp.expect('6d members_hierarchy: a field parent, a parent of the other side, a missing parent, an inactive master (manual)',
   'HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER',
@@ -736,6 +863,9 @@ select pg_temp.expect('6d under an inactive master: an agent set inactive and re
   pg_temp.owner_try(format('update partner.members set status = ''inactive'', row_version = row_version + 1 where id = %L', pg_temp.id(306)))
   || ' | ' || pg_temp.owner_try(format('update partner.members set full_name = ''Gozie Renamed'', status = status, row_version = row_version + 1 where id = %L', pg_temp.id(305)))
   || ' | ' || pg_temp.owner_try(format('update partner.members set status = ''active'', row_version = row_version + 1 where id = %L', pg_temp.id(306))));
+select pg_temp.expect('6d an active agent moved under an inactive master by an update: refused',
+  'HP422 PARENT_NOT_ACTIVE_MASTER',
+  pg_temp.owner_try(format('update partner.members set parent_member_id = %L, row_version = row_version + 1 where id = %L', pg_temp.member_of(205), pg_temp.member_of(203))));
 rollback to savepoint rules;
 select pg_temp.expect('6e the CHECKs: a QA member off a QA address, source and creator, a master with a parent, the expiry',
   '23514 | 23514 | 23514 | 23514',
@@ -744,6 +874,14 @@ select pg_temp.expect('6e the CHECKs: a QA member off a QA address, source and c
     left(pg_temp.owner_try('insert into partner.members (full_name, email, member_type) values (''No Creator'', ''e2-nocreator@example.test'', ''master'')'), 5),
     left(pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, created_by_account_id) values (''Master Parent'', ''e2-mp@example.test'', ''master'', %L, %L)', pg_temp.member_of(201), pg_temp.id(1))), 5),
     left(pg_temp.owner_try(format('insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hmac_key_version, expires_at, send_count, created_by_account_id) values (%L, %L, ''e2-a5@example.test'', %L, %L, ''v1'', clock_timestamp() + interval ''2 days'', 1, %L)', pg_temp.id(190), pg_temp.id(306), pg_temp.h('t'), pg_temp.h('c'), pg_temp.id(1))), 5)));
+select pg_temp.expect('6e an agreement body that starts or ends with a space (bodies are stored btrimmed)', '23514',
+  left(pg_temp.owner_try('insert into partner.agreement_versions (version, sequence, title, effective_on, body_markdown) values (''9.8'', 98, ''T'', current_date, '' Body '')'), 5));
+select pg_temp.expect('6e every uuid id has the default gen_random_uuid() (contract 5.1)', 'null',
+  coalesce((select string_agg(table_name, ' ' order by table_name) from information_schema.columns
+             where table_schema = 'partner' and column_name = 'id' and data_type = 'uuid'
+               and column_default is distinct from 'gen_random_uuid()'), 'null'));
+select pg_temp.expect('6e the CHECK on failed attempts (0 to 5)', '23514',
+  left(pg_temp.owner_try(format('insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hmac_key_version, created_at, expires_at, failed_attempts, send_count, created_by_account_id) values (%L, %L, ''e2-a5@example.test'', %L, %L, ''v1'', now(), now() + interval ''24 hours'', 6, 1, %L)', pg_temp.id(190), pg_temp.id(306), pg_temp.h('t'), pg_temp.h('c'), pg_temp.id(1))), 5));
 select pg_temp.expect('6e the event CHECKs: a Kobo key on a team event, a finance action on team scope, a partner actor without its member',
   '23514 | 23514 | 23514',
   concat_ws(' | ',
@@ -755,12 +893,26 @@ insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hm
   send_count, created_by_account_id)
 values (pg_temp.id(190), pg_temp.id(306), 'e2-a5@example.test', pg_temp.h('t190'), pg_temp.h('c190'), 'v1',
   now(), now() + interval '24 hours', 1, pg_temp.id(1));
+select pg_temp.expect('6e the unique backstops: a second pending invitation, a second member on one account or one address, one version accepted twice, one key used twice',
+  '23505 | 23505 | 23505 | 23505 | 23505',
+  concat_ws(' | ',
+    left(pg_temp.owner_try(format('insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hmac_key_version, created_at, expires_at, send_count, created_by_account_id) values (%L, %L, ''e2-a5@example.test'', %L, %L, ''v1'', now(), now() + interval ''24 hours'', 2, %L)', pg_temp.id(191), pg_temp.id(306), pg_temp.h('t191'), pg_temp.h('c191'), pg_temp.id(1))), 5),
+    left(pg_temp.owner_try(format('update partner.members set account_id = %L, row_version = row_version + 1 where id = %L', pg_temp.id(201), pg_temp.id(306))), 5),
+    left(pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, created_by_account_id) values (''Dup Address'', ''e2-m1@example.test'', ''master'', %L)', pg_temp.id(1))), 5),
+    left(pg_temp.owner_try(format('insert into partner.agreement_acceptances (member_id, account_id, version, body_sha256, member_type_at_acceptance) select %L, %L, version, body_sha256, ''master'' from partner.agreement_versions, generate_series(1, 2) where version = ''1.0''', pg_temp.member_of(201), pg_temp.id(201))), 5),
+    left(pg_temp.owner_try(format('insert into partner.commands (account_id, idempotency_key, request_sha256, command) select %L, ''e2-suite-duplicate-key'', %L, ''partner.member.update'' from generate_series(1, 2)', pg_temp.id(1), pg_temp.h('dup'))), 5)));
 select pg_temp.expect('6f invitations_guard: accepted back to pending, the token, attempts +2',
   '55000 PARTNER_INVITATION_IMMUTABLE | 55000 PARTNER_INVITATION_IMMUTABLE | 55000 PARTNER_INVITATION_IMMUTABLE',
   concat_ws(' | ',
     pg_temp.owner_try(format('update partner.invitations set status = ''pending'', accepted_account_id = null, accepted_at = null, row_version = row_version + 1 where id = %L', pg_temp.id(101))),
     pg_temp.owner_try(format('update partner.invitations set token_hmac = %L, row_version = row_version + 1 where id = %L', pg_temp.h('other'), pg_temp.id(190))),
     pg_temp.owner_try(format('update partner.invitations set failed_attempts = failed_attempts + 2, row_version = row_version + 1 where id = %L', pg_temp.id(190)))));
+select pg_temp.expect('6f invitations_guard: the address, the expiry, the acceptance columns without accepting',
+  '55000 PARTNER_INVITATION_IMMUTABLE | 55000 PARTNER_INVITATION_IMMUTABLE | 55000 PARTNER_INVITATION_IMMUTABLE',
+  concat_ws(' | ',
+    pg_temp.owner_try(format('update partner.invitations set email = ''e2-a5-other@example.test'', row_version = row_version + 1 where id = %L', pg_temp.id(190))),
+    pg_temp.owner_try(format('update partner.invitations set expires_at = expires_at + interval ''1 hour'', row_version = row_version + 1 where id = %L', pg_temp.id(190))),
+    pg_temp.owner_try(format('update partner.invitations set accepted_account_id = %L, accepted_at = now(), row_version = row_version + 1 where id = %L', pg_temp.id(4), pg_temp.id(190)))));
 savepoint rules;
 select pg_temp.expect('6f a send result may land on a cancelled row', 'ok ok',
   pg_temp.owner_try(format('update partner.invitations set status = ''cancelled'', row_version = row_version + 1 where id = %L', pg_temp.id(190)))
@@ -770,6 +922,12 @@ select pg_temp.expect('6g agreement_versions_guard: active on insert, a body cha
   '55000 PARTNER_AGREEMENT_IMMUTABLE | 55000 PARTNER_AGREEMENT_IMMUTABLE',
   pg_temp.owner_try('insert into partner.agreement_versions (version, sequence, title, effective_on, body_markdown, is_active) values (''9.9'', 99, ''T'', current_date, ''Body'', true)')
   || ' | ' || pg_temp.owner_try('update partner.agreement_versions set body_markdown = ''Changed'' where version = ''1.0'''));
+savepoint rules;
+select pg_temp.expect('6g the activation may not change the title or requires_reacceptance (the gate reads it)',
+  '55000 PARTNER_AGREEMENT_IMMUTABLE | 55000 PARTNER_AGREEMENT_IMMUTABLE',
+  pg_temp.owner_try('update partner.agreement_versions set is_active = true, title = ''Another Title'' where version = ''1.0''')
+  || ' | ' || pg_temp.owner_try('update partner.agreement_versions set is_active = true, requires_reacceptance = false where version = ''1.0'''));
+rollback to savepoint rules;
 select pg_temp.expect('6h acceptances_guard: an owner insert with another hash', 'HP422 AGREEMENT_HASH_MISMATCH',
   pg_temp.owner_try(format('insert into partner.agreement_acceptances (member_id, account_id, version, body_sha256, member_type_at_acceptance) values (%L, %L, ''1.0'', %L, ''master'')', pg_temp.member_of(201), pg_temp.id(201), repeat('a', 64))));
 savepoint rules;
@@ -778,6 +936,10 @@ select pg_temp.expect('6i record_event: a Kobo key on a team event and a non-fla
   pg_temp.owner_try(format('select partner.record_event(''platform'', %L, null, %L, ''team'', ''member.updated'', ''member'', null, ''{"earnedKobo": 5}'')', pg_temp.id(1), pg_temp.member_of(201)))
   || ' | ' || pg_temp.owner_try(format('select partner.record_event(''platform'', %L, null, %L, ''team'', ''member.updated'', ''member'', null, ''{"ids": [1]}'')', pg_temp.id(1), pg_temp.member_of(201)))
   || ' | ' || pg_temp.owner_try(format('select partner.record_event(''system'', null, null, %L, ''finance'', ''commission.created'', ''commission'', null, ''{"amountKobo": 5}'')', pg_temp.member_of(201))));
+select set_config('app.correlation_id', '', true) as cleared \gset
+select pg_temp.expect('6i record_event without a correlation id: refused (an event always carries its audit row''s)',
+  'HP403 PARTNER_NOT_ALLOWED',
+  pg_temp.owner_try(format('select partner.record_event(''system'', null, null, %L, ''finance'', ''commission.created'', ''commission'', null, ''{"amountKobo": 5}'')', pg_temp.member_of(201))));
 rollback to savepoint rules;
 
 -- Helpers for the behaviour cases. Invitation n has token HMAC h('t' || n) and code HMAC h('c' || n), key version v1.
@@ -903,6 +1065,13 @@ select pg_temp.expect('8b agreement not required: the gate is open for everyone;
   || ' ' || pg_temp.q(format('select r.agreement_accepted::text from partner.session_member(%L) r', pg_temp.id(204)))
   || ' ' || pg_temp.call('8b on', 'super', format('select partner.admin_settings_put(%L, 2, %L, %L)',
     '{"organizationName": "Health ID", "supportEmail": "", "agreementRequired": true}', pg_temp.k('8b on'), pg_temp.h('8b on'))));
+savepoint first_version;
+select pg_temp.expect('8b the first version activated (the lowest active sequence) sets R even without re-acceptance: accepting it opens the gate',
+  'ok ok HP428 PARTNER_AGREEMENT_REQUIRED {"reason": "NOT_ACCEPTED"} ok true',
+  pg_temp.publish('8b publish', '2.0', false) || ' ' || pg_temp.activate('8b activate', '2.0') || ' '
+  || pg_temp.call('8b', 'm1', 'select partner.members_list(null, 1, 20)') || ' ' || pg_temp.accept('8b accept', 'm1', '2.0') || ' '
+  || pg_temp.q(format('select partner.gate_open(%L)::text', pg_temp.member_of(201))));
+rollback to savepoint first_version;
 select pg_temp.expect('8c 1.0 activated: not accepted yet', 'ok HP428 PARTNER_AGREEMENT_REQUIRED {"reason": "NOT_ACCEPTED"}',
   pg_temp.activate('activate 1.0', '1.0') || ' ' || pg_temp.call('8c', 'm1', 'select partner.members_list(null, 1, 20)'));
 select pg_temp.expect('8c another hash 422; a version that is not current 409',
@@ -955,6 +1124,13 @@ select pg_temp.expect('8e publish an existing version 409; a bad version 400; a 
   'HP409 AGREEMENT_VERSION_EXISTS | HP400 VALIDATION_FAILED {"field": "version"} | HP400 VALIDATION_FAILED {"field": "title"}',
   pg_temp.publish('publish 1.0', '1.0', false) || ' | ' || pg_temp.publish('publish bad', ' x', false) || ' | '
   || pg_temp.call('8e', 'super', format('select partner.admin_agreement_publish(''6.0'', '' '', current_date, ''Body'', true, %L, %L)', pg_temp.k('8e title'), pg_temp.h('8e title'))));
+savepoint padded;
+select pg_temp.expect('8e a published body is stored btrimmed, and its hash is the stored body''s',
+  'ok [Padded body (fictional).] true',
+  pg_temp.call('8e padded', 'super', format('select partner.admin_agreement_publish(''6.0'', ''Padded'', current_date, %L, true, %L, %L)', '  Padded body (fictional).  ', pg_temp.k('8e padded'), pg_temp.h('8e padded')))
+  || ' ' || pg_temp.q('select ''['' || body_markdown || '']'' from partner.agreement_versions where version = ''6.0''')
+  || ' ' || pg_temp.q('select (body_sha256 = encode(sha256(convert_to(body_markdown, ''UTF8'')), ''hex'') and body_sha256 = ' || quote_literal(pg_temp.v('8e padded')->>'bodySha256') || ')::text from partner.agreement_versions where version = ''6.0'''));
+rollback to savepoint padded;
 select pg_temp.expect('6g the guard: an active version never goes back; activation out of sequence (the guard''s own 409)',
   '55000 PARTNER_AGREEMENT_IMMUTABLE | HP409 AGREEMENT_SEQUENCE',
   pg_temp.owner_try('update partner.agreement_versions set is_active = false where version = ''1.0''')
@@ -996,6 +1172,9 @@ select pg_temp.expect('7d the fifth wrong code answers locked; then the right co
             pg_temp.open_code('7d', 'e2-a1@example.test', 996), pg_temp.open_code('7d', 'e2-a1@example.test', 995),
             pg_temp.q(format('select failed_attempts from partner.invitations where id = %L', pg_temp.id(110))),
             pg_temp.open_code('7d', 'e2-a1@example.test', 110), pg_temp.open_link('7d', 110)));
+select pg_temp.expect('7d a sixth wrong code: locked, not counted again', 'locked 5',
+  pg_temp.open_code('7d sixth', 'e2-a1@example.test', 994) || ' '
+  || pg_temp.q(format('select failed_attempts from partner.invitations where id = %L', pg_temp.id(110))));
 select pg_temp.expect('7h a locked invitation is not accepted', 'HP429 INVITATION_LOCKED',
   (select pg_temp.take('7h', 110, 220, 'new_account') from (select pg_temp.account(220, 'a1', 'e2-a1@example.test')) made));
 select pg_temp.expect('7d M1 resends: a new invitation (send 2), the locked one cancelled, the new one opens',
@@ -1023,6 +1202,11 @@ select pg_temp.expect('7f QA only: a non-QA invitation 503 with nothing counted;
   pg_temp.open_link('7f', 111, null, 'v1', true) || ' ' || (select failed_attempts from partner.invitations where id = pg_temp.id(111))
   || ' | ' || pg_temp.invite('qa1', 'qm', '{"fullName": "QA Agent Suite", "email": "earn+agent1@healthidentitydirectory.com"}', 130)
   || ' ' || pg_temp.open_link('7f qa', 130, null, 'v1', true));
+select pg_temp.expect('7f QA only: a wrong code or token for an invitation that is not QA answers not_found, nothing counted (as an unknown address)',
+  'not_found not_found 0 | not_found',
+  pg_temp.open_code('7f code', 'e2-a1@example.test', 999, true) || ' ' || pg_temp.open_code('7f none', 'e2-nobody@example.test', 999, true)
+  || ' ' || (select failed_attempts from partner.invitations where id = pg_temp.id(111))
+  || ' | ' || pg_temp.open_link('7f link', 111, 999, 'v1', true));
 select pg_temp.expect('7g exactly one pair: both, or neither, is 400', 'HP400 VALIDATION_FAILED | HP400 VALIDATION_FAILED',
   pg_temp.go('7g', 'system:auth', format('select to_jsonb(r) from partner.invitation_open(%L, %L, ''e2-a1@example.test'', %L, ''v1'', false) r',
     pg_temp.id(111), pg_temp.h('t111'), pg_temp.h('c111')))
@@ -1092,6 +1276,52 @@ values (pg_temp.id(401), pg_temp.id(211), 'Lola New', 'e2-n4@example.test', 'ver
 select pg_temp.expect('7h new account: one with a staff record, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
   pg_temp.take('7h', 123, 211, 'new_account'));
 rollback to savepoint side;
+savepoint side;
+update auth.accounts set created_at = clock_timestamp() where id = pg_temp.id(211);
+insert into identity.sealed_qa_members (member_kind, member_id) values ('account', pg_temp.id(211));
+select pg_temp.expect('7h new account: a QA account, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
+  pg_temp.take('7h', 123, 211, 'new_account'));
+rollback to savepoint side;
+savepoint side;
+update auth.accounts set created_at = clock_timestamp() where id = pg_temp.id(211);
+insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason)
+values (pg_temp.id(15), pg_temp.id(211), 'identity_review_admin', 'platform', 'EARN-1 E2 suite: fictional');
+select pg_temp.expect('7h new account: one with a platform role, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
+  pg_temp.take('7h', 123, 211, 'new_account'));
+rollback to savepoint side;
+\if :e2_superuser
+savepoint side;
+reset role;
+update auth.accounts set created_at = clock_timestamp() where id = pg_temp.id(211);
+insert into identity.sealed_demo_members (member_kind, member_id) values ('account', pg_temp.id(211));
+set local role :"e2_owner";
+select pg_temp.expect('7h new account: a demo account, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
+  pg_temp.take('7h', 123, 211, 'new_account'));
+rollback to savepoint side;
+savepoint side;
+reset role;
+update auth.accounts set created_at = clock_timestamp() where id = pg_temp.id(211);
+set local session_replication_role = replica;
+insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name)
+values (pg_temp.id(402), pg_temp.id(211), 'HID-E2SUTX', 'Lola', 'New', 'Lola New');
+set local session_replication_role = origin;
+set local role :"e2_owner";
+select pg_temp.expect('7h new account: one with a patient record, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
+  pg_temp.take('7h', 123, 211, 'new_account'));
+rollback to savepoint side;
+savepoint side;
+reset role;
+update auth.accounts set created_at = clock_timestamp() where id = pg_temp.id(211);
+set local session_replication_role = replica;
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, membership_role, app_role,
+  migration_hold_reason)
+values (pg_temp.id(403), pg_temp.id(404), pg_temp.id(211), pg_temp.id(405), 'staff', 'doctor', 'EARN-1 E2 suite: fictional');
+set local session_replication_role = origin;
+set local role :"e2_owner";
+select pg_temp.expect('7h new account: one with a facility membership, 403', 'HP403 ACCOUNT_NOT_ELIGIBLE',
+  pg_temp.take('7h', 123, 211, 'new_account'));
+rollback to savepoint side;
+\endif
 select pg_temp.expect('7h nothing written by any refusal', :'rows_before', pg_temp.rows());
 select count(*) as sealed_before from identity.sealed_qa_members \gset
 select pg_temp.expect('7i new account for a QA member: sealed QA once; the member linked', 'ok 1 ' || pg_temp.id(221),
@@ -1133,6 +1363,12 @@ select pg_temp.expect('7l audit_refusal: a partner''s refusal (system row) and a
     pg_temp.call('7l', 'super', 'select jsonb_build_object(''done'', true) from partner.audit_refusal(''admin.partner.member.create'', ''bad'', null)'))
   || ' | ' || pg_temp.q('select concat_ws('' '', actor_type, actor_account_id, details->>''code'', details->>''partnerMemberId'', resource_type) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l partner'')')
   || ' | ' || pg_temp.q('select concat_ws('' '', actor_type, actor_subject, details->>''code'', resource_type) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l admin'')'));
+select pg_temp.expect('7l audit_refusal as system:auth for an invitation action: the invitation''s member; an unknown invitation, none',
+  'ok ok | ' || pg_temp.member_of(201) || ' ' || pg_temp.id(101) || ' INVITATION_USED | false',
+  pg_temp.go('7l accept', 'system:auth', format('select jsonb_build_object(''done'', true) from partner.audit_refusal(''partner.invitation.accept'', ''INVITATION_USED'', %L)', pg_temp.id(101)))
+  || ' ' || pg_temp.go('7l unknown', 'system:auth', format('select jsonb_build_object(''done'', true) from partner.audit_refusal(''partner.invitation.open'', ''VALIDATION_FAILED'', %L)', pg_temp.id(999)))
+  || ' | ' || pg_temp.q('select concat_ws('' '', details->>''partnerMemberId'', resource_id, details->>''code'') from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l accept'')')
+  || ' | ' || pg_temp.q('select (details ? ''partnerMemberId'')::text from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l unknown'')'));
 
 -- 9. Partner functions over the caller matrix (gate open).
 savepoint disabled;
@@ -1218,6 +1454,14 @@ select pg_temp.expect('9e a replay after another update: the current row, replay
   || ' ' || pg_temp.call('update a1', 'm1', format('select partner.member_update(%L, ''{"city": "Surulere"}'', 3, %L, %L)',
     pg_temp.member_of(220), pg_temp.k('update a1'), pg_temp.h('update a1')))
   || ' ' || (pg_temp.v('update a1')->>'city') || ' ' || (pg_temp.v('update a1')->>'rowVersion') || ' ' || (pg_temp.v('update a1')->>'replayed'));
+savepoint moved;
+select pg_temp.expect('9e a replay after the agent moved to another master: 404 to its old master, as member_get',
+  'ok HP404 MEMBER_NOT_FOUND HP404 MEMBER_NOT_FOUND',
+  pg_temp.update_member('9e move', 'padmin', pg_temp.member_of(220), jsonb_build_object('parentMemberId', pg_temp.member_of(202)))
+  || ' ' || pg_temp.call('update a1', 'm1', format('select partner.member_update(%L, ''{"city": "Surulere"}'', 3, %L, %L)',
+    pg_temp.member_of(220), pg_temp.k('update a1'), pg_temp.h('update a1')))
+  || ' ' || pg_temp.call('9e get', 'm1', format('select partner.member_get(%L)', pg_temp.member_of(220))));
+rollback to savepoint moved;
 select pg_temp.expect('9f QM invites an address that is not QA: 422; M1 invites an address in use (a member''s, a linked account''s): 409',
   'HP422 QA_ADDRESS_REQUIRED | HP409 EMAIL_IN_USE | HP409 EMAIL_IN_USE',
   pg_temp.invite('9f qa', 'qm', '{"fullName": "Not QA", "email": "e2-notqa@example.test"}', 151)
@@ -1278,6 +1522,14 @@ update partner.invitations set undeliverable_count = undeliverable_count + 10, r
 select pg_temp.expect('9h an admin''s sending pauses after 10 undeliverable results in 30 days', 'HP429 INVITE_LIMIT',
   pg_temp.create_member('9h admin', 'super', '{"fullName": "Cap Admin", "email": "e2-capadmin@example.test", "memberType": "field"}', 156));
 rollback to savepoint caps;
+savepoint caps;
+insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hmac_key_version, status, created_at,
+  expires_at, send_count, undeliverable_count, created_by_account_id)
+values (pg_temp.id(192), pg_temp.id(304), 'e2-m4@example.test', pg_temp.h('t192'), pg_temp.h('c192'), 'v1', 'expired',
+  now() - interval '31 days', now() - interval '31 days' + interval '24 hours', 1, 10, pg_temp.id(1));
+select pg_temp.expect('9h undeliverable results older than 30 days do not count', 'ok',
+  pg_temp.create_member('9h admin old', 'super', '{"fullName": "Cap Admin", "email": "e2-capadmin@example.test", "memberType": "field"}', 156));
+rollback to savepoint caps;
 select pg_temp.expect('9i team_performance: M1 and its agents, totalPaidKobo only on its own row; A1 its own row',
   'Ada Okafor 0, Ike Agent null, Ngozi Six null | Ike Agent 0',
   (select string_agg((item->>'fullName') || ' ' || coalesce(item->>'totalPaidKobo', 'null'), ', ')
@@ -1304,6 +1556,14 @@ select pg_temp.expect('9j activity: M1 sees its and its agents'' team events and
      bool_or(item->>'scopeKind' = 'finance'))
      from (select pg_temp.call('act a1', 'a1', 'select partner.activity_list(1, 200)')) called,
           jsonb_array_elements(pg_temp.v('act a1')->'items') item));
+select partner.record_event('system', null, null, pg_temp.member_of(220), 'finance', 'commission.created', 'commission',
+  null, '{"amountKobo": 7}') as agent_finance_event \gset
+select pg_temp.expect('9j a master does not see its agent''s finance event (finance is the caller''s own only); the agent does',
+  'false true',
+  (select exists (select 1 from jsonb_array_elements(pg_temp.v('act m1 finance')->'items') item where item->>'id' = :'agent_finance_event')::text
+     from (select pg_temp.call('act m1 finance', 'm1', 'select partner.activity_list(1, 200)')) called)
+  || ' ' || (select exists (select 1 from jsonb_array_elements(pg_temp.v('act a1 finance')->'items') item where item->>'id' = :'agent_finance_event')::text
+     from (select pg_temp.call('act a1 finance', 'a1', 'select partner.activity_list(1, 200)')) called));
 
 -- 10. Admin functions over the admin roles.
 select pg_temp.expect('10a an admin without the partner codes, a partner account: 403 on reads and writes',
@@ -1319,6 +1579,15 @@ select pg_temp.expect('10a the finance admin reads but does not manage',
   || ' | ' || pg_temp.create_member('10a finance', 'pfinance', '{"fullName": "No", "email": "e2-no@example.test", "memberType": "master"}', 157)
   || ' | ' || pg_temp.call('10a', 'pfinance', format('select partner.admin_agreement_activate(''zz'', %L, %L)', pg_temp.k('10a activate'), pg_temp.h('10a activate')))
   || ' | ' || pg_temp.call('10a', 'pfinance', format('select partner.admin_settings_put(''{}'', 1, %L, %L)', pg_temp.k('10a put'), pg_temp.h('10a put'))));
+\if :e2_superuser
+savepoint admin_access;
+reset role;
+delete from auth.role_permissions where role_code = 'partner_admin' and permission_code = 'platform.admin.access';
+set local role :"e2_owner";
+select pg_temp.expect('10a the partner codes without platform.admin.access: 403', 'HP403 PERMISSION_DENIED',
+  pg_temp.call('10a', 'padmin', 'select partner.admin_members_list(null, 1, 20)'));
+rollback to savepoint admin_access;
+\endif
 select pg_temp.expect('10b admin_members_list: QA members only with includeQa; memberId is that member and its agents; status; q; from and to',
   'false | true | Bola Adeyemi,Chidi Eze | Efe Inactive,Funmi Imported | Ike Agent | 0',
   concat_ws(' | ',
@@ -1397,6 +1666,15 @@ rollback to savepoint disposition;
 select pg_temp.expect('10d a replay: the current row, replayed', 'ok true',
   pg_temp.update_member('10d parent', 'padmin', pg_temp.member_of(203), jsonb_build_object('parentMemberId', pg_temp.member_of(201)))
   || ' ' || (pg_temp.v('10d parent')->>'replayed'));
+-- An agent's own write (member_update, agreement_accept) holds its row and checks its foreign key to its master FOR KEY
+-- SHARE. admin_member_update locks the master and then its agents: FOR UPDATE on the master would wait for the agent
+-- while the agent waits for it (40P01, measured with two sessions on committed rows). A second session cannot see
+-- this transaction's rows, so the case reads the lock clauses.
+select pg_temp.expect('10d admin_member_update locks the member and its agents FOR NO KEY UPDATE, never FOR UPDATE',
+  '2 0',
+  (select (length(prosrc) - length(replace(prosrc, 'for no key update', ''))) / length('for no key update') || ' '
+          || (length(prosrc) - length(replace(prosrc, 'for update', ''))) / length('for update')
+     from pg_proc where oid = 'partner.admin_member_update(uuid,jsonb,bigint,text,text)'::regprocedure));
 select pg_temp.expect('10e admin_invitation_resend refusals; an imported member never invited gets its first invitation',
   'HP404 MEMBER_NOT_FOUND | HP503 PARTNER_UNAVAILABLE | HP409 ALREADY_ACCEPTED | HP412 VERSION_CONFLICT {"field": "email"} | HP422 PARENT_NOT_ACTIVE_MASTER | ok 1',
   concat_ws(' | ',
@@ -1468,14 +1746,16 @@ select pg_temp.expect('11b a publish or activation replayed with the same key an
   pg_temp.publish('publish 2.0', '2.1', false) || ' | ' || pg_temp.activate('activate 2.0', '3.0'));
 
 -- 12. Audit rows: one per command with the contract's actor; reads write none; no name, address or phone anywhere.
-select pg_temp.expect('12a partner.* rows: system, no subject, facility, membership, organisation or patient; the account as the contract says',
+select pg_temp.expect('12a partner.* rows: system, no subject, facility, membership, organisation or patient; the account as the contract says (none on a refused accept, whose actor is system:auth)',
   '0', (select count(*)::text from audit.events
           where correlation_id like 'e2-suite-%' and action like 'partner.%'
             and not (actor_type = 'system' and actor_subject is null and facility_id is null and actor_membership_id is null
                      and organization_id is null and patient_id is null and source_system = 'identity-api'
                      and purpose_of_use = 'healthcare-operations' and provenance = 'application'
-                     and ((action in ('partner.invitation.open', 'partner.invitation.send-result')) = (actor_account_id is null))
-                     and (action <> 'partner.invitation.accept' or actor_account_id::text = details->>'accountId'))));
+                     and ((action in ('partner.invitation.open', 'partner.invitation.send-result')
+                           or (action = 'partner.invitation.accept' and outcome = 'denied')) = (actor_account_id is null))
+                     and (action <> 'partner.invitation.accept' or outcome = 'denied'
+                          or actor_account_id::text = details->>'accountId'))));
 select pg_temp.expect('12a admin.partner.* rows: platform, with the subject and its account, healthcare-operations', '0',
   (select count(*)::text from audit.events audit_row
     where audit_row.correlation_id like 'e2-suite-%' and audit_row.action like 'admin.partner.%'
@@ -1484,17 +1764,42 @@ select pg_temp.expect('12a admin.partner.* rows: platform, with the subject and 
 select pg_temp.expect('12a one row per command (M1''s invite of A1), none for a read', '1 0',
   (select count(*) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = 'a1'))
   || ' ' || (select count(*) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = 'list m1')));
-select pg_temp.expect('12a the open row names the member only when it is known', 'link opened t | link not_found f',
+select pg_temp.expect('12a the open row names the member whenever it is known (a locked invitation reached by a wrong code too), never for not_found or a QA-only miss',
+  'link opened t | link not_found f | code locked t ' || pg_temp.id(110) || ' | code not_found f',
   (select concat_ws(' ', details->>'pair', details->>'outcome', details ? 'partnerMemberId') from audit.events
     where correlation_id = (select correlation from pg_temp.e2_saved where label = 'open a1'))
   || ' | ' || (select concat_ws(' ', details->>'pair', details->>'outcome', details ? 'partnerMemberId') from audit.events
-    where correlation_id = (select correlation from pg_temp.e2_saved where label = '7c')));
+    where correlation_id = (select correlation from pg_temp.e2_saved where label = '7c'))
+  || ' | ' || (select concat_ws(' ', details->>'pair', details->>'outcome', details ? 'partnerMemberId', resource_id) from audit.events
+    where correlation_id = (select correlation from pg_temp.e2_saved where label = '7d sixth'))
+  || ' | ' || (select concat_ws(' ', details->>'pair', details->>'outcome', details ? 'partnerMemberId') from audit.events
+    where correlation_id = (select correlation from pg_temp.e2_saved where label = '7f code')));
 select pg_temp.expect('12b no audit row or event holds a fixture''s name, address, street or phone', '0',
   (select count(*)::text from (select details::text as body from audit.events where correlation_id like 'e2-suite-%'
                                union all select details::text from partner.events) written,
-          unnest(array['Okafor', 'Adeyemi', 'Ike Agent', 'Ngozi', 'e2-m1@', 'e2-a1@', 'e2-a6', 'Suite Road',
-                       'Suite Close', '0801', '0800', 'Yaba', 'Surulere', 'healthidentitydirectory']) needle
+          -- Every needle holds a character that is not a hex digit or a hyphen, so no uuid in a body can hold it.
+          unnest(array['Okafor', 'Adeyemi', 'Ike Agent', 'Ngozi', 'e2-m1@', 'e2-a1@', 'e2-a6@', 'e2-a6b@', 'Suite Road',
+                       'Suite Close', '"0801"', '+234 800 000 0001', '0800 000 0001', 'Yaba', 'Surulere',
+                       'healthidentitydirectory']) needle
     where strpos(written.body, needle) > 0));
+create function pg_temp.without_correlation(subject text, statement text) returns text language plpgsql as $$
+begin
+  perform pg_temp.as_actor(subject);
+  perform set_config('app.correlation_id', '', true);
+  execute statement;
+  return 'ok';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$$;
+select pg_temp.rows() as rows_before \gset
+select pg_temp.expect('12c a write without a correlation id is refused, so an event and its audit row always share one; nothing written',
+  'HP403 PARTNER_NOT_ALLOWED | HP403 PARTNER_NOT_ALLOWED | HP403 PARTNER_NOT_ALLOWED | ' || :'rows_before',
+  concat_ws(' | ',
+    pg_temp.without_correlation(pg_temp.s('super'), format('select partner.admin_settings_put(''{"organizationName": "Health ID", "supportEmail": "", "agreementRequired": true}'', %s, %L, %L)', (select row_version from partner.settings), pg_temp.k('12c put'), pg_temp.h('12c put'))),
+    pg_temp.without_correlation(pg_temp.s('m1'), format('select partner.member_update(%L, ''{"city": "Ikeja"}'', %s, %L, %L)', pg_temp.member_of(201), (select row_version from partner.members where id = pg_temp.member_of(201)), pg_temp.k('12c update'), pg_temp.h('12c update'))),
+    pg_temp.without_correlation(pg_temp.s('m1'), 'select partner.audit_refusal(''partner.member.update'', ''VERSION_CONFLICT'', null)'),
+    pg_temp.rows()));
 
 -- 13. Helpers.
 savepoint history;
@@ -1511,6 +1816,10 @@ rollback to savepoint history;
 select pg_temp.expect('13b the stand-ins: member_totals one row of zeros, validate_rates returns', '0 0 0 0 0 1 | ',
   (select concat_ws(' ', earned_kobo, paid_kobo, outstanding_kobo, facilities, onboarded, count(*) over ())
      from partner.member_totals(pg_temp.member_of(201))) || ' | ' || partner.validate_rates()::text);
+select pg_temp.expect('13c finance_member: the caller''s own member (a master with agents, an agent), none for an unknown id',
+  pg_temp.member_of(201) || ' ' || pg_temp.member_of(220) || ' null',
+  concat_ws(' ', partner.finance_member(pg_temp.member_of(201)), partner.finance_member(pg_temp.member_of(220)),
+            coalesce(partner.finance_member(pg_temp.id(999))::text, 'null')));
 
 rollback;
 

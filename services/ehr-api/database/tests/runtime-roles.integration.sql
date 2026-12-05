@@ -1078,8 +1078,10 @@ $$;
 -- has row level security enabled and forced, exactly one policy
 -- (partner_owner_rows: permissive, for all, to PUBLIC, USING equal to WITH
 -- CHECK, its expression's md5, read under a fixed search_path), an ACL of the
--- owner's entry only, and no privilege for a runtime role that is not a member
--- of its owner.
+-- owner's entry only, no column-level grant, and no privilege for a runtime
+-- role that is not a member of its owner. Every table and function is owned by
+-- schema partner's owner, which is no runtime and has no runtime among its
+-- members (an owner can turn row level security off).
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime',
@@ -1169,12 +1171,32 @@ begin
       end if;
     end loop;
   end loop;
+  -- The owner: schema partner's, of every table and function, and neither a runtime nor held by one.
+  select namespace.nspowner into owner_oid from pg_namespace namespace where namespace.nspname = 'partner';
+  select string_agg(role_row.rolname, ', ' order by role_row.rolname) into role_name
+    from pg_roles role_row
+   where role_row.rolname ~ '^hid_.*(runtime|worker|dispatcher)$' and pg_has_role(role_row.oid, owner_oid, 'MEMBER');
+  if role_name is not null then
+    raise exception 'partner: schema partner is owned by %, which these runtimes are or are members of: %',
+      owner_oid::regrole, role_name;
+  end if;
+  foreach entry in array tables loop
+    if (select relation.relowner from pg_class relation where relation.oid = split_part(entry, '=', 1)::regclass)
+       <> owner_oid then
+      raise exception 'partner: table % is not owned by schema partner''s owner %', split_part(entry, '=', 1),
+        owner_oid::regrole;
+    end if;
+  end loop;
+  foreach signature in array entry_points || helpers loop
+    if (select proc.proowner from pg_proc proc where proc.oid = to_regprocedure(signature)) <> owner_oid then
+      raise exception 'partner: % is not owned by schema partner''s owner %', signature, owner_oid::regrole;
+    end if;
+  end loop;
   -- The tables, read under a fixed search_path (a policy's text names its schema only when the schema is not on
   -- the path), which is then put back.
   perform set_config('search_path', 'pg_catalog, pg_temp', true);
   foreach entry in array tables loop
     signature := split_part(entry, '=', 1);
-    select relation.relowner into owner_oid from pg_class relation where relation.oid = signature::regclass;
     if not exists (select 1 from pg_class relation
                     where relation.oid = signature::regclass and relation.relrowsecurity
                       and relation.relforcerowsecurity)
@@ -1191,11 +1213,15 @@ begin
     if exists (select 1 from pg_class relation,
                       lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
                 where relation.oid = signature::regclass and acl.grantee <> relation.relowner)
+       or exists (select 1 from pg_attribute attribute_row
+                   where attribute_row.attrelid = signature::regclass and attribute_row.attnum > 0
+                     and attribute_row.attacl is not null)
        or exists (select 1 from pg_roles role_row
                    where role_row.rolname like 'hid\_%' and not role_row.rolsuper
                      and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
-                     and has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) then
-      raise exception 'partner: a role other than the owner holds a privilege on %', signature;
+                     and (has_table_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+                          or has_any_column_privilege(role_row.oid, signature, 'SELECT,INSERT,UPDATE,REFERENCES'))) then
+      raise exception 'partner: a role other than the owner holds a privilege on % (or on one of its columns)', signature;
     end if;
   end loop;
   perform set_config('search_path', saved_path, true);
