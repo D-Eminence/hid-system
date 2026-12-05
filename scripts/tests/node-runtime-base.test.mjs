@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  distrolessBusybox, distrolessNodeRuntime, dockerfileInstructions, nodeBuildImage, nodeRuntimeServices, nodeRuntimeStage,
-  nodeRuntimeStages, nodeRuntimeStrip, removedRuntimePackages,
+  distrolessBusybox, distrolessNodeRuntime, dockerfileInstructions, finalStageEnv, finalStageVolumes, nodeBuildImage, nodeRuntimeServices,
+  nodeRuntimeStage, nodeRuntimeStages, nodeRuntimeStrip, removedRuntimePackages, workloadTokenDirectory,
 } from '../verify-node-runtime-base.mjs'
 
 const repository = join(import.meta.dirname, '..', '..')
@@ -37,6 +37,16 @@ test('the build stages use node:22-bookworm-slim by the digest resolved on 2026-
     assert.deepEqual(froms, service === 'support-api' ? [`FROM ${nodeBuildImage} AS build`]
       : [`FROM ${nodeBuildImage} AS build`, `FROM ${nodeBuildImage} AS production-dependencies`], service)
   }
+})
+
+// scripts/check-node-image.mjs holds each built image's Env, Volumes and token directory to these.
+test('the final-stage data the image check reads', () => {
+  assert.equal(workloadTokenDirectory, '/var/run/hid/workload-tokens')
+  assert.deepEqual([...finalStageEnv('event-dispatcher')], ['NODE_ENV=production', 'EVENT_DISPATCHER_STATUS_HOST=0.0.0.0'])
+  assert.deepEqual([...finalStageEnv('notification-worker')], ['NODE_ENV=production', 'NOTIFICATION_WORKER_STATUS_HOST=0.0.0.0'])
+  assert.deepEqual([...finalStageEnv('ehr-api')], ['NODE_ENV=production'])
+  assert.deepEqual(finalStageVolumes('identity-api'), ['VOLUME ["/var/run/hid/workload-tokens"]'])
+  for (const service of nodeRuntimeServices.filter(each => each !== 'identity-api')) assert.deepEqual(finalStageVolumes(service), [], service)
 })
 
 test('every service Dockerfile and the EHR migration target start FROM the reviewed node-runtime base', () => {

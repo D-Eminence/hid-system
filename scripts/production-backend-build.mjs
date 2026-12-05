@@ -75,11 +75,16 @@ const apiClientServices = ['ehr-api','lab-api','pharmacy-api','ocr-api','outreac
 export const maxChangedPaths = 300;
 // The selector and its test, the build and evidence scripts, the deployment
 // controller (every release redeploys through it) and repository-wide build inputs.
+// The image check that the build job runs right after each Node image build, and the
+// node-runtime contract it reads (Q304 A follow-up), are build scripts too: a change to
+// either re-checks every image. (The select job also runs their tests for every
+// component, so the workflow guard below holds them to all 13.)
 const rebuildAllPaths = new Set(['package.json','.gitattributes',runtimePolicyPath(),
   'scripts/production-backend-build.mjs','scripts/production-backend-build.test.mjs',
   'scripts/install-production-scanners.mjs','scripts/assess-production-runtime.py',
   'scripts/assess-staging-runtime.py','scripts/production-deployment.mjs',
-  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py']);
+  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py',
+  'scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs']);
 const migrationOnlyScripts = new Set(['scripts/verify-migration-ledger.mjs','scripts/local-environment.mjs']);
 // The migration build step compiles ehr-api and lab-api from source and runs the
 // database rehearsal against that built output (services/ehr-api/scripts/

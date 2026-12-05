@@ -36,6 +36,7 @@ jobs:
         run: |
           node --test scripts/staging-backend-build.test.mjs
           node --test scripts/tests/node-runtime-base.test.mjs
+          node --test scripts/tests/check-node-image.test.mjs
           python3 -m unittest discover -s scripts -p 'assess_staging_runtime_test.py'
       - id: matrix
         env:
@@ -96,6 +97,9 @@ jobs:
           node services/ehr-api/scripts/test-patient-evidence-runtime.mjs
       - name: Build ARM64 image without cloud credentials
         run: node scripts/staging-backend-build.mjs build "$COMPONENT"
+      - name: Verify the Node image against node-runtime
+        if: matrix.component != 'gateway'
+        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"
       - name: Install checksum-verified official Syft and Grype binaries
         run: node scripts/install-staging-scanners.mjs
       - name: Generate final image SPDX SBOM
@@ -136,6 +140,7 @@ jobs:
             build-evidence/${{ matrix.component }}/runtime-assessment.json
             build-evidence/${{ matrix.component }}/runtime.vex.json
             build-evidence/${{ matrix.component }}/native-inventory.json
+            build-evidence/${{ matrix.component }}/node-image-check.json
           retention-days: 7
           if-no-files-found: warn
       - name: Bind image archive to source, scan and SBOM

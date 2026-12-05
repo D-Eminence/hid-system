@@ -51,13 +51,16 @@ const instruction = line => line !== '' && !line.startsWith('#')
 // ENTRYPOINT, ONBUILD, ARG or LABEL, and no second USER, CMD, HEALTHCHECK, STOPSIGNAL
 // or VOLUME.
 const finalStageInstructions = new Set(['ENV', 'WORKDIR', 'COPY', 'USER', 'EXPOSE', 'STOPSIGNAL', 'HEALTHCHECK', 'CMD', 'VOLUME'])
-const finalStageEnv = service => new Set(['NODE_ENV=production', ...{
+// Exported for scripts/check-node-image.mjs, which holds each built image's config to them.
+export const finalStageEnv = service => new Set(['NODE_ENV=production', ...{
   'event-dispatcher': ['EVENT_DISPATCHER_STATUS_HOST=0.0.0.0'],
   'notification-worker': ['NOTIFICATION_WORKER_STATUS_HOST=0.0.0.0'],
 }[service] ?? []])
-const finalStageVolumes = service => service === 'identity-api' ? ['VOLUME ["/var/run/hid/workload-tokens"]'] : []
+// identity-api's empty workload token directory, the one path outside /app a final stage may write.
+export const workloadTokenDirectory = '/var/run/hid/workload-tokens'
+export const finalStageVolumes = service => service === 'identity-api' ? [`VOLUME ["${workloadTokenDirectory}"]`] : []
 const finalStageCopyFlag = /^--(?:chown=65532:65532|chmod=0[0-7]{3}|from=(?:build|production-dependencies))$/
-const tokenDirectory = (service, path) => service === 'identity-api' && path === '/var/run/hid/workload-tokens'
+const tokenDirectory = (service, path) => service === 'identity-api' && path === workloadTokenDirectory
 const appPath = path => /^\/app(?:\/[\w@.-]+)*\/?$/.test(path) && !/\/\.\.?(?:\/|$)/.test(path)
 const builtFile = (service, source) => (appPath(source) && source.replace(/\/$/, '') !== '/app') || tokenDirectory(service, source)
 // A ./ destination is resolved against the stage's own WORKDIR, which is under /app.
