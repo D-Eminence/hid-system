@@ -38,9 +38,9 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none) and EARN-1's E1 (0210,
-// provisional) fourteen (3 codes, 2 roles, 9 role rows, as the system actor); EARN-1's E2 (0211, provisional) writes
-// none (it changes no existing row). Each dry run and each apply takes that many numbers from audit.events' identity
-// sequence.
+// provisional) fourteen (3 codes, 2 roles, 9 role rows, as the system actor); EARN-1's E2 (0211, provisional) and E3
+// (0212, provisional) write none (they change no existing row). Each dry run and each apply takes that many numbers
+// from audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 14;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
@@ -508,6 +508,26 @@ try {
         (select count(*) from partner.events)::int as events, (select count(*) from partner.commands)::int as commands`)).rows,
     [{ members: 0, history: 0, invitations: 0, acceptances: 0, events: 0, commands: 0 }],
     'EARN-1 E2 must leave its six other tables empty');
+    // EARN-1's E3: its seeds and nothing else (it writes no audit row): the eight categories and the eight services
+    // of contract 5.3, active, the services with their product codes and no rates, and its four other tables empty.
+    assert.deepEqual((await client.query(`select name, status, row_version::int from partner.categories
+      order by name collate "C"`)).rows,
+    ['Clinic', 'Diagnostic Centre', 'Hospital', 'Laboratory', 'Medical Outreach Organization', 'Other Eligible Customer',
+      'Other Healthcare Organization', 'Pharmacy'].map((name) => ({ name, status: 'active', row_version: 1 })),
+    'EARN-1 E3 must seed exactly the eight categories, active');
+    assert.deepEqual((await client.query(`select name, product_code, commission_type, default_commission_value,
+        status, row_version::int from partner.services order by name collate "C"`)).rows,
+    [['HID Migrate', 'migrate'], ['Health ID API Integration', 'api'], ['Health ID Patient Identity', null],
+      ['Hospital EMR', 'ehr'], ['Laboratory Management', 'laboratory'], ['Medical Outreach', 'outreach'],
+      ['Other Services', null], ['Pharmacy Management', 'pharmacy']]
+      .map(([name, code]) => ({ name, product_code: code, commission_type: null, default_commission_value: null,
+        status: 'active', row_version: 1 })),
+    'EARN-1 E3 must seed exactly the eight services with their product codes and no rates');
+    assert.deepEqual((await client.query(`select (select count(*) from partner.leads)::int as leads,
+        (select count(*) from partner.lead_services)::int as lead_services,
+        (select count(*) from partner.lead_status_history)::int as history,
+        (select count(*) from partner.duplicate_reviews)::int as reviews`)).rows,
+    [{ leads: 0, lead_services: 0, history: 0, reviews: 0 }], 'EARN-1 E3 must leave its four other tables empty');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
       'Only 0150, 0155, 0156, 0157, 0164 and EARN-1 E1 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
