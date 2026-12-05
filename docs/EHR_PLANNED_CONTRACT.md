@@ -2724,18 +2724,24 @@ above is the lab request's part.
   catalogue status reports them from the settings alone and a name-only
   save on a schema without 0166 fails with a 500.
   - **Later files first** (the clinical owner's call on #258, 7241746749):
-    0169 (ORD-6 groups), 0179 and 0180 build on 0166, and so may a later
-    file, which says so in its header. With one applied, it is undone first
-    by its own undo, or 0166 is not undone: after 0169, 0166's undo would
-    leave a state no file can move forward from. 0169's undo drops its
+    0169 (ORD-6 groups), "Discussed with the patient" (booked 0179) and
+    ORD-8 (booked 0180) build on 0166, and so may a later file, which says
+    so in its header. With one applied, it is undone first by its own undo,
+    or 0166 is not undone: after 0169, 0166's undo would leave a state no
+    file can move forward from. 0169's undo drops its
     guard and puts back 0166's validator; its two columns stay, with the
     groups written, and so does its ledger row. The check first takes 0169
     as undone when its guard is gone and the validator is 0166's again,
     whether its columns stay or were dropped since; afterwards 0166 applies
     again, and 0169 again once its columns are dropped.
-  - **Check first** (it changes nothing): the ledger, which stops on 0169
-    (unless undone), 0179 or 0180 and lists every other later file to be
-    read; then each of the six tables for a row whose code pair is null (on
+  - **Check first** (it changes nothing): the ledger, which stops on a file
+    whose name ends `_lab_request_groups.sql` (unless undone),
+    `_lab_result_discussions.sql` or `_order_sets_and_templates.sql`,
+    whatever its number, and lists every other later file to be read. It
+    finds them by name, not number, because each one's number is given when
+    it ships, after 0166 is applied, and 0166 cannot change once applied
+    (the runner refuses a changed checksum). Then it looks in each of the
+    six tables for a row whose code pair is null (on
     `ehr.order_routes`, a lab request route). The six force row security,
     and as their NOSUPERUSER NOBYPASSRLS owner the policies hide the rows of
     four of them, so each look runs in a transaction of its own that lifts
@@ -4003,6 +4009,13 @@ Audit:
 - FR-1 and Q105, 0117 (allergy check), ORD-10 (duplicate warnings).
 - 0136 and SX-1 for the new permission row.
 - Open point, to be decided before this section is built: who keeps a facility's sets and templates.
+
+### Migration file name
+
+ORD-8's migration file (booked 0180; its number is given when it ships) must be named `<number>_order_sets_and_templates.sql`, and so must any other ORD-8 file that requires 0166. Only the number may change.
+
+- Why: ORD-8 builds on 0166 (it may call `ehr.catalog_diagnosis_listed`, which 0166's undo drops), so 0166's undo must refuse while ORD-8's file is applied. 0166's undo finds that file by how its name ends, because 0166 ships and is signed before ORD-8's number exists, and its bytes cannot change after it is applied (the runner refuses a changed checksum). A file named any other way would let 0166's undo run under ORD-8.
+- No other file may end `_order_sets_and_templates.sql` unless it requires 0166: 0166's undo refuses on it too.
 
 ### Target
 

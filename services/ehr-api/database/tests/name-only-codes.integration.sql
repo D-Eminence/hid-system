@@ -75,8 +75,10 @@
 --      the tables' owner (FORCE lifted for the look, row_security off), and
 --      why (as the owner with FORCE on, a plain look answers false and
 --      row_security off fails); step 0a, the ledger (0169 applied, half
---      undone, undone with its columns kept or dropped, another lane's
---      file, 0179 and 0180); and what step a's
+--      undone, undone with its columns kept or dropped, and renumbered
+--      0172; another lane's files, also at 0179 and 0180; the discussion
+--      file and ORD-8's file, booked and renumbered, found by name); and
+--      what step a's
 --      CHECKs block in all six tables when a VALIDATE fails, and the
 --      header's drop of them by name.
 -- Synthetic values only; uuid prefix e56, n156 names, .invalid addresses.
@@ -1676,8 +1678,11 @@ select pg_temp.expect('B8d as the owner with FORCE on: a plain look answers fals
 -- columns, its guard by its names and a validator not 0166's, as 0169 leaves them) refuses, and so does 0169 half
 -- undone (its guard dropped, the validator still not 0166's); 0169 undone as its header gives it (its ledger row and
 -- columns kept, its guard gone, 0166's validator) does not (Rahman's 7231133313, undo nits), nor with its columns
--- dropped too; 0179 and 0180 refuse; another lane's later file does not (it is listed for the operator to read its
--- header).
+-- dropped too; the same with 0169 renumbered (0172): step 0a finds each file that builds on 0166 by how its name ends,
+-- never by its number, which is given when it ships, after 0166 is applied and signed; another lane's later file does
+-- not refuse (it is listed for the operator to read its header). B8e2 the files booked 0179 and 0180 (ORD-8's name is
+-- fixed in docs/EHR_PLANNED_CONTRACT.md): at their booked numbers they refuse; renumbered (0183, 0187), with another
+-- lane's files at 0179 and 0180 (release J's order), each refuses, by its name alone, and those files do not.
 create function pg_temp.ledger_row(version text) returns void language sql as $f$
   insert into migration.schema_migrations (version, checksum_sha256, applied_by, execution_ms)
   values (version, repeat('0', 64), 'name-only-codes suite', 1);
@@ -1690,8 +1695,9 @@ begin
   select string_agg(ledger.version, ', ' order by ledger.version) into later
     from migration.schema_migrations ledger
    where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql'
-     and (left(ledger.version, 4) in ('0169', '0179', '0180')
-          or ledger.version like '%\_lab\_request\_groups.sql')
+     and (ledger.version like '%\_lab\_request\_groups.sql'
+          or ledger.version like '%\_lab\_result\_discussions.sql'
+          or ledger.version like '%\_order\_sets\_and\_templates.sql')
      and not (ledger.version like '%\_lab\_request\_groups.sql'
               and to_regprocedure('ehr.lab_request_group_fixed()') is null
               and not exists (select 1 from pg_trigger trigger_row
@@ -1758,6 +1764,14 @@ $$;
 set local role :"q166_owner";
 select pg_temp.step_0a_as_owner() as q166_ledger_0169 \gset
 reset role;
+-- The groups file renumbered (0172, say) is found by its name.
+update migration.schema_migrations set version = '0172_lab_request_groups.sql'
+ where version = '0169_lab_request_groups.sql';
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0172 \gset
+reset role;
+update migration.schema_migrations set version = '0169_lab_request_groups.sql'
+ where version = '0172_lab_request_groups.sql';
 drop trigger lab_requests_group_fixed on ehr.lab_requests;
 drop function ehr.lab_request_group_fixed();
 set local role :"q166_owner";
@@ -1770,6 +1784,13 @@ select pg_temp.step_0a_as_owner() || ' (columns ' || (select count(*) from pg_at
            and attribute_row.attname = 'request_group_id' and not attribute_row.attisdropped) || ')'
          as q166_ledger_0169_undone_kept \gset
 reset role;
+update migration.schema_migrations set version = '0172_lab_request_groups.sql'
+ where version = '0169_lab_request_groups.sql';
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0172_undone \gset
+reset role;
+update migration.schema_migrations set version = '0169_lab_request_groups.sql'
+ where version = '0172_lab_request_groups.sql';
 alter table ehr.lab_requests drop column request_group_id;
 alter table lab.work_items drop column request_group_id;
 set local role :"q166_owner";
@@ -1783,10 +1804,35 @@ select string_agg(ledger.version, ',' order by ledger.version) as q166_ledger_li
   from migration.schema_migrations ledger
  where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql' \gset
 reset role;
-select pg_temp.ledger_row('0179_discussed_with_the_patient.sql');
-select pg_temp.ledger_row('0180_order_sets.sql');
+savepoint ledger_later;
+select pg_temp.ledger_row('0179_lab_result_discussions.sql');
+select pg_temp.ledger_row('0180_order_sets_and_templates.sql');
 set local role :"q166_owner";
 select pg_temp.step_0a_as_owner() as q166_ledger_0179_0180 \gset
+reset role;
+rollback to savepoint ledger_later;
+-- Release J's order: another lane's files take 0179 and 0180, and the two files take later numbers.
+select pg_temp.ledger_row('0179_another_lane.sql');
+select pg_temp.ledger_row('0180_another_lane.sql');
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_unrelated \gset
+reset role;
+savepoint ledger_renumbered;
+select pg_temp.ledger_row('0183_lab_result_discussions.sql');
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0183 \gset
+reset role;
+rollback to savepoint ledger_renumbered;
+select pg_temp.ledger_row('0187_order_sets_and_templates.sql');
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0187 \gset
+reset role;
+select pg_temp.ledger_row('0183_lab_result_discussions.sql');
+set local role :"q166_owner";
+select pg_temp.step_0a_as_owner() as q166_ledger_0183_0187 \gset
+select string_agg(ledger.version, ',' order by ledger.version) as q166_ledger_listed_later
+  from migration.schema_migrations ledger
+ where ledger.version > '0166_name_only_lab_tests_and_diagnoses.sql' \gset
 reset role;
 rollback to savepoint ledger_check;
 rollback to savepoint ledger_real;
@@ -1800,15 +1846,27 @@ select pg_temp.expect('B8e back to this tree''s state, 0169 included where built
   (to_regprocedure('ehr.lab_request_group_fixed()') is not null
    and exists (select 1 from migration.schema_migrations where version = '0169_lab_request_groups.sql'))::text);
 select pg_temp.expect('B8e step 0a (the ledger), as the tables'' owner: nothing after 0166 | 0169 applied refuses | '
-  || '0169 half undone refuses | 0169 undone with its columns kept does not | nor with them dropped | another '
-  || 'lane''s later files do not, and are listed | 0179 and 0180 refuse',
+  || 'renumbered 0172, it refuses | 0169 half undone refuses | 0169 undone with its columns kept does not | nor '
+  || 'renumbered 0172 | nor with its columns dropped | another lane''s later files do not, and are listed',
   'ok | 55000 undo 0166: 0169_lab_request_groups.sql needs 0166; undo it first, or do not undo 0166 | '
+  || '55000 undo 0166: 0172_lab_request_groups.sql needs 0166; undo it first, or do not undo 0166 | '
   || '55000 undo 0166: 0169_lab_request_groups.sql needs 0166; undo it first, or do not undo 0166 | ok (columns 2) | '
-  || 'ok | ok (0167_another_lane.sql,0169_lab_request_groups.sql,0171_another_lane.sql) | 55000 undo 0166: '
-  || '0179_discussed_with_the_patient.sql, 0180_order_sets.sql needs 0166; undo it first, or do not undo 0166',
-  :'q166_ledger_none' || ' | ' || :'q166_ledger_0169' || ' | ' || :'q166_ledger_0169_half' || ' | '
-  || :'q166_ledger_0169_undone_kept' || ' | ' || :'q166_ledger_0169_undone' || ' | '
-  || :'q166_ledger_others' || ' (' || :'q166_ledger_listed' || ') | ' || :'q166_ledger_0179_0180');
+  || 'ok | ok | ok (0167_another_lane.sql,0169_lab_request_groups.sql,0171_another_lane.sql)',
+  :'q166_ledger_none' || ' | ' || :'q166_ledger_0169' || ' | ' || :'q166_ledger_0172' || ' | '
+  || :'q166_ledger_0169_half' || ' | ' || :'q166_ledger_0169_undone_kept' || ' | ' || :'q166_ledger_0172_undone'
+  || ' | ' || :'q166_ledger_0169_undone' || ' | ' || :'q166_ledger_others' || ' (' || :'q166_ledger_listed' || ')');
+select pg_temp.expect('B8e2 step 0a, the files booked 0179 and 0180, by name: at their booked numbers both refuse | '
+  || 'another lane''s files at 0179 and 0180 do not | renumbered 0183, the discussion file refuses, alone | '
+  || 'renumbered 0187, ORD-8''s file refuses, alone | both, by name, and the other files are listed',
+  '55000 undo 0166: 0179_lab_result_discussions.sql, 0180_order_sets_and_templates.sql needs 0166; undo it first, '
+  || 'or do not undo 0166 | ok | '
+  || '55000 undo 0166: 0183_lab_result_discussions.sql needs 0166; undo it first, or do not undo 0166 | '
+  || '55000 undo 0166: 0187_order_sets_and_templates.sql needs 0166; undo it first, or do not undo 0166 | '
+  || '55000 undo 0166: 0183_lab_result_discussions.sql, 0187_order_sets_and_templates.sql needs 0166; undo it '
+  || 'first, or do not undo 0166 (0167_another_lane.sql,0169_lab_request_groups.sql,0171_another_lane.sql,'
+  || '0179_another_lane.sql,0180_another_lane.sql,0183_lab_result_discussions.sql,0187_order_sets_and_templates.sql)',
+  :'q166_ledger_0179_0180' || ' | ' || :'q166_ledger_unrelated' || ' | ' || :'q166_ledger_0183' || ' | '
+  || :'q166_ledger_0187' || ' | ' || :'q166_ledger_0183_0187' || ' (' || :'q166_ledger_listed_later' || ')');
 -- B8f. A VALIDATE of step a failed (a name-only row is saved): what step a's committed NOT VALID CHECKs block until
 -- they are dropped (Rahman's 7230409912, item 5), and the header's way out. With the eleven CHECKs added (as the
 -- owner), an update of each existing name-only row is refused, in all six tables (triggers off, as B7, so that only
