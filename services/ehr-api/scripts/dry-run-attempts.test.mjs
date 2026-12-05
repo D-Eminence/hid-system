@@ -415,6 +415,22 @@ test('0179\'s commands write staff rows only; no code in the file writes a syste
   assert.match(code, /actor_kind text not null default 'staff',\n\s+actor_account_id uuid,\n\s+actor_membership_id uuid,\n\s+actor_facility_id uuid,/);
 });
 
+test('0179\'s lock step is the one its suite runs in a session that holds nothing (A5c), word for word', async () => {
+  // The suite's transaction always holds strong locks, so the 5-second path runs the lock step's DO block as a function
+  // in a fresh session (the backend review of #404, minor); the two cannot drift apart.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0179_lab_result_discussions.sql'), 'utf8');
+  const suite = await readFile(path.join(scripts, '../database/tests/lab-result-discussions.integration.sql'), 'utf8');
+  const block = /\ndo \$locks\$\n([\s\S]*?)\n\$locks\$;\n/.exec(sql);
+  assert.ok(block, '0179 has its lock step');
+  const copy = /create function pg_temp\.lock_step_0179\(\) returns void language plpgsql as \$locks\$\n([\s\S]*?)\n\$locks\$;/
+    .exec(suite);
+  assert.ok(copy, 'the suite runs the lock step');
+  assert.equal(copy[1], block[1]);
+  // 50 attempts, 100 ms apart: about 5 seconds, as the refusal says.
+  assert.match(block[1], /if attempt >= 50 then/);
+  assert.match(block[1], /perform pg_sleep\(0\.1\);/);
+});
+
 test('0179\'s undo and its removal before 0166\'s undo, in its header, are the ones its suite runs, word for word', async () => {
   const lines = (await readFile(path.join(scripts, '../database/migrations/0179_lab_result_discussions.sql'), 'utf8'))
     .split('\n');

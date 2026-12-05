@@ -1,7 +1,8 @@
 \set ON_ERROR_STOP on
 -- 0179 "Discussed with the patient" (the clinical owner's design note on
 -- hid-system#258, 7214807340; a port of #177's 0107, f11044c6, whose suite
--- this extends). Rollback-only, apart from the dblink extension below.
+-- this extends). Rollback-only, apart from the dblink extension below and
+-- A6's own fixtures, which another session commits and deletes again.
 -- Fictional data only: uuid prefix c179, .invalid addresses.
 --
 -- A. The migration (0179 run as written, psql \ir, as the runner runs it
@@ -49,11 +50,20 @@
 --       lab.result.discuss; a second run answers "0179: already applied";
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds lab.accessions): at once, "... so it does not
---       wait ...", the runner's busy refusal (the 5-second one is proven by
---       the runner's dry run in the build, as this transaction always holds
---       the locks of the state before 0179); and the same while another
+--       wait ...", the runner's busy refusal; and the same while another
 --       session holds identity.organizations, which only the audit rows'
---       foreign key checks open (A5b).
+--       foreign key checks open (A5b). This transaction always holds strong
+--       locks, so the 5-second path runs 0179's lock step (word for word, as
+--       a function) in a fresh session that holds nothing, while another
+--       session reads lab.work_items: it tries every 100 ms and refuses
+--       after about 5 seconds, "... stayed busy for 5 seconds ...", holding
+--       nothing after (A5c);
+--    6. a duplicate sent while the first is in flight (another session has
+--       marked and holds the version's advisory lock, uncommitted) waits for
+--       that lock and answers the first's event, replayed (A6). Both
+--       sessions must see the same rows, so this case alone commits its own
+--       fixtures (ids c17e..., from a third session) and deletes them after,
+--       and before, should a run have stopped in between.
 -- B. The data path (#177's suite, sections 3-9b, and the note's changes):
 --    the patient gate, finished visits only (D-F), with Imported paper
 --    records visits, signed and unsigned, never finished (also under a
@@ -985,8 +995,327 @@ select pg_temp.expect('A5b identity.organizations held by another session: 0179 
   'busy refusal: so it does not wait | as made',
   pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || case when pg_temp.catalog_print() = :'q179_applied' then 'as made' else 'not as made' end);
+-- A5c. The 5-second path (the backend review of #404, minor: A5 and A5b always hold an earlier file's locks, so only
+-- the at-once refusal was reached). This transaction always holds strong locks (its temporary objects, and the state
+-- before 0179), so 0179's lock step runs here as a function, its DO block's body word for word
+-- (dry-run-attempts.test.mjs compares the two), in a fresh session that holds nothing, while a third session reads
+-- lab.work_items (ACCESS SHARE, as any Lab reader does): every attempt fails at the last lock (ACCESS EXCLUSIVE on
+-- lab.work_items NOWAIT), every 100 ms, and after 50 attempts, about 5 seconds, it refuses with the 5-second busy
+-- refusal; the attempts gave back what they took. Under an 8-second statement_timeout, so a step that waits longer
+-- fails the case. A step that gave up at once (attempt >= 1) or never (attempt >= 500000) fails it too.
+create function pg_temp.lock_step_0179() returns void language plpgsql as $locks$
+declare
+  attempt integer := 0;
+  runner_lock_timeout text := current_setting('lock_timeout');
+  holding boolean := exists (
+    select 1 from pg_locks held
+      join pg_class relation on relation.oid = held.relation
+      join pg_namespace namespace on namespace.oid = relation.relnamespace
+     where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+       and held.database = (select database_row.oid from pg_database database_row
+                             where database_row.datname = current_database())
+       and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       and namespace.nspname <> 'migration');
+begin
+  -- One transaction only: section 0's mark is set for its transaction alone. Refused here, before any lock.
+  if coalesce(current_setting('hid.m0179_section0', true), '') = '' then
+    raise exception using errcode = '55000',
+      message = '0179: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+        || 'nothing applied';
+  end if;
+  loop
+    attempt := attempt + 1;
+    begin
+      lock table lab.results, lab.test_executions, lab.work_item_requested_tests, lab.accessions,
+        lab.order_route_result_reports, ehr.encounters, ehr.lab_requests, ehr.order_routes
+        in access share mode nowait;
+      perform set_config('lock_timeout', '10ms', true);
+      execute 'select 1 from lab.results where false';
+      execute 'select 1 from lab.test_executions where false';
+      execute 'select 1 from lab.work_item_requested_tests where false';
+      execute 'select 1 from lab.accessions where false';
+      execute 'select 1 from lab.order_route_result_reports where false';
+      execute 'select 1 from ehr.encounters where false';
+      execute 'select 1 from ehr.lab_requests where false';
+      execute 'select 1 from ehr.order_routes where false';
+      perform set_config('lock_timeout', runner_lock_timeout, true);
+      lock table auth.roles, auth.accounts, identity.organizations in row share mode nowait;
+      lock table auth.permissions, audit.events in row exclusive mode nowait;
+      lock table auth.role_permissions, lab.result_releases, identity.facilities, identity.staff_facility_memberships,
+        identity.patients in share row exclusive mode nowait;
+      lock table lab.work_items in access exclusive mode nowait;
+      exit;
+    exception when lock_not_available then
+      -- Both endings are the runner's busy refusal (dry-run-attempts.mjs), so a dry run tries again.
+      if holding then
+        raise exception using errcode = '55P03',
+          message = '0179: lab.work_items or a table 0179 locks (its Lab, EHR, identity, role and audit tables, or '
+            || 'their indexes) is busy, and this transaction already holds an earlier migration''s locks, so it does '
+            || 'not wait; nothing applied; run the release again at a quieter time';
+      end if;
+      if attempt >= 50 then
+        raise exception using errcode = '55P03',
+          message = '0179: lab.work_items or a table 0179 locks (its Lab, EHR, identity, role and audit tables, or '
+            || 'their indexes) stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
+      end if;
+      perform pg_sleep(0.1);
+    end;
+  end loop;
+end
+$locks$;
+select public.dblink_connect('q179_reader',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_connect('q179_runner',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('q179_runner',
+  regexp_replace(pg_get_functiondef('pg_temp.lock_step_0179()'::regprocedure), 'FUNCTION pg_temp_[0-9]+\.',
+                 'FUNCTION pg_temp.')) as created \gset
+select public.dblink_exec('q179_runner', $o$create function pg_temp.lock_step_outcome() returns text language plpgsql as $f$
+declare
+  started timestamptz := clock_timestamp();
+begin
+  perform set_config('hid.m0179_section0', 'checked', true);
+  begin
+    perform pg_temp.lock_step_0179();
+  exception when others then
+    return sqlstate || '|' || sqlerrm || '|' || round(extract(epoch from clock_timestamp() - started)::numeric, 1);
+  end;
+  return 'ok||' || round(extract(epoch from clock_timestamp() - started)::numeric, 1);
+end
+$f$$o$) as created \gset
+select pid as q179_runner_pid from public.dblink('q179_runner', 'select pg_backend_pid()') as runner(pid integer) \gset
+select public.dblink_exec('q179_reader', 'begin') as began \gset
+select public.dblink_exec('q179_reader', 'do $r$ begin perform 1 from lab.work_items limit 1; end $r$') as reading \gset
+select public.dblink_exec('q179_runner', 'begin') as began \gset
+select public.dblink_exec('q179_runner', 'set local statement_timeout = ''8s''') as timed \gset
+select outcome as q179_five_seconds from public.dblink('q179_runner', 'select pg_temp.lock_step_outcome()')
+  as runner(outcome text) \gset
+-- What the runner holds after the refusal, its transaction still open: no lock on any table but the catalog's.
+select count(*) as q179_runner_held from pg_locks held join pg_class relation on relation.oid = held.relation
+ where held.pid = :q179_runner_pid and held.locktype = 'relation'
+   and relation.relnamespace <> 'pg_catalog'::regnamespace \gset
+select public.dblink_exec('q179_runner', 'rollback') as ended \gset
+select public.dblink_exec('q179_reader', 'rollback') as ended \gset
+select public.dblink_disconnect('q179_runner') as disconnected \gset
+select public.dblink_disconnect('q179_reader') as disconnected \gset
+select pg_temp.expect('A5c lab.work_items read by another session, and this session holds nothing: the lock step tries '
+  || 'every 100 ms for 5 seconds, then refuses as the runner retries, and holds nothing after',
+  'busy refusal: stayed busy for 5 seconds | about 5 seconds | 0 tables held',
+  pg_temp.busy_refusal(split_part(:'q179_five_seconds', '|', 1), split_part(:'q179_five_seconds', '|', 2)) || ' | '
+  || case when split_part(:'q179_five_seconds', '|', 3)::numeric between 4.8 and 7.0 then 'about 5 seconds'
+          else split_part(:'q179_five_seconds', '|', 3) || ' seconds' end
+  || ' | ' || :'q179_runner_held' || ' tables held');
+-- A6. A duplicate sent while the first is in flight (the backend review of #404, minor: no case showed the advisory
+-- lock). The first request runs in another session and is still in flight (it has written its mark and holds the
+-- version's advisory lock, uncommitted); the same request, same key, sent here meanwhile, waits for that lock, and
+-- once the first commits it finds the first's event and answers it, replayed. Without the lock it would answer
+-- IDEMPOTENCY_KEY_REUSED or 23505. The two sessions must see the same patient and result, and this transaction's
+-- rows are invisible to another session, so the case's own fixtures (ids c17e...) are committed by a third session
+-- before the race and deleted after it (and before it, should a run have stopped in between), with triggers off, as
+-- the suite owner: one facility, one doctor with a direct-care write grant, one patient, one released result.
+create function pg_temp.race_fixtures(remove boolean) returns text language sql immutable as $race$
+  select case when remove then $sql$do $d$ begin
+  perform set_config('session_replication_role', 'replica', true);
+  delete from lab.result_discussion_events where result_id::text like 'c17e%';
+  delete from lab.result_releases where id::text like 'c17e%';
+  delete from lab.result_verifications where id::text like 'c17e%';
+  delete from lab.result_revisions where id::text like 'c17e%';
+  delete from lab.results where id::text like 'c17e%';
+  delete from lab.test_executions where id::text like 'c17e%';
+  delete from lab.work_item_requested_tests where id::text like 'c17e%';
+  delete from lab.work_items where id::text like 'c17e%';
+  delete from ehr.lab_requests where id::text like 'c17e%';
+  delete from ehr.encounters where id::text like 'c17e%';
+  delete from identity.consent_grants where id::text like 'c17e%';
+  delete from identity.patients where id::text like 'c17e%';
+  delete from auth.account_roles where id::text like 'c17e%';
+  delete from identity.staff_facility_memberships where id::text like 'c17e%';
+  delete from identity.staff where id::text like 'c17e%';
+  delete from auth.accounts where id::text like 'c17e%';
+  delete from identity.facilities where id::text like 'c17e%';
+  delete from identity.organizations where id::text like 'c17e%';
+end $d$$sql$
+  else $sql$do $d$ begin
+  perform set_config('session_replication_role', 'replica', true);
+  insert into identity.organizations (id, name, slug)
+  values ('c17e1001-0000-4000-8000-000000000001', 'Discussion Race Organization', 'discussion-race-organization');
+  insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+  values ('c17e1002-0000-4000-8000-000000000001', 'c17e1001-0000-4000-8000-000000000001', 'Discussion Race Facility',
+    'LRD-RACE-1', 'Africa/Lagos', true, 'verified');
+  insert into auth.accounts (id, subject, email, display_name, status)
+  values ('c17e1003-0000-4000-8000-000000000001', 'synthetic:lrd-race-1', 'lrd-race-1@example.invalid',
+    'Discussion Race 1', 'active');
+  insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)
+  values ('c17e1004-0000-4000-8000-000000000001', 'c17e1003-0000-4000-8000-000000000001', 'Discussion Race 1',
+    'lrd-race-1@example.invalid', 'verified', 'doctor');
+  insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+    membership_role, app_role, active)
+  values ('c17e1005-0000-4000-8000-000000000001', 'c17e1004-0000-4000-8000-000000000001',
+    'c17e1003-0000-4000-8000-000000000001', 'c17e1001-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 'doctor', 'doctor', true);
+  insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
+  values ('c17e1021-0000-4000-8000-000000000001', 'c17e1003-0000-4000-8000-000000000001', 'doctor', 'facility',
+    'c17e1005-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001', 'Synthetic discussion race role');
+  insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, gender, dob, status)
+  values ('c17e1006-0000-4000-8000-000000000001', null, 'HID-LRDRACE', 'Race', 'Fictional', 'Race Fictional', 'female',
+    '1991-05-05', 'active');
+  insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope, status,
+    reason, starts_at, expires_at, break_glass, purpose_of_use)
+  values ('c17e1008-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1004-0000-4000-8000-000000000001', 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001', 'write_records', 'active',
+    'Synthetic discussion race grant', clock_timestamp() - interval '1 hour', clock_timestamp() + interval '1 day',
+    false, 'direct-care');
+  insert into ehr.encounters (id, patient_id, facility_id, created_by, created_by_membership_id, encounter_type, status,
+    started_at, ended_at)
+  values ('c17e1009-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', 'ambulatory', 'completed', clock_timestamp() - interval '2 days',
+    clock_timestamp() - interval '1 day');
+  insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+    test_code_system, test_code, test_display, priority, status, clinical_information, created_at)
+  values ('c17e1010-0000-4000-8000-000000000001', 'c17e1009-0000-4000-8000-000000000001',
+    'c17e1006-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001',
+    'c17e1003-0000-4000-8000-000000000001', 'c17e1005-0000-4000-8000-000000000001', 'http://loinc.org', '718-7',
+    'Haemoglobin', 'routine', 'active', 'Synthetic discussion race order', clock_timestamp() - interval '2 days');
+  insert into lab.work_items (id, patient_id, facility_id, ordering_facility_id, source_ehr_order_id,
+    source_ehr_order_version, source_encounter_id, priority, test_code_system, test_code, test_name, requested_by,
+    requested_at, accepted_by, accepted_by_membership_id, idempotency_key, request_sha256, correlation_id, order_route_id)
+  values ('c17e1011-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001',
+    'c17e1010-0000-4000-8000-000000000001', 1, 'c17e1009-0000-4000-8000-000000000001', 'routine', 'http://loinc.org',
+    '718-7', 'Haemoglobin', 'c17e1003-0000-4000-8000-000000000001', clock_timestamp() - interval '2 days',
+    'c17e1003-0000-4000-8000-000000000001', 'c17e1005-0000-4000-8000-000000000001', 'lrd-race-fixture-work-0001',
+    repeat('a', 64), 'lrd-race-fixture', null);
+  insert into lab.work_item_requested_tests (id, work_item_id, facility_id, patient_id, ordinal, code_system, code, name)
+  values ('c17e1012-0000-4000-8000-000000000001', 'c17e1011-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001', 1, 'http://loinc.org', '718-7',
+    'Haemoglobin');
+  insert into lab.test_executions (id, accession_id, specimen_id, requested_test_id, patient_id, facility_id, status,
+    started_by, started_by_membership_id, started_at, completed_by, completed_by_membership_id, completed_at,
+    idempotency_key, request_sha256, correlation_id, row_version)
+  values ('c17e1013-0000-4000-8000-000000000001', gen_random_uuid(), gen_random_uuid(),
+    'c17e1012-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 'completed', 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', clock_timestamp(), 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', clock_timestamp(), 'lrd-race-fixture-execution-0001', repeat('a', 64),
+    'lrd-race-fixture', 2);
+  insert into lab.results (id, execution_id, patient_id, facility_id, created_by, created_by_membership_id,
+    current_version)
+  values ('c17e1014-0000-4000-8000-000000000001', 'c17e1013-0000-4000-8000-000000000001',
+    'c17e1006-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001',
+    'c17e1003-0000-4000-8000-000000000001', 'c17e1005-0000-4000-8000-000000000001', 1);
+  insert into lab.result_revisions (id, result_id, execution_id, patient_id, facility_id, version, result_type,
+    numeric_value, unit, abnormal_flag, entered_by, entered_by_membership_id, idempotency_key, request_sha256,
+    correlation_id, revision_kind, supersedes_version, correction_reason)
+  values ('c17e1015-0000-4000-8000-000000000001', 'c17e1014-0000-4000-8000-000000000001',
+    'c17e1013-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 1, 'numeric', 6, 'g/dL', 'normal', 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', 'lrd-race-fixture-revision-0001', repeat('a', 64), 'lrd-race-fixture',
+    'original', null, null);
+  insert into lab.result_verifications (id, result_id, execution_id, patient_id, facility_id, result_version,
+    verified_by, verified_by_membership_id, verified_at, reason, idempotency_key, request_sha256, correlation_id)
+  values ('c17e1016-0000-4000-8000-000000000001', 'c17e1014-0000-4000-8000-000000000001',
+    'c17e1013-0000-4000-8000-000000000001', 'c17e1006-0000-4000-8000-000000000001',
+    'c17e1002-0000-4000-8000-000000000001', 1, 'c17e1003-0000-4000-8000-000000000001',
+    'c17e1005-0000-4000-8000-000000000001', clock_timestamp(), 'Synthetic verification', 'lrd-race-fixture-verify-0001',
+    repeat('a', 64), 'lrd-race-fixture');
+  insert into lab.result_releases (id, verification_id, result_id, execution_id, patient_id, facility_id,
+    result_version, released_by, released_by_membership_id, released_at, reason, idempotency_key, request_sha256,
+    correlation_id)
+  values ('c17e1017-0000-4000-8000-000000000001', 'c17e1016-0000-4000-8000-000000000001',
+    'c17e1014-0000-4000-8000-000000000001', 'c17e1013-0000-4000-8000-000000000001',
+    'c17e1006-0000-4000-8000-000000000001', 'c17e1002-0000-4000-8000-000000000001', 1,
+    'c17e1003-0000-4000-8000-000000000001', 'c17e1005-0000-4000-8000-000000000001', timestamptz '2026-10-01 08:00+00',
+    'Synthetic release', 'lrd-race-fixture-release-0001', repeat('b', 64), 'lrd-race-fixture');
+end $d$$sql$ end
+$race$;
+-- lab-api's staff session for the race's doctor, and the mark both requests send.
+create function pg_temp.race_session() returns text language sql immutable as $f$
+  select $s$perform set_config('app.actor_subject', 'synthetic:lrd-race-1', true),
+    set_config('app.facility_id', 'c17e1002-0000-4000-8000-000000000001', true),
+    set_config('app.correlation_id', 'lrd-race-correlation', true),
+    set_config('app.membership_id', 'c17e1005-0000-4000-8000-000000000001', true),
+    set_config('app.purpose_of_use', 'direct-care', true), set_config('app.account_id', '', true),
+    set_config('app.patient_id', '', true), set_config('app.session_id', '', true),
+    set_config('app.self_authorized_until', '', true);$s$
+$f$;
+create function pg_temp.race_mark() returns text language sql immutable as $f$
+  select $s$lab.record_result_discussion('c17e1006-0000-4000-8000-000000000001', 'c17e1014-0000-4000-8000-000000000001', 1,
+    'lrd-race-key-0001-mark', repeat('9', 64))$s$
+$f$;
+-- The duplicate, here: its answer, or its SQLSTATE and message.
+create function pg_temp.race_second() returns text language plpgsql as $f$
+declare
+  answer text;
+begin
+  execute 'do $d$ begin ' || pg_temp.race_session() || ' end $d$';
+  execute format('select format(''%%s|%%s|%%s'', m.event_no, m.state, m.replayed) from %s m', pg_temp.race_mark())
+    into answer;
+  return answer;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$f$;
+-- Whether the first request is in flight: marked, not committed (in its pg_sleep), waiting up to 5 seconds for it; and
+-- whether it holds an advisory lock meanwhile.
+create function pg_temp.race_in_flight(first_pid integer) returns text language plpgsql as $f$
+begin
+  for attempt in 1 .. 200 loop
+    if exists (select 1 from pg_stat_activity activity
+                where activity.pid = first_pid and activity.state = 'active' and activity.wait_event = 'PgSleep') then
+      return 'in flight, ' || case when exists (select 1 from pg_locks held
+                                                 where held.pid = first_pid and held.locktype = 'advisory'
+                                                   and held.granted)
+                                   then 'holding its advisory lock' else 'no advisory lock' end;
+    end if;
+    perform pg_sleep(0.025);
+  end loop;
+  return 'not in flight';
+end
+$f$;
+grant execute on function pg_temp.race_fixtures(boolean), pg_temp.race_session(), pg_temp.race_mark(),
+  pg_temp.race_second(), pg_temp.race_in_flight(integer) to public;
+select public.dblink_connect('q179_setup',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_connect('q179_first',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('q179_setup', pg_temp.race_fixtures(true)) as cleaned \gset
+select public.dblink_exec('q179_setup', pg_temp.race_fixtures(false)) as committed \gset
+select pid as q179_first_pid from public.dblink('q179_first', 'select pg_backend_pid()') as first(pid integer) \gset
+-- The first request, as hid_lab_runtime in the Lab API's session, in flight: it marks, then holds its transaction
+-- (and the version's advisory lock) open for 1.5 seconds before it commits.
+select public.dblink_send_query('q179_first', 'do $d$ begin execute ''set local role hid_lab_runtime''; '
+  || pg_temp.race_session() || ' perform * from ' || pg_temp.race_mark() || '; perform pg_sleep(1.5); end $d$')
+  as sent \gset
+select pg_temp.race_in_flight(:q179_first_pid) as q179_race_first \gset
+set local role hid_lab_runtime;
+select pg_temp.race_second() as q179_race_second \gset
+reset role;
+select status as q179_race_first_done from public.dblink_get_result('q179_first') as first(status text) \gset
+select count(*) as q179_race_rest from public.dblink_get_result('q179_first') as first(status text) \gset
+select count(*) || ' event, ' || coalesce(string_agg(event.event_no || ':' || event.kind || ':' || event.actor_kind, ','),
+         'none') as q179_race_events
+  from lab.result_discussion_events event where event.result_id = 'c17e1014-0000-4000-8000-000000000001' \gset
+select public.dblink_exec('q179_setup', pg_temp.race_fixtures(true)) as cleaned \gset
+select count(*) as q179_race_left from identity.patients where id::text like 'c17e%' \gset
+select public.dblink_disconnect('q179_first') as disconnected \gset
+select public.dblink_disconnect('q179_setup') as disconnected \gset
+select pg_temp.expect('A6 a duplicate sent while the first is in flight waits for the version''s advisory lock and '
+  || 'answers the first''s event, replayed; one event; the case''s rows are gone after',
+  'in flight, holding its advisory lock | 1|discussed|t | DO | 1 event, 1:discussed:staff | 0 left',
+  :'q179_race_first' || ' | ' || :'q179_race_second' || ' | ' || :'q179_race_first_done' || ' | '
+  || :'q179_race_events' || ' | ' || :'q179_race_left' || ' left');
 \else
-\echo '0179 suite: dblink is not available on this server, so A5 and A5b (the busy refusals) are skipped'
+\echo '0179 suite: dblink is not available on this server, so A5, A5b and A5c (the busy refusals) and A6 (a duplicate in flight) are skipped'
 \endif
 
 -- B. The data path. Fixtures (#177's, and patient PC for the note's changes). IDs:
