@@ -24,10 +24,16 @@ import { isGatedLabResult } from './patient-results.service';
  *
  * Every call that reaches the database writes an ids-only audit row: in its
  * transaction on success, and after the rollback on a refusal (the guard's
- * refusals, and the request checks', come first and are not here). The
- * database writes the clinician's row (actor_kind staff, the session's account,
- * membership and facility); a row that names no member (actor_kind system) is
- * written only by 0179's owner-signed undo, and the list shows its words.
+ * refusals, and the request checks', come first and are not here). A
+ * refusal's row names the patient only when the id is one: an id that is no
+ * patient (audit.events refuses it, 23503) is written in
+ * details.requestedPatientId instead, with no patientId
+ * (AuditService.recordRequestedPatient; the backend review of #404, S2), so an
+ * unknown patient answers 403 PATIENT_ACCESS_DENIED with its row, as a
+ * patient the member may not see does, never 503. The database writes the
+ * clinician's row (actor_kind staff, the session's account, membership and
+ * facility); a row that names no member (actor_kind system) is written only
+ * by 0179's owner-signed undo, and the list shows its words.
  */
 
 type Action = 'lab.result.discussion.list' | 'lab.result.discussion.record' | 'lab.result.discussion.withdraw';
@@ -199,7 +205,7 @@ export class ResultDiscussionsService {
    * Runs the command in one transaction with its success audit row. A refusal
    * rolls the transaction back and is then audited on its own (ids, the
    * problem code and the given details only), before the mapped problem is
-   * thrown.
+   * thrown; its row names the requested patient only if it is one.
    */
   private async audited<T>(context: DataAccessContext, action: Action, resource: Resource,
     refusalDetails: Record<string, unknown>,
@@ -215,7 +221,7 @@ export class ResultDiscussionsService {
       problem = resultDiscussionProblem(error);
     }
     const status = problem.getStatus();
-    await this.audit.record(this.event(context, action, status === 403 ? 'denied' : 'failure', resource,
+    await this.audit.recordRequestedPatient(this.event(context, action, status === 403 ? 'denied' : 'failure', resource,
       { ...refusalDetails, code: problem.code, status }));
     throw problem;
   }

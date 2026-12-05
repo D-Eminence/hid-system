@@ -30,7 +30,8 @@ function setup(rows: unknown[] = [], error?: unknown) {
   });
   const client = { query };
   const withTransaction = jest.fn(async (_context: unknown, work: (c: unknown) => Promise<unknown>) => work(client));
-  const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+  const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined),
+    recordRequestedPatient: jest.fn(async () => undefined) };
   const service = new ResultDiscussionsService({ withTransaction } as never, audit as never);
   return { service, query, withTransaction, audit };
 }
@@ -59,6 +60,7 @@ describe('Marking a result as discussed with the patient', () => {
       actorMembershipId: 'membership-a', facilityId: 'facility-a', purposeOfUse: 'direct-care', sourceSystem: 'lab-api',
       details: { resultVersion: 2, eventNo: 1, replayed: false, finishedVisit: true } }));
     expect(s.audit.record).not.toHaveBeenCalled();
+    expect(s.audit.recordRequestedPatient).not.toHaveBeenCalled();
   });
 
   it('answers a replay and says the result stays hidden while its visit is not finished', async () => {
@@ -85,7 +87,7 @@ describe('Marking a result as discussed with the patient', () => {
     expect(refusal).toBeInstanceOf(DomainProblem);
     expect(refusal).toMatchObject({ status: 409, code: 'RESULT_VERSION_CHANGED' });
     expect(s.audit.recordWithClient).not.toHaveBeenCalled();
-    expect(s.audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.record', outcome: 'failure',
+    expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.record', outcome: 'failure',
       resourceId: RESULT, patientId: PATIENT, details: { resultVersion: 1, code: 'RESULT_VERSION_CHANGED', status: 409 } }));
   });
 
@@ -93,7 +95,7 @@ describe('Marking a result as discussed with the patient', () => {
     const s = setup([], Object.assign(new Error('PATIENT_ACCESS_DENIED'), { code: '42501' }));
     await expect(s.service.record(staffRequest(), PATIENT, RESULT, { resultVersion: 1 }, KEY))
       .rejects.toMatchObject({ status: 403, code: 'PATIENT_ACCESS_DENIED' });
-    expect(s.audit.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'denied' }));
+    expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'denied' }));
   });
 
   it('treats an empty or unexpected answer from the command as unavailable', async () => {
@@ -125,7 +127,7 @@ describe('Withdrawing the mark', () => {
       expect(s.audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         action: 'lab.result.discussion.withdraw', outcome: 'success',
         details: { resultVersion: 3, eventNo: 2, replayed: false, reasonCode: 'not_yet_discussed' } }));
-      const everything = JSON.stringify([s.audit.recordWithClient.mock.calls, s.audit.record.mock.calls, answer,
+      const everything = JSON.stringify([s.audit.recordWithClient.mock.calls, s.audit.recordRequestedPatient.mock.calls, answer,
         log.mock.calls, warn.mock.calls, err.mock.calls]);
       expect(everything).not.toContain('Synthetic withdrawal reason');
     } finally { log.mockRestore(); warn.mockRestore(); err.mockRestore(); }
@@ -135,9 +137,9 @@ describe('Withdrawing the mark', () => {
     const s = setup([], Object.assign(new Error('RESULT_NOT_DISCUSSED'), { code: 'P0001' }));
     const refusal = await s.service.withdraw(staffRequest(), PATIENT, RESULT, input, KEY).catch(e => e);
     expect(refusal).toMatchObject({ status: 409, code: 'RESULT_NOT_DISCUSSED' });
-    expect(s.audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.withdraw', outcome: 'failure',
+    expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.withdraw', outcome: 'failure',
       details: { resultVersion: 3, reasonCode: 'not_yet_discussed', code: 'RESULT_NOT_DISCUSSED', status: 409 } }));
-    expect(JSON.stringify([s.audit.record.mock.calls, refusal.message, refusal.getResponse()])).not.toContain('Synthetic withdrawal reason');
+    expect(JSON.stringify([s.audit.recordRequestedPatient.mock.calls, refusal.message, refusal.getResponse()])).not.toContain('Synthetic withdrawal reason');
   });
 
   it('refuses a reason shorter than 8 or longer than 500 characters after trimming, before the database', async () => {
@@ -230,7 +232,8 @@ describe('Listing the results a clinician may mark', () => {
         const from = cursor === null ? 0 : all.findIndex(row => row.release_id === cursor) + 1;
         return { rows: all.slice(from, from + limit) };
       });
-      const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+      const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined),
+    recordRequestedPatient: jest.fn(async () => undefined) };
       const service = new ResultDiscussionsService({ withTransaction: async (_c: unknown, work: (c: unknown) => unknown) => work({ query }) } as never,
         audit as never);
       const seen: string[] = []; let cursor: string | undefined; let pages = 0;
@@ -256,7 +259,8 @@ describe('Listing the results a clinician may mark', () => {
           const after = cursor === null ? listed() : key ? listed().filter(r => r.at < key.at || (r.at === key.at && r.result_id > key.result_id)) : [];
           return { rows: after.slice(0, limit).map(r => ({ ...k(Number(r.result_id.slice(4))), release_id: r.release_id })) };
         });
-        const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined) };
+        const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined),
+    recordRequestedPatient: jest.fn(async () => undefined) };
         const service = new ResultDiscussionsService({ withTransaction: async (_c: unknown, work: (c: unknown) => unknown) => work({ query }) } as never,
           audit as never);
         const first = await service.list(staffRequest(), PATIENT, { limit: 3 });
@@ -338,7 +342,7 @@ describe('Listing the results a clinician may mark', () => {
   it('maps a missing consent to 403 PATIENT_ACCESS_DENIED', async () => {
     const s = setup([], Object.assign(new Error('PATIENT_ACCESS_DENIED'), { code: '42501' }));
     await expect(s.service.list(staffRequest(), PATIENT)).rejects.toMatchObject({ status: 403, code: 'PATIENT_ACCESS_DENIED' });
-    expect(s.audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.list', outcome: 'denied',
+    expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.list', outcome: 'denied',
       details: { code: 'PATIENT_ACCESS_DENIED', status: 403, limit: RESULT_DISCUSSION_PAGE_DEFAULT, cursor: false } }));
   });
 });

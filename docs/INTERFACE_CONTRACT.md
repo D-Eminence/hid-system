@@ -14508,8 +14508,8 @@ then the database.
 | 401 | `AUTHENTICATION_REQUIRED` | Valid Identity authentication is required by the Lab service | no bearer token and no session cookie. When Identity refuses the token or cookie, its status, code and words are passed on |
 | 403 | `FACILITY_ACCESS_DENIED` | Identity did not authorize the actor at this facility | no `X-Facility-Id`, or the actor has no membership at it. A patient session has none, so it is refused here |
 | 403 | `PERMISSION_DENIED` | Required Lab permission is missing | no `lab.result.discuss` at the facility (`lab.result.released.read` to list), whether the guard or the database finds it missing. Before 0179 is applied no role holds `lab.result.discuss`, so the guard answers this to every mark and withdrawal |
-| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient |
-| 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see. A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
+| 403 | `PATIENT_ACCESS_DENIED` | Patient access is not authorized | no direct-care write grant (read grant to list) for the patient, including a v4 id that is no patient (the same answer, so it does not say whether a patient exists); under ID-8b's gate also a mark or a withdrawal on a record merged into another |
+| 404 | `RESULT_NOT_FOUND` | The result was not found | no such result for this patient that this facility can see (a merged record's result asked for by the kept record's id included). A withdrawal of a version that was never released (or, for a routed result, never reported back released) also answers this: no mark can be on it |
 | 409 | `RESULT_VERSION_CHANGED` | The result has a newer version; reload it | a mark of a version older than the last released one (for a routed result, the last reported one): reload |
 | 409 | `RESULT_NOT_RELEASED` | This version of the result is not released | a mark of a version newer than the last released one, including a routed result's version newer than the last one reported back |
 | 409 | `RESULT_ENTERED_IN_ERROR` | This result was entered in error | a mark of a version that was entered in error |
@@ -14533,7 +14533,14 @@ request interceptor's row, stored with the interceptor's `api.` prefix
 (`api.lab.result.discussion.list.request`, `api.lab.result.discussion.record.request`
 or `api.lab.result.discussion.withdraw.request`), with no body; a refusal
 after the guard and before the database (the purpose, the key, the body, a
-path id, the reason's length) is in that row only. The guard runs before
+path id, the reason's length) is in that row only. A row names the patient
+only when the path's id is one: a refusal for a v4 id that is no patient is
+written with no `patientId` and the id in `details.requestedPatientId`
+(lab-api's row and the interceptor's alike; audit.events refuses a
+`patientId` that is no patient), and the interceptor's row leaves out a
+path id that is not a UUID. So an unknown id answers 403
+`PATIENT_ACCESS_DENIED` and a malformed one 400 `BAD_REQUEST`, each with
+its rows, never 503. The guard runs before
 the interceptor, so its refusals (401 `AUTHENTICATION_REQUIRED`, 403
 `FACILITY_ACCESS_DENIED`, and the guard's 403 `PERMISSION_DENIED`, which
 before 0179 is applied is every mark and withdrawal) write no lab-api

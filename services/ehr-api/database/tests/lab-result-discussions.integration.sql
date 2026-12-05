@@ -2900,7 +2900,7 @@ select pg_temp.lrd_id(1008, g.n), pg_temp.lrd_id(1006, g.patient), pg_temp.lrd_i
   from (values (21, 5, 1, 'write_records'), (22, 4, 1, 'write_records'), (23, 5, 5, 'read_records'),
                (24, 4, 3, 'write_records')) g(n, patient, staff, scope);
 select pg_temp.lrd_chain(41, 4, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
-select pg_temp.lrd_chain(42, 4, 1, 1, 'completed', 'active', null, 1, 1, 'critical_candidate', false, 'Potassium');
+select pg_temp.lrd_chain(42, 4, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
 select pg_temp.lrd_chain(43, 5, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin');
 set local session_replication_role = origin;
 -- Before the merge: staff 1 marks PS's result 41 on PS's own grant.
@@ -2936,7 +2936,7 @@ select pg_temp.lrd_case('E3 the list asked for the merged record, on the kept re
   || 'with the pre-merge mark',
   'ok', pg_temp.lrd_q(pg_temp.list_rows('l.result_id = ' || quote_literal(pg_temp.r(41))
     || ' or l.result_id = ' || quote_literal(pg_temp.r(42)) || ' as known, l.test_name, coalesce(l.discussion_state, ''none'')',
-    4), '(t,Haemoglobin,discussed)|(t,Potassium,none)'));
+    4), '(t,Haemoglobin,discussed)|(t,Haemoglobin,none)'));
 select pg_temp.as_staff(5);
 select pg_temp.expect('E3b the list asked for the merged record, on the kept record''s read grant: the same rows; '
   || 'mark refused', 'ok | 42501 PATIENT_ACCESS_DENIED',

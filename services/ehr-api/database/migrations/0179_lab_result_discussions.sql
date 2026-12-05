@@ -113,7 +113,15 @@
 --       interceptor one for every call that passes its guard; the guard's
 --       own refusals (not signed in, no membership at the facility, no
 --       permission) come first and write no lab-api row, as on every
---       lab-api route (the live contract's Audit). A row of the event table
+--       lab-api route (the live contract's Audit). A lab-api row names the
+--       patient only when the path's id is one (the backend review of #404,
+--       S2): a refusal for an id that is no patient (audit.events refuses
+--       it, 23503) is written with no patient and the id in
+--       details.requestedPatientId, and the interceptor's row leaves out a
+--       path id that is not a UUID; so an unknown id answers 403
+--       PATIENT_ACCESS_DENIED and a malformed one 400 BAD_REQUEST, each with
+--       its rows, as any refusal does, and the answer does not say whether a
+--       patient exists. A row of the event table
 --       names the clinician who wrote it, or, written by the owner-signed
 --       undo, no member (CHANGES 9).
 --

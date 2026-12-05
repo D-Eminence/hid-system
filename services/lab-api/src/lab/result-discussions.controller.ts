@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
-import { AuditAction, RequirePermissions } from '../common/decorators';
+import { AuditAction, AuditRequestedPatient, RequirePermissions } from '../common/decorators';
 import { requireIdempotencyKey } from '../common/idempotency';
 import type { HidRequest } from '../common/request-context';
 import { ListResultDiscussionsQueryDto, RecordResultDiscussionDto, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
@@ -18,8 +18,14 @@ const uuid = () => new ParseUUIDPipe({ version: '4' });
  * answers a mark or a withdrawal 403 PERMISSION_DENIED (and writes no audit
  * row: it runs before the audit interceptor), and the list, which passes the
  * guard, answers 503 LAB_SERVICE_UNAVAILABLE (its function is not there).
+ * The path's patient id is only what the request named (the backend review of
+ * #404, S2): the interceptor's row stores it only when it is a UUID, and a
+ * row whose id is no patient is written without it, the id in
+ * details.requestedPatientId (AuditRequestedPatient). So a malformed id
+ * answers 400 BAD_REQUEST and an unknown one 403 PATIENT_ACCESS_DENIED, each
+ * with its rows, as for any patient the member may not see.
  */
-@Controller('lab/patients/:patientId')
+@Controller('lab/patients/:patientId') @AuditRequestedPatient()
 export class ResultDiscussionsController {
   constructor(private readonly discussions: ResultDiscussionsService) {}
 
