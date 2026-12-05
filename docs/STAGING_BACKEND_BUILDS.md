@@ -289,9 +289,10 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   `USER`, `CMD`, `HEALTHCHECK`, `STOPSIGNAL` and `VOLUME` may appear at most once
   per stage.
 
-  The build stages may hold only `WORKDIR`, `ENV`, `COPY` (from the context or
-  the other build stage) and `RUN` with no flags, so no `ADD`, and no
-  `--mount`, `--network`, `--security` or `--device`.
+  The build stages start `FROM` the pinned Node build image (see 5 December
+  below) and may hold only `WORKDIR`, `ENV`, `COPY` (from the context or the
+  other build stage) and `RUN` with no flags, so no `ADD`, and no `--mount`,
+  `--network`, `--security` or `--device`.
 
   `verify-container-platform` and `verify-platform-graph` compare the runtime's
   `CMD`, `STOPSIGNAL` and `HEALTHCHECK` (and the EHR migration's `CMD`) as
@@ -361,6 +362,31 @@ monthly renewal ("until a permanent fix ships"): the libssl3t64 entries are not 
 after this change is released, or after a repin to a Distroless digest with 3.5.10,
 whichever comes first. Until then the entries renewed to 2027-01-02 stand for release
 K's `af2e7dd3...` images.
+
+**5 December 2026: build stages pinned by digest (Q304 A follow-up).** This takes
+item 1 of the 4 Dec review's larger items (and minor 6 of its security review).
+- Build image: every `build` and `production-dependencies` stage (21 `FROM` lines
+  in the 11 service Dockerfiles) now starts
+  `FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  That is the multi-arch index of the tag as resolved from Docker Hub on
+  2026-12-05 (pushed 2026-11-24). Its linux/arm64 manifest is `dbfc182a...` and
+  its linux/amd64 manifest is `d20a7b8b...`. Both configs carry
+  `NODE_VERSION=22.23.5`, the same Node major as the Distroless runtime.
+- No build input changes: the 4 Dec CI run of #394 already built from this
+  digest (the `build (ehr-api)` log names `node:22-bookworm-slim@sha256:be979e55...`).
+- Enforcement: `nodeBuildImage` in `scripts/verify-node-runtime-base.mjs` holds the
+  digest. The stage allowlist is built from it, so the bare tag, another digest, the
+  digest without the tag, `docker.io/library/...`, another Node major and a
+  `FROM --platform=...` flag are all refused, and the build-stage rules apply to
+  the pinned stages. `verify-container-platform` and `verify-platform-graph` check
+  the parsed `FROM` instruction, and `node-runtime-base.test.mjs` checks each
+  refusal.
+- Repin rule: take the index digest of `node:22-bookworm-slim` again (not a
+  platform manifest), check that the arm64 and amd64 configs carry Node 22, then
+  update `nodeBuildImage`, the 21 `FROM` lines, the comment at the top of each
+  Dockerfile and this note, and have it re-reviewed. The tag is rebuilt often for
+  Debian updates, but build-stage Debian packages do not ship, so repin with Node
+  security releases or Distroless repins, by hand.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node

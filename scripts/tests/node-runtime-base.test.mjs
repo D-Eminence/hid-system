@@ -3,8 +3,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
-  distrolessBusybox, distrolessNodeRuntime, dockerfileInstructions, nodeRuntimeServices, nodeRuntimeStage, nodeRuntimeStages,
-  nodeRuntimeStrip, removedRuntimePackages,
+  distrolessBusybox, distrolessNodeRuntime, dockerfileInstructions, nodeBuildImage, nodeRuntimeServices, nodeRuntimeStage,
+  nodeRuntimeStages, nodeRuntimeStrip, removedRuntimePackages,
 } from '../verify-node-runtime-base.mjs'
 
 const repository = join(import.meta.dirname, '..', '..')
@@ -24,6 +24,19 @@ test('Q304 A: the base is the 2026-11-25 Distroless Node digest less exactly lib
   assert.match(exec[2], /^set -eu; PATH=\/busybox; cd \/;/)
   assert.match(exec[2], /then exit 1; fi$/)
   assert.match(nodeRuntimeStrip, /^RUN --mount=type=bind,from=distroless-busybox,source=\/busybox,target=\/busybox --network=none \[/)
+})
+
+test('the build stages use node:22-bookworm-slim by the digest resolved on 2026-12-05', () => {
+  assert.equal(nodeBuildImage, 'node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb')
+  // The build image and the Distroless runtime carry the same Node major.
+  assert.equal(/^node:(\d+)-/.exec(nodeBuildImage)?.[1], /\/nodejs(\d+)-/.exec(distrolessNodeRuntime)?.[1])
+  const runtimeStages = nodeRuntimeStages.trim().split('\n').filter(line => line.startsWith('FROM '))
+  for (const service of nodeRuntimeServices) {
+    const froms = dockerfileInstructions(service, dockerfile(service)).filter(each => each.keyword === 'FROM').map(each => each.text)
+      .filter(text => !runtimeStages.includes(text) && !text.startsWith('FROM node-runtime AS '))
+    assert.deepEqual(froms, service === 'support-api' ? [`FROM ${nodeBuildImage} AS build`]
+      : [`FROM ${nodeBuildImage} AS build`, `FROM ${nodeBuildImage} AS production-dependencies`], service)
+  }
 })
 
 test('every service Dockerfile and the EHR migration target start FROM the reviewed node-runtime base', () => {
@@ -61,7 +74,7 @@ test('the node-runtime contract refuses every change to the reviewed shape', () 
     'writable mount': swap('target=/busybox --network', 'target=/busybox,rw --network'),
     'runtime FROM Distroless directly': swap('FROM node-runtime AS runtime', `FROM ${distrolessNodeRuntime} AS runtime`),
     'migration FROM Distroless directly': swap('FROM node-runtime AS migration', `FROM ${distrolessNodeRuntime} AS migration`),
-    'second node-runtime': swap('FROM node-runtime AS runtime', 'FROM node:22-bookworm-slim AS node-runtime\nFROM node-runtime AS runtime'),
+    'second node-runtime': swap('FROM node-runtime AS runtime', `FROM ${nodeBuildImage} AS node-runtime\nFROM node-runtime AS runtime`),
     'unreviewed stage': swap('FROM node-runtime AS runtime', 'FROM debian:13 AS tools\nFROM node-runtime AS runtime'),
     'RUN in the runtime': swap('FROM node-runtime AS runtime\n', 'FROM node-runtime AS runtime\nRUN ["/nodejs/bin/node", "-e", "1"]\n'),
     'busybox copied into the runtime': swap('FROM node-runtime AS runtime\n',
@@ -217,6 +230,15 @@ test('the node-runtime contract refuses syntax BuildKit reads differently, and u
     'second CMD': swap('CMD ["dist/main.js"]', 'CMD ["dist/main.js"]\nCMD ["/nodejs/bin/node", "--require", "/app/x.js", "dist/main.js"]'),
     'second HEALTHCHECK': swap(user, `HEALTHCHECK NONE\n${user}`),
     'second STOPSIGNAL': swap('STOPSIGNAL SIGTERM\n', 'STOPSIGNAL SIGTERM\nSTOPSIGNAL SIGKILL\n'),
+    // The build stages run only on the Node build image pinned by digest.
+    'build stage by tag only': swap(`FROM ${nodeBuildImage} AS build\n`, 'FROM node:22-bookworm-slim AS build\n'),
+    'production-dependencies by tag only': swap(`FROM ${nodeBuildImage} AS production-dependencies\n`,
+      'FROM node:22-bookworm-slim AS production-dependencies\n'),
+    'build stage by another digest': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM node:22-bookworm-slim@sha256:${'0'.repeat(64)} AS build\n`),
+    'build stage by digest without the tag': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM ${nodeBuildImage.replace(':22-bookworm-slim@', '@')} AS build\n`),
+    'build stage through docker.io/library': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM docker.io/library/${nodeBuildImage} AS build\n`),
+    'build stage on another Node major': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM ${nodeBuildImage.replace('node:22-', 'node:24-')} AS build\n`),
+    'build stage with a --platform flag': swap(`FROM ${nodeBuildImage} AS build\n`, `FROM --platform=linux/arm64 ${nodeBuildImage} AS build\n`),
   }
   for (const [name, mutated] of Object.entries(mutations)) {
     assert.notEqual(mutated, text, name)
