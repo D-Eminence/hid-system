@@ -419,7 +419,14 @@
 -- S4 Permission lab.result.discuss (D-A), a plain insert, active, for roles
 --    doctor and clinician (CHANGES 6), with three system audit rows
 --    (correlation id 0179-lab-result-discussions, source system hid-0179).
--- S5 Post-checks (CHANGES 8), and the S2 premise again.
+-- S5 Post-checks (CHANGES 8), and the S2 premise again. The role
+--    bootstrap's assertions (services/ehr-api/database/tests/
+--    runtime-roles.integration.sql) ask the grants again once 0179 is
+--    applied: EXECUTE on the four commands for the Lab and schema test
+--    runtimes only, none on the two helpers, none for PUBLIC, and no
+--    privilege on the event table or its columns; so a grants file without
+--    0179's block, run after 0179, fails the bootstrap instead of reporting
+--    "verified" (the backend review of #404, S3).
 --
 -- THE PATIENT KEY (decision 3). lab.result_discussion_events keeps its
 -- foreign key to identity.patients. ID-8b finds clinical tables by their

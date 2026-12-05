@@ -1026,6 +1026,102 @@ begin
 end
 $$;
 
+-- "Discussed with the patient" (0179, lane D, a booking), once 0179 is
+-- applied: exactly the grants 0179's block of runtime-grants.sql gives, which
+-- are also the grants 0179 gives where the role exists. The bootstrap revokes
+-- every function in schema lab from the Lab and schema test runtimes before it
+-- applies a file, so a grants file without 0179's block (an older one, or a
+-- union that dropped it) run after 0179 would take away their EXECUTE on
+-- 0179's four commands (the patient gate, the mark, the withdrawal and the
+-- list) and would still report "provisioned and verified": the patient chat
+-- would then carry no Lab result, and the clinician's three routes would fail
+-- (the backend review of #404, S3, 7427580230). Here that bootstrap fails
+-- instead. Before 0179 nothing is asked, and a database with only part of
+-- 0179 fails (a missing function or table).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  commands constant text[] := array[
+    'lab.patient_self_result_gates(uuid,uuid[])',
+    'lab.record_result_discussion(uuid,uuid,bigint,text,text)',
+    'lab.withdraw_result_discussion(uuid,uuid,bigint,text,text,text,text)',
+    'lab.list_result_discussions(uuid,uuid,integer)'];
+  helpers constant text[] := array[
+    'lab.result_visit_finished(uuid,uuid,uuid)',
+    'lab.result_discussion_target(uuid,uuid)'];
+  callers constant text[] := array['hid_lab_runtime', 'hid_schema_test_runtime'];
+  role_name text;
+  signature text;
+  owner_oid oid;
+  grantee_names text[];
+  expected_names text[];
+begin
+  if to_regclass('lab.result_discussion_events') is null
+     and not exists (select 1 from unnest(commands || helpers) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array commands || helpers loop
+    if to_regprocedure(signature) is null then
+      raise exception 'lab result discussions: % is missing (only part of 0179 applied?)', signature;
+    end if;
+  end loop;
+  if to_regclass('lab.result_discussion_events') is null then
+    raise exception 'lab result discussions: lab.result_discussion_events is missing (only part of 0179 applied?)';
+  end if;
+
+  -- The grants the block gives: the Lab and schema test runtimes run the four commands.
+  foreach signature in array commands loop
+    foreach role_name in array callers loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'lab result discussions: % cannot execute % (a runtime-grants.sql without 0179''s block, run after 0179?)',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+  -- And no one else: no other direct EXECUTE grant (the owner's own aside; PUBLIC included), none on the visit check
+  -- or the target helper, and no other runtime through membership.
+  foreach signature in array commands || helpers loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    expected_names := case when signature = any(commands) then callers else '{}'::text[] end;
+    if grantee_names is distinct from expected_names then
+      raise exception 'lab result discussions: EXECUTE on % is held by %, not by % as 0179''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'lab result discussions: % may execute %, which 0179''s block does not grant it', role_name, signature;
+      end if;
+    end loop;
+  end loop;
+
+  -- The event table: no privilege for any role but its owner, on the table or on a column (the two commands write it
+  -- and the list and the gate read it, as its owner), and no runtime role may read or write it.
+  select relation.relowner into owner_oid from pg_class relation
+   where relation.oid = 'lab.result_discussion_events'::regclass;
+  if exists (select 1 from pg_class relation,
+                    lateral aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+              where relation.oid = 'lab.result_discussion_events'::regclass and acl.grantee <> relation.relowner)
+     or exists (select 1 from pg_attribute attribute_row
+                 where attribute_row.attrelid = 'lab.result_discussion_events'::regclass and attribute_row.attnum > 0
+                   and not attribute_row.attisdropped and attribute_row.attacl is not null)
+     or exists (select 1 from pg_roles role_row
+                 where role_row.rolname like 'hid\_%' and not role_row.rolsuper
+                   and not pg_has_role(role_row.oid, owner_oid, 'MEMBER')
+                   and (has_table_privilege(role_row.oid, 'lab.result_discussion_events',
+                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                        or has_any_column_privilege(role_row.oid, 'lab.result_discussion_events',
+                          'SELECT,INSERT,UPDATE,REFERENCES'))) then
+    raise exception 'lab result discussions: a role other than its owner holds a privilege on lab.result_discussion_events or one of its columns';
+  end if;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
