@@ -269,7 +269,8 @@
 -- EXCLUSIVE on partner.members and partner.commissions and on nothing outside
 -- schema partner. The QA rows cannot be removed (identity.sealed_qa_members
 -- and the history are append-only, members and accounts are never deleted):
--- the undo sets the members inactive and the accounts disabled, and a redo
+-- the undo sets inactive the members under them (the agents the QA master
+-- invited), then the two members, and disables the two accounts; a redo
 -- then meets its own rows (SEALED_QA_ID_TAKEN above).
 --
 -- The whole file is one statement (do $earn1e$), so whatever raises in it,
@@ -483,7 +484,7 @@ declare
     'partner.admin_record_payment(jsonb,uuid[],text,text)=v=997cd6a1f8f3ff5875d7865e3e949031',
     'partner.admin_reverse_payment(uuid,text,text,text)=v=ed8e19a688eead0f947a04a0aba5f7c5',
     'partner.admin_report(text,jsonb)=s=7ab26e271e215f164e96b3ee062d2ffd',
-    'partner.admin_import(jsonb,text,text,text)=v=0d4dfea431d507c7b2086029068e7ac9'];
+    'partner.admin_import(jsonb,text,text,text)=v=de09d275eb43f63cff489885797cff6f'];
   e5_functions constant text[] := array(select split_part(pin.item, '=', 1)
                                           from unnest(e5_pins) with ordinality pin(item, position)
                                          order by pin.position);
@@ -2339,16 +2340,19 @@ begin
   -- first failing path as its field (document.members.3.email: dotted, zero-based) and nothing written: the shape
   -- first (format, exportedAt, the twelve arrays and no other key, each element an object with exactly its keys and
   -- their types), then each row in the order of 15.2, inserted on its own, so a CHECK, unique, foreign key or guard
-  -- failure names its row (and its field, read from the constraint's name, where it is one). Categories and services
-  -- are matched by name, case-insensitively, and a match takes the document's status (services also their rate),
-  -- its row locked FOR NO KEY UPDATE first; masters are inserted before field members; each member needs a history
-  -- row from its joined day, and its latest one names its parent; an imported row names only the document's own
-  -- members, leads, transactions, commissions and payments (never a QA member's rows), and an allocation only a
-  -- commission of its payment's member. Then validate_rates, every commission's earned at least 0 and at least its
-  -- allocations, and no payment's allocations above its amount. It writes the finance event import.loaded with the
-  -- hash and the counts, the audit row with the same and the command (whose resource is that event). The answer is
-  -- the counts, every imported member's totals and the active imported agents whose master is inactive (15.1 step 6).
-  -- A replay answers the counts as loaded (from the event) and the totals and agents as they are now.
+  -- failure names its row (and its field, read from the constraint's name, where it is one). Every free-text value is
+  -- btrimmed before it is written and a blank transaction or payment reference is stored as null, as the record
+  -- functions do (a code is taken as given). Categories and services are matched by lower(btrim(name)), and a match
+  -- takes the document's status (services also their rate), its row locked FOR NO KEY UPDATE first; masters are
+  -- inserted before field members; each member needs a history row from its joined day, and its latest one names its
+  -- parent; an imported row names only the document's own members, leads, transactions, commissions and payments
+  -- (never a QA member's rows), and an allocation only a commission of its payment's member. An event names its
+  -- action's entity type, the document's own row of that type or none, and when it names one, the scope 12.3 gives,
+  -- read from that row. Then validate_rates, every commission's earned at least 0 and at least its allocations, and
+  -- no payment's allocations above its amount. It writes the finance event import.loaded with the hash and the
+  -- counts, the audit row with the same and the command (whose resource is that event). The answer is the counts,
+  -- every imported member's totals and the active imported agents whose master is inactive (15.1 step 6). A replay
+  -- answers the counts as loaded (from the event) and the totals and agents as they are now.
   create function partner.admin_import(requested_document jsonb, requested_document_sha256 text, requested_key text,
     requested_sha256 text)
   returns jsonb
@@ -2403,6 +2407,9 @@ begin
     v_transaction_ids uuid[];
     v_commission_ids uuid[];
     v_payment_ids uuid[];
+    v_rule_ids uuid[];
+    v_adjustment_ids uuid[];
+    v_entity uuid;
     v_category uuid;
     v_service uuid;
     v_name text;
@@ -2532,6 +2539,9 @@ begin
       v_commission_ids := array(select (element->>'id')::uuid
                                   from jsonb_array_elements(v_document->'commissions') element);
       v_payment_ids := array(select (element->>'id')::uuid from jsonb_array_elements(v_document->'payments') element);
+      v_rule_ids := array(select (element->>'id')::uuid from jsonb_array_elements(v_document->'rules') element);
+      v_adjustment_ids := array(select (element->>'id')::uuid
+                                  from jsonb_array_elements(v_document->'adjustments') element);
 
       -- The rows, in the order of contract 15.2, each on its own: a CHECK, unique, foreign key or guard failure is
       -- answered at its row (and at its field where the constraint's name gives one in the document). Between the
@@ -2595,7 +2605,7 @@ begin
                  set status = v_item->>'status', row_version = category_row.row_version + 1, updated_at = clock_timestamp()
                where category_row.id = v_category;
             else
-              insert into partner.categories (name, status) values (v_item->>'name', v_item->>'status');
+              insert into partner.categories (name, status) values (btrim(v_item->>'name'), v_item->>'status');
             end if;
             v_categories := v_categories + 1;
           when 'services' then
@@ -2610,17 +2620,17 @@ begin
             else
               insert into partner.services (name, description, product_code, commission_type, default_commission_value,
                 status)
-              values (v_item->>'name', '', null, v_item->>'commissionType',
+              values (btrim(v_item->>'name'), '', null, v_item->>'commissionType',
                 (v_item->>'defaultCommissionValue')::numeric::bigint, v_item->>'status');
             end if;
             v_services := v_services + 1;
           when 'members' then
             insert into partner.members (id, account_id, full_name, email, phone, member_type, parent_member_id, state,
               city, address, notes, status, joined_on, is_qa, source, created_by_account_id)
-            values ((v_item->>'id')::uuid, null, v_item->>'fullName', lower(btrim(v_item->>'email')), v_item->>'phone',
-              v_item->>'memberType', (v_item->>'parentMemberId')::uuid, v_item->>'state', v_item->>'city',
-              v_item->>'address', v_item->>'notes', v_item->>'status', (v_item->>'joinedOn')::date, false, 'import',
-              null);
+            values ((v_item->>'id')::uuid, null, btrim(v_item->>'fullName'), lower(btrim(v_item->>'email')),
+              btrim(v_item->>'phone'), v_item->>'memberType', (v_item->>'parentMemberId')::uuid,
+              btrim(v_item->>'state'), btrim(v_item->>'city'), btrim(v_item->>'address'), btrim(v_item->>'notes'),
+              v_item->>'status', (v_item->>'joinedOn')::date, false, 'import', null);
             v_members := v_members + 1;
           when 'parentHistory' then
             if (v_item->>'memberId')::uuid <> all (v_member_ids) then
@@ -2664,11 +2674,11 @@ begin
             insert into partner.leads (id, name, category_id, contact_person, contact_email, contact_phone, state, city,
               address, member_id, onboarding_status, notes, registered_on, created_by_account_id, created_at,
               updated_at)
-            values ((v_item->>'id')::uuid, v_item->>'name', v_category, v_item->>'contactPerson',
-              nullif(lower(btrim(v_item->>'contactEmail')), ''), v_item->>'contactPhone', v_item->>'state',
-              v_item->>'city', v_item->>'address', (v_item->>'memberId')::uuid, v_item->>'onboardingStatus',
-              v_item->>'notes', (v_item->>'registeredOn')::date, null, (v_item->>'createdAt')::timestamptz,
-              (v_item->>'createdAt')::timestamptz);
+            values ((v_item->>'id')::uuid, btrim(v_item->>'name'), v_category, btrim(v_item->>'contactPerson'),
+              nullif(lower(btrim(v_item->>'contactEmail')), ''), btrim(v_item->>'contactPhone'),
+              btrim(v_item->>'state'), btrim(v_item->>'city'), btrim(v_item->>'address'), (v_item->>'memberId')::uuid,
+              v_item->>'onboardingStatus', btrim(v_item->>'notes'), (v_item->>'registeredOn')::date, null,
+              (v_item->>'createdAt')::timestamptz, (v_item->>'createdAt')::timestamptz);
             for v_name, v_position in
               select service_name.value, service_name.position - 1
                 from jsonb_array_elements_text(v_item->'serviceNames') with ordinality service_name(value, position)
@@ -2729,8 +2739,9 @@ begin
             insert into partner.transactions (id, lead_id, service_id, member_id, description, amount_kobo,
               transaction_date, reference, notes, source, preview_sha256, recorded_by_account_id, created_at)
             values ((v_item->>'id')::uuid, (v_item->>'leadId')::uuid, v_service, (v_item->>'memberId')::uuid,
-              v_item->>'description', (v_item->>'amountKobo')::numeric::bigint, (v_item->>'transactionDate')::date,
-              v_item->>'reference', v_item->>'notes', 'import', null, null, (v_item->>'createdAt')::timestamptz);
+              btrim(v_item->>'description'), (v_item->>'amountKobo')::numeric::bigint,
+              (v_item->>'transactionDate')::date, nullif(btrim(v_item->>'reference'), ''), btrim(v_item->>'notes'),
+              'import', null, null, (v_item->>'createdAt')::timestamptz);
             v_transactions := v_transactions + 1;
           when 'commissions' then
             if (v_item->>'transactionId')::uuid <> all (v_transaction_ids) then
@@ -2755,7 +2766,7 @@ begin
             insert into partner.commission_adjustments (id, commission_id, amount_kobo, reason, source,
               recorded_by_account_id, created_at)
             values ((v_item->>'id')::uuid, (v_item->>'commissionId')::uuid, (v_item->>'amountKobo')::numeric::bigint,
-              v_item->>'reason', 'import', null, (v_item->>'createdAt')::timestamptz);
+              btrim(v_item->>'reason'), 'import', null, (v_item->>'createdAt')::timestamptz);
             v_adjustments := v_adjustments + 1;
           when 'payments' then
             if (v_item->>'memberId')::uuid <> all (v_member_ids) then
@@ -2765,8 +2776,8 @@ begin
             insert into partner.payments (id, member_id, amount_kobo, payment_date, payment_method, reference, notes,
               source, recorded_by_account_id, created_at)
             values ((v_item->>'id')::uuid, (v_item->>'memberId')::uuid, (v_item->>'amountKobo')::numeric::bigint,
-              (v_item->>'paymentDate')::date, v_item->>'paymentMethod', v_item->>'reference', v_item->>'notes',
-              'import', null, (v_item->>'createdAt')::timestamptz);
+              (v_item->>'paymentDate')::date, btrim(v_item->>'paymentMethod'), nullif(btrim(v_item->>'reference'), ''),
+              btrim(v_item->>'notes'), 'import', null, (v_item->>'createdAt')::timestamptz);
             v_payments := v_payments + 1;
           when 'allocations' then
             if (v_item->>'paymentId')::uuid <> all (v_payment_ids) then
@@ -2802,6 +2813,48 @@ begin
                    then 'finance' else 'team' end,
               v_item->>'action', v_item->>'entityType', (v_item->>'entityId')::uuid, '{"imported": true}'::jsonb, null,
               (v_item->>'createdAt')::timestamptz);
+            -- Its entity (the row's CHECKs have passed, so the action is a known one): the type the functions write for
+            -- the action; the document's own row of that type or none (only these seven types have ids in the
+            -- document); and when it names one, the scope 12.3 gives, read from that row (a transaction's member is
+            -- the lead's member when the sale was recorded; rule.saved has none, which the row's CHECK holds).
+            v_type := case when v_item->>'action' = 'agreement.accepted' then 'agreement-acceptance'
+                           else split_part(v_item->>'action', '.', 1) end;
+            if v_item->>'entityType' <> v_type then
+              raise exception using errcode = 'HP422', message = 'IMPORT_INVALID',
+                detail = jsonb_build_object('field', v_path || '.entityType')::text;
+            end if;
+            if v_item->>'entityId' is not null then
+              v_entity := (v_item->>'entityId')::uuid;
+              if v_entity <> all (case v_type when 'member' then v_member_ids when 'lead' then v_lead_ids
+                                              when 'rule' then v_rule_ids when 'transaction' then v_transaction_ids
+                                              when 'commission' then v_commission_ids
+                                              when 'adjustment' then v_adjustment_ids when 'payment' then v_payment_ids
+                                              else array[]::uuid[] end) then
+                raise exception using errcode = 'HP422', message = 'IMPORT_INVALID',
+                  detail = jsonb_build_object('field', v_path || '.entityId')::text;
+              end if;
+              if v_type <> 'rule'
+                 and (v_item->>'scopeMemberId')::uuid is distinct from
+                     (case v_type
+                        when 'member' then v_entity
+                        when 'lead' then (select lead_row.member_id from partner.leads lead_row
+                                           where lead_row.id = v_entity)
+                        when 'transaction' then (select transaction_row.member_id
+                                                   from partner.transactions transaction_row
+                                                  where transaction_row.id = v_entity)
+                        when 'commission' then (select commission_row.member_id from partner.commissions commission_row
+                                                 where commission_row.id = v_entity)
+                        when 'adjustment' then (select commission_row.member_id
+                                                  from partner.commission_adjustments adjustment_row
+                                                  join partner.commissions commission_row
+                                                    on commission_row.id = adjustment_row.commission_id
+                                                 where adjustment_row.id = v_entity)
+                        when 'payment' then (select payment_row.member_id from partner.payments payment_row
+                                              where payment_row.id = v_entity) end) then
+                raise exception using errcode = 'HP422', message = 'IMPORT_INVALID',
+                  detail = jsonb_build_object('field', v_path || '.scopeMemberId')::text;
+              end if;
+            end if;
             v_events := v_events + 1;
           end case;
         exception when check_violation or unique_violation or foreign_key_violation or not_null_violation

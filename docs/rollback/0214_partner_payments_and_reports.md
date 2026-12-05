@@ -107,9 +107,13 @@ $undo$;
 reset search_path;
 -- The sealed QA logins, where E5 wrote them (QA Hospital a QA facility): their rows cannot be given back
 -- (identity.sealed_qa_members refuses UPDATE and DELETE, partner.members refuses DELETE, the parent history and
--- audit.events are append-only, and an account is never deleted). Set the field member inactive first (a master with
--- an active agent cannot be), then the master, and disable both accounts, so neither login can sign in; the rows stay
--- for the record. Nothing is changed where they do not exist.
+-- audit.events are append-only, and an account is never deleted). A master with an active agent cannot be set
+-- inactive, so first every active member whose parent is one of the two (the field member and the agents the QA
+-- master invited), then the field member, then the master; and disable both accounts, so neither login can sign in.
+-- The rows stay for the record. Nothing is changed where they do not exist.
+update partner.members set status = 'inactive', row_version = row_version + 1, updated_at = clock_timestamp()
+ where parent_member_id in ('c0a0000e-0000-4000-8000-0000000000e1', 'c0a0000e-0000-4000-8000-0000000000e2')
+   and status = 'active';
 update partner.members set status = 'inactive', row_version = row_version + 1, updated_at = clock_timestamp()
  where id = 'c0a0000e-0000-4000-8000-0000000000e2' and status = 'active';
 update partner.members set status = 'inactive', row_version = row_version + 1, updated_at = clock_timestamp()
@@ -126,8 +130,14 @@ commit;
 - **identity-api:** no restart is needed (E2's functions stay). The overview, earnings, payments, report, adjustment,
   payment, reversal and import routes answer 503 `PARTNER_UNAVAILABLE` (the functions are gone: 42883) until E5 is
   applied again. Earned figures stay; paid reads 0 and outstanding equals earned again (E4's bodies).
+- **The agents the QA master invited:** their members are inactive now, and a pending invitation of theirs can no
+  longer be accepted (their master is inactive: HP422 `PARENT_NOT_ACTIVE_MASTER`). Their accounts, where they
+  accepted, stay as they are: such an account may be another QA login of the owner's too, and its partner sign-in
+  answers 401 `PARTNER_NOT_ACTIVE` while its member is inactive. They stay so until the owner decides, as the two
+  logins do.
 - **Redo:** without the QA tenant E5 writes no row of its own beyond its objects, so after this undo it applies again
   as written. With the tenant, E5 finds its own QA rows at its fixed ids (accounts by id and subject, members by id,
   account, type, QA and `qa_seed`, both accounts sealed QA members) and writes nothing for them: they stay inactive and
   disabled until the owner decides. Any other row at a fixed id is `SEALED_QA_ID_TAKEN` (tested: the suite runs these
-  steps with the tenant installed and applies E5 again after them).
+  steps, the three member updates and the account update as written here, with the tenant installed and an agent the
+  QA master invited, and applies E5 again after them).
