@@ -279,3 +279,29 @@ test('EARN-1 E1\'s two busy refusals, read from the file, begin with earn1a and 
       databaseError('55P03', message.replace(/^earn1a: /, `${file.slice(0, 4)}: `)))), false, message);
   }
 });
+
+// EARN-1 E2 (number provisional): the same for its two busy refusals, which begin with earn1b. They are retried under
+// its present number and under any number it is given at integration, never under E1's name or another file's, never
+// as 55000, and never with the number in place of the tag.
+test('EARN-1 E2\'s two busy refusals, read from the file, begin with earn1b and are retried under any number', async () => {
+  const [file, ...others] = (await readdir(path.join(scripts, '../database/migrations')))
+    .filter(name => /^\d{4}_partner_members_and_agreements\.sql$/.test(name));
+  assert.ok(file, 'the EARN-1 E2 migration file');
+  assert.deepEqual(others, []);
+  const refusals = await busyRefusalsOf(file);
+  assert.equal(refusals.length, 2);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal(refusals.length, (sql.match(/'55P03'/g) ?? []).length, 'every 55P03 the file raises is read here');
+  for (const message of refusals) {
+    assert.ok(message.startsWith('earn1b: '), message);
+    for (const name of [file, `0399_${file.slice(5)}`]) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), true, message);
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55000', message))), false, message);
+    }
+    for (const name of ['0210_partner_codes_and_schema.sql', '0212_partner_leads_and_catalogue.sql']) {
+      assert.equal(isBusyRefusal(new MigrationFileError(name, databaseError('55P03', message))), false, message);
+    }
+    assert.equal(isBusyRefusal(new MigrationFileError(file,
+      databaseError('55P03', message.replace(/^earn1b: /, `${file.slice(0, 4)}: `)))), false, message);
+  }
+});

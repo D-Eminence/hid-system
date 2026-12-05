@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
-test('release accepts 166 retained filenames through 0210, including duplicate prefixes and the unused 0065 slot', async () => {
+test('release accepts 167 retained filenames through 0211, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
-  assert.equal(configuration.components.migration.count, 166);
-  assert.equal(configuration.components.migration.last, '0210');
+  assert.equal(configuration.components.migration.count, 167);
+  assert.equal(configuration.components.migration.last, '0211');
   assert.ok(!configuration.components.migration.files.some(file => file.name.startsWith('0065_')));
   await verifyMachineConfiguration(configuration);
 });
@@ -45,4 +45,22 @@ test('EARN-1 E1 provisional 0210: only the numbers after the pinned floor 0164 m
     const configuration = await loadConfiguration(); mutation(configuration.components);
     await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
   }
+});
+test('EARN-1 E2 provisional 0211: E1\'s 0210 is still required, and E2 is accepted only by its own name', async () => {
+  for (const mutation of [
+    // Without E1's file the gap before 0210 is not allowed (0165-0209 missing).
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0210_partner_codes_and_schema.sql'), 1); c.migration.count--; },
+    // E2's file under another name.
+    c => { c.migration.files.find(f => f.name === '0211_partner_members_and_agreements.sql').name = '0211_partner_members_x.sql'; },
+    // E2's file without its record.
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0211_partner_members_and_agreements.sql'), 1); c.migration.count--; c.migration.last = '0210'; },
+  ]) {
+    const configuration = await loadConfiguration(); mutation(configuration.components);
+    await assert.rejects(verifyMachineConfiguration(configuration));
+  }
+  const configuration = await loadConfiguration();
+  configuration.components.migration.files.splice(
+    configuration.components.migration.files.findIndex(f => f.name === '0210_partner_codes_and_schema.sql'), 1);
+  configuration.components.migration.count--;
+  await assert.rejects(verifyMachineConfiguration(configuration), /missing migration prefix/);
 });

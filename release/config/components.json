@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0210",
-    "count": 166,
+    "last": "0211",
+    "count": 167,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -761,6 +761,10 @@
       {
         "name": "0210_partner_codes_and_schema.sql",
         "sha256": "2568e0eca560a0db6e4230d7b4df58a7963d2c2c5a8136ee81237686daa99759"
+      },
+      {
+        "name": "0211_partner_members_and_agreements.sql",
+        "sha256": "0ec37ea2ed599deef2f7d3da9fb3e92d102cd470cbe3895d20a82032eaf821ba"
       }
     ]
   },
