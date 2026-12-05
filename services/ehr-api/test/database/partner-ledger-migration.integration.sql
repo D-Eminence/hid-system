@@ -15,7 +15,7 @@
 --      while this transaction holds another file's strong lock it refuses at
 --      once ("... so it does not wait; ..."), but the runner's own ledger
 --      table altered in it is no such lock; readers and row locks do not stop
---      it;
+--      it, nor do writers of the other tables in schema partner;
 --   2. a second run answers "earn1d: already applied", also after a later
 --      file's replacements and with a later file's table beside it;
 --   3. E4 (and anything after it) taken away and E2 and E3 applied again for
@@ -26,7 +26,7 @@
 --      nothing applied;
 --   4. E4 applies within its three declared locks, makes exactly its objects,
 --      policies, constraints (NOT NULL among them), indexes, triggers,
---      functions and grants, replaces four bodies, leaves schema partner's ACL
+--      functions and grants, replaces five bodies, leaves schema partner's ACL
 --      as it was, writes no row, answers "already applied" again, and a
 --      missing piece is not "already applied"; without hid_schema_test_runtime
 --      it grants to hid_identity_runtime alone; while this transaction holds
@@ -39,16 +39,18 @@
 --   7. the money arithmetic through admin_preview and admin_record_transaction;
 --   8. rate resolution by day and scope (resolve_rate);
 --   9. the override's beneficiary by day (the parent history);
---  10. validate_rates and every save that calls it, and the literal reading of
---      contract 6.1 as its oracle;
+--  10. validate_rates and every save that calls it (member_invite among them),
+--      and the literal reading of contract 6.1 as its oracle;
 --  11. the preview and record refusals, and what a record writes;
 --  12. the rule functions;
 --  13. the partner caller matrix: transactions_list, the finance scope of the
 --      lead answers and the activity;
 --  14. commission_balance, member_totals, lead_commissions,
---      admin_commissions_list and admin_member_create's initialRule;
---  15. idempotency, the audit rows and events, the ledger lock and the lock
---      clauses; a member of the owner reads no ledger row.
+--      admin_commissions_list, admin_member_create's initialRule and E2's
+--      rules in the two E2 functions E4 replaces;
+--  15. idempotency, the audit rows and events, the ledger lock (exclusive,
+--      held to the end of the transaction) and the lock clauses; a member of
+--      the owner reads no ledger row.
 -- Fictional people, places and amounts only; ids start e4.
 set plpgsql.variable_conflict = error;
 
@@ -112,7 +114,7 @@ create function pg_temp.made() returns text language sql as $$
                                    'admin_preview', 'admin_transactions_list', 'admin_record_transaction',
                                    'admin_commissions_list'])) || ' functions'
 $$;
--- E2's and E3's objects, counted by name, and the md5s of the four bodies E4 replaces.
+-- E2's and E3's objects, counted by name, and the md5s of the five bodies E4 replaces.
 create function pg_temp.e23_state() returns text language sql as $$
   select (select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r'
             and relname in ('settings', 'members', 'member_parent_history', 'invitations', 'role_grants',
@@ -131,6 +133,8 @@ create function pg_temp.e23_state() returns text language sql as $$
     || ', member_totals ' || coalesce((select md5(prosrc) from pg_proc where oid = to_regprocedure('partner.member_totals(uuid)')), '-')
     || ', lead_commissions ' || coalesce((select md5(prosrc) from pg_proc
          where oid = to_regprocedure('partner.lead_commissions(uuid,uuid)')), '-')
+    || ', member_invite ' || coalesce((select md5(prosrc) from pg_proc
+         where oid = to_regprocedure('partner.member_invite(jsonb,uuid,text,text,text,text,text)')), '-')
 $$;
 -- Schema partner's owner and ACL.
 create function pg_temp.schema_state() returns text language sql as $$
@@ -149,7 +153,7 @@ begin
   end loop;
 end
 $$;
--- E4 alone taken away: its five tables, its 15 functions, and the four bodies it replaces put back (their
+-- E4 alone taken away: its five tables, its 15 functions, and the five bodies it replaces put back (their
 -- definitions as E2 and E3 left them, read in 3).
 create function pg_temp.take_e4_away(definitions text[]) returns void language plpgsql as $$
 declare
@@ -180,7 +184,7 @@ end
 $$;
 \set made_all '5 tables, 15 functions'
 \set made_none '0 tables, 0 functions'
-\set e23_reviewed '15 tables, 75 functions, validate_rates b100756ba6861f6cccbb57d0b4f3ffa9, admin_member_create 01f33f75ca79b5a088ef6a87bd45ce56, member_totals a92ad8ab86bc55eb0bb25ca96b2370ad, lead_commissions 61d155eee61fcf1f80d379f61116f616'
+\set e23_reviewed '15 tables, 75 functions, validate_rates b100756ba6861f6cccbb57d0b4f3ffa9, admin_member_create 01f33f75ca79b5a088ef6a87bd45ce56, member_totals a92ad8ab86bc55eb0bb25ca96b2370ad, lead_commissions 61d155eee61fcf1f80d379f61116f616, member_invite c2e42096c62fb5b3509e30c5634cd7c5'
 \set already '55000 earn1d: already applied'
 \set reviewed '55000 earn1d: schema partner is not in the reviewed state (part of this file, or another object, is there); nothing applied'
 
@@ -281,6 +285,20 @@ select pg_temp.expect('1f readers and row locks (as a foreign key check takes) d
   :'already' || ' | at once', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || pg_temp.elapsed(:started));
 select public.dblink_exec('e4_blocker', 'rollback') as ended \gset
+-- E4 locks only partner.members, partner.services and partner.leads: a writer of any other table in schema partner
+-- (E2's, E3's and E4's own; ROW EXCLUSIVE, as an insert or update takes it) does not stop it.
+select public.dblink_exec('e4_blocker', 'begin') as began \gset
+select public.dblink_exec('e4_blocker', 'lock table partner.settings, partner.member_parent_history, partner.invitations, '
+  || 'partner.role_grants, partner.agreement_versions, partner.agreement_acceptances, partner.events, partner.commands, '
+  || 'partner.categories, partner.lead_services, partner.lead_status_history, partner.duplicate_reviews, '
+  || 'partner.commission_rules, partner.commission_rule_revisions, partner.transactions, partner.commissions, '
+  || 'partner.commission_adjustments in row exclusive mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:runE4
+select pg_temp.expect('1f writers of every other table in schema partner (events, commands, the history, invitations and the rest) do not stop E4: it answers at once',
+  :'already' || ' | at once', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+  || pg_temp.elapsed(:started));
+select public.dblink_exec('e4_blocker', 'rollback') as ended \gset
 -- The runner's dry run alters its own ledger table in the transaction before the first file (apply-migrations.mjs,
 -- its bootstrap): that lock is no earlier file's, so E4 still tries for 5 seconds and the runner can retry it.
 select to_regclass('migration.schema_migrations') is not null as e4_ledger_table \gset
@@ -347,8 +365,10 @@ select pg_get_functiondef('partner.validate_rates()'::regprocedure) as e2_valida
        pg_get_functiondef('partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)'::regprocedure)
          as e2_admin_member_create,
        pg_get_functiondef('partner.member_totals(uuid)'::regprocedure) as e3_member_totals,
-       pg_get_functiondef('partner.lead_commissions(uuid,uuid)'::regprocedure) as e3_lead_commissions \gset
-select pg_temp.expect('3a E4 taken away: nothing of it, E2 and E3 as reviewed (the four bodies E4 replaces at their md5s), schema partner as before',
+       pg_get_functiondef('partner.lead_commissions(uuid,uuid)'::regprocedure) as e3_lead_commissions,
+       pg_get_functiondef('partner.member_invite(jsonb,uuid,text,text,text,text,text)'::regprocedure)
+         as e2_member_invite \gset
+select pg_temp.expect('3a E4 taken away: nothing of it, E2 and E3 as reviewed (the five bodies E4 replaces at their md5s), schema partner as before',
   :'made_none' || ' | ' || :'e23_reviewed' || ' | ' || :'schema_before',
   pg_temp.made() || ' | ' || pg_temp.e23_state() || ' | ' || pg_temp.schema_state());
 savepoint half;
@@ -451,7 +471,7 @@ select pg_temp.touch('partner.member_invite(jsonb,uuid,text,text,text,text,text)
 select pg_temp.touch('partner.lead_get(uuid)');
 select pg_temp.touch('partner.override_beneficiary(uuid,date)');
 :runE4
-select pg_temp.expect('3f E2''s member_invite and override_beneficiary and E3''s lead_get changed: each is named',
+select pg_temp.expect('3f E2''s member_invite (the body this file replaces is pinned) and override_beneficiary and E3''s lead_get changed: each is named',
   :'e23_functions' || 'partner.lead_get(uuid), partner.member_invite(jsonb,uuid,text,text,text,text,text), partner.override_beneficiary(uuid,date); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
@@ -704,7 +724,7 @@ select string_agg(pg_stat_get_xact_tuples_inserted(watched.name::regclass) || '/
        with ordinality watched(name, position) \gset
 select string_agg(proname || ' ' || coalesce(proacl::text, ''), ', ' order by proname) as replaced_acl_before
   from pg_proc where pronamespace = 'partner'::regnamespace
-   and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions') \gset
+   and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions', 'member_invite') \gset
 :runE4
 select pg_temp.expect('4a E4 applies', 'applied', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 select pg_temp.expect('4a schema partner''s owner and ACL as they were (E4 grants nothing on the schema)', :'schema_before',
@@ -724,7 +744,7 @@ select pg_temp.expect('4c no table outside schema partner is locked that was not
                                                  'partner'::regnamespace)
                and (relation.oid::regclass::text || ' ' || held.mode) <> all (string_to_array(coalesce(:'locks_before', ''), ','))),
            ''));
-select pg_temp.expect('4d what E4 made, E2 and E3 untouched but the four bodies it replaces', :'made_all' || ' | 15 tables, 75 functions',
+select pg_temp.expect('4d what E4 made, E2 and E3 untouched but the five bodies it replaces', :'made_all' || ' | 15 tables, 75 functions',
   pg_temp.made() || ' | ' || split_part(pg_temp.e23_state(), ', validate_rates', 1));
 select pg_temp.expect('4e its five tables are empty', '0 0 0 0 0',
   concat_ws(' ', (select count(*) from partner.commission_rules), (select count(*) from partner.commission_rule_revisions),
@@ -834,18 +854,20 @@ select pg_temp.expect('4i the 11 triggers, commission_rules_guard before insert 
 select pg_temp.expect('4j every function the owner''s, SECURITY DEFINER, the fixed search_path, a plain function', '90',
   (select count(*)::text from pg_proc where pronamespace = 'partner'::regnamespace and prosecdef and prokind = 'f'
       and proowner = :'e4_owner'::regrole and proconfig = array['search_path=pg_catalog, pg_temp']));
-select pg_temp.expect('4j the four replaced: E4''s bodies, their volatility, results and argument names as before, their grants as before',
+select pg_temp.expect('4j the five replaced: E4''s bodies, their volatility, results and argument names as before, their grants as before',
   'admin_member_create c37a29aa66ae644ac0e89a635379963e v jsonb requested_member,requested_invitation_id,requested_token_hmac,requested_code_hmac,requested_hmac_key_version,requested_qa_only,requested_key,requested_sha256 | '
   || 'lead_commissions f2e56b5a2feb219e2a8e79ca0ecdb786 s jsonb lead,member | '
+  || 'member_invite 4dcd1dded701a75ffcad659dacd4ad68 v jsonb requested_member,requested_invitation_id,requested_token_hmac,requested_code_hmac,requested_hmac_key_version,requested_key,requested_sha256 | '
   || 'member_totals da0e81d8f2221f271e6da5817ac03427 s TABLE(earned_kobo bigint, paid_kobo bigint, outstanding_kobo bigint, facilities integer, onboarded integer) member,earned_kobo,paid_kobo,outstanding_kobo,facilities,onboarded | '
   || 'validate_rates f2de1b7699846bd102672435be44aa00 s void  | ' || :'replaced_acl_before',
   (select string_agg(proname || ' ' || md5(prosrc) || ' ' || provolatile::text || ' ' || pg_get_function_result(oid) || ' '
                      || coalesce(array_to_string(proargnames, ','), ''), ' | ' order by proname)
      from pg_proc where pronamespace = 'partner'::regnamespace
-      and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions'))
+      and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions', 'member_invite'))
   || ' | ' || (select string_agg(proname || ' ' || coalesce(proacl::text, ''), ', ' order by proname)
                  from pg_proc where pronamespace = 'partner'::regnamespace
-                  and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions')));
+                  and proname in ('validate_rates', 'admin_member_create', 'member_totals', 'lead_commissions',
+                                  'member_invite')));
 select pg_temp.expect('4j commission_balance has the columns of contract 6.1, resolve_rate its row',
   'TABLE(earned_kobo bigint, allocated_kobo bigint, outstanding_kobo bigint, payment_status text) commission | '
   || 'TABLE(commission_type text, commission_value bigint, rule_id uuid) member,service,on_day,scope',
@@ -859,10 +881,10 @@ select pg_temp.expect('4j EXECUTE: the 53 entry points to exactly the two runtim
              from pg_proc proc, aclexplode(proc.proacl) acl
             where proc.pronamespace = 'partner'::regnamespace and acl.grantee <> proc.proowner and not acl.is_grantable
             group by acl.grantee) granted));
-select pg_temp.expect('4j E4''s 8 entry points granted, its 7 helpers and validate_rates, member_totals and lead_commissions to nobody; admin_member_create still granted',
+select pg_temp.expect('4j E4''s 8 entry points granted, its 7 helpers and validate_rates, member_totals and lead_commissions to nobody; admin_member_create and member_invite still granted',
   'admin_commissions_list 2, admin_member_create 2, admin_preview 2, admin_record_transaction 2, admin_rule_revisions 2, '
   || 'admin_rules_list 2, admin_rules_save 2, admin_transactions_list 2, commission_balance 0, commission_rules_guard 0, '
-  || 'compute_commissions 0, earning_json 0, lead_commissions 0, member_totals 0, resolve_rate 0, rule_json 0, '
+  || 'compute_commissions 0, earning_json 0, lead_commissions 0, member_invite 2, member_totals 0, resolve_rate 0, rule_json 0, '
   || 'transaction_json 0, transactions_list 2, validate_rates 0',
   (select string_agg(proname || ' ' || (select count(*) from aclexplode(proacl) acl where acl.grantee <> proowner), ', '
                      order by proname)
@@ -871,7 +893,7 @@ select pg_temp.expect('4j E4''s 8 entry points granted, its 7 helpers and valida
                       'compute_commissions', 'commission_rules_guard', 'transactions_list', 'admin_rules_list',
                       'admin_rules_save', 'admin_rule_revisions', 'admin_preview', 'admin_transactions_list',
                       'admin_record_transaction', 'admin_commissions_list', 'validate_rates', 'member_totals',
-                      'lead_commissions', 'admin_member_create')));
+                      'lead_commissions', 'admin_member_create', 'member_invite')));
 set local search_path to :e4_path;
 select pg_temp.expect('4k no audit row, and no row of auth.accounts or of the seven partner tables watched written by E4',
   :'writes_before',
@@ -901,7 +923,8 @@ select pg_temp.expect('4m one table dropped: not "already applied"', :'reviewed'
 rollback to savepoint piece;
 \if :e4_superuser
 -- As on a new database, where runtime-grants.sql runs after the migrations: hid_schema_test_runtime absent.
-select pg_temp.take_e4_away(array[:'e2_validate_rates', :'e2_admin_member_create', :'e3_member_totals', :'e3_lead_commissions']);
+select pg_temp.take_e4_away(array[:'e2_validate_rates', :'e2_admin_member_create', :'e3_member_totals', :'e3_lead_commissions',
+  :'e2_member_invite']);
 reset role;
 alter role hid_schema_test_runtime rename to e4_suite_absent_runtime;
 set local role :"e4_owner";
@@ -919,7 +942,8 @@ select pg_temp.expect('4n E4 applies without hid_schema_test_runtime and grants 
                group by acl.grantee) granted));
 rollback to savepoint piece;
 \endif
-select pg_temp.take_e4_away(array[:'e2_validate_rates', :'e2_admin_member_create', :'e3_member_totals', :'e3_lead_commissions']);
+select pg_temp.take_e4_away(array[:'e2_validate_rates', :'e2_admin_member_create', :'e3_member_totals', :'e3_lead_commissions',
+  :'e2_member_invite']);
 select pg_temp.expect('4o E4 taken away again: E2 and E3 as reviewed', :'made_none' || ' | ' || :'e23_reviewed',
   pg_temp.made() || ' | ' || pg_temp.e23_state());
 lock table ehr.catalog_versions in share mode;
@@ -1001,6 +1025,13 @@ returns text language sql as $$
   select pg_temp.go(label, pg_temp.s(admin),
     format('select partner.admin_member_create(%L::jsonb, %L, %L, %L, %L, %L, %L, %L)', body, pg_temp.id(n),
            pg_temp.h('t' || n), pg_temp.h('c' || n), 'v1', qa_only, pg_temp.k(label), pg_temp.h(label)))
+$$;
+-- An agent invited by a master (partner.member_invite, E2's, which E4 replaces), with invitation n, as identity-api
+-- would call it.
+create function pg_temp.invite(label text, master text, body jsonb, n integer) returns text language sql as $$
+  select pg_temp.go(label, pg_temp.s(master),
+    format('select partner.member_invite(%L::jsonb, %L, %L, %L, ''v1'', %L, %L)', body, pg_temp.id(n),
+           pg_temp.h('t' || n), pg_temp.h('c' || n), pg_temp.k(label), pg_temp.h(label)))
 $$;
 -- A member's invitation n opened by its link and accepted with a new account (made first, as identity-api does).
 create function pg_temp.link(label text, n integer, account integer, name text) returns text language plpgsql as $$
@@ -1130,6 +1161,14 @@ create function pg_temp.adjust(commission uuid, kobo bigint) returns text langua
   select pg_temp.owner_try(format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source, '
     || 'recorded_by_account_id) values (%L, %s, ''Corrected in the suite'', ''manual'', %L)', commission, kobo, pg_temp.id(3)))
 $$;
+-- An owner's rule (past the functions and their checks): member, service, scope, type, value, from Lagos today plus
+-- days.
+create function pg_temp.owner_rule(member uuid, service uuid, scope text, kind text, amount bigint, days integer,
+  status text default 'active') returns text language sql as $$
+  select pg_temp.owner_try(format('insert into partner.commission_rules (member_id, service_id, commission_type, '
+    || 'commission_value, rule_scope, effective_from, status) values (%L, %L, %L, %s, %L, %L, %L)', member, service, kind,
+    amount, scope, pg_temp.day(days), status))
+$$;
 -- Contract 6.1 read literally, the oracle of 10j: every member and service, on Lagos today, every rule's
 -- effective_from and every valid_from, the member's parent on that day (override_beneficiary), and the two percentages.
 create function pg_temp.literal_violations() returns bigint language sql as $$
@@ -1232,6 +1271,11 @@ select public.dblink_exec('e4_blocker', 'begin') as began \gset
 select count(*) as held from public.dblink('e4_blocker',
   'select pg_advisory_xact_lock(hashtextextended(''hid-partner-ledger'', 0))::text') as taken(nothing text) \gset
 set local lock_timeout = '1s';
+-- Whether another session can take the ledger lock at once (and so whether this one holds it).
+create function pg_temp.ledger_free() returns text language sql as $$
+  select taken::text from public.dblink('e4_blocker',
+    'select pg_try_advisory_xact_lock(hashtextextended(''hid-partner-ledger'', 0))') as tried(taken boolean)
+$$;
 savepoint ledger_lock;
 select pg_temp.expect('15c another session holding the ledger lock: a record, a rule save and a member create with an initial rule wait for it; a preview and the lists do not',
   repeat('55P03 canceling statement due to lock timeout | ', 3) || 'HP404 LEAD_NOT_FOUND | ok 0 | ok 0 | ok 0',
@@ -1252,6 +1296,42 @@ select pg_temp.expect('15c another session holding the ledger lock: a record, a 
     pg_temp.go('15c commissions', pg_temp.s('pfinance'), 'select partner.admin_commissions_list(null, 1, 20)') || ' '
       || (pg_temp.v('15c commissions')->>'total')));
 rollback to savepoint ledger_lock;
+-- The writes take the lock exclusively: held in share mode by another session, it still stops each of them.
+select public.dblink_exec('e4_blocker', 'rollback') as ended \gset
+select public.dblink_exec('e4_blocker', 'begin') as began \gset
+select count(*) as held from public.dblink('e4_blocker',
+  'select pg_advisory_xact_lock_shared(hashtextextended(''hid-partner-ledger'', 0))::text') as taken(nothing text) \gset
+savepoint ledger_share;
+select pg_temp.expect('15c another session holding the ledger lock in share mode: a record, a rule save and a member create still wait for it',
+  repeat('55P03 canceling statement due to lock timeout | ', 2) || '55P03 canceling statement due to lock timeout',
+  concat_ws(' | ',
+    pg_temp.go('15c share record', pg_temp.s('pfinance'), format('select partner.admin_record_transaction(%L::jsonb, %L, %L, %L)',
+      jsonb_build_object('leadId', pg_temp.id(997), 'serviceId', pg_temp.id(998), 'description', 'Waiting sale', 'amountKobo', 1000,
+                         'transactionDate', pg_temp.today()), repeat('a', 64), pg_temp.k('15c share record'), pg_temp.h('15c share record'))),
+    pg_temp.go('15c share rule', pg_temp.s('padmin'), format('select partner.admin_rules_save(null, %L::jsonb, null, %L, %L)',
+      jsonb_build_object('memberId', pg_temp.id(997), 'serviceId', pg_temp.id(998), 'ruleScope', 'direct', 'commissionType', 'percentage',
+                         'commissionValue', 10, 'effectiveFrom', pg_temp.today()), pg_temp.k('15c share rule'), pg_temp.h('15c share rule'))),
+    pg_temp.create_member('15c share member', 'padmin', jsonb_build_object('fullName', 'Waiting Agent', 'email', 'e4-waiting@example.test',
+      'memberType', 'field', 'parentMemberId', pg_temp.id(997)), 173)));
+rollback to savepoint ledger_share;
+select public.dblink_exec('e4_blocker', 'rollback') as ended \gset
+-- The lock lasts to the end of the transaction (or subtransaction) that took it, never longer: a write refused after
+-- taking it leaves it free for another session at once. A session lock would stay with identity-api's pooled
+-- connection and stop every other ledger write.
+select pg_temp.expect('15c a record, a rule save and a member create refused after they took the ledger lock keep no hold on it: another session takes it at once after each',
+  'HP404 LEAD_NOT_FOUND true | HP404 MEMBER_NOT_FOUND true | HP422 PARENT_NOT_ACTIVE_MASTER true',
+  concat_ws(' | ',
+    pg_temp.go('15c free record', pg_temp.s('pfinance'), format('select partner.admin_record_transaction(%L::jsonb, %L, %L, %L)',
+      jsonb_build_object('leadId', pg_temp.id(997), 'serviceId', pg_temp.id(998), 'description', 'Refused sale', 'amountKobo', 1000,
+                         'transactionDate', pg_temp.today()), repeat('a', 64), pg_temp.k('15c free record'), pg_temp.h('15c free record')))
+      || ' ' || pg_temp.ledger_free(),
+    pg_temp.go('15c free rule', pg_temp.s('padmin'), format('select partner.admin_rules_save(null, %L::jsonb, null, %L, %L)',
+      jsonb_build_object('memberId', pg_temp.id(997), 'serviceId', pg_temp.id(998), 'ruleScope', 'direct', 'commissionType', 'percentage',
+                         'commissionValue', 10, 'effectiveFrom', pg_temp.today()), pg_temp.k('15c free rule'), pg_temp.h('15c free rule')))
+      || ' ' || pg_temp.ledger_free(),
+    pg_temp.create_member('15c free member', 'padmin', jsonb_build_object('fullName', 'Refused Agent', 'email', 'e4-refused@example.test',
+      'memberType', 'field', 'parentMemberId', pg_temp.id(997)), 174) || ' ' || pg_temp.ledger_free()));
+select public.dblink_exec('e4_blocker', 'begin') as began \gset
 set local lock_timeout = 0;
 select public.dblink_exec('e4_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('e4_blocker') as disconnected \gset
@@ -1693,6 +1773,11 @@ select pg_temp.expect('8c a member whose only rule there is inactive gets the se
   || pg_temp.rate(:'a1', :'emr', pg_temp.day(-50), 'direct') || ' | '
   || pg_temp.new_rule('8 a1 on', :'a1', :'emr', 'direct', 'percentage', 400, -60) || ' '
   || pg_temp.rate(:'a1', :'emr', pg_temp.day(-61), 'direct') || ' ' || pg_temp.rate(:'a1', :'emr', pg_temp.day(-60), 'direct'));
+select pg_temp.expect('8d the rule with the greatest effective day applies, whatever order the rules were saved in: A2''s LAB 2000 from day -30 saved before 1500 from day -60; day -20 reads the 2000, day -45 the 1500',
+  'ok ok | percentage 2000 rule | percentage 1500 rule',
+  pg_temp.new_rule('8d later day', :'a2', :'lab', 'direct', 'percentage', 2000, -30) || ' '
+  || pg_temp.new_rule('8d earlier day', :'a2', :'lab', 'direct', 'percentage', 1500, -60)
+  || ' | ' || pg_temp.rate(:'a2', :'lab', pg_temp.day(-20), 'direct') || ' | ' || pg_temp.rate(:'a2', :'lab', pg_temp.day(-45), 'direct'));
 rollback to savepoint rates;
 
 -- 9. The override's beneficiary on the transaction day: the member's parent from the history (Q-O9 A). J is 400 days
@@ -1740,6 +1825,37 @@ select pg_temp.expect('9c M1 set inactive once its active agent moved to M2: A1'
     'agentDisposition', jsonb_build_object('action', 'reassign', 'masterId', :'m2')))
   || ' ' || (pg_temp.v('9c m1 off')->>'status') || ' | ' || pg_temp.split('9c', :'lead_a1', :'emr', 100000, pg_temp.day(-390)));
 rollback to savepoint beneficiary;
+-- The override row on its own: MK, a master, and AK, its agent from 400 days ago (owner rows, as an import leaves
+-- them), with a lead for EMR, LAB and PHARMACY. AK's direct rates are 0 on EMR and LAB, so the override row is read alone.
+savepoint override_row;
+insert into partner.members (id, full_name, email, member_type, status, source) values
+  (pg_temp.id(901), 'Kola Master', 'e4-mk@example.test', 'master', 'active', 'import');
+insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source) values
+  (pg_temp.id(902), 'Kayode Agent', 'e4-ak@example.test', 'field', pg_temp.id(901), 'active', 'import');
+select pg_temp.expect('9e MK and AK: AK under MK from 400 days ago, its lead with EMR, LAB and PHARMACY; AK''s EMR and LAB at 0 bp, MK''s EMR override 4999 from day -400 and 5000 from day -10, MK''s LAB override 2500',
+  'ok ok | ok ok ok ok ok',
+  pg_temp.history(pg_temp.id(902), pg_temp.id(901), -400) || ' '
+  || pg_temp.admin_lead('9e lead', pg_temp.id(902), 'Kuje Suite Clinic', array[:'emr', :'lab', pg_temp.svc('Pharmacy Management')]::uuid[])
+  || ' | ' || concat_ws(' ', pg_temp.owner_rule(pg_temp.id(902), :'emr', 'direct', 'percentage', 0, -400),
+                        pg_temp.owner_rule(pg_temp.id(902), :'lab', 'direct', 'percentage', 0, -400),
+                        pg_temp.owner_rule(pg_temp.id(901), :'emr', 'override', 'percentage', 4999, -400),
+                        pg_temp.owner_rule(pg_temp.id(901), :'emr', 'override', 'percentage', 5000, -10),
+                        pg_temp.owner_rule(pg_temp.id(901), :'lab', 'override', 'percentage', 2500, -400)));
+select pg_temp.lid('9e lead') as lead_ak \gset
+select pg_temp.expect('9e the override rate is the master''s rule on the transaction day, not today''s: day -20 pays MK 4999 bp, day -1 5000',
+  'direct Kayode Agent percentage 0 0, override Kola Master percentage 4999 4999 | direct Kayode Agent percentage 0 0, override Kola Master percentage 5000 5000',
+  pg_temp.split('9e day -20', :'lead_ak', :'emr', 10000, pg_temp.day(-20)) || ' | '
+  || pg_temp.split('9e day -1', :'lead_ak', :'emr', 10000, pg_temp.day(-1)));
+select pg_temp.expect('9f an override row rounds as a direct row does, (amount * bp + 5000) / 10000: 1 kobo at 4999 bp is 0, 2 kobo at 2500 bp is 1',
+  'direct Kayode Agent percentage 0 0, override Kola Master percentage 4999 0 | direct Kayode Agent percentage 0 0, override Kola Master percentage 2500 1',
+  pg_temp.split('9f 1 kobo', :'lead_ak', :'emr', 1, pg_temp.day(-20)) || ' | '
+  || pg_temp.split('9f 2 kobo', :'lead_ak', :'lab', 2, pg_temp.day(-20)));
+select pg_temp.expect('9g a master with a direct rule but no override rule for the service earns no override: AK''s PHARMACY sale has one row',
+  'ok ok | direct Kayode Agent percentage 1000 1000',
+  pg_temp.owner_rule(pg_temp.id(902), pg_temp.svc('Pharmacy Management'), 'direct', 'percentage', 1000, -400) || ' '
+  || pg_temp.owner_rule(pg_temp.id(901), pg_temp.svc('Pharmacy Management'), 'direct', 'percentage', 700, -400) || ' | '
+  || pg_temp.split('9g', :'lead_ak', pg_temp.svc('Pharmacy Management'), 10000, pg_temp.day(-1)));
+rollback to savepoint override_row;
 
 -- 10. validate_rates (contract 6.1) and every save that calls it; the literal reading of 6.1 as its oracle.
 create function pg_temp.violation(member uuid, service uuid, on_day date) returns text language sql as $$
@@ -1791,6 +1907,44 @@ select pg_temp.expect('10g admin_member_create of an agent under M1 with an init
   regexp_replace(pg_temp.create_member('10g', 'padmin', jsonb_build_object('fullName', 'Tunde Initial', 'email', 'e4-tunde@example.test',
     'memberType', 'field', 'parentMemberId', :'m1', 'initialRule', jsonb_build_object('serviceId', :'emr', 'directPercentBasisPoints', 6500)), 150),
     '"memberId": "[^"]+"', '"memberId": "new"') || ' | ' || pg_temp.rows());
+-- 10h member_invite (E2's, replaced here) ends with validate_rates. A master with no agent may hold an override whose
+-- total with a service's default passes 100% (no member is checked against it yet); its first agent would make the
+-- violation, so the invite is refused and nothing is left to refuse the admin saves that follow.
+select pg_temp.expect('10h Medical Outreach''s default of 6000 bp and M3''s override of 5000 on it are saved (M3 has no agent); M5, a new master, is made, linked and accepts the agreement',
+  'ok ok | ok ok ok',
+  pg_temp.go('10h default', pg_temp.s('padmin'), format('select partner.admin_services_save(%L, %L::jsonb, %s, %L, %L)',
+    pg_temp.svc('Medical Outreach'), '{"commissionType": "percentage", "defaultCommissionValue": 6000}',
+    (select row_version from partner.services where name = 'Medical Outreach'), pg_temp.k('10h default'), pg_temp.h('10h default')))
+  || ' ' || pg_temp.new_rule('10h m3', :'m3', pg_temp.svc('Medical Outreach'), 'override', 'percentage', 5000, -10)
+  || ' | ' || pg_temp.create_member('10h m5', 'super', '{"fullName": "Kunle Fifth", "email": "e4-m5@example.test", "memberType": "master"}', 180)
+  || ' ' || pg_temp.link('10h l m5', 180, 280, 'm5') || ' ' || pg_temp.accept('10h accept m5', 'm5'));
+select pg_temp.member_of(280) as m5 \gset
+select pg_temp.expect('10h HID Migrate''s default of 6000 bp and M5''s override of 4500 on it are saved (M5 has no agent)', 'ok ok',
+  pg_temp.go('10h default 2', pg_temp.s('padmin'), format('select partner.admin_services_save(%L, %L::jsonb, %s, %L, %L)',
+    pg_temp.svc('HID Migrate'), '{"commissionType": "percentage", "defaultCommissionValue": 6000}',
+    (select row_version from partner.services where name = 'HID Migrate'), pg_temp.k('10h default 2'), pg_temp.h('10h default 2')))
+  || ' ' || pg_temp.new_rule('10h m5 rule', :'m5', pg_temp.svc('HID Migrate'), 'override', 'percentage', 4500, -10));
+select pg_temp.rows() as rows_10h \gset
+select pg_temp.expect('10h M3''s and M5''s invites are refused by validate_rates, each naming the agent it would have made, its service and today; no member, history row, invitation, event, command or audit row is written',
+  'HP422 RATE_TOTAL_EXCEEDS_100 {"onDay": "' || pg_temp.today() || '", "memberId": "new", "serviceId": "' || pg_temp.svc('Medical Outreach') || '"} | '
+  || 'HP422 RATE_TOTAL_EXCEEDS_100 {"onDay": "' || pg_temp.today() || '", "memberId": "new", "serviceId": "' || pg_temp.svc('HID Migrate') || '"} | '
+  || :'rows_10h',
+  regexp_replace(pg_temp.invite('10h m3 invite', 'm3', '{"fullName": "Kemi Newagent", "email": "e4-kemi-new@example.test"}', 170),
+                 '"memberId": "[^"]+"', '"memberId": "new"')
+  || ' | ' || regexp_replace(pg_temp.invite('10h m5 invite', 'm5', '{"fullName": "Kola Newagent", "email": "e4-kola-new@example.test"}', 171),
+                             '"memberId": "[^"]+"', '"memberId": "new"')
+  || ' | ' || pg_temp.rows());
+select pg_temp.expect('10h with no violation left behind an unrelated admin save passes; M3''s override lowered to 4000 (exactly 100%), its invite passes and the agent is under M3 from today',
+  'ok | ok | ok false | Kemi Newagent field true 1',
+  pg_temp.new_rule('10h unrelated', :'m2', :'lab', 'direct', 'percentage', 100, -1)
+  || ' | ' || pg_temp.rule('10h m3 4000', 'padmin', pg_temp.rid('10h m3'), '{"commissionValue": 4000}')
+  || ' | ' || pg_temp.invite('10h m3 invite again', 'm3', '{"fullName": "Kemi Newagent", "email": "e4-kemi-new@example.test"}', 170)
+  || ' ' || (pg_temp.v('10h m3 invite again')->'body'->>'replayed')
+  || ' | ' || pg_temp.q(format('select concat_ws('' '', member_row.full_name, member_row.member_type, '
+       || '(member_row.parent_member_id = %L)::text, (select count(*) from partner.member_parent_history history_row '
+       || 'where history_row.member_id = member_row.id and history_row.parent_member_id = %L '
+       || 'and history_row.valid_from = partner.lagos_day(clock_timestamp()))) from partner.members member_row where member_row.id = %L',
+       :'m3', :'m3', pg_temp.v('10h m3 invite again')->'body'->>'id')));
 select pg_temp.expect('10i what passes: a fixed override of 999,999 kobo over a 9000 bp direct rate (fixed rates never count); a percentage direct rate with a fixed override; a master''s own rates (no parent); an independent agent''s 10000',
   'ok ok | ok ok | ok ok | ok',
   concat_ws(' | ',
@@ -1804,12 +1958,6 @@ select pg_temp.expect('10i what passes: a fixed override of 999,999 kobo over a 
 rollback to savepoint rates_check;
 -- The oracle: in each crafted state (owner rows, past the functions), validate_rates refuses exactly when contract
 -- 6.1 read literally finds a violation.
-create function pg_temp.owner_rule(member uuid, service uuid, scope text, kind text, amount bigint, days integer,
-  status text default 'active') returns text language sql as $$
-  select pg_temp.owner_try(format('insert into partner.commission_rules (member_id, service_id, commission_type, '
-    || 'commission_value, rule_scope, effective_from, status) values (%L, %L, %L, %s, %L, %L, %L)', member, service, kind,
-    amount, scope, pg_temp.day(days), status))
-$$;
 savepoint oracle;
 select pg_temp.oracle() as oracle_empty \gset
 select pg_temp.owner_rule(:'a1', :'emr', 'direct', 'percentage', 6000, -50) || pg_temp.owner_rule(:'m1', :'emr', 'override', 'percentage', 4000, -50) as made \gset
@@ -1866,11 +2014,21 @@ select pg_temp.owner_try(format('update partner.services set commission_type = '
        || pg_temp.owner_rule(:'m2', :'emr', 'override', 'percentage', 4000, -50) as made \gset
 select pg_temp.oracle() as oracle_default_ended \gset
 rollback to savepoint oracle;
-select pg_temp.expect('10j validate_rates refuses exactly when the literal reading finds a violation: empty; exactly 100%; a future override; a historical parent; a tie on one day (the later row, as override_beneficiary reads it); an inactive rule masked; a service default; a fixed override; an inactive member; members with no parent; a future direct rule for a few days only; an inactive override masked; a service default ended by the first active rule',
-  'passes none | passes none | refused violations | refused violations | passes none | passes none | refused violations | passes none | refused violations | passes none | refused violations | passes none | passes none',
+select pg_temp.history(:'f3', :'m1', -400) || pg_temp.history(:'f3', :'m2', -50)
+       || pg_temp.owner_rule(:'f3', :'lab', 'direct', 'percentage', 6000, -400)
+       || pg_temp.owner_rule(:'m1', :'lab', 'override', 'percentage', 5000, -50) as made \gset
+select pg_temp.oracle() as oracle_move_day \gset
+rollback to savepoint oracle;
+select pg_temp.owner_try(format('update partner.services set commission_type = ''percentage'', default_commission_value = 9000, '
+         || 'status = ''inactive'', row_version = row_version + 1 where id = %L', pg_temp.svc('Other Services')))
+       || pg_temp.owner_rule(:'m1', pg_temp.svc('Other Services'), 'override', 'percentage', 1500, -400) as made \gset
+select pg_temp.oracle() as oracle_inactive_service \gset
+rollback to savepoint oracle;
+select pg_temp.expect('10j validate_rates refuses exactly when the literal reading finds a violation: empty; exactly 100%; a future override; a historical parent; a tie on one day (the later row, as override_beneficiary reads it); an inactive rule masked; a service default; a fixed override; an inactive member; members with no parent; a future direct rule for a few days only; an inactive override masked; a service default ended by the first active rule; an override that starts on the day the agent moved to another master (the old parent''s days end the day before); an inactive service''s default (every service counts)',
+  'passes none | passes none | refused violations | refused violations | passes none | passes none | refused violations | passes none | refused violations | passes none | refused violations | passes none | passes none | passes none | refused violations',
   concat_ws(' | ', :'oracle_empty', :'oracle_full', :'oracle_future', :'oracle_history', :'oracle_tie', :'oracle_inactive_rule',
             :'oracle_default', :'oracle_fixed', :'oracle_inactive_member', :'oracle_no_parent', :'oracle_window',
-            :'oracle_inactive_override', :'oracle_default_ended'));
+            :'oracle_inactive_override', :'oracle_default_ended', :'oracle_move_day', :'oracle_inactive_service'));
 
 -- 11. The preview and record refusals, and what a record writes. The rules and the sales made here stay for 12 to 15.
 select pg_temp.expect('11 the rules from 400 days ago: A1 1000, M1 250 (override) and 700, A1b 1000, A2 900, M2 300 (override), F3 500, QA1 800, QM 200 (override), A4 600, M4 400 (override), all on EMR',
@@ -2082,6 +2240,15 @@ select pg_temp.expect('11e Lead A1 reassigned to A2 after recording: its transac
   || (pg_temp.v('11e m2')->'commissions')::text
   || ' | ' || pg_temp.call('11e a2', 'a2', format('select partner.lead_get(%L)', :'lead_a1')) || ' '
   || (pg_temp.v('11e a2')->'commissions')::text);
+select pg_temp.expect('11e transactions_list reads the transaction''s member, not the lead''s: after the move A2 and M2 list none of the lead''s transactions recorded for A1, and M1 still lists them',
+  'true | ok 0 | ok 0 | ok 2',
+  ((select count(*) from partner.transactions where lead_id = :'lead_a1' and member_id = :'a1') = 2)::text
+  || ' | ' || pg_temp.call('11e a2 list', 'a2', 'select partner.transactions_list(null, 1, 200)') || ' '
+  || (select count(*) from jsonb_array_elements(pg_temp.v('11e a2 list')->'items') item where item->>'leadId' = :'lead_a1')
+  || ' | ' || pg_temp.call('11e m2 list', 'm2', 'select partner.transactions_list(null, 1, 200)') || ' '
+  || (select count(*) from jsonb_array_elements(pg_temp.v('11e m2 list')->'items') item where item->>'leadId' = :'lead_a1')
+  || ' | ' || pg_temp.call('11e m1 list', 'm1', 'select partner.transactions_list(null, 1, 200)') || ' '
+  || (select count(*) from jsonb_array_elements(pg_temp.v('11e m1 list')->'items') item where item->>'leadId' = :'lead_a1'));
 rollback to savepoint reassign;
 select pg_temp.expect('11f the ledger code: the partner admin (no ledger) and the review admin are refused preview and record; the super admin and the finance admin preview',
   'HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | ok | ok',
@@ -2138,6 +2305,17 @@ select pg_temp.expect('12a every save writes a revision: 2 with revision 1''s af
   || ' ' || (select count(*) from audit.events where resource_id = :'rule_m3'::text and correlation_id like 'e4-suite-%')
   || ' | ' || (select details::text from partner.events where correlation_id = pg_temp.corr('rule m3 175'))
   || ' | ' || (select details::text from audit.events where correlation_id = pg_temp.corr('rule m3 same')));
+savepoint second_admin;
+select pg_temp.new_rule('12a other', :'m3', pg_temp.svc('Other Services'), 'override', 'percentage', 100, -5) as made_12a \gset
+select updated_at as updated_12a from partner.commission_rules where id = pg_temp.rid('12a other') \gset
+select pg_temp.expect('12a a PATCH by another admin (the super admin): the rule''s updated_at moves, and revision 2 names that admin, not the one who made the rule',
+  'ok | ok | true | 2 ' || pg_temp.id(1)::text,
+  :'made_12a' || ' | ' || pg_temp.rule('12a other patch', 'super', pg_temp.rid('12a other'), '{"commissionValue": 200}')
+  || ' | ' || pg_temp.q(format('select (updated_at > %L::timestamptz)::text from partner.commission_rules where id = %L',
+                               :'updated_12a', pg_temp.rid('12a other')))
+  || ' | ' || pg_temp.q(format('select revision || '' '' || changed_by_account_id from partner.commission_rule_revisions '
+                               || 'where rule_id = %L order by revision desc limit 1', pg_temp.rid('12a other'))));
+rollback to savepoint second_admin;
 select pg_temp.expect('12b two more rules of M3 (LAB from day -20, PHARMACY fixed 50,000)', 'ok ok',
   pg_temp.new_rule('rule m3 b', :'m3', :'lab', 'override', 'percentage', 120, -20) || ' '
   || pg_temp.new_rule('rule m3 fixed', :'m3', pg_temp.svc('Pharmacy Management'), 'override', 'fixed', 50000, -20));
@@ -2508,6 +2686,9 @@ select pg_temp.expect('14f the 400s: an unknown key, a bad member, lead or servi
             pg_temp.transactions_listed('14f 7', 'pfinance', jsonb_build_object('q', repeat('q', 201))),
             pg_temp.transactions_listed('14f 8', 'pfinance', null, 0, 20),
             pg_temp.transactions_listed('14f 9', 'review', null)));
+select pg_temp.expect('14f q is a plain substring, not a pattern: a % or an _ finds no transaction (none holds either)', '0:  | 0: ',
+  pg_temp.transactions_listed('14f q percent', 'padmin', '{"q": "%"}') || ' | '
+  || pg_temp.transactions_listed('14f q underscore', 'padmin', '{"q": "_"}'));
 select pg_temp.expect('14e admin_member_create with an initialRule: the envelope as E2 answers it',
   'ok | body notify | id invitationId invitationSent replayed | false',
   pg_temp.create_member('14e kemi', 'padmin', jsonb_build_object('fullName', 'Kemi Initial', 'email', 'e4-kemi@example.test',
@@ -2573,6 +2754,50 @@ select pg_temp.expect('14e without initialRule (or with JSON null) no rule, the 
   || ' ' || pg_temp.q(format('select coalesce(details->>''ruleId'', ''null'') || '' '' || (details ? ''ruleId'')::text from audit.events where correlation_id = %L', pg_temp.corr('14e null')))
   || ' | ' || pg_temp.create_member('14e qa only', 'padmin', jsonb_build_object('fullName', 'Wale QA Only', 'email', 'e4-wale@example.test',
        'memberType', 'field', 'parentMemberId', :'m2', 'initialRule', jsonb_build_object('serviceId', :'lab', 'directPercentBasisPoints', 100)), 163, true));
+
+select pg_temp.rows() as rows_14e_e2 \gset
+select pg_temp.expect('14e E4''s admin_member_create keeps E2''s refusals and their order: a master with a parent (400); a parent that is not an active master on the member''s side (an inactive master, a QA master for a member that is not QA: 422, before an address in use); a QA member without a sealed address (422); an address in use (409); nothing written',
+  'HP400 VALIDATION_FAILED {"field": "parentMemberId"} | HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER | '
+  || 'HP422 PARENT_NOT_ACTIVE_MASTER | HP422 QA_ADDRESS_REQUIRED | HP409 EMAIL_IN_USE | ' || :'rows_14e_e2',
+  concat_ws(' | ',
+    pg_temp.create_member('14e e2 master', 'padmin', jsonb_build_object('fullName', 'Master Parent', 'email', 'e4-mp@example.test',
+      'memberType', 'master', 'parentMemberId', :'m2'), 190),
+    pg_temp.create_member('14e e2 inactive', 'padmin', jsonb_build_object('fullName', 'Under Inactive', 'email', 'e4-ui@example.test',
+      'memberType', 'field', 'parentMemberId', :'x'), 191),
+    pg_temp.create_member('14e e2 qa parent', 'padmin', jsonb_build_object('fullName', 'Under QA', 'email', 'e4-uq@example.test',
+      'memberType', 'field', 'parentMemberId', :'qm'), 192),
+    pg_temp.create_member('14e e2 order', 'padmin', jsonb_build_object('fullName', 'Under Inactive', 'email', 'e4-a2@example.test',
+      'memberType', 'field', 'parentMemberId', :'x'), 195),
+    pg_temp.create_member('14e e2 qa address', 'super', '{"fullName": "QA Bad Address", "email": "e4-qa-bad@example.test", "memberType": "master", "isQa": true}', 193, true),
+    pg_temp.create_member('14e e2 email', 'padmin', '{"fullName": "Dup Email", "email": " E4-M1@example.test ", "memberType": "master"}', 194),
+    pg_temp.rows()));
+-- 14g member_invite, E2's body with validate_rates added (10h): E2's own rules are still there.
+savepoint invite_rules;
+select pg_temp.rows() as rows_14g \gset
+select pg_temp.expect('14g E4''s member_invite keeps E2''s rules: a field agent may not invite (403); a QA master may not invite an address that is not QA (422); an address in use is 409; nothing written',
+  'HP403 PARTNER_NOT_ALLOWED | HP422 QA_ADDRESS_REQUIRED | HP409 EMAIL_IN_USE | ' || :'rows_14g',
+  concat_ws(' | ', pg_temp.invite('14g field', 'a1', '{"fullName": "No One", "email": "e4-none@example.test"}', 175),
+            pg_temp.invite('14g qa', 'qm', '{"fullName": "Not QA", "email": "e4-notqa@example.test"}', 176),
+            pg_temp.invite('14g in use', 'm2', '{"fullName": "Taken", "email": "E4-A2@example.test"}', 177),
+            pg_temp.rows()));
+select pg_temp.expect('14g M2 invites an agent: E2''s envelope (the body and what to send), the agent a field member under M2, its first history row by M2''s account',
+  'ok | body notify | id invitationId invitationSent replayed | false field true true',
+  pg_temp.invite('14g ok', 'm2', '{"fullName": "Ola Invited", "email": "e4-ola@example.test"}', 178)
+  || ' | ' || (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('14g ok')) key)
+  || ' | ' || (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('14g ok')->'body') key)
+  || ' | ' || pg_temp.q(format('select concat_ws('' '', %L, member_row.member_type, (member_row.parent_member_id = %L)::text, '
+       || '(select bool_and(history_row.parent_member_id = %L and history_row.recorded_by_account_id = %L) '
+       || 'from partner.member_parent_history history_row where history_row.member_id = member_row.id)::text) '
+       || 'from partner.members member_row where member_row.id = %L', pg_temp.v('14g ok')->'body'->>'replayed', :'m2', :'m2',
+       pg_temp.id(204), pg_temp.v('14g ok')->'body'->>'id')));
+select pg_temp.rows() as rows_14g_ok \gset
+select pg_temp.expect('14g a replay answers replayed with the first call''s ids and notify null; nothing written',
+  'ok true true null | ' || :'rows_14g_ok',
+  pg_temp.invite('14g ok', 'm2', '{"fullName": "Ola Invited", "email": "e4-ola@example.test"}', 178)
+  || ' ' || (pg_temp.v('14g ok')->'body'->>'replayed')
+  || ' ' || ((pg_temp.v('14g ok')->'body'->>'id')::uuid = (select id from partner.members where email = 'e4-ola@example.test'))::text
+  || ' ' || coalesce(pg_temp.v('14g ok')->>'notify', 'null') || ' | ' || pg_temp.rows());
+rollback to savepoint invite_rules;
 
 -- 15. Idempotency, the audit rows and events, the ledger lock and the lock clauses.
 select pg_temp.v('sale a1') as first_sale, pg_temp.v('14e kemi')->'body'->>'id' as first_kemi \gset
@@ -2678,6 +2903,14 @@ select pg_temp.expect('15b E4''s events: details flat; transaction.recorded team
              or event_row.scope_kind <> 'finance' or event_row.scope_member_id is not null)),
     (select count(*) from partner.events
       where scope_kind = 'team' and exists (select 1 from jsonb_object_keys(details) key where key like '%Kobo'))));
+select pg_temp.expect('15b the record''s audit row counts the commission rows it wrote: two for A1''s sale (direct and override), one for F3''s (an independent agent''s)',
+  '2 | 1',
+  (select string_agg(audit_row.details->>'commissions', ',') from audit.events audit_row
+    where audit_row.action = 'admin.partner.transaction.record' and audit_row.correlation_id like 'e4-suite-%'
+      and audit_row.details->>'transactionId' = pg_temp.v('sale a1')->>'id')
+  || ' | ' || (select string_agg(distinct audit_row.details->>'commissions', ',') from audit.events audit_row
+                where audit_row.action = 'admin.partner.transaction.record' and audit_row.correlation_id like 'e4-suite-%'
+                  and (audit_row.details->>'transactionId')::uuid in (select id from partner.transactions where member_id = :'f3')));
 create function pg_temp.without_correlation(subject text, statement text) returns text language plpgsql as $$
 begin
   perform pg_temp.as_actor(subject);
@@ -2710,7 +2943,7 @@ select pg_temp.expect('15d the lock clauses: the record holds the lead FOR SHARE
                                   'compute_commissions', 'commission_rules_guard', 'transactions_list', 'admin_rules_list',
                                   'admin_rules_save', 'admin_rule_revisions', 'admin_preview', 'admin_transactions_list',
                                   'admin_record_transaction', 'admin_commissions_list', 'validate_rates', 'member_totals',
-                                  'lead_commissions', 'admin_member_create')));
+                                  'lead_commissions', 'admin_member_create', 'member_invite')));
 select pg_temp.expect('15d each E4 write takes the ledger lock before the reads its write depends on: the record before it reads the lead and computes the rows; a rule save before it reads the member, the service or the rule; a member create before it reads the service',
   'true true true',
   (select (strpos(prosrc, 'hid-partner-ledger') > 0 and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'from partner.leads')
@@ -2723,6 +2956,21 @@ select pg_temp.expect('15d each E4 write takes the ledger lock before the reads 
   || ' ' || (select (strpos(prosrc, 'hid-partner-ledger') > 0 and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'from partner.services')
                      and strpos(prosrc, 'hid-partner-ledger') < strpos(prosrc, 'insert into partner.commission_rules'))::text
                from pg_proc where oid = 'partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)'::regprocedure));
+select pg_temp.expect('15d every function that names the ledger lock takes it once, as the exclusive transaction lock (never shared, a session lock or a try): E2''s, E3''s, E4''s and the two E2 bodies E4 replaces',
+  'admin_invitation_resend 1 1, admin_member_create 1 1, admin_member_update 1 1, admin_record_transaction 1 1, '
+  || 'admin_rules_save 1 1, admin_services_save 1 1, invitation_accept 1 1, invitation_resend 1 1, member_invite 1 1',
+  (select string_agg(proname || ' ' || (length(prosrc) - length(replace(prosrc, 'hid-partner-ledger', '')))
+                                       / length('hid-partner-ledger')
+                     || ' ' || (length(prosrc) - length(replace(prosrc,
+                                  'perform pg_advisory_xact_lock(hashtextextended(''hid-partner-ledger'', 0));', '')))
+                               / length('perform pg_advisory_xact_lock(hashtextextended(''hid-partner-ledger'', 0));'),
+                     ', ' order by proname)
+     from pg_proc where pronamespace = 'partner'::regnamespace and strpos(prosrc, 'hid-partner-ledger') > 0));
+select pg_temp.expect('15d every save that calls validate_rates holds the ledger lock first: the rule, service, member create and update saves and member_invite',
+  'admin_member_create true, admin_member_update true, admin_rules_save true, admin_services_save true, member_invite true',
+  (select string_agg(proname || ' ' || (strpos(prosrc, 'hid-partner-ledger') between 1 and strpos(prosrc, 'partner.validate_rates()'))::text,
+                     ', ' order by proname)
+     from pg_proc where pronamespace = 'partner'::regnamespace and strpos(prosrc, 'partner.validate_rates()') > 0));
 \if :e4_superuser
 reset role;
 create role e4_suite_owner_member nologin;

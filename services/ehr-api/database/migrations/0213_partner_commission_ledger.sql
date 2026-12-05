@@ -62,8 +62,13 @@
 --    partner.admin_member_create (E2's): initialRule writes a direct
 --      percentage rule and its first revision before E2's validate_rates
 --      call. Its other rules are E2's, byte for byte.
---    No entry point of E2 or E3 is replaced: what they show of the ledger
---    comes through member_totals and lead_commissions.
+--    partner.member_invite (E2's): E2's body with one line added, a
+--      validate_rates call after the new agent's first history row, under
+--      the ledger lock it already takes. A master's invite that would put a
+--      rate total above 100% is refused, nothing written, so no violation
+--      is left to refuse every later admin rate, service and member save.
+--    No other entry point of E2 or E3 is replaced: what their reads show of
+--    the ledger comes through member_totals and lead_commissions.
 -- No seed. No audit row and no partner event: this file changes no existing
 --    row.
 --
@@ -83,11 +88,13 @@
 --   created here (15): resolve_rate, compute_commissions, commission_balance,
 --       commission_rules_guard, rule_json, transaction_json, earning_json;
 --       #24, #40-#42, #49-#52. Replaces validate_rates (the real check),
---       member_totals (earned, outstanding), lead_commissions (EarningRow)
---       and admin_member_create (initialRule).
+--       member_totals (earned, outstanding), lead_commissions (EarningRow),
+--       admin_member_create (initialRule) and member_invite (validate_rates).
 --   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65, #66 and their helpers;
 --       the sealed QA step. Replaces commission_balance (allocated,
 --       outstanding, paymentStatus) and member_totals (paid, outstanding).
+--       E3's header says E5 replaces lead_commissions too; contract 6.1 now
+--       says it is replaced once, here, and E5 replaces commission_balance.
 -- Left to E5, and why: #25, #26, #54-#57 read or write the payment tables;
 -- #11 and #30 answer the payments' paid and outstanding figures with the
 -- rest; #29 and #65 have the recorded-payments kind; #23 and #53 stay with
@@ -113,7 +120,7 @@
 --   auth.account_has_platform_permission(uuid,text)
 --                                             2145c72b864abf1b69d23d96265e5ba7  definer, stable
 --   identity.sealed_qa_recipient(text)        7bb9434e607271d72c1e02f0961bce13  invoker, immutable
---                                             (0123; admin_member_create calls it)
+--                                             (0123; admin_member_create and member_invite call it)
 -- The audit pins of contract 12.1 (the rule and transaction writes audit
 -- through E2's partner.audit), md5 of pg_get_constraintdef on audit.events,
 -- each a validated CHECK:
@@ -133,7 +140,8 @@
 -- 51 that E3 left as E2 made them, member_totals at E3's
 -- a92ad8ab86bc55eb0bb25ca96b2370ad, E3's 23; validate_rates
 -- b100756ba6861f6cccbb57d0b4f3ffa9, admin_member_create
--- 01f33f75ca79b5a088ef6a87bd45ce56 and lead_commissions
+-- 01f33f75ca79b5a088ef6a87bd45ce56, member_invite
+-- c2e42096c62fb5b3509e30c5634cd7c5 and lead_commissions
 -- 61d155eee61fcf1f80d379f61116f616 among them), the constraints of their
 -- tables (E2's dfd684d99fa8e0aa7456fdb18307b0e6, E3's
 -- 4249a053ec553412586ec24027aae462), their indexes (E2's
@@ -176,19 +184,20 @@
 -- identity-api calls nothing here. Once identity-api serves the partner
 -- routes, the rule, preview, transaction and commission routes answer (the
 -- admin ones with the flag off, contract 3); the earned figures of E2's member
--- answers and the commissions of E3's lead answers become real; a route whose
--- function E5 makes still fails as a database failure and answers 503
--- PARTNER_UNAVAILABLE (contract 16).
+-- answers and the commissions of E3's lead answers become real; a master's
+-- POST /members answers 422 RATE_TOTAL_EXCEEDS_100 when the new agent's rates
+-- would pass 100%; a route whose function E5 makes still fails as a database
+-- failure and answers 503 PARTNER_UNAVAILABLE (contract 16).
 --
 -- Undo (not in the ledger; docs/rollback/0213_partner_commission_ledger.md;
 -- by hand, only if the owner signs it, only after E5 is undone, and only after
 -- the five tables are exported: they are the partner ledger, kept 6 years
 -- under Q-D3): drop the five tables and the 15 functions and put E2's
--- validate_rates and admin_member_create and E3's member_totals and
--- lead_commissions back, in one transaction. Dropping the tables takes ACCESS
--- EXCLUSIVE on partner.members, partner.services and partner.leads and on
--- nothing outside schema partner. This file writes no audit row, so after the
--- undo it applies again as written.
+-- validate_rates, admin_member_create and member_invite and E3's
+-- member_totals and lead_commissions back, in one transaction. Dropping the
+-- tables takes ACCESS EXCLUSIVE on partner.members, partner.services and
+-- partner.leads and on nothing outside schema partner. This file writes no
+-- audit row, so after the undo it applies again as written.
 --
 -- The whole file is one statement (do $earn1d$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -208,7 +217,7 @@
 --    c. E2 and E3 as reviewed (above);
 --    d. the shared pins above, by family, each refusal naming what differs;
 --    e. the applier may read auth.accounts and insert into audit.events.
--- 2. T1-T5, the guard and the triggers, row level security, F1, the four
+-- 2. T1-T5, the guard and the triggers, row level security, F1, the five
 --    replacements, F2 and the grants.
 -- 3. Post-checks: schema partner holds exactly the twenty tables of E2, E3
 --    and this file (their row and array types and their indexes) and the 90
@@ -220,12 +229,12 @@
 --    E2's and E3's unchanged; the columns that may be null; the generated
 --    columns; exactly the 11 triggers here and E2's and E3's 35; each function
 --    the applier's, SECURITY DEFINER, the fixed search_path, its volatility
---    and body md5, the four replaced ones with their results and argument
+--    and body md5, the five replaced ones with their results and argument
 --    names; EXECUTE on the 8 entry points for exactly the two runtimes that
 --    exist, on the helpers and on validate_rates, member_totals and
---    lead_commissions for nobody, admin_member_create's grants as they were,
---    never PUBLIC or with grant option; the five tables empty; no row of
---    audit.events, auth.accounts, partner.members,
+--    lead_commissions for nobody, admin_member_create's and member_invite's
+--    grants as they were, never PUBLIC or with grant option; the five tables
+--    empty; no row of audit.events, auth.accounts, partner.members,
 --    partner.member_parent_history, partner.invitations, partner.services,
 --    partner.leads, partner.events or partner.commands inserted, updated or
 --    deleted (this transaction's own counters); schema partner's owner and ACL
@@ -362,12 +371,13 @@ declare
                                          order by pin.position);
   -- The 8 of them identity-api calls (the last 8 above).
   entry_points constant text[] := e4_functions[8:15];
-  -- The four functions this file replaces, as replaced here.
+  -- The five functions this file replaces, as replaced here.
   replaced_pins constant text[] := array[
     'partner.validate_rates()=s=f2de1b7699846bd102672435be44aa00',
     'partner.member_totals(uuid)=s=da0e81d8f2221f271e6da5817ac03427',
     'partner.lead_commissions(uuid,uuid)=s=f2e56b5a2feb219e2a8e79ca0ecdb786',
-    'partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)=v=c37a29aa66ae644ac0e89a635379963e'];
+    'partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)=v=c37a29aa66ae644ac0e89a635379963e',
+    'partner.member_invite(jsonb,uuid,text,text,text,text,text)=v=4dcd1dded701a75ffcad659dacd4ad68'];
   replaced_functions constant text[] := array(select split_part(pin.item, '=', 1)
                                                 from unnest(replaced_pins) with ordinality pin(item, position)
                                                order by pin.position);
@@ -733,8 +743,8 @@ begin
       message = 'earn1d: these columns are missing or of another type: ' || mismatch || '; nothing applied';
   end if;
 
-  -- e. Privileges: admin_member_create reads auth.accounts (EMAIL_IN_USE), and the writes audit through
-  -- partner.audit as their owner.
+  -- e. Privileges: admin_member_create and member_invite read auth.accounts (EMAIL_IN_USE), and the writes audit
+  -- through partner.audit as their owner.
   if not has_table_privilege(applier, 'auth.accounts', 'SELECT')
      or not has_table_privilege(applier, 'audit.events', 'INSERT') then
     raise exception using errcode = '42501',
@@ -742,7 +752,7 @@ begin
         current_user);
   end if;
 
-  -- What step 3 compares: schema partner as it was, the grants of the four functions replaced here, and this
+  -- What step 3 compares: schema partner as it was, the grants of the five functions replaced here, and this
   -- transaction's own row counters (inserted, updated, deleted; kept while track_counts is on, PostgreSQL's default)
   -- for the shared and partner tables this file must not write.
   select namespace.nspowner::text || ' ' || coalesce(namespace.nspacl::text, '') into schema_before
@@ -1521,6 +1531,102 @@ begin
   end
   $fn$;
 
+  -- 6.3 #14 member_invite, replacing E2's (its body pinned in step 1c; CREATE OR REPLACE keeps the signature, the
+  -- owner and the grants): E2's body with one line added. After the new agent's first history row it calls
+  -- validate_rates, under the ledger lock it already holds: when the master's override and a service's default (the
+  -- new agent's direct rate, as it has no rule yet) pass 100% together, the invite is HP422 RATE_TOTAL_EXCEEDS_100
+  -- and nothing is written (the detail names the agent it would have made, the service and the day). Without the call
+  -- the violation would stay and refuse every later admin rate, service and member save. Returns the internal
+  -- envelope; a replay sends nothing (notify null).
+  create or replace function partner.member_invite(requested_member jsonb, requested_invitation_id uuid,
+    requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text,
+    requested_sha256 text)
+  returns jsonb
+  language plpgsql
+  volatile
+  security definer
+  set search_path = pg_catalog, pg_temp
+  as $fn$
+  declare
+    v_caller uuid := partner.caller('partner.team.invite');
+    v_account uuid := platform.current_account_id();
+    v_body jsonb := $1;
+    v_member uuid;
+    v_email text;
+    v_field text;
+    v_limit integer;
+    v_caller_qa boolean;
+    v_invitation partner.invitations;
+  begin
+    v_member := partner.command_replay($6, $7, 'partner.member.invite');
+    if v_member is not null then
+      select invitation_row.* into v_invitation from partner.invitations invitation_row
+       where invitation_row.member_id = v_member and invitation_row.send_count = 1;
+      return jsonb_build_object('body', jsonb_build_object('id', v_member, 'invitationId', v_invitation.id,
+        'invitationSent', v_invitation.last_sent_at is not null, 'replayed', true), 'notify', null);
+    end if;
+    if v_body is null or jsonb_typeof(v_body) <> 'object' then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "member"}';
+    end if;
+    select body_key into v_field from jsonb_object_keys(v_body) body_key
+     where body_key not in ('fullName', 'email', 'phone', 'state', 'city', 'address') order by body_key limit 1;
+    if v_field is not null then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED',
+        detail = jsonb_build_object('field', v_field)::text;
+    end if;
+    for v_field, v_limit in
+      select wanted.name, wanted.max_length
+        from (values ('fullName', 200), ('email', 254), ('phone', 40), ('state', 100), ('city', 100),
+                     ('address', 500)) wanted(name, max_length)
+    loop
+      if (v_field in ('fullName', 'email') and not v_body ? v_field)
+         or (v_body ? v_field and (jsonb_typeof(v_body->v_field) <> 'string'
+                                   or length(btrim(v_body->>v_field)) > v_limit))
+         or (v_field = 'fullName' and btrim(v_body->>v_field) = '') then
+        raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED',
+          detail = jsonb_build_object('field', v_field)::text;
+      end if;
+    end loop;
+    v_email := partner.normalize_email(v_body->>'email');
+    if length(v_email) < 3 or v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "email"}';
+    end if;
+    select member_row.is_qa into v_caller_qa from partner.members member_row where member_row.id = v_caller;
+    if v_caller_qa and not identity.sealed_qa_recipient(v_email) then
+      raise exception using errcode = 'HP422', message = 'QA_ADDRESS_REQUIRED';
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('hid-partner-ledger', 0));
+    if exists (select 1 from partner.members member_row
+                 left join auth.accounts account_row on account_row.id = member_row.account_id
+                where member_row.email = v_email or lower(btrim(account_row.email)) = v_email) then
+      raise exception using errcode = 'HP409', message = 'EMAIL_IN_USE';
+    end if;
+    insert into partner.members as member_row (full_name, email, phone, member_type, parent_member_id, state, city,
+      address, is_qa, source, created_by_account_id)
+    values (btrim(v_body->>'fullName'), v_email, btrim(coalesce(v_body->>'phone', '')), 'field', v_caller,
+      btrim(coalesce(v_body->>'state', '')), btrim(coalesce(v_body->>'city', '')),
+      btrim(coalesce(v_body->>'address', '')), v_caller_qa, 'manual', v_account)
+    returning member_row.id into v_member;
+    insert into partner.member_parent_history (member_id, parent_member_id, valid_from, recorded_by_account_id)
+    select member_row.id, member_row.parent_member_id, member_row.joined_on, v_account
+      from partner.members member_row where member_row.id = v_member;
+    perform partner.validate_rates();
+    perform partner.record_event('partner', v_account, v_caller, v_member, 'team', 'member.created', 'member', v_member,
+      jsonb_build_object('memberType', 'field', 'parentMemberId', v_caller));
+    v_invitation := partner.invitation_issue(v_member, $2, v_account, v_caller, $3, $4, $5);
+    perform partner.audit('partner.member.invite', 'success', 'partner-member', v_member,
+      jsonb_build_object('partnerMemberId', v_caller, 'memberId', v_member, 'invitationId', v_invitation.id));
+    perform partner.command_record($6, $7, 'partner.member.invite', v_member);
+    return jsonb_build_object(
+      'body', jsonb_build_object('id', v_member, 'invitationId', v_invitation.id, 'invitationSent', false,
+        'replayed', false),
+      'notify', jsonb_build_object('invitationId', v_invitation.id, 'recipient', v_invitation.email,
+        'memberType', 'field',
+        'expiresAt', to_char(v_invitation.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'sendCount', v_invitation.send_count));
+  end
+  $fn$;
+
   -- F2. The entry points, granted to the identity and schema test runtimes (step 2, grants).
   -- 6.3 #24 transactions_list: the transactions of the caller's visible members (contract 4.4: itself and, for a
   -- master, its direct agents, of any status) and those on which the caller earned a commission (an override a master
@@ -2270,7 +2376,7 @@ begin
   revoke all on function partner.admin_commissions_list(jsonb, integer, integer) from public;
 
   -- The grants: EXECUTE on the 8 entry points to each of the two runtimes that exists (runtime-grants.sql gives
-  -- both at its end, after the migrations, on a new database). The four replaced functions keep their grants.
+  -- both at its end, after the migrations, on a new database). The five replaced functions keep their grants.
   foreach runtime_role in array usage_roles loop
     if exists (select 1 from pg_roles role_row where role_row.rolname = runtime_role) then
       foreach signature in array entry_points loop
@@ -2518,7 +2624,7 @@ begin
       || coalesce(mismatch, 'outside schema partner') || ')';
   end if;
   -- The 90 functions: each the applier's, a plain function, SECURITY DEFINER, the fixed search_path, its volatility
-  -- and its body (md5 of prosrc): E2's and E3's as they left them, but the four replaced here at this file's bodies,
+  -- and its body (md5 of prosrc): E2's and E3's as they left them, but the five replaced here at this file's bodies,
   -- and the 15 made here. The replaced ones keep their results and argument names; commission_balance has the
   -- columns of contract 6.1.
   select string_agg(coalesce(expected.signature, made.signature), ', '
@@ -2551,6 +2657,9 @@ begin
                          || 'outstanding_kobo bigint, payment_status text) '
                          || 'commission,earned_kobo,allocated_kobo,outstanding_kobo,payment_status | '
                          || 'partner.lead_commissions(uuid,uuid) jsonb lead,member | '
+                         || 'partner.member_invite(jsonb,uuid,text,text,text,text,text) jsonb '
+                         || 'requested_member,requested_invitation_id,requested_token_hmac,requested_code_hmac,'
+                         || 'requested_hmac_key_version,requested_key,requested_sha256 | '
                          || 'partner.member_totals(uuid) TABLE(earned_kobo bigint, paid_kobo bigint, '
                          || 'outstanding_kobo bigint, facilities integer, onboarded integer) '
                          || 'member,earned_kobo,paid_kobo,outstanding_kobo,facilities,onboarded | '
@@ -2560,14 +2669,15 @@ begin
   end if;
   -- EXECUTE: on each of the 8 entry points made here exactly the two runtimes that exist, never with grant option;
   -- on the seven helpers made here and on validate_rates, member_totals and lead_commissions nobody; PUBLIC on none
-  -- of them; the four replaced functions' grants as they were (admin_member_create keeps E2's).
+  -- of them; the five replaced functions' grants as they were (admin_member_create and member_invite keep E2's).
   if exists (select 1 from pg_proc proc,
                     lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
               where proc.oid::regprocedure::text = any (e4_functions || replaced_functions)
                 and acl.grantee <> proc.proowner
                 and (acl.grantee = 0 or acl.is_grantable
                      or (proc.oid::regprocedure::text
-                         <> 'partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)'
+                         <> all (array['partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)',
+                                       'partner.member_invite(jsonb,uuid,text,text,text,text,text)'])
                          and (acl.privilege_type <> 'EXECUTE' or pg_get_userbyid(acl.grantee) <> all (granted_to)
                               or proc.oid::regprocedure::text <> all (entry_points)))))
      or (select count(*) from pg_proc proc, lateral aclexplode(proc.proacl) acl
@@ -2606,7 +2716,7 @@ begin
   perform set_config('search_path', saved_path, true);
   raise notice 'earn1d: 5 partner tables (row level security forced, one owner policy each), 8 partner functions for '
     '% and 7 helpers; validate_rates checks the rates, member_totals counts earnings, lead_commissions lists them, '
-    'admin_member_create takes an initial rule.',
+    'admin_member_create takes an initial rule, member_invite checks the rates.',
     coalesce(nullif(array_to_string(granted_to, ' and '), ''), 'no runtime role yet');
 end
 $earn1d$;

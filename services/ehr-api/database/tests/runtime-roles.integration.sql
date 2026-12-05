@@ -1374,15 +1374,15 @@ $$;
 -- by PUBLIC, never with grant option, and by no other runtime through
 -- membership; its seven helpers, and partner.validate_rates,
 -- partner.member_totals and partner.lead_commissions which it replaces, are
--- granted to nobody (E2's block keeps checking partner.admin_member_create,
--- which it also replaces); every one of its tables and functions is owned by
--- schema partner's owner; and each of its five tables has row level security
--- enabled and forced, exactly one policy (partner_owner_rows: permissive, for
--- all, to PUBLIC, USING equal to WITH CHECK, its expression's md5, read under
--- a fixed search_path), an ACL of the owner's entry only, no column-level
--- grant, and no privilege for a runtime role that is not a member of its
--- owner. (The owner being no runtime and having none among its members is
--- E2's block's check.)
+-- granted to nobody (E2's block keeps checking partner.admin_member_create
+-- and partner.member_invite, which it also replaces); every one of its tables
+-- and functions is owned by schema partner's owner; and each of its five
+-- tables has row level security enabled and forced, exactly one policy
+-- (partner_owner_rows: permissive, for all, to PUBLIC, USING equal to WITH
+-- CHECK, its expression's md5, read under a fixed search_path), an ACL of the
+-- owner's entry only, no column-level grant, and no privilege for a runtime
+-- role that is not a member of its owner. (The owner being no runtime and
+-- having none among its members is E2's block's check.)
 do $$
 declare
   runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime',

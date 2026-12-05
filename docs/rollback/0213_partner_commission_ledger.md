@@ -24,7 +24,7 @@ at once, and it never queues behind a request while it holds the others.
 
 ## Steps
 
-The four functions E4 replaced are put back exactly as E2 and E3 made them: the statements below are E2's and E3's
+The five functions E4 replaced are put back exactly as E2 and E3 made them: the statements below are E2's and E3's
 own, from their files, with `create function` read as `create or replace function` (which keeps each function's
 owner and grants). The bodies between the `$fn$` markers must keep their spacing byte for byte: the check after them
 refuses anything else, because E4's precondition would refuse to apply again over a body that is not as reviewed.
@@ -47,7 +47,8 @@ drop function partner.resolve_rate(uuid, uuid, date, text), partner.commission_b
   partner.admin_preview(uuid, uuid, bigint, date), partner.admin_transactions_list(jsonb, integer, integer),
   partner.admin_record_transaction(jsonb, text, text, text), partner.admin_commissions_list(jsonb, integer, integer);
 set local search_path = pg_catalog, pg_temp;
--- E2's validate_rates, E3's member_totals, E3's lead_commissions and E2's admin_member_create, as their files hold them.
+-- E2's validate_rates, E3's member_totals, E3's lead_commissions, E2's admin_member_create and E2's member_invite, as
+-- their files hold them.
   create or replace function partner.validate_rates()
   returns void
   language plpgsql
@@ -206,15 +207,103 @@ set local search_path = pg_catalog, pg_temp;
         'sendCount', v_invitation.send_count));
   end
   $fn$;
+  create or replace function partner.member_invite(requested_member jsonb, requested_invitation_id uuid,
+    requested_token_hmac text, requested_code_hmac text, requested_hmac_key_version text, requested_key text,
+    requested_sha256 text)
+  returns jsonb
+  language plpgsql
+  volatile
+  security definer
+  set search_path = pg_catalog, pg_temp
+  as $fn$
+  declare
+    v_caller uuid := partner.caller('partner.team.invite');
+    v_account uuid := platform.current_account_id();
+    v_body jsonb := $1;
+    v_member uuid;
+    v_email text;
+    v_field text;
+    v_limit integer;
+    v_caller_qa boolean;
+    v_invitation partner.invitations;
+  begin
+    v_member := partner.command_replay($6, $7, 'partner.member.invite');
+    if v_member is not null then
+      select invitation_row.* into v_invitation from partner.invitations invitation_row
+       where invitation_row.member_id = v_member and invitation_row.send_count = 1;
+      return jsonb_build_object('body', jsonb_build_object('id', v_member, 'invitationId', v_invitation.id,
+        'invitationSent', v_invitation.last_sent_at is not null, 'replayed', true), 'notify', null);
+    end if;
+    if v_body is null or jsonb_typeof(v_body) <> 'object' then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "member"}';
+    end if;
+    select body_key into v_field from jsonb_object_keys(v_body) body_key
+     where body_key not in ('fullName', 'email', 'phone', 'state', 'city', 'address') order by body_key limit 1;
+    if v_field is not null then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED',
+        detail = jsonb_build_object('field', v_field)::text;
+    end if;
+    for v_field, v_limit in
+      select wanted.name, wanted.max_length
+        from (values ('fullName', 200), ('email', 254), ('phone', 40), ('state', 100), ('city', 100),
+                     ('address', 500)) wanted(name, max_length)
+    loop
+      if (v_field in ('fullName', 'email') and not v_body ? v_field)
+         or (v_body ? v_field and (jsonb_typeof(v_body->v_field) <> 'string'
+                                   or length(btrim(v_body->>v_field)) > v_limit))
+         or (v_field = 'fullName' and btrim(v_body->>v_field) = '') then
+        raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED',
+          detail = jsonb_build_object('field', v_field)::text;
+      end if;
+    end loop;
+    v_email := partner.normalize_email(v_body->>'email');
+    if length(v_email) < 3 or v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
+      raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED', detail = '{"field": "email"}';
+    end if;
+    select member_row.is_qa into v_caller_qa from partner.members member_row where member_row.id = v_caller;
+    if v_caller_qa and not identity.sealed_qa_recipient(v_email) then
+      raise exception using errcode = 'HP422', message = 'QA_ADDRESS_REQUIRED';
+    end if;
+    perform pg_advisory_xact_lock(hashtextextended('hid-partner-ledger', 0));
+    if exists (select 1 from partner.members member_row
+                 left join auth.accounts account_row on account_row.id = member_row.account_id
+                where member_row.email = v_email or lower(btrim(account_row.email)) = v_email) then
+      raise exception using errcode = 'HP409', message = 'EMAIL_IN_USE';
+    end if;
+    insert into partner.members as member_row (full_name, email, phone, member_type, parent_member_id, state, city,
+      address, is_qa, source, created_by_account_id)
+    values (btrim(v_body->>'fullName'), v_email, btrim(coalesce(v_body->>'phone', '')), 'field', v_caller,
+      btrim(coalesce(v_body->>'state', '')), btrim(coalesce(v_body->>'city', '')),
+      btrim(coalesce(v_body->>'address', '')), v_caller_qa, 'manual', v_account)
+    returning member_row.id into v_member;
+    insert into partner.member_parent_history (member_id, parent_member_id, valid_from, recorded_by_account_id)
+    select member_row.id, member_row.parent_member_id, member_row.joined_on, v_account
+      from partner.members member_row where member_row.id = v_member;
+    perform partner.record_event('partner', v_account, v_caller, v_member, 'team', 'member.created', 'member', v_member,
+      jsonb_build_object('memberType', 'field', 'parentMemberId', v_caller));
+    v_invitation := partner.invitation_issue(v_member, $2, v_account, v_caller, $3, $4, $5);
+    perform partner.audit('partner.member.invite', 'success', 'partner-member', v_member,
+      jsonb_build_object('partnerMemberId', v_caller, 'memberId', v_member, 'invitationId', v_invitation.id));
+    perform partner.command_record($6, $7, 'partner.member.invite', v_member);
+    return jsonb_build_object(
+      'body', jsonb_build_object('id', v_member, 'invitationId', v_invitation.id, 'invitationSent', false,
+        'replayed', false),
+      'notify', jsonb_build_object('invitationId', v_invitation.id, 'recipient', v_invitation.email,
+        'memberType', 'field',
+        'expiresAt', to_char(v_invitation.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+        'sendCount', v_invitation.send_count));
+  end
+  $fn$;
 do $undo$
 begin
   -- Without E2's and E3's exact bodies E4 cannot be applied again: its precondition refuses them.
   if (select string_agg(proname || ' ' || md5(prosrc), ', ' order by proname) from pg_proc
        where pronamespace = 'partner'::regnamespace
-         and proname in ('validate_rates', 'member_totals', 'lead_commissions', 'admin_member_create'))
+         and proname in ('validate_rates', 'member_totals', 'lead_commissions', 'admin_member_create', 'member_invite'))
      <> 'admin_member_create 01f33f75ca79b5a088ef6a87bd45ce56, lead_commissions 61d155eee61fcf1f80d379f61116f616, '
-        || 'member_totals a92ad8ab86bc55eb0bb25ca96b2370ad, validate_rates b100756ba6861f6cccbb57d0b4f3ffa9' then
-    raise exception 'the four bodies are not E2''s and E3''s; undo nothing';
+        || 'member_invite c2e42096c62fb5b3509e30c5634cd7c5, member_totals a92ad8ab86bc55eb0bb25ca96b2370ad, '
+        || 'validate_rates b100756ba6861f6cccbb57d0b4f3ffa9' then
+    raise exception 'the five bodies are not E2''s and E3''s; undo nothing';
   end if;
   if (select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r') <> 15
      or (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace) <> 75 then
@@ -231,8 +320,8 @@ commit;
   out of `services/ehr-api/database/runtime-grants.sql`. Otherwise its next run fails on the missing functions.
 - **identity-api:** no restart is needed for sign-in (`partner.session_member` and `partner.account_is_partner` stay).
   The rule, preview, transaction and commission routes answer 503 `PARTNER_UNAVAILABLE` until E4 is applied again;
-  POST `/members` with `initialRule` answers 503 again (E2's body); `earnedKobo` and a lead's `commissions` read 0
-  and `[]` again.
-- **Redo:** E4 writes no audit row and changes no existing row, so after this undo (with the four bodies back) the file
+  POST `/members` with `initialRule` answers 503 again (E2's body); a master's POST `/members` no longer runs the rate
+  check (E2's body); `earnedKobo` and a lead's `commissions` read 0 and `[]` again.
+- **Redo:** E4 writes no audit row and changes no existing row, so after this undo (with the five bodies back) the file
   applies again as written (tested: the undo was run on a copy and E4 applied again after it; the suite takes E4 away
   in its transaction and applies it again).
