@@ -289,9 +289,10 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   `USER`, `CMD`, `HEALTHCHECK`, `STOPSIGNAL` and `VOLUME` may appear at most once
   per stage.
 
-  The build stages may hold only `WORKDIR`, `ENV`, `COPY` (from the context or
-  the other build stage) and `RUN` with no flags, so no `ADD`, and no
-  `--mount`, `--network`, `--security` or `--device`.
+  The build stages start `FROM` the pinned Node build image (see 5 December
+  below) and may hold only `WORKDIR`, `ENV`, `COPY` (from the context or the
+  other build stage) and `RUN` with no flags, so no `ADD`, and no `--mount`,
+  `--network`, `--security` or `--device`.
 
   `verify-container-platform` and `verify-platform-graph` compare the runtime's
   `CMD`, `STOPSIGNAL` and `HEALTHCHECK` (and the EHR migration's `CMD`) as
@@ -299,11 +300,13 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
 
   These checks read paths as text. A symlink that a build stage puts under
   `/app` could still point a `COPY` source or destination elsewhere when
-  BuildKit resolves it, so what the build stages produce stays a matter for
-  review and for the image-level checks.
+  BuildKit resolves it. Since 5 Dec the image check reads the built image and
+  refuses what such a symlink or a planted file leaves outside `/app` or in the
+  token directory, and any config the text checks miss (see 5 December below).
 
-  `production-backend-images.yml` and `staging-backend-images.yml` run the test
-  in their select steps.
+  `production-backend-images.yml` and `staging-backend-images.yml` run the test,
+  and `scripts/tests/check-node-image.test.mjs`, in their select steps. Their
+  build jobs run the image check after each Node image build.
 - Assessment: `security/production-runtime-assessment.json` drops the nine
   libssl3t64 entries (package removed) and CVE-2026-5435 and CVE-2026-19499 (fixed
   in deb13u5; OSV Debian 13 and the Debian changelog). CVE-2026-84243 now names
@@ -361,6 +364,105 @@ monthly renewal ("until a permanent fix ships"): the libssl3t64 entries are not 
 after this change is released, or after a repin to a Distroless digest with 3.5.10,
 whichever comes first. Until then the entries renewed to 2027-01-02 stand for release
 K's `af2e7dd3...` images.
+
+**5 December 2026: build stages pinned by digest, and an image-level check (Q304 A
+follow-up).** This takes items 1 and 2 of the 4 Dec review's larger items (and
+minors 3, 5 and 6 of its security review).
+- Build image: every `build` and `production-dependencies` stage (21 `FROM` lines
+  in the 11 service Dockerfiles) now starts
+  `FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  That is the multi-arch index of the tag as resolved from Docker Hub on
+  2026-12-05 (pushed 2026-11-24). Its linux/arm64 manifest is `dbfc182a...` and
+  its linux/amd64 manifest is `d20a7b8b...`. Both configs carry
+  `NODE_VERSION=22.23.5`, the same Node major as the Distroless runtime.
+- No build input changes: the 4 Dec CI run of #394 already built from this
+  digest (the `build (ehr-api)` log names `node:22-bookworm-slim@sha256:be979e55...`).
+- Enforcement: `nodeBuildImage` in `scripts/verify-node-runtime-base.mjs` holds the
+  digest. The stage allowlist is built from it, so the bare tag, another digest, the
+  digest without the tag, `docker.io/library/...`, another Node major and a
+  `FROM --platform=...` flag are all refused, and the build-stage rules apply to
+  the pinned stages. `verify-container-platform` and `verify-platform-graph` check
+  the parsed `FROM` instruction, and `node-runtime-base.test.mjs` checks each
+  refusal.
+- Repin rule: take the index digest of `node:22-bookworm-slim` again (not a
+  platform manifest), check that the arm64 and amd64 configs carry Node 22, then
+  update `nodeBuildImage`, the 21 `FROM` lines, the comment at the top of each
+  Dockerfile and this note, and have it re-reviewed. The tag is rebuilt often for
+  Debian updates, but build-stage Debian packages do not ship, so repin with Node
+  security releases or Distroless repins, by hand.
+- Image check: `scripts/check-node-image.mjs <component> <image>` runs in the build
+  job of both image workflows right after the image is built, for every Node image
+  (the 11 runtimes and the EHR migration target; the gateway has its own check).
+  So every pull request's `build (<component>)` job runs it on the real image.
+  - What it compares against: `node-runtime`, built from the same Dockerfile with
+    `docker buildx build --target node-runtime`, a build-cache hit. Both images are
+    saved with `docker save`. Each archive is bound to its image ID (the config
+    digest in the classic image store, or a manifest or index in the archive that
+    names exactly that config and those layers in the containerd store). Every
+    blob must hash to its name and every layer must hash to its diff_id. The
+    image's diff_ids must start with node-runtime's, so it was built on it.
+  - What it reads: the config and every layer, with whiteouts applied as the OCI
+    layer spec says. A layer may not write under a symlink or a missing directory,
+    nor place a whiteout under a symlink or a file (containerd would follow the
+    link), nor hold a path twice. A whiteout under a missing directory does
+    nothing. Each tar header checksum is verified.
+  - Config: `User` is `65532:65532`. `Entrypoint` is `["/nodejs/bin/node"]` and
+    node-runtime's. `Env` is node-runtime's `PATH` and `SSL_CERT_FILE`, unchanged
+    and first, then exactly the service's pairs from `finalStageEnv`, each name
+    once. `Volumes` is `finalStageVolumes` (identity-api's token directory only).
+    `Cmd`, `WorkingDir`, `ExposedPorts`, `StopSignal` and `Healthcheck` are what
+    the stage's parsed instructions give, and `ArgsEscaped` is BuildKit's `true`.
+    `Labels` are node-runtime's plus exactly the source URL and the revision (the
+    image tag when that is a commit). Every other key, and the architecture, OS
+    and variant, must equal node-runtime's.
+  - Files outside `/app`: every path must exist in both, with the same type, mode
+    (setuid, setgid and sticky included), owner, size, link target, content
+    digest, device numbers and xattrs. So an added, removed or changed file, a
+    whiteout of a base file, or a file capability fails. mtime is not compared.
+  - Token directory (identity-api only): `/var/run/hid` is absent in node-runtime
+    and holds only `workload-tokens`; both are directories 0755 65532:65532 with
+    no xattrs, and `workload-tokens` is empty. Any other image with them fails.
+  - Under `/app`: `/app` is a directory. Nothing is setuid or setgid, a device, a
+    fifo or carries `security.capability`. A hardlink stays inside `/app`, and
+    each symlink must resolve inside `/app` the way the kernel resolves it, link
+    by link through the final filesystem, so `deep/s/..` with `deep/s -> /app`
+    is refused. A dangling link inside `/app` passes.
+  - Result: exit 0 when the image matches, 1 when it breaks the contract, 2 on a
+    usage or input error (an unreadable archive, a docker failure, or a
+    Dockerfile outside the node-runtime contract). It writes
+    `build-evidence/<component>/node-image-check.json` either way; a failed job
+    keeps it in its diagnostics artifact.
+  - Binding: `pack` saves a Node image only when that report has passed for the
+    same tag and image ID, and `build.json` records the report's sha256 as
+    `node_image_check_sha256` (null for the gateway). `publish` re-hashes the
+    report and checks it again against the loaded image before it pushes. The
+    report is kept with the 30-day digest evidence.
+  - Tests: `scripts/tests/check-node-image.test.mjs` builds image archives in
+    memory (ustar, GNU and PAX headers, gzip layers, whiteouts and symlinks) and
+    checks each refusal. A local run on three of #394's CI images (identity-api,
+    event-dispatcher and database-migration), with node-runtime taken as their
+    first 23 layers, matched: 1726 paths outside `/app` in each.
+- What the check closes: a `COPY` destination redirected outside `/app`, a
+  symlink left under `/app` that leads out, files planted in the token
+  directory, setuid, setgid and device files, and `ENV`, `ENTRYPOINT`, `USER`,
+  `CMD`, `VOLUME`, `EXPOSE`, `HEALTHCHECK`, `STOPSIGNAL`, `ONBUILD`, `SHELL` and
+  `LABEL` drift, which were only text-checked before.
+- What it does not cover: bytes under `/app` are not compared with anything,
+  since the build output is what the image is for. A build step that copies
+  registry-image files into `/app`, or a symlinked `COPY` source, still yields
+  ordinary files there. ELF files there are refused by the `elf_inventory` gate
+  only when the raw scan has a High row, since only then does the workflow run
+  the runtime assessment that holds the inventory. Every Node image has such
+  rows today. With a clean scan nothing inventories them, so ELF files under
+  `/app` then rest on review, like the other files there, and npm packages rest
+  on Grype.
+- Token directory mode: the built identity-api image has
+  `/var/run/hid/workload-tokens` at 0755, not 0700. BuildKit creates the `COPY`
+  destination itself with 0755 and the `--chown` owner, and `--chmod=0700`
+  applies only to copied contents, of which there are none. The check holds
+  today's 0755 exactly, so any change is caught. Making it 0700 is a separate
+  change (copy the parent from `production-dependencies`), after which the check
+  expects 0700.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
