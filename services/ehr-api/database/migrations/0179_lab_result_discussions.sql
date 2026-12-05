@@ -2236,14 +2236,18 @@ begin
   if mismatch is not null then
     raise exception using errcode = '55000', message = '0179: not as this file makes it: ' || mismatch;
   end if;
-  -- b. The table: its owner, row-level security enabled and forced, no privilege for anyone, its columns (name,
-  -- type, NOT NULL, default: actor_kind text not null default 'staff' and the three actor ids nullable among them),
-  -- constraints and indexes by their printed definitions.
+  -- b. The table: its owner, row-level security enabled and forced, no privilege for anyone (on the table, or on a
+  -- column: attacl null, as 0154 requires), its columns (name, type, NOT NULL, default: actor_kind text not null
+  -- default 'staff' and the three actor ids nullable among them), constraints and indexes by their printed
+  -- definitions.
   if not exists (select 1 from pg_class relation
                   where relation.oid = 'lab.result_discussion_events'::regclass and relation.relowner = table_owner
                     and relation.relrowsecurity and relation.relforcerowsecurity
                     and not exists (select 1 from aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
-                                     where acl.grantee <> relation.relowner))
+                                     where acl.grantee <> relation.relowner)
+                    and not exists (select 1 from pg_attribute attribute_row
+                                     where attribute_row.attrelid = relation.oid and attribute_row.attnum > 0
+                                       and attribute_row.attacl is not null))
      or (select md5(string_agg(format('%s %s %s %s', attribute_row.attname,
                                       format_type(attribute_row.atttypid, attribute_row.atttypmod),
                                       attribute_row.attnotnull, coalesce(pg_get_expr(default_row.adbin, default_row.adrelid), '-')),
@@ -2332,8 +2336,9 @@ begin
     raise exception using errcode = '55000',
       message = '0179: not as this file makes it: the permission lab.result.discuss, its role rows or its audit rows';
   end if;
-  -- f. EXECUTE: the four runtime commands to hid_lab_runtime and hid_schema_test_runtime (where they exist) only;
-  -- the two helpers to none; nothing to PUBLIC.
+  -- f. EXECUTE: the four runtime commands to hid_lab_runtime and hid_schema_test_runtime (where they exist) only,
+  -- never with grant option (as 0148's EXECUTE post-check: a grantee holding it could grant the commands on); the two
+  -- helpers to none; nothing to PUBLIC.
   select string_agg(granted.what, '; ') into mismatch
     from (
       select proc.oid::regprocedure || ' ' || case when acl.grantee = 0 then 'public' else pg_get_userbyid(acl.grantee)::text end
@@ -2345,7 +2350,7 @@ begin
          and acl.grantee <> proc.proowner
          and (acl.grantee = 0 or proc.proname in ('result_visit_finished', 'result_discussion_target')
               or pg_get_userbyid(acl.grantee) not in ('hid_lab_runtime', 'hid_schema_test_runtime')
-              or acl.privilege_type <> 'EXECUTE')
+              or acl.privilege_type <> 'EXECUTE' or acl.is_grantable)
       union all
       select 'missing ' || role_row.rolname || ' EXECUTE on ' || proc.oid::regprocedure
         from pg_roles role_row, pg_proc proc

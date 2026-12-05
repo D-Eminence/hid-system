@@ -228,19 +228,24 @@ select pg_temp.catalog_print() as q179_applied \gset
 
 -- A1. As the runner left it.
 select pg_temp.expect('A1a the six functions: owners, definer, volatility, search_path, results, EXECUTE',
-  'list_result_discussions owner t s {"search_path=pg_catalog, pg_temp"} | 4 to the Lab and schema test runtimes | '
+  'list_result_discussions owner t s {"search_path=pg_catalog, pg_temp"} | 4 to hid_lab_runtime, 4 to '
+  || 'hid_schema_test_runtime | '
   || 'patient_self_result_gates owner t s | record_result_discussion owner t v | result_discussion_target '
   || 'owner f s none | result_visit_finished owner t s none | withdraw_result_discussion owner t v',
   (select string_agg(format('%s %s %s %s', proc.proname,
             case when proc.proowner = (select relowner from pg_class where oid = 'lab.results'::regclass) then 'owner'
                  else 'other' end, proc.prosecdef, proc.provolatile)
             || case proc.proname when 'list_result_discussions' then ' ' || proc.proconfig::text || ' | '
-                   || (select count(*) from pg_proc other, lateral aclexplode(other.proacl) acl
-                        where other.pronamespace = 'lab'::regnamespace
-                          and other.proname in ('patient_self_result_gates', 'record_result_discussion',
-                                                'withdraw_result_discussion', 'list_result_discussions')
-                          and pg_get_userbyid(acl.grantee) = 'hid_lab_runtime' and acl.privilege_type = 'EXECUTE')
-                   || ' to the Lab and schema test runtimes'
+                   || (select string_agg(format('%s to %s', counted.functions, counted.grantee), ', '
+                                         order by counted.grantee)
+                         from (select pg_get_userbyid(acl.grantee) as grantee, count(*) as functions
+                                 from pg_proc other, lateral aclexplode(other.proacl) acl
+                                where other.pronamespace = 'lab'::regnamespace
+                                  and other.proname in ('patient_self_result_gates', 'record_result_discussion',
+                                                        'withdraw_result_discussion', 'list_result_discussions')
+                                  and pg_get_userbyid(acl.grantee) in ('hid_lab_runtime', 'hid_schema_test_runtime')
+                                  and acl.privilege_type = 'EXECUTE'
+                                group by acl.grantee) counted)
                  when 'result_discussion_target' then ' ' || case when exists (select 1 from aclexplode(
                    coalesce(proc.proacl, acldefault('f', proc.proowner))) acl where acl.grantee <> proc.proowner)
                    then 'granted' else 'none' end
@@ -252,26 +257,50 @@ select pg_temp.expect('A1a the six functions: owners, definer, volatility, searc
       and proc.proname in ('result_visit_finished', 'result_discussion_target', 'patient_self_result_gates',
                            'record_result_discussion', 'withdraw_result_discussion', 'list_result_discussions')
       and proc.proconfig = array['search_path=pg_catalog, pg_temp']));
-select pg_temp.expect('A1b EXECUTE: the four commands to hid_lab_runtime and hid_schema_test_runtime only; never PUBLIC',
-  'none',
-  coalesce((select string_agg(format('%s on %s', coalesce(grantee.rolname, 'PUBLIC'), proc.oid::regprocedure), '; ')
-              from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) privilege
-              left join pg_roles grantee on grantee.oid = privilege.grantee
-             where proc.pronamespace = 'lab'::regnamespace
-               and proc.proname in ('result_visit_finished', 'result_discussion_target', 'patient_self_result_gates',
-                                    'record_result_discussion', 'withdraw_result_discussion', 'list_result_discussions')
-               and privilege.grantee <> proc.proowner
-               and (proc.proname in ('result_visit_finished', 'result_discussion_target')
-                    or coalesce(grantee.rolname, 'PUBLIC') not in ('hid_lab_runtime', 'hid_schema_test_runtime'))),
-           'none'));
-select pg_temp.expect('A1c the event table: owner, row-level security enabled and forced, no privilege for anyone',
-  'owner true true none',
-  (select case when relation.relowner = (select relowner from pg_class where oid = 'lab.results'::regclass)
-               then 'owner' else 'other' end || ' ' || relation.relrowsecurity || ' ' || relation.relforcerowsecurity
-          || ' ' || coalesce((select string_agg(pg_get_userbyid(acl.grantee) || ':' || acl.privilege_type, ',')
-                                from aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
-                               where acl.grantee <> relation.relowner), 'none')
-     from pg_class relation where relation.oid = 'lab.result_discussion_events'::regclass));
+-- A1b's and A1c's reads, as functions: each also asked again below with a privilege 0179 never gives.
+create function pg_temp.a1b() returns text language sql as $f$
+  select coalesce((select string_agg(format('%s on %s%s', coalesce(grantee.rolname, 'PUBLIC'), proc.oid::regprocedure,
+                                            case when privilege.is_grantable then ' with grant option' else '' end), '; ')
+                     from pg_proc proc, aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) privilege
+                     left join pg_roles grantee on grantee.oid = privilege.grantee
+                    where proc.pronamespace = 'lab'::regnamespace
+                      and proc.proname in ('result_visit_finished', 'result_discussion_target', 'patient_self_result_gates',
+                                           'record_result_discussion', 'withdraw_result_discussion',
+                                           'list_result_discussions')
+                      and privilege.grantee <> proc.proowner
+                      and (proc.proname in ('result_visit_finished', 'result_discussion_target')
+                           or coalesce(grantee.rolname, 'PUBLIC') not in ('hid_lab_runtime', 'hid_schema_test_runtime')
+                           or privilege.is_grantable)),
+                  'none')
+$f$;
+create function pg_temp.a1c() returns text language sql as $f$
+  select case when relation.relowner = (select relowner from pg_class where oid = 'lab.results'::regclass)
+              then 'owner' else 'other' end || ' ' || relation.relrowsecurity || ' ' || relation.relforcerowsecurity
+         || ' ' || coalesce((select string_agg(pg_get_userbyid(acl.grantee) || ':' || acl.privilege_type, ',')
+                               from aclexplode(coalesce(relation.relacl, acldefault('r', relation.relowner))) acl
+                              where acl.grantee <> relation.relowner), 'none')
+         || ' | columns ' || coalesce((select string_agg(attribute_row.attname || ':' || attribute_row.attacl::text, ',')
+                                         from pg_attribute attribute_row
+                                        where attribute_row.attrelid = relation.oid and attribute_row.attnum > 0
+                                          and attribute_row.attacl is not null), 'none')
+    from pg_class relation where relation.oid = 'lab.result_discussion_events'::regclass
+$f$;
+select pg_temp.expect('A1b EXECUTE: the four commands to hid_lab_runtime and hid_schema_test_runtime only, never with '
+  || 'grant option; never PUBLIC', 'none', pg_temp.a1b());
+select pg_temp.expect('A1c the event table: owner, row-level security enabled and forced, no privilege for anyone, on '
+  || 'the table or a column', 'owner true true none | columns none', pg_temp.a1c());
+savepoint grant_option;
+grant execute on function lab.record_result_discussion(uuid, uuid, bigint, text, text) to hid_lab_runtime
+  with grant option;
+grant select (reason) on lab.result_discussion_events to hid_ehr_runtime;
+select pg_temp.a1b() as q179_a1b_grantable, pg_temp.a1c() as q179_a1c_column \gset
+rollback to savepoint grant_option;
+select pg_temp.expect('A1b2 and A1c2 a grant with grant option to the Lab runtime, and a column grant on the event '
+  || 'table, are each found (post-checks f and b refuse them too)',
+  'hid_lab_runtime on lab.record_result_discussion(uuid,uuid,bigint,text,text) with grant option | owner true true none '
+  || '| columns reason:{hid_ehr_runtime=r/' || (select rolname from pg_roles where oid = (select relowner from pg_class
+                                               where oid = 'lab.result_discussion_events'::regclass)) || '}',
+  :'q179_a1b_grantable' || ' | ' || :'q179_a1c_column');
 select pg_temp.expect('A1d the three policies, each by name, command, roles, permissive flag, USING and WITH CHECK '
   || '(the owner''s policy on lab.work_items in 0145''s owner-relative form, for PUBLIC)',
   'lab_work_items_patient_result_gate r public t ( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM '
