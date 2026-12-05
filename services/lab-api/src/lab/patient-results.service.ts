@@ -200,10 +200,14 @@ export function nextPatientLabBatch(needed:number,scanned:number,shown:number):n
 }
 /**
  * The first 201 results after the cursor (r.id::text order) that the patient
- * may read, exactly as one unbounded statement would give them: batches of
- * candidates, each gated in the statement that reads it, until the page is
- * full or the candidates run out. A batch that took fewer candidates than it
- * asked for was the last.
+ * may read: batches of candidates, each gated in the statement that reads it,
+ * until the page is full or the candidates run out. A batch that took fewer
+ * candidates than it asked for was the last. When nothing commits between the
+ * batches, the page is exactly what one unbounded statement would give. Each
+ * batch is its own READ COMMITTED statement, so a release or a mark committed
+ * between two batches is seen by the later one only; every row is still gated
+ * when it is read, so no gated row is shown early (the backend review of #404,
+ * nit).
  */
 export async function readPatientLabPage(client:{query:PoolClient['query']},patientId:string,cursor:string):Promise<PatientLabRecord[]> {
   const records:PatientLabRecord[]=[];

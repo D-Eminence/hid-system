@@ -401,9 +401,23 @@ test('0179\'s commands write staff rows only; no code in the file writes a syste
     const [, columns, values] = /\(([^)]*)\)\s+values \(([\s\S]*)\)\s+returning/.exec(statement) ?? [];
     assert.ok(columns && values, statement);
     const names = columns.split(',').map((name) => name.trim());
-    assert.ok(names.includes('actor_kind') && names.includes('actor_account_id') && names.includes('actor_membership_id')
-      && names.includes('actor_facility_id'), statement);
-    assert.match(values, /'staff', v_account, v_membership, v_facility,/);
+    // Each column paired with its value (commas inside parentheses are not separators), so a reordered column list
+    // fails here and not only at the composite key or the md5 pins (the backend review of #404, nit).
+    const parts = [];
+    let depth = 0, part = '';
+    for (const character of values) {
+      if (character === ',' && depth === 0) { parts.push(part.trim()); part = ''; continue; }
+      if (character === '(') depth += 1;
+      if (character === ')') depth -= 1;
+      part += character;
+    }
+    parts.push(part.trim());
+    assert.equal(parts.length, names.length, statement);
+    const paired = Object.fromEntries(names.map((name, index) => [name, parts[index]]));
+    assert.deepEqual([paired.actor_kind, paired.actor_account_id, paired.actor_membership_id, paired.actor_facility_id],
+      ["'staff'", 'v_account', 'v_membership', 'v_facility'], statement);
+    assert.equal(paired.patient_id, 'p_patient_id', statement);
+    assert.equal(paired.idempotency_key, 'p_idempotency_key', statement);
     assert.doesNotMatch(statement, /'system'/);
   }
   assert.deepEqual([...code.matchAll(/'system'/g)].map((found) => code.slice(code.lastIndexOf('\n', found.index) + 1,
@@ -460,9 +474,12 @@ test('0179\'s undo and its removal before 0166\'s undo, in its header, are the o
   assert.doesNotMatch(insert, /actor_account_id|actor_membership_id|actor_facility_id/);
   // The removal refuses once any event is recorded, and takes 0179's ledger row out last.
   const removal = lines.slice(lines.indexOf('--   do $remove0179$'), lines.indexOf('--   $remove0179$;')).join('\n');
-  assert.ok(removal.indexOf('if exists (select 1 from lab.result_discussion_events)') < removal.indexOf('drop table')
-    && removal.indexOf('drop table')
-      < removal.indexOf("delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';"));
+  // Each step present (indexOf gives -1 for a missing one, which would pass an order check alone), then in order.
+  const guard = removal.indexOf('if exists (select 1 from lab.result_discussion_events)');
+  const dropTable = removal.indexOf('drop table');
+  const ledgerRow = removal.indexOf("delete from migration.schema_migrations where version = '0179_lab_result_discussions.sql';");
+  assert.ok(guard > 0 && dropTable > 0 && ledgerRow > 0, 'the removal has its guard, its DROP TABLE and its ledger DELETE');
+  assert.ok(guard < dropTable && dropTable < ledgerRow);
   // The suite's copy of 0166's step 0a is 0166's header's, word for word, and finds this file by how its name ends,
   // at any number (#346's a3d55351; the backend review of #404, S1).
   const lines0166 = (await readFile(path.join(scripts, '../database/migrations/0166_name_only_lab_tests_and_diagnoses.sql'),

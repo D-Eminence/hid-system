@@ -99,7 +99,7 @@ Three related places are outside this inventory:
   - **Imported records, prior import versions and the imported health profile:** fields are not allow-listed. Only `_`-prefixed keys are removed (`patient-evidence.policy.ts:401`).
   - **Profile:** only `ageYears` and `sex` (`patient-evidence.policy.ts:428-430`).
   - **Documents and attachments:** the extracted text (from path E). The title is replaced by "Clinical document" or "Imported document" (`patient-evidence.policy.ts:445-446`).
-  - **Sensitive items:** tests, conditions and medicines on the sensitive lists are dropped (`patient-evidence.policy.ts:66-139,150-153,274-285,404-420`).
+  - **Sensitive items:** test requests, conditions and medicines on the sensitive lists are dropped (`patient-evidence.policy.ts:66-139,150-153,274-285,404-420`). A released Lab result of a sensitive test is dropped too, unless a clinician's "Discussed with the patient" mark is active on it (0179; section G).
 
 **Which patient**
 - Only the signed-in patient. Row-level security limits rows to that patient, and a row for any other patient stops the request (`patient-evidence.service.ts:30-43`, refusal at `:35`).

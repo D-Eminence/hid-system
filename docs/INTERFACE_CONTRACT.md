@@ -14510,7 +14510,7 @@ then the database.
 | Status | Code | Detail | When |
 |---|---|---|---|
 | 400 | `BAD_REQUEST` | Validation failed (uuid v 4 is expected) | `patientId` or `resultId` in the path is not a v4 UUID |
-| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | a body or list query outside the shapes above, or an unknown field (`errors` names each field and its messages). This includes a `reason` with fewer than 8 characters once trimmed or more than 500 as sent, and a `cursor` or `limit` outside its shape |
+| 400 | `VALIDATION_FAILED` | One or more request fields are invalid. | a body or list query outside the shapes above, or an unknown field (`errors` names each field and its messages). This includes a `reason` with fewer than 8 characters once trimmed or more than 500 as sent, or with a NUL character, a `resultVersion` above 9007199254740991 (the largest integer JavaScript holds exactly), and a `cursor` or `limit` outside its shape |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters | a mark or withdrawal without a valid key |
 | 400 | `PURPOSE_OF_USE_REQUIRED` | Direct care is required | the purpose is not `direct-care` |
 | 400 | `RESULT_DISCUSSION_INVALID` | A reason of 8 to 500 characters is required | lab-api's own count of the trimmed reason's code points is outside 8-500 where the request check counted fewer (a character with a variation selector) |

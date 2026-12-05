@@ -764,6 +764,10 @@
 --    (auth.role-permission.remove; 0150's form). Removing them first would
 --    block the withdrawals too (the commands ask lab.result.discuss).
 -- 3. The events table and the functions stay, and so does the ledger row.
+-- If a later file gives lab.result.discuss to a third role, both blocks
+-- fail closed, nothing changed: the undo at its last check (a role row is
+-- left), the removal at its delete of the permission (that role's row still
+-- names it). That file's undo runs first (the backend review of #404, nit).
 --    lab-api and ehr-api can stay: with no active mark, every sensitive or
 --    critical result is hidden, and the finished-visit gate holds.
 -- The block locks, NOWAIT and before any change, the event table (SHARE

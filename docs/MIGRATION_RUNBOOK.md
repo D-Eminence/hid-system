@@ -591,7 +591,9 @@ for the row; never the marking clinician's ids), with one system audit row each,
 audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a system row:
 the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all three actor
 ids and a system row that is a mark or has another reason code. Then the header's count of active marks once more,
-after commit: a mark sent while the undo ran is withdrawn by running the block again. The block takes every lock it
+after commit: a mark sent while the undo ran is withdrawn by running the block again. If a later file has given
+`lab.result.discuss` to a third role, the undo and the removal both fail closed, nothing changed (the undo at its last
+check, a role row left; the removal at its delete of the permission); that file's undo runs first. The block takes every lock it
 needs first, NOWAIT (the event table and the role table at SHARE ROW EXCLUSIVE, `audit.events`, and at ROW SHARE every
 table its rows' foreign key checks open: `lab.result_releases`, kept there by Ola's call of 4 December 2026,
 `identity.patients`, `identity.facilities` and `identity.staff_facility_memberships` for the withdrawals, and

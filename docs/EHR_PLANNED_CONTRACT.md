@@ -4179,7 +4179,9 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 - **Before this ships:** no button. Sensitive results stay out of the patient chat as today.
 - **After:**
   - Load the next page with `nextCursor` while it is set. An empty page with a `nextCursor` is not the end.
-  - On each result the list returns, show "Discussed with the patient" until marked, then "Discussed with the patient" with the date and "Withdraw".
+  - On each result the list returns, show a "Mark as discussed with the patient" button until it is marked; once marked, show the state "Discussed with the patient" with the date, and a "Withdraw" button.
+  - On `RESULT_DISCUSSION_CHANGED`, reload the list: the mark changed after the request (withdrawn, marked again, or replaced by a released correction).
+  - On 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` in the patient's chat (Lab unavailable while recent exchanges cite Lab results), say that the chat is unavailable for now and can be cleared.
   - Withdraw asks for the reason code and a reason of 8-500 characters. Count them as `[...text].length` does, not in UTF-16 units.
   - When `finishedVisit` is false, say "The patient sees this result once the visit is finished."
   - A `system` withdrawal shows `bySystem` and no clinician's name. Branch on `actorKind`, never on the text.

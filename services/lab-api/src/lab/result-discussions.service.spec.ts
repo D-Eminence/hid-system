@@ -412,6 +412,10 @@ describe('Request bodies (whitelist, forbidNonWhitelisted)', () => {
     expect(await check(RecordResultDiscussionDto, { resultVersion: 1.5 })).toEqual(['resultVersion']);
     expect(await check(RecordResultDiscussionDto, { resultVersion: '1' })).toEqual(['resultVersion']);
     expect(await check(RecordResultDiscussionDto, { resultVersion: 1, note: 'extra' })).toEqual(['note']);
+    // The database's bigint refused 1e19 (22003) and 1e21 (22P02) as a 503; a request now stops at 400 first.
+    expect(await check(RecordResultDiscussionDto, { resultVersion: Number.MAX_SAFE_INTEGER })).toEqual([]);
+    for (const resultVersion of [Number.MAX_SAFE_INTEGER + 1, 1e19, 1e21])
+      expect([resultVersion, await check(RecordResultDiscussionDto, { resultVersion })]).toEqual([resultVersion, ['resultVersion']]);
   });
 
   it('takes a v4 cursor and a limit of 1 to 100 written in plain digits for the list, as ListLabImportsQueryDto', async () => {
@@ -436,6 +440,9 @@ describe('Request bodies (whitelist, forbidNonWhitelisted)', () => {
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: 'y'.repeat(501) })).toEqual(['reason']);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: 12345678 })).toEqual(['reason']);
     expect(await check(WithdrawResultDiscussionDto, { ...ok, extra: true })).toEqual(['extra']);
+    // PostgreSQL's text refuses a NUL (22021), which answered 503; and a version past an exact JavaScript integer.
+    expect(await check(WithdrawResultDiscussionDto, { ...ok, reason: 'Synthetic\u0000withdrawal reason' })).toEqual(['reason']);
+    expect(await check(WithdrawResultDiscussionDto, { ...ok, resultVersion: 1e19 })).toEqual(['resultVersion']);
   });
 });
 

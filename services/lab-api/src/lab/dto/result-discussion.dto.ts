@@ -1,6 +1,6 @@
 import type { LabResultDiscussionReasonCode } from '@hid/api-client';
 import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 import { MinTrimmedLength } from '../../common/validation';
 
 /**
@@ -13,9 +13,16 @@ export const WITHDRAWAL_REASON_CODES = ['marked_in_error', 'not_yet_discussed', 
   readonly LabResultDiscussionReasonCode[];
 export type WithdrawalReasonCode = (typeof WITHDRAWAL_REASON_CODES)[number];
 
+/**
+ * The largest version a request may name: an integer JavaScript holds exactly. The database's bigint takes more, but
+ * a larger number (1e19, 1e21) failed there as 22003 or 22P02, which answered 503; it now answers 400 here (the backend
+ * review of #404, nit).
+ */
+export const RESULT_VERSION_MAX = Number.MAX_SAFE_INTEGER;
+
 /** POST lab/patients/:patientId/results/:resultId/discussion: the released version the clinician discussed. */
 export class RecordResultDiscussionDto {
-  @IsInt() @Min(1)
+  @IsInt() @Min(1) @Max(RESULT_VERSION_MAX)
   resultVersion!: number;
 }
 
@@ -37,13 +44,16 @@ export const WITHDRAWAL_REASON_MAX = 500;
  * event table; it is never audited, logged or answered (only its code is).
  */
 export class WithdrawResultDiscussionDto {
-  @IsInt() @Min(1)
+  @IsInt() @Min(1) @Max(RESULT_VERSION_MAX)
   resultVersion!: number;
 
   @IsIn(WITHDRAWAL_REASON_CODES)
   reasonCode!: WithdrawalReasonCode;
 
+  // No NUL character: PostgreSQL's text refuses it (22021), which answered 503; it now answers 400 (the backend review of
+  // #404, nit).
   @IsString() @MinTrimmedLength(WITHDRAWAL_REASON_MIN) @MaxLength(WITHDRAWAL_REASON_MAX)
+  @Matches(/^[^\u0000]*$/, { message: 'reason must not contain a NUL character' })
   reason!: string;
 }
 

@@ -2725,6 +2725,33 @@ select pg_temp.lrd_case('L4c and the gate over 54 released results: bounded as w
   pg_temp.lrd_q(pg_temp.gate_same(1), '(54,t,t,t)'));
 select pg_temp.lrd_outcome('section 9b');
 rollback to savepoint long_list;
+-- 9c. The 201-row edge (the backend review of #404, nit): lab-api asks for 201 rows, its 200 and one more that says
+-- the list goes on. With 202 rows for patient 1 (its 11 and 191 more), the first page of 201 ends one row short of the
+-- list, and the page after the 201st row's release is that one row; with 201 rows, one page has them all.
+savepoint edge_201;
+set local session_replication_role = replica;
+select pg_temp.lrd_chain(n, 1, 1, 1, 'completed', 'active', null, 1, 1, 'normal', false, 'Haemoglobin')
+  from generate_series(2001, 2191) n;
+set local session_replication_role = origin;
+select pg_temp.as_staff(1);
+set local role hid_lab_runtime;
+select count(*) as q179_edge_first, max(page.release_id::text) filter (where page.position = 201) as q179_edge_cursor
+  from (select l.release_id, row_number() over () as position
+          from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 201) l) page \gset
+select count(*) as q179_edge_rest from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), :'q179_edge_cursor', 201) \gset
+reset role;
+set local session_replication_role = replica;
+delete from lab.result_releases where id = (select id from lab.result_releases
+                                             where result_id = pg_temp.lrd_id(1014, 2191) and result_version = 1);
+set local session_replication_role = origin;
+select pg_temp.as_staff(1);
+set local role hid_lab_runtime;
+select count(*) as q179_edge_all from lab.list_result_discussions(pg_temp.lrd_id(1006, 1), null, 201) \gset
+reset role;
+rollback to savepoint edge_201;
+select pg_temp.expect('L5 the 201-row edge: of 202 rows the first page has 201 and the page after them the last one; '
+  || 'of 201 rows one page has them all',
+  '201 | 1 | 201', :'q179_edge_first' || ' | ' || :'q179_edge_rest' || ' | ' || :'q179_edge_all');
 
 -- 10. S2 (0179's header): every owner-run function and trigger that reads lab.work_items, run in patient PA's own
 -- patient-self session (PA has work items) as the runtime that may call it, with the owner-only policy and without
