@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0164",
-    "count": 165,
+    "last": "0168",
+    "count": 166,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -757,6 +757,10 @@
       {
         "name": "0164_emergency_department_board_access.sql",
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
+      },
+      {
+        "name": "0168_order_notices.sql",
+        "sha256": "bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf"
       }
     ]
   },
