@@ -78,15 +78,16 @@ describe('Facility staff invitation email (P4b)', () => {
       }
     });
 
-    it('labels exactly the invitable roles, the billing roles of 0157 among them', () => {
+    it('labels exactly the invitable roles: the billing roles of 0157 and the community health worker (CHW-1, 0174) too', () => {
       expect(STAFF_ROLE_LABELS).toEqual({ doctor: 'doctor', nurse: 'nurse', lab: 'laboratory scientist',
-        pharmacist: 'pharmacist', receptionist: 'receptionist', cashier: 'cashier', billing_officer: 'billing officer' });
+        pharmacist: 'pharmacist', receptionist: 'receptionist', cashier: 'cashier', billing_officer: 'billing officer',
+        community_health_worker: 'community health worker' });
     });
 
     it('opens the link on the staff site the role works on, never the patient portal', () => {
       expect(Object.fromEntries(STAFF_INVITATION_ROLES.map((role) => [role, staffSiteForRole(role)]))).toEqual({
         doctor: 'ehr', nurse: 'ehr', lab: 'lab', pharmacist: 'pharmacy', receptionist: 'ehr', cashier: 'ehr',
-        billing_officer: 'ehr', outreach_volunteer: 'outreach' });
+        billing_officer: 'ehr', community_health_worker: 'outreach', outreach_volunteer: 'outreach' });
     });
 
     // Owner decision "1A and migrate too" (2 December 2026): a cashier or
@@ -160,6 +161,9 @@ describe('Facility staff invitation email (P4b)', () => {
       ['development', 'doctor', 'http://localhost:5173'],
       ['production', 'cashier', 'https://ehr.healthidentitydirectory.com'],
       ['production', 'billing_officer', 'https://ehr.healthidentitydirectory.com'],
+      // CHW-1 (0174): the community health worker works on outreach.
+      ['production', 'community_health_worker', 'https://outreach.healthidentitydirectory.com'],
+      ['staging', 'community_health_worker', 'https://outreach.staging.healthidentitydirectory.com'],
     ] as const)('delivers by email in %s for a %s with the link on %s, the stable key and Novu\'s response shape',
       async (deployment, roleCode: FacilityStaffInvitationRole, origin) => {
       process.env.HID_DEPLOYMENT_ENV = deployment;
