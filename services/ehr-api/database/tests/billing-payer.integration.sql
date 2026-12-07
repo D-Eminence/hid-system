@@ -186,12 +186,14 @@ $now$, '1'],
 $was$,
       $now$  -- A test another facility referred here is billed as this facility's own are, one bill per test where the
   -- patient has no visit here. One the referrer marked other than routine (urgent, asap or stat) never waits for
-  -- payment: its bill is deferred, as triage defers a visit's.
+  -- payment: its own bill is deferred, as triage defers a visit's; on a visit's bill here the gate lets the test go
+  -- ahead by its priority, and the visit's other charges are not deferred with it.
   line_value := commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
     new.test_code, new.test_name, 1, null);
   if line_value is not null and new.order_route_id is not null and new.priority is distinct from 'routine' then
-    perform commercial.bill_defer_put((select line.bill_id from commercial.bill_lines line where line.id = line_value),
-      'emergency', 'system', 'Referred test marked ' || new.priority, null);
+    perform commercial.bill_defer_put(line.bill_id, 'emergency', 'system', 'Referred test marked ' || new.priority, null)
+       from commercial.bill_lines line join commercial.bills bill on bill.id = line.bill_id
+      where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
     -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.

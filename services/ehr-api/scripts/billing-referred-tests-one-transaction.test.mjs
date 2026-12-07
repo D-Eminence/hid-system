@@ -148,10 +148,10 @@ test('0189 run by plain psql outside one transaction refuses at each step and le
     assert.deepEqual(single.errors, []);
     const applied = await state();
     assert.deepEqual([applied.made, applied.bills, applied.ledger],
-    ['referral 8f63b5f82ef8e2e056f95a9057256645 | basis b54409a2e94622771987fda6c227335a | '
+    ['referral 8f63b5f82ef8e2e056f95a9057256645 | basis 3dba5f5cd5efd5fa6cd520c393ddb94f | '
       + 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
       + 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
-      + 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 4d5756e0d6d46804f7844301a2d6e9f3 | '
+      + 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
       + 'gate de01e876e64b56d80703e7b792421c90', untouched.bills, files.length]);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);

@@ -14297,9 +14297,11 @@ names the patient only while the referral is open.
   patient until someone names another (0188): the referring facility, from the route, or an HMO. Tests accepted before
   0189 stay "Not billed"; they can be billed by hand (below) while their referral is open.
 - **Stat and urgent never wait (Ola's clinical call).** A referred test whose priority is anything but routine (urgent,
-  asap or stat) has its bill deferred when it is billed, as triage defers a visit's bill: `deferred` `{ "reason":
-  "emergency", "by": "system" }`, so the badge reads deferred `emergency`. Pay-before (off until BILL-3 is signed)
-  holds a referred test only when the referrer marked it routine, even where its bill is not deferred, and never holds
+  asap or stat) has its own bill deferred when it is billed, as triage defers a visit's bill: `deferred` `{ "reason":
+  "emergency", "by": "system" }`, so the badge reads deferred `emergency`. When the test joins a visit's bill here
+  instead, that bill is not deferred with it (the visit's fee or medicines stay due); the gate lets the test itself go
+  ahead by its priority. Pay-before (off until BILL-3 is signed) holds a referred test only when the referrer marked it
+  routine, even where its bill is not deferred, and never holds
   a bill another payer pays (the referring facility or an HMO): the patient does not owe it. No specimen is held for
   money on a stat or urgent referred test.
 - **The referral-open rule (answer 6).** A bill whose lab lines include a referred test answers `referral` `{ "open":
@@ -14342,7 +14344,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (73 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (76 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.

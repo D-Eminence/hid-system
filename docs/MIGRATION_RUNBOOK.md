@@ -871,7 +871,8 @@ suites run their files as written on the state before them, so on a build with 0
 header's undo does (0189's own edits, which `dry-run-attempts.test.mjs` compares with the file's).
 
 **What changes for staff.** At a laboratory that uses billing, a test referred to it is billed when it is accepted
-(priced by its code, as an own test), and its work item's badge shows; a stat or urgent one shows deferred. A test
+(priced by its code, as an own test), and its work item's badge shows; a stat or urgent one on a bill of its own shows
+deferred (on a visit's bill it goes ahead by its priority, and the visit's other charges stay due). A test
 accepted before 0189 stays "Not billed" until the lab bills it by hand (the work item as the basis) while its referral
 is open. Once a referral closes (the route's read window ends, as lab-api's cards stop showing the patient), its bills
 show "Referred patient" and the Health ID's last 4; outstanding lists them in the group with no patient.

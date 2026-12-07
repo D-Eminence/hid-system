@@ -47,10 +47,13 @@
 --   with the note "Referred test marked stat" (or urgent, asap). No reason of
 --   its own, so no change to commercial.bills' CHECK and no table lock. "Stat
 --   or urgent" is every priority but routine: asap ranks between urgent and
---   stat (0004's priorities: routine, urgent, asap, stat).
+--   stat (0004's priorities: routine, urgent, asap, stat). Only the test's own
+--   bill is deferred: on a visit's bill here (the patient checked in here) the
+--   visit's other charges (a fee, a medicine) are not deferred with it, and
+--   the gate lets the test itself go ahead by its priority (below).
 -- - Pay-before (0162's gate, off everywhere until BILL-3 is signed) holds a
 --   referred test only when the referrer marked it routine: a test marked
---   otherwise goes ahead even on a bill that is not deferred (a manual bill,
+--   otherwise goes ahead even on a bill that is not deferred (a visit's bill,
 --   or a deferral cancelled by hand), read from the route's priority. And a
 --   bill another payer pays (0188's referring facility or an HMO) never meets
 --   the gate: the patient does not owe it, so a specimen or a medicine is
@@ -99,10 +102,10 @@
 --    else a new lab bill of its own for the work item's patient (bill_new, so
 --    its audit row and event). Its line is the request's first, origin lab,
 --    naming the work item (0159's bill_line_put); and for a referred test
---    marked other than routine, the deferral (0159's bill_defer_put:
---    emergency, by the system). plpgsql, VOLATILE, not SECURITY DEFINER,
---    search_path pg_catalog, pg_temp, owned by that owner, EXECUTE for no role
---    but its owner.
+--    marked other than routine, on its own bill (not a visit's), the deferral
+--    (0159's bill_defer_put: emergency, by the system). plpgsql, VOLATILE, not
+--    SECURITY DEFINER, search_path pg_catalog, pg_temp, owned by that owner,
+--    EXECUTE for no role but its owner.
 -- R3 commercial.bill_json(uuid) (0188's body) answers "referral" (R1's, null
 --    for a bill with no referred test) before "handedOverAt"; and while R1
 --    says patientWithheld: "displayName" "Referred patient", "patient"
@@ -135,7 +138,8 @@
 --    (0162's work_item_line: the facility's settings, the price by the code
 --    pair, else the code counted for "Not on the price list"), and when the
 --    work item came by a route and its priority is not routine, its bill is
---    deferred (emergency, by the system, "Referred test marked <priority>").
+--    deferred (emergency, by the system, "Referred test marked <priority>")
+--    when it is the test's own; a visit's bill is not.
 -- R9 commercial.pay_before_refusal(uuid, text, uuid) (0162's body): null
 --    (goes ahead) for a lab work item referred here whose route's priority is
 --    not routine, and for a bill whose payer is not the patient.
@@ -338,12 +342,14 @@
 --   $was$,
 --         $now$  -- A test another facility referred here is billed as this facility's own are, one bill per test where the
 --     -- patient has no visit here. One the referrer marked other than routine (urgent, asap or stat) never waits for
---     -- payment: its bill is deferred, as triage defers a visit's.
+--     -- payment: its own bill is deferred, as triage defers a visit's; on a visit's bill here the gate lets the test go
+--     -- ahead by its priority, and the visit's other charges are not deferred with it.
 --     line_value := commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
 --       new.test_code, new.test_name, 1, null);
 --     if line_value is not null and new.order_route_id is not null and new.priority is distinct from 'routine' then
---       perform commercial.bill_defer_put((select line.bill_id from commercial.bill_lines line where line.id = line_value),
---         'emergency', 'system', 'Referred test marked ' || new.priority, null);
+--       perform commercial.bill_defer_put(line.bill_id, 'emergency', 'system', 'Referred test marked ' || new.priority, null)
+--          from commercial.bill_lines line join commercial.bills bill on bill.id = line.bill_id
+--         where line.id = line_value and bill.visit_queue_entry_id is null;
 --     end if;
 --   $now$, '1'],
 --       -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
@@ -592,13 +598,13 @@ begin
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
-      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', 'b54409a2e94622771987fda6c227335a', 'plpgsql', 'v', false),
+      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '3dba5f5cd5efd5fa6cd520c393ddb94f', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
-      ('commercial.hook_lab_work_item()', '4d5756e0d6d46804f7844301a2d6e9f3', 'plpgsql', 'v', true),
+      ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
       ('commercial.pay_before_refusal(uuid,text,uuid)', 'de01e876e64b56d80703e7b792421c90', 'plpgsql', 'v', false)
     ) expected(signature, body_md5, language_name, volatility, definer)
    where not exists (select 1 from pg_proc proc
@@ -758,7 +764,7 @@ begin
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
-                  ('commercial.hook_lab_work_item()', '4d5756e0d6d46804f7844301a2d6e9f3'),
+                  ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
                   ('commercial.pay_before_refusal(uuid,text,uuid)', 'de01e876e64b56d80703e7b792421c90')) made(signature, body_md5)
                  where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                        = made.body_md5) then
@@ -1032,9 +1038,10 @@ begin
   perform commercial.bill_line_put(bill_id, (first_line->>'catalogueItemId')::uuid,
     (first_line->>'quantity')::numeric::integer, 'lab', 'lab', work_value, false, null, member_value, key_value,
     sha_value);
-  -- A referred test the referrer marked other than routine (urgent, asap or stat) never waits for payment: its bill is
-  -- deferred, as triage defers a visit's.
-  if route_id is not null and route_priority is distinct from 'routine' then
+  -- A referred test the referrer marked other than routine (urgent, asap or stat) never waits for payment: its own bill
+  -- is deferred, as triage defers a visit's; on a visit's bill the gate lets the test go ahead by its priority (R9),
+  -- and the visit's other charges are not deferred with it.
+  if route_id is not null and route_priority is distinct from 'routine' and entry_value is null then
     perform commercial.bill_defer_put(bill_id, 'emergency', 'system', 'Referred test marked ' || route_priority, null);
   end if;
 end
@@ -1149,12 +1156,14 @@ $now$, '1'],
 $was$,
       $now$  -- A test another facility referred here is billed as this facility's own are, one bill per test where the
   -- patient has no visit here. One the referrer marked other than routine (urgent, asap or stat) never waits for
-  -- payment: its bill is deferred, as triage defers a visit's.
+  -- payment: its own bill is deferred, as triage defers a visit's; on a visit's bill here the gate lets the test go
+  -- ahead by its priority, and the visit's other charges are not deferred with it.
   line_value := commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
     new.test_code, new.test_name, 1, null);
   if line_value is not null and new.order_route_id is not null and new.priority is distinct from 'routine' then
-    perform commercial.bill_defer_put((select line.bill_id from commercial.bill_lines line where line.id = line_value),
-      'emergency', 'system', 'Referred test marked ' || new.priority, null);
+    perform commercial.bill_defer_put(line.bill_id, 'emergency', 'system', 'Referred test marked ' || new.priority, null)
+       from commercial.bill_lines line join commercial.bills bill on bill.id = line.bill_id
+      where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
     -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.

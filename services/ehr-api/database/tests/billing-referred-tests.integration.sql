@@ -92,10 +92,10 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'list b552b51876dad0b20a039e711aed66e7 | outstanding ef8cc7adf8f88bcecef4f4119885896f | '
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
-       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis b54409a2e94622771987fda6c227335a | '
+       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 3dba5f5cd5efd5fa6cd520c393ddb94f | '
          || 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
-         || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 4d5756e0d6d46804f7844301a2d6e9f3 | '
+         || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
          || 'gate de01e876e64b56d80703e7b792421c90' as b189_after \gset
 select pg_get_userbyid(namespace.nspowner) as b189_owner,
        (select role_row.rolsuper from pg_roles role_row where role_row.oid = namespace.nspowner) as b189_owner_super,
@@ -220,7 +220,7 @@ $repoint$;
 select pg_temp.check_case('B1 the two new functions as made: body, language, STABLE or VOLATILE, not SECURITY DEFINER, '
   || 'search_path, the commercial owner''s, signature (the basis answers the bill and whether it joined a visit''s)',
   'commercial.bill_referral(uuid) 8f63b5f82ef8e2e056f95a9057256645 sql s f {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill} all in; '
-  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) b54409a2e94622771987fda6c227335a plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
+  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 3dba5f5cd5efd5fa6cd520c393ddb94f plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
             proc.proowner = (select nspowner from pg_namespace where nspname = 'commercial'), proc.prorettype::regtype,
@@ -322,8 +322,8 @@ select gen_random_uuid(), ('b1890003-0000-4000-8000-' || lpad(member.n::text, 12
        'facility', ('b1890005-0000-4000-8000-' || lpad(member.n::text, 12, '0'))::uuid, place.facility_id,
        'Synthetic billing referred-tests suite role'
   from b189_member member join b189_place place on place.key = member.place;
--- Patients: P1 and P4 referred to L; P2 L's own (and X's); P3 referred, with a visit open at L; P6 an emergency at L
--- (triage level 1, so the visit's bill is deferred by triage).
+-- Patients: P1 and P4 referred to L; P2 L's own (and X's); P3 and P5 referred, each with a visit open at L; P6 an
+-- emergency at L (triage level 1, so the visit's bill is deferred by triage).
 insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, dob, status, source_system)
 values ('b1890006-0000-4000-8000-000000000001', 'HID-RFAA22', 'Amaka', 'Refone', 'Amaka Refone', 'female',
         date '1990-01-02', 'active', 'hid'),
@@ -333,12 +333,18 @@ values ('b1890006-0000-4000-8000-000000000001', 'HID-RFAA22', 'Amaka', 'Refone',
         date '1978-07-08', 'active', 'hid'),
        ('b1890006-0000-4000-8000-000000000004', 'HID-RFDD55', 'Dupe', 'Reffour', 'Dupe Reffour', 'female',
         date '2001-09-10', 'active', 'hid'),
+       ('b1890006-0000-4000-8000-000000000005', 'HID-RFEE66', 'Ebere', 'Visitfive', 'Ebere Visitfive', 'male',
+        date '1993-11-12', 'active', 'hid'),
        ('b1890006-0000-4000-8000-000000000006', 'HID-RFFF77', 'Funmi', 'Triagesix', 'Funmi Triagesix', 'female',
         date '1969-03-04', 'active', 'hid');
 insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, stage, triage_level, check_in_basis,
   checked_in_by_account_id, checked_in_by_membership_id, checked_in_at, stage_changed_at, updated_by_membership_id)
 values ('b1890007-0000-4000-8000-000000000003', 'b1890002-0000-4000-8000-000000000001',
         'b1890006-0000-4000-8000-000000000003', commercial.lagos_day(clock_timestamp()), 'waiting', null, 'search',
+        'b1890003-0000-4000-8000-000000000012', 'b1890005-0000-4000-8000-000000000012', clock_timestamp(),
+        clock_timestamp(), 'b1890005-0000-4000-8000-000000000012'),
+       ('b1890007-0000-4000-8000-000000000005', 'b1890002-0000-4000-8000-000000000001',
+        'b1890006-0000-4000-8000-000000000005', commercial.lagos_day(clock_timestamp()), 'waiting', null, 'search',
         'b1890003-0000-4000-8000-000000000012', 'b1890005-0000-4000-8000-000000000012', clock_timestamp(),
         clock_timestamp(), 'b1890005-0000-4000-8000-000000000012'),
        ('b1890007-0000-4000-8000-000000000006', 'b1890002-0000-4000-8000-000000000001',
@@ -590,6 +596,22 @@ select pg_temp.check_case('C4 a referred test at a laboratory with no payment se
 select pg_temp.work(9, 3, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w9 \gset
 select pg_temp.check_case('C5 a referred test of a patient with a visit open here: on the visit''s bill',
   'ok | visit visit visit-bill 3 line lab', :'b189_w9' || ' | ' || (select source from commercial.bills where id = pg_temp.bill_of(9)) || ' ' || pg_temp.billed(9));
+-- A stat test referred for P5, whose visit's bill already carries the front desk's fee: the test joins the visit's
+-- bill, and the visit's bill is not deferred with it (the fee stays due; the gate lets the test go ahead, C7).
+select pg_temp.ehr('c5:fee', 12, format('select commercial.bill_create(%L, %L, %L)',
+    jsonb_build_object('source', 'visit', 'patient',
+      jsonb_build_object('visitQueueEntryId', 'b1890007-0000-4000-8000-000000000005'),
+      'lines', jsonb_build_array(jsonb_build_object('catalogueItemId', :'b189_fee', 'quantity', 1))),
+    pg_temp.k('c5:fee'), pg_temp.h('c5:fee'))) as b189_c5_fee \gset
+select pg_temp.work(18, 5, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'stat') as b189_w18 \gset
+select pg_temp.check_case('C5 a stat referred test of a patient with a visit open here: on the visit''s bill, which is '
+  || 'not deferred with it (the visit''s fee stays due)',
+  'ok ok | visit visit-bill 5 line lab | unpaid not deferred | Sample collection fee,Referred haemoglobin',
+  :'b189_c5_fee' || ' ' || :'b189_w18' || ' | ' || pg_temp.billed(18)
+  || ' | ' || (select bill.status || ' ' || coalesce('deferred ' || bill.deferred_reason, 'not deferred')
+                 from commercial.bills bill where bill.id = pg_temp.bill_of(18))
+  || ' | ' || (select string_agg(line.name, ',' order by line.created_at, line.id) from commercial.bill_lines line
+                where line.bill_id = pg_temp.bill_of(18)));
 -- C6. The payer (0188's command): the referring facility on a referred test's bill, and an HMO on another.
 select pg_temp.check_case('C6 the referred test''s bill: paid by the referring facility, named from the route',
   'ok referring_facility Referring Hospital',
@@ -627,6 +649,8 @@ select pg_temp.gate(4) as b189_c7_undeferred \gset
 rollback to savepoint undeferred;
 select pg_temp.check_case('C7 a stat referred test on a bill that is not deferred: goes ahead (the route''s priority)',
   'goes ahead', :'b189_c7_undeferred');
+select pg_temp.check_case('C7 on a visit''s bill that is not deferred: the stat referred test goes ahead, a routine one '
+  || 'is held', 'goes ahead | PAYMENT_REQUIRED', pg_temp.gate(18) || ' | ' || pg_temp.gate(9));
 select pg_temp.check_case('C8 billing a referred test writes no order notice (0168)', :'b189_notices_before',
   (select count(*) from ehr.order_notices)::text);
 
@@ -790,6 +814,15 @@ select pg_temp.check_case('C10 an emergency patient''s own test as the basis: on
                  from jsonb_array_elements(pg_temp.v('c10o')->'bill'->'lines') with ordinality line(value, n))
   || ' | ' || coalesce((select deferred_reason from commercial.bills where id = pg_temp.bill_of(16)), 'not deferred')
   || ' | ' || pg_temp.gate(16));
+select pg_temp.check_case('C10 a stat referred test of a patient with a visit here, as the basis: on the visit''s bill '
+  || '(merged), not deferred with it; the test goes ahead by its priority',
+  'ok | ok | visit visit-bill 5 line lab | true | unpaid not deferred | goes ahead',
+  pg_temp.work(19, 5, 'referrer', 'lab', 'LAB-RFC', 'Referred unpriced panel', 'stat') || ' | '
+  || pg_temp.basis('c10q', 12, pg_temp.work_id(19), 'lab', :'b189_one_line'::jsonb) || ' | ' || pg_temp.billed(19)
+  || ' | ' || (pg_temp.v('c10q')->>'merged')
+  || ' | ' || (select bill.status || ' ' || coalesce('deferred ' || bill.deferred_reason, 'not deferred')
+                 from commercial.bills bill where bill.id = pg_temp.bill_of(19))
+  || ' | ' || pg_temp.gate(19));
 select pg_temp.check_case('C10 joining a visit''s bill keeps its payer: another payer is refused, nothing billed',
   'HB409 PAYER_DIFFERS | not billed',
   pg_temp.ehr('c10p', 14, format('select commercial.bill_create(%L, %L, %L)',
@@ -974,12 +1007,14 @@ $now$, '1'],
 $was$,
       $now$  -- A test another facility referred here is billed as this facility's own are, one bill per test where the
   -- patient has no visit here. One the referrer marked other than routine (urgent, asap or stat) never waits for
-  -- payment: its bill is deferred, as triage defers a visit's.
+  -- payment: its own bill is deferred, as triage defers a visit's; on a visit's bill here the gate lets the test go
+  -- ahead by its priority, and the visit's other charges are not deferred with it.
   line_value := commercial.work_item_line(new.facility_id, new.patient_id, 'lab', new.id, new.test_code_system,
     new.test_code, new.test_name, 1, null);
   if line_value is not null and new.order_route_id is not null and new.priority is distinct from 'routine' then
-    perform commercial.bill_defer_put((select line.bill_id from commercial.bill_lines line where line.id = line_value),
-      'emergency', 'system', 'Referred test marked ' || new.priority, null);
+    perform commercial.bill_defer_put(line.bill_id, 'emergency', 'system', 'Referred test marked ' || new.priority, null)
+       from commercial.bill_lines line join commercial.bills bill on bill.id = line.bill_id
+      where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
     -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
