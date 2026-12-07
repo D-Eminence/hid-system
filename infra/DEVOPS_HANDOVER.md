@@ -1505,6 +1505,396 @@ The output lists the S3 reads, `kms:Decrypt`, `ecr:GetAuthorizationToken`
 and the three pull actions, and no other action. The next rescan run on
 `staging-novu-ci-20261005` then logs in to ECR and pulls.
 
+### Operations health: alarms, admin System health reads, rescan status, public-site visits
+
+Owner decision of 3 December 2026 (monitoring plan approved). Sentry keeps
+crashes only; every other problem is a fixed JSON log line (codes and counts,
+no patient data), a CloudWatch metric filter and an alarm on the alerts topic,
+and the admin System health page reads the same alarms and metrics. Public-site
+visits come from Cloudflare Web Analytics for `healthidentitydirectory.com`
+only. Production names keep the `hid-staging-` prefix.
+
+What Terraform adds (`modules/operations/ops_health.tf`,
+`modules/application/ops_status.tf`):
+
+| Alarm (all on `hid-staging-operations-alerts`) | Source | Fires when |
+| --- | --- | --- |
+| `hid-staging-abnormalities` | `{"event":"hid.abnormality",...}` in every service log group but the gateway; metric `Abnormalities`, no dimension (a second filter on the same lines counts `AbnormalitiesByCode`, dimension `Code`, for the admin page's breakdown; no alarm) | 3 or more in 5 minutes |
+| `hid-staging-<sweep>-missed` | `{"event":"hid.sweep.completed","sweep":...}`; metric `SweepCompleted`, dimension `Sweep` | no completed run in the window (missing data breaches) |
+| `hid-staging-<sweep>-failing` | `{"event":"hid.sweep.failed",...}`; metric `SweepFailures`, dimension `Sweep` | 3 (patient lifecycle), 2 (10-minute sweeps) or 1 (hourly sweeps) failures in the window |
+| `hid-staging-<api>-server-problems` | `{"event":"hid.server_problem","status":5xx,"code":...}` from identity, ehr, lab, pharmacy, ocr, outreach and notification APIs (deliberate "switched off" 503s are not written) | 3 or more in 15 minutes |
+| `hid-staging-event-delivery-failed-terminal`, `-event-dispatcher-loop-errors`, `-event-dispatcher-persistence-failures` | event-dispatcher's existing lines | 1, 3 and 1 in 5 minutes |
+| `hid-staging-ocr-worker-internal-errors` | `ocr.job.failed` with `WORKER_INTERNAL_ERROR` | 1 in 5 minutes |
+| `hid-staging-ocr-worker-startup-failed` | `ocr.worker.startup_failed` (code `STARTUP_FAILED` or `INVALID_CONFIGURATION`, on stderr); metric `WorkerStartupFailures` | 1 in 5 minutes |
+| `hid-staging-ocr-worker-loop-errors` | `ocr.worker.loop_error`, the existing `WorkerLoopErrors` metric (no new filter) | 3 or more in 15 minutes; `hid-staging-ocr-worker-errors` keeps the 5-in-5-minutes burst |
+| `hid-staging-workload-issuer-errors`, `-workload-issuer-throttles` | Lambda `hid-staging-workload-issuer` | 1 in 5 minutes |
+| `hid-staging-gateway-response-time-p95` | gateway target group `TargetResponseTime` p95 | over 3 s for 15 minutes |
+| `hid-staging-daily-image-rescan-missed` | `HID/Ops` `DailyImageRescanCompleted`, put by the rescan job only for a completed run (status `clean` or `findings`; an `incomplete` run puts none) | no completed rescan has reported for 36 hours, so a rescan that keeps ending incomplete also alarms after 36 hours |
+
+Sweeps and windows (three runs, at least 10 minutes):
+`consultation-draft-sweep` and `appointment-reminder-sweep` (ehr-api, 30
+minutes; the second only while appointments are on), `patient-lifecycle-sweep`
+(identity-api, 10 minutes), `outreach-retention-sweep` and
+`verification-quota-prune` (identity-api, 3 hours). Log metrics are in
+`HID/staging/Ops` (sweeps, abnormalities, abnormalities by code, server
+problems), `HID/staging/Events` and `HID/staging/OCR`.
+
+The `hid.abnormality`, `hid.sweep.*` and `hid.server_problem` lines are
+written by `@hid/server-telemetry` (`ops-log.ts`) in the backend release that
+also narrows Sentry to crashes (branch `feature/backend-crash-reporting`).
+Before that release is deployed these alarms see nothing: coded 5xx then
+still go to Sentry, and the `-server-problems` alarms are not yet coverage.
+Deploy that backend release only together with, or after, apply 1 below, so
+coded 5xx leave Sentry only once their alarm exists.
+`tests/test_operations_log_patterns.py` feeds the writer's exact lines
+through these filter patterns.
+
+Also: the RDS event subscription `hid-staging-database-events` (failure,
+failover, availability, low storage, maintenance, recovery, restoration of
+`hid-staging-postgres`), EventBridge rules `hid-staging-backup-job-failed`
+(vault `hid-staging-backup`, FAILED or ABORTED) and `hid-staging-aws-health`.
+The AWS Health rule is in eu-west-1 and matches only events specific to this
+account's resources there (`eventScopeCode` `ACCOUNT_SPECIFIC`: issues,
+scheduled changes and notifications for them), not public events that affect
+every customer in the region. AWS delivers global and account-wide notices
+(those with no region) in us-east-1 only, so this rule does not catch them;
+they stay in the AWS Health Dashboard and AWS's own emails to the account.
+Each publishes as a different AWS service, so the topic and key policies get
+one statement each, scoped to `aws:SourceAccount` and an `aws:SourceArn`; the
+existing statements keep their order. For the rules that is the rule's ARN.
+RDS publishes with the ARN of the resource the event is about, here the DB
+instance (`arn:aws:rds:eu-west-1:<account>:db:hid-staging-postgres`), not the
+subscription's ARN: the RDS User Guide's topic policy example for
+`events.rds.amazonaws.com` scopes `aws:SourceArn` to a `db:` ARN. The RDS
+statements therefore admit the instance ARN, with the subscription's ARN
+(`...:es:hid-staging-database-events`) listed beside it.
+
+Production only (`runtime_environment = production`):
+
+- SSM parameter `/hid/production/ops/daily-image-rescan` (String, counts
+  only). Terraform creates it once with a placeholder the page shows as
+  `missed` and ignores its value afterwards.
+- Role `hid-production-rescan-status-writer`: trust is GitHub OIDC with `sub`
+  `repo:D-Eminence@182018869/hid-system@1317340803:ref:refs/heads/staging-novu-ci-20261005`,
+  `ref` `refs/heads/staging-novu-ci-20261005` and `job_workflow_ref`
+  `D-Eminence/hid-system/.github/workflows/daily-image-rescan.yml@refs/heads/staging-novu-ci-20261005`;
+  it may only `ssm:PutParameter` on that parameter and `cloudwatch:PutMetricData`
+  in namespace `HID/Ops`. Set its ARN as the hid-system Actions variable
+  `RESCAN_STATUS_ROLE_ARN`; until then the workflow skips the step.
+- Writer role trust, and why it can be assumed (checked 3 December 2026):
+  - `sub` follows this repository's OIDC subject. GitHub's OIDC
+    customization API returns the prefix
+    `repo:D-Eminence@182018869/hid-system@1317340803` (recorded in hid-system
+    `docs/evidence/tuf-github-protection/state.json`), and the roles that
+    work today already trust it: `hid-staging-github-ecr-build`
+    (`infra/github-builds/main.tf`, used by every production image build),
+    the `production-backend` deploy role and `hid-staging-github-release-read`.
+    The rescan job declares no `environment:`, so its subject is the
+    `:ref:refs/heads/staging-novu-ci-20261005` form, the same as the build
+    and release-read roles.
+  - `ref` and `job_workflow_ref`: the IAM Service Authorization Reference
+    lists `token.actions.githubusercontent.com:ref`,
+    `:job_workflow_ref` (and `:repository`, `:repository_id`, `:workflow`,
+    `:environment` and others) as condition keys of
+    `sts:AssumeRoleWithWebIdentity` for this provider. AWS added these GitHub
+    claim keys in early 2026 (GitHub community discussion 30633, February
+    2026); before that, STS evaluated only `aud` and `sub` and a condition on
+    any other claim was never true. No existing role here uses them yet (the
+    release-read section above proposes `job_workflow_ref` for the build
+    role).
+  - GitHub puts `job_workflow_ref` in every Actions token (it is the claim
+    Sigstore's Fulcio certifies as the identity of any workflow); for a job
+    that calls no reusable workflow it is the workflow's own path and ref, here
+    `D-Eminence/hid-system/.github/workflows/daily-image-rescan.yml@refs/heads/staging-novu-ci-20261005`.
+    (hid-system's TUF readiness notes expect the claim to be absent for a
+    direct job; that was never observed on a live token.)
+  - Every condition is `StringEquals`, so a missing or different claim
+    refuses the role: it fails closed. Only daily-image-rescan.yml on
+    `staging-novu-ci-20261005` of hid-system can assume it, while any
+    workflow on that branch can still assume the build and release-read
+    roles.
+  - The pin names a file path on a branch, not reviewed content. It is only
+    as strong as the protection of `staging-novu-ci-20261005`: anyone who can
+    push an edited `daily-image-rescan.yml` there can write the status
+    record and the heartbeat. On 4 December 2026 the branch had no
+    protection or ruleset. The owner should add a ruleset (pull request
+    review with code owners for `.github/**`, no force push, no deletion);
+    until then, treat the scan status as reporting what the branch's
+    workflow says, not a reviewed result.
+  - First-run check (owner, after `RESCAN_STATUS_ROLE_ARN` is set): run the
+    workflow once by `workflow_dispatch` and confirm the step "Assume the
+    status-writer role" succeeds and the parameter changes. If STS refuses
+    it (`Not authorized to perform sts:AssumeRoleWithWebIdentity`), the job
+    only warns and the 36-hour alarm stays in ALARM. Then remove
+    `job_workflow_ref` and `ref` from the trust and keep `sub`. That is the
+    same scope as the release-read role (any workflow on the branch, put
+    counts in one parameter and one metric), and still fails closed for any
+    other repository or branch. Do not use `StringEqualsIfExists`: it lets
+    in a token that has no such claim.
+- identity-api task role policies `operations-health-read` (DescribeAlarms in
+  this account and region, GetMetricData, DescribeServices on
+  `service/hid-production/*`, GetParameter on the rescan parameter,
+  ListBackupJobs, ViewBudget, and ListMetrics for the abnormality breakdown
+  below) and `release-receipts-read` (list and read `production/releases/`
+  in the release bucket, not the index `production/current.json`;
+  kms:Decrypt through S3). Reads only. identity-api already reaches AWS and
+  `api.cloudflare.com` on 443 through the NAT gateway (its `provider_https`
+  rule).
+- The abnormality breakdown (which codes are behind
+  `hid-staging-abnormalities`) is read from metrics, not logs. Every
+  abnormality log group has a second filter on the same `hid.abnormality`
+  lines: metric `AbnormalitiesByCode` in `HID/staging/Ops`, dimension `Code`
+  from `$.code`. identity-api calls `cloudwatch:ListMetrics` (namespace
+  `HID/staging/Ops`, metric `AbnormalitiesByCode`) for the codes and
+  `GetMetricData` (Sum over the last 24 hours) for each. `ListMetrics` has no
+  resource-level permission, so it is granted on `*`; it returns metric names
+  and dimensions, no values and no log data. identity-api has no `logs:`
+  action at all: it cannot read or query any service's log group. The codes
+  are the writer's fixed constants (anything else is written as
+  `INVALID_ABNORMALITY_CODE`), so each code is one custom metric and their
+  number stays small. If the card shows `AWS_ACCESS_DENIED`, CloudTrail's
+  `AccessDenied` event for the identity-api task role names the action and
+  resource.
+- Secret `/hid/production/cloudflare-analytics-read`, no value.
+- Private findings report (apply 3, owner decision of 7 December 2026;
+  `modules/application/rescan_reports.tf`): the full daily rescan report,
+  which the counts-only parameter cannot hold.
+  - Bucket `hid-production-rescan-reports-659225405023-eu-west-1`: owner
+    enforced, all four public access blocks on, versioned, encrypted with the
+    release key (`alias/hid-staging-deployment-releases`, no new key) and a
+    bucket key, `prevent_destroy`. Dated reports under `reports/daily/` expire
+    after 90 days; earlier versions of `reports/latest.json` are kept 30 days;
+    unfinished uploads are aborted after 1 day. About $0.10 a month.
+  - Bucket policy, denies only: `DenyInsecureTransport`, `RequireKmsWrites`,
+    `RequireReportKey` (writes must name the release key),
+    `ImmutableDailyReports` (a dated report is written once, with
+    `If-None-Match: *`) and `DenyReadToWriters` (no `s3:GetObject*` for
+    `hid-production-rescan-status-writer` or
+    `hid-staging-github-release-read`). There is no allow-list deny, so the
+    owner's own access is never locked out.
+  - `hid-production-rescan-status-writer` gets a second policy,
+    `rescan-report-write`: `s3:PutObject` on `reports/daily/*` and
+    `reports/latest.json`, and `kms:GenerateDataKey` on the release key
+    through S3 for this bucket only (`kms:ViaService` and
+    `kms:EncryptionContext:aws:s3:arn`). No read, list or decrypt: the job
+    cannot read earlier reports.
+  - identity-api's task role gets `rescan-findings-read`: `s3:GetObject` on
+    `reports/latest.json` only (no list, no dated reports) and `kms:Decrypt`
+    through S3 for this bucket only, for the admin System health page's
+    findings list.
+  - The owner reads everything in the S3 console with the account's admin
+    identity (the release key keeps its default key policy): `Open` on
+    `reports/daily/<yyyy>/<mm>/<dd>/<run id>-<attempt>/report.md` or
+    `findings.json`, and `Download` for `evidence.tar.gz`. Report contents
+    never go into this repository, its issues or pull requests.
+
+Sentry: ocr-worker keeps its DSN (its `STARTUP_FAILED`,
+`WORKER_INTERNAL_ERROR` and claim-loop captures reach Sentry today over its
+443 egress). event-dispatcher leaves `sentry_dsns` (replaces #372) in a
+separate commit and a separate apply (apply 2 below); it has no 443 egress, so
+its DSN never sent anything.
+
+#### Expected plan (apply 1)
+
+Plan through the production release helper as in section 4. From this branch:
+
+- `module.operations`: 38 log metric filters (11 of them
+  `-abnormalities-by-code`), 28 metric alarms, the RDS
+  event subscription, 2 EventBridge rules and 2 targets added;
+  `aws_kms_key.alerts` and `aws_sns_topic_policy.alerts` updated in place
+  (three statements added at the end).
+- `module.application`: the rescan parameter, writer role and its policy, the
+  Cloudflare secret and the two identity-api task role policies added;
+  `aws_cloudwatch_metric_alarm.notification_queue_age[0]`
+  (`hid-staging-notification-queue-age`) destroyed, a duplicate of
+  `hid-staging-notification-backlog-age`.
+
+No task definition changes at all: not identity-api while the two Cloudflare
+tags are empty, and no Sentry change in this apply. Anything else comes from dev commits not yet applied: review it in the
+same plan; stop and report any other change to these resources.
+
+#### Order and checks
+
+1. Apply 1 is the tree at the parent of the commit "Production:
+   event-dispatcher leaves Sentry" of `feature/ops-health-alarms`: every
+   commit of this branch before apply 2 and apply 3, with `sentry_dsns`
+   unchanged. Check out that commit by its hash and plan it; do not plan the
+   branch head, which carries apply 2, a merge of dev and apply 3 (step 6).
+   That commit is
+   `36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3` ("Handover: apply 1 is the
+   parent of the last commit; rescan needs #398 first"). If the branch is
+   rebuilt (dev merged in again), read it afresh: the parent of `git log -1
+   --format=%H --grep="^Production: event-dispatcher leaves Sentry"
+   feature/ops-health-alarms`.
+2. Prove delivery before anything leaves Sentry, not only that the alarms
+   exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
+   ALARM email and, at the next evaluation, an OK email; nothing touches a
+   service:
+
+   ```powershell
+   aws cloudwatch set-alarm-state --alarm-name hid-staging-abnormalities --state-value ALARM --state-reason "Delivery test" --region eu-west-1
+   aws cloudwatch set-alarm-state --alarm-name hid-production-gateway-running-tasks --state-value ALARM --state-reason "Delivery test" --region eu-west-1
+   aws cloudwatch describe-alarm-history --alarm-name hid-staging-abnormalities --history-item-type Action --max-items 5 --region eu-west-1 --query "AlarmHistoryItems[].[Timestamp,HistorySummary]" --output text
+   aws cloudwatch describe-alarm-history --alarm-name hid-production-gateway-running-tasks --history-item-type Action --max-items 5 --region eu-west-1 --query "AlarmHistoryItems[].[Timestamp,HistorySummary]" --output text
+   ```
+
+   Both histories must show "Successfully executed action" for the ALARM and
+   the OK. The stopped-task rule `hid-staging-service-task-stopped` cannot be
+   set by hand (an EventBridge rule has no state, and `aws ecs stop-task`
+   is a `UserInitiated` stop the rule ignores). Check its wiring instead:
+   `aws events list-targets-by-rule --name hid-staging-service-task-stopped
+   --region eu-west-1` shows the alerts topic, and `aws sns
+   get-topic-attributes` shows the `ScopedEventBridgeStoppedTaskAlerts`
+   statement with that rule's ARN. Its first real match is the end-to-end
+   proof: an email arrives, and the `AWS/Events` metric `FailedInvocations`
+   for `RuleName=hid-staging-service-task-stopped` stays 0. Until that has
+   happened, keep every Sentry capture that covers a crash or startup failure
+   (ocr-worker's included); apply 2 below removes nothing that sends today.
+   The RDS event subscription cannot be tested by hand without a failover.
+   Check that its status is `active` (`aws rds describe-event-subscriptions
+   --subscription-name hid-staging-database-events --region eu-west-1 --query
+   "EventSubscriptionsList[0].Status"`); RDS sets `no-permission` when the
+   topic refuses it. Check that the topic and key policies show
+   `ScopedRdsEventPublish` and `ScopedRdsEventAlerts` with the instance ARN.
+   Its proof is the next real RDS event (the next maintenance event at the
+   latest): an email arrives, the status is still `active`, the topic's
+   `AWS/SNS` `NumberOfNotificationsFailed` stays 0, and CloudTrail shows no
+   `AccessDenied` for `kms:GenerateDataKey` from `events.rds.amazonaws.com`.
+   If any check fails, look at the topic and key policies (`aws sns
+   get-topic-attributes`, `aws kms get-key-policy`) and stop.
+3. The sweep, abnormality and server-problem alarms need the backend release
+   that writes the lines. Before that release the `-missed` alarms go to ALARM
+   (missing data breaches): deploy that release right after apply 1, or expect
+   those emails.
+4. Apply 2, only after step 2 shows "Successfully executed action" for both
+   alarms: the commit "Production: event-dispatcher leaves Sentry". Expected
+   plan: one new event-dispatcher task definition revision without
+   `SENTRY_DSN` and `SENTRY_ENVIRONMENT`, its service moved to it, and nothing
+   else. ocr-worker stays in `sentry_dsns`. It leaves Sentry only after an
+   alarm exists for each of its three Sentry captures, and only by a later,
+   explicit owner decision. Apply 1 adds the missing two:
+   `hid-staging-ocr-worker-startup-failed` (`STARTUP_FAILED` at boot) and
+   `hid-staging-ocr-worker-loop-errors` (claim-loop errors at a low rate),
+   next to `hid-staging-ocr-worker-internal-errors` (`WORKER_INTERNAL_ERROR`)
+   and the existing `hid-staging-ocr-worker-errors`. All four must have been
+   applied and proven by step 2's method (`set-alarm-state`, then
+   "Successfully executed action" for the ALARM and the OK) before that
+   decision; the change is then one more entry removed from `sentry_dsns` and
+   one ocr-worker task definition revision.
+5. Rescan: #398 (the daily rescan's status step) must be on the release
+   branch `staging-novu-ci-20261005` before this step; without it no run
+   writes the parameter or the heartbeat, and the alarm stays in ALARM. Then
+   set the hid-system Actions variable `RESCAN_STATUS_ROLE_ARN` to the writer
+   role's ARN (`aws iam get-role --role-name
+   hid-production-rescan-status-writer --query Role.Arn --output text`). The
+   next run writes the parameter (`aws ssm get-parameter --name
+   /hid/production/ops/daily-image-rescan`), and once a run completes
+   (`clean` or `findings`) the 36-hour alarm goes to OK. The alarm starts in
+   ALARM until the first completed report; an `incomplete` run writes the
+   parameter but no heartbeat.
+6. Apply 3: private findings report, only after step 5 works (the writer
+   role is assumed and the parameter changes). It is the commit "Operations
+   health: private findings report in S3" (the branch head when this was
+   written). The rescan's report step (the #398 branch,
+   `feature/rescan-status-to-aws`) must be on `staging-novu-ci-20261005`
+   first; without it no run writes a report.
+   - The branch head also carries dev as merged into this branch before
+     apply 3, which includes #405 (stage 5 document-scan tag enforcement,
+     `document_scan_enforce_tags = true`). Apply #405 from dev first, as
+     its own step after its stage 4 check (see "Stage 5" above), so that
+     this plan holds apply 3 only. If it has not been applied, this plan
+     also updates `module.data.aws_s3_bucket_policy.documents[0]`: stop, and
+     do not apply stage 5 as part of apply 3.
+   - Expected plan (apply 3), with #405 already applied: in
+     `module.application`, `aws_s3_bucket.rescan_reports[0]` and its
+     ownership controls, public access block, versioning, encryption,
+     lifecycle and policy, and the role policies `rescan_report_writer[0]`
+     (`rescan-report-write`) and `identity_rescan_findings_read[0]`
+     (`rescan-findings-read`): 9 to add, nothing changed or destroyed. Stop
+     and report anything else.
+   - After the apply, set the variable (the bucket name is not a secret,
+     but the job never prints it):
+
+     ```powershell
+     gh variable set RESCAN_REPORT_BUCKET --repo D-Eminence/hid-system --body hid-production-rescan-reports-659225405023-eu-west-1
+     ```
+
+     The report step names the key from the existing Actions variable
+     `RELEASE_KMS_KEY_ARN`. The rescan job declares no environment, so check
+     that `gh variable list --repo D-Eminence/hid-system` lists it at
+     repository level; if it is set only on an environment, set it on the
+     repository with the same value. Until `RESCAN_REPORT_BUCKET` is set
+     the workflow skips the report.
+   - Run the workflow once by `workflow_dispatch` on
+     `staging-novu-ci-20261005`. Then, in the S3 console, open
+     `reports/latest.json` and
+     `reports/daily/<yyyy>/<mm>/<dd>/<run id>-<attempt>/report.md`. Check
+     the encryption:
+
+     ```powershell
+     aws s3api head-object --bucket hid-production-rescan-reports-659225405023-eu-west-1 --key reports/latest.json --region eu-west-1 --query "[ServerSideEncryption,SSEKMSKeyId,BucketKeyEnabled]" --output text
+     ```
+
+     It shows `aws:kms`, the release key's ARN and `True`. If the run only
+     warns "The private findings report could not be saved.", CloudTrail's
+     `AccessDenied` event for `hid-production-rescan-status-writer` names
+     the action and resource; the parameter and the heartbeat are written
+     either way.
+   - identity-api reads `reports/latest.json` once the backend release with
+     the findings route (#397) is deployed; before that the admin page shows
+     no list, and the grant is unused.
+   - Rollback (apply 3): `gh variable delete RESCAN_REPORT_BUCKET --repo
+     D-Eminence/hid-system`. The workflow then skips the report; the
+     parameter, heartbeat and encrypted artifact are unchanged. The bucket
+     is kept (`prevent_destroy`, `force_destroy = false`) and its dated
+     reports expire after 90 days. Do not revert the commit to remove it:
+     without the resource block `prevent_destroy` no longer applies, and the
+     delete fails while the bucket holds objects. Removing the bucket, and
+     with it the two grants, is a separate owner decision: see "Rollback"
+     below.
+7. Visits: in Cloudflare create an API token with Account Analytics Read only,
+   then `aws secretsmanager put-secret-value --secret-id
+   /hid/production/cloudflare-analytics-read --secret-string <token>` (plain
+   text, no JSON). Only then set `cloudflare_account_tag` and
+   `cloudflare_web_analytics_site_tag` in `production.tfvars` and apply: that
+   adds `CLOUDFLARE_ACCOUNT_TAG`, `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` and the
+   secret `CLOUDFLARE_ANALYTICS_TOKEN` to identity-api. Tags set before the
+   value exists stop new identity-api tasks from starting.
+8. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
+   `lab.`, `pharmacy.`, `migrate.`, `outreach.` and `admin.` in the Cloudflare
+   dashboard (it sends page addresses, including record ids, to Cloudflare);
+   keep it only on `healthidentitydirectory.com`.
+
+Rollback before apply 3: revert this branch's commits on dev and apply. The
+alarms, rule, subscription, grants and statements go; the parameter and the
+secret are deleted (the secret after its 30-day recovery window).
+Apply 2 alone is rolled back by putting `event-dispatcher` back into
+`sentry_dsns` and applying (a new task definition revision with the DSN).
+
+Rollback after apply 3: a plain revert of this branch no longer works,
+whichever way it is done. `rescan_reports.tf` needs the operations-health
+gate and the writer role from `ops_status.tf`, which this branch adds, so
+reverting the other commits and keeping apply 3 fails `terraform validate`.
+Turning the gate off leaves the bucket's resource block with no instance,
+and `prevent_destroy` stops the plan. Reverting every commit, apply 3
+included, makes the apply delete the bucket, which fails part-way through
+the apply while the bucket holds objects (`force_destroy = false`). Choose
+one:
+
+- Keep the report store. Leave `ops_status.tf`, the writer role and
+  `rescan_reports.tf` in place, and roll back the rest by targeted changes
+  in new commits: apply 2 as above, and an alarm, rule or subscription by
+  removing it. Apply 3 alone is rolled back as step 6 says.
+- Remove everything, as an owner decision, in this order. Delete the
+  variables `RESCAN_REPORT_BUCKET` and `RESCAN_STATUS_ROLE_ARN` (`gh
+  variable delete`), so no run writes to AWS; the workflow skips both steps.
+  Empty `hid-production-rescan-reports-659225405023-eu-west-1` in the S3
+  console (Empty deletes every version and delete marker); the reports are
+  gone for good. Then revert this branch's commits on dev, apply 3 included,
+  and apply. `prevent_destroy` protects only a resource block that is still
+  in the configuration, so the plan destroys the emptied bucket with the
+  rest.
+
 ## 5. Build flow and deployment controls
 
 ### What runs automatically

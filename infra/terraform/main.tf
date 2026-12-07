@@ -183,6 +183,12 @@ module "application" {
   document_scan_bridge_reserved_concurrency = var.document_scan_bridge_reserved_concurrency
   document_scan_reconcile_enabled           = var.document_scan_reconcile_enabled
   malware_protection_plan_arn               = module.data.malware_protection_plan_arn
+
+  # Operations health: the admin System health page's reads, the rescan
+  # status and the public-site visits (production only).
+  enable_operations_health          = local.operations_health_enabled
+  cloudflare_account_tag            = var.cloudflare_account_tag
+  cloudflare_web_analytics_site_tag = var.cloudflare_web_analytics_site_tag
 }
 
 # 5. Private Bedrock access for the EHR patient-record chat. Production sets
@@ -234,6 +240,41 @@ module "operations" {
   notify_stopped_tasks       = var.enable_runtime
   ocr_worker_log_group       = module.application.ocr_worker_log_group
   ocr_worker_running         = lookup(local.desired_counts, "ocr-worker", 0) > 0
+
+  # Operations health (owner-approved monitoring plan, 3 December 2026).
+  service_log_groups            = module.application.service_log_groups
+  sweep_heartbeats              = local.sweep_heartbeats
+  workload_issuer_function_name = module.application.workload_issuer_function_name
+  notify_database_events        = var.enable_database
+  notify_backup_failures        = var.enable_backup_plan
+  notify_aws_health             = var.enable_runtime
+  rescan_heartbeat_enabled      = local.operations_health_enabled
+}
+
+locals {
+  # The admin System health page, the rescan status and the public-site
+  # visits exist for production only.
+  operations_health_enabled = local.runtime_environment == "production" && var.enable_runtime
+
+  # The five periodic sweeps that log hid.sweep.completed / hid.sweep.failed
+  # (the same names as their former Sentry monitors). The alarm window is
+  # three runs, at least 10 minutes. A sweep counts only while its service
+  # runs and, for the appointment reminders, while appointments are on.
+  patient_lifecycle_seconds = var.emergency_contact_delivery_enabled ? var.emergency_contact_dispatch_seconds : 60
+  sweep_definitions = {
+    consultation-draft-sweep   = { service = "ehr-api", interval_seconds = 600, failure_threshold = 2, enabled = true }
+    appointment-reminder-sweep = { service = "ehr-api", interval_seconds = 600, failure_threshold = 2, enabled = var.appointments_enabled }
+    outreach-retention-sweep   = { service = "identity-api", interval_seconds = 3600, failure_threshold = 1, enabled = true }
+    patient-lifecycle-sweep    = { service = "identity-api", interval_seconds = local.patient_lifecycle_seconds, failure_threshold = 3, enabled = true }
+    verification-quota-prune   = { service = "identity-api", interval_seconds = 3600, failure_threshold = 1, enabled = true }
+  }
+  sweep_heartbeats = {
+    for name, sweep in local.sweep_definitions : name => {
+      service           = sweep.service
+      period_seconds    = max(600, ceil(3 * sweep.interval_seconds / 60) * 60)
+      failure_threshold = sweep.failure_threshold
+    } if sweep.enabled && var.enable_runtime && lookup(local.desired_counts, sweep.service, 0) > 0
+  }
 }
 
 # 7. Account-level budgets and anomaly monitoring. Disabled until the existing
