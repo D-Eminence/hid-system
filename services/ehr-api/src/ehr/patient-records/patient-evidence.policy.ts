@@ -691,13 +691,16 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 
 /**
  * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
- * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient
- * chat until 0179's "Discussed with the patient" mark is live, since no name list can foresee every typo, local term
- * or vague name ("Rapid test", "Serology"); 0179 is where this rule is to be relaxed. The two patient queries leave
- * the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not null; lab-api: t.code is not null). Nothing else
- * gives a request or a requested test a null or blank code (both were NOT NULL before 0166, the API refuses a blank
- * code, and lab-api copies the request's pair), so nothing a patient sees today is hidden by it. A blank or missing
- * code counts as none, the safe side.
+ * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient's
+ * record chat (both patient queries and this second layer) until 0179's "Discussed with the patient" mark is live,
+ * since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0179 is where this
+ * rule is to be relaxed. The two patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not
+ * null; lab-api: t.code is not null). Nothing else gives a request or a requested test a null or blank code (both were
+ * NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
+ * nothing a patient sees today is hidden by it. A blank or missing code counts as none here, the safe side; the SQL
+ * keeps a blank code, which no writer can store (ehr-api trims it, and lab-api's column refuses it), so the two agree
+ * on every row that can exist. A routed order still shows its test name on the patient's Sent orders card (another
+ * read, not the chat), which Ola accepted on #258.
  */
 const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
 
@@ -707,9 +710,11 @@ function sensitive(record: Evidence): boolean {
   switch (record.kind) {
     // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
     // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
-    // DBS specimen). These are the result's only free-text fields that reach the patient (PATIENT_FIELDS); lab-api's
-    // patient query leaves the same results out. A request carries neither. The whole test list is read, so a few
-    // ordinary words in a value hide it too ("could not be determined" reads as the Determine kit): the safe side.
+    // DBS specimen). These are the two fields her decision names; lab-api's patient query leaves the same results out.
+    // The unit and the reference range reach the patient too (PATIENT_FIELDS) and are free text as well, but are not
+    // read: whether to read them is a question put to Ola (review of 7 Dec 2026). A request carries none of these. The
+    // whole test list is read, so a few ordinary words in a value hide it too ("could not be determined" reads as the
+    // Determine kit, "P 24%" in a differential as p24): the safe side.
     case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
       || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen);
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);

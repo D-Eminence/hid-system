@@ -1785,7 +1785,9 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4
   const pending = (specimen: string, test = 'PCR test') => record('lab_result', { test, codeSystem: 'HID-LAB', code: 'PCR-1', specimen,
     collectedAt: '2026-10-01T08:00:00.000Z', correctionPending: true, status: LAB_CORRECTING }, { title: test });
 
-  it('reads the two free-text fields a Lab result carries to the patient', () => {
+  // The unit and the reference range reach the patient too and are free text (up to 80 and 240 characters), but Ola's
+  // decision names the value's text and the specimen only: reading them is a question put to her (review of 7 Dec 2026).
+  it("reads a Lab result's value text and specimen, as decided", () => {
     expect(PATIENT_FIELDS.lab_result).toEqual(expect.arrayContaining(['textValue', 'specimen']));
     expect(clean([lab('HIV-1/2 antibodies: REACTIVE'), lab('HIV 1 DNA detected', 'DBS', 'PCR test')])).toEqual([]);
     expect(clean([lab('Reactive'), lab(null)])).toHaveLength(2);

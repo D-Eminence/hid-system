@@ -266,18 +266,22 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * leaves the whole result out (not exists over the version's values); a
  * numeric value has no text. The whole test list is read, so a few ordinary
  * words in a free-text value leave a result out too ("could not be
- * determined" reads as the Determine kit): the safe side. ehr-api's policy
- * reads the same two fields again.
+ * determined" reads as the Determine kit, "P 24%" in a differential as p24):
+ * the safe side. ehr-api's policy reads the same two fields again. The unit
+ * and the reference range reach the patient too and are free text as well,
+ * but are not read: Ola's decision names the value's text and the specimen,
+ * and whether to read them is a question put to her (review of 7 Dec 2026).
  *
  * A result of a test with no code is left out too (Ola's decision of the same
  * day): a test ordered by name only (0166; both codes null) is kept out of the
- * patient's reads until 0179's "Discussed with the patient" mark is live, since
- * no list can foresee every typo, local term or vague name. 0179 is where this
- * rule is to be relaxed. Only that path gives a requested test a null code:
- * before 0166 code and code_system were NOT NULL (0018), and both writers copy
- * the EHR request's pair (accept-ehr-order, and 0086's acceptance of a routed
- * order). Lab imports, whose code may be null, are kept in other tables that
- * no patient read touches. So nothing a patient sees today is hidden by it.
+ * patient's record chat until 0179's "Discussed with the patient" mark is
+ * live, since no list can foresee every typo, local term or vague name. 0179
+ * is where this rule is to be relaxed. Only that path gives a requested test a
+ * null code: before 0166 code and code_system were NOT NULL (0018), and both
+ * writers copy the EHR request's pair (accept-ehr-order, and 0086's acceptance
+ * of a routed order). Lab imports, whose code may be null, are kept in other
+ * tables that no patient read touches. So nothing a patient sees today is
+ * hidden by it.
  */
 export const PATIENT_SELF_LAB_QUERY = `select r.id,
  case when rel.result_version=r.current_version then r.current_version::text||':'||rel.id::text
