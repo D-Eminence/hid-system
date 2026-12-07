@@ -182,6 +182,8 @@ const acceptedMigrations = new Map([
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
   ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  // QA desk registration without a NIN (QA item 1), provisional 0215 (#258), unsigned.
+  ['0215_qa_desk_registration_without_nin.sql', 'd9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
