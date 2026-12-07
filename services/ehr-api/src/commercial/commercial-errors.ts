@@ -23,6 +23,8 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   SHIFT_NOT_FOUND: [404, 'This was not found at this facility.'],
   RECEIPT_NOT_FOUND: [404, 'This was not found at this facility.'],
   PATIENT_NOT_FOUND: [404, 'This was not found at this facility.'],
+  // 0188 (billing 2c, the payer): an HMO that is not one of this facility's active HMOs.
+  HMO_NOT_FOUND: [404, 'This was not found at this facility.'],
   ONLINE_PAYMENT_NOT_AVAILABLE: [404, 'Online payment is not switched on.'],
   OVERPAYMENT: [409, 'That is more than is due. Enter the amount due or less.'],
   PAYMENT_METHOD_NOT_ACCEPTED: [409, 'This facility does not take that payment method.'],
@@ -32,6 +34,10 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   PAYMENT_PENDING_CHECK: [409, 'A transfer on this bill is waiting to be checked.'],
   BILL_VOID: [409, 'This bill was cancelled.'],
   BILL_HAS_PAYMENTS: [409, 'This bill has payments. Cancel them first.'],
+  // 0188: the payer changes only while nothing is paid (no payment of any kind, voided or not, and no HMO cover).
+  PAYER_LOCKED: [409, 'Money was recorded on this bill, so who pays it cannot change now.'],
+  // 0188: the referring facility pays only a bill for a test it referred here (one referrer on the bill).
+  PAYER_NOT_REFERRED: [409, 'Only a bill for a referred test can be paid by the facility that referred it.'],
   LINE_CANCEL_BELOW_PAID: [409, 'More has been paid than the bill would total. Cancel a payment first.'],
   BILL_NOT_A_COUNTER_SALE: [409, 'Only a counter sale can be put on a Health ID or handed over here.'],
   TILL_DAY_NOT_OPEN: [409, 'Open your day first.'],
