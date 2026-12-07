@@ -579,3 +579,82 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## Before 0188: who pays a bill (pre-sign count, release, undo)
+
+0188 (Billing 2c, the payer; the owner's answer 1 of 4 December 2026, hid-system#258 7425928204, on Ola's re-sizing
+7426134847, item 4) lets a bill name its payer: the patient (every bill today, and the default), the referring
+facility (the ordering facility of the route that sent the bill's lab test here, from 0189 on, when referred tests
+are billed) or one of the facility's own HMOs (Payment setup's list) with the member's reference. It is one
+`ALTER TABLE` on `commercial.bills` (four columns, a CHECK and two foreign keys), the payer command
+`commercial.bill_payer_set` (`POST /commercial/bills/:billId/payer`, for `billing.bill.create`) and its owner-only
+helper, and `commercial.bill_json` and `commercial.bill_create` recreated from 0159's bodies with one insertion each,
+so every bill answer and the receipt name the payer and a bill can be made with one. Its number is provisional
+(booked on #258, 7426134847; coordinator's go, 7480712086): it ships after 0186 and 0187, on its own or with 0189,
+and takes the next free number then. Renumbering changes its sha256 only (no body names a number); the header's
+RENUMBERING list names every place. The release contract refuses the gap before it (0170-0187 not on this branch)
+until integration closes it up; that refusal in CI is expected.
+
+**What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
+name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
+receipts (numbers and shape, but for the bill's payer), totals, pay-before, deferral and the hooks are unchanged.
+
+**Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
+it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
+of the table under ACCESS EXCLUSIVE). Run on production, as any login that can read the statistics (the bills' forced
+row security hides their rows from a plain count):
+
+```sql
+select stats.n_live_tup as bills_estimate, pg_size_pretty(pg_table_size('commercial.bills')) as bills_size
+  from pg_stat_user_tables stats
+ where stats.relid = 'commercial.bills'::regclass;
+```
+
+Record the time, the estimate and the size in the schema declaration's evidence. Measured on throwaway PostgreSQL 16
+(fictional data): 31-36 ms with no bills and 36-38 ms with 5,000, with either applier kind; a table many times larger
+takes proportionally longer to validate, and every billing command waits that long.
+
+**The release.**
+- Just before it runs, check that no other transaction holds a lock on the bills (a long report, an open
+  `psql`): `select activity.pid, activity.application_name, now() - activity.xact_start as open_for, held.mode from
+  pg_locks held join pg_stat_activity activity on activity.pid = held.pid where held.relation =
+  'commercial.bills'::regclass and held.pid <> pg_backend_pid();` should answer no row. An open transaction that
+  has read one bill makes 0188 try every 100 ms for 5 seconds and then refuse with its busy refusal (55P03, "0188:
+  ... stayed busy for 5 seconds; nothing applied; ..."); at once when the same transaction already holds an earlier
+  file's locks. The dry run tries again; the apply does not, so run the release again at a quieter time.
+- The locks, taken first, NOWAIT: ACCESS EXCLUSIVE on `commercial.bills`; SHARE ROW EXCLUSIVE on
+  `identity.facilities` and `commercial.facility_hmos` (the tables its keys reference); ACCESS SHARE on
+  `commercial.bill_lines`, `commercial.payments`, `commercial.hmo_covers`, `identity.patients` and
+  `ehr.visit_queue`. While it holds them, every billing route, pharmacy-api's counter sales and work list badges, and
+  0162's hooks (check-in, triage 1-2, a pharmacy acceptance, a lab work item, a dispensing or reversal, a specimen,
+  at a facility with payment settings) wait for it; so do facility changes and Payment setup's save. Nothing fails
+  for it, and every other read and write goes on.
+- No row is rewritten: the new column's default is a constant, so every existing bill reads `patient` from the
+  catalogue and `commercial.bills` keeps its file (the file's post-check compares it). No row is written, and no
+  audit row at apply.
+- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`). Under
+  plain `psql -f` every step refuses in the same words and nothing outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`, against a disposable server).
+- `runtime-grants.sql` gains 0188's block (EXECUTE on `commercial.bill_payer_set` for the EHR and schema test
+  runtimes, both new functions revoked from PUBLIC), which 0188 itself also grants. Sign it with the file. Run a role
+  bootstrap with this `runtime-grants.sql` only after 0188 is applied: before it, the grant stops the bootstrap with
+  42883 (the function does not exist yet).
+- **Order:** 0188, then ehr-api's image with the payer route (before 0188 that image answers 503
+  `BILLING_UNAVAILABLE` to the payer route and to a new bill with a payer, and makes no such bill), then the
+  website's payer choice. An older ehr-api image works on 0188's schema unchanged (it passes the bill through, with
+  `payer`).
+- **With other files:** ADT-1's admission charges (the inpatient sprint's `0172_inpatient_admission_charges.sql`,
+  numbered at integration) also changes `commercial.bills` and restates the whole of `commercial.bill_json`. Whichever
+  ships second re-reads the other and re-pins: if ADT-1 ships first, 0188 stops at its precondition d (nothing
+  applied); if 0188 ships first, ADT-1's `bill_json` must keep 0188's `payer` and its CHECK list `bills_payer_ck`.
+  0189 replaces `commercial.bill_create` again, pinned at 0188's body.
+
+**Undo**, owner-signed and by hand, one transaction, as the owner of schema `commercial`: the exact SQL is in the
+file's header (the lock step, then one block: each body put back by removing its insertion, md5-checked against
+0159's, the two functions dropped, the four columns dropped with their CHECK and keys, no row rewritten).
+`services/ehr-api/database/tests/billing-payer.integration.sql` runs that undo word for word, and
+`dry-run-attempts.test.mjs` checks that it is the header's. The payers named since are lost with the columns; their
+audit rows (`commercial.bill.payer-set`) stay and name each change. 0189's undo, if 0189 is applied, runs first.
+Take 0188's block out of `runtime-grants.sql` in the same change, before the next role bootstrap: with the two
+functions dropped its grant stops the bootstrap with 42883 (as for 0169's line). The ledger row stays unless 0188 is
+to be applied again.

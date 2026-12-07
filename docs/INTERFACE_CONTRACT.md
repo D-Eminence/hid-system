@@ -14143,6 +14143,75 @@ numbers without gaps; a payment while the day closes), ehr-api
 `src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
 specs.
 
+**0188: who pays a bill (Billing 2c, the payer; owner answer 1 of 4 December
+2026, #258 7425928204, on Ola's re-sizing 7426134847, item 4; number
+provisional, not live until signed).** A bill names its payer: the patient (every
+bill made before 0188, and every bill made without one), the referring facility
+or an HMO. Every bill answer (the read, the list's items, every bill command, a
+counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
+`payer`: `{ "kind": "patient" | "referring_facility" | "hmo", "facility": { "id",
+"name" } | null, "hmo": { "id", "name", "reference" } | null }`.
+- The HMO is BILL-1's own: one of the bill's facility's HMOs in Payment setup
+  (0158's `commercial.facility_hmos`, which HMO prices and HMO cover already
+  name), active when chosen, by a key on (HMO, the bill's facility), so never
+  another facility's; its name is read from that list. Only the member's
+  reference with it is text (3-60 characters, trimmed). Ola's sizing proposed a
+  free-text HMO name for want of an HMO register; BILL-1's per-facility list is
+  that register, so the HMO is named the same way on the price list, the cover
+  and the payer.
+- The referring facility is never chosen from a list: it is the ordering
+  facility of the lab request route (`ehr.order_routes`, 0086) that sent the
+  bill's live lab test here. A bill with no such test, or with tests from two
+  referring facilities, answers 409 `PAYER_NOT_REFERRED`; until 0189 bills
+  referred tests no bill has one, so the kind is refused everywhere until then.
+  A referring facility is never the bill's own. Its name is staff data at the
+  billing facility (Ola's privacy call).
+- `POST /commercial/bills/:billId/payer` (`billing.bill.create`, as for making
+  a bill: the front desk, cashiers, pharmacists, billing officers, and lab staff
+  after 0187; `X-Purpose-Of-Use: healthcare-operations`; `Idempotency-Key`):
+  `{ "kind": "patient" }`, `{ "kind": "referring_facility", "facilityId"
+  (optional, must match) }` or `{ "kind": "hmo", "hmoId", "reference" }`, with
+  `expectedVersion`. Answers the bill (200). 400 `VALIDATION_FAILED` (`field:
+  payer`) for any other key or shape; 404 `HMO_NOT_FOUND` (not one of this
+  facility's active HMOs; "This was not found at this facility."); 409
+  `PAYER_NOT_REFERRED`; 409 `PAYER_LOCKED` ("Money was recorded on this bill, so
+  who pays it cannot change now.") once any payment of any method and status (a
+  waiver, a voided one) or any HMO cover is on the bill; 409 `BILL_VOID`; 404
+  `BILL_NOT_FOUND`; 412 `VERSION_CONFLICT`. The same payer again writes
+  nothing. Each change writes one audit row, `commercial.bill.payer-set` (the
+  kinds from and to, the facility's or HMO's id, never the reference).
+- `POST /commercial/bills` takes an optional `payer` in the same shape; a
+  refused payer refuses the whole request, no bill made. Lines merged into a
+  visit's open bill set that bill's payer, under the same rules.
+- Nothing else changes: totals, what is due, pay-before, deferral, payments,
+  HMO cover, receipt numbers, the hooks and every other route are as before.
+- ehr-api: on a schema without 0188 the payer route, and `POST
+  /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
+  checks for the payer command in the same transaction before making the bill,
+  so a payer is never dropped by 0159's `bill_create`. pharmacy-api, lab-api and
+  `@hid/api-client` do not change (they pass the bill through or do not call
+  billing); the website shows the payer when it reads one, and Lekan's screens
+  choose it.
+- Database: one `ALTER TABLE` on `commercial.bills` (`payer_kind` text not null
+  default `'patient'`, a constant, so no row is rewritten and the table keeps its
+  file; `payer_facility_id`, a key to `identity.facilities`; `payer_hmo_id`, a
+  key with `facility_id` to `commercial.facility_hmos`; `payer_hmo_reference`;
+  and `bills_payer_ck`, the CHECK that ties them to the kind).
+  `commercial.bill_payer_set` (SECURITY DEFINER, EXECUTE for the EHR and
+  schema test runtimes, in `runtime-grants.sql` too) and its owner-only helper
+  `commercial.bill_payer_put`; `commercial.bill_json` and
+  `commercial.bill_create` recreated from 0159's bodies with one insertion each
+  (md5 pinned before and after, owner and grants kept). It holds ACCESS
+  EXCLUSIVE on `commercial.bills` for its few tens of milliseconds (every
+  billing command waits that long) and refuses busy after 5 seconds, nothing
+  applied. The runbook's "Before 0188" has the pre-sign count and the release.
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (100
+cases), `runtime-roles.integration.sql` (the payer command's grants),
+`services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
+header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
+(plain `psql -f` leaves nothing; against a disposable server) and ehr-api
+`src/commercial/commercial-payer.spec.ts`.
+
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 
 Built exactly as `docs/EHR_PLANNED_CONTRACT.md` ED-1 says, at the recommended option of every open question (not yet
