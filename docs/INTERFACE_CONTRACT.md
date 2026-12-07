@@ -14227,7 +14227,9 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   be recorded first and that HMO named after); 409 `BILL_VOID`; 404
   `BILL_NOT_FOUND`; 412 `VERSION_CONFLICT`. The same payer again writes
   nothing. Each change writes one audit row, `commercial.bill.payer-set` (the
-  kinds from and to, the facility's or HMO's id, never the reference).
+  kinds from and to, the facility's or HMO's id, never the reference); that row
+  is the payer's only trail (no bill event: `commercial.bill_events.kind` has no
+  payer kind, and widening it is a second table change, left for Ola's call).
 - `POST /commercial/bills` takes an optional `payer` in the same shape for a
   new bill; a refused payer refuses the whole request, no bill made. Lines that
   join a visit's open bill (`merged: true`) never change its payer: the same
