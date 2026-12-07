@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN,
-  STAFF_LAB_QUERY, dottedInitialism, initialismForm } from './patient-results.service';
+  SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, dottedInitialism, initialismForm } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
@@ -17,7 +17,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('0e07e613e8795ce595dd3d87c514f260be7f09cc5d2042b261a8d8a00e9cc34d');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('948322df91513a3c686ee194755e256098078880062391d3f0200d6ab9cb89ba');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -556,5 +556,40 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
 
   it.each(HIDDEN)('%j stays hidden', (name) => {
     expect([name, re.test(name)]).toEqual([name, true]);
+  });
+});
+
+// Ola's list of 7 Dec 2026 as clinical owner (#258, 7496653943), the same in ehr-api's policy: typed names of HIV,
+// hepatitis B, pregnancy, genotype and drug tests that every copy of the list missed, as test words at the end of the
+// pattern. Both services read the same two fixtures, kept in ehr-api.
+describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", () => {
+  const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
+  const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/national-ordinary-lab-tests.json'), 'utf8'));
+  const HIDDEN = Object.entries(checks.hidden).flatMap(([kind, names]) => names.map(name => [kind, name] as const));
+
+  it('makes the test-only initialisms as ehr-api does, at the end of the pattern', () => {
+    const ehr: { SENSITIVE_TEST_ONLY_INITIALISMS: readonly string[] } = jest.requireActual(
+      join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'));
+    expect(SENSITIVE_TEST_ONLY_INITIALISMS).toEqual(ehr.SENSITIVE_TEST_ONLY_INITIALISMS);
+    expect(SENSITIVE_TEST_SQL_PATTERN.endsWith(`|${SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm).join('|')})($|[^a-z0-9])`)).toBe(true);
+    expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  it.each(HIDDEN)('%s: leaves out %j', (_kind, name) => {
+    expect([name, re.test(name)]).toEqual([name, true]);
+  });
+
+  it.each(checks.shown)('still shows %j', (name) => {
+    expect([name, re.test(name)]).toEqual([name, false]);
+  });
+
+  it('shows every name of every national test that is not sensitive', () => {
+    expect(ordinary.items).toHaveLength(125);
+    expect(ordinary.items.flatMap(item => item.names.filter(name => re.test(name)).map(name => `${item.id} ${name}`))).toEqual([]);
   });
 });

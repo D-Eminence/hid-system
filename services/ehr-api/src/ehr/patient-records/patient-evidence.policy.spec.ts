@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CONDITION_FRAGMENTS, SENSITIVE_CONDITION_INITIALISMS,
   SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_TEST_INITIALISMS,
-  SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, dottedInitialism, icdRevision, initialismForm,
+  SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, dottedInitialism, icdRevision, initialismForm,
   isSensitiveDiagnosisCode, isSensitiveTest, patientEvidence, redactIdentifiers, type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 
@@ -836,7 +836,8 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
   it('keeps the genotype tests out of the condition list: a diagnosis of sickle cell disease is shown, as it was before', () => {
     // Before this change no fragment matched "Sickle cell disease" either. The sickle cell test names are test names only.
     expect(clean([diagnosis('Sickle cell disease'), diagnosis('Sickle cell anaemia'), diagnosis('Sickle cell screening')])).toHaveLength(3);
-    expect([isSensitiveTest('Sickle cell screening'), isSensitiveTest('Sickle cell disease')]).toEqual([true, false]);
+    // As a test name, "Sickle cell" with or without a test word is hidden since Ola's list of 7 Dec 2026 (the last block).
+    expect([isSensitiveTest('Sickle cell screening'), isSensitiveTest('Sickle cell disease')]).toEqual([true, true]);
     // The pregnancy test names are for tests only; the condition list still hides a pregnancy by 'pregnan[a-z]*'.
     expect(clean([diagnosis('Pregnancy'), diagnosis('Ectopic pregnancy')])).toEqual([]);
   });
@@ -1070,8 +1071,8 @@ describe('0165: no routine tests hidden, the remaining clear misses (S4)', () =>
     // Near the new words, and untouched names.
     'Lyme serology', 'Beta-2 microglobulin', 'Beta 2 microglobulin', 'TB LAMP', 'TB-LAMP', 'Malaria LAMP', 'Lamotrigine level',
     'Cryptosporidium antigen', 'Cryptosporidium', 'Hepcidin', 'Heparin level', 'Hepatic function panel', 'Bone marrow', 'BMI', 'Bowel prep',
-    'Arterial blood gas', 'Lithium heparin', 'Forensic toxicology', 'Free T4', 'Chromium', 'Papain', 'Ribavirin level',
-    'Isoniazid level'];
+    'Arterial blood gas', 'Lithium heparin', 'Free T4', 'Chromium', 'Papain', 'Ribavirin level', 'Isoniazid level'];
+  // "Forensic toxicology" was in SHOWN until Ola's list of 7 Dec 2026, which hides toxicology alone (the last block).
   // "Serum lithium" was in SHOWN until Ola's fourth list (27 Nov 2026), which hides a serum lithium level (the next block).
   const hidden = (name: string) => isSensitiveTest(name) && sql.test(name);
 
@@ -1696,5 +1697,65 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   it.each(HIDDEN)('%j stays hidden: by the policy and the SQL pattern, as a result, a request and a diagnosis', (name) => {
     expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
     expect(clean([lab(name), request(name), diagnosis(name)])).toEqual([]);
+  });
+});
+
+// Ola's list of 7 Dec 2026 as clinical owner (#258, 7496653943): typed names of HIV, hepatitis B, pregnancy, genotype
+// and drug tests that every copy of the list missed (the three-copy check of 310 names). They are test words only, so
+// a diagnosis is judged exactly as before. lab-api builds the same pattern string and reads the same two fixtures.
+describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
+    specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const request = (test: string) => record('investigation', { ...completed, test, codeSystem: 'HID-FACILITY',
+    code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01', status: 'completed' }, { title: test });
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
+  const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/national-ordinary-lab-tests.json'), 'utf8'));
+  const HIDDEN = Object.entries(checks.hidden).flatMap(([kind, names]) => names.map(name => [kind, name] as const));
+
+  it('builds the pattern as decided: test words and test-only initialisms at its end, one look-ahead, no quote', () => {
+    expect(SENSITIVE_TEST_ONLY_INITIALISMS).toEqual(['rvd', 'rvt', 'hei', 'hbsag']);
+    expect(SENSITIVE_TEST_SQL_PATTERN.endsWith('|r[^a-z0-9]*v[^a-z0-9]*d[0-9]*|r[^a-z0-9]*v[^a-z0-9]*t[0-9]*'
+      + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*)($|[^a-z0-9])')).toBe(true);
+    for (const fragment of ['retro', 'rer?tr?o?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'htc', 'pict', 'kanjamau', 'kogbo{1,2}gun', 'hpatit[a-z]*',
+      'gravindex', 'sickle?[^a-z0-9]*cells?', 'chromosom[a-z]*', 'tramadol', 'rohypnol'])
+      expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
+    expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('[a-z]*retro');
+  });
+
+  it.each(HIDDEN)('%s: %j is hidden by the policy and the SQL pattern, as a result and as a request', (_kind, name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+    expect(clean([lab(name), request(name)])).toEqual([]);
+  });
+
+  it.each(checks.shown)('%j is shown by the policy and the SQL pattern, as a result and as a request', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+    expect(clean([lab(name), request(name)])).toHaveLength(2);
+  });
+
+  it('shows every name of every national test that is not sensitive', () => {
+    expect(ordinary.items).toHaveLength(125);
+    const hidden = ordinary.items.flatMap(item => item.names.filter(name => isSensitiveTest(name) || sql.test(name))
+      .map(name => `${item.id} ${name}`));
+    expect(hidden).toEqual([]);
+    const names = ordinary.items.flatMap(item => item.names);
+    expect(names.length).toBeGreaterThanOrEqual(570);
+    expect(clean(names.flatMap(name => [lab(name), request(name)]))).toHaveLength(names.length * 2);
+  });
+
+  it('reads none of them in a diagnosis: the condition pattern is as it was', () => {
+    for (const condition of ['Retro-orbital cellulitis', 'Sickle cell disease', 'Sickle cell anaemia (HbSS)', 'Renal vein thrombosis (RVT)',
+      'Opioid-induced constipation', 'Codeine allergy', 'Chromosome 22q11 deletion', 'Partner violence screening declined'])
+      expect([condition, clean([diagnosis(condition)]).length]).toEqual([condition, 1]);
+    // RVD and HEI were in the condition list already, and still are.
+    expect(clean([diagnosis('RVD'), diagnosis('HEI on prophylaxis')])).toEqual([]);
   });
 });

@@ -68,6 +68,11 @@ export const dottedInitialism=(letters:string):string=>[...letters].join('[^a-z0
  * on Rahman's review of #347).
  */
 export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}${/[0-9]$/.test(letters)?'':'[0-9]*'}`;
+/**
+ * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI and
+ * HBsAg in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag"), at the end of the pattern as in ehr-api.
+ */
+export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag'] as const;
 export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
@@ -195,6 +200,36 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   '(?:cannabis|thc|opiates?|cocaine|amphetamines?|benzodiazepines?)[^a-z0-9]*(?:screen[a-z]*|tests?)',
   'lithium[^a-z0-9]*(?:serum|plasma|levels?|assay|concentrations?|moles)','lithium[^a-z0-9]*carbonate[^a-z0-9]*levels?',
   'li[^a-z0-9]*levels?','serum[^a-z0-9]*li','clozapine(?:[^a-z0-9]*levels?)?',
+  // Ola's list of 7 Dec 2026 (#258, 7496653943), test words only, as in ehr-api (whose comments say what each one
+  // hides and which near names stay shown: "Review", "Retrograde pyelogram", "Artery", "Serology", "Index finger X-ray").
+  // HIV: "Retro" alone; retroviral misspelt ("Rertroviral", "Retroviarl", "Retrovial", "Retoviral", "Retrovral",
+  // "Retrvoiral") and retro VS; RV screen..., test or status; sero status and seroconversion; early infant diagnosis,
+  // infant PCR and DNA PCR (almost always the infant HIV test here, so hidden whatever it is for: the safe side); HTC
+  // and PICT; the tie-breaker; HAART labs and the ART or HAART clinic; viral load misspelt ("Viral lode", "Viraload",
+  // "Viral ld") and viral suppression; p24 alone; T cell and T-lymphocyte counts; index, couple and partner testing;
+  // kanjamau (Hausa) and kogboogun (Yoruba).
+  'retro','rer?tr?o?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:screen[a-z]*|tests?|status)',
+  'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
+  'early[^a-z0-9]*infant[^a-z0-9]*diagnos[a-z]*','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
+  'htc','pict','tie[^a-z0-9]*breakers?',
+  'haart[^a-z0-9]*labs?','(?:haart|art)[^a-z0-9]*clinic(?:[^a-z0-9]*labs?)?',
+  'viral?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
+  'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
+  'index[^a-z0-9]*testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
+  'kanjamau','kogbo{1,2}gun',
+  // Hepatitis B misspelt with no "e" ("Hpatitis B"). Pregnancy: QhCG, Gravindex, "Urine for PT" ("PT" alone stays shown).
+  'hpatit[a-z]*',
+  'q[^a-z0-9]*(?:b|beta)?[^a-z0-9]*hcgs?','gravindex','urine[^a-z0-9]*for[^a-z0-9]*p[^a-z0-9]*t',
+  // Genotype: geno type set apart, Hb gen, Hb electro or E/P, Hb AS or SS and AS/SS, sickle cell, haemoglobin phenotype,
+  // chromosome analysis ("Electrophoresis" alone is shown: serum protein electrophoresis is not genetic).
+  'geno[^a-z0-9]*typ[a-z]*','h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:as|ss)','as[^a-z0-9]*ss','sickle?[^a-z0-9]*cells?','h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*',
+  'chromosom[a-z]*',
+  // Drug screens: a drug test, tramadol, codeine, opioid(s), marijuana, Indian hemp, toxicology, cotinine, an alcohol
+  // test, Rohypnol.
+  'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
+  'cotinine','alcohol[^a-z0-9]*test[a-z]*','rohypnol',
+  ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ].join('|')+')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[
   '75622-1','56888-1','7917-8','68961-2','20447-9','24467-3','5196-1','5195-3','16128-1','13955-0',

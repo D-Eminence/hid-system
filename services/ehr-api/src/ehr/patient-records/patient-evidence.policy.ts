@@ -256,6 +256,16 @@ export const SENSITIVE_TEST_FRAGMENTS = [
  * medicine is never read with the test pattern, so "Pregabalin" as a
  * prescription is judged by the medicine list alone.
  */
+/*
+ * Initialisms read in test names only, each in every form as the test list's
+ * are (initialismForm): RVD and RVT (retroviral disease, retroviral test), HEI
+ * (HIV-exposed infant: "HEI PCR", "PCR (HEI)") and HBsAg however its letters
+ * are set apart ("H.B.s.Ag", "H B S Ag", "H.B.S.A.G"). RVD and HEI are in the
+ * condition list's initialisms already; RVT is also renal vein thrombosis, so
+ * none of the four is read in a diagnosis's name. Ola's list of 7 Dec 2026
+ * (#258, 7496653943). lab-api's copy makes the same forms from the same list.
+ */
+export const SENSITIVE_TEST_ONLY_INITIALISMS = ['rvd', 'rvt', 'hei', 'hbsag'] as const;
 const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Pregnancy tests, and "Serum PT" or "Urine PT" (LAB-0027, and a urine pregnancy test). "PT" alone is shown: to every
   // clinician it is prothrombin time ("PT/INR", "PT & APTT", "Clotting screen: PT, APTT"), though the national code
@@ -291,6 +301,57 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // alone are shown: misses Ola accepts.
   'lithium[^a-z0-9]*(?:serum|plasma|levels?|assay|concentrations?|moles)', 'lithium[^a-z0-9]*carbonate[^a-z0-9]*levels?',
   'li[^a-z0-9]*levels?', 'serum[^a-z0-9]*li', 'clozapine(?:[^a-z0-9]*levels?)?',
+  // Ola's list of 7 Dec 2026 (#258, 7496653943): names clinicians type for these tests that the list missed. They are
+  // test words only, so the diagnosis pattern (SENSITIVE_CONDITION) is exactly as it was. Each is a whole word, or
+  // words set apart by any marks or none, as above; none is a '[a-z]*' prefix, so "Review", "Archive", "Artery",
+  // "Arterial blood gas", "Retrograde pyelogram", "Serology", "Index finger X-ray" and "Partner's name" are shown.
+  // HIV. "Retro" alone ("Retro", "Retro status", "Retro (rapid)", "Retro +ve"); "Retrograde" is one word and is shown.
+  // Written apart from the next word, "Retro-orbital" is hidden too, a test name nobody types: the safe side.
+  'retro',
+  // Retroviral misspelt: "ret" or "rert", an "r" and an "o" or not, then "v", up to four letters and an "l"
+  // ("Rertroviral", "Retroviarl", "Retrovial", "Retoviral", "Retrovral", "Retrvoiral"); and retro VS ("Retro V.S.",
+  // "RetroVS", "Retro vs"). "Retrovesical" (five letters between) and "Retinol" (no "v") are shown.
+  'rer?tr?o?v[a-z]{0,4}l', 'retro[^a-z0-9]*v[^a-z0-9]*s',
+  // RV (retroviral) before screen..., test or status ("RV screening", "R.V. status", "RV test"); RVD and RVT are in
+  // SENSITIVE_TEST_ONLY_INITIALISMS. "RV function" and "RV strain" (right ventricle) are shown.
+  'r[^a-z0-9]*v[^a-z0-9]*(?:screen[a-z]*|tests?|status)',
+  // Sero status and seroconversion, with any marks or none ("Serostatus", "Sero-status"); "Serology" alone is shown.
+  'sero[^a-z0-9]*status', 'sero[^a-z0-9]*conver[a-z]*',
+  // Early infant diagnosis, infant PCR ("Exposed infant PCR") and DNA PCR, which in Nigerian lab practice is almost
+  // always the infant HIV test: a DNA PCR for something else is hidden too, the safe side. HEI is an initialism above.
+  'early[^a-z0-9]*infant[^a-z0-9]*diagnos[a-z]*', 'infant[^a-z0-9]*pcr', 'dna[^a-z0-9]*pcr',
+  // HTC (HIV testing and counselling) and PICT (provider-initiated counselling and testing) as whole words, beside
+  // HTS, VCT and PITC; "HCT" (haematocrit) is shown. The tie-breaker, the third test of the serial HIV algorithm.
+  'htc', 'pict', 'tie[^a-z0-9]*breakers?',
+  // HAART labs, and the ART or HAART clinic, with labs after it or not ("ART clinic (labs)"); "Heart clinic" is shown.
+  'haart[^a-z0-9]*labs?', '(?:haart|art)[^a-z0-9]*clinic(?:[^a-z0-9]*labs?)?',
+  // Viral load misspelt or run together ("Viral lode", "Viraload", "Viral ld", "Viral lod"), and viral suppression.
+  'viral?[^a-z0-9]*lo?a?de?s?', 'viral[^a-z0-9]*suppress[a-z]*',
+  // p24 alone ("P24", "p-24"); a 24-hour test is shown ("P 24h urine": a letter follows). T cell and T-lymphocyte counts.
+  'p[^a-z0-9]*24', 't[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
+  // Index testing (of an HIV-positive person's contacts), couple and partner testing or tests.
+  'index[^a-z0-9]*testing', '(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
+  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), without the tone marks.
+  'kanjamau', 'kogbo{1,2}gun',
+  // Hepatitis B: hepatitis misspelt with no "e" ("Hpatitis B"); HBsAg set apart is an initialism above.
+  'hpatit[a-z]*',
+  // Pregnancy: quantitative hCG ("QhCG", "Q-hCG", "Q beta hCG"), the Gravindex kit, and "Urine for PT". "PT" alone
+  // stays shown (prothrombin time, Ola's accepted exemption).
+  'q[^a-z0-9]*(?:b|beta)?[^a-z0-9]*hcgs?', 'gravindex', 'urine[^a-z0-9]*for[^a-z0-9]*p[^a-z0-9]*t',
+  // Genotype: geno type set apart ("Geno-type", "Geno typing"); Hb gen; Hb electrophoresis shortened ("Hb electro",
+  // "Hb E/P", "HbEP"); Hb AS and Hb SS, and AS/SS; sickle cell, with or without a test word; haemoglobin phenotype;
+  // chromosome analysis or studies (karyotype is in the shared list). "Electrophoresis" alone is shown: serum protein
+  // electrophoresis is not a genetic test. A diagnosis of sickle cell disease is shown as before (a test word only).
+  'geno[^a-z0-9]*typ[a-z]*', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:as|ss)', 'as[^a-z0-9]*ss', 'sickle?[^a-z0-9]*cells?', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*',
+  'chromosom[a-z]*',
+  // Drug screens by the drug's name alone or with test after it: a drug test (or tests, testing), tramadol, codeine,
+  // opioid(s), marijuana (or marihuana), Indian hemp, toxicology, cotinine, an alcohol test, Rohypnol. A prescription
+  // of tramadol or codeine is judged by the medicine list, which does not name them.
+  'drugs?[^a-z0-9]*test[a-z]*', 'tramadol', 'codeine', 'opioids?', 'mari[jh]uana', 'indian[^a-z0-9]*hemp', 'toxicolog[a-z]*',
+  'cotinine', 'alcohol[^a-z0-9]*test[a-z]*', 'rohypnol',
+  // The initialisms above in every form.
+  ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ] as const;
 /*
  * LOINC codes of the same tests, matched when the code system is LOINC
