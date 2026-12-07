@@ -14352,7 +14352,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (79 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (84 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.

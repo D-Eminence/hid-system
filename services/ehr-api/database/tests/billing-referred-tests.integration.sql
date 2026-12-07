@@ -20,16 +20,19 @@
 --      it, with 0086's validator off for the transaction) and as the EHR runtime with the app.* settings ehr-api sets:
 --      a routine referred test is billed on a bill of its own (per test), the patient's to pay, and its badge shows
 --      to the Lab runtime; two tests of one request group are two bills; stat, urgent and asap ones are deferred
---      (emergency, by the system), a routine one is not; an unpriced one is counted and not billed; X, with no
---      settings, bills nothing; a referred test of a patient with a visit open here joins the visit's bill; the
---      referring facility and an HMO can be named payer (0188's command); pay-before holds a routine referred test,
---      whoever pays it (the payer clause waits for Ola), never a stat one (deferred or not), and naming a payer does
---      not lift it for a role without billing.bill.defer; billing writes no order notice
---      (0168); the referral-open rule in every read (the read, the list and its search, a command's answer, the
---      receipt, outstanding and HMO receivables, the HMO reference and a cover's approval code, which receivables keep
---      for the claim) once the referral closes, while a visit's bill keeps the name; and
---      POST /commercial/bills with a lab work item as its basis (own, referred while open, stat, closed, another
---      facility's, malformed, already billed).
+--      (emergency, by the system), a routine one is not, nor an own stat one; an unpriced one is counted and not
+--      billed; X, with no settings, bills nothing; a referred test of a patient with a visit open here joins the
+--      visit's bill, and a stat one there does not defer the visit's bill; the referring facility and an HMO can be
+--      named payer (0188's command); pay-before holds a routine referred test, whoever pays it (the payer clause
+--      waits for Ola), never a stat, urgent or asap one (deferred or not), and naming a payer does not lift it for a
+--      role without billing.bill.defer; billing writes no order notice (0168); the referral-open rule in every read
+--      (the read, the list and its search, a command's answer, the receipt, outstanding and HMO receivables, the HMO
+--      reference and a cover's approval code, which receivables keep for the claim) once the referral closes, also
+--      for a bill whose referred line was cancelled, while a visit's bill keeps the name; and POST /commercial/bills
+--      with a lab work item as its basis (own, referred while open, stat, closed, another facility's, malformed, a
+--      quantity other than 1, already billed, billed again after its line was cancelled), which puts the test where
+--      the hook would: the patient's visit bill here, open or finished today (merged when it was there, so a triage
+--      deferral covers the test and the visit's payer stays), else a bill of its own.
 --   D. The file as written: back to the state before 0189 with the header's undo, word for word
 --      (dry-run-attempts.test.mjs compares them), which gives back the seven bodies as 0159, 0162 and 0188 made them
 --      and drops the two functions (a referred test is then not billed, as before); the preconditions refuse, nothing
@@ -325,7 +328,8 @@ select gen_random_uuid(), ('b1890003-0000-4000-8000-' || lpad(member.n::text, 12
        'Synthetic billing referred-tests suite role'
   from b189_member member join b189_place place on place.key = member.place;
 -- Patients: P1 and P4 referred to L; P2 L's own (and X's); P3 and P5 referred, each with a visit open at L; P6 an
--- emergency at L (triage level 1, so the visit's bill is deferred by triage).
+-- emergency at L (triage level 1, so the visit's bill is deferred by triage); P7 with a visit at L finished today and no
+-- bill yet.
 insert into identity.patients (id, hid_code, first_name, last_name, full_name, gender, dob, status, source_system)
 values ('b1890006-0000-4000-8000-000000000001', 'HID-RFAA22', 'Amaka', 'Refone', 'Amaka Refone', 'female',
         date '1990-01-02', 'active', 'hid'),
@@ -338,7 +342,9 @@ values ('b1890006-0000-4000-8000-000000000001', 'HID-RFAA22', 'Amaka', 'Refone',
        ('b1890006-0000-4000-8000-000000000005', 'HID-RFEE66', 'Ebere', 'Visitfive', 'Ebere Visitfive', 'male',
         date '1993-11-12', 'active', 'hid'),
        ('b1890006-0000-4000-8000-000000000006', 'HID-RFFF77', 'Funmi', 'Triagesix', 'Funmi Triagesix', 'female',
-        date '1969-03-04', 'active', 'hid');
+        date '1969-03-04', 'active', 'hid'),
+       ('b1890006-0000-4000-8000-000000000007', 'HID-RFGG88', 'Gbenga', 'Closedseven', 'Gbenga Closedseven', 'male',
+        date '1980-02-03', 'active', 'hid');
 insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, stage, triage_level, check_in_basis,
   checked_in_by_account_id, checked_in_by_membership_id, checked_in_at, stage_changed_at, updated_by_membership_id)
 values ('b1890007-0000-4000-8000-000000000003', 'b1890002-0000-4000-8000-000000000001',
@@ -353,6 +359,13 @@ values ('b1890007-0000-4000-8000-000000000003', 'b1890002-0000-4000-8000-0000000
         'b1890006-0000-4000-8000-000000000006', commercial.lagos_day(clock_timestamp()), 'waiting', 1, 'search',
         'b1890003-0000-4000-8000-000000000012', 'b1890005-0000-4000-8000-000000000012', clock_timestamp(),
         clock_timestamp(), 'b1890005-0000-4000-8000-000000000012');
+insert into ehr.visit_queue (id, facility_id, patient_id, queue_day, stage, triage_level, check_in_basis,
+  checked_in_by_account_id, checked_in_by_membership_id, checked_in_at, stage_changed_at, updated_by_membership_id,
+  closed_at)
+values ('b1890007-0000-4000-8000-000000000007', 'b1890002-0000-4000-8000-000000000001',
+        'b1890006-0000-4000-8000-000000000007', commercial.lagos_day(clock_timestamp()), 'finished', null, 'search',
+        'b1890003-0000-4000-8000-000000000012', 'b1890005-0000-4000-8000-000000000012', clock_timestamp(),
+        clock_timestamp(), 'b1890005-0000-4000-8000-000000000012', clock_timestamp());
 -- A lab test list (ORD-7's 0149, one active version; fictional codes): two tests L prices, one it does not.
 insert into ehr.catalog_versions (id, kind, version, file_sha256, approval_reference, approvals_sha256, approved_at,
   loaded_at, active, sealed, attribution)
@@ -582,6 +595,13 @@ select pg_temp.check_case('C3 urgent and asap referred tests: deferred too',
   pg_temp.work(5, 4, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'urgent') || ' '
   || pg_temp.work(6, 4, 'referrer', 'lab', 'LAB-RFB', 'Referred malaria smear', 'asap')
   || ' | ' || pg_temp.billed(5) || ' | ' || pg_temp.billed(6));
+-- L's own stat test, priced, through the hook: its own bill, not deferred (only a referred test's priority defers).
+select pg_temp.work(24, 2, 'lab', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'stat') as b189_w24 \gset
+select pg_temp.check_case('C3 an own stat test the hook bills: its own bill, not deferred (only a referred one is)',
+  'ok | lab own-bill 2 line lab | not deferred',
+  :'b189_w24' || ' | ' || pg_temp.billed(24)
+  || ' | ' || coalesce((select 'deferred ' || deferred_reason from commercial.bills where id = pg_temp.bill_of(24)),
+                       'not deferred'));
 -- C4. A referred test L does not price: not billed, and its code counted for "Not on the price list"; at X (no payment
 -- settings) a referred test bills nothing.
 select pg_temp.work(7, 1, 'referrer', 'lab', 'LAB-RFC', 'Referred unpriced panel', 'routine') as b189_w7 \gset
@@ -659,13 +679,17 @@ select pg_temp.check_case('C7 a role without billing.bill.defer names an HMO pay
 select pg_temp.check_case('C7 a stat referred test, deferred: goes ahead', 'goes ahead', pg_temp.gate(4));
 savepoint undeferred;
 -- The stat test's bill as if it were not deferred (written as the owner): the route's priority alone lets it go ahead.
+-- The urgent and asap tests' bills likewise (C3): every priority but routine goes ahead.
 update commercial.bills set deferred_reason = null, deferred_by = null, deferred_at = null, deferred_note = null,
        status = 'unpaid'
- where id = pg_temp.bill_of(4);
-select pg_temp.gate(4) as b189_c7_undeferred \gset
+ where id in (pg_temp.bill_of(4), pg_temp.bill_of(5), pg_temp.bill_of(6));
+select pg_temp.gate(4) as b189_c7_undeferred,
+       pg_temp.gate(5) || ' | ' || pg_temp.gate(6) as b189_c7_undeferred_others \gset
 rollback to savepoint undeferred;
 select pg_temp.check_case('C7 a stat referred test on a bill that is not deferred: goes ahead (the route''s priority)',
   'goes ahead', :'b189_c7_undeferred');
+select pg_temp.check_case('C7 urgent and asap referred tests on bills that are not deferred: go ahead too',
+  'goes ahead | goes ahead', :'b189_c7_undeferred_others');
 select pg_temp.check_case('C7 on a visit''s bill that is not deferred: the stat referred test goes ahead, a routine one '
   || 'is held', 'goes ahead | PAYMENT_REQUIRED', pg_temp.gate(18) || ' | ' || pg_temp.gate(9));
 select pg_temp.check_case('C8 billing a referred test writes no order notice (0168)', :'b189_notices_before',
@@ -846,6 +870,12 @@ select pg_temp.check_case('C10 a stat referred test of a patient with a visit he
   || ' | ' || (select bill.status || ' ' || coalesce('deferred ' || bill.deferred_reason, 'not deferred')
                  from commercial.bills bill where bill.id = pg_temp.bill_of(19))
   || ' | ' || pg_temp.gate(19));
+select pg_temp.check_case('C10 an own test of a patient whose visit here finished today, with no bill yet, as the basis: '
+  || 'the visit''s bill, made now (not merged)',
+  'ok | ok | visit visit-bill 7 line lab | false | visit',
+  pg_temp.work(26, 7, 'lab', 'lab', 'LAB-RFC', 'Referred unpriced panel', 'routine') || ' | '
+  || pg_temp.basis('c10w', 14, pg_temp.work_id(26), 'lab', :'b189_one_line'::jsonb) || ' | ' || pg_temp.billed(26)
+  || ' | ' || (pg_temp.v('c10w')->>'merged') || ' | ' || (pg_temp.v('c10w')->'bill'->>'source'));
 select pg_temp.check_case('C10 joining a visit''s bill keeps its payer: another payer is refused, nothing billed',
   'HB409 PAYER_DIFFERS | not billed',
   pg_temp.ehr('c10p', 14, format('select commercial.bill_create(%L, %L, %L)',
@@ -853,11 +883,29 @@ select pg_temp.check_case('C10 joining a visit''s bill keeps its payer: another 
       'lines', :'b189_one_line'::jsonb,
       'payer', jsonb_build_object('kind', 'hmo', 'hmoId', :'b189_hmo', 'reference', 'NHIA-OWN-6')),
     pg_temp.k('c10p'), pg_temp.h('c10p'))) || ' | ' || pg_temp.billed(17));
+-- A referred test whose line on its own bill is cancelled (the administrator: billing.bill.adjust): the test can be billed
+-- again by hand (the basis counts live lines only), and once its referral closes the old bill, whose only lab line is
+-- cancelled, still withholds the patient (a cancelled line still names the referred test).
+select pg_temp.work(15, 1, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w15 \gset
+select pg_temp.bill_of(15) as b189_w15_bill,
+       (select line.id from commercial.bill_lines line where line.work_item_id = pg_temp.work_id(15)) as b189_w15_line \gset
+select pg_temp.check_case('C10 a referred test''s line cancelled: billed again by hand, on a new bill of its own',
+  'ok | ok | ok | lab own-bill 1 line lab | another bill',
+  :'b189_w15' || ' | '
+  || pg_temp.ehr('c10t', 11, format('select commercial.bill_line_cancel(%L, %L, %L, null, %L, %L)', :'b189_w15_bill',
+       :'b189_w15_line', 'Test ordered in error', pg_temp.k('c10t'), pg_temp.h('c10t')))
+  || ' | ' || pg_temp.basis('c10u', 12, pg_temp.work_id(15), 'lab', :'b189_one_line'::jsonb)
+  || ' | ' || pg_temp.billed(15)
+  || ' | ' || case when pg_temp.bill_of(15) = :'b189_w15_bill'::uuid then 'the same bill' else 'another bill' end);
 -- w7's referral closes (its read window ends), written as the owner.
 set local session_replication_role = replica;
 update ehr.order_routes set writes_end_at = now() - interval '2 hours', access_ends_at = now() - interval '1 hour'
- where id = pg_temp.route_id(7);
+ where id in (pg_temp.route_id(7), pg_temp.route_id(15));
 set local session_replication_role = origin;
+select pg_temp.check_case('C10 closed: the bill whose only lab line was cancelled still withholds the patient',
+  'ok | Referred patient | {"open": false, "patientWithheld": true}',
+  pg_temp.read_bill('c10v', :'b189_w15_bill') || ' | ' || (pg_temp.v('c10v')->>'displayName')
+  || ' | ' || (pg_temp.v('c10v')->>'referral'));
 select pg_temp.check_case('C10 a referred test whose referral closed: REFERRAL_CLOSED, no bill made',
   'HB409 REFERRAL_CLOSED | not billed',
   pg_temp.basis('c10f', 12, pg_temp.work_id(7), 'lab', :'b189_one_line'::jsonb) || ' | ' || pg_temp.billed(7));
