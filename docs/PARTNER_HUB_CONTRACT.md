@@ -16,7 +16,9 @@ marker change. A marker in a bullet, a table row or a paragraph covers that bull
 paragraph introduces), or only the part it names where it names one (for example "`email` and `phone`: PENDING Q-D5
 ..."). A marker on a heading, or on the line that introduces a table or code block, covers everything under it up to
 the next heading of the same or a higher level. The database and release reviewer's questions Q-R1 to Q-R7 are
-answered (Rahman, comment 7332181513; section 2), and their markers are gone.
+answered (Rahman, comment 7332181513; section 2), and their markers are gone. One line rests on the owner instead:
+**PENDING the owner's three edits** (5.2, agreement v1.0: the legal entity name placeholder, the notice period in 12.1,
+"Draft for Legal Review" on the version line): the text and its sha256 are provisional until they land.
 
 Contents:
 1. Scope
@@ -100,7 +102,7 @@ the recommended options. Q010: earn@ & earn2@". "Q010" is read as Q-O10.
 | Q-O5 | A: append-only payment reversal with a reason of at least 10 characters, under `platform.partner.ledger` | decided (owner) |
 | Q-O6 | A: agreement v1.0 seeded inactive; activated through the admin route after legal sign-off | decided (owner) |
 | Q-O7 | A: the ops mailbox is a healthidentitydirectory.com role address, `partners@healthidentitydirectory.com` (the design's example) unless the owner names another; it is configuration only (`PARTNER_OPS_EMAIL`) | decided (owner) |
-| Q-O8 | B: import the Supabase data (section 15). The Step 0 counts are still run first; going to A (start fresh) needs counts that show no real data and a new owner answer | decided (owner) |
+| Q-O8 | A: start fresh, no import. The old hub is retired: backup and deletion under Q-D4 (section 15). Nothing is imported | decided (owner, 7 Dec 2026; #258 comments 7480712086 and 7480860940) |
 | Q-O9 | A: the override goes to the master at the transaction date (`member_parent_history`); second part yes: a master who was the parent then but is now inactive still earns it; only the direct member must be active at recording | decided (owner) |
 | Q-O10 | Sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field) | decided (owner; not the design's suggestion) |
 | Q-O11 | A: a hospital staff member who is also a partner uses the same HID login, linked through the signed-in accept route | decided (owner) |
@@ -132,7 +134,8 @@ must-fixes (Q-R2 and Q-R6). The same comment settled four contract points, which
 2. `grant usage on schema partner` stands, with its reason corrected (without it the probe raises 42501) and any probe
    error read as absent (section 3, 5.1).
 3. The import exception for agents under an inactive master stands, narrowed to "parent active" and keyed on an
-   immutable `source` column; 15.1 step 6 is enforced in the database (5.2, 6.2, 6.3, 6.4).
+   immutable `source` column; 15.1 step 6 is enforced in the database (5.2, 6.2, 6.3, 6.4). Dropped on 7 Dec 2026
+   with the import (Q-O8 A); the refusals of 5.2 for an agent whose master is inactive stay.
 4. The `workforceSql` partner term stands, with `partner.account_is_partner` checking no actor and a fallback that
    re-runs the lookup without the term (4.5).
 
@@ -435,7 +438,7 @@ A patient login never fails because the partner schema is missing.
   50,000-row table). No FK on any `*_by_account_id` column: those values come only from the resolved caller, never
   from request JSON. The locks they take are in section 16.
 - Locks: advisory `pg_advisory_xact_lock(hashtextextended('hid-partner-ledger', 0))` for the ledger and configuration
-  (rules, services, member parent and status, transactions, adjustments, payments, reversals, import) and
+  (rules, services, member parent and status, transactions, adjustments, payments, reversals) and
   `hashtextextended('hid-partner-leads', 0)` for leads.
 
 ### 5.2 Directory and agreement tables
@@ -472,8 +475,8 @@ Seeded with its one row.
 | `status` | text | not null, default 'active', `in ('active','inactive')` |
 | `joined_on` | date | not null, default Lagos today |
 | `is_qa` | boolean | not null, default false, immutable |
-| `source` | text | not null, default 'manual', `in ('manual','import','qa_seed')`, immutable: `import` only from `admin_import`, `qa_seed` only from E5's QA step |
-| `created_by_account_id` | uuid | null (null for imports and the QA seed) |
+| `source` | text | not null, default 'manual', `in ('manual','qa_seed')`, immutable: `qa_seed` only from E5's QA step |
+| `created_by_account_id` | uuid | null (null for the QA seed) |
 | `row_version` | bigint | not null, default 1 |
 | `created_at`, `updated_at` | timestamptz | not null |
 
@@ -487,15 +490,9 @@ Seeded with its one row.
   admin correction of a mistyped invitation address, section 6.4 `admin_member_update`).
 - Trigger `partner.members_hierarchy()` (pinned), fired only when `parent_member_id`, `member_type` or `status`
   changes (insert included):
-  - a non-null parent must be a master with the same `is_qa`, else HP422 `PARENT_NOT_ACTIVE_MASTER`, always, an
-    import included;
+  - a non-null parent must be a master with the same `is_qa`, else HP422 `PARENT_NOT_ACTIVE_MASTER`, always;
   - the parent must also be active when the row is inserted, when its parent changes, or when the row is set
     `active` (HP422 `PARENT_NOT_ACTIVE_MASTER`). Setting an agent `inactive` does not check its parent's status;
-  - the exception relaxes only "parent active", never the master type or the same `is_qa`: an insert with
-    `source = 'import'` (only `admin_import` writes one) admits an inactive master as the parent. The hub let a master
-    go inactive while it kept agents (its `check_hierarchy` checks only the agent's own row), so its data can hold them
-    (15.2, step 4). The exception is keyed on the immutable `source`, not on `created_by_account_id` being null, so no
-    later write can reach it;
   - setting a master inactive while it has active agents is refused (HP409 `MASTER_HAS_AGENTS`) unless the same
     command has already moved them (section 6.4, `agentDisposition`).
 - Index on `parent_member_id`.
@@ -503,10 +500,9 @@ Seeded with its one row.
   checks); `members.email` stays the invitation address.
 - An `is_qa` member's `email` must pass `identity.sealed_qa_recipient(text)` (HP422 `QA_ADDRESS_REQUIRED`;
   `members_qa_address_ck`).
-- 15.1 step 6 is enforced here, not only by the admins: an agent whose master is inactive cannot be invited, have its
-  invitation resent, or accept one. `member_invite`, `invitation_resend`, `admin_member_create`,
-  `admin_invitation_resend` and `invitation_accept` refuse HP422 `PARENT_NOT_ACTIVE_MASTER` for it, before anything
-  is written.
+- An agent whose master is inactive cannot be invited, have its invitation resent, or accept one. `member_invite`,
+  `invitation_resend`, `admin_member_create`, `admin_invitation_resend` and `invitation_accept` refuse HP422
+  `PARENT_NOT_ACTIVE_MASTER` for it, before anything is written.
 
 **`partner.member_parent_history`** (append-only)
 
@@ -584,7 +580,13 @@ primary key `(member_type, code)`. The 17 rows of 4.3.
 - The guard allows one change only: `is_active` from false to true, and only when `sequence` is greater than every
   active version's (HP409 `AGREEMENT_SEQUENCE`). An active version is never deactivated.
 - Seed: version `1.0`, sequence 1, title "Aggregator Participation Agreement", `effective_on` the file's Lagos day,
-  the hub's text with its placeholders, `requires_reacceptance = true`, `is_active = false` (Q-O6 A).
+  `requires_reacceptance = true`, `is_active = false` (Q-O6 A). The body is the hub's text: the body of the insert in
+  D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql` (main, read at `ed526fb`), between its two
+  `$AGREEMENT$` delimiters, its placeholders included. The hub's text is 12,261 bytes, sha256
+  `5acabaa37c0c09971f31817cf546484a665532e38105b6e412e0d6e0e0229aa5`. It is stored without its final line break,
+  nothing else changed: 12,260 bytes, sha256 `a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899`, the
+  seeded `body_sha256`. **PENDING the owner's three edits** (the legal entity name placeholder, the notice period in
+  12.1, "Draft for Legal Review" on the version line): each changes E2's seed and its sha256.
 
 **`partner.agreement_acceptances`** (append-only)
 
@@ -615,7 +617,7 @@ Unique `(member_id, version)`. No IP address or user agent. PENDING Q-D7 (recomm
 | `entity_type` | text | not null |
 | `entity_id` | uuid | null |
 | `details` | jsonb | not null, default '{}' |
-| `correlation_id` | text | null: `platform.current_correlation_id()` as `partner.record_event` writes it, the same value as the `correlation_id` of the request's `audit.events` rows (null for imported events). A write without a correlation id is refused (6.1), so the two never differ |
+| `correlation_id` | text | null: `platform.current_correlation_id()` as `partner.record_event` writes it, the same value as the `correlation_id` of the request's `audit.events` rows. A write without a correlation id is refused (6.1), so the two never differ |
 | `created_at` | timestamptz | not null |
 
 `correlation_id` lets an investigator go from a partner event to its audit rows: `audit.list_platform_events` filters on
@@ -1084,7 +1086,7 @@ Rules beyond the route tables:
   lock. The invitation is issued with `requested_invitation_id`; the code HMAC is over the body's `email`, normalised.
 - `admin_invitation_resend`: HP404 `MEMBER_NOT_FOUND`; HP409 `ALREADY_ACCEPTED` when the member has an account;
   `requested_email` must equal the member's invitation address (HP412 `VERSION_CONFLICT`, field `email`); HP422
-  `PARENT_NOT_ACTIVE_MASTER` for a field member whose master is inactive (move it first, 15.1 step 6). identity-api
+  `PARENT_NOT_ACTIVE_MASTER` for a field member whose master is inactive (move it first). identity-api
   reads that address first with `partner.admin_member_get` (5.2).
 - `admin_member_create`, `admin_invitation_resend` and `admin_record_payment` return the internal envelope of section
   6 ("Returns"; `admin_record_payment`'s: PENDING Q-D6 (recommended option assumed)).
@@ -1322,7 +1324,9 @@ behind the guard it needs `@FacilityOptional()`, or the guard answers 400 `FACIL
 **Caps** (0115 F, enforced by `invitation_issue`): at most 3 invitation emails per address in 24 h; per inviter
 (account, or member when a master invites) at most 50 pending invitations and 30 sent in 24 h; an inviter's sending
 pauses after 10 undeliverable results (the sum of `undeliverable_count` over its invitations of the last 30 days).
-Over any cap: 429 `INVITE_LIMIT`.
+Over any cap: 429 `INVITE_LIMIT`. The 50 pending does not bind while invitations expire in 24 hours: an invitation
+that has not expired was issued in the last 24 hours, so an inviter never holds more pending invitations than the 30
+it may send in 24 hours. It stays as a backstop.
 
 **Send.** After the command commits, identity-api calls notification-api `partner-invitation` (section 11) with the
 function's `notify` (section 6, "Returns": `recipient`, `memberType`, `invitationId`, `expiresAt`) plus the plaintext
@@ -1372,9 +1376,10 @@ type PaymentRow = { id: string; paymentDate: Day; amountKobo: Kobo; paymentMetho
   serviceName: string; earningKind: 'direct' | 'override'; amountKobo: Kobo }[] };
 ```
 `email` is the linked account's email once linked. `invitationStatus` `locked` is a pending invitation with 5 failed
-attempts; `none` is a member never invited (an import). A master sees its agents' `MemberRow` with `email`, `phone`
-and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail` and `contactPhone` (PENDING Q-D5
-(recommended option assumed)); payments, allocations and commission rows of others never are.
+attempts; `none` is a member never invited (the two sealed QA logins, section 14). A master sees its agents'
+`MemberRow` with `email`, `phone` and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail`
+and `contactPhone` (PENDING Q-D5 (recommended option assumed)); payments, allocations and commission rows of others
+never are.
 
 | Method and path | Code | Request | 2xx response | Function |
 |---|---|---|---|---|
@@ -1614,9 +1619,6 @@ design's `…rule.save` is `admin.partner.rule.create` / `admin.partner.rule.upd
 | `transaction.recorded` | team (no amount) | the lead's member |
 | `commission.created`, `adjustment.recorded` | finance | the beneficiary |
 | `payment.recorded`, `allocation.recorded`, `payment.reversed` | finance | the payee |
-| `import.loaded` | finance | null (admin only) |
-
-Imported hub activity becomes events with `actor_kind 'system'` and `details.imported = true`, scoped by these rules.
 
 ## 13. The agreement gate
 
@@ -1901,3 +1903,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 2 Dec 2026 | Rahman's database answers (comment 7332181513, to the questions in comment 7329913726): Q-R1 to Q-R7 decided at the recommended options with his corrections; every PENDING Q-Rn marker removed (Q-Dn markers kept); no owner decision changed. (1) Q-R1 B with partner HTTP requests audited: no `@NoAudit()` on the product; a request whose actor carries `partner` is a `system` row with the account, action `api.<method>.<path>` and details `{method, route, status, partnerMemberId}`; who writes what; `partner.events.correlation_id` (no index on `audit.events`); E2's audit pins (12.1, 5.2, sections 7 to 9). (2) Q-R2 must-fix: the policy is owner-relative (`(select current_user) = (select pg_get_userbyid(c.relowner) ...)`, exact equality, pinned by md5); E2 to E5 check that `current_user` owns schema `partner`; the rationale is functional; suite and runtime-roles tests (5.1). (3) Q-R3: provisional 0210–0214 for E1–E5 on #258, pending the owner's signature of the final names; neutral DO tags and refusal prefixes; no number in a body, pin or precondition; staging 0164, production read at integration; the shared-object footprint; E1's check compares only EARN's own role rows; the 2026-12-12 VEX and runtime assessment expiry (section 16; section 14 refusals now `earn1e:`). (4) Q-R4: the partner branch is the first step of `CurrentStaffContextService.resolve()`; no platform authority on an earn. actor; the provider-portal switch and maintenance mode close earn.; `PARTNER_NOT_ACTIVE` is a DomainProblem (one `auth.login.refused` row, no lockout count); deactivated mid-session stated; `@PartnerAllowed()` only on `/auth/session` and `/auth/logout`. 8.4 becomes the simpler public route Rahman offered: the account's password plus the acceptance cookie, no session, so the pending-invitation actor and the cookie threading through sign-in, refresh and every request are dropped; an expired cookie answers "Invalid credentials" and counts toward the lockout; function 3 becomes `partner.invitation_email(uuid)` (its only use is 8.4); the cookie path narrows to the invitation routes (section 3, 4.5, 6.2, 8). (5) Q-R5: the partner block at the end of `runtime-grants.sql` keeps release I's file an exact prefix; `partner` out of the schema-wide revokes; a per-file partner block in `runtime-roles.integration.sql`; CREATE OR REPLACE with the same signature; no `to_regprocedure` guards (section 6). (6) Q-R6 must-fix: a member and its account are on the same side, else 403 `ACCOUNT_NOT_ELIGIBLE` with nothing written; the seal is written only in `new_account` mode; CHECK `members_qa_address_ck`; the lead link, reassignment and duplicate check stay within one side (new HP422 `QA_SIDE_MISMATCH`; `duplicate_matches` takes `qa_side`); E5 copies 0151's QA steps; ownership check and md5 pins of 0123's helpers (5.2, 6.1, 6.2, 6.4, 7, 14). (7) Q-R7: the narrower description of what waits on `auth.accounts`; FKs inline in CREATE TABLE; E2 and E3 run outside outreach and onboarding peaks and with no vacuum or analyze on those tables; headers name the waiting writers; the design's "as 0158 does" corrected; no FK on `*_by_account_id` (5.1, section 16). Contract points: (a) L2 widens `PlatformRoleCommandDto`; 4.2 lists what `platform.admin.access` alone gives; E1 pins `admin_change_platform_role` at `887c26b3…`. (b) USAGE: without it the probe raises 42501; granted in E1 and `runtime-grants.sql` to the two roles only; any probe error is absent (section 3, 5.1). (c) Import exception: relaxes only "parent active", keyed on a new immutable `members.source` column (`created_by_account_id` also immutable); step 6 enforced in the database with HP422 `PARENT_NOT_ACTIVE_MASTER` on invite, resend and accept (5.2, 6.2 to 6.4, 15). (d) `workforceSql`: `account_is_partner` checks no actor and reads no `app.*` setting; identity-api re-runs the lookup without the term on 3F000, 42883, 42P01 or 42501 and marks the probe absent; the undo document restarts identity-api with the term off; Health ID and phone sign-in need no term under Q-D9 A, with a suite case (4.5, 16). INTERFACE_CONTRACT and EHR_PLANNED_CONTRACT's EARN-1 entries follow. |
 | 2 Dec 2026 | Fixes after the review of Rahman's answers (no decision changed). (1) 12.1: for a partner actor the interceptor also drops `actorSubject` (and the membership, organization, facility and patient ids), as `AuditService` refuses a `system` row with a subject, and its failure path records `status`; both are code changes beside `actorType()`. (2) 12.1: a request `SecurityGuard` refuses never reaches the interceptor; the guard's `auth.authorization.denied` row for a partner actor follows the same `system` rule (Q-R1 row in section 2 follows). (3) 12.1: `/auth/session` and `/auth/logout` are on the `@AuditFailuresOnly()` auth controller, so only their failures get an interceptor row. (4) 12.1 "Who writes what": `actor_account_id` is null for `partner.invitation.open` and `partner.invitation.send-result`, and `details.partnerMemberId` is left out when no member is known (`not_found`). (5) 4.5: `performLogin`'s refusal branch is widened to admit `PartnerNotActiveProblem`; `isProductGateRefusal` is not widened. (6) Section 3: the 8.4 DTO also checks `partner-invitation`. (7) 6.2: `new_account` mode meets the same-side rule by construction. (8) 6.4: `admin_lead_link` reads the QA organizations through `identity.sealed_qa_ids('organization')`, and the file that creates it makes the ownership check and pins the helpers (6.2). (9) Section 16: no SHARE ROW EXCLUSIVE NOWAIT precedent on `identity.organizations` and `identity.organization_applications` (weaker NOWAIT modes exist). (10) 4.2: `platform.admin.access` alone opens the imported configuration route but lists no row. (11) Section 14 and 6.2: E5's ownership check is stricter than 0151's on purpose, and why. |
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
+| 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E2. (1) Q-O8 A: nothing is imported, and the old hub is retired (section 15 is rewritten with E5's lines). `members.source` is `manual` or `qa_seed`; the insert exception for an inactive parent is gone, so every insert needs an active parent; `import.loaded` leaves the event actions and `admin.partner.import.load` leaves the actions `audit_refusal` takes; the refusals for an agent whose master is inactive stay (2, 5.1, 5.2, 6.4, 9, 12.3). (2) Agreement v1.0 is the hub's text, the body of the insert in D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql`, placeholders included, stored without its final line break and nothing else changed; both sha256s are given (`5acabaa3…` as written, `a6881a5e…` as stored). PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional (intro, 5.2). (3) Invitation caps: the 50 pending does not bind while invitations expire in 24 hours; it stays as a backstop (8.4). |
