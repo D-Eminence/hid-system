@@ -184,7 +184,7 @@ const acceptedMigrations = new Map([
   ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
   // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 (provisional; the next free number
   // when it ships, #258 7480712086), unsigned.
-  ['0186_billing_counter_default.sql', '049758894e154cdbf4e03a4a313f772890169b9f1213eea0604bfe5a08070957'],
+  ['0186_billing_counter_default.sql', 'e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

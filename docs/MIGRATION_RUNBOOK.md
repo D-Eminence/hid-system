@@ -528,6 +528,11 @@ automatic lines and gates on for its facility.
   runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0186 uses the release's file as
   it is.
 - No image rides with it: ehr-api, pharmacy-api and the website call the same functions with the same shapes.
+- One other booked file also replaces `commercial.payment_record`: ADT-1's admission charges (the inpatient sprint's
+  `0172_inpatient_admission_charges.sql`, numbered at integration), which restates the whole body with the old
+  `'cashier'` default, pinned at an earlier BILL-1 body. Whichever ships second re-reads the other and re-pins. If
+  ADT-1 ships first, 0186 stops at its precondition d (nothing applied) and its replacement text and pins are checked
+  against ADT-1's body; if 0186 ships first, ADT-1's body keeps 0186's `default_where_paid` line.
 
 **Undo**, owner-signed and by hand: the exact SQL is in the file's header (a lock step and one block: each body put
 back by the inverse replacement, md5-checked against 0158's and 0160's, and the helper dropped). It writes no row: a

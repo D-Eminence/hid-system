@@ -178,6 +178,16 @@
 -- Ola's order), after release J and lane D's booked files. No service image
 -- or website change rides with it (Lekan's Payment setup already sends what it
 -- preloads).
+-- One other booked file also replaces commercial.payment_record: ADT-1's
+-- admission charges (the inpatient sprint's
+-- 0172_inpatient_admission_charges.sql, numbered at integration), which
+-- restates the whole body, with coalesce(settings.where_paid, 'cashier'),
+-- pinned at an earlier BILL-1 body (6f90a43b...). Whichever of the two ships
+-- second re-reads the other and re-pins. If ADT-1 ships first, 0186 stops at
+-- precondition d, nothing applied, and its replacement text and pins are
+-- checked against ADT-1's body before it ships. If 0186 ships first, ADT-1's
+-- body keeps 0186's default_where_paid line, or it brings back 'cashier' for
+-- every facility with no settings row.
 --
 -- 0. The locks (above), and two marks for this transaction only: that it
 --    holds them (hid.m0186_locked) and the payment settings writes it has
