@@ -93,7 +93,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'list b552b51876dad0b20a039e711aed66e7 | outstanding ef8cc7adf8f88bcecef4f4119885896f | '
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
-       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 3dba5f5cd5efd5fa6cd520c393ddb94f | '
+       'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 9ad722f395a61f722cb8867c18fd8a7d | '
          || 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
@@ -221,7 +221,7 @@ $repoint$;
 select pg_temp.check_case('B1 the two new functions as made: body, language, STABLE or VOLATILE, not SECURITY DEFINER, '
   || 'search_path, the commercial owner''s, signature (the basis answers the bill and whether it joined a visit''s)',
   'commercial.bill_referral(uuid) 8f63b5f82ef8e2e056f95a9057256645 sql s f {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill} all in; '
-  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 3dba5f5cd5efd5fa6cd520c393ddb94f plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
+  || 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text) 9ad722f395a61f722cb8867c18fd8a7d plpgsql v f {"search_path=pg_catalog, pg_temp"} t record {requested_facility,source_value,patient_input,first_line,member_value,key_value,sha_value,bill_id,merged} {i,i,i,i,i,i,i,o,o}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
             proc.proowner = (select nspowner from pg_namespace where nspname = 'commercial'), proc.prorettype::regtype,
@@ -868,6 +868,17 @@ select pg_temp.check_case('C10 malformed: another source, another key, a first l
          'lines', :'b189_one_line'::jsonb), pg_temp.k('c10k'), pg_temp.h('c10k'))) || ' | '
   || pg_temp.basis('c10l', 12, pg_temp.work_id(11), 'lab',
        format('[{"catalogueItemId": "%s", "quantity": 1}]', :'b189_fee')::jsonb) || ' | ' || pg_temp.billed(13));
+-- The first line bills the test once (the hook bills 1): another quantity is refused, nothing billed.
+select pg_temp.work(25, 2, 'lab', 'lab', 'LAB-RFC', 'Referred unpriced panel', 'routine')
+       || ' | ' || pg_temp.basis('c10r', 14, pg_temp.work_id(25), 'lab',
+                     format('[{"catalogueItemId": "%s", "quantity": 7}]', :'b189_manual')::jsonb)
+       || ' | ' || pg_temp.billed(25) as b189_c10_seven \gset
+select pg_temp.basis('c10s', 14, pg_temp.work_id(25), 'lab', :'b189_one_line'::jsonb) as b189_c10_one \gset
+select pg_temp.check_case('C10 the first line bills the test once: quantity 7 refused, nothing billed; quantity 1 bills it',
+  'ok | HB400 VALIDATION_FAILED {"field": "lines"} | not billed | ok | lab own-bill 2 line lab | 1 x 200000',
+  :'b189_c10_seven' || ' | ' || :'b189_c10_one' || ' | ' || pg_temp.billed(25)
+  || ' | ' || (select line.quantity || ' x ' || line.unit_kobo from commercial.bill_lines line
+                where line.work_item_id = pg_temp.work_id(25) and not line.cancelled));
 select pg_temp.check_case('C10 a member without billing.bill.create (the administrator): refused as BILL-1 refuses',
   'HB403 BILLING_NOT_ALLOWED', pg_temp.basis('c10m', 11, pg_temp.work_id(10), 'lab', :'b189_one_line'::jsonb));
 select pg_temp.check_case('C10 a replay answers the same bill', 'ok true same bill',

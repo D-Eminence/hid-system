@@ -89,8 +89,9 @@
 --    key_value text, sha_value text, out bill_id uuid, out merged boolean),
 --    bill_create's basis {"labWorkItemId": ...} (R4): on a lab bill only (else HB400
 --    VALIDATION_FAILED, field source), that one key and a uuid (else field
---    patient); the first line a lab test of the price list (else field
---    lines). Then, under an advisory lock on the work item (one bill per
+--    patient); the first line a lab test of the price list, quantity 1 (it
+--    bills the test once; else field lines; which lab test is the lab's
+--    choice, as the test's code may be one it does not price). Then, under an advisory lock on the work item (one bill per
 --    test): a work item referred here (its route) only while its referral is
 --    open (else HB409 REFERRAL_CLOSED), or this facility's own (0133's
 --    identity.own_work_patients, one row per own work item, read as its
@@ -595,7 +596,7 @@ begin
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
-      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '3dba5f5cd5efd5fa6cd520c393ddb94f', 'plpgsql', 'v', false),
+      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '9ad722f395a61f722cb8867c18fd8a7d', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
@@ -974,11 +975,11 @@ begin
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "patient"}';
   end if;
   work_value := (patient_input->>'labWorkItemId')::uuid;
-  -- The first line bills the test, so it is a lab test (bill_line_put refuses an item that is not this facility's
-  -- active one).
+  -- The first line bills the test once, so it is a lab test, quantity 1 (bill_line_put refuses an item that is not
+  -- this facility's active one). Which lab test is the lab's choice: the test's code may be one it does not price.
   select item.kind into item_kind from commercial.catalogue_items item
    where item.id = (first_line->>'catalogueItemId')::uuid and item.facility_id = requested_facility;
-  if item_kind is not null and item_kind <> 'lab_test' then
+  if (item_kind is not null and item_kind <> 'lab_test') or (first_line->>'quantity')::numeric is distinct from 1 then
     raise exception using errcode = 'HB400', message = 'VALIDATION_FAILED', detail = '{"field": "lines"}';
   end if;
   -- One bill per test: two requests for the same work item take turns here.
@@ -1032,9 +1033,8 @@ begin
     bill_id := commercial.bill_new(requested_facility, case when entry_value is null then 'lab' else 'visit' end,
       patient_value, entry_value, null, false, member_value, key_value, sha_value);
   end if;
-  perform commercial.bill_line_put(bill_id, (first_line->>'catalogueItemId')::uuid,
-    (first_line->>'quantity')::numeric::integer, 'lab', 'lab', work_value, false, null, member_value, key_value,
-    sha_value);
+  perform commercial.bill_line_put(bill_id, (first_line->>'catalogueItemId')::uuid, 1, 'lab', 'lab', work_value, false,
+    null, member_value, key_value, sha_value);
   -- A referred test the referrer marked other than routine (urgent, asap or stat) never waits for payment: its own bill
   -- is deferred, as triage defers a visit's; on a visit's bill the gate lets the test go ahead by its priority (R9),
   -- and the visit's other charges are not deferred with it.
