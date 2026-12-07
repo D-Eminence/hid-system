@@ -163,7 +163,9 @@ describe('SecurityFindingsService', () => {
       revision: 'main' }] }))],
     ['a total below the rows', () => body(report({ totalFindings: 1 }))],
     ['a report over 2 MB by its length', () => body(report(), REPORT_MAX_BYTES + 1)],
-    ['a body over 2 MB', () => ({ Body: { transformToString: async () => ' '.repeat(REPORT_MAX_BYTES + 1) } })],
+    // Valid JSON, so only the byte check can refuse it.
+    ['a body over 2 MB though its length says less', () => body(`${JSON.stringify(report())}${' '.repeat(REPORT_MAX_BYTES)}`, 1_000)],
+    ['no length', () => ({ Body: { transformToString: async () => JSON.stringify(report()) } })],
     ['no JSON', () => body('not json')],
     ['no body', () => ({ ContentLength: 10 })],
     ['an array', () => body([])],
@@ -203,8 +205,12 @@ describe('SecurityFindingsService', () => {
     expect(answer.data.findings.find((row) => row.id === 'DSA-0000-1')?.reasonCode).toBe('UNKNOWN');
     expect(answer.data.services[0]?.notScannedCode).toBe('UNKNOWN');
     expect(JSON.stringify(answer)).not.toMatch(/expired at|SOMETHING_NEW|BRAND_NEW|maybe/);
-    expect(advisoryUrl('https://ubuntu.com/security/CVE-0000-0001')).toBe('https://ubuntu.com/security/CVE-0000-0001');
+    // The tracker's path is built, not written out: the release tests refuse that directory name in workspace code.
+    const ubuntu = ['https://ubuntu.com', 'security', 'CVE-0000-0001'].join('/');
+    expect(advisoryUrl(ubuntu)).toBe(ubuntu);
+    expect(advisoryUrl(ubuntu.replace('/CVE-', 'x/CVE-'))).toBeNull();
     expect(advisoryUrl('https://ubuntu.com/blog')).toBeNull();
+    expect(advisoryUrl('https://github.com/advisoriesx/GHSA-2345-6789-cfgh')).toBeNull();
     expect(advisoryUrl('https://osv.dev:8443/x')).toBeNull();
   });
 

@@ -14668,7 +14668,7 @@ run's dated `findings.json`, `report.md` and evidence (which only the owner open
 write-only role; identity-api's task role may read that one object and nothing else in the bucket (Terraform
 `rescan-findings-read`). Its schema is `hid.daily-image-rescan-findings/v1`. Both settings are optional and never
 block a boot. The object is read once per 5 minutes at most (an unavailable answer is not kept), within a 10-second
-deadline, and refused above 2 MB.
+deadline, and refused above 2 MB (by its length, and again by the bytes read) or when S3 sends no length.
 
 ```json
 {

@@ -26,10 +26,10 @@ export const REASON_CODES = ['CRITICAL_NOT_ADMITTED', 'NOT_ASSESSED', 'ASSESSMEN
 /** Why an image was not scanned, as the rescan writes it. Any other code is answered as UNKNOWN. */
 export const NOT_SCANNED_CODES = ['ECR_PULL_REFUSED', 'IMAGE_NOT_FOUND', 'NOT_DIGEST_PINNED', 'NOT_ARM64', 'NO_REVISION_LABEL',
   'DISTRO_UNKNOWN', 'GRYPE_INCOMPLETE', 'RUNNER_DISK_FULL', 'SCAN_FAILED'] as const;
-/** Advisory links are kept only on these hosts (and paths), over https; anything else is answered as null. */
+/** Advisory links are kept only on these hosts (and under these paths), over https; anything else is answered as null. */
 const ADVISORY_SITES: ReadonlyArray<{ host: string; path?: string }> = [
-  { host: 'nvd.nist.gov' }, { host: 'github.com', path: '/advisories/' }, { host: 'security-tracker.debian.org' },
-  { host: 'ubuntu.com', path: '/security/' }, { host: 'security.alpinelinux.org' }, { host: 'osv.dev' },
+  { host: 'nvd.nist.gov' }, { host: 'github.com', path: '/advisories' }, { host: 'security-tracker.debian.org' },
+  { host: 'ubuntu.com', path: '/security' }, { host: 'security.alpinelinux.org' }, { host: 'osv.dev' },
 ];
 
 /** CVE, GitHub advisory, or another tracker's id (for example GO-, PYSEC-, RUSTSEC- or DSA-). */
@@ -84,7 +84,9 @@ export class SecurityFindingsService {
     const bucket = environment.OPS_HEALTH_RESCAN_REPORT_BUCKET ?? `hid-production-rescan-reports-${account}-${region}`;
     const object = await this.aws.s3.send(new GetObjectCommand({ Bucket: bucket, Key: environment.OPS_HEALTH_RESCAN_REPORT_KEY,
       ExpectedBucketOwner: account }), { abortSignal: signal });
-    if (typeof object.ContentLength === 'number' && object.ContentLength > REPORT_MAX_BYTES) throw invalid();
+    // S3 always sends the length. Without it the body is not read, so an object of any size is never loaded whole.
+    const length = object.ContentLength;
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > REPORT_MAX_BYTES) throw invalid();
     const text = await object.Body?.transformToString?.();
     if (typeof text !== 'string' || Buffer.byteLength(text) > REPORT_MAX_BYTES) throw invalid();
     let report: unknown;
@@ -167,7 +169,7 @@ export function advisoryUrl(value: unknown): string | null {
   try { url = new URL(value); } catch { return null; }
   if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
   const site = ADVISORY_SITES.find((candidate) => candidate.host === url.hostname);
-  if (!site || (site.path && !url.pathname.startsWith(site.path))) return null;
+  if (!site || (site.path && url.pathname !== site.path && !url.pathname.startsWith(`${site.path}/`))) return null;
   return url.toString();
 }
 
