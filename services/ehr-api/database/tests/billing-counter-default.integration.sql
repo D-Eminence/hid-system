@@ -47,7 +47,9 @@
 --      preconditions refuse, nothing applied (each body pinned or relied on
 --      changed, the replaced bodies' settings or grants changed, 0126
 --      missing, organization_id not a uuid, the owner unable to execute the
---      kinds, the applier not the owner, and both half states); with every
+--      kinds, the applier not the owner, and both half states), and a
+--      payment settings row written while it runs (an event trigger stands
+--      in for one) is refused by its post-check; with every
 --      precondition met it applies, writes no settings row, and answers
 --      counter again; a second run answers "0186: already applied", and a run
 --      after a change to what it made answers "not in the reviewed state".
@@ -790,6 +792,39 @@ do $t$ begin execute replace(pg_get_functiondef('commercial.payment_record(uuid,
 \set QUIET off
 :refused
 reset role;
+-- A payment settings row written while the file runs, which it must never do (a settings row switches 0162's hooks
+-- on): an event trigger stands in for such a write and updates the saved pharmacy's row (C3) once the new function is
+-- made. Every precondition holds and steps 2 and 3 run; step 4's post-check refuses, nothing applied. An event trigger
+-- needs a superuser, as the rehearsal's session is (it runs this folder as its cluster's superuser on each copy);
+-- elsewhere the case says it did not run.
+\set b186_name 'D2 a payment settings row written while it runs'
+\set b186_expected '55000 0186: a payment settings row was written; it must write none'
+select rolsuper as b186_session_super from pg_roles where rolname = session_user \gset
+\if :b186_session_super
+:tamper
+create function public.b186_settings_written() returns event_trigger language plpgsql security definer
+  set search_path = pg_catalog, pg_temp as $f$
+begin
+  if exists (select 1 from pg_event_trigger_ddl_commands() command
+              where command.objid = to_regprocedure('commercial.default_where_paid(uuid)')) then
+    update commercial.payment_settings set receipt_footer = receipt_footer
+     where facility_id = 'b1860002-0000-4000-8000-000000000014';
+  end if;
+end
+$f$;
+create event trigger b186_settings_written on ddl_command_end when tag in ('CREATE FUNCTION')
+  execute function public.b186_settings_written();
+:run_as_owner
+\set ON_ERROR_STOP off
+:run0186
+\set ON_ERROR_STOP on
+\set QUIET off
+:refused
+reset role;
+\else
+\echo '0186 suite: this session is not a superuser, so the event trigger of "D2 a payment settings row written while it runs" is not made'
+select pg_temp.note(:'b186_d', :'b186_name', 'not run: no superuser', 'not run: no superuser') as b186_d \gset
+\endif
 
 -- D3. With every precondition met it applies, writes no settings row, and answers counter again.
 select count(*) as b186_rows_before from commercial.payment_settings \gset

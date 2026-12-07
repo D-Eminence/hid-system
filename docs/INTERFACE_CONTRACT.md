@@ -14000,7 +14000,7 @@ shape, code, grant or service changes; `runtime-grants.sql` has no 0186 block. 0
 `commercial.default_where_paid(facility)` and recreates `commercial.settings_json` and `commercial.payment_record` from
 their definitions with one replacement each (md5 pinned before and after), holding only ACCESS SHARE on the four
 tables those bodies open when made. Its suite is `services/ehr-api/database/tests/billing-counter-default.integration.sql`
-(60 cases); its busy refusals and header undo are checked in `services/ehr-api/scripts/dry-run-attempts.test.mjs`;
+(61 cases); its busy refusals and header undo are checked in `services/ehr-api/scripts/dry-run-attempts.test.mjs`;
 `services/ehr-api/scripts/billing-counter-default-one-transaction.test.mjs` (against a disposable server, as
 `prescription-refills-busy.test.mjs`) runs it under plain `psql -f`, outside one transaction: it refuses at each step
 and leaves nothing outside the session's `pg_temp`, with or without `ON_ERROR_STOP`, and then applies with
