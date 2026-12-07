@@ -274,4 +274,24 @@ describeRehearsal('lab-api audit rows on PostgreSQL as hid_lab_api_runtime (#258
     expect(await stored('lab-pg-chat-known')).toEqual([expect.objectContaining({ outcome: 'failure', patient_id: knownPatient,
       details: expect.not.objectContaining({ requestedPatientId: expect.anything() }) })]);
   });
+
+  it('keeps a denied progress row for a body patient id that is no patient inside the caller\'s transaction (review F4)', async () => {
+    const denied = (correlationId: string, patientId: string) => ({ correlationId, actorType: 'staff' as const,
+      actorSubject: 'synthetic:lab-pg-member', actorAccountId: staffAccountId, actorMembershipId: membershipId, organizationId, facilityId,
+      patientId, action: 'lab.work-item.progress.read', resourceType: 'lab-work-item-collection', resourceId: facilityId,
+      outcome: 'denied' as const, purposeOfUse: 'direct-care', details: { requestedCount: 1, reason: 'identity_refusal' },
+      sourceSystem: 'lab-api' });
+    const audit = app.get(AuditService);
+    await client.query('savepoint lab_pg_progress');
+    await client.query('set local role hid_lab_api_runtime');
+    await audit.recordRequestedPatientWithClient(client, denied('lab-pg-progress-unknown', unknownPatient));
+    // The transaction is still good: the next row in it is written.
+    await audit.recordRequestedPatientWithClient(client, denied('lab-pg-progress-known', knownPatient));
+    await client.query('reset role');
+    await client.query('release savepoint lab_pg_progress');
+    expect(await stored('lab-pg-progress-unknown')).toEqual([expect.objectContaining({ actor_type: 'staff', outcome: 'denied',
+      patient_id: null, facility_id: facilityId, details: { requestedCount: 1, reason: 'identity_refusal', requestedPatientId: unknownPatient } })]);
+    expect(await stored('lab-pg-progress-known')).toEqual([expect.objectContaining({ patient_id: knownPatient,
+      details: { requestedCount: 1, reason: 'identity_refusal' } })]);
+  });
 });

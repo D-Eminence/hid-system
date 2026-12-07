@@ -63,7 +63,8 @@ function harness(rowsByPatient: Record<string, Row[]>, decide: Decide = (patient
   const identity = { authorize: jest.fn(async (patientId: string, _scope: string, _purpose: string,
     _context: DataAccessContext, options?: { signal?: AbortSignal }) =>
     decide(patientId, options?.signal as AbortSignal)) };
-  const audit = { recordWithClient: jest.fn() };
+  const auditRowWithClient = jest.fn();
+  const audit = { recordWithClient: auditRowWithClient, recordRequestedPatientWithClient: auditRowWithClient };
   const service = new LabWorkItemProgressService(database as never, identity as never, audit as never);
   return { service, query, database, identity, audit };
 }
@@ -500,7 +501,10 @@ describe('POST lab/work-items/progress/batch: lab-api\'s own Identity audit', ()
         () => reject(new DomainProblem(503, 'IDENTITY_SERVICE_UNAVAILABLE',
           'Identity authorization service is unavailable')), { once: true }));
     }), lookupExactHid: jest.fn(), consentStatus: jest.fn() };
-    const audit = { record: jest.fn(), recordWithClient: jest.fn() };
+    const auditRow = jest.fn();
+    const auditRowWithClient = jest.fn();
+    const audit = { record: auditRow, recordRequestedPatient: auditRow, recordWithClient: auditRowWithClient,
+      recordRequestedPatientWithClient: auditRowWithClient };
     const query = jest.fn(async () => ({ rows: [] }));
     const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
       operation({ query })) };

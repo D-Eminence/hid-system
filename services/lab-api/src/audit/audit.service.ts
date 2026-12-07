@@ -76,13 +76,36 @@ export class AuditService {
       await this.insert(event);
       return;
     } catch (error) {
-      if (!event.patientId || !isDatabaseError(error) || error.code !== '23503'
-        || (error as { constraint?: unknown }).constraint !== 'events_patient_id_fkey') {
+      if (!event.patientId || !isUnknownPatient(error)) {
         throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
       }
     }
-    await this.record({ ...event, patientId: undefined,
-      details: { ...(event.details ?? {}), requestedPatientId: event.patientId } });
+    await this.record(withoutRequestedPatient(event));
+  }
+
+  /**
+   * As recordRequestedPatient, in the caller's transaction (#258, the review
+   * of 7432011384's fix, F4): a row naming a patient id the request gave, such
+   * as ORD-3's denied progress reads, runs in a savepoint, so audit.events
+   * refusing that id as no patient rolls back only that insert, and the row
+   * is written again with no patientId and the id in
+   * details.requestedPatientId. Any other failure is thrown as
+   * recordWithClient throws it, and the transaction fails as before.
+   */
+  async recordRequestedPatientWithClient(client: PoolClient, event: AuditEventInput): Promise<void> {
+    if (!event.patientId) return this.recordWithClient(client, event);
+    this.assertActorFacility(event);
+    await client.query('savepoint lab_audit_requested_patient');
+    try {
+      await this.recordWithClient(client, event);
+    } catch (error) {
+      if (!isUnknownPatient(error)) throw error;
+      await client.query('rollback to savepoint lab_audit_requested_patient');
+      await client.query('release savepoint lab_audit_requested_patient');
+      await this.recordWithClient(client, withoutRequestedPatient(event));
+      return;
+    }
+    await client.query('release savepoint lab_audit_requested_patient');
   }
 
   private async insert(event: AuditEventInput): Promise<void> {
@@ -206,6 +229,17 @@ export class AuditService {
       throw new ServiceUnavailableException('A staff subject cannot be recorded as a system actor');
     }
   }
+}
+
+/** audit.events refusing a row's patient_id as no patient (23503 on events_patient_id_fkey). */
+function isUnknownPatient(error: unknown): boolean {
+  return isDatabaseError(error) && error.code === '23503'
+    && (error as { constraint?: unknown }).constraint === 'events_patient_id_fkey';
+}
+
+/** The row again with no patientId, the id the request named in details.requestedPatientId. */
+function withoutRequestedPatient(event: AuditEventInput): AuditEventInput {
+  return { ...event, patientId: undefined, details: { ...(event.details ?? {}), requestedPatientId: event.patientId } };
 }
 
 function isDatabaseError(value: unknown): value is { code: string } {
