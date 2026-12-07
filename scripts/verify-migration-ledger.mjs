@@ -182,6 +182,8 @@ const acceptedMigrations = new Map([
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
   ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  // The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec), provisional 0209 (#258), unsigned.
+  ['0209_platform_role_no_self_change.sql', '385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

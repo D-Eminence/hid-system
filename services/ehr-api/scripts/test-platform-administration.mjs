@@ -76,7 +76,8 @@ try {
   await expectDeny('delete from audit.events');
   await expectDeny('select * from ehr.encounters');
   await expectDeny('select * from auth.admin_transition_account($1,2,\'disabled\',\'Cannot remove the final administrator\',\'last-admin-disable\',$2)',[account,'a'.repeat(64)],'23514');
-  await expectDeny('select * from auth.admin_change_platform_role($1,2,\'platform_super_admin\',\'revoke\',\'Cannot revoke the final administrator\',\'last-admin-revoke\',$2)',[account,'a'.repeat(64)],'23514');
+  // The bound account revokes its own role: the no-self-grant rule refuses it (42501) before the last-admin guard.
+  await expectDeny('select * from auth.admin_change_platform_role($1,2,\'platform_super_admin\',\'revoke\',\'Cannot revoke the final administrator\',\'last-admin-revoke\',$2)',[account,'a'.repeat(64)],'42501');
   // A second real platform-only administrator is a reachable admin path.
   await admin.query(`insert into auth.account_roles(id,account_id,role_code,scope_type,grant_reason)
     values(gen_random_uuid(),$1,'platform_super_admin','platform','Synthetic second administrator')`,[other]);
