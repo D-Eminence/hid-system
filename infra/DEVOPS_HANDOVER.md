@@ -1715,12 +1715,12 @@ same plan; stop and report any other change to these resources.
 
 #### Order and checks
 
-1. Apply 1 is the tree at the parent of the last commit (the commit before
-   "Production: event-dispatcher leaves Sentry") of
-   `feature/ops-health-alarms`: every commit of this branch but the last,
-   with `sentry_dsns` unchanged. Check out that commit by its hash and plan
-   it; do not plan the branch head, which carries apply 2 and apply 3
-   (step 6). That commit is
+1. Apply 1 is the tree at the parent of the commit "Production:
+   event-dispatcher leaves Sentry" of `feature/ops-health-alarms`: every
+   commit of this branch before apply 2 and apply 3, with `sentry_dsns`
+   unchanged. Check out that commit by its hash and plan it; do not plan the
+   branch head, which carries apply 2, a merge of dev and apply 3 (step 6).
+   That commit is
    `36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3` ("Handover: apply 1 is the
    parent of the last commit; rescan needs #398 first"). If the branch is
    rebuilt (dev merged in again), read it afresh: the parent of `git log -1
@@ -1798,13 +1798,20 @@ same plan; stop and report any other change to these resources.
    written). The rescan's report step (the #398 branch,
    `feature/rescan-status-to-aws`) must be on `staging-novu-ci-20261005`
    first; without it no run writes a report.
-   - Expected plan (apply 3): in `module.application`,
-     `aws_s3_bucket.rescan_reports[0]` and its ownership controls, public
-     access block, versioning, encryption, lifecycle and policy, and the
-     role policies `rescan_report_writer[0]` (`rescan-report-write`) and
-     `identity_rescan_findings_read[0]` (`rescan-findings-read`): 9 to add,
-     nothing changed or destroyed. Stop and report anything else to these
-     resources.
+   - The branch head also carries dev as merged into this branch before
+     apply 3, which includes #405 (stage 5 document-scan tag enforcement,
+     `document_scan_enforce_tags = true`). Apply #405 from dev first, as
+     its own step after its stage 4 check (see "Stage 5" above), so that
+     this plan holds apply 3 only. If it has not been applied, this plan
+     also updates `module.data.aws_s3_bucket_policy.documents[0]`: stop, and
+     do not apply stage 5 as part of apply 3.
+   - Expected plan (apply 3), with #405 already applied: in
+     `module.application`, `aws_s3_bucket.rescan_reports[0]` and its
+     ownership controls, public access block, versioning, encryption,
+     lifecycle and policy, and the role policies `rescan_report_writer[0]`
+     (`rescan-report-write`) and `identity_rescan_findings_read[0]`
+     (`rescan-findings-read`): 9 to add, nothing changed or destroyed. Stop
+     and report anything else.
    - After the apply, set the variable (the bucket name is not a secret,
      but the job never prints it):
 
@@ -1843,7 +1850,8 @@ same plan; stop and report any other change to these resources.
      reports expire after 90 days. Do not revert the commit to remove it:
      without the resource block `prevent_destroy` no longer applies, and the
      delete fails while the bucket holds objects. Removing the bucket, and
-     with it the two grants, is a separate owner decision: empty it first.
+     with it the two grants, is a separate owner decision: see "Rollback"
+     below.
 7. Visits: in Cloudflare create an API token with Account Analytics Read only,
    then `aws secretsmanager put-secret-value --secret-id
    /hid/production/cloudflare-analytics-read --secret-string <token>` (plain
@@ -1857,13 +1865,35 @@ same plan; stop and report any other change to these resources.
    dashboard (it sends page addresses, including record ids, to Cloudflare);
    keep it only on `healthidentitydirectory.com`.
 
-Rollback: revert this branch's commits on dev and apply. The alarms, rule,
-subscription, grants and statements go; the parameter and the secret are
-deleted (the secret after its 30-day recovery window).
+Rollback before apply 3: revert this branch's commits on dev and apply. The
+alarms, rule, subscription, grants and statements go; the parameter and the
+secret are deleted (the secret after its 30-day recovery window).
 Apply 2 alone is rolled back by putting `event-dispatcher` back into
 `sentry_dsns` and applying (a new task definition revision with the DSN).
-Apply 3 is rolled back as step 6 says, never by a revert: leave its commit
-in place when reverting the others, so the bucket and its reports stay.
+
+Rollback after apply 3: a plain revert of this branch no longer works,
+whichever way it is done. `rescan_reports.tf` needs the operations-health
+gate and the writer role from `ops_status.tf`, which this branch adds, so
+reverting the other commits and keeping apply 3 fails `terraform validate`.
+Turning the gate off leaves the bucket's resource block with no instance,
+and `prevent_destroy` stops the plan. Reverting every commit, apply 3
+included, makes the apply delete the bucket, which fails part-way through
+the apply while the bucket holds objects (`force_destroy = false`). Choose
+one:
+
+- Keep the report store. Leave `ops_status.tf`, the writer role and
+  `rescan_reports.tf` in place, and roll back the rest by targeted changes
+  in new commits: apply 2 as above, and an alarm, rule or subscription by
+  removing it. Apply 3 alone is rolled back as step 6 says.
+- Remove everything, as an owner decision, in this order. Delete the
+  variables `RESCAN_REPORT_BUCKET` and `RESCAN_STATUS_ROLE_ARN` (`gh
+  variable delete`), so no run writes to AWS; the workflow skips both steps.
+  Empty `hid-production-rescan-reports-659225405023-eu-west-1` in the S3
+  console (Empty deletes every version and delete marker); the reports are
+  gone for good. Then revert this branch's commits on dev, apply 3 included,
+  and apply. `prevent_destroy` protects only a resource block that is still
+  in the configuration, so the plan destroys the emptied bucket with the
+  rest.
 
 ## 5. Build flow and deployment controls
 

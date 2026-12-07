@@ -66,7 +66,9 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "rescan_reports" {
 }
 
 # Dated reports are kept 90 days. Earlier versions of reports/latest.json
-# are kept 30 days, to compare runs or check that one was overwritten.
+# are kept 30 days, to compare runs or check that one was overwritten. On a
+# versioned bucket each expired dated report leaves a delete marker; the last
+# rule removes it once no version is left under it.
 resource "aws_s3_bucket_lifecycle_configuration" "rescan_reports" {
   count  = local.rescan_reports_enabled ? 1 : 0
   bucket = aws_s3_bucket.rescan_reports[0].id
@@ -102,6 +104,17 @@ resource "aws_s3_bucket_lifecycle_configuration" "rescan_reports" {
     filter {}
     abort_incomplete_multipart_upload {
       days_after_initiation = 1
+    }
+  }
+
+  rule {
+    id     = "daily-delete-markers"
+    status = "Enabled"
+    filter {
+      prefix = local.rescan_report_daily
+    }
+    expiration {
+      expired_object_delete_marker = true
     }
   }
 
@@ -202,6 +215,7 @@ output "rescan_report_store" {
       status               = rule.status
       prefix               = try(one(rule.filter).prefix, null)
       expiration_days      = try(one(rule.expiration).days, null)
+      delete_markers       = try(one(rule.expiration).expired_object_delete_marker, null)
       noncurrent_days      = try(one(rule.noncurrent_version_expiration).noncurrent_days, null)
       abort_multipart_days = try(one(rule.abort_incomplete_multipart_upload).days_after_initiation, null)
     }]

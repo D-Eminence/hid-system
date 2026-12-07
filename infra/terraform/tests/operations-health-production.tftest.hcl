@@ -332,7 +332,7 @@ run "rescan_reports_bucket_is_private_and_encrypted" {
 
   assert {
     condition = (
-      [for rule in module.application.rescan_report_store.lifecycle : rule.id] == ["daily-90d", "latest-history", "abort-mpu"] &&
+      [for rule in module.application.rescan_report_store.lifecycle : rule.id] == ["daily-90d", "latest-history", "abort-mpu", "daily-delete-markers"] &&
       alltrue([for rule in module.application.rescan_report_store.lifecycle : rule.status == "Enabled"]) &&
       module.application.rescan_report_store.lifecycle[0].prefix == "reports/daily/" &&
       module.application.rescan_report_store.lifecycle[0].expiration_days == 90 &&
@@ -341,25 +341,38 @@ run "rescan_reports_bucket_is_private_and_encrypted" {
       module.application.rescan_report_store.lifecycle[1].expiration_days == null &&
       module.application.rescan_report_store.lifecycle[1].noncurrent_days == 30 &&
       module.application.rescan_report_store.lifecycle[2].abort_multipart_days == 1 &&
-      module.application.rescan_report_store.lifecycle[2].expiration_days == null
+      module.application.rescan_report_store.lifecycle[2].expiration_days == null &&
+      module.application.rescan_report_store.lifecycle[3].prefix == "reports/daily/" &&
+      module.application.rescan_report_store.lifecycle[3].delete_markers == true
     )
-    error_message = "Dated reports expire after 90 days, earlier versions of reports/latest.json after 30, and unfinished uploads after 1."
+    error_message = "Dated reports expire after 90 days, earlier versions of reports/latest.json after 30, unfinished uploads after 1, and the delete markers expired dated reports leave are removed."
   }
 
   assert {
     condition = (
       [for statement in module.application.rescan_report_store.policy.Statement : statement.Sid] == ["DenyInsecureTransport", "RequireKmsWrites", "RequireReportKey", "ImmutableDailyReports", "DenyReadToWriters"] &&
-      alltrue([for statement in module.application.rescan_report_store.policy.Statement : statement.Effect == "Deny" && statement.Principal == "*" && !can(statement.NotPrincipal)]) &&
+      alltrue([for statement in module.application.rescan_report_store.policy.Statement : statement.Effect == "Deny" && statement.Principal == "*" && !can(statement.NotPrincipal) && !can(statement.NotAction) && !can(statement.NotResource)]) &&
+      module.application.rescan_report_store.policy.Statement[0].Action == "s3:*" &&
+      module.application.rescan_report_store.policy.Statement[0].Resource == [
+        "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1",
+        "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/*",
+      ] &&
+      module.application.rescan_report_store.policy.Statement[0].Condition == { Bool = { "aws:SecureTransport" = "false" } } &&
+      alltrue([for statement in slice(module.application.rescan_report_store.policy.Statement, 1, 4) : statement.Action == "s3:PutObject"]) &&
+      module.application.rescan_report_store.policy.Statement[1].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/*" &&
+      module.application.rescan_report_store.policy.Statement[1].Condition == { StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" } } &&
+      module.application.rescan_report_store.policy.Statement[2].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/*" &&
       module.application.rescan_report_store.policy.Statement[2].Condition == { StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" } } &&
       module.application.rescan_report_store.policy.Statement[3].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/reports/daily/*" &&
       module.application.rescan_report_store.policy.Statement[3].Condition == { StringNotEquals = { "s3:if-none-match" = "*" } } &&
       module.application.rescan_report_store.policy.Statement[4].Action == "s3:GetObject*" &&
+      module.application.rescan_report_store.policy.Statement[4].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/*" &&
       module.application.rescan_report_store.policy.Statement[4].Condition == { ArnEquals = { "aws:PrincipalArn" = [
         "arn:aws:iam::659225405023:role/hid-production-rescan-status-writer",
         "arn:aws:iam::659225405023:role/hid-staging-github-release-read",
       ] } }
     )
-    error_message = "The bucket policy only denies: plain HTTP, writes without the release key, overwriting a dated report, and reads by the two GitHub roles."
+    error_message = "The bucket policy only denies: plain HTTP to the bucket and its objects, writes without aws:kms or without the release key, overwriting a dated report, and reads of any object by the two GitHub roles."
   }
 }
 

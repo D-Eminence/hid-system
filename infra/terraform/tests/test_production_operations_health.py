@@ -171,6 +171,27 @@ class Handover(unittest.TestCase):
         self.assertIn("gh variable delete RESCAN_REPORT_BUCKET", step)
         plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
         self.assertNotIn("rescan_reports", plan)
+        # The head carries the dev merge: #405 is applied first, not inside apply 3.
+        self.assertIn("#405", step)
+        self.assertIn("module.data.aws_s3_bucket_policy.documents[0]", step)
+        # Apply 1 is named by the apply 2 commit, not by the branch head.
+        first = order[order.index("1. Apply 1"):order.index("2. Prove delivery")]
+        self.assertIn('parent of the commit "Production:\n   event-dispatcher leaves Sentry"', first)
+        self.assertIn("before apply 2 and apply 3", first)
+        self.assertNotIn("but the last", first)
+
+    def test_rollback_after_apply_3_is_not_a_plain_revert(self):
+        text = HANDOVER.read_text()
+        section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
+        rollback = section[section.index("Rollback after apply 3"):]
+        self.assertIn("a plain revert of this branch no longer works", rollback)
+        self.assertNotIn("leave its commit\nin place when reverting the others", section)
+        # Removing everything: stop the writes, empty the bucket, then revert all.
+        stop = rollback.index("`RESCAN_REPORT_BUCKET` and `RESCAN_STATUS_ROLE_ARN`")
+        empty = rollback.index("Empty `hid-production-rescan-reports-659225405023-eu-west-1`")
+        revert = rollback.index("Then revert this branch's commits on dev, apply 3 included")
+        self.assertLess(stop, empty)
+        self.assertLess(empty, revert)
 
     def test_sentry_removal_waits_for_delivery_proof(self):
         text = HANDOVER.read_text()
