@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { resolveDevelopmentPorts } from './ports.mjs'
-import { dockerfileInstructions, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
+import { dockerfileInstructions, nodeBuildImage, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 
@@ -318,7 +318,8 @@ const dockerContracts = new Map([
 ])
 for (const [directory, command] of dockerContracts) {
   const dockerfile = await readFile(join(repository, 'services', directory, 'Dockerfile'), 'utf8')
-  assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/)
+  assert.ok(dockerfileInstructions(directory, dockerfile).some(each => each.text === `FROM ${nodeBuildImage} AS build`),
+    `${directory} Dockerfile must build on the pinned ${nodeBuildImage}`)
   assert.match(dockerfile, /npm ci/)
   // Q304 A: the final runtime is the reviewed node-runtime base (pinned Distroless Node
   // less libssl3t64, libzstd1 and zlib1g); verify-node-runtime-base.mjs holds it exactly.
