@@ -259,6 +259,19 @@ try {
       text_value='Hb SC' where ${labResult}`),true,'An Hb genotype in a value is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`),true,
       'A test with no code is withheld');
+    // Ola's calls for round 2 (#258, 7496653943): the unit and the reference range are read like the value's text; a
+    // name with tone marks, precomposed or typed apart (NFD), is read in PostgreSQL as written; "determined" is shown.
+    assert.equal(await withheldIf(`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labResult}`),true,
+      'A unit that names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labResult}`),true,
+      'A reference range that names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set unit='x10^9/L',reference_range='Male 13-17, female 12-15'
+      where ${labResult}`),false,'An ordinary unit and reference range are shown');
+    for(const name of ['Àrùn kògbóògùn','Àrùn kògbóògùn'.normalize('NFD'),'Kànjàmáù test'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A name with tone marks is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Blood group could not be determined' where ${labResult}`),false,'An everyday "determined" in a value is shown');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -300,9 +313,13 @@ try {
     insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,null,null,'Synthetic name-only investigation','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kogboogun','Àrùn kògbóògùn test','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
   // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
-  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark.
+  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark,
+  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test".
   const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
   const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
     client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
@@ -346,7 +363,7 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, name and no code'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});
