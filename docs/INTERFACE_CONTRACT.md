@@ -13984,6 +13984,25 @@ numbers without gaps; a payment while the day closes), ehr-api
 `src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
 specs.
 
+**Counter default for a standalone pharmacy or laboratory (billing gap 2A; migration 0186, a provisional
+number booked on #258; not live until signed).** Owner answer 3 of 4 December 2026 (#258 7425928204: standalone
+laboratories default to taking payment at the counter, like pharmacies), on Ola's sizing (7416009646, item 1, and
+7426134847, item 2). A facility with no payment settings row now answers `wherePaid` by its organisation:
+`counter` when the organisation's kinds (`identity.organization_staff_kinds`, 0126, as identity-api's sign-in gate
+reads them) include `pharmacy` or `laboratory` and neither `hospital` nor `clinic`; `cashier` otherwise, including an
+organisation with no recorded kind (Q91 A) and one promoted from the legacy system. `GET .../payment-settings`
+answers it (Payment setup preloads it, and saving writes what it is sent), and `POST .../bills/:billId/payments` reads
+the same default, so a pharmacist or lab scientist at a standalone pharmacy or laboratory with no saved row records the
+payment instead of 403 `PAYMENT_AT_CASHIER_ONLY` (and a counter sale can be paid and handed over). A saved row always
+wins, everywhere. Reading the settings never saves a row (a row switches 0162's automatic lines and gates on). The QA
+and demo facilities are not special: QA Pharmacy and QA Laboratory answer `counter`, QA Hospital `cashier`. No route,
+shape, code, grant or service changes; `runtime-grants.sql` has no 0186 block. 0186 adds the owner-only helper
+`commercial.default_where_paid(facility)` and recreates `commercial.settings_json` and `commercial.payment_record` from
+their definitions with one replacement each (md5 pinned before and after), holding only ACCESS SHARE on the four
+tables those bodies open when made. Its suite is `services/ehr-api/database/tests/billing-counter-default.integration.sql`
+(41 cases); its busy refusals and header undo are checked in `services/ehr-api/scripts/dry-run-attempts.test.mjs`;
+the runbook's "Before 0186" has the pre-sign count.
+
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 
 Built exactly as `docs/EHR_PLANNED_CONTRACT.md` ED-1 says, at the recommended option of every open question (not yet
