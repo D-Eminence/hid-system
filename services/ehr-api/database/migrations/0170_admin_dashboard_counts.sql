@@ -1,19 +1,21 @@
--- 0165 Admin dashboard counts: the super admin's activity figures and the
+-- 0170 Admin dashboard counts: the super admin's activity figures and the
 -- System health page's message failures (monitoring plan, owner-approved
 -- 3 December 2026, "approve the monitoring plan"). Written on
--- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied); release K
--- (ed7cbf7b) adds no migration, so 0164 is still the last.
+-- staging-novu-ci-20261005 at f1c068f9 (0001-0164 applied) as 0165;
+-- renumbered 0170 when merged with staging at d4879bb9 (release J-3,
+-- 0001-0169 applied, 0165-0169 live in production). Only the number changed:
+-- its messages, correlation id and source_system name it.
 --
--- The number is PROVISIONAL: 0165 is the next contiguous number on this
+-- The number is PROVISIONAL: 0170 is the next contiguous number on this
 -- base, so the release contract (every prefix from 0001 to the last one) and
--- the ledger accept it. Other branches hold 0165 onwards provisionally too
+-- the ledger accept it. Other branches hold 0170 onwards provisionally too
 -- (the department lanes, EARN-1's 0210-0214); numbers are given at merge, in
 -- release order, and only the number then changes (its messages,
 -- correlation id and source_system name it). It reads nothing another
--- pending migration creates. The declaration in
--- config/production-schema-compatibility.json stays as it is until the owner
--- signs this file; until then the deploy controller refuses it as an
--- unreviewed pending migration.
+-- pending migration creates, and nothing 0165-0169 change. The declaration in
+-- config/production-schema-compatibility.json lists it as an unsigned draft
+-- until the owner signs this file; until then the deploy controller refuses
+-- it as an unreviewed pending migration.
 --
 -- Why a migration at all: identity-api's runtime role has no rights on the
 -- notification and ehr schemas, nor on auth.sessions' history beyond its own
@@ -110,7 +112,7 @@
 -- auth.permissions and audit.events, ROW SHARE on auth.roles and on the
 -- tables audit.events' foreign keys open. The attempt is made 50 times, 100 ms
 -- apart; when this transaction already holds an earlier migration's locks,
--- once. Both refusals begin "0165: " and end "run the release again at a
+-- once. Both refusals begin "0170: " and end "run the release again at a
 -- quieter time" (55P03, nothing applied).
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): drop the
@@ -118,8 +120,8 @@
 -- code inactive). The dashboard cards then say they cannot be read.
 --
 -- 0. Locks. 1. Preconditions (55000, nothing applied): 0164 applied; every
---    table the functions read is there; "0165: already applied" when the
---    code, exactly the two rows and the three functions are there; "0165: the role
+--    table the functions read is there; "0170: already applied" when the
+--    code, exactly the two rows and the three functions are there; "0170: the role
 --    table is not in the reviewed state" when the code or a row is there
 --    otherwise; both roles exist and are active;
 --    auth.account_has_platform_permission and platform.current_account_id,
@@ -132,7 +134,7 @@
 --    hid_identity_runtime and hid_schema_test_runtime that exists, and by
 --    nobody else (PUBLIC included; grantees read from pg_roles by oid).
 
-do $hid0165$
+do $hid0170$
 declare
   v_attempt integer := 0;
   v_holding boolean := exists (
@@ -146,7 +148,7 @@ declare
        and namespace.nspname <> 'migration');
   v_missing text;
   v_reason constant text := 'Monitoring plan: super-admin dashboard figures (owner, 3 December 2026)';
-  v_correlation constant text := '0165-admin-dashboard-counts';
+  v_correlation constant text := '0170-admin-dashboard-counts';
   v_rows_expected constant text := 'platform_admin platform.dashboard.read,platform_super_admin platform.dashboard.read';
   v_rows_before text;
   v_audited integer;
@@ -167,13 +169,13 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0165: auth.role_permissions, auth.permissions, audit.events or a table their rows reference is '
+        message = '0170: auth.role_permissions, auth.permissions, audit.events or a table their rows reference is '
           || 'busy, and this transaction already holds an earlier migration''s locks, so it does not wait; nothing '
           || 'applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0165: auth.role_permissions, auth.permissions, audit.events or a table their rows reference '
+        message = '0170: auth.role_permissions, auth.permissions, audit.events or a table their rows reference '
           || 'stayed busy for 5 seconds; nothing applied; run the release again at a quieter time';
     end if;
     perform pg_sleep(0.1);
@@ -183,7 +185,7 @@ begin
   -- 1. Preconditions.
   if to_regclass('ehr.ed_attendances') is null
      or not exists (select 1 from auth.permissions where code = 'ehr.ed.read') then
-    raise exception using errcode = '55000', message = '0165: 0001-0164 must be applied first';
+    raise exception using errcode = '55000', message = '0170: 0001-0164 must be applied first';
   end if;
   select string_agg(wanted.name, ', ' order by wanted.name) into v_missing
     from (values ('identity.patients'), ('identity.registration_cases'), ('ehr.appointments'),
@@ -194,7 +196,7 @@ begin
          wanted(name)
    where to_regclass(wanted.name) is null;
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0165: tables missing: ' || v_missing;
+    raise exception using errcode = '55000', message = '0170: tables missing: ' || v_missing;
   end if;
   select string_agg(wanted.name, ', ' order by wanted.name) into v_missing
     from (values ('auth.account_has_platform_permission(uuid,text)'), ('platform.current_account_id()'),
@@ -203,7 +205,7 @@ begin
          wanted(name)
    where to_regprocedure(wanted.name) is null;
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0165: functions missing: ' || v_missing;
+    raise exception using errcode = '55000', message = '0170: functions missing: ' || v_missing;
   end if;
   if (select md5(proc.prosrc) from pg_proc proc
        where proc.oid = to_regprocedure('auth.account_has_platform_permission(uuid,text)'))
@@ -211,7 +213,7 @@ begin
      or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure('platform.current_account_id()'))
        is distinct from v_current_account_md5 then
     raise exception using errcode = '55000',
-      message = '0165: auth.account_has_platform_permission or platform.current_account_id is not as 0001-0164 leave '
+      message = '0170: auth.account_has_platform_permission or platform.current_account_id is not as 0001-0164 leave '
         || 'it; nothing applied';
   end if;
 
@@ -223,7 +225,7 @@ begin
      and to_regprocedure('identity.admin_activity_counts(integer)') is not null
      and to_regprocedure('identity.admin_message_failures(integer)') is not null
      and to_regprocedure('identity.admin_activity_summary(integer)') is not null then
-    raise exception using errcode = '55000', message = '0165: already applied';
+    raise exception using errcode = '55000', message = '0170: already applied';
   end if;
   if exists (select 1 from auth.permissions where code = 'platform.dashboard.read')
      or exists (select 1 from auth.role_permissions where permission_code = 'platform.dashboard.read')
@@ -231,14 +233,14 @@ begin
      or to_regprocedure('identity.admin_message_failures(integer)') is not null
      or to_regprocedure('identity.admin_activity_summary(integer)') is not null then
     raise exception using errcode = '55000',
-      message = '0165: the role table is not in the reviewed state (platform.dashboard.read, one of its rows or '
-        || 'one of the three count functions is there, but not exactly what 0165 leaves); nothing applied';
+      message = '0170: the role table is not in the reviewed state (platform.dashboard.read, one of its rows or '
+        || 'one of the three count functions is there, but not exactly what 0170 leaves); nothing applied';
   end if;
   select string_agg(code, ', ' order by code) into v_missing
     from (values ('platform_super_admin'), ('platform_admin')) wanted(code)
    where not exists (select 1 from auth.roles role_row where role_row.code = wanted.code and role_row.active);
   if v_missing is not null then
-    raise exception using errcode = '55000', message = '0165: role missing or inactive: ' || v_missing;
+    raise exception using errcode = '55000', message = '0170: role missing or inactive: ' || v_missing;
   end if;
 
   select string_agg(grant_row.role_code || ' ' || grant_row.permission_code || ' ' || grant_row.granted_at::text, ','
@@ -248,7 +250,7 @@ begin
   -- 2. D1. The code.
   insert into auth.permissions (code, description) values
     ('platform.dashboard.read',
-     'Read the super-admin dashboard figures: activity counts, public-site visits and System health (0165)');
+     'Read the super-admin dashboard figures: activity counts, public-site visits and System health (0170)');
 
   -- D2. The two rows.
   insert into auth.role_permissions (role_code, permission_code) values
@@ -261,9 +263,9 @@ begin
   )
   select v_correlation, 'system', 'auth.role-permission.add', 'success', 'role-permission',
          grant_row.role_code || '/' || grant_row.permission_code, 'healthcare-operations', v_reason, 'migration',
-         'hid-0165',
+         'hid-0170',
          jsonb_build_object('roleCode', grant_row.role_code, 'permissionCode', grant_row.permission_code,
-           'migration', '0165', 'decision', 'monitoring plan approved 3 December 2026')
+           'migration', '0170', 'decision', 'monitoring plan approved 3 December 2026')
     from auth.role_permissions grant_row
    where grant_row.permission_code = 'platform.dashboard.read'
    order by grant_row.role_code collate "C";
@@ -279,10 +281,10 @@ begin
            from auth.role_permissions grant_row where grant_row.permission_code <> 'platform.dashboard.read')
         is distinct from v_rows_before
      or v_audited <> 2 then
-    raise exception using errcode = '55000', message = '0165: post-check failed';
+    raise exception using errcode = '55000', message = '0170: post-check failed';
   end if;
 end
-$hid0165$;
+$hid0170$;
 
 -- 4. D4. Activity per UTC day.
 create function identity.admin_activity_counts(requested_days integer)
@@ -359,7 +361,7 @@ end
 $$;
 
 comment on function identity.admin_activity_counts(integer) is
-  '0165: the super-admin dashboard''s activity, one row per UTC day for the last 1-90 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0170: the super-admin dashboard''s activity, one row per UTC day for the last 1-90 days (today included, zero-filled): new patients (signups), facility registrations that ended with a Health ID, appointments booked, distinct accounts signed in or refreshed (service sessions left out). Sealed demo and QA members left out. Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- D5. Failed messages by fixed code.
 create function identity.admin_message_failures(requested_hours integer)
@@ -410,7 +412,7 @@ end
 $$;
 
 comment on function identity.admin_message_failures(integer) is
-  '0165: failed messages in the last 1-168 hours by fixed upper-case code (UNSPECIFIED when none): notification delivery attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts (sealed facilities left out). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0170: failed messages in the last 1-168 hours by fixed upper-case code (UNSPECIFIED when none): notification delivery attempts with a definitive failure, failed appointment emails and SMS, failed or expired emergency-contact alerts (sealed facilities left out). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- D6. The People, Care activity and Migrate totals for the period.
 create function identity.admin_activity_summary(requested_days integer)
@@ -510,10 +512,10 @@ end
 $$;
 
 comment on function identity.admin_activity_summary(integer) is
-  '0165: the super-admin dashboard''s People, Care activity and Migrate totals for the last 1-90 UTC days (today included): patients with a sign-in account (not deleted), of those NIN verified, profiles complete and signed in during the period; patients sharing with a facility now, with an active access PIN, created in the period and the period before; visits (encounters started, not imported paper records, not cancelled or entered in error), break-glass grants, Health IDs created at outreach and OCR pages in the period. Sealed demo and QA members left out. NULL where a forced row-level security policy does not admit the owner (never a short count). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
+  '0170: the super-admin dashboard''s People, Care activity and Migrate totals for the last 1-90 UTC days (today included): patients with a sign-in account (not deleted), of those NIN verified, profiles complete and signed in during the period; patients sharing with a facility now, with an active access PIN, created in the period and the period before; visits (encounters started, not imported paper records, not cancelled or entered in error), break-glass grants, Health IDs created at outreach and OCR pages in the period. Sealed demo and QA members left out. NULL where a forced row-level security policy does not admit the owner (never a short count). Counts only. Identity runtime; refuses 42501 PLATFORM_DASHBOARD_REQUIRED unless the session account holds platform.dashboard.read (the route checks it too).';
 
 -- Owners, ACLs and grants (here and in runtime-grants.sql), then their post-check.
-do $hid0165owners$
+do $hid0170owners$
 declare
   owner_name name := (select pg_get_userbyid(relowner) from pg_class where oid = 'identity.patients'::regclass);
   role_name text;
@@ -524,7 +526,7 @@ begin
   if owner_name <> current_user then
     if not (pg_has_role(current_user, owner_name, 'USAGE') and pg_has_role(current_user, owner_name, 'SET')) then
       raise exception using errcode = '42501', message = format(
-        '0165: the applier (%s) must INHERIT and SET ROLE to the owner of identity.patients (%s)', current_user, owner_name);
+        '0170: the applier (%s) must INHERIT and SET ROLE to the owner of identity.patients (%s)', current_user, owner_name);
     end if;
     execute format('alter function identity.admin_activity_counts(integer) owner to %I', owner_name);
     execute format('alter function identity.admin_message_failures(integer) owner to %I', owner_name);
@@ -552,7 +554,7 @@ begin
       or proc.proconfig is distinct from array['search_path=pg_catalog, pg_temp']::text[];
   if v_mismatch is not null then
     raise exception using errcode = '55000',
-      message = '0165: post-check failed: owner, SECURITY DEFINER, volatility or settings of ' || v_mismatch;
+      message = '0170: post-check failed: owner, SECURITY DEFINER, volatility or settings of ' || v_mismatch;
   end if;
   select string_agg(holder.function_name || ' ' || holder.grantee_name, ', ' order by holder.function_name, holder.grantee_name)
     into v_mismatch
@@ -576,8 +578,8 @@ begin
                               where proc.oid = wanted.oid and privilege.privilege_type = 'EXECUTE'
                                 and privilege.grantee = runtime.oid)) holder;
   if v_mismatch is not null then
-    raise exception using errcode = '55000', message = '0165: post-check failed: EXECUTE is not as reviewed: ' || v_mismatch;
+    raise exception using errcode = '55000', message = '0170: post-check failed: EXECUTE is not as reviewed: ' || v_mismatch;
   end if;
-  raise notice '0165: platform.dashboard.read is given to platform_super_admin and platform_admin (two role rows, two audit rows); identity.admin_activity_counts, identity.admin_message_failures and identity.admin_activity_summary are installed (counts only).';
+  raise notice '0170: platform.dashboard.read is given to platform_super_admin and platform_admin (two role rows, two audit rows); identity.admin_activity_counts, identity.admin_message_failures and identity.admin_activity_summary are installed (counts only).';
 end
-$hid0165owners$;
+$hid0170owners$;

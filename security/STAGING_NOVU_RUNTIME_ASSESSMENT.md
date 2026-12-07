@@ -26,6 +26,13 @@
 > only changed ELF is `nodejs/bin/node`. That binary is reviewed in
 > `node-22.23.5-runtime-evidence.json`, also cited by SHA-256 in
 > `native_evidence_provenance`.
+> Since 2026-12-03 (Q304 A) the production assessment pins
+> `sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34`
+> (libc6 2.41-12+deb13u5), and every Node image deletes libssl3t64, libzstd1 and
+> zlib1g in its `node-runtime` stage. Five glibc ELFs changed and the six ELFs of
+> those packages are gone (277 base ELFs); this is reviewed in
+> `libc6-deb13u5-runtime-evidence.json`, also cited by SHA-256 in
+> `native_evidence_provenance`.
 
 Assessed 2026-10-05; expires 2026-11-04. Covers only the notification worker
 and database migration runner with the exact native file inventories in

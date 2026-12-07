@@ -503,7 +503,7 @@ describe('SystemHealthService', () => {
 
   it.each([
     ['the count function refuses', '42501', 'DATABASE_PERMISSION_DENIED'],
-    ['0165 is not applied', '42883', 'DATABASE_NOT_MIGRATED'],
+    ['0170 is not applied', '42883', 'DATABASE_NOT_MIGRATED'],
     ['the database is unreachable', '08006', 'DATABASE_UNAVAILABLE'],
     ['the database stops', '57P01', 'DATABASE_UNAVAILABLE'],
     ['a socket breaks (a Node code, not a SQLSTATE)', 'EPIPE', 'UPSTREAM_UNAVAILABLE'],

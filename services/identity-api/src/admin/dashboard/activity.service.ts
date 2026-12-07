@@ -18,7 +18,7 @@ type Daily = Array<{ day: string; count: number }>;
  * reads (its PlatformActivityBase: people, care, migrateAsk, daily,
  * recentSignups, recentUploads); the rest is what the monitoring plan of
  * 3 December 2026 adds. A figure that is null is not measured: the database
- * cannot count it without a new row-level security policy, which 0165 does
+ * cannot count it without a new row-level security policy, which 0170 does
  * not add. recentSignups and recentUploads are always empty: they would be
  * rows about people, and this answer carries counts only.
  */
@@ -56,7 +56,7 @@ interface SummaryRow {
 
 /**
  * GET /admin/overview/activity?days=: the super admin's activity figures,
- * from our database through 0165's count functions (counts only: no name,
+ * from our database through 0170's count functions (counts only: no name,
  * contact, Health ID or account id), with the public site's visits from
  * Cloudflare Web Analytics as their own section. Kept for 60 seconds per
  * period. A database failure answers 503; the visits section answers
@@ -81,7 +81,7 @@ export class AdminActivityService {
     const registrations = series((row) => row.registrations_completed);
     const appointments = series((row) => row.appointments_booked);
     const active = series((row) => row.active_accounts);
-    // 0165 counts as accounts only patients with a sign-in account, and verified and profile-complete among them, so
+    // 0170 counts as accounts only patients with a sign-in account, and verified and profile-complete among them, so
     // both percentages share that denominator.
     const accounts = whole(summary.accounts);
     const share = (part: string) => accounts > 0 ? Math.round(100 * whole(part) / accounts) : null;

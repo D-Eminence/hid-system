@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- The super admin's dashboard counts (0165, provisional number; monitoring
+-- The super admin's dashboard counts (0170, provisional number; monitoring
 -- plan of 3 December 2026), through the exact Identity API runtime role.
 -- Rollback-only.
 --   1. the code and its two role rows (platform_super_admin, platform_admin;
@@ -36,7 +36,7 @@
 --      owners inside this transaction; skipped with a notice otherwise).
 begin;
 
--- 1. The rows 0165 adds, and the functions' properties.
+-- 1. The rows 0170 adds, and the functions' properties.
 do $$
 declare
   mismatch text;
@@ -44,9 +44,9 @@ begin
   if (select string_agg(role_code, ',' order by role_code collate "C") from auth.role_permissions
        where permission_code = 'platform.dashboard.read') is distinct from 'platform_admin,platform_super_admin'
      or not exists (select 1 from auth.permissions where code = 'platform.dashboard.read' and active)
-     or (select count(*) from audit.events where correlation_id = '0165-admin-dashboard-counts'
+     or (select count(*) from audit.events where correlation_id = '0170-admin-dashboard-counts'
            and action = 'auth.role-permission.add' and actor_type = 'system') <> 2 then
-    raise exception '0165 rows are not as reviewed';
+    raise exception '0170 rows are not as reviewed';
   end if;
   select string_agg(format('%s definer=%s config=%s owner=%s', p.oid::regprocedure, p.prosecdef, p.proconfig,
                            p.proowner::regrole), '; ')
@@ -57,7 +57,7 @@ begin
      and (not p.prosecdef or p.provolatile <> 's' or p.proconfig is distinct from '{"search_path=pg_catalog, pg_temp"}'::text[]
        or p.proowner <> (select relowner from pg_class where oid = 'identity.patients'::regclass));
   if mismatch is not null then
-    raise exception '0165 function properties differ: %', mismatch;
+    raise exception '0170 function properties differ: %', mismatch;
   end if;
   select string_agg(p.oid::regprocedure || ' ' || coalesce(nullif(privilege.grantee::regrole::text, '-'), 'public'), ', ')
     into mismatch
@@ -69,7 +69,7 @@ begin
      and (privilege.grantee = 0
           or privilege.grantee::regrole::text not in ('hid_identity_runtime', 'hid_schema_test_runtime'));
   if mismatch is not null then
-    raise exception '0165 functions are executable by more than the Identity runtime: %', mismatch;
+    raise exception '0170 functions are executable by more than the Identity runtime: %', mismatch;
   end if;
 end $$;
 

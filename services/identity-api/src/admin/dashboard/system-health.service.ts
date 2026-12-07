@@ -228,7 +228,7 @@ export class SystemHealthService {
     return { windowHours: 24 as const, byService, gatewayErrorRatePct };
   }
 
-  // Messages: failed in 24 hours by code, from our database (0165's count function).
+  // Messages: failed in 24 hours by code, from our database (0170's count function).
 
   private async messages(context: PlatformAdminContext) {
     const rows = await this.database.withPlatformTransaction(context, async (client) => (await client.query<{

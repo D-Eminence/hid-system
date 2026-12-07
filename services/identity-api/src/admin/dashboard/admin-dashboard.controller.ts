@@ -11,7 +11,7 @@ import { SystemHealthService } from './system-health.service';
 /**
  * The permission of the super admin's dashboard figures: the website shows
  * the activity, service and error cards only to its holders ("Super admin
- * only", Dashboard.tsx). 0165 gives it to platform_super_admin and
+ * only", Dashboard.tsx). 0170 gives it to platform_super_admin and
  * platform_admin; platform.operations.read alone is not enough.
  */
 export const DASHBOARD_PERMISSION = 'platform.dashboard.read';
