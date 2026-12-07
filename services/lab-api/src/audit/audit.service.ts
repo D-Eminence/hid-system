@@ -60,6 +60,31 @@ export class AuditService {
     }
   }
 
+  /**
+   * As record, for a row whose patientId is the id a request named, which may
+   * be no patient (the backend review of #404, S2; for every lab-api route,
+   * #258 7432011384): the audit interceptor writes every row through it.
+   * When audit.events refuses that id (23503 on events_patient_id_fkey: no
+   * such patient), the row is written again with no patientId and the id in
+   * details.requestedPatientId, so the request's own answer (a 403, a 404, a
+   * 400) is not turned into a 503 and its row is kept. Any other failure is
+   * refused as record refuses it.
+   */
+  async recordRequestedPatient(event: AuditEventInput): Promise<void> {
+    this.assertActorFacility(event);
+    try {
+      await this.insert(event);
+      return;
+    } catch (error) {
+      if (!event.patientId || !isDatabaseError(error) || error.code !== '23503'
+        || (error as { constraint?: unknown }).constraint !== 'events_patient_id_fkey') {
+        throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
+      }
+    }
+    await this.record({ ...event, patientId: undefined,
+      details: { ...(event.details ?? {}), requestedPatientId: event.patientId } });
+  }
+
   private async insert(event: AuditEventInput): Promise<void> {
     await this.database.query(
       `insert into audit.events (
