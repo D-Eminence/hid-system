@@ -25,7 +25,8 @@
 --      DEFINER and search_path, E2's grants, indexes, triggers and owners,
 --      each audit pin, every pinned column and its type, key and check, row
 --      level security on an identity table, each ownership and privilege
---      check) refuse, nothing applied;
+--      check, the database's LC_CTYPE and locale provider) refuse, nothing
+--      applied;
 --   4. E3 applies within its four declared locks, makes exactly its objects,
 --      seeds, policies, constraints (NOT NULL among them), triggers, functions
 --      and grants, leaves schema partner's ACL as it was, replaces
@@ -710,8 +711,47 @@ set local role :"e3_owner";
 select pg_temp.expect('3i the applier may not insert into audit.events',
   '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
+-- The database's character type (contract 5.3: name_key is computed under C, libc). pg_database is changed in this
+-- transaction only (a superuser's catalog update, rolled back at the savepoint); E3 reads it from there.
+select pg_temp.expect('3i the database is C with the libc provider here (what E3 accepts)', 'C c',
+  (select datctype || ' ' || datlocprovider::text from pg_database where datname = current_database()));
+\set ctype_refusal ' not C (libc), so name_key would be computed under another character type; nothing applied'
+reset role;
+update pg_catalog.pg_database set datctype = 'C.utf8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is C.utf8',
+  '55000 earn1c: the database''s LC_CTYPE is C.utf8 (locale provider libc),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'en_US.UTF-8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is en_US.UTF-8',
+  '55000 earn1c: the database''s LC_CTYPE is en_US.UTF-8 (locale provider libc),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'POSIX' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is POSIX (C only, as the repository makes its databases)',
+  '55000 earn1c: the database''s LC_CTYPE is POSIX (locale provider libc),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datlocprovider = 'i' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s locale provider is ICU (LC_CTYPE C)',
+  '55000 earn1c: the database''s LC_CTYPE is C (locale provider icu),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+select pg_temp.expect('3i the database is C with the libc provider again after each case', 'C c',
+  (select datctype || ' ' || datlocprovider::text from pg_database where datname = current_database()));
 \else
-\echo 'EARN-1 E3 suite: not a superuser session; the ownership cases of 3i are skipped'
+\echo 'EARN-1 E3 suite: not a superuser session; the ownership and LC_CTYPE cases of 3i are skipped'
 \endif
 select pg_temp.expect('3j nothing applied by any refusal', :'made_none' || ' | 9 tables, 52 functions, member_totals 9693c2a083a9cecc34ff5c2543f2fa18 | ' || :'schema_before',
   pg_temp.made() || ' | ' || pg_temp.e2_state() || ' | ' || pg_temp.schema_state());
@@ -760,10 +800,15 @@ select pg_temp.expect('4d what E3 made', :'made_all', pg_temp.made());
 select pg_temp.expect('4e the eight categories of contract 5.3, active, version 1',
   'Clinic active 1, Diagnostic Centre active 1, Hospital active 1, Laboratory active 1, Medical Outreach Organization active 1, Other Eligible Customer active 1, Other Healthcare Organization active 1, Pharmacy active 1',
   (select string_agg(concat_ws(' ', name, status, row_version), ', ' order by name collate "C") from partner.categories));
-select pg_temp.expect('4f the eight services of contract 5.3 with their product codes, no rates, empty descriptions, active',
-  'HID Migrate migrate - - [] active 1, Health ID API Integration api - - [] active 1, Health ID Patient Identity - - - [] active 1, '
-  || 'Hospital EMR ehr - - [] active 1, Laboratory Management laboratory - - [] active 1, Medical Outreach outreach - - [] active 1, '
-  || 'Other Services - - - [] active 1, Pharmacy Management pharmacy - - [] active 1',
+select pg_temp.expect('4f the eight services of contract 5.3 with their product codes, no rates, the hub''s descriptions, active',
+  'HID Migrate migrate - - [Migration into the Health ID ecosystem] active 1, '
+  || 'Health ID API Integration api - - [Integrations with Health ID] active 1, '
+  || 'Health ID Patient Identity - - - [Connected patient identification] active 1, '
+  || 'Hospital EMR ehr - - [Electronic medical records for hospitals] active 1, '
+  || 'Laboratory Management laboratory - - [Laboratory workflows and results] active 1, '
+  || 'Medical Outreach outreach - - [Community health outreach] active 1, '
+  || 'Other Services - - - [Other eligible Health ID services] active 1, '
+  || 'Pharmacy Management pharmacy - - [Pharmacy operations] active 1',
   (select string_agg(concat_ws(' ', name, coalesce(product_code, '-'), coalesce(commission_type, '-'),
                                coalesce(default_commission_value::text, '-'), '[' || description || ']', status, row_version),
                      ', ' order by name collate "C") from partner.services));
@@ -1242,13 +1287,17 @@ select pg_temp.expect('m the partner matrix made and linked: M1 with A1 and A1b,
 select pg_temp.expect('m X and A1b set inactive', 'ok ok',
   pg_temp.update_member('x off', 'super', pg_temp.member_of(207), '{"status": "inactive"}') || ' '
   || pg_temp.update_member('a1b off', 'super', pg_temp.member_named('Uche Resting'), '{"status": "inactive"}'));
--- M4, an inactive master, and A4, its active agent, as an import leaves them (owner inserts; admin_import is E5's).
+-- M4, an inactive master, and A4, its active agent: a state no function reaches since the import was dropped
+-- (Q-O8 A), made by owner inserts with the hierarchy trigger off. The parent-active checks must still refuse it.
 insert into auth.accounts (id, subject, email, status) values
   (pg_temp.id(210), pg_temp.s('a4'), 'e3-a4@example.test', 'active');
-insert into partner.members (id, full_name, email, member_type, status, source) values
-  (pg_temp.id(304), 'Funmi Imported', 'e3-m4@example.test', 'master', 'inactive', 'import');
-insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source) values
-  (pg_temp.id(305), 'Gozie Imported', 'e3-a4@example.test', 'field', pg_temp.id(304), 'active', 'import');
+alter table partner.members disable trigger members_hierarchy;
+insert into partner.members (id, full_name, email, member_type, status, source, created_by_account_id) values
+  (pg_temp.id(304), 'Funmi Imported', 'e3-m4@example.test', 'master', 'inactive', 'manual', pg_temp.id(1));
+insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source,
+  created_by_account_id) values
+  (pg_temp.id(305), 'Gozie Imported', 'e3-a4@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1));
+alter table partner.members enable trigger members_hierarchy;
 update partner.members set account_id = pg_temp.id(210), row_version = row_version + 1 where id = pg_temp.id(305);
 -- Health ID customers (owner inserts, as Health ID's approval makes them): O1 with three facilities, an approved
 -- application on its first and another on its second, and a pending application; O2 with a facility and an
@@ -1399,9 +1448,10 @@ select pg_temp.expect('6g the generated columns: the name key and the phone digi
   || (select count(*) from partner.leads
        where name_key is distinct from partner.normalize_name_key(name)
           or phone_digits is distinct from partner.normalize_phone_digits(contact_phone)));
-select pg_temp.expect('6g a name with letters outside ASCII: its stored key is the normaliser''s (which letters it keeps follows LC_CTYPE)',
-  'true', (select (name_key = partner.normalize_name_key(name) and name_key like '%metta')::text from partner.leads
-            where id = pg_temp.id(604)));
+select pg_temp.expect('6g a name with letters outside ASCII: under the C character type (step 1f) they are dropped from the '
+  || 'key, and the stored key is the normaliser''s',
+  'clnicabutmetta true', (select name_key || ' ' || (name_key = partner.normalize_name_key(name))::text from partner.leads
+                           where id = pg_temp.id(604)));
 rollback to savepoint rules;
 
 -- 7. The agreement gate on E3's partner functions, then the catalogue functions.
