@@ -589,6 +589,14 @@ select pg_temp.check_case('C5 the QA Pharmacist reads counter and is paid on a c
 
 -- D. The file as written. Back to the state before 0186 for this transaction with the header's undo, as the owner of
 -- schema commercial; then the preconditions, the apply and the re-runs. Rolled back.
+-- Every outcome of D1-D3 is noted in the psql variable b186_d (a savepoint's rollback would take rows of a table with
+-- it) and recorded after the rollback of file_runs.
+create function pg_temp.note(notes text, case_name text, expected text, actual text) returns text language sql immutable
+as $f$
+  select (coalesce(nullif(notes, ''), '[]')::jsonb
+          || jsonb_build_array(jsonb_build_array(case_name, expected, coalesce(actual, '(null)'))))::text
+$f$;
+\set b186_d '[]'
 savepoint file_runs;
 savepoint undo;
 set local role :"b186_owner";
@@ -625,17 +633,16 @@ select pg_temp.ehr('undone:pharmacy', 12, 'select commercial.settings_get()');
 -- The pharmacist's next sale after the undo: refused at the cashier again.
 select coalesce(pg_temp.v('undone:pharmacy')->>'wherePaid', 'error') || ' '
        || pg_temp.counter_payment('pharmacy', 'd-undone') as b186_undone \gset
-select pg_temp.check_case('D1 the undo gives back 0158''s and 0160''s bodies and drops the new function',
-  :'b186_before', :'b186_made_undone');
-select pg_temp.check_case('D1 after the undo the pharmacy answers cashier and its pharmacist is refused',
-  'cashier HB403 PAYMENT_AT_CASHIER_ONLY', :'b186_undone');
+select pg_temp.note(:'b186_d', 'D1 the undo gives back 0158''s and 0160''s bodies and drops the new function',
+  :'b186_before', :'b186_made_undone') as b186_d \gset
+select pg_temp.note(:'b186_d', 'D1 after the undo the pharmacy answers cashier and its pharmacist is refused',
+  'cashier HB403 PAYMENT_AT_CASHIER_ONLY', :'b186_undone') as b186_d \gset
 
 -- D2. Each precondition changed in its own savepoint ("tamper"): 0186, run as the owner, refuses with its own words.
 -- The run is rolled back with the change, so the state after each is the undone one.
-create temporary table b186_refusal (seq serial, name text primary key, expected text, actual text) on commit drop;
 \set tamper 'savepoint tamper;'
 \set run_as_owner 'set local role :"b186_owner";'
-\set refused 'rollback to savepoint tamper \\; insert into pg_temp.b186_refusal (name, expected, actual) select :''b186_name'', :''b186_expected'', :''LAST_ERROR_SQLSTATE'' || '' '' || :''LAST_ERROR_MESSAGE'' || '' | '' || pg_temp.made();'
+\set refused 'rollback to savepoint tamper; select pg_temp.note(:''b186_d'', :''b186_name'', :''b186_expected'' || '' | '' || :''b186_before'', :''LAST_ERROR_SQLSTATE'' || '' '' || :''LAST_ERROR_MESSAGE'' || '' | '' || pg_temp.made()) as b186_d \\gset'
 \set b186_name 'D2 settings_json not 0158''s'
 \set b186_expected '55000 0186: these functions are not the ones this file replaces or relies on: commercial.settings_json(uuid); nothing applied'
 :tamper
@@ -762,7 +769,7 @@ select case when :'b186_owner_is_session' then '00000 applied'
 \set b186_expected '55000 0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 (the functions (commercial.default_where_paid(uuid), commercial.payment_record(uuid,jsonb,bigint,text,text), commercial.settings_json(uuid)); the grants (commercial.default_where_paid(uuid))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
-create function commercial.default_where_paid(requested_facility uuid) returns text language sql stable
+create or replace function commercial.default_where_paid(requested_facility uuid) returns text language sql stable
   set search_path = pg_catalog, pg_temp as $$ select 'cashier' $$;
 \set ON_ERROR_STOP off
 :run0186
@@ -775,16 +782,14 @@ create function commercial.default_where_paid(requested_facility uuid) returns t
 :run_as_owner
 \set ON_ERROR_STOP off
 :run0186
-\set ON_ERROR_STOP on
+\set ON_ERROR_STOP off
 \set QUIET off
 do $t$ begin execute replace(pg_get_functiondef('commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure), 'coalesce(settings.where_paid, commercial.default_where_paid(actor.facility_id))', 'coalesce(settings.where_paid, ''cashier'')'); end $t$;
-\set ON_ERROR_STOP off
 :run0186
 \set ON_ERROR_STOP on
 \set QUIET off
 :refused
 reset role;
-select pg_temp.check_case(name, expected || ' | ' || :'b186_before', actual) from b186_refusal order by seq;
 
 -- D3. With every precondition met it applies, writes no settings row, and answers counter again.
 select count(*) as b186_rows_before from commercial.payment_settings \gset
@@ -800,13 +805,13 @@ rollback to savepoint apply;
 reset role;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' || ' | ' || pg_temp.made() as b186_applied,
        (select count(*) from commercial.payment_settings) - :b186_rows_before as b186_rows_written \gset
-select pg_temp.check_case('D3 0186 as written applies on 0158''s and 0160''s bodies', '00000 applied | ' || :'b186_after',
-  :'b186_applied');
-select pg_temp.check_case('D3 it writes no payment settings row', '0', :'b186_rows_written');
+select pg_temp.note(:'b186_d', 'D3 0186 as written applies on 0158''s and 0160''s bodies', '00000 applied | ' || :'b186_after',
+  :'b186_applied') as b186_d \gset
+select pg_temp.note(:'b186_d', 'D3 it writes no payment settings row', '0', :'b186_rows_written') as b186_d \gset
 select pg_temp.ehr('reapplied:pharmacy', 12, 'select commercial.settings_get()');
-select pg_temp.check_case('D3 the pharmacy answers counter again and its pharmacist is paid',
+select pg_temp.note(:'b186_d', 'D3 the pharmacy answers counter again and its pharmacist is paid',
   'counter ok', coalesce(pg_temp.v('reapplied:pharmacy')->>'wherePaid', 'error') || ' '
-    || pg_temp.counter_payment('pharmacy', 'd-reapplied'));
+    || pg_temp.counter_payment('pharmacy', 'd-reapplied')) as b186_d \gset
 -- D4. A second run, and a run after a change to what it made.
 savepoint second;
 set local role :"b186_owner";
@@ -817,7 +822,7 @@ set local role :"b186_owner";
 rollback to savepoint second;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b186_second \gset
 savepoint changed;
-grant execute on function commercial.default_where_paid(uuid) to hid_ehr_runtime;
+select pg_temp.outcome('grant execute on function commercial.default_where_paid(uuid) to hid_ehr_runtime') as granted \gset
 set local role :"b186_owner";
 \set ON_ERROR_STOP off
 :run0186
@@ -826,6 +831,8 @@ set local role :"b186_owner";
 rollback to savepoint changed;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b186_changed \gset
 rollback to savepoint file_runs;
+insert into pg_temp.b186_outcomes (name, expected, actual)
+select noted->>0, noted->>1, noted->>2 from jsonb_array_elements(:'b186_d'::jsonb) with ordinality listed(noted, n) order by n;
 select pg_temp.check_case('D4 a second run answers already applied', '55000 0186: already applied', :'b186_second');
 select pg_temp.check_case('D4 a run after the new function is granted to a runtime: not in the reviewed state',
   '55000 0186: commercial.default_where_paid or a body as 0186 leaves it is there, but not all of 0186 (the grants '
