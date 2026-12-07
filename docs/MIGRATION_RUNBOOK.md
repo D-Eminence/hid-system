@@ -785,7 +785,9 @@ file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, 
 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
 name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
-receipts (numbers and shape, but for the bill's payer), totals, pay-before, deferral and the hooks are unchanged.
+receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
+(off until BILL-3 is signed) does not look at the payer yet; whether a bill paid by an HMO or the referring facility
+meets it is open for Ola's clinical call before 0189.
 
 **Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read

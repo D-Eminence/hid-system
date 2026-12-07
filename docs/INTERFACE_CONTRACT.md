@@ -14233,8 +14233,13 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   bill has another payer. Leave the payer out, or change who pays that bill
   first."), no line added, paid or not; the payer route is the one way to
   change it.
-- Nothing else changes: totals, what is due, pay-before, deferral, payments,
-  HMO cover, receipt numbers, the hooks and every other route are as before.
+- Nothing else changes: totals, what is due, deferral, payments, HMO cover,
+  receipt numbers, the hooks and every other route are as before. Pay-before
+  does not look at the payer yet: once a facility switches it on (after BILL-3
+  is signed), a bill paid by an HMO or the referring facility would still hold
+  the specimen or the medicine for the patient's money. Whether such a bill
+  meets the gate is open for Ola's clinical call before 0189
+  (`docs/EHR_PLANNED_CONTRACT.md`, BILL-1, "Left for 0189").
 - ehr-api: on a schema without 0188 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
