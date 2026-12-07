@@ -190,12 +190,16 @@ resource "aws_iam_role_policy" "identity_release_receipts_read" {
 output "operations_health_access" {
   description = "Names and rendered policies of the operations-health resources, for tests and the handover; no secret values."
   value = local.operations_health_enabled ? {
-    rescan_status_parameter    = local.rescan_status_parameter_name
-    rescan_status_role         = local.rescan_status_role_name
-    rescan_status_trust        = jsondecode(aws_iam_role.rescan_status_writer[0].assume_role_policy)
-    rescan_status_policy       = jsondecode(aws_iam_role_policy.rescan_status_writer[0].policy)
-    identity_read_policy       = jsondecode(aws_iam_role_policy.identity_operations_read[0].policy)
-    identity_release_policy    = try(jsondecode(aws_iam_role_policy.identity_release_receipts_read[0].policy), null)
+    rescan_status_parameter = local.rescan_status_parameter_name
+    rescan_status_role      = local.rescan_status_role_name
+    rescan_status_trust     = jsondecode(aws_iam_role.rescan_status_writer[0].assume_role_policy)
+    rescan_status_policy    = jsondecode(aws_iam_role_policy.rescan_status_writer[0].policy)
+    identity_read_policy    = jsondecode(aws_iam_role_policy.identity_operations_read[0].policy)
+    identity_release_policy = try(jsondecode(aws_iam_role_policy.identity_release_receipts_read[0].policy), null)
+    # The private findings report (rescan_reports.tf).
+    rescan_report_bucket       = local.rescan_reports_enabled ? local.rescan_report_bucket : null
+    rescan_report_policy       = try(jsondecode(aws_iam_role_policy.rescan_report_writer[0].policy), null)
+    identity_findings_policy   = try(jsondecode(aws_iam_role_policy.identity_rescan_findings_read[0].policy), null)
     cloudflare_secret_name     = local.cloudflare_analytics_secret_name
     cloudflare_configured      = local.cloudflare_analytics_configured
     identity_environment_names = sort(keys(local.cloudflare_analytics_environment))

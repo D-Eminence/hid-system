@@ -1656,6 +1656,37 @@ Production only (`runtime_environment = production`):
   `AccessDenied` event for the identity-api task role names the action and
   resource.
 - Secret `/hid/production/cloudflare-analytics-read`, no value.
+- Private findings report (apply 3, owner decision of 7 December 2026;
+  `modules/application/rescan_reports.tf`): the full daily rescan report,
+  which the counts-only parameter cannot hold.
+  - Bucket `hid-production-rescan-reports-659225405023-eu-west-1`: owner
+    enforced, all four public access blocks on, versioned, encrypted with the
+    release key (`alias/hid-staging-deployment-releases`, no new key) and a
+    bucket key, `prevent_destroy`. Dated reports under `reports/daily/` expire
+    after 90 days; earlier versions of `reports/latest.json` are kept 30 days;
+    unfinished uploads are aborted after 1 day. About $0.10 a month.
+  - Bucket policy, denies only: `DenyInsecureTransport`, `RequireKmsWrites`,
+    `RequireReportKey` (writes must name the release key),
+    `ImmutableDailyReports` (a dated report is written once, with
+    `If-None-Match: *`) and `DenyReadToWriters` (no `s3:GetObject*` for
+    `hid-production-rescan-status-writer` or
+    `hid-staging-github-release-read`). There is no allow-list deny, so the
+    owner's own access is never locked out.
+  - `hid-production-rescan-status-writer` gets a second policy,
+    `rescan-report-write`: `s3:PutObject` on `reports/daily/*` and
+    `reports/latest.json`, and `kms:GenerateDataKey` on the release key
+    through S3 for this bucket only (`kms:ViaService` and
+    `kms:EncryptionContext:aws:s3:arn`). No read, list or decrypt: the job
+    cannot read earlier reports.
+  - identity-api's task role gets `rescan-findings-read`: `s3:GetObject` on
+    `reports/latest.json` only (no list, no dated reports) and `kms:Decrypt`
+    through S3 for this bucket only, for the admin System health page's
+    findings list.
+  - The owner reads everything in the S3 console with the account's admin
+    identity (the release key keeps its default key policy): `Open` on
+    `reports/daily/<yyyy>/<mm>/<dd>/<run id>-<attempt>/report.md` or
+    `findings.json`, and `Download` for `evidence.tar.gz`. Report contents
+    never go into this repository, its issues or pull requests.
 
 Sentry: ocr-worker keeps its DSN (its `STARTUP_FAILED`,
 `WORKER_INTERNAL_ERROR` and claim-loop captures reach Sentry today over its
@@ -1688,11 +1719,13 @@ same plan; stop and report any other change to these resources.
    "Production: event-dispatcher leaves Sentry") of
    `feature/ops-health-alarms`: every commit of this branch but the last,
    with `sentry_dsns` unchanged. Check out that commit by its hash and plan
-   it; do not plan the branch head, which is apply 2. That commit is
+   it; do not plan the branch head, which carries apply 2 and apply 3
+   (step 6). That commit is
    `36dcabd118e3c3911ccb8477dd13f09e3a0cb0b3` ("Handover: apply 1 is the
    parent of the last commit; rescan needs #398 first"). If the branch is
-   rebuilt (dev merged in again), read it afresh: `git rev-parse
-   feature/ops-health-alarms~1`.
+   rebuilt (dev merged in again), read it afresh: the parent of `git log -1
+   --format=%H --grep="^Production: event-dispatcher leaves Sentry"
+   feature/ops-health-alarms`.
 2. Prove delivery before anything leaves Sentry, not only that the alarms
    exist. Tell the operations mailbox first. Each `set-alarm-state` brings an
    ALARM email and, at the next evaluation, an OK email; nothing touches a
@@ -1759,7 +1792,59 @@ same plan; stop and report any other change to these resources.
    (`clean` or `findings`) the 36-hour alarm goes to OK. The alarm starts in
    ALARM until the first completed report; an `incomplete` run writes the
    parameter but no heartbeat.
-6. Visits: in Cloudflare create an API token with Account Analytics Read only,
+6. Apply 3: private findings report, only after step 5 works (the writer
+   role is assumed and the parameter changes). It is the commit "Operations
+   health: private findings report in S3" (the branch head when this was
+   written). The rescan's report step (the #398 branch,
+   `feature/rescan-status-to-aws`) must be on `staging-novu-ci-20261005`
+   first; without it no run writes a report.
+   - Expected plan (apply 3): in `module.application`,
+     `aws_s3_bucket.rescan_reports[0]` and its ownership controls, public
+     access block, versioning, encryption, lifecycle and policy, and the
+     role policies `rescan_report_writer[0]` (`rescan-report-write`) and
+     `identity_rescan_findings_read[0]` (`rescan-findings-read`): 9 to add,
+     nothing changed or destroyed. Stop and report anything else to these
+     resources.
+   - After the apply, set the variable (the bucket name is not a secret,
+     but the job never prints it):
+
+     ```powershell
+     gh variable set RESCAN_REPORT_BUCKET --repo D-Eminence/hid-system --body hid-production-rescan-reports-659225405023-eu-west-1
+     ```
+
+     The report step names the key from the existing Actions variable
+     `RELEASE_KMS_KEY_ARN`. The rescan job declares no environment, so check
+     that `gh variable list --repo D-Eminence/hid-system` lists it at
+     repository level; if it is set only on an environment, set it on the
+     repository with the same value. Until `RESCAN_REPORT_BUCKET` is set
+     the workflow skips the report.
+   - Run the workflow once by `workflow_dispatch` on
+     `staging-novu-ci-20261005`. Then, in the S3 console, open
+     `reports/latest.json` and
+     `reports/daily/<yyyy>/<mm>/<dd>/<run id>-<attempt>/report.md`. Check
+     the encryption:
+
+     ```powershell
+     aws s3api head-object --bucket hid-production-rescan-reports-659225405023-eu-west-1 --key reports/latest.json --region eu-west-1 --query "[ServerSideEncryption,SSEKMSKeyId,BucketKeyEnabled]" --output text
+     ```
+
+     It shows `aws:kms`, the release key's ARN and `True`. If the run only
+     warns "The private findings report could not be saved.", CloudTrail's
+     `AccessDenied` event for `hid-production-rescan-status-writer` names
+     the action and resource; the parameter and the heartbeat are written
+     either way.
+   - identity-api reads `reports/latest.json` once the backend release with
+     the findings route (#397) is deployed; before that the admin page shows
+     no list, and the grant is unused.
+   - Rollback (apply 3): `gh variable delete RESCAN_REPORT_BUCKET --repo
+     D-Eminence/hid-system`. The workflow then skips the report; the
+     parameter, heartbeat and encrypted artifact are unchanged. The bucket
+     is kept (`prevent_destroy`, `force_destroy = false`) and its dated
+     reports expire after 90 days. Do not revert the commit to remove it:
+     without the resource block `prevent_destroy` no longer applies, and the
+     delete fails while the bucket holds objects. Removing the bucket, and
+     with it the two grants, is a separate owner decision: empty it first.
+7. Visits: in Cloudflare create an API token with Account Analytics Read only,
    then `aws secretsmanager put-secret-value --secret-id
    /hid/production/cloudflare-analytics-read --secret-string <token>` (plain
    text, no JSON). Only then set `cloudflare_account_tag` and
@@ -1767,7 +1852,7 @@ same plan; stop and report any other change to these resources.
    adds `CLOUDFLARE_ACCOUNT_TAG`, `CLOUDFLARE_WEB_ANALYTICS_SITE_TAG` and the
    secret `CLOUDFLARE_ANALYTICS_TOKEN` to identity-api. Tags set before the
    value exists stop new identity-api tasks from starting.
-7. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
+8. Turn off Cloudflare Web Analytics automatic setup for `app.`, `ehr.`,
    `lab.`, `pharmacy.`, `migrate.`, `outreach.` and `admin.` in the Cloudflare
    dashboard (it sends page addresses, including record ids, to Cloudflare);
    keep it only on `healthidentitydirectory.com`.
@@ -1777,6 +1862,8 @@ subscription, grants and statements go; the parameter and the secret are
 deleted (the secret after its 30-day recovery window).
 Apply 2 alone is rolled back by putting `event-dispatcher` back into
 `sentry_dsns` and applying (a new task definition revision with the DSN).
+Apply 3 is rolled back as step 6 says, never by a revert: leave its commit
+in place when reverting the others, so the bucket and its reports stay.
 
 ## 5. Build flow and deployment controls
 

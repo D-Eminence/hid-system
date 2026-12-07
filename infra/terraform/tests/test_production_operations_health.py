@@ -86,6 +86,19 @@ class Source(unittest.TestCase):
         # Terraform never holds the token.
         self.assertNotIn("aws_secretsmanager_secret_version", status)
 
+    def test_findings_report_bucket_is_kept(self):
+        reports = (ROOT / "modules" / "application" / "rescan_reports.tf").read_text()
+        bucket = reports[reports.index('resource "aws_s3_bucket" "rescan_reports"'):]
+        bucket = bucket[:bucket.index("\n}\n")]
+        self.assertIn("lifecycle { prevent_destroy = true }", bucket)
+        self.assertIn("force_destroy = false", bucket)
+        # Same gate as release-receipts-read, so the release key exists.
+        self.assertIn("rescan_reports_enabled  = local.operations_health_enabled && local.automation_enabled", reports)
+        # The writer gets no read: no Get, List or Decrypt anywhere in its policy.
+        writer = reports[reports.index('resource "aws_iam_role_policy" "rescan_report_writer"'):]
+        writer = writer[:writer.index("\n}\n")]
+        self.assertNotRegex(writer, r"s3:Get|s3:List|kms:Decrypt")
+
     def test_rescan_value_left_to_the_job(self):
         status = (ROOT / "modules" / "application" / "ops_status.tf").read_text()
         parameter = status[status.index('resource "aws_ssm_parameter" "rescan_status"'):]
@@ -132,6 +145,32 @@ class Handover(unittest.TestCase):
                        "job_workflow_ref", "fails closed", "workflow_dispatch",
                        "StringEqualsIfExists"]:
             self.assertIn(phrase, section)
+
+    def test_findings_report_is_a_separate_apply(self):
+        text = HANDOVER.read_text()
+        section = text[text.index("### Operations health"):text.index("## 5. Build flow")]
+        for name in [
+            "hid-production-rescan-reports-659225405023-eu-west-1",
+            "rescan-report-write",
+            "rescan-findings-read",
+            "reports/latest.json",
+            "RESCAN_REPORT_BUCKET",
+            "RELEASE_KMS_KEY_ARN",
+            "DenyReadToWriters",
+        ]:
+            self.assertIn(name, section)
+        order = section[section.index("#### Order and checks"):]
+        # Apply 3 follows the rescan step and leaves apply 1 and 2 as they were.
+        self.assertLess(order.index("4. Apply 2"), order.index("6. Apply 3"))
+        self.assertLess(order.index("5. Rescan"), order.index("6. Apply 3"))
+        self.assertLess(order.index("6. Apply 3"), order.index("7. Visits"))
+        step = order[order.index("6. Apply 3"):order.index("7. Visits")]
+        self.assertIn("Expected plan (apply 3)", step)
+        self.assertIn("gh variable set RESCAN_REPORT_BUCKET", step)
+        self.assertIn("Rollback (apply 3)", step)
+        self.assertIn("gh variable delete RESCAN_REPORT_BUCKET", step)
+        plan = section[section.index("#### Expected plan (apply 1)"):section.index("#### Order and checks")]
+        self.assertNotIn("rescan_reports", plan)
 
     def test_sentry_removal_waits_for_delivery_proof(self):
         text = HANDOVER.read_text()

@@ -1,7 +1,8 @@
 # Operations health in the production shape (owner-approved monitoring plan,
 # 3 December 2026): the rescan status parameter and its writer role, the
-# identity-api read grants, the Cloudflare analytics secret and settings, the
-# sweep heartbeats and the AWS publishers. Inputs follow
+# private findings report bucket (7 December 2026), the identity-api read
+# grants, the Cloudflare analytics secret and settings, the sweep heartbeats
+# and the AWS publishers. Inputs follow
 # production-automation.tftest.hcl; every value is synthetic.
 mock_provider "aws" {
   mock_resource "aws_lb" {
@@ -150,6 +151,21 @@ override_resource {
   override_during = plan
   values          = { arn = "arn:aws:secretsmanager:eu-west-1:659225405023:secret:/hid/production/cloudflare-analytics-read-AbCdEf" }
 }
+override_resource {
+  target          = module.application.aws_s3_bucket.rescan_reports
+  override_during = plan
+  values          = { arn = "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1" }
+}
+override_resource {
+  target          = module.application.aws_iam_role.rescan_status_writer
+  override_during = plan
+  values          = { arn = "arn:aws:iam::659225405023:role/hid-production-rescan-status-writer" }
+}
+override_resource {
+  target          = module.application.aws_iam_role.release_read
+  override_during = plan
+  values          = { arn = "arn:aws:iam::659225405023:role/hid-staging-github-release-read" }
+}
 
 run "rescan_status_writer_is_one_workflow_and_one_parameter" {
   command = plan
@@ -186,6 +202,33 @@ run "rescan_status_writer_is_one_workflow_and_one_parameter" {
       module.application.operations_health_access.rescan_status_policy.Statement[1].Condition == { StringEquals = { "cloudwatch:namespace" = "HID/Ops" } }
     )
     error_message = "The writer may put that one parameter and HID/Ops metrics, nothing else."
+  }
+
+  # The private findings report: a second policy on the same role, write-only.
+  assert {
+    condition = (
+      [for statement in module.application.operations_health_access.rescan_report_policy.Statement : statement.Sid] == ["WriteRescanReports", "EncryptRescanReports"] &&
+      module.application.operations_health_access.rescan_report_policy.Statement[0].Action == ["s3:PutObject"] &&
+      module.application.operations_health_access.rescan_report_policy.Statement[0].Resource == [
+        "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/reports/daily/*",
+        "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/reports/latest.json",
+      ] &&
+      module.application.operations_health_access.rescan_report_policy.Statement[1].Action == ["kms:GenerateDataKey"] &&
+      module.application.operations_health_access.rescan_report_policy.Statement[1].Resource == "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" &&
+      module.application.operations_health_access.rescan_report_policy.Statement[1].Condition == { StringEquals = {
+        "kms:ViaService"                   = "s3.eu-west-1.amazonaws.com"
+        "kms:EncryptionContext:aws:s3:arn" = "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1"
+      } }
+    )
+    error_message = "The writer may put the dated reports and reports/latest.json, and encrypt through S3 for that bucket only."
+  }
+
+  assert {
+    condition = alltrue([for statement in module.application.operations_health_access.rescan_report_policy.Statement :
+      statement.Effect == "Allow" && !can(statement.NotAction) && !can(statement.NotResource) &&
+      length(setintersection(toset(statement.Action), toset(["s3:GetObject", "s3:GetObjectVersion", "s3:ListBucket", "kms:Decrypt", "s3:*", "kms:*"]))) == 0
+    ])
+    error_message = "The writer must not read, list or decrypt the reports."
   }
 }
 
@@ -226,9 +269,26 @@ run "identity_reads_only_what_the_health_page_shows" {
     error_message = "identity-api reads the abnormality breakdown with cloudwatch:ListMetrics and GetMetricData only; it must have no logs action (no Logs Insights, no log group reads)."
   }
 
+  # The admin page's findings list: reports/latest.json only, decrypted
+  # through S3 for the report bucket only.
+  assert {
+    condition = (
+      [for statement in module.application.operations_health_access.identity_findings_policy.Statement : statement.Sid] == ["ReadRescanFindings", "DecryptRescanFindings"] &&
+      module.application.operations_health_access.identity_findings_policy.Statement[0].Action == ["s3:GetObject"] &&
+      module.application.operations_health_access.identity_findings_policy.Statement[0].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/reports/latest.json" &&
+      module.application.operations_health_access.identity_findings_policy.Statement[1].Action == ["kms:Decrypt"] &&
+      module.application.operations_health_access.identity_findings_policy.Statement[1].Resource == "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" &&
+      module.application.operations_health_access.identity_findings_policy.Statement[1].Condition == { StringEquals = {
+        "kms:ViaService"                   = "s3.eu-west-1.amazonaws.com"
+        "kms:EncryptionContext:aws:s3:arn" = "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1"
+      } }
+    )
+    error_message = "identity-api reads only reports/latest.json of the findings report (no list, no dated reports), decrypting through S3 for that bucket only."
+  }
+
   # Reads only.
   assert {
-    condition = alltrue([for statement in concat(module.application.operations_health_access.identity_read_policy.Statement, module.application.operations_health_access.identity_release_policy.Statement) :
+    condition = alltrue([for statement in concat(module.application.operations_health_access.identity_read_policy.Statement, module.application.operations_health_access.identity_release_policy.Statement, module.application.operations_health_access.identity_findings_policy.Statement) :
       statement.Effect == "Allow" && !can(statement.NotAction) && !can(statement.NotResource) &&
       alltrue([for action in statement.Action : can(regex("^[a-z0-9]+:(Describe|Get|List|View)[A-Za-z]*$", action)) || action == "kms:Decrypt"])
     ])
@@ -238,6 +298,68 @@ run "identity_reads_only_what_the_health_page_shows" {
   assert {
     condition     = module.application.operations_health_access.identity_https_egress
     error_message = "identity-api must reach api.cloudflare.com and the AWS APIs over 443 through the NAT gateway."
+  }
+}
+
+run "rescan_reports_bucket_is_private_and_encrypted" {
+  command = plan
+
+  assert {
+    condition = (
+      module.application.operations_health_access.rescan_report_bucket == "hid-production-rescan-reports-659225405023-eu-west-1" &&
+      module.application.rescan_report_store.bucket == "hid-production-rescan-reports-659225405023-eu-west-1" &&
+      !module.application.rescan_report_store.force_destroy &&
+      module.application.rescan_report_store.ownership == "BucketOwnerEnforced" &&
+      module.application.rescan_report_store.public_access_block == {
+        block_public_acls       = true
+        block_public_policy     = true
+        ignore_public_acls      = true
+        restrict_public_buckets = true
+      } &&
+      module.application.rescan_report_store.versioning == "Enabled"
+    )
+    error_message = "The findings report bucket is hid-production-rescan-reports-659225405023-eu-west-1: owner-enforced, fully blocked from public access, versioned and never force-destroyed."
+  }
+
+  assert {
+    condition = jsonencode(module.application.rescan_report_store.encryption) == jsonencode([{
+      sse_algorithm      = "aws:kms"
+      kms_master_key_id  = "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444"
+      bucket_key_enabled = true
+    }])
+    error_message = "The findings report is encrypted with the release key (no new key) and a bucket key."
+  }
+
+  assert {
+    condition = (
+      [for rule in module.application.rescan_report_store.lifecycle : rule.id] == ["daily-90d", "latest-history", "abort-mpu"] &&
+      alltrue([for rule in module.application.rescan_report_store.lifecycle : rule.status == "Enabled"]) &&
+      module.application.rescan_report_store.lifecycle[0].prefix == "reports/daily/" &&
+      module.application.rescan_report_store.lifecycle[0].expiration_days == 90 &&
+      module.application.rescan_report_store.lifecycle[0].noncurrent_days == 1 &&
+      module.application.rescan_report_store.lifecycle[1].prefix == "reports/latest.json" &&
+      module.application.rescan_report_store.lifecycle[1].expiration_days == null &&
+      module.application.rescan_report_store.lifecycle[1].noncurrent_days == 30 &&
+      module.application.rescan_report_store.lifecycle[2].abort_multipart_days == 1 &&
+      module.application.rescan_report_store.lifecycle[2].expiration_days == null
+    )
+    error_message = "Dated reports expire after 90 days, earlier versions of reports/latest.json after 30, and unfinished uploads after 1."
+  }
+
+  assert {
+    condition = (
+      [for statement in module.application.rescan_report_store.policy.Statement : statement.Sid] == ["DenyInsecureTransport", "RequireKmsWrites", "RequireReportKey", "ImmutableDailyReports", "DenyReadToWriters"] &&
+      alltrue([for statement in module.application.rescan_report_store.policy.Statement : statement.Effect == "Deny" && statement.Principal == "*" && !can(statement.NotPrincipal)]) &&
+      module.application.rescan_report_store.policy.Statement[2].Condition == { StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "arn:aws:kms:eu-west-1:659225405023:key/44444444-4444-4444-8444-444444444444" } } &&
+      module.application.rescan_report_store.policy.Statement[3].Resource == "arn:aws:s3:::hid-production-rescan-reports-659225405023-eu-west-1/reports/daily/*" &&
+      module.application.rescan_report_store.policy.Statement[3].Condition == { StringNotEquals = { "s3:if-none-match" = "*" } } &&
+      module.application.rescan_report_store.policy.Statement[4].Action == "s3:GetObject*" &&
+      module.application.rescan_report_store.policy.Statement[4].Condition == { ArnEquals = { "aws:PrincipalArn" = [
+        "arn:aws:iam::659225405023:role/hid-production-rescan-status-writer",
+        "arn:aws:iam::659225405023:role/hid-staging-github-release-read",
+      ] } }
+    )
+    error_message = "The bucket policy only denies: plain HTTP, writes without the release key, overwriting a dated report, and reads by the two GitHub roles."
   }
 }
 
@@ -354,8 +476,9 @@ run "not_before_the_production_runtime" {
   assert {
     condition = (
       module.application.operations_health_access == null &&
+      module.application.rescan_report_store == null &&
       !contains(module.operations.operations_health.alarms, "hid-staging-daily-image-rescan-missed")
     )
-    error_message = "Outside the production runtime there is no rescan parameter, writer role, Cloudflare secret, read grant or rescan alarm."
+    error_message = "Outside the production runtime there is no rescan parameter, writer role, findings report bucket, Cloudflare secret, read grant or rescan alarm."
   }
 }
