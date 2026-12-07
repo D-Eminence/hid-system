@@ -62,8 +62,9 @@ describe('PatientEvidenceService patient policy', () => {
     s.lab.patientReleasedResults.mockResolvedValue({records:[
       {id:'33333333-3333-4333-8333-000000000001',version:'2:pending:release-a',title:'Haemoglobin',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
         fields:{test:'Haemoglobin',codeSystem:'http://loinc.org',code:'718-7',correctionPending:true,status:'The lab is correcting this result.',numericValue:'99.9'}},
+      // A facility test's UUID code is never read as a name, so only the name can hide this one, not the no-code rule.
       {id:'33333333-3333-4333-8333-000000000002',version:'1:release-b',title:'HIV 1/2 antibody',recordedAt:'2026-10-02T00:00:00.000Z',effectiveAt:null,
-        fields:{test:'HIV 1/2 antibody',textValue:'Synthetic sensitive value'}}],nextCursor:null});
+        fields:{test:'HIV 1/2 antibody',codeSystem:'HID-FACILITY',code:'7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',textValue:'Synthetic sensitive value'}}],nextCursor:null});
     s.attachments.read.mockResolvedValue({records:[],pending:0,complete:true});
     const snapshot=await s.service.snapshot(request);
     const text=JSON.stringify(snapshot);
