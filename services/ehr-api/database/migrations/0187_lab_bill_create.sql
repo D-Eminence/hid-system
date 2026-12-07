@@ -8,7 +8,9 @@
 -- (coordinator, 7 December 2026, 7480712086: "Use provisional numbers. Each
 -- file takes the next free number when it ships"); it ships after 0186 (2A,
 -- the counter default), in the same release or the next. It reads nothing
--- 0166-0186 create; it needs 0157 and 0159 (BILL-1) only. The declaration in
+-- 0166-0186 create. It needs BILL-1's role, code and bill functions
+-- (0157-0159) and the bodies precondition c pins (from 0001, 0008, 0010,
+-- 0098, 0123, 0158 and 0159), each as it is at 0165. The declaration in
 -- config/production-schema-compatibility.json stays unsigned until the owner
 -- signs this file.
 --
@@ -176,13 +178,21 @@
 --       row of this file in any other state: "0187: ... not in the reviewed
 --       state; nothing applied" (a half state: the row without its audit row,
 --       the audit row without the row, or an audit row written otherwise);
---    c. by md5 of pg_proc.prosrc, the bodies this file relies on:
---       auth.membership_has_permission (every permission check),
+--    c. by md5 of pg_proc.prosrc, the fourteen bodies this file relies on,
+--       each as it is at 0165: auth.membership_has_permission (0010: every
+--       permission check) and identity.has_active_membership (0008: the
+--       live membership it asks for, and the count's rule);
 --       commercial.caller and commercial.holds (0158: the member at the
---       session facility, the second check), commercial.bill_create,
---       commercial.bill_line_add and commercial.bill_attach_patient (0159:
---       what the code opens, above), identity.sealed_demo_facility (0098)
---       and identity.sealed_qa_facility (0123) (the count);
+--       session facility, the second check) and what they read the session
+--       with, auth.account_id_for_subject (0008) and
+--       platform.current_actor_subject, current_membership_id,
+--       current_facility_id and current_correlation_id (0001), so "at their
+--       own facility only" above holds (caller also returns
+--       platform.current_purpose_of_use(), which decides nothing here);
+--       commercial.bill_create, commercial.bill_line_add and
+--       commercial.bill_attach_patient (0159: what the code opens, above);
+--       identity.sealed_demo_facility (0098) and identity.sealed_qa_facility
+--       (0123) (the count);
 --    d. the code is named by those three functions only (no other function
 --       body, outside pg_temp, and no policy), so "what the row opens" above
 --       is complete. A policy's stored expression is searched for the code's
@@ -319,12 +329,19 @@ begin
       message = '0187: the row lab / billing.bill.create or an audit row of 0187 exists, with other content than 0187 '
         || 'leaves (' || pg_temp.lab_bill_create_0187_differs() || '); not in the reviewed state; nothing applied';
   end if;
-  -- c. The bodies this file relies on, by md5.
+  -- c. The bodies this file relies on, by md5 (as at 0165): the permission check and the live membership it asks for;
+  -- the billing caller and holds, and what they read the session with; what the code opens; the count's sealed tests.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('auth.membership_has_permission(text,uuid,uuid,text)', '65e3eaff93fe729fd5c5b986b80c9dd6'),
+      ('identity.has_active_membership(text,uuid,uuid)', 'bb52953ef1cd08527db61230a671859e'),
       ('commercial.caller(text)', '16752b295365f4e33ed9119f55c2175f'),
       ('commercial.holds(text)', '4ee831ae9d72455e1cdeb1d4661aac69'),
+      ('auth.account_id_for_subject(text)', '4678770cf6a210034740f09422fdfbaa'),
+      ('platform.current_actor_subject()', 'cf14c2d4a16d44a79ea9dbef9dc79c2b'),
+      ('platform.current_membership_id()', '641989704fea95f885fbc38c6feb5aa5'),
+      ('platform.current_facility_id()', 'c4a7c2989e83d9cedbf1f7b785a5aaed'),
+      ('platform.current_correlation_id()', '48d3bf187101d33bfda51dac829aa223'),
       ('commercial.bill_create(jsonb,text,text)', '665dc20070909425d73c65a2825e46b2'),
       ('commercial.bill_line_add(uuid,jsonb,bigint,text,text)', '8187254afca47cbd8a6801d1a11a1791'),
       ('commercial.bill_attach_patient(uuid,text,text,text)', '11be03009ad76ebc225c763dc480e5cf'),

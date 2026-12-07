@@ -27,7 +27,7 @@
 --    3. pg_locks before commit against the header's Locks paragraph: every
 --       table 0187 locks, at the strongest mode held, and nothing else;
 --    4. each precondition refuses, nothing applied: the role or the code
---       inactive, each of the eight pinned bodies changed and one missing,
+--       inactive, each of the fourteen pinned bodies changed and one missing,
 --       another function or a policy naming the code, the lab role holding
 --       either of the attach step's second codes, and the half states (the
 --       row alone, the audit row alone, the audit row written otherwise, two
@@ -611,6 +611,103 @@ select pg_temp.made() as q187_made \gset
 rollback to savepoint tamper;
 select pg_temp.check_case('B4j identity.sealed_qa_facility(uuid) changed: refused, nothing applied',
   'changed | 55000 0187: these functions are not the ones this file relies on: identity.sealed_qa_facility(uuid); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+-- B4j1-B4j6: the bodies behind the permission check and the billing caller's "own facility only", changed in turn.
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('identity.has_active_membership(text,uuid,uuid)') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j1 identity.has_active_membership(text,uuid,uuid) (the live membership the permission check asks for) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: identity.has_active_membership(text,uuid,uuid); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('auth.account_id_for_subject(text)') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j2 auth.account_id_for_subject(text) (the billing caller''s login) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: auth.account_id_for_subject(text); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('platform.current_actor_subject()') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j3 platform.current_actor_subject() (the session''s subject) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: platform.current_actor_subject(); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('platform.current_membership_id()') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j4 platform.current_membership_id() (the session''s membership) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: platform.current_membership_id(); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('platform.current_facility_id()') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j5 platform.current_facility_id() (the session''s facility) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: platform.current_facility_id(); nothing applied | row 0 audit 0',
+  :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+select pg_temp.tamper('platform.current_correlation_id()') as q187_tampered \gset
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4j6 platform.current_correlation_id() (the session''s correlation id) changed: refused, nothing applied',
+  'changed | 55000 0187: these functions are not the ones this file relies on: platform.current_correlation_id(); nothing applied | row 0 audit 0',
   :'q187_tampered' || ' | ' || pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
 
 savepoint tamper;
