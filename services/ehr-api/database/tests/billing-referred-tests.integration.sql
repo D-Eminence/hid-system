@@ -1021,8 +1021,10 @@ select pg_temp.check_case('C7 a medicine on the bill the referring facility pays
 -- the lab scientist, whose only role here is lab, is refused PAYMENT_AT_CASHIER_ONLY, so she cannot lift pay-before
 -- alone: R's routine test for P1 stays held after she names the HMO payer with the reference "ANY". Where it is taken
 -- at the counter (a standalone laboratory's default, 0186), she can record a cover herself, with any approval code and
--- 1 kobo, and the test goes ahead: the way round the review left for Ola's call, pinned here so whatever she decides
--- shows as a changed case. In a savepoint rolled back at once.
+-- 1 kobo, and the test goes ahead: the way round the review raised (F2), which Ola's call on it keeps as built (#425,
+-- 7 December 2026: any member with billing.payment.record can record a cover, as with any cover; a narrower
+-- replacement can follow if the owner wants one), pinned here so such a replacement shows as a changed case. In a
+-- savepoint rolled back at once.
 savepoint lab_cover;
 select pg_temp.work(37, 1, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w37 \gset
 select pg_temp.ehr('c7:w37:payer', 14, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
@@ -1049,14 +1051,16 @@ select :'b189_c7_w37' || ' | ' || :'b189_c7_counter'
 rollback to savepoint lab_cover;
 select pg_temp.check_case('C7 the lab scientist names an HMO payer and records its cover herself: refused where payment '
   || 'is taken at the cashier (still held); where it is taken at the counter her 1-kobo cover is recorded and the test '
-  || 'goes ahead (the way round left for Ola''s call)',
+  || 'goes ahead (as built: Ola''s call on the review''s F2)',
   'ok | ok hmo | PAYMENT_REQUIRED | HB403 PAYMENT_AT_CASHIER_ONLY | PAYMENT_REQUIRED | ok | ok | goes ahead',
   :'b189_c7_w37');
 -- "Stat, urgent and asap never wait in any case" (Ola's call 2) is read with her earlier call (7416009646, about
--- referred tests): whoever pays, a referred test marked other than routine. L's own stat test (C3: its own bill, not
--- deferred, since only a referred test's priority defers) is held as 0162 holds it, the patient paying or an HMO with no
--- cover: an own test goes ahead on a deferred bill (a visit's triage deferral). Pinned so a wider reading shows as a
--- changed case. In a savepoint rolled back at once.
+-- referred tests): whoever pays, a referred test marked other than routine, as her call on the review's F4 keeps it
+-- (#425, 7 December 2026: "as built for 0189, for referred tests whoever pays"). L's own stat test (C3: its own bill,
+-- not deferred, since only a referred test's priority defers) is held as 0162 holds it, the patient paying or an HMO
+-- with no cover: an own test goes ahead on a deferred bill (a visit's triage deferral). An own stat, urgent or asap test
+-- not waiting is a follow-up of its own (her same call); pinned so that change shows as a changed case. In a savepoint
+-- rolled back at once.
 savepoint own_stat;
 select pg_temp.gate(24) as b189_c7_own_stat \gset
 update commercial.bills set payer_kind = 'hmo', payer_hmo_id = :'b189_hmo'::uuid, payer_hmo_reference = 'NHIA-OWN-24'

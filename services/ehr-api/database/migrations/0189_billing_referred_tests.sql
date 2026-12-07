@@ -59,11 +59,15 @@
 --   cancelled by hand), read from the route's priority, whoever pays. Ola's
 --   "Stat, urgent and asap never wait in any case" (call 2, below) is read
 --   with her earlier call (7416009646, about referred tests) as this: whoever
---   pays, a referred test. A facility's own stat test is held or not as 0162
---   holds it: it goes ahead on a deferred bill (its visit's triage deferral)
---   and is held on one that is not, whoever pays. Reading an own test's
---   priority too would be a change of its own, with its cases, if Ola meant
---   every lab test.
+--   pays, a referred test. Her call on the review's F4 (#425, 7 December
+--   2026) keeps it: "as built for 0189, for referred tests whoever pays". A
+--   facility's own stat test is held or not as 0162 holds it: it goes ahead
+--   on a deferred bill (its visit's triage deferral) and is held on one that
+--   is not, whoever pays. Clinically an own test marked stat, urgent or asap
+--   should not wait for payment either (her same call), but that changes
+--   0162's rule for own tests, so it is a follow-up of its own, with its
+--   cases, for the coordinator to number; 0189 does not read an own test's
+--   priority.
 -- - Pay-before and the payer (Ola's call 2, on 0188's open item 1: "Pay-before
 --   does not hold a test whose bill's payer is the referring facility (that
 --   payer is read from the route, never typed, so it cannot be used as a way
@@ -116,14 +120,22 @@
 --     standalone laboratory's or pharmacy's default), the lab scientist (or,
 --     for a medicine, the pharmacist) alone can name the HMO payer and record
 --     its cover, with any approval code and any amount from 1 kobo, and so lift
---     pay-before for that work item; the cover is then the trail (pinned for
---     the pharmacist, through 0162's dispensing hook, by the patient-billing
---     suite's section 10). Whether a cover must also come from another member
---     than the one who named the payer, or leave nothing of the line for the
---     patient to pay, is left for Ola's sign-off (the suite pins today's
---     answer). A cover of another HMO than the payer does not count. The
---     member reference that naming an HMO payer types (0188,
---     billing.bill.create) never lifts it.
+--     pay-before for that work item; the cover is then the trail. That stays
+--     as built (Ola's call on the review's F2, #425, 7 December 2026: "Who may
+--     record the cover (F2): as built. Any member with billing.payment.record
+--     can record it, as with any cover"): pay-before protects the facility's
+--     takings, so a hold lifted wrongly costs money, never the patient's
+--     safety; the cover is audited, listed in HMO receivables with its
+--     approval code for the claim and cancelled only by another member with
+--     billing.payment.void, so a 1-kobo cover with a made-up code shows up at
+--     the claim. A narrower rule (the cover from another member than the one
+--     who named the payer, or one that leaves nothing of the line for the
+--     patient to pay) can follow as a replacement if the owner wants one. The
+--     suites pin today's answer: 0189's for the lab scientist, and
+--     patient-billing's for the pharmacist, through 0162's dispensing hook. A
+--     cover of another HMO than the payer does not count. The member
+--     reference that naming an HMO payer types (0188, billing.bill.create)
+--     never lifts it.
 --   - Any other payer (the patient), and a medicine on a bill the referring
 --     facility pays: as 0162's gate holds them. A medicine with no cover of the
 --     payer HMO on its own line is held as before too, and its clinical way out

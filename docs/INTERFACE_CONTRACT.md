@@ -14314,9 +14314,12 @@ names the patient only while the referral is open.
   ahead by its priority. Pay-before (off until BILL-3 is signed) never holds a referred test the referrer marked other
   than routine, even where its bill is not deferred, whoever pays it. No specimen is held for money on a stat, urgent or
   asap referred test. Ola's "Stat, urgent and asap never wait in any case" (call 2) is read with her earlier call
-  (7416009646, about referred tests): whoever pays, a referred test. A facility's own stat test is held or not as 0162
+  (7416009646, about referred tests): whoever pays, a referred test; her call on the review's F4 (#425, 7 December 2026)
+  keeps it: "as built for 0189, for referred tests whoever pays". A facility's own stat test is held or not as 0162
   holds it: it goes ahead on a deferred bill (its visit's triage deferral) and is held on one that is not, whoever pays;
-  an own test's priority is not read (open for Ola's sign-off).
+  0189 does not read an own test's priority. Clinically an own test marked stat, urgent or asap should not wait for
+  payment either (her same call), but that changes 0162's rule for own tests, so it is a follow-up of its own for the
+  coordinator to number (EHR_PLANNED_CONTRACT BILL-1).
 - **Who pays, and pay-before (Ola's call, #258 7494827894, item 2, on 0188's open item; and her call 4 on medicines,
   #425, 7 December 2026: "Medicines: yes. My call wasn't limited to tests. A medicine goes ahead once a cover of the
   payer HMO stands on its own live line, by the same line rule. The referring-facility rule stays for tests, because a
@@ -14344,8 +14347,11 @@ names the patient only while the referral is open.
     lab is refused 403 `PAYMENT_AT_CASHIER_ONLY` and records no cover. Where it is taken at the counter (a standalone
     laboratory's or pharmacy's default, 0186), the lab scientist alone can name the HMO payer and record its cover (any
     approval code, any amount from 1 kobo), and so release the specimen, and the pharmacist likewise a medicine; the
-    cover is the trail. Whether a cover must come from another member than the one who named the payer, or leave nothing
-    of the test's line for the patient, is open for Ola's sign-off.
+    cover is the trail. That stays as built (Ola's call on the review's F2, #425, 7 December 2026: any member with
+    `billing.payment.record` can record it, as with any cover): pay-before protects the facility's takings, so a hold
+    lifted wrongly costs money, never the patient's safety, and a 1-kobo cover with a made-up code shows up at the
+    claim. A narrower rule (the cover from another member than the one who named the payer, or one that leaves nothing
+    of the line for the patient) can follow as a replacement if the owner wants one.
   - **The patient:** held as before, until paid or deferred.
   - **A medicine** (pharmacy's dispensing asks the same gate, for the pharmacy work item): by the HMO rule above, as a
     test (Ola's call 4). On a bill the referring facility pays, or the patient pays, it is held as before. Its other
