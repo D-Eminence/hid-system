@@ -564,7 +564,7 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
 // pattern. Both services read the same two fixtures, kept in ehr-api.
 describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
-  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[] } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
   const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
@@ -588,6 +588,11 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect([name, re.test(name)]).toEqual([name, false]);
   });
 
+  // Ordinary names the new words hide too, accepted as the safe side (ehr-api's policy spec says why for each).
+  it.each(checks.namesHiddenOnTheSafeSide)('leaves out %j too, on the safe side', (name) => {
+    expect([name, re.test(name)]).toEqual([name, true]);
+  });
+
   it('shows every name of every national test that is not sensitive', () => {
     expect(ordinary.items).toHaveLength(125);
     expect(ordinary.items.flatMap(item => item.names.filter(name => re.test(name)).map(name => `${item.id} ${name}`))).toEqual([]);
@@ -600,7 +605,7 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
   it('leaves a result out when any value of its released version has text that matches, whatever its name', () => {
@@ -639,6 +644,10 @@ describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)"
 
   it.each(checks.specimen.shown)('a specimen %j keeps an ordinary result', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, false]);
+  });
+
+  it.each(checks.specimen.hiddenOnTheSafeSide)('a specimen %j leaves the result out too, on the safe side', (specimen) => {
+    expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
   });
 });
 

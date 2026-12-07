@@ -1712,7 +1712,7 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01', status: 'completed' }, { title: test });
   const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
     clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
-  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[] } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
   const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
@@ -1741,6 +1741,13 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect(clean([lab(name), request(name)])).toHaveLength(2);
   });
 
+  // Ordinary names the new words hide too, accepted as the safe side: "retro" is a whole word, so a retro- term written
+  // apart is hidden ("Retroperitoneal ultrasound", one word, is shown); DNA PCR, sickle cell and toxicology are hidden
+  // whatever they are for; "P 24" reads as p24 ("P 24h urine protein" is shown).
+  it.each(checks.namesHiddenOnTheSafeSide)('%j is hidden too, on the safe side', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+  });
+
   it('shows every name of every national test that is not sensitive', () => {
     expect(ordinary.items).toHaveLength(125);
     const hidden = ordinary.items.flatMap(item => item.names.filter(name => isSensitiveTest(name) || sql.test(name))
@@ -1764,7 +1771,7 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 // hidden when its value's text or its specimen type matches the test list, whatever its name and code.
 describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4)", () => {
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // A coded, ordinary name: only the value or the specimen can hide it.
   const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test') => record('lab_result', { test,
@@ -1799,6 +1806,10 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4
 
   it.each(checks.specimen.shown)('shows a result on a %j specimen', (specimen) => {
     expect(clean([lab('Detected', specimen), pending(specimen)])).toHaveLength(2);
+  });
+
+  it.each(checks.specimen.hiddenOnTheSafeSide)('hides a result on a %j specimen too, on the safe side', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toEqual([]);
   });
 
   it('leaves a request as it was: it carries no value or specimen', () => {

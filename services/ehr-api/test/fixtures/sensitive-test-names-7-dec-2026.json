@@ -1,5 +1,5 @@
 {
-  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\"), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
+  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\"), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24. Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
   "hidden": {
     "hiv": [
       "Retro",
@@ -260,6 +260,14 @@
     "TSH",
     "Free T4"
   ],
+  "namesHiddenOnTheSafeSide": [
+    "Retro-orbital ultrasound",
+    "Retro-peritoneal ultrasound",
+    "Mycobacterium tuberculosis DNA PCR",
+    "Sickle cell disease follow-up FBC",
+    "Forensic toxicology",
+    "P 24 hr urine"
+  ],
   "resultText": {
     "hidden": [
       "HIV-1/2 antibodies: REACTIVE",
@@ -418,6 +426,9 @@
       "Serum or CSF",
       "Plasma (EDTA)",
       "Swab (cervical)"
+    ],
+    "hiddenOnTheSafeSide": [
+      "Retro-auricular swab"
     ]
   }
 }
