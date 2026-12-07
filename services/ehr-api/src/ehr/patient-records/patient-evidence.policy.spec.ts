@@ -1745,7 +1745,7 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 
   // Ordinary names the new words hide too, accepted as the safe side: "retro" is a whole word, so a retro- term written
   // apart is hidden ("Retroperitoneal ultrasound", one word, is shown); DNA PCR, sickle cell and toxicology are hidden
-  // whatever they are for; "P 24" reads as p24 ("P 24h urine protein" is shown).
+  // whatever they are for; "P 24" reads as p24 ("P 24 h urine protein"; "P 24h urine protein" is shown).
   it.each(checks.namesHiddenOnTheSafeSide)('%j is hidden too, on the safe side', (name) => {
     expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
   });

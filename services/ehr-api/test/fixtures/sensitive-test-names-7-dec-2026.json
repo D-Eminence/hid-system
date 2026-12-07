@@ -1,5 +1,5 @@
 {
-  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24. Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
+  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24, in a name or in an FBC differential written in a value (\"P 24%, L 70%\"), and \"Hb as\" as Hb AS: kept as the safe side, for Ola to see (review of 7 Dec 2026). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
   "hidden": {
     "hiv": [
       "Retro",
@@ -320,7 +320,9 @@
     "Mycobacterium tuberculosis DNA PCR",
     "Sickle cell disease follow-up FBC",
     "Forensic toxicology",
-    "P 24 hr urine"
+    "P 24 hr urine",
+    "P 24 h urine protein",
+    "Urine P 24 hr"
   ],
   "resultText": {
     "hidden": [
@@ -410,7 +412,13 @@
       "Blood group could not be determined",
       "Hb as expected",
       "ANC 0.8, repeat test in 1 week",
-      "(P) 24"
+      "(P) 24",
+      "Differential: P 24%, L 70%, M 4%, E 2%",
+      "WBC 4.2, P 24, L 70",
+      "Haemoglobin as low as 6.8 g/dL",
+      "Hb as at admission 7.2",
+      "Not determined",
+      "No sickle cells seen"
     ]
   },
   "specimen": {
@@ -486,7 +494,8 @@
       "Swab (cervical)"
     ],
     "hiddenOnTheSafeSide": [
-      "Retro-auricular swab"
+      "Retro-auricular swab",
+      "Serum, Li-hep"
     ]
   }
 }
