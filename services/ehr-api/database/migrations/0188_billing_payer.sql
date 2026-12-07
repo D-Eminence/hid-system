@@ -157,10 +157,12 @@
 -- on the five tables read. Every other read and write goes on.
 -- Measured on throwaway PostgreSQL 16 with 0001-0169 applied (fictional
 -- data), ten runs with a superuser applier and ten with a NOSUPERUSER
--- NOBYPASSRLS applier, each on a fresh copy: the hold, from the lock attempt
--- to commit, was 31.0-35.4 ms and 32.6-35.8 ms. On a copy with 5,000
--- bills (fictional), 36.2-37.3 ms (the CHECK and the two keys are validated by
--- one read of the table), and the table kept its file. Behind another
+-- NOBYPASSRLS applier, each on a fresh copy: the whole file, from its first
+-- statement to commit (the hold is that less the moment before the lock
+-- attempt), took 31.5-37.5 ms and 32.1-34.5 ms. On copies with 5,000 bills
+-- (fictional; ten and five runs), 33.4-48.4 ms (one run over 36 ms) and
+-- 32.6-33.8 ms (the CHECK and the two keys are validated by one read of the
+-- table), and the table kept its file every time. Behind another
 -- session's open transaction that had read a bill, the file stopped with the
 -- 5-second refusal after 4.96-4.97 s (both kinds), and with an earlier lock
 -- held in its own transaction at once (2 ms), nothing applied. With
@@ -170,20 +172,23 @@
 -- identity.facilities and commercial.facility_hmos, ROW EXCLUSIVE on the
 -- five tables read, and ACCESS EXCLUSIVE on auth.account_roles,
 -- identity.organizations, commercial.till_days and
--- commercial.payment_settings were granted at once. pg_locks before commit, on
--- tables: ACCESS EXCLUSIVE on commercial.bills (with its indexes at ACCESS
--- SHARE); SHARE ROW EXCLUSIVE on identity.facilities and
--- commercial.facility_hmos (with ROW SHARE and ACCESS SHARE, and their
+-- commercial.payment_settings were granted at once. pg_locks before commit
+-- (both applier kinds alike), on tables: ACCESS EXCLUSIVE on commercial.bills
+-- (with ACCESS SHARE and SHARE ROW EXCLUSIVE on it too, inside that lock, and
+-- its indexes at ACCESS SHARE); SHARE ROW EXCLUSIVE on identity.facilities
+-- and commercial.facility_hmos (with ROW SHARE and ACCESS SHARE, and their
 -- indexes at ACCESS SHARE, from validating the keys); ACCESS SHARE on
 -- commercial.bill_lines, commercial.payments, commercial.hmo_covers,
 -- identity.patients and ehr.visit_queue; nothing else outside the system
--- catalogue. On other objects: ACCESS SHARE on schema commercial, on plpgsql
--- and on the two runtime roles granted (where they exist), SHARE UPDATE
--- EXCLUSIVE on the two new functions (their comments), ACCESS SHARE on the
--- two new foreign keys, ACCESS EXCLUSIVE on the two comparison helpers
--- (dropped at the end) and a lock on this session's own temporary schema;
--- none on bill_json or bill_create, so their calls in flight finish with
--- the bodies they started with.
+-- catalogue (pg_proc's TOAST table, for the long bodies, at ROW EXCLUSIVE).
+-- On other objects: ACCESS SHARE on schema commercial, on plpgsql, on the two
+-- runtime roles granted (where they exist) and, with a NOSUPERUSER applier,
+-- on the applier's own role (the grantor), SHARE UPDATE EXCLUSIVE on the two
+-- new functions (their comments), ACCESS SHARE on the two new foreign keys,
+-- ACCESS EXCLUSIVE on the two comparison helpers (dropped at the end) and a
+-- lock on this session's own temporary schema; none on bill_json or
+-- bill_create, so their calls in flight finish with the bodies they started
+-- with.
 --
 -- Old services on this schema: every service calls the same functions with
 -- the same signatures. Bill answers gain "payer" (every bill reads
@@ -240,8 +245,10 @@
 -- and every bill answers as before 0188. The payers named since are lost
 -- with the columns; their audit rows (commercial.bill.payer-set) stay and
 -- name each change, so a payer can be put back by hand after a re-apply. A
--- new ehr-api image's payer route then answers 503 BILLING_UNAVAILABLE. The
--- ledger row stays; to apply 0188 again, remove the ledger row in the same
+-- new ehr-api image's payer route then answers 503 BILLING_UNAVAILABLE. Take
+-- 0188's block out of runtime-grants.sql in the same change, before the next
+-- role bootstrap: with the two functions dropped, its grant stops the
+-- bootstrap with 42883 (as for 0169's line). The ledger row stays; to apply 0188 again, remove the ledger row in the same
 -- transaction (delete from migration.schema_migrations where version =
 -- '0188_billing_payer.sql'), and the runner lists it pending. If a later
 -- file replaced either body after 0188 (0189 replaces bill_create), its undo
@@ -255,7 +262,10 @@
 -- billing command for its few milliseconds, and an open transaction on bills
 -- (a long report) makes it refuse after 5 seconds (run it again). ehr-api's
 -- image with the payer route rides with it or after it; the website's payer
--- choice after both.
+-- choice after both. runtime-grants.sql's 0188 block (the same grant and
+-- revokes as step 3) is signed with the file; a role bootstrap with it runs
+-- only after 0188 is applied (before, its grant stops the bootstrap with
+-- 42883, the function missing).
 -- One other booked file also changes commercial.bills and replaces
 -- commercial.bill_json: ADT-1's admission charges (the inpatient sprint's
 -- 0172_inpatient_admission_charges.sql, numbered at integration), which adds
