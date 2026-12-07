@@ -1658,6 +1658,10 @@ create function pg_temp.step_0a_as_owner() returns text language sql as $f$
 $f$;
 grant execute on function pg_temp.step_0a_as_owner() to public;
 savepoint ledger_check;
+-- The cases below write their own ledger rows after 0166 and list the rows they find. A build of a later release
+-- has real rows after 0166 (release J's 0167-0169, and later lanes' files): every one of them is set aside first,
+-- inside savepoint ledger_check, which puts them back, so each case runs on the rows it writes, as on 0001-0166.
+delete from migration.schema_migrations where version > '0166_name_only_lab_tests_and_diagnoses.sql';
 set local role :"q166_owner";
 select pg_temp.step_0a_as_owner() as q166_ledger_none \gset
 reset role;
