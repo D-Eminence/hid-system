@@ -8,7 +8,8 @@ import type { HidRequest } from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { createContactLookupHmac } from '../identity/contact-lookup';
-import { contactChangeHint, PASSWORD_FAILURES_ALLOWED, PatientContactChangeService } from './patient-contact-change.service';
+import { contactChangeHint, PASSWORD_FAILURES_ALLOWED, PatientContactChangeService,
+  qaPatientPhoneRefusal } from './patient-contact-change.service';
 import { PatientContactReader } from './patient-contact-reader';
 import { PatientProfileCrypto } from './patient-profile-crypto';
 
@@ -355,6 +356,50 @@ describe('PatientContactChangeService (0094)', () => {
     const refused = await problem(taken.service.start(request, { channel: 'phone', phone: '+447700900123',
       currentPassword: 'correct horse battery' }));
     expect([refused.getStatus(), refused.code]).toEqual([409, 'CONTACT_UNAVAILABLE']);
+  });
+
+  // 0123 G5q: the trigger refuses any phone for a test (QA) patient, with the message change_my_phone's own check
+  // and the demo trigger also raise; the function named first in the error's context tells them apart.
+  describe('a test (QA) patient\'s phone (0123 G5q)', () => {
+    const insertContext = 'SQL statement "insert into identity.patient_contact_changes (id, patient_id, account_id, '
+      + 'channel, state, new_lookup_hmac, ...)"\nPL/pgSQL function identity.change_my_phone(text,uuid,uuid,character,'
+      + 'character[],bytea,text,boolean) line 64 at SQL statement';
+    const refusal = (where: string | undefined) => Object.assign(new Error('PATIENT_CONTACT_CHANGE_INVALID'),
+      { code: '22023', where });
+    const refusedBy = (where: string | undefined) => setup({ 'change_my_phone': () => { throw refusal(where); } });
+
+    it('answers 409 QA_PATIENT_PHONE_NOT_ALLOWED in plain words, with the phone field, and sends nothing', async () => {
+      const s = refusedBy('PL/pgSQL function identity.patient_contact_changes_sealed_qa() line 4 at RAISE\n'
+        + insertContext);
+      const refused = await problem(s.service.start(request, { channel: 'phone', phone: '0803 123 4567',
+        currentPassword: 'correct horse battery' }));
+      expect([refused.getStatus(), refused.code, refused.message]).toEqual([409, 'QA_PATIENT_PHONE_NOT_ALLOWED',
+        "Test (QA) patients can't hold a phone number."]);
+      expect(refused.errors).toEqual([{ field: 'phone', messages: ["Test (QA) patients can't hold a phone number."] }]);
+      await s.service.settleNotices();
+      expect(s.notification.deliverContactChanged).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['change_my_phone\'s own input check',
+        'PL/pgSQL function identity.change_my_phone(text,uuid,uuid,character,character[],bytea,text,boolean) line 13 at RAISE'],
+      ['the demo trigger', `PL/pgSQL function identity.patient_contact_changes_sealed_demo() line 4 at RAISE\n${insertContext}`],
+      ['an error with no context', undefined],
+    ])('keeps 400 PROFILE_REQUEST_INVALID for the same message from %s', async (_from, where) => {
+      const s = refusedBy(where);
+      const refused = await problem(s.service.start(request, { channel: 'phone', phone: '0803 123 4567',
+        currentPassword: 'correct horse battery' }));
+      expect([refused.getStatus(), refused.code]).toEqual([400, 'PROFILE_REQUEST_INVALID']);
+    });
+
+    it('matches only that message and code from the QA trigger', () => {
+      const where = 'PL/pgSQL function identity.patient_contact_changes_sealed_qa() line 4 at RAISE';
+      expect(qaPatientPhoneRefusal(refusal(where))?.code).toBe('QA_PATIENT_PHONE_NOT_ALLOWED');
+      expect(qaPatientPhoneRefusal(Object.assign(new Error('SOMETHING_ELSE'), { code: '22023', where }))).toBeUndefined();
+      expect(qaPatientPhoneRefusal(Object.assign(new Error('PATIENT_CONTACT_CHANGE_INVALID'), { code: '42501', where })))
+        .toBeUndefined();
+      expect(qaPatientPhoneRefusal(new Error('PATIENT_CONTACT_CHANGE_INVALID'))).toBeUndefined();
+    });
   });
 
   it('completes an email change with the code and tells the old address; a wrong code is 400 after it is counted', async () => {
