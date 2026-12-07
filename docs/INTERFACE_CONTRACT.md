@@ -14255,7 +14255,7 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   EXCLUSIVE on `commercial.bills` for its few tens of milliseconds (every
   billing command waits that long) and refuses busy after 5 seconds, nothing
   applied. The runbook's "Before 0188" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (105
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (107
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`

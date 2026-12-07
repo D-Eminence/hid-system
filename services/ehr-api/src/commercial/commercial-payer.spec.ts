@@ -14,6 +14,7 @@ import { noPaystackSecrets, OnlinePaymentService } from './online-payment.servic
 const facilityId = '123e4567-e89b-42d3-a456-426614174002';
 const membershipId = '123e4567-e89b-42d3-a456-426614174004';
 const billId = '123e4567-e89b-42d3-a456-426614174051';
+const otherBillId = '123e4567-e89b-42d3-a456-426614174052';
 const hmoId = '123e4567-e89b-42d3-a456-426614174071';
 const itemId = '123e4567-e89b-42d3-a456-426614174081';
 const key = 'billing-payer-spec-key-0001';
@@ -107,6 +108,14 @@ describe('0188 the payer of a bill', () => {
       const other = controller(bill);
       await other.controller.setPayer(request(), billId, { kind: 'patient', expectedVersion: 3 }, key);
       expect(other.calls[1]?.values[4]).not.toEqual(calls[1]?.values[4]);
+      // And the same payer for another bill is another request too: a key reused there is refused, never replayed
+      // as the first bill's answer.
+      const elsewhere = controller(bill);
+      await elsewhere.controller.setPayer(request(), otherBillId, { ...hmoPayer, expectedVersion: 3,
+        purpose: 'healthcare-operations' }, key);
+      expect(elsewhere.calls[1]?.values[0]).toBe(otherBillId);
+      expect(elsewhere.calls[1]?.values[4]).toMatch(/^[0-9a-f]{64}$/);
+      expect(elsewhere.calls[1]?.values[4]).not.toEqual(calls[1]?.values[4]);
     });
 
   it('refuses a member without billing.bill.create before the database, and audits the refusal', async () => {

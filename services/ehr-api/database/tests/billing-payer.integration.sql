@@ -34,9 +34,10 @@
 --      with no referred test (PAYER_NOT_REFERRED), and on a bill with a
 --      referred lab test (a route from the hospital) it is the route's
 --      ordering facility, named in the JSON, never another, and never with a
---      second referrer's test on the bill; each kind's CHECK and the two keys,
---      written as the owner; once a payment is taken (or voided)
---      PAYER_LOCKED, and the receipt names the payer, while an HMO cover, live
+--      second referrer's test on the bill, and never from a cancelled one;
+--      each kind's CHECK and the two keys,
+--      written as the owner; once a payment is taken (or voided, or a waiver
+--      recorded) PAYER_LOCKED, and the receipt names the payer, while an HMO cover, live
 --      or cancelled, locks nothing (recorded before or after the HMO is named
 --      payer); a member
 --      without billing.bill.create, another facility's member, a stale
@@ -388,7 +389,7 @@ values ('b1880007-0000-4000-8000-000000000001', 'b1880002-0000-4000-8000-0000000
         'b1880006-0000-4000-8000-000000000001', commercial.lagos_day(clock_timestamp()), 'waiting', null, 'search',
         'b1880003-0000-4000-8000-000000000012', 'b1880005-0000-4000-8000-000000000012', clock_timestamp(),
         clock_timestamp(), 'b1880005-0000-4000-8000-000000000012');
--- Three referred lab tests at L (accepted routes, as 0086 makes them): w1 and w3 from the hospital R, w2 from the
+-- Four referred lab tests at L (accepted routes, as 0086 makes them): w1, w3 and w4 from the hospital R, w2 from the
 -- laboratory X.
 -- Only the route rows are written (a bill line names its work item by id, with no key), and only the columns their
 -- CHECKs need; the keys are off for the fixture.
@@ -413,7 +414,7 @@ select ('b1880009-0000-4000-8000-' || lpad(route.n::text, 12, '0'))::uuid, 'lab_
        ('b1880008-0000-4000-8000-' || lpad(route.n::text, 12, '0'))::uuid, now() + interval '10 days',
        now() + interval '20 days', 'billing-payer-route-' || route.n || '-0000000', repeat('b', 64),
        'billing-payer-route-' || route.n
-  from (values (1, 'referrer'), (2, 'other'), (3, 'referrer')) route(n, place)
+  from (values (1, 'referrer'), (2, 'other'), (3, 'referrer'), (4, 'referrer')) route(n, place)
   join b188_place sender on sender.key = route.place;
 set local session_replication_role = origin;
 
@@ -603,6 +604,23 @@ select pg_temp.check_case('C7 a bill with two referrers'' tests: PAYER_NOT_REFER
   pg_temp.routed_bill('c7d', array['b1880008-0000-4000-8000-000000000003'::uuid,
                                    'b1880008-0000-4000-8000-000000000002'::uuid]) || ' '
   || pg_temp.set_payer('c7e', 12, 'c7d', '{"kind": "referring_facility"}'));
+-- A cancelled referred line names no referrer: beside an own line (so the bill is not void), a bill whose only
+-- referred line is cancelled is refused the referring facility. The own line and the cancel are written as the owner,
+-- as bill_line_put and bill_line_cancel write them.
+savepoint cancelled_referral;
+select pg_temp.routed_bill('c7f', array['b1880008-0000-4000-8000-000000000004'::uuid]) as b188_c7f \gset
+select commercial.bill_line_put((pg_temp.v('c7f')->>'id')::uuid, :'b188_item'::uuid, 1, 'manual', null, null, false,
+         null, 'b1880005-0000-4000-8000-000000000012', null, null) is not null as b188_c7f_own \gset
+select :'b188_c7f_own' || ' ' || (select count(*) from commercial.bill_lines line
+                                   where line.bill_id = (pg_temp.v('c7f')->>'id')::uuid)::text as b188_c7f_lines \gset
+update commercial.bill_lines set cancelled = true, cancel_reason = 'Fictional: cancelled for the payer suite',
+       cancelled_by_membership_id = 'b1880005-0000-4000-8000-000000000011', cancelled_at = clock_timestamp()
+ where bill_id = (pg_temp.v('c7f')->>'id')::uuid and work_item_kind = 'lab';
+select pg_temp.set_payer('c7g', 12, 'c7f', '{"kind": "referring_facility"}', (select row_version from commercial.bills
+         where id = (pg_temp.v('c7f')->>'id')::uuid)) as b188_c7g \gset
+rollback to savepoint cancelled_referral;
+select pg_temp.check_case('C7 a bill whose only referred line is cancelled, beside an own line: PAYER_NOT_REFERRED',
+  'ok t 2 HB409 PAYER_NOT_REFERRED', :'b188_c7f' || ' ' || :'b188_c7f_lines' || ' ' || :'b188_c7g');
 -- C8. Each kind's CHECK, and the two keys, written directly as the owner (each in its own savepoint).
 create function pg_temp.write_payer(bill_label text, assignments text) returns text language plpgsql as $f$
 begin
@@ -676,6 +694,20 @@ update commercial.payments set voided_at = clock_timestamp(), void_reason = 'Fic
 select pg_temp.set_payer('c9d', 12, 'c9:paid', '{"kind": "patient"}') as b188_voided \gset
 rollback to savepoint voided;
 select pg_temp.check_case('C9 a voided payment still locks the payer', 'HB409 PAYER_LOCKED', :'b188_voided');
+-- A waiver is a payment (it prints a receipt, which names the payer), so a bill with a waiver alone is locked too. Written
+-- as the owner, as payment_record writes a waiver (L's settings take no "waiver" method here).
+savepoint waived;
+select pg_temp.walk_in('c9w', 12, :'b188_item') as b188_c9w \gset
+insert into commercial.payments (facility_id, bill_id, bill_line_id, method, amount_kobo, reason, status, receipt_number,
+  received_by_membership_id)
+select 'b1880002-0000-4000-8000-000000000001', (pg_temp.v('c9w')->'bill'->>'id')::uuid,
+       (pg_temp.v('c9w')->'bill'->'lines'->0->>'id')::uuid, 'waiver', 100000, 'Fictional: waived for the payer suite',
+       'recorded', 'R-2026-900188', 'b1880005-0000-4000-8000-000000000011';
+select pg_temp.set_payer('c9x', 12, 'c9w', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0014"}', :'b188_hmo'))
+  as b188_waived \gset
+rollback to savepoint waived;
+select pg_temp.check_case('C9 a waiver alone locks the payer (a waiver is a payment with a receipt)',
+  'ok HB409 PAYER_LOCKED', :'b188_c9w' || ' ' || :'b188_waived');
 -- An HMO cover does not lock it, live or cancelled: a cover is the HMO's approval, not money paid, and prints no
 -- receipt. So the cashier may record the HMO's approval first and then name that HMO as payer (the natural order), the
 -- payer may still change while a cover is live, and a cancelled cover leaves it free. The covers are written as the
