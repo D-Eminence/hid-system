@@ -221,7 +221,8 @@ $was$,
   end if;
   select bill_row.* into bill from commercial.bill_lines line
 $now$, '1'],
-    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover stands.
+    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover of the test
+    -- stands.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$  if bill.due_kobo > 0 then
     return 'PAYMENT_REQUIRED';
@@ -229,9 +230,9 @@ $now$, '1'],
 $was$,
       $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
   -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
-  -- pays is held until a cover of that HMO stands on the bill (pending claim, or claimed or accepted once claims
-  -- ship; never cancelled or rejected), as a typed member reference alone never lifts it. Any other payer, and
-  -- pharmacy, as before.
+  -- pays is held until a cover of that HMO stands on the test's own line (pending claim, or claimed or accepted once
+  -- claims ship; never cancelled or rejected): a typed member reference alone never lifts it, nor a cover of another
+  -- line (BILL-1 records each cover against its line). Any other payer, and pharmacy, as before.
   if requested_kind = 'lab'
      and ((bill.payer_kind = 'referring_facility'
            and exists (select 1 from ehr.order_routes route
@@ -240,8 +241,11 @@ $was$,
                           and route.ordering_facility_id = bill.payer_facility_id))
           or (bill.payer_kind = 'hmo'
               and exists (select 1 from commercial.hmo_covers cover
+                            join commercial.bill_lines covered on covered.id = cover.bill_line_id
                            where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
-                             and cover.status in ('pending_claim', 'claimed', 'accepted')))) then
+                             and cover.status in ('pending_claim', 'claimed', 'accepted')
+                             and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
+                             and not covered.cancelled))) then
     return null;
   end if;
   if bill.due_kobo > 0 then

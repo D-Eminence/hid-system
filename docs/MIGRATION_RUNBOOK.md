@@ -788,7 +788,7 @@ name another payer until ehr-api's image with the payer route runs and the websi
 receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
 (off until BILL-3 is signed) does not look at the payer in 0188. Ola has ruled on it (#258 7494827894, item 2), for lab
 tests only, and 0189 builds it: a test whose bill the facility that referred it pays is not held, and one whose bill an
-HMO pays is held until that HMO's cover is recorded on the bill; a medicine is held as before.
+HMO pays is held until that HMO's cover is recorded on the test's own line; a medicine is held as before.
 
 **Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
@@ -857,8 +857,8 @@ to be applied again.
 bill a test another facility referred to it, per test as an own test; defers the bill of a referred test marked
 urgent, asap or stat (`emergency`, by the system: Ola's call 3, 7494827894) and lets pay-before hold routine referred
 tests only; makes pay-before read who pays a lab test (Ola's call 2, 7494827894: not held when the facility that
-referred the test pays it, held when an HMO pays it until that HMO's cover is recorded on the bill, a medicine as
-before); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
+referred the test pays it, held when an HMO pays it until that HMO's cover is recorded on the test's own line, a
+medicine as before); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
 with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID, HMO reference and HMO
 cover approval codes from every bill read and list once the referral closes (the bill number and the Health ID's last
 4 only; HMO receivables keep the approval code for the claim). It is two owner-only helpers and
@@ -881,8 +881,9 @@ accepted before 0189 stays "Not billed" until the lab bills it by hand (the work
 is open. Once a referral closes (the route's read window ends, as lab-api's cards stop showing the patient), its bills
 show "Referred patient" and the Health ID's last 4; outstanding lists them in the group with no patient. With
 pay-before on for lab (after BILL-3 is signed), a routine test whose bill the referring facility pays, or an HMO with
-its cover recorded (`POST .../payments`, method `hmo`), is collected without waiting for money, while its badge still
-reads the bill `unpaid`; naming an HMO payer with a member reference alone does not release it. A medicine is held as
+its cover of that test recorded on the test's line (`POST .../payments`, method `hmo`, `billLineId`), is collected
+without waiting for money, while its badge still reads the bill `unpaid`; naming an HMO payer with a member reference
+alone does not release it, nor does a cover of another line. A medicine is held as
 before, whoever pays.
 
 **Before signing (the pre-sign count).** 0189 changes no row; the count is of what its first days touch: the
@@ -900,7 +901,7 @@ select count(*) filter (where route.accepted_at > now() - interval '30 days') as
 ```
 
 Record the time and both counts in the schema declaration's evidence. Measured on throwaway PostgreSQL 16 with 0186,
-0187 and 0188 applied (fictional data), the whole file took 29-37 ms with either applier kind; no table is rewritten
+0187 and 0188 applied (fictional data), the whole file took 30-41 ms with either applier kind; no table is rewritten
 or validated, so it does not grow with the data. Outstanding (R6) reads each open lab bill's referral once per call:
 about 53 ms more at a facility with 5,000 open lab bills.
 

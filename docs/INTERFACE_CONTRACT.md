@@ -14094,7 +14094,8 @@ work items (list and read) gain `bill` and `stock` when the facility uses
 billing (nothing otherwise, as before). Lab specimen collection answers 409
 `PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab (from
 0189 never for a referred test marked other than routine, nor for one whose
-bill the referring facility pays, or an HMO with its cover recorded: below). The
+bill the referring facility pays, or an HMO with its cover of that test
+recorded: below). The
 check-in answer is unchanged (0162 opens the visit bill with the check-in
 charge when one is set).
 
@@ -14255,8 +14256,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   ruled on it (#258 7494827894, item 2), for lab tests only, and 0189 builds
   it: a test whose bill the facility that referred it pays is not held; a test
   whose bill an HMO pays is held until that HMO's cover is recorded on the
-  bill (a typed member reference alone never lifts it); a medicine is held as
-  before.
+  test's own line (a typed member reference alone never lifts it, nor a cover
+  of another line of the bill); a medicine is held as before.
 - ehr-api: on a schema without 0188 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
@@ -14315,10 +14316,13 @@ names the patient only while the referral is open.
     facility of its own route) is not held. That payer is never typed: 0188's payer command reads it from the route of
     the bill's live referred test. A test the payer did not refer is held as before, even on a bill that facility pays:
     the visit's own tests, or another facility's referral, on a visit's bill named the referrer's.
-  - **An HMO:** a test whose bill an HMO pays is held until a cover of that HMO stands on the bill: `hmoCovers[]` with
-    that `hmoId` and status `pending_claim` (what every cover is recorded with), or `claimed` or `accepted` once HMO
-    claims add them. A cancelled cover (the facility withdrew it, as it records an HMO's refusal today) or a rejected
-    one (once claims ship), and a cover of another HMO, do not count. Naming an HMO payer (`billing.bill.create`, with
+  - **An HMO:** a test whose bill an HMO pays is held until a cover of that HMO stands on the test's own line:
+    `hmoCovers[]` with that `hmoId`, the `billLineId` of the test's live line, and status `pending_claim` (what every
+    cover is recorded with), or `claimed` or `accepted` once HMO claims add them. Each cover is recorded against a bill
+    line (BILL-1), so a cover of another line of the bill (the visit's fee, a medicine, another test, or a line taken
+    off since, its cover left over the bill) does not lift the test: one approval for another service does not release
+    every test on a visit's bill. A cancelled cover (the facility withdrew it, as it records an HMO's refusal today) or
+    a rejected one (once claims ship), and a cover of another HMO, do not count either. Naming an HMO payer (`billing.bill.create`, with
     the member's reference) never lifts it: the cashier, the front desk, the pharmacist and the lab name payers without
     `billing.bill.defer`. A cover is `POST .../payments` with `method` `hmo` (`billing.payment.record`, the right that
     takes money; the lab and the front desk hold it too), at a facility whose payment methods include `hmo`, from its
@@ -14329,7 +14333,7 @@ names the patient only while the referral is open.
     tests. Its way out is unchanged: a deferral by clinical staff (`billing.bill.defer`).
   The answers are the same two refusals (`PAYMENT_REQUIRED`, `PAYMENT_PENDING_CHECK`), so lab-api and pharmacy-api do
   not change. The work list's badge (#403, unchanged) still reads the bill's status, so a test on a bill the referring
-  facility pays, or an HMO with its cover recorded, reads `unpaid` while its specimen may be collected.
+  facility pays, or an HMO with its cover of the test recorded, reads `unpaid` while its specimen may be collected.
 - **The referral-open rule (answer 6).** A bill whose lab lines include a referred test answers `referral` `{ "open":
   true | false, "patientWithheld": true | false }` (`null` for every other bill). The referral is open while its route
   lets the laboratory read the patient (accepted, completed or cancelled, before its read window ends: the window in
@@ -14377,7 +14381,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (88 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (91 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
