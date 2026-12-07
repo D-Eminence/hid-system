@@ -6,8 +6,8 @@ live contract when the EARN-1 backend release is signed, and real partners are s
 
 This is the contract freeze of EARN-1 (design section 10, "Day 1"), frozen on 2 December 2026. It is the one source
 that every EARN-1 lane builds against: the database files (L1), identity-api, notification-api and infra/aws (L2),
-partner-web (L3), the admin console screens (L4), release and hosting (L5) and the import (L6). Names, codes, SQLSTATEs,
-function signatures, routes and JSON shapes here are exact. A lane that needs a change changes this file first, in its
+partner-web (L3), the admin console screens (L4) and release and hosting (L5). Names, codes, SQLSTATEs, function
+signatures, routes and JSON shapes here are exact. A lane that needs a change changes this file first, in its
 own PR, and records the change in section 17.
 
 Lines marked **PENDING Q-Dn (recommended option assumed)** rest on a question that the data protection officer (Q-D)
@@ -35,7 +35,7 @@ Contents:
 12. Audit
 13. The agreement gate
 14. Sealed QA logins
-15. Import and switch-over
+15. Retiring the old hub
 16. Numbering, files and release
 17. Change log
 
@@ -52,7 +52,8 @@ In EARN-1: invitations, sign-in and recovery; the agreement and its gate; the ma
 invitation and agreement state; facility (lead) registration with the duplicate check; services and categories;
 commission rules with effective dates and a revision history; preview and confirm of qualifying transactions; frozen
 commissions; signed adjustments; recorded payments with FIFO or selected allocation, and payment reversal; partner and
-admin overviews; team performance; seven report kinds; the activity log; settings; the one-time import and switch-over.
+admin overviews; team performance; seven report kinds; the activity log; settings. Nothing is imported: the old hub is
+retired (section 15).
 
 Not in EARN-1:
 - No money movement. A payment is a record of money already paid outside HID. No bank or card data. PENDING Q-D2
@@ -120,7 +121,7 @@ the recommended options. Q010: earn@ & earn2@". "Q010" is read as Q-O10.
 | Q-D3 | A: ledger kept 6 years after the relationship ends; unconverted leads' contacts anonymised after 24 months without activity | PENDING Q-D3 (recommended option assumed) |
 | Q-D4 | A: encrypted final backup of Supabase held for the retention period, then deletion of Supabase, Vercel and Brevo data with a written record | PENDING Q-D4 (recommended option assumed) |
 | Q-D5 | A: masters see their team's facilities, contact data, earned totals, invitation and agreement state; never payments, commission rows or finance events | PENDING Q-D5 (recommended option assumed) |
-| Q-D6 | A: a payment email with no amount ("sign in to see it") | PENDING Q-D6 (recommended option assumed) |
+| Q-D6 | A: a payment email with no amount ("sign in to see it") | decided (owner, 7 Dec 2026; #258 comments 7480712086 and 7480860940) |
 | Q-D7 | A: acceptance evidence is account, member, version, `body_sha256` and time; no IP address or user agent | PENDING Q-D7 (recommended option assumed) |
 | Q-D8 | The DPIA is updated before `PARTNER_HUB_ENABLED` is switched on in production | PENDING Q-D8 (recommended option assumed) |
 | Q-D9 | A: a patient-only account cannot become a partner login (403 `ACCOUNT_NOT_ELIGIBLE`) | PENDING Q-D9 (recommended option assumed) |
@@ -134,8 +135,9 @@ must-fixes (Q-R2 and Q-R6). The same comment settled four contract points, which
 2. `grant usage on schema partner` stands, with its reason corrected (without it the probe raises 42501) and any probe
    error read as absent (section 3, 5.1).
 3. The import exception for agents under an inactive master stands, narrowed to "parent active" and keyed on an
-   immutable `source` column; 15.1 step 6 is enforced in the database (5.2, 6.2, 6.3, 6.4). Dropped on 7 Dec 2026
-   with the import (Q-O8 A); the refusals of 5.2 for an agent whose master is inactive stay.
+   immutable `source` column; the import's step 6 (move such agents first) is enforced in the database (5.2, 6.2, 6.3,
+   6.4). Dropped on 7 Dec 2026 with the import (Q-O8 A); the refusals of 5.2 for an agent whose master is inactive
+   stay.
 4. The `workforceSql` partner term stands, with `partner.account_is_partner` checking no actor and a fallback that
    re-runs the lookup without the term (4.5).
 
@@ -191,8 +193,7 @@ environment; recorded in the release declaration like `COMMERCIAL_BILLING_ENABLE
     invitation and raises HP503 `PARTNER_UNAVAILABLE` for any other, before anything is written.
 - Off: the admin routes of section 10 are served to holders of the platform codes (so the QA network can be set up),
   except that `POST /members` and `POST /members/:memberId/invitation` pass `requested_qa_only = true` (a non-QA member
-  is refused 503 `PARTNER_UNAVAILABLE`) and `POST /imports` answers 503
-  `PARTNER_UNAVAILABLE`.
+  is refused 503 `PARTNER_UNAVAILABLE`).
 - On: every route is served to everyone the route admits.
 - A database without the EARN files: every route in sections 8 to 10 answers 503 `PARTNER_UNAVAILABLE`, and the patient
   login leaves out its partner term (4.5). identity-api checks `to_regprocedure('partner.session_member(uuid)')` (and
@@ -206,7 +207,7 @@ environment; recorded in the release declaration like `COMMERCIAL_BILLING_ENABLE
   calls, `GET /me`, answers 503 `PARTNER_UNAVAILABLE`, which reaches the browser as the gateway's 503
   `UPSTREAM_UNAVAILABLE` (below), and partner-web shows its not-available state after sign-in, so the sign-in form never
   shows a 503 for a closed hub. A non-QA partner can sign in while the flag is off only after it was on (no non-QA
-  invitation is accepted and `POST /imports` is refused while it is off). Where `partner.session_member` cannot be
+  invitation is accepted while it is off). Where `partner.session_member` cannot be
   called (the EARN files absent, a database
   failure), login and session on earn. answer 503 `PARTNER_UNAVAILABLE`, which `/api/v1/auth/` also delivers to browsers
   as `UPSTREAM_UNAVAILABLE` (its gateway locations keep the server-level `error_page`).
@@ -797,16 +798,15 @@ not null <> 0`, `reason text not null` (btrim length 5–500), `source text not 
 `payment_date date not null` (not after Lagos today, checked by the function), `payment_method text not null` (btrim
 length 1–60), `reference text null` (btrimmed, at most 200, a blank one stored as null; partial unique index where not
 null, as stored: case counts; independent of transaction references, 5.4), `notes text not null default ''` (≤ 2000),
-`source text not null in ('manual','import')`, `recorded_by_account_id uuid null` (null only for imports, CHECK),
+`source text not null = 'manual'` (nothing is imported, Q-O8 A), `recorded_by_account_id uuid`, required by CHECK,
 `created_at`. No bank account or card data. PENDING Q-D2 (recommended option assumed). Read indexes: `(member_id,
 payment_date)` and `(payment_date)`.
 
 **`partner.payment_allocations`** (append-only): `id uuid pk`, `payment_id uuid not null` FK, `commission_id uuid not
-null` FK, `amount_kobo bigint not null > 0`, `source text not null in ('manual','import')`, `created_at`. Unique
+null` FK, `amount_kobo bigint not null > 0`, `source text not null = 'manual'`, `created_at`. Unique
 `(payment_id, commission_id)`; a read index on `commission_id`. An allocation's commission belongs to its payment's
-member, and a payment's allocations never exceed its amount: the functions enforce both (`admin_record_payment` by
-construction, `admin_import` by its checks at the end, 15.2), and no trigger does, as for the other ledger rules
-(5.4).
+member, and a payment's allocations never exceed its amount: the function enforces both (`admin_record_payment` by
+construction), and no trigger does, as for the other ledger rules (5.4).
 
 **`partner.payment_reversals`** (append-only; Q-O5 A): `id uuid pk`, `payment_id uuid not null unique` FK, `reason
 text not null` (btrimmed, length 10–1000), `reversed_by_account_id uuid not null`, `created_at`. A reversed payment and
@@ -830,15 +830,15 @@ payments, as an allocation stays with the payee, 5.5). `facilities` = count of i
 
 Naming: a commission's share of payments is always `allocatedKobo` (`allocated_kobo` in SQL: `EarningRow`,
 `commission_balance`, the `commission-earnings` report). `paidKobo` (`paid_kobo`) is only ever a member's payments
-total (`member_totals`, `finance`, the overview `earnings`, `outstanding-balances`, the import's `totals`), which can
-exceed the member's allocations while a payment is not fully allocated.
+total (`member_totals`, `finance`, the overview `earnings`, `outstanding-balances`). A payment is allocated in full
+when it is recorded (6.4), so a member's `paidKobo` equals the allocations of its payments not reversed.
 
 ## 6. Database functions
 
 All are `security definer`, `set search_path = pg_catalog, pg_temp`, owned by the applier. Helpers (6.1) are revoked
-from public and granted to no one. The 66 functions of 6.2 to 6.4 are granted EXECUTE to `hid_identity_runtime` and
-`hid_schema_test_runtime` only, beside `grant usage on schema partner` to the same two roles (5.1), in
-`services/ehr-api/database/runtime-grants.sql` and in each EARN file's `do $grants$` (Q-R5 A):
+from public and granted to no one. The 65 functions of 6.2 to 6.4 (#66 is removed) are granted EXECUTE to
+`hid_identity_runtime` and `hid_schema_test_runtime` only, beside `grant usage on schema partner` to the same two
+roles (5.1), in `services/ehr-api/database/runtime-grants.sql` and in each EARN file's `do $grants$` (Q-R5 A):
 - `runtime-grants.sql`: one unguarded partner block (no `to_regprocedure` guard and no role bootstrap) at the very end
   of the file, so release I's file (sha256 `16160f89…`, 152,976 bytes) stays an exact prefix of the new one. `partner`
   stays out of the schema-wide revokes, as `commercial` is. Release I's file run over a partner schema leaves its ACLs
@@ -892,8 +892,7 @@ of their route (sections 9 and 10), which the service passes through unchanged. 
 integer` (≥ 1), `requested_page_size integer` (1–200); out of range is HP400 `VALIDATION_FAILED`.
 
 The six functions whose route sends email (`member_invite`, `invitation_resend`, `admin_member_create`,
-`admin_invitation_resend`, `agreement_accept`, `admin_record_payment`; `admin_record_payment` among them, its row below
-and its payment email: PENDING Q-D6 (recommended option assumed)) return an internal envelope
+`admin_invitation_resend`, `agreement_accept`, `admin_record_payment`) return an internal envelope
 `{"body": {...}, "notify": {...} | null}`. identity-api commits, sends what `notify` describes (sections 8 and 11),
 completes `body` where stated, and answers `body`; `notify` never reaches a client and is never logged.
 
@@ -902,7 +901,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `member_invite`, `admin_member_create` | `{id, invitationId, invitationSent, replayed}` | first call: `{invitationId, recipient, memberType, expiresAt, sendCount}` (`recipient` the invitation address); replay: null |
 | `invitation_resend`, `admin_invitation_resend` | `{invitationId, invitationSent, replayed}` | as above |
 | `agreement_accept` | `{acceptanceId, version, acceptedAt, replayed}` | first call and replay: `{partner: {recipient, acceptanceId, version, title, effectiveOn, bodySha256, acceptedAt}, ops: {acceptanceId, memberId, version, acceptedAt}}` (`recipient` the account's email) |
-| `admin_record_payment` | `{id, allocations, replayed}` | first call and replay: `{paymentId, recipient}` (`recipient` the payee's account email, `lower(btrim)`, or null when the member has no account: nothing is sent; rebuilt on a replay even after a reversal, so an undelivered email still goes out once and says only that a payment was recorded). PENDING Q-D6 (recommended option assumed) |
+| `admin_record_payment` | `{id, allocations, replayed}` | first call and replay: `{paymentId, recipient}` (`recipient` the payee's account email, `lower(btrim)`, or null when the member has no account: nothing is sent; rebuilt on a replay even after a reversal, so an undelivered email still goes out once and says only that a payment was recorded; Q-D6 A) |
 
 - `invitationSent` in `body` is set by the function to `last_sent_at is not null` for that invitation (so false on a
   first call). When `notify` is present identity-api replaces it with the send's outcome (true only when
@@ -911,8 +910,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
   `notify` is null and `invitationSent` reports whether the first send was delivered. When it is false the screens
   offer "Resend", which issues fresh secrets.
 - The agreement and payment notifications are rebuilt on a replay and sent again with the same notification keys
-  (section 11), so a send that failed the first time is completed and a delivered one is not repeated (the payment
-  one: PENDING Q-D6 (recommended option assumed)).
+  (section 11), so a send that failed the first time is completed and a delivered one is not repeated.
 
 ### 6.1 Internal helpers (no grant)
 
@@ -920,7 +918,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 |---|---|---|
 | `partner.lagos_day(at_time timestamptz)` | date | `(at_time at time zone 'Africa/Lagos')::date` |
 | `partner.caller(required_code text, allow_without_agreement boolean default false)` | uuid (member id) | resolves `platform.current_account_id()` to an active account and an active member whose parent (if any) is active; HP403 `PARTNER_NOT_ALLOWED` when not, or when `required_code` is not in `role_grants` for the member's type; then the agreement gate (section 13) unless `allow_without_agreement`: HP428 `PARTNER_AGREEMENT_REQUIRED` with detail `{"reason": "NO_ACTIVE_AGREEMENT"}` or `{"reason": "NOT_ACCEPTED"}` |
-| `partner.admin_caller(required_code text)` | uuid (account id) | `auth.account_has_platform_permission(platform.current_account_id(), 'platform.admin.access')` and the code, else HP403 `PERMISSION_DENIED`. One code per call: a function that needs two codes calls it once per code (only `admin_import`, 6.4) |
+| `partner.admin_caller(required_code text)` | uuid (account id) | `auth.account_has_platform_permission(platform.current_account_id(), 'platform.admin.access')` and the code, else HP403 `PERMISSION_DENIED`. One code per call |
 | `partner.visible_members(caller uuid)` | setof uuid | 4.4 |
 | `partner.finance_member(caller uuid)` | uuid | 4.4 |
 | `partner.gate_open(member uuid)` | boolean | section 13 |
@@ -938,7 +936,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `partner.transaction_json(transaction uuid, admin_view boolean, viewer uuid default null)` | jsonb | TransactionRow (section 9), or AdminTransactionRow when `admin_view` (section 10), built in one place; with a viewer (a partner's read), a lead out of the viewer's view shows as moved (4.4) |
 | `partner.earning_json(commission uuid, with_member boolean, viewer uuid default null)` | jsonb | EarningRow (section 9), its balance from `commission_balance`, with `memberId` and `memberName` when `with_member` (GET `/commissions`), built in one place; with a viewer (a partner's read), a lead out of the viewer's view shows as moved (4.4) |
 | `partner.member_totals(member uuid)` | table (earned_kobo bigint, paid_kobo bigint, outstanding_kobo bigint, facilities integer, onboarded integer) | 5.6. E5 replaces E4's (paid 0) for the last time: paid and outstanding count the payments not reversed. It stays `language sql`, so every member figure of E2, E3 and E4 follows without their functions being replaced |
-| `partner.payment_json(payment uuid, admin_view boolean)` | jsonb | PaymentRow (section 9), or AdminPaymentRow when `admin_view` (section 10), built in one place; allocations as recorded, oldest commission first; never the notes, the recorder or the reversal without `admin_view`; null for an unknown id |
+| `partner.payment_json(payment uuid, admin_view boolean, viewer uuid default null)` | jsonb | PaymentRow (section 9), or AdminPaymentRow when `admin_view` (section 10), built in one place; allocations as recorded, oldest commission first; never the notes, the recorder or the reversal without `admin_view`; null for an unknown id; with a viewer (a partner's read), an allocation whose lead is out of the viewer's view shows as moved (4.4) |
 | `partner.registrations_json(members uuid[])` | jsonb | the `registrations` of both overviews: the leads of those members registered in each Lagos month, this month and the five before, oldest first, a month with none included |
 | `partner.report_rows(kind text, filters jsonb, caller uuid, admin_view boolean)` | jsonb | the `{kind, rows}` of section 9.1 for a partner (`caller` its member) or an admin (`caller` null, `admin_view`), so both have one shape |
 | `partner.normalize_email(text)`, `partner.normalize_name_key(text)`, `partner.normalize_phone_digits(text)` | text | as the generated columns |
@@ -1098,14 +1096,12 @@ Rules beyond the route tables:
 - `earnings_list`, `payments_list` and `payment_get` read the caller's own rows only (Q-D5): a master never sees an
   agent's commissions or payments. `earnings_list` is newest transaction day first; `payments_list` newest
   `paymentDate` first, reversed payments included with `reversed: true`. Another member's payment, or an unknown one, is
-  HP404 `PAYMENT_NOT_FOUND`.
+  HP404 `PAYMENT_NOT_FOUND`. An earning row, or a payment's allocation, whose lead has left the caller's view shows as
+  moved (4.4).
 
 ### 6.4 Admin functions (actor: a platform account; each calls `partner.admin_caller(code)` first)
 
-`admin_import` (#66) needs two codes and calls `partner.admin_caller('platform.partner.ledger')` and then
-`partner.admin_caller('platform.partner.manage')`, both before anything else; either refusal is HP403
-`PERMISSION_DENIED`. Every other function needs one code ("read", "manage" or "ledger" below is
-`platform.partner.<that>`).
+Every function needs one code ("read", "manage" or "ledger" below is `platform.partner.<that>`).
 
 | # | Signature | Code | Route |
 |---|---|---|---|
@@ -1145,7 +1141,7 @@ Rules beyond the route tables:
 | 63 | `partner.admin_settings_put(requested_settings jsonb, requested_row_version bigint, requested_key text, requested_sha256 text)` | manage | PUT `/settings` |
 | 64 | `partner.admin_events_list(requested_filters jsonb, requested_page integer, requested_page_size integer)` | read | GET `/activity` |
 | 65 | `partner.admin_report(requested_kind text, requested_filters jsonb)` | read | GET `/reports/:kind` |
-| 66 | `partner.admin_import(requested_document jsonb, requested_document_sha256 text, requested_key text, requested_sha256 text)` | ledger and manage | POST `/imports` |
+| 66 | removed: `partner.admin_import`, the one-time import (Q-O8 A, 7 Dec 2026); the number is not reused | | |
 
 "read", "manage" and "ledger" are `platform.partner.read`, `platform.partner.manage` and `platform.partner.ledger`.
 
@@ -1165,7 +1161,7 @@ Rules beyond the route tables:
   `PARENT_NOT_ACTIVE_MASTER` for a field member whose master is inactive (move it first). identity-api
   reads that address first with `partner.admin_member_get` (5.2).
 - `admin_member_create`, `admin_invitation_resend` and `admin_record_payment` return the internal envelope of section
-  6 ("Returns"; `admin_record_payment`'s: PENDING Q-D6 (recommended option assumed)).
+  6 ("Returns").
 - `admin_member_update`: a parent or status change writes `member_parent_history` (parent) and runs
   `validate_rates()` under the ledger lock. Setting a master `inactive` while it has active agents needs
   `agentDisposition` (`{"action": "reassign", "masterId": uuid}` or `{"action": "independent"}`), applied to every
@@ -1284,7 +1280,6 @@ Rules beyond the route tables:
 - `admin_agreement_publish`: version taken HP409 `AGREEMENT_VERSION_EXISTS`; `sequence` = the greatest + 1; inactive.
 - `admin_agreement_activate`: HP404 `AGREEMENT_NOT_FOUND`; HP409 `AGREEMENT_ALREADY_ACTIVE`; HP409
   `AGREEMENT_SEQUENCE` when an active version has a higher sequence.
-- `admin_import`: section 15.
 
 ## 7. API conventions and problems
 
@@ -1356,9 +1351,7 @@ Domain problems:
 | 409 | `AGREEMENT_NOT_CURRENT` | `agreement_accept`: the version is not the current one |
 | 409 | `AGREEMENT_ALREADY_ACCEPTED` | `agreement_accept` with a new key for a version already accepted |
 | 409 | `AGREEMENT_VERSION_EXISTS`, `AGREEMENT_ALREADY_ACTIVE`, `AGREEMENT_SEQUENCE` | publish, activate |
-| 409 | `IMPORT_NOT_ALLOWED` | `admin_import` once a non-QA member exists |
 | 410 | `INVITATION_EXPIRED` | `invitation_open` (`expired`), `invitation_accept` |
-| 413 | `PAYLOAD_TOO_LARGE` | identity-api's route parser for `POST /imports`: a body above 1 MiB (15.2). Above the same limit the gateway's own 413 comes first, so a browser gets nginx's answer, not this problem |
 | 422 | `AGREEMENT_HASH_MISMATCH` | `agreement_accept`: `bodySha256` is not the version's |
 | 422 | `PARENT_NOT_ACTIVE_MASTER` | member create or update; invite, resend or accept for a field member whose master is inactive (5.2) |
 | 422 | `QA_ADDRESS_REQUIRED` | QA member without a QA address |
@@ -1377,8 +1370,6 @@ Domain problems:
 | 422 | `PAYMENT_EXCEEDS_OUTSTANDING` | `admin_record_payment` |
 | 422 | `LINK_MISMATCH`, `APPLICATION_NOT_APPROVED` | `admin_lead_link` |
 | 422 | `REPORT_TOO_LARGE` | a report above 10 000 rows (narrow the filters) |
-| 422 | `IMPORT_INVALID` | identity-api, before `admin_import`: a number in `document` that is not an integer of absolute value below 2^53 (15.2); `admin_import`: an unknown name, CHECK, uniqueness or reference failure (15.2). `errors` names the first failing path |
-| 422 | `IMPORT_SHA_MISMATCH` | identity-api, before `admin_import`: the JCS hash of `document` is not `documentSha256` (15.2) |
 | 429 | `INVITATION_LOCKED` | `invitation_open` (`locked`), `invitation_accept` |
 | 429 | `INVITE_LIMIT` | invite, create or resend over a cap of 8.4 |
 
@@ -1513,11 +1504,11 @@ type TransactionRow = { id: string; transactionDate: Day; leadId: string | null;
   moved: boolean; serviceId: string; serviceName: string; memberId: string; description: string; amountKobo: Kobo;
   reference: string | null };
 type PaymentRow = { id: string; paymentDate: Day; amountKobo: Kobo; paymentMethod: string; reference: string | null;
-  reversed: boolean; allocations: { commissionId: string; transactionDate: Day; leadName: string;
-  serviceName: string; earningKind: 'direct' | 'override'; amountKobo: Kobo }[] };
+  reversed: boolean; allocations: { commissionId: string; transactionDate: Day; leadName: string | null;
+  moved: boolean; serviceName: string; earningKind: 'direct' | 'override'; amountKobo: Kobo }[] };
 ```
-`moved` is true only on a partner's row whose lead has left its view (4.4); then `leadId` and `leadName` are null.
-Admin rows and a lead's own `commissions` never show moved.
+`moved` is true only on a partner's row or allocation whose lead has left its view (4.4); then `leadId` and `leadName`
+are null (an allocation has only `leadName`). Admin rows and a lead's own `commissions` never show moved.
 `email` is the linked account's email once linked. `invitationStatus` `locked` is a pending invitation with 5 failed
 attempts; `none` is a member never invited (the two sealed QA logins, section 14). A master sees its agents'
 `MemberRow` with `email`, `phone` and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail`
@@ -1596,8 +1587,8 @@ type RuleRow = { id: string; memberId: string; memberName: string; serviceId: st
 type AdminTransactionRow = TransactionRow & { notes: string; source: 'manual';
   recordedByAccountId: string; previewSha256: string; createdAt: Instant;
   commissions: { id: string; memberId: string; earningKind: 'direct' | 'override'; commissionAmountKobo: Kobo }[] };
-type AdminPaymentRow = PaymentRow & { memberId: string; memberName: string; notes: string; source: 'manual' | 'import';
-  recordedByAccountId: string | null; createdAt: Instant;
+type AdminPaymentRow = PaymentRow & { memberId: string; memberName: string; notes: string; source: 'manual';
+  recordedByAccountId: string; createdAt: Instant;
   reversal: { reason: string; reversedByAccountId: string; createdAt: Instant } | null };
 type PreviewRow = { memberId: string; memberName: string; earningKind: 'direct' | 'override';
   commissionType: 'percentage' | 'fixed'; commissionValue: number; commissionAmountKobo: Kobo };
@@ -1651,7 +1642,6 @@ member's acceptances and the events scoped to it. GET `/leads` takes no `status`
 | PUT `/settings` | manage; If-Match | `admin.partner.settings.update.request` | `{organizationName, supportEmail, agreementRequired}` | 200 the settings and `replayed` | 63 |
 | GET `/activity?memberId&action&from&to` | read | `admin.partner.event.list.request` | | 200 `Page<Event & {actorAccountId, scopeMemberId, correlationId: string \| null}>` (`correlationId` leads to the event's `audit.events` rows, 5.2) | 64 |
 | GET `/reports/:kind?…&includeQa` | read | `admin.partner.report.read.request` | | 200 `{kind, rows}`: the kinds of 9.1 over every member, finance kinds included | 65 |
-| POST `/imports` | ledger and manage | `admin.partner.import.load.request` | `{documentSha256, document}` (whole body at most 1 MiB; 15.2) | 201 section 15.2 | 66 |
 
 `agentDisposition` is `{"action": "reassign", "masterId": "uuid"}` or `{"action": "independent"}`. `parentMemberId:
 null` makes a field agent independent. Problems: section 7.
@@ -1684,12 +1674,12 @@ at one local address, as `staffSiteOrigin()` says). Neither origin is ever taken
 |---|---|---|---|
 | POST `/api/v1/notifications/partner-invitation` | `{channel: 'email', recipient, memberType: 'master' \| 'field', invitationId (uuid), token (^[A-Za-z0-9_-]{43}$), code (^\d{8}$), expiresAt (instant), plan?}` | `partner-invitation:<invitationId>:<sendCount>` | "Your Health ID Partner Hub invitation"; the role ("master partner" or "field partner"), the link `<partner origin>/invitation#<invitationId>.<token>`, the code, valid 24 hours, single use, "you will be asked to accept the partner agreement", the privacy notice link (PENDING Q-D1 (recommended option assumed)) |
 | POST `/api/v1/notifications/partner-agreement-accepted` | `{channel: 'email', audience: 'partner' \| 'ops', recipient? (partner only; ops goes to PARTNER_OPS_EMAIL), acceptanceId, memberId (ops only), version, title (partner only), effectiveOn (partner only), bodySha256 (partner only), acceptedAt, plan?}` | `partner-agreement:<acceptanceId>:partner` and `partner-agreement:<acceptanceId>:ops` | partner: "You accepted the Health ID partner agreement"; title, version, effective date, `bodySha256`, acceptance id, accepted-at in Africa/Lagos. ops: "Partner agreement accepted"; acceptance id, member id, version, accepted-at, and the admin console link `<admin origin>/admin/partners/members/<memberId>` (the admin console serves every page under `/admin/*`) |
-| POST `/api/v1/notifications/partner-payment-recorded` | `{channel: 'email', recipient, plan?}` | `partner-payment:<paymentId>` | "A payment was recorded on your Partner Hub account"; "Sign in to see it." with the partner origin. No amount. PENDING Q-D6 (recommended option assumed) |
+| POST `/api/v1/notifications/partner-payment-recorded` | `{channel: 'email', recipient, plan?}` | `partner-payment:<paymentId>` | "A payment was recorded on your Partner Hub account"; "Sign in to see it." with the partner origin. No amount (Q-D6 A) |
 
 - No email carries an amount, a person's name, a third party's contact or free text.
 - The agreement emails go out best-effort after `agreement_accept` commits, keyed by the acceptance id. The payment
   email goes out best-effort after `admin_record_payment` commits, to the member's account email (none when the member
-  has no account). PENDING Q-D6 (recommended option assumed) for the payment email.
+  has no account).
 - Password reset uses the existing `staff-password-reset-code` and `password-updated`.
 
 ## 12. Audit
@@ -1847,156 +1837,19 @@ E5's QA step copies 0151's QA steps (its order, its checks and its refusals), ex
   agreement (non-QA partners still get 503 then). Order: backend release with flag off → partner-web deploy → owner
   activates the agreement → QA smoke → flag on at staging, then production.
 
-## 15. Import and switch-over (Q-O8 B)
+## 15. Retiring the old hub (Q-O8 A)
 
-### 15.1 Steps
-
-0. Before anything (owner, read-only): count profiles, aggregators, facilities, transactions, commissions, payments,
-   payment_allocations, commission_adjustments, agreement_acceptances and `auth.users` on the hub's Supabase project.
-   Real data is assumed. Separately and now: disable Supabase public sign-up.
-1. Freeze: announce on Vercel; revoke EXECUTE on the hub's write RPCs from `authenticated` (or turn off sign-in).
-2. Export: the owner exports each table as CSV; files are encrypted at rest, never in git, deleted after
-   reconciliation (PENDING Q-D4 (recommended option assumed)).
-3. Transform: `services/identity-api/scripts/import-partner-hub.mjs` builds the request of 15.2, computes
-   `documentSha256` and checks the size limit of 15.2. It runs against Identity, never in a migration.
-4. Load: `POST /api/v1/admin/partners/imports` (flag on; ledger and manage).
-5. Reconcile: the response's per-member totals equal the hub's `domain.ts` totals in kobo, to the kobo. The owner signs
-   the reconciliation; it goes into the release evidence.
-6. Invite: first an admin moves every agent listed in the answer's `agentsUnderInactiveMaster` (15.2) with `PATCH
-   /members/:memberId` (`parentMemberId` an active master, or null for independent): until then the agent's sign-in
-   answers 401 `PARTNER_NOT_ACTIVE` (4.5), and the database refuses to invite it, resend its invitation or accept one
-   for it (HP422 `PARENT_NOT_ACTIVE_MASTER`, 5.2), so the order cannot be skipped. The move writes a
-   `member_parent_history` row from Lagos today, so overrides on earlier transactions stay with the old master (Q-O9 A).
-   Then admins resend invitations to every imported member, within the caps (spread over days or inviters above 30).
-   Supabase passwords do not move. Every member accepts the agreement on earn. (hub acceptances are not imported).
-7. Cut over: Vercel serves a page linking to `https://earn.healthidentitydirectory.com`; the Supabase edge functions are
+Nothing is imported (owner, 7 Dec 2026). Partners, leads, rules and the ledger start empty in HID: admins create the
+members in the admin console, masters invite their agents, and every partner accepts the agreement on earn. The old
+hub is retired:
+1. Now: disable Supabase public sign-up.
+2. Freeze: announce on Vercel; revoke EXECUTE on the hub's write RPCs from `authenticated` (or turn off sign-in).
+3. Back up: the owner takes an encrypted final backup of the Supabase project, held for the retention period, never in
+   git and never loaded into HID. PENDING Q-D4 (recommended option assumed)
+4. Cut over: Vercel serves a page linking to `https://earn.healthidentitydirectory.com`; the Supabase edge functions are
    disabled, so Brevo stops sending.
-8. Retire after 30 days: final encrypted backup, then delete the Vercel and Supabase projects (PENDING Q-D4
-   (recommended option assumed)).
-
-### 15.2 Import document and answer
-
-```json
-{
-  "documentSha256": "lower-case hex sha256 of the RFC 8785 (JCS) form of document, UTF-8",
-  "document": {
-    "format": "hid-partner-hub-import/1",
-    "exportedAt": "instant",
-    "categories": [{ "name": "Hospital", "status": "active" }],
-    "services": [{ "name": "Hospital EMR", "commissionType": "percentage", "defaultCommissionValue": 1000, "status": "active" }],
-    "members": [{ "id": "uuid", "fullName": "", "email": "", "phone": "", "memberType": "master", "parentMemberId": null,
-                  "state": "", "city": "", "address": "", "notes": "", "status": "active", "joinedOn": "YYYY-MM-DD" }],
-    "parentHistory": [{ "memberId": "uuid", "parentMemberId": null, "validFrom": "YYYY-MM-DD" }],
-    "leads": [{ "id": "uuid", "name": "", "categoryName": "", "contactPerson": "", "contactEmail": null, "contactPhone": "",
-                "state": "", "city": "", "address": "", "memberId": "uuid", "onboardingStatus": "new",
-                "registeredOn": "YYYY-MM-DD", "notes": "", "serviceNames": [""], "createdAt": "instant" }],
-    "rules": [{ "id": "uuid", "memberId": "uuid", "serviceName": "", "ruleScope": "direct", "commissionType": "percentage",
-                "commissionValue": 1000, "effectiveFrom": "YYYY-MM-DD", "status": "active" }],
-    "transactions": [{ "id": "uuid", "leadId": "uuid", "serviceName": "", "memberId": "uuid", "description": "",
-                       "amountKobo": 10000000, "transactionDate": "YYYY-MM-DD", "reference": null, "notes": "", "createdAt": "instant" }],
-    "commissions": [{ "id": "uuid", "transactionId": "uuid", "memberId": "uuid", "earningKind": "direct",
-                      "commissionType": "percentage", "commissionValue": 1000, "commissionAmountKobo": 1000000, "createdAt": "instant" }],
-    "adjustments": [{ "id": "uuid", "commissionId": "uuid", "amountKobo": -100000, "reason": "", "createdAt": "instant" }],
-    "payments": [{ "id": "uuid", "memberId": "uuid", "amountKobo": 400000, "paymentDate": "YYYY-MM-DD", "paymentMethod": "",
-                   "reference": null, "notes": "", "createdAt": "instant" }],
-    "allocations": [{ "paymentId": "uuid", "commissionId": "uuid", "amountKobo": 400000 }],
-    "events": [{ "action": "lead.created", "entityType": "lead", "entityId": "uuid", "scopeMemberId": "uuid", "createdAt": "instant" }]
-  }
-}
-```
-- The script: hub ids kept; the admin profile dropped; percentages × 100 to basis points; naira × 100 to kobo, refusing
-  any value with more than 2 decimals; onboarding labels mapped (5.3); the hub's categories and services (with their
-  status and default rates) copied into `categories` and `services`; one `parentHistory` row per member at its
-  `joinedOn` (the hub keeps no parent history). An agent whose hub master is inactive keeps that master as its
-  `parentMemberId`, whatever the agent's own status: the script never reassigns. The hub allowed it (its
-  `check_hierarchy` checks only the agent's own row), `admin_import` admits it (step 4), and 15.1 step 6 resolves it.
-
-**The hash.** `documentSha256` is the lower-case hex SHA-256 of the UTF-8 bytes of the RFC 8785 (JCS) serialisation of
-`document`. The document holds only strings, booleans, null, arrays, objects and integers, so JCS is `JSON.stringify`
-with every object's keys sorted by UTF-16 code units and no whitespace. The script computes it over the object it
-sends. identity-api computes it over the parsed `document` before it calls the database and answers 422
-`IMPORT_SHA_MISMATCH` when they differ; a number that is not an integer of absolute value below 2^53 is 422
-`IMPORT_INVALID` there. The database cannot recompute a hash of the text as sent (jsonb keeps no key order or
-whitespace), so `admin_import` takes the verified hash as `requested_document_sha256`, records it in the
-`import.loaded` event and its audit row, and does not check it again.
-
-**The size.** The whole request body (`{documentSha256, document}` as sent) is at most 1 MiB (1 048 576 bytes):
-- the gateway's `^~ /api/v1/admin/` location sets no `client_max_body_size`, so nginx's default 1m answers 413 above
-  it before identity-api sees the request, and Q-O1 A keeps the gateway unchanged;
-- identity-api registers a JSON parser for `/api/v1/admin/partners/imports` with a 1 MiB limit ahead of the global
-  256 KiB one, as `main.ts` does for `/api/v1/identity/me/photo` (413 `PAYLOAD_TOO_LARGE` above it);
-- the script refuses to write a body over 1 MiB. If the Step 0 counts or the transform show more, the import stops and
-  goes back to the owner: a gateway location with a larger limit (a gateway and OpenVEX change, a new owner question
-  beyond Q-O1 A) or a chunked import designed then. Nothing is ever loaded in part.
-
-**What `admin_import` does** (one transaction, ledger lock), in this order. It refuses HP409 `IMPORT_NOT_ALLOWED` once
-any non-QA member exists, and HP422 `IMPORT_INVALID` (with
-`errors` naming the first failing path) on any unknown name, CHECK, uniqueness or reference failure; nothing is
-written then.
-1. `categories`: each is matched to an existing row by `lower(btrim(name))`. A match takes the document's `status`; no
-   match inserts a new category.
-2. `services`: matched the same way. A match takes the document's `status`, `commissionType` and
-   `defaultCommissionValue` (both null or both set, the `services_rate_ck`): this is where the default rates come
-   from, as E3 seeds the services with none. No match inserts a new service with `description` '' and `product_code`
-   null.
-3. Names used elsewhere (`categoryName` and `serviceNames` on leads, `serviceName` on rules and transactions) resolve
-   by `lower(btrim(name))` against the tables after steps 1 and 2. A name that resolves to nothing is an unknown name.
-4. `members`: inserted with `account_id` null, `is_qa` false, `source 'import'`, `created_by_account_id` null; no
-   invitation (their `invitationStatus` is `none` until an admin resends). Masters are inserted first, then field
-   members, so every parent exists before its agents. Each member is inserted with its document `status`, and a field
-   member's parent may be an inactive master (the `members_hierarchy` insert exception for `source 'import'`, 5.2): the
-   parent must still be a master with the same `is_qa`, else `IMPORT_INVALID`. `parentHistory`: inserted as given; each
-   member needs a row with `validFrom` = its `joinedOn`, and its latest row's parent must equal its `parentMemberId`.
-5. `leads`: inserted with `created_by_account_id` null and `created_at` = `createdAt`; `lead_services` from
-   `serviceNames`; one `lead_status_history` row each (`from_status` null, `to_status` the imported status,
-   `changed_by_account_id` null, `changed_at` = `createdAt`), as the hub kept no status history.
-6. `rules`: inserted with `created_by_account_id` null, each with one `commission_rule_revisions` row (revision 1,
-   `before` null, `after` the imported rule, `changed_by_account_id` null), so every rule has a revision 1 and the
-   next `admin_rules_save` writes revision 2.
-7. `transactions`, `commissions`, `adjustments`, `payments`, `allocations`: inserted as given with `source='import'`,
-   null recorders, `preview_sha256` null and `created_at` = `createdAt` (allocations: the payment's). Commissions keep
-   their frozen type, value and amount; nothing is recomputed from rules.
-8. `events`: inserted with `actor_kind 'system'` and `details.imported = true`, scoped by 12.3. Each names its
-   action's entity type, as the functions write it (`agreement-acceptance` for `agreement.accepted`, otherwise the
-   action's first word). Its `entityId` is null or one of the document's own members, leads, rules, transactions,
-   commissions, adjustments or payments of that type; no other type has an id in the document, so the others take
-   null. When it names one, its `scopeMemberId` is the member 12.3 gives, read from the document's rows: the member
-   itself, the lead's member, the transaction's member (the lead's member when the sale was recorded, as E4 writes
-   it), the commission's or adjustment's beneficiary, or the payment's payee. Else `IMPORT_INVALID` at that field.
-   Without an entity the scope is one of the document's members, or null where 12.3 says so.
-9. Checks over the result: `validate_rates()` (HP422 `RATE_TOTAL_EXCEEDS_100`); every commission's earned is ≥ 0 and ≥
-   its allocated, and no payment's allocations exceed its amount (else `IMPORT_INVALID`). Then the event
-   `import.loaded`.
-No agreement acceptances and no invitations are imported.
-
-- 201 answer: `{imported: {categories, services, members, leads, rules, transactions, commissions, adjustments,
-  payments, allocations, events}, totals: [{memberId, earnedKobo, paidKobo, outstandingKobo, facilities, onboarded}],
-  agentsUnderInactiveMaster: [memberId], replayed}`. `totals` lists every member with `source 'import'`, by id. `categories` and `services` count the rows inserted or updated;
-  the others count rows inserted. `agentsUnderInactiveMaster` lists the active field members whose parent is inactive
-  (sorted by id; empty when none), for 15.1 step 6.
-
-Made exact while building E5:
-- `IMPORT_INVALID`'s detail is `{"field": "<path>"}`, dotted and zero-based (`document.members.3.email`), for the
-  document's shape too (`document.format`, a missing or unknown key, a wrong type, an element with other keys), so
-  identity-api answers `errors: [{field, messages}]`. The shape is checked first, then each row in the order above,
-  inserted on its own, so a CHECK, unique, foreign key or guard failure names its row, and its field where the
-  constraint's name gives one.
-- An imported row names only the document's own members, leads, transactions, commissions and payments, never a row
-  already in the schema (a QA member's), else `IMPORT_INVALID` at that reference; so does an imported event's
-  `entityId` (step 8). An allocation's commission must be its payment's member's (`IMPORT_INVALID`, field
-  `commissionId`), so `member_totals` reads the same through payments or commissions (5.5).
-- Every free-text value (a name, a contact, address or note field, a description, a reason, a payment method, a
-  reference) is btrimmed before it is written (5.1), and a blank transaction or payment `reference` is stored as null
-  (5.4, 5.5), as the record functions do; an email is stored `lower(btrim())`, a blank contact email as null. A code (a
-  status, type, scope or kind) is taken as given and must be one of its values. Names match by `lower(btrim(name))`
-  (steps 1 to 3), so a padded name matches the same row whether it is new in the document or already there.
-- `admin_import` takes the leads lock after the ledger lock (the order of the lead functions), and refuses an
-  invalid `requested_document_sha256` (lowercase hex) HP400 `documentSha256` before both.
-- Not done: no event per row beyond the document's `events` and `import.loaded`; no duplicate check on leads; no "not
-  after today" check on imported days; a lead's `updated_at` is its `createdAt`; `exportedAt` is checked (an
-  instant), not stored.
-- The `import.loaded` event's details are the hash and the eleven counts; it is the command's resource. A replay
-  answers `imported` as loaded (from that event) and `totals` and `agentsUnderInactiveMaster` as they are now.
+5. Retire after 30 days: delete the Supabase and Vercel projects and the Brevo data, with a written record. PENDING
+   Q-D4 (recommended option assumed)
 
 ## 16. Numbering, files and release
 
@@ -2113,7 +1966,7 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 `admin.partnerCommissions`, `admin.partnerAdjustmentRecord`, `admin.partnerPayments`, `admin.partnerPayment`,
 `admin.partnerPaymentRecord`, `admin.partnerPaymentReverse`, `admin.partnerAgreements`, `admin.partnerAgreementPublish`,
 `admin.partnerAgreementActivate`, `admin.partnerAcceptances`, `admin.partnerSettings`, `admin.partnerSettingsUpdate`,
-`admin.partnerActivity`, `admin.partnerReport`, `admin.partnerImport`. HidApp `partner-web`: services `auth` and
+`admin.partnerActivity`, `admin.partnerReport`. HidApp `partner-web`: services `auth` and
 `partners`, `handlesPhi:false`, auth grants staffLogin, session, refresh, logout, otpStart, otpVerify, otpComplete; no
 `staffMfa*` grant.
 
@@ -2134,3 +1987,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E2. (1) Q-O8 A: nothing is imported, and the old hub is retired (section 15 is rewritten with E5's lines). `members.source` is `manual` or `qa_seed`; the insert exception for an inactive parent is gone, so every insert needs an active parent; `import.loaded` leaves the event actions and `admin.partner.import.load` leaves the actions `audit_refusal` takes; the refusals for an agent whose master is inactive stay (2, 5.1, 5.2, 6.4, 9, 12.3). (2) Agreement v1.0 is the hub's text, the body of the insert in D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql`, placeholders included, stored without its final line break and nothing else changed; both sha256s are given (`5acabaa3…` as written, `a6881a5e…` as stored). PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional (intro, 5.2). (3) Invitation caps: the 50 pending does not bind while invitations expire in 24 hours; it stays as a backstop (8.4). |
 | 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E3. (1) The eight services' descriptions are the hub's, word for word from D-Eminence/hid-earn `supabase/migrations/202610230003_seed.sql` (lines 4-8); the names were already the hub's spelling. PENDING the owner's texts is cleared (intro, 5.3). (2) Q-O8 A: the import notes on the services and on `leads.created_by_account_id` go (5.3). (3) `name_key` is computed under the C character type: E3 refuses (`earn1c:`) a database whose `LC_CTYPE` is not C or whose locale provider is not libc. C with libc is what this repository's databases are made with (`initdb --no-locale`); the RDS setup in `infra/` names no locale, so the live value is not known from the repository (5.3, 6.1, 16). |
 | 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E4. (1) Q-O8 A: the ledger takes no imported row. `source` is `manual` only on transactions, commissions and adjustments, and the import branches of their CHECKs go, so every transaction carries its recorder and preview hash and every adjustment its recorder; `commission_rules.created_by_account_id` loses "(null for imports)"; AdminTransactionRow's `source` is `'manual'` and its recorder and hash are never null (5.4, 10). (2) A lead that has left a partner's view (its member moved to another master or became independent, or the lead was reassigned) is shown as moved: TransactionRow and EarningRow carry `moved`, and `leadId` and `leadName` are null when it is true; amounts, days and totals stay. It is judged from `member_parent_history` on the Lagos day of reading, not the transaction day. `transaction_json` and `earning_json` take a third argument, `viewer uuid default null`; `transactions_list` passes the caller; `lead_commissions` and the admin functions pass none (4.4, 6.1, 6.3, 9). (3) The owner confirmed rounding half away from zero per row (5.1); no PENDING marker carried it, so nothing is removed. |
+| 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E5. (1) Q-O8 A: nothing is imported. `partner.admin_import` is gone and #66 is marked removed (no number is reused, so the 65 other functions keep theirs), with POST `/imports`, its 1 MiB route parser and 413 `PAYLOAD_TOO_LARGE`, the problems `IMPORT_NOT_ALLOWED`, `IMPORT_INVALID` and `IMPORT_SHA_MISMATCH`, the audit action `admin.partner.import.load` and the registry id `admin.partnerImport`; `admin_caller` is called once per function. Payments take no imported row: `source` is `manual` only on payments and allocations, every payment carries its recorder, and AdminPaymentRow's `source` is `'manual'` and its recorder never null. With every payment allocated in full, a member's `paidKobo` equals the allocations of its payments not reversed. Section 15 is now the retirement of the old hub: sign-up off, freeze, an encrypted final backup, cut-over and deletion after 30 days (Q-D4 still PENDING); the import's document, steps and checks are gone (intro, 1, 3, 5.5, 5.6, 6, 6.1, 6.4, 7, 10, 15, 16). (2) Q-D6 is decided at A (the payment email names no amount): its PENDING markers are removed (2, 6, 6.4, 11). (3) A payment's allocation, and an earning row, whose lead has left the partner's view shows as moved: an allocation carries `moved`, and `leadName` is null when it is true. `payment_json` takes a third argument, `viewer uuid default null`; `earnings_list`, `payments_list` and `payment_get` pass the caller; the admin reads pass none (6.1, 6.3, 9). (4) Rounding half away from zero per row: confirmed by the owner; no marker carried it. |
