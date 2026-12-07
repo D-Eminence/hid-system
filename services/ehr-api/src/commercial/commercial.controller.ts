@@ -96,6 +96,23 @@ const uuidPipe = () => new ParseUUIDPipe();
 export const PAYER_COMMAND = 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
 
 /**
+ * 0189's helper for a lab work item as a bill's basis ({"patient": {"labWorkItemId"}}): a schema without it cannot
+ * take one (see createBill). 0189 is applied after 0188, so it also stands for the payer command.
+ */
+export const WORK_ITEM_BASIS = 'commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)';
+
+/** Whether a request names something only a newer schema takes: a lab work item as its basis (0189), or a payer (0188). */
+function billCreateRequires(body: Body): string | undefined {
+  if (body === null || typeof body !== 'object') return undefined;
+  const patient = body.patient;
+  if (patient !== null && typeof patient === 'object' && !Array.isArray(patient)
+      && (patient as Body).labWorkItemId !== undefined) {
+    return WORK_ITEM_BASIS;
+  }
+  return body.payer !== undefined && body.payer !== null ? PAYER_COMMAND : undefined;
+}
+
+/**
  * BILL-1 (0157-0162): patient billing release 1 at /api/v1/commercial
  * (docs/EHR_PLANNED_CONTRACT.md, BILL-1; docs/INTERFACE_CONTRACT.md section
  * 53). Pricing and demo requests stay on identity-api; the gateway sends only
@@ -190,13 +207,15 @@ export class CommercialController {
 
   @Post('bills')
   async createBill(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
-    // A payer (0188) needs a schema with 0188: an older bill_create would make the bill and drop the payer.
-    const payerNamed = body !== null && typeof body === 'object' && body.payer !== undefined && body.payer !== null;
+    // A payer (0188) needs a schema with 0188: an older bill_create would make the bill and drop the payer. A lab work
+    // item as the basis (0189) needs 0189: an older bill_create would refuse the patient as malformed (400), so the
+    // answer is 503 instead, before anything runs.
+    const requires = billCreateRequires(body);
     const answer = await this.call<{ bill: Body; merged: boolean; replayed?: boolean }>(
       billingContext(request, true, body), { action: 'commercial.bill.create', code: 'billing.bill.create',
         resourceType: 'bill', sql: 'select commercial.bill_create($1, $2, $3) as answer',
         values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)],
-        ...(payerNamed ? { requires: PAYER_COMMAND } : {}) });
+        ...(requires ? { requires } : {}) });
     return { ...answer.bill, merged: answer.merged, ...(answer.replayed ? { replayed: true } : {}) };
   }
 

@@ -41,6 +41,10 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   PAYER_NOT_REFERRED: [409, 'Only a bill for a referred test can be paid by the facility that referred it.'],
   // 0188: lines that join a visit's open bill never change its payer; another payer is refused, nothing added.
   PAYER_DIFFERS: [409, 'This visit\'s bill has another payer. Leave the payer out, or change who pays that bill first.'],
+  // 0189 (billing 2c, referred tests): a lab work item as a bill's basis. A test is on one live bill line at most (the
+  // billing hook's, or a bill made on it before); a test referred here is billed by hand only while its referral is open.
+  WORK_ITEM_ALREADY_BILLED: [409, 'This test is already on a bill. Open that bill instead.'],
+  REFERRAL_CLOSED: [409, 'The referral for this test has closed, so it cannot be billed here now.'],
   LINE_CANCEL_BELOW_PAID: [409, 'More has been paid than the bill would total. Cancel a payment first.'],
   BILL_NOT_A_COUNTER_SALE: [409, 'Only a counter sale can be put on a Health ID or handed over here.'],
   TILL_DAY_NOT_OPEN: [409, 'Open your day first.'],
