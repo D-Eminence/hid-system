@@ -175,7 +175,9 @@
 --       and identity.sealed_qa_facility (0123) (the count);
 --    d. the code is named by those three functions only (no other function
 --       body, outside pg_temp, and no policy), so "what the row opens" above
---       is complete;
+--       is complete. A policy's stored expression is searched for the code's
+--       bytes, not printed: printing it would open the policy's table, about
+--       30 tables at ACCESS SHARE outside step 0;
 --    e. the lab role holds neither pharmacy.walk-in.create nor
 --       identity.registration.write, so commercial.bill_attach_patient still
 --       refuses a lab member.
@@ -337,10 +339,15 @@ begin
                                   'commercial.bill_line_add(uuid,jsonb,bigint,text,text)'::regprocedure,
                                   'commercial.bill_attach_patient(uuid,text,text,text)'::regprocedure)
           union all
+          -- A policy's stored expression holds a text constant as its bytes, in decimal ("98 105 108 ..."), so the
+          -- code's bytes are searched there. Printing the expression (pg_get_expr) would open every table that has a
+          -- policy, ACCESS SHARE and not NOWAIT; this opens none.
           select 'policy ' || policy_row.polname || ' on ' || policy_row.polrelid::regclass::text
             from pg_policy policy_row
-           where coalesce(pg_get_expr(policy_row.polqual, policy_row.polrelid), '') || ' '
-                 || coalesce(pg_get_expr(policy_row.polwithcheck, policy_row.polrelid), '') like '%billing.bill.create%')
+           where coalesce(policy_row.polqual::text, '') || ' ' || coalesce(policy_row.polwithcheck::text, '')
+                 like '% ' || (select string_agg(get_byte(convert_to('billing.bill.create', 'UTF8'), position)::text, ' '
+                                                 order by position)
+                                 from generate_series(0, octet_length('billing.bill.create') - 1) position) || ' %')
          found;
   if mismatch is not null then
     raise exception using errcode = '55000',
