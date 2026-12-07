@@ -40,21 +40,26 @@
 --      hid_identity_runtime alone; E1-E5 apply in one transaction;
 --   5. the runtimes: identity-api's login role executes the entry points and
 --      nothing else of E5; ehr-api's and pharmacy-api's execute nothing;
---   6. the table rules: truncate, update and delete refused, the CHECKs, the
+--   6. the undo document's first statement with a single payment row; the
+--      table rules: truncate, update and delete refused, the CHECKs, the
 --      unique backstops, the foreign keys;
 --   7. the money rules of contract 5.6 through the functions: allocation
 --      oldest first, selected commissions, the caps, adjustments against
 --      allocations, reversals, and E2's and E4's readers following;
 --   8. admin_adjust; 9. admin_record_payment and its notify envelope;
 --  10. admin_reverse_payment; 11. the payment lists and reads, and a lead
---      that has left a partner's view (moved, contract 4.4);
+--      that has left a partner's view (moved, contract 4.4): its agent moved
+--      to another master or made independent, or the lead reassigned;
 --  12. the overviews; 13. the reports; 14. the partner caller matrix;
 --  15. (none: the import is removed, Q-O8 A); 16. idempotency, the audit
 --      rows and events, the ledger lock (no E5 function takes the leads lock)
---      and the lock clauses; a member of the owner reads no payment row;
+--      and the lock clauses; a member of the owner reads no payment row; with
+--      payment rows the undo document's first statement refuses unless the
+--      export and the owner's approval are named;
 --  17. on E2-E5 applied again, the sealed QA step with the tenant installed:
 --      the rows, the logins, the address and id refusals, a second run and
---      the redo after the undo.
+--      the redo after the undo (its first statement as written, then its
+--      steps).
 -- Fictional people, places and amounts only; ids start e5.
 set plpgsql.variable_conflict = error;
 
@@ -191,6 +196,42 @@ create function pg_temp.touch(signature text) returns void language plpgsql as $
 begin
   execute regexp_replace(pg_get_functiondef(signature::regprocedure), '\$function\$\s*$',
     '-- changed' || chr(10) || '$function$');
+end
+$$;
+-- The 0214 undo's first statement after its lock, copied as docs/rollback/0214_partner_payments_and_reports.md has it
+-- (the do $rows$ block, without its final semicolon).
+select set_config('e5.undo_guard', $guard$do $rows$
+declare
+  payment_rows bigint := (select count(*) from partner.payments) + (select count(*) from partner.payment_allocations)
+    + (select count(*) from partner.payment_reversals);
+begin
+  if payment_rows > 0
+     and (coalesce(current_setting('hid.undo_export_sha256', true), '') !~ '^[0-9a-f]{64}$'
+          or btrim(coalesce(current_setting('hid.undo_owner_approval', true), '')) = '') then
+    raise exception 'the payment tables hold % rows: set hid.undo_export_sha256 to the export''s sha256 and '
+      'hid.undo_owner_approval to the owner''s written approval first; undo nothing', payment_rows;
+  end if;
+end
+$rows$$guard$, false) is not null as undo_guard_copied \gset
+-- That statement run with the two settings given (null: not set), in a subtransaction that is always undone, so no
+-- setting outlives the case: "passes", or its refusal.
+create function pg_temp.undo_guard(export_sha256 text, owner_approval text) returns text language plpgsql as $$
+declare
+  answer text;
+begin
+  begin
+    if export_sha256 is not null then
+      perform set_config('hid.undo_export_sha256', export_sha256, true);
+    end if;
+    if owner_approval is not null then
+      perform set_config('hid.undo_owner_approval', owner_approval, true);
+    end if;
+    execute current_setting('e5.undo_guard');
+    raise exception using errcode = 'P0001', message = 'e5 suite: the undo guard passed';
+  exception when others then
+    answer := case when sqlerrm = 'e5 suite: the undo guard passed' then 'passes' else sqlstate || ' ' || sqlerrm end;
+  end;
+  return answer;
 end
 $$;
 \set made_all '3 tables, 15 functions'
@@ -1455,6 +1496,18 @@ select pg_temp.expect('m the stand-in figures before any payment (E5''s bodies: 
   || ' | ' || pg_temp.totals(:'m1'));
 
 -- 6. Table rules, on owner rows in a savepoint.
+-- First the undo's first statement with a single payment row (one payment, no allocation): it refuses as with many.
+savepoint one_row;
+insert into partner.payments (id, member_id, amount_kobo, payment_date, payment_method, reference, notes, source,
+  recorded_by_account_id)
+values (pg_temp.id(601), :'a1', 1000, current_date, 'Cash', 'RULE-601', '', 'manual', pg_temp.id(3));
+select pg_temp.expect('6 the undo''s first statement with a single payment row: it refuses without the two settings; with both it goes on',
+  '1 | P0001 the payment tables hold 1 rows: set hid.undo_export_sha256 to the export''s sha256 and '
+  || 'hid.undo_owner_approval to the owner''s written approval first; undo nothing | passes',
+  ((select count(*) from partner.payments) + (select count(*) from partner.payment_allocations)
+   + (select count(*) from partner.payment_reversals))::text
+  || ' | ' || pg_temp.undo_guard(null, null) || ' | ' || pg_temp.undo_guard(repeat('0a', 32), 'e5 suite approval'));
+rollback to savepoint one_row;
 savepoint rules;
 insert into partner.payments (id, member_id, amount_kobo, payment_date, payment_method, reference, notes, source,
   recorded_by_account_id)
@@ -2206,6 +2259,48 @@ select pg_temp.expect('11e A1 moved back to M1 the same day: M1 sees the names a
     pg_temp.call('11e m1 payment independent', 'm1', format('select partner.payment_get(%L)', :'pm1')) || ' '
       || pg_temp.moved_rows(pg_temp.v('11e m1 payment independent')->'allocations', :'names'::jsonb)));
 rollback to savepoint moved;
+-- 11e. The lead itself reassigned by an admin to A2 (M2's agent) while A1 stays under M1: the lead leaves M1's and
+-- A1's view in the same way, because moved is read from the lead's member, not from the transaction's. A2 and M2,
+-- the lead's network now, read its name on the same rows.
+savepoint reassigned;
+select pg_temp.expect('11e lead A1 reassigned to A2 by the admin', 'ok ' || :'a2',
+  pg_temp.go('11e reassign', pg_temp.s('padmin'), format('select partner.admin_lead_update(%L, %L::jsonb, null, null, %s, %L, %L)',
+    :'lead_a1', jsonb_build_object('memberId', :'a2'), (select row_version from partner.leads where id = :'lead_a1'),
+    pg_temp.k('11e reassign'), pg_temp.h('11e reassign')))
+  || ' ' || pg_temp.q(format('select member_id::text from partner.leads where id = %L', :'lead_a1')));
+select pg_temp.expect('11e after the reassignment M1''s overrides on the lead and PM1''s allocation show moved, no lead id or name, amounts and totals kept; so do A1''s own commissions on it and P2''s allocations',
+  'ok D1 false id Surulere Suite Hospital 100000, O3 true no-id null 50000, O2 true no-id null 125000, O1 true no-id null 75000 / 4 | '
+  || 'ok O1 true null 50000 / 1 | ok O1 true null 50000 | '
+  || 'ok C3 true no-id null 200000, C2 true no-id null 450000, C1 true no-id null 300000 / 3 | '
+  || 'ok C2 true null 150000, C3 true null 100000',
+  concat_ws(' | ',
+    pg_temp.call('11e reassigned m1 earnings', 'm1', 'select partner.earnings_list(null, 1, 20)') || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned m1 earnings')->'items', :'names'::jsonb)
+      || ' / ' || (pg_temp.v('11e reassigned m1 earnings')->>'total'),
+    pg_temp.call('11e reassigned m1 payments', 'm1', 'select partner.payments_list(null, 1, 20)') || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned m1 payments')->'items'->0->'allocations', :'names'::jsonb)
+      || ' / ' || (pg_temp.v('11e reassigned m1 payments')->>'total'),
+    pg_temp.call('11e reassigned m1 payment', 'm1', format('select partner.payment_get(%L)', :'pm1')) || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned m1 payment')->'allocations', :'names'::jsonb),
+    pg_temp.call('11e reassigned a1 earnings', 'a1', 'select partner.earnings_list(null, 1, 20)') || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned a1 earnings')->'items', :'names'::jsonb)
+      || ' / ' || (pg_temp.v('11e reassigned a1 earnings')->>'total'),
+    pg_temp.call('11e reassigned a1 payment', 'a1', format('select partner.payment_get(%L)', :'p2')) || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned a1 payment')->'allocations', :'names'::jsonb)));
+select pg_temp.expect('11e A2 and M2 read the lead''s name on M1''s override, on PM1''s allocation and on P2''s (the row helpers with them as the viewer); the admin reads it too, never moved',
+  'O1 false id Ikeja Suite Clinic 75000 | O1 false id Ikeja Suite Clinic 75000 | O1 false Ikeja Suite Clinic 50000 | '
+  || 'O1 false Ikeja Suite Clinic 50000 | C2 false Ikeja Suite Clinic 150000, C3 false Ikeja Suite Clinic 100000 | '
+  || 'C2 false Ikeja Suite Clinic 150000, C3 false Ikeja Suite Clinic 100000 | ok O1 false Ikeja Suite Clinic 50000',
+  concat_ws(' | ',
+    pg_temp.moved_rows(jsonb_build_array(partner.earning_json(:'o1', false, :'a2')), :'names'::jsonb),
+    pg_temp.moved_rows(jsonb_build_array(partner.earning_json(:'o1', false, :'m2')), :'names'::jsonb),
+    pg_temp.moved_rows(partner.payment_json(:'pm1', false, :'a2')->'allocations', :'names'::jsonb),
+    pg_temp.moved_rows(partner.payment_json(:'pm1', false, :'m2')->'allocations', :'names'::jsonb),
+    pg_temp.moved_rows(partner.payment_json(:'p2', false, :'a2')->'allocations', :'names'::jsonb),
+    pg_temp.moved_rows(partner.payment_json(:'p2', false, :'m2')->'allocations', :'names'::jsonb),
+    pg_temp.call('11e reassigned admin payment', 'pfinance', format('select partner.admin_payment_get(%L)', :'pm1')) || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e reassigned admin payment')->'allocations', :'names'::jsonb)));
+rollback to savepoint reassigned;
 
 -- 7g. E2's and E4's readers follow the two replaced bodies, unchanged: EarningRow, a lead's commissions, the admin
 -- commissions list's paymentStatus, MemberRow's earned, AdminMemberRow's and member_get's finance (own only) and
@@ -2766,6 +2861,21 @@ select pg_temp.expect('16f the owner reads them all', 'true',
 \echo 'EARN-1 E5 suite: not a superuser session; the owner-member case (16f) is skipped'
 \endif
 
+-- 16g. The undo's first statement, as its document has it, with the payment rows of the cases above: it refuses
+-- unless the export's sha256 (64 lower-case hex characters) and the owner's written approval (not blank) are both named.
+select ((select count(*) from partner.payments) + (select count(*) from partner.payment_allocations)
+        + (select count(*) from partner.payment_reversals))::text as payment_rows \gset
+select pg_temp.expect('16g with payment rows the undo refuses with no setting, with only the sha256, with only the approval, with a sha256 of 63 characters or in upper case, and with a blank approval; with both it goes on',
+  repeat('P0001 the payment tables hold ' || :'payment_rows' || ' rows: set hid.undo_export_sha256 to the export''s sha256 and '
+         || 'hid.undo_owner_approval to the owner''s written approval first; undo nothing | ', 6) || 'passes',
+  concat_ws(' | ', pg_temp.undo_guard(null, null), pg_temp.undo_guard(repeat('0a', 32), null),
+            pg_temp.undo_guard(null, 'e5 suite approval'), pg_temp.undo_guard(left(repeat('0a', 32), 63), 'e5 suite approval'),
+            pg_temp.undo_guard(upper(repeat('0a', 32)), 'e5 suite approval'), pg_temp.undo_guard(repeat('0a', 32), '   '),
+            pg_temp.undo_guard(repeat('0a', 32), 'e5 suite approval')));
+select pg_temp.expect('16g no setting outlives a case', 'null null',
+  coalesce(nullif(current_setting('hid.undo_export_sha256', true), ''), 'null') || ' '
+  || coalesce(nullif(current_setting('hid.undo_owner_approval', true), ''), 'null'));
+
 -- 17. First, as for a new network: everything in schema partner taken away and E2-E5 applied again in this
 -- transaction (none writes an audit row here, no QA tenant), so the QA step below meets no member of the cases above.
 select pg_temp.take_all_away();
@@ -2987,6 +3097,10 @@ select pg_temp.expect('17f before the undo: the QA master has two active members
   'QA Agent Suite active, QA Partner Field active',
   (select string_agg(full_name || ' ' || status, ', ' order by full_name) from partner.members
     where parent_member_id = 'c0a0000e-0000-4000-8000-0000000000e1'));
+select pg_temp.expect('17f the undo''s first statement, as its document has it: the QA step wrote no payment row, so the undo goes on without the two settings',
+  '0 | passes',
+  ((select count(*) from partner.payments) + (select count(*) from partner.payment_allocations)
+   + (select count(*) from partner.payment_reversals))::text || ' | ' || pg_temp.undo_guard(null, null));
 select pg_temp.take_e5_away(array[:'e4_commission_balance', :'e4_member_totals']);
 update partner.members set status = 'inactive', row_version = row_version + 1, updated_at = clock_timestamp()
  where parent_member_id in ('c0a0000e-0000-4000-8000-0000000000e1', 'c0a0000e-0000-4000-8000-0000000000e2')

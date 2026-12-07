@@ -13,7 +13,8 @@ csv header` for each, as the owner) and keep the export; the undo cannot bring i
 The undo refuses while any of the three tables holds a row (a QA member's payments count too), unless the transaction
 first names the export's sha256 (`hid.undo_export_sha256`, 64 lower-case hex characters, as `sha256sum` prints it) and
 where the owner approved the undo in writing (`hid.undo_owner_approval`, not blank). Its first statement after the
-lock checks this, before anything is dropped.
+lock checks this, before anything is dropped. The payments suite (`partner-payments-migration.integration.sql`) runs a
+copy of that statement with no row, one row and many rows: change the copy with the statement.
 
 - Adjustments made through `admin_adjust` stay (E4's table) and keep counting in every earned figure.
 - The `partner.events` rows of the payments (`payment.recorded`, `allocation.recorded`, `payment.reversed`,
