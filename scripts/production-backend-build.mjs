@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { assertPassedCheck, nodeImageComponents } from './check-node-image.mjs';
 
 export const components = ['identity-api','ehr-api','lab-api','pharmacy-api','ocr-api','ocr-worker',
   'outreach-api','notification-api','notification-worker','event-dispatcher','gateway','support-api','database-migration'];
@@ -75,11 +76,16 @@ const apiClientServices = ['ehr-api','lab-api','pharmacy-api','ocr-api','outreac
 export const maxChangedPaths = 300;
 // The selector and its test, the build and evidence scripts, the deployment
 // controller (every release redeploys through it) and repository-wide build inputs.
+// The image check that the build job runs right after each Node image build, and the
+// node-runtime contract it reads (Q304 A follow-up), are build scripts too: a change to
+// either re-checks every image. (The select job also runs their tests for every
+// component, so the workflow guard below holds them to all 13.)
 const rebuildAllPaths = new Set(['package.json','.gitattributes',runtimePolicyPath(),
   'scripts/production-backend-build.mjs','scripts/production-backend-build.test.mjs',
   'scripts/install-production-scanners.mjs','scripts/assess-production-runtime.py',
   'scripts/assess-staging-runtime.py','scripts/production-deployment.mjs',
-  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py']);
+  'scripts/verify-production-approval.py','scripts/production_release_compatibility.py',
+  'scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs']);
 const migrationOnlyScripts = new Set(['scripts/verify-migration-ledger.mjs','scripts/local-environment.mjs']);
 // The migration build step compiles ehr-api and lab-api from source and runs the
 // database rehearsal against that built output (services/ehr-api/scripts/
@@ -316,10 +322,13 @@ async function main(){
   const gatewayVex=loadGatewayVex(c,assessment,scan);
   assertScan(scan,assessment,policy,gatewayVex);
   const gatewayIgnored=gatewayVex?highCritical(scan).length:0;
+  const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;
   if(mode==='pack') {
     const image=JSON.parse(run('docker',['image','inspect',local]))[0];
     if(image.Os!=='linux'||image.Architecture!=='arm64'||image.Config.Labels?.['org.opencontainers.image.revision']!==source.source_commit) throw Error('Image provenance mismatch');
     if(assessment&&assessment.image_id!==image.Id) throw Error('Assessment covers a different image');
+    // Every Node image: the check against node-runtime must have passed for exactly this image.
+    if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);
     run('docker',['save','--output',`${directory}/image.tar`,local]);
     if(gatewayIgnored) writeFileSync(`${directory}/gateway-runtime.vex.json`,readFileSync(gatewayVexPath));
     const receipt={schema:'hid.production-component-build/v1',...source,...config,local_tag:local,image_id:image.Id,
@@ -328,7 +337,8 @@ async function main(){
       high_critical_findings:0,raw_high_matches:assessment?.raw_high_matches??gatewayIgnored,
       assessment_sha256:assessment?hashFile(`${directory}/runtime-assessment.json`):null,
       vex_sha256:assessment?hashFile(`${directory}/runtime.vex.json`):gatewayIgnored?hashFile(gatewayVexPath):null,
-      raw_scan_sha256:hashFile(`${directory}/grype.raw.json`),deployment_authorized:false};
+      raw_scan_sha256:hashFile(`${directory}/grype.raw.json`),
+      node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null,deployment_authorized:false};
     writeFileSync(`${directory}/build.json`,JSON.stringify(receipt,null,2)+'\n');return;
   }
   if(mode!=='publish') throw Error('Unknown build operation');
@@ -341,6 +351,7 @@ async function main(){
     ||(assessment&&(receipt.assessment_sha256!==hashFile(`${directory}/runtime-assessment.json`)
       ||receipt.vex_sha256!==hashFile(`${directory}/runtime.vex.json`)))
     ||(gatewayIgnored&&receipt.vex_sha256!==hashFile(gatewayVexPath))) throw Error('Assessment evidence changed in transfer');
+  if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');
   const aws=(...args)=>JSON.parse(run('aws',[...args,'--region','eu-west-1','--output','json','--no-cli-pager']));
   if(aws('sts','get-caller-identity').Account!=='659225405023') throw Error('Wrong AWS account');
   const repo=aws('ecr','describe-repositories','--repository-names',config.repository).repositories[0];
@@ -348,6 +359,7 @@ async function main(){
   run('docker',['load','--input',`${directory}/image.tar`]);
   const image=JSON.parse(run('docker',['image','inspect',local]))[0];
   if(image.Id!==receipt.image_id||image.Architecture!=='arm64'||image.Config.Labels?.['org.opencontainers.image.revision']!==source.source_commit) throw Error('Loaded image mismatch');
+  if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);
   if(assessment){
     assertAssessmentBinding(assessment,c,source.source_commit,image.Id,hashFile(`${directory}/grype.raw.json`));
     run('python3',['scripts/assess-production-runtime.py',c,local,`${directory}/grype.raw.json`,`${directory}/publish-verification`],{stdio:'inherit'});

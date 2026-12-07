@@ -50,6 +50,12 @@ test('build, evidence and deployment controller scripts rebuild and redeploy eve
     'scripts/assess-staging-runtime.py','package.json','.dockerignore','.gitattributes'])
     assert.deepEqual(selectComponents([p]),components,p);
 });
+test('the Node image check and the node-runtime contract it reads rebuild and re-check every component',()=>{
+  for(const p of ['scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs'])
+    assert.deepEqual(selectComponents([p]),components,p);
+  // Its test runs in the select job on every run and selects no image.
+  assert.deepEqual(selectComponents(['scripts/tests/check-node-image.test.mjs']),[]);
+});
 test('an unknown path under scripts/ or packages/ selects all 13 components',()=>{
   assert.equal(components.length,13);
   for(const p of ['scripts/new-helper.mjs','scripts/attestation.mjs','scripts/apply-something.py','scripts/run-container-database-acceptance.sh',
@@ -424,9 +430,49 @@ test('the production PR check runs the staging script tests and watches the stag
   const select=text.slice(text.indexOf('- name: Verify retained database and workload source compatibility'),text.indexOf('- id: matrix'));
   // Q304 A: the image workflow itself holds every Dockerfile to the node-runtime contract.
   for(const command of ['node --test scripts/production-backend-build.test.mjs','node --test scripts/staging-backend-build.test.mjs',
-    'node --test scripts/tests/node-runtime-base.test.mjs',
+    'node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs',
     "python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'"]) assert.ok(select.includes(command),command);
+  const stagingSelect=staging.slice(staging.indexOf('- name: Check component selection and scan guards'),staging.indexOf('- id: matrix'));
+  for(const command of ['node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs'])
+    assert.ok(stagingSelect.includes(command),`staging: ${command}`);
   assert.ok(!/^\s*pull_request:/m.test(staging));
+});
+// Q304 A follow-up: the build job checks every Node image against node-runtime built from
+// the same Dockerfile, right after the build and before anything scans or packs it, and
+// keeps the report when the job fails. pack saves the image only with a passed report for
+// its image ID, the receipt hashes the report, and publish re-checks both.
+test('every Node image is checked against node-runtime right after its build',()=>{
+  const check=['      - name: Verify the Node image against node-runtime',
+    "        if: matrix.component != 'gateway'",
+    '        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"',''].join('\n');
+  const report='build-evidence/${{ matrix.component }}/node-image-check.json';
+  for(const [file,script] of [['production-backend-images.yml','production-backend-build.mjs'],['staging-backend-images.yml','staging-backend-build.mjs']]){
+    const text=readFileSync(new URL(`../.github/workflows/${file}`,import.meta.url),'utf8');
+    const build=['      - name: Build ARM64 image without cloud credentials',`        run: node scripts/${script} build "$COMPONENT"`,''].join('\n');
+    assert.equal(text.split(check).length,2,`${file}: the check step appears once`);
+    assert.equal(text.split(build).length,2,`${file}: the build step appears once`);
+    // The step ends at its run line (the next line starts the next step), and nothing in
+    // the workflow may fail without failing its job.
+    assert.ok(text.includes(build+check+'      - name: '),`${file}: the check is the step right after the build, and the whole of it`);
+    assert.ok(!/continue-on-error/.test(text),`${file}: no step or job continues on error`);
+    assert.ok(text.indexOf(check)<text.indexOf('syft "docker:hid-ci/$COMPONENT:$GITHUB_SHA"'),`${file}: the check runs before the SBOM`);
+    assert.ok(text.indexOf(check)<text.indexOf(`run: node scripts/${script} pack "$COMPONENT"`),`${file}: the check runs before pack`);
+    const upload=text.slice(text.indexOf('        if: failure()\n        with:'));
+    assert.ok(upload.slice(0,upload.indexOf('retention-days')).includes(report),`${file}: a failed job keeps the check's report`);
+    const digest=text.slice(text.indexOf('-digest-${{ matrix.component }}'));
+    assert.ok(digest.slice(0,digest.indexOf('retention-days')).includes(report),`${file}: the digest evidence keeps the check's report`);
+    const source=readFileSync(new URL(script,import.meta.url),'utf8');
+    const bind='if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);';
+    assert.ok(source.includes("const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;"),script);
+    const pack=source.slice(source.indexOf("if(mode==='pack')"),source.indexOf("if(mode!=='publish')"));
+    const publish=source.slice(source.indexOf("if(mode!=='publish')"));
+    assert.ok(pack.indexOf(bind)>0&&pack.indexOf(bind)<pack.indexOf("run('docker',['save'"),`${script}: pack binds the passed check before it saves the image`);
+    assert.ok(pack.includes('node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null'),`${script}: the receipt hashes the report`);
+    assert.ok(publish.includes("if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');"),
+      `${script}: publish re-hashes the report`);
+    assert.ok(publish.indexOf(bind)>publish.indexOf("throw Error('Loaded image mismatch')")&&publish.indexOf(bind)<publish.indexOf("run('docker',['push'"),
+      `${script}: publish re-checks the report against the loaded image before it pushes`);
+  }
 });
 // Coverage guard for the changed-path selector. Each production image's inputs are
 // the non --from COPY sources of the stages its target reaches (FROM <stage> and
