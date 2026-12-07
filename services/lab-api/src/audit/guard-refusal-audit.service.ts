@@ -28,9 +28,15 @@ export interface RefusalAuditLimits {
   perCaller: number;
   perWindow: number;
   windowMs: number;
+  /**
+   * How long a refusal waits for its own row before it is answered (the row
+   * is still written after, or its failure logged). The default when absent.
+   */
+  writeBudgetMs?: number;
 }
 
-export const DEFAULT_REFUSAL_AUDIT_LIMITS: Readonly<RefusalAuditLimits> = { perCaller: 10, perWindow: 600, windowMs: 60_000 };
+export const DEFAULT_REFUSAL_AUDIT_LIMITS: Readonly<Required<RefusalAuditLimits>> = { perCaller: 10, perWindow: 600, windowMs: 60_000,
+  writeBudgetMs: 200 };
 export const REFUSAL_AUDIT_LIMITS = Symbol('REFUSAL_AUDIT_LIMITS');
 /** The clock the windows run on (milliseconds); Date.now unless a test gives its own. */
 export const REFUSAL_AUDIT_CLOCK = Symbol('REFUSAL_AUDIT_CLOCK');
@@ -220,7 +226,10 @@ export function guardRefusal(error: unknown): { status: number; code: string } |
  * patient_id. Never the body, the query, a header's text or a name.
  *
  * A refusal's row never changes the refusal: a failure to write it is logged
- * (its SQLSTATE, never its text) and the refusal is answered as it was. Rows
+ * (its SQLSTATE, never its text) and the refusal is answered as it was. Nor
+ * does it hold the refusal up: the refusal waits for its row at most
+ * writeBudgetMs (then the row is written after it), and never for a window's
+ * count rows, which are written off the request path. Rows
  * for requests the guard admits stay fail-closed (a 503 when the interceptor's
  * row cannot be written).
  */
@@ -230,6 +239,10 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
   private readonly limits: RefusalAuditLimits;
   private readonly limiter: RefusalRateLimiter;
   private timer?: ReturnType<typeof setInterval>;
+  /** The rows of ended windows' counts, written one after another off the request path. */
+  private counting: Promise<void> = Promise.resolve();
+  /** Refusal rows still being written after their refusal was answered. */
+  private readonly pending = new Set<Promise<void>>();
 
   constructor(
     private readonly audit: AuditService,
@@ -246,36 +259,69 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref();
   }
 
-  /** Writes the current window's counts before the database pool closes. */
+  /** Waits for the refusal rows still being written, and writes the current window's counts, before the database pool closes. */
   async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    await Promise.all([...this.pending]);
     await this.flush(true);
   }
 
   /**
    * The row for a request the guard refused with `error`, or a count of it;
    * `action` gives the route's audit action. Never throws; an error that is
-   * not a 4xx is not recorded.
+   * not a 4xx is not recorded. It waits for the row at most writeBudgetMs,
+   * and never for an ended window's counts, which are written off the
+   * request path: a refusal's answer does not wait on the audit database.
    */
   async record(request: HidRequest, action: () => string, error: unknown): Promise<void> {
     const refusal = guardRefusal(error);
     if (!refusal) return;
     try {
-      await this.flush();
+      void this.flush();
       const actor = request.actor ?? request.authenticatedActor;
       const { key, caller } = callerOf(actor, request.ip);
       if (!this.limiter.admit(key, caller, refusal.code, request.correlationId)) return;
-      await this.write(this.refusalEvent(request, actor, action(), refusal),
+      const written = this.write(this.refusalEvent(request, actor, action(), refusal),
         { message: 'Guard refusal audit row was not written', ...refusal });
+      this.pending.add(written);
+      void written.finally(() => this.pending.delete(written));
+      if (!(await this.settlesWithin(written, this.limits.writeBudgetMs ?? DEFAULT_REFUSAL_AUDIT_LIMITS.writeBudgetMs))) {
+        this.logger.warn({ message: 'Guard refusal answered before its audit row was written', ...refusal,
+          correlationId: request.correlationId, waitedMs: this.limits.writeBudgetMs ?? DEFAULT_REFUSAL_AUDIT_LIMITS.writeBudgetMs });
+      }
     } catch (failure) {
       this.warn(request.correlationId, { message: 'Guard refusal audit row was not written', ...refusal }, failure);
     }
   }
 
-  /** Writes the counts of a window that has ended (every window's, with `force`). Never throws. */
-  async flush(force = false): Promise<void> {
-    for (const count of this.limiter.roll(force)) {
-      await this.write(this.suppressedEvent(count), { message: 'Guard refusal count row was not written', suppressed: count.suppressed });
+  /**
+   * Ends the window if its time is up (every window, with `force`) and queues
+   * its count rows after any still being written. The promise settles once
+   * they are all written or logged; it never rejects. A refusal does not
+   * wait for it.
+   */
+  flush(force = false): Promise<void> {
+    const ended = this.limiter.roll(force);
+    if (ended.length > 0) {
+      this.counting = this.counting.then(async () => {
+        for (const count of ended) {
+          await this.write(this.suppressedEvent(count), { message: 'Guard refusal count row was not written', suppressed: count.suppressed });
+        }
+      }).catch((failure: unknown) => {
+        this.warn('none', { message: 'Guard refusal count rows were not written', counts: ended.length }, failure);
+      });
+    }
+    return this.counting;
+  }
+
+  /** Whether `work` (which never rejects) settles within `ms`. */
+  private async settlesWithin(work: Promise<void>, ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+    try {
+      return await Promise.race([work.then(() => true), late]);
+    } finally {
+      clearTimeout(timer);
     }
   }
 

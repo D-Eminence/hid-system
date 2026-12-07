@@ -51,9 +51,12 @@ const patientActor: ActorContext = { kind: 'patient', id: 'patient:probe', subje
 describe('lab-api guard refusals write one ids-only audit row each (#258, 7426112096)', () => {
   const rows: Row[] = [];
   let failInserts: string | undefined;
+  /** While set, the database does not answer until it settles (a database that accepts and never replies). */
+  let silence: Promise<void> | undefined;
   const database = {
     query: jest.fn(async (sql: string, values: readonly unknown[] = []) => {
       if (!sql.includes('insert into audit.events')) throw new Error(`unexpected statement ${sql}`);
+      if (silence) await silence;
       if (failInserts) throw Object.assign(new Error('synthetic driver text with a patient name'), { code: failInserts });
       rows.push(Object.fromEntries(COLUMNS.map((column, index) => [column,
         column === 'details' ? JSON.parse(String(values[index])) : values[index]])) as Row);
@@ -103,6 +106,7 @@ describe('lab-api guard refusals write one ids-only audit row each (#258, 742611
   beforeEach(async () => {
     rows.length = 0;
     failInserts = undefined;
+    silence = undefined;
     now = Date.parse('2026-12-07T09:00:00.000Z');
     jest.clearAllMocks();
     app = await application(true);
@@ -197,17 +201,19 @@ describe('lab-api guard refusals write one ids-only audit row each (#258, 742611
     await probe(app, { Authorization: 'Bearer synthetic-member', 'X-Facility-ID': otherFacilityId });
     expect(rows.slice(limits.perCaller).map((row) => [row.sourceIp, row.actorAccountId]))
       .toEqual([['203.0.113.7', null], ['127.0.0.1', accountId]]);
-    // The window ends: the next refusal (from anyone) writes the count first.
+    // The window ends: the next refusal (from anyone) starts writing the window's count, off the request path.
     now += limits.windowMs;
     rows.length = 0;
     await probe(app, { 'X-Forwarded-For': '203.0.113.8' });
-    expect(rows).toEqual([
+    await app.get(GuardRefusalAuditService).flush();
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
       { ...common, correlationId: `lab-refusal-flood-${limits.perCaller}`, action: 'auth.refusal.suppressed', actorType: 'system',
         actorSubject: null, actorAccountId: null, actorMembershipId: null, organizationId: null, facilityId: null,
         provenance: 'system', details: { suppressed: 1, caller: 'address', codes: { AUTHENTICATION_REQUIRED: 1 },
           windowStartedAt: '2026-12-07T09:00:00.000Z', windowEndedAt: '2026-12-07T09:01:00.000Z', perCallerLimit: 3, perWindowLimit: 50 } },
       expect.objectContaining({ action: 'auth.refusal.lab.probe.read.request', sourceIp: '203.0.113.8' }),
-    ]);
+    ]));
   });
 
   it('writes a window\'s count when the service stops, though no refusal follows', async () => {
@@ -221,6 +227,24 @@ describe('lab-api guard refusals write one ids-only audit row each (#258, 742611
       actorType: 'staff', actorAccountId: accountId, actorMembershipId: null, facilityId: null,
       details: expect.objectContaining({ suppressed: 2, caller: 'account', codes: { PERMISSION_DENIED: 2 } }) })]);
   });
+
+  it('answers a refusal within the 200 ms write budget when the audit database does not answer, and writes its row after (review F2)',
+    async () => {
+      let answer: () => void = () => undefined;
+      silence = new Promise<void>((resolve) => { answer = resolve; });
+      const started = Date.now();
+      const response = await probe(app, {});
+      const took = Date.now() - started;
+      expect([response.status, response.body.code]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+      expect(took).toBeLessThan(1_000);
+      expect(rows).toEqual([]);
+      expect(warned).toHaveBeenCalledWith(expect.objectContaining({ message: 'Guard refusal answered before its audit row was written',
+        status: 401, code: 'AUTHENTICATION_REQUIRED', waitedMs: 200 }));
+      answer();
+      await app.close();
+      expect(rows.map((row) => row.action)).toEqual(['auth.refusal.lab.probe.read.request']);
+      app = await application(true);
+    });
 
   it.each(['08006', '23503', '57014'])('still answers the refusal when audit.events refuses its row (%s), and logs only the SQLSTATE',
     async (sqlState) => {

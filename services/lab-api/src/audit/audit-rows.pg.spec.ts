@@ -108,8 +108,16 @@ describeRehearsal('lab-api audit rows on PostgreSQL as hid_lab_api_runtime (#258
     await client.query('set local session_replication_role = origin');
 
     let savepoint = 0;
+    // One statement at a time on the one client, as a pool gives each its own connection: the refusal audit writes
+    // count rows off the request path, beside the refusal's own row, and their savepoints must not interleave.
+    let turn: Promise<unknown> = Promise.resolve();
+    const serially = <T>(work: () => Promise<T>): Promise<T> => {
+      const run = turn.then(work);
+      turn = run.catch(() => undefined);
+      return run;
+    };
     const database = {
-      query: async (sql: string, values: readonly unknown[] = []) => {
+      query: (sql: string, values: readonly unknown[] = []) => serially(async () => {
         const name = `lab_pg_${savepoint += 1}`;
         await client.query(`savepoint ${name}`);
         try {
@@ -124,7 +132,7 @@ describeRehearsal('lab-api audit rows on PostgreSQL as hid_lab_api_runtime (#258
           await client.query('reset role');
           throw error;
         }
-      },
+      }),
       withTransaction: async () => { throw new Error('not reached in this suite'); },
     };
     authenticate.mockImplementation(async (context) => {
@@ -220,8 +228,9 @@ describeRehearsal('lab-api audit rows on PostgreSQL as hid_lab_api_runtime (#258
     expect((await stored('lab-pg-flood-1')).length + (await stored('lab-pg-flood-2')).length).toBe(2);
     expect(await stored('lab-pg-flood-3')).toEqual([]);
     now += 60_000;
-    // The next refusal, from anyone, writes the ended window's count first, under the last refusal it counted.
+    // The next refusal, from anyone, queues the ended window's count, under the last refusal it counted.
     await probe('lab-pg-flood-after', { Authorization: 'Bearer synthetic-no-permission', 'X-Facility-ID': facilityId });
+    await app.get(GuardRefusalAuditService).flush();
     expect(await stored('lab-pg-flood-3')).toEqual([expect.objectContaining({ actor_type: 'system', actor_subject: null, facility_id: null,
       patient_id: null, action: 'auth.refusal.suppressed', resource_type: 'authentication', outcome: 'denied', source_ip: '127.0.0.1',
       provenance: 'system', details: expect.objectContaining({ suppressed: 1, caller: 'address', codes: { AUTHENTICATION_REQUIRED: 1 } }) })]);

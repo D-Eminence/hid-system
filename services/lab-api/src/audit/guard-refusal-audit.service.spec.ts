@@ -148,9 +148,64 @@ describe('GuardRefusalAuditService', () => {
   beforeEach(() => { written.length = 0; jest.clearAllMocks(); });
   afterAll(() => { warned.mockRestore(); jest.useRealTimers(); });
 
-  it('defaults to 10 rows per caller and 600 per one-minute window', () => {
-    expect(DEFAULT_REFUSAL_AUDIT_LIMITS).toEqual({ perCaller: 10, perWindow: 600, windowMs: 60_000 });
+  it('defaults to 10 rows per caller and 600 per kind of caller in a one-minute window, and waits 200 ms for a row', () => {
+    expect(DEFAULT_REFUSAL_AUDIT_LIMITS).toEqual({ perCaller: 10, perWindow: 600, windowMs: 60_000, writeBudgetMs: 200 });
   });
+
+  /** Settles with how long `work` took, or rejects when it takes more than `ms` (a refusal that waited on the database). */
+  const within = async (ms: number, work: Promise<void>) => {
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms); })]);
+    } finally { clearTimeout(timer); }
+    return Date.now() - started;
+  };
+
+  it('answers the refusal that ends a window without waiting for the window\'s count rows (review F2, R2)', async () => {
+    let now = 0;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const slow = { recordRefusal: jest.fn(async (event: AuditEventInput) => {
+      if (event.action === 'auth.refusal.suppressed') await held;
+      written.push(event);
+    }) };
+    const service = new GuardRefusalAuditService(slow as unknown as AuditService, undefined, () => now);
+    const refused = new DomainProblem(403, 'PERMISSION_DENIED', 'x');
+    for (let n = 0; n < 60; n += 1) {
+      const actor = { kind: 'staff', subject: `synthetic:unit-${n}`, accountId: accountId(n), facilities: [] } as unknown as ActorContext;
+      for (let k = 0; k < 11; k += 1) await service.record(incoming({ authenticatedActor: actor }), () => 'a', refused);
+    }
+    expect(written).toHaveLength(600);
+    now = 60_000;
+    // The database holds every count row; the next refusal is still answered, with its own row.
+    await within(1_000, service.record(incoming({ ip: '198.51.100.9' }), () => 'b', new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'x')));
+    expect(written.at(-1)).toEqual(expect.objectContaining({ action: 'auth.refusal.b', sourceIp: '198.51.100.9' }));
+    expect(slow.recordRefusal).toHaveBeenCalledWith(expect.objectContaining({ action: 'auth.refusal.suppressed' }));
+    release();
+    await service.flush();
+    expect(written.filter((event) => event.action === 'auth.refusal.suppressed')).toHaveLength(60);
+  });
+
+  it('answers a refusal within its write budget when the database does not answer, logs that, and writes the row after (review F2, R5)',
+    async () => {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      const silent = { recordRefusal: jest.fn(async (event: AuditEventInput) => { await held; written.push(event); }) };
+      const service = new GuardRefusalAuditService(silent as unknown as AuditService,
+        { perCaller: 10, perWindow: 600, windowMs: 60_000, writeBudgetMs: 50 });
+      const took = await within(1_000, service.record(incoming(), () => 'lab.work-item.accept.request',
+        new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'x')));
+      expect(took).toBeGreaterThanOrEqual(45);
+      expect(written).toEqual([]);
+      expect(warned).toHaveBeenCalledWith({ message: 'Guard refusal answered before its audit row was written', status: 401,
+        code: 'AUTHENTICATION_REQUIRED', correlationId: 'lab-refusal-unit-0001', waitedMs: 50 });
+      // Shutdown waits for the row still being written.
+      const stopped = service.onModuleDestroy();
+      release();
+      await stopped;
+      expect(written.map((event) => event.action)).toEqual(['auth.refusal.lab.work-item.accept.request']);
+    });
 
   it('records nothing for a guard error that is not a 4xx refusal', async () => {
     const service = new GuardRefusalAuditService(audit as unknown as AuditService);
