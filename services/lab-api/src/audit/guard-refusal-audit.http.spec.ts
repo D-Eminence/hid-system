@@ -85,7 +85,9 @@ describe('lab-api guard refusals write one ids-only audit row each (#258, 742611
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true,
       exceptionFactory: () => new DomainProblem(400, 'VALIDATION_FAILED', 'One or more request fields are invalid.') }));
     app.useGlobalFilters(new ProblemDetailsFilter());
-    await app.init();
+    // Listen on IPv4 loopback, so request.ip is 127.0.0.1 whatever the host's stack. Left to supertest, the server
+    // listens on every address and a dual-stack runner (CI) reports the caller as ::ffff:127.0.0.1.
+    await app.listen(0, '127.0.0.1');
     return app;
   }
 
