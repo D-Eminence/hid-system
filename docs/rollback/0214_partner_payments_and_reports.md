@@ -10,12 +10,14 @@ Every payment, every allocation and every reversal: the payment records, which a
 (Q-D3, PENDING). Export the three tables first (for example `\copy (select * from partner.<table>) to '<file>.csv'
 csv header` for each, as the owner) and keep the export; the undo cannot bring it back.
 
-- After the one-time import the imported payments and allocations are lost, while the imported members, leads, rules,
-  transactions, commissions and adjustments stay (E2's, E3's and E4's tables), and the import cannot run again
-  (`IMPORT_NOT_ALLOWED`: members exist). Putting the payments back is then by hand, from the export, with the owner.
+The undo refuses while any of the three tables holds a row (a QA member's payments count too), unless the transaction
+first names the export's sha256 (`hid.undo_export_sha256`, 64 lower-case hex characters, as `sha256sum` prints it) and
+where the owner approved the undo in writing (`hid.undo_owner_approval`, not blank). Its first statement after the
+lock checks this, before anything is dropped.
+
 - Adjustments made through `admin_adjust` stay (E4's table) and keep counting in every earned figure.
 - The `partner.events` rows of the payments (`payment.recorded`, `allocation.recorded`, `payment.reversed`,
-  `adjustment.recorded`, `import.loaded`) stay (append-only, no foreign key to these tables), and so do the audit rows
+  `adjustment.recorded`) stay (append-only, no foreign key to these tables), and so do the audit rows
   the functions wrote and the `partner.commands` rows: a replay of an undone payment or reversal then answers 404
   `PAYMENT_NOT_FOUND`, and of an adjustment still answers (its row is E4's).
 
@@ -37,19 +39,37 @@ anything else, because E5's precondition would refuse to apply again over a body
 ```sql
 begin;
 set local lock_timeout = '5s';
+-- With any payment row, name the export and the owner's written approval here, first (else the check below refuses):
+--   set local hid.undo_export_sha256 = '<sha256 of the export, 64 lower-case hex characters>';
+--   set local hid.undo_owner_approval = '<where the owner approved this undo in writing>';
 lock table partner.payment_reversals, partner.payment_allocations, partner.payments, partner.members,
   partner.commissions in access exclusive mode nowait;
--- Check by hand first: schema partner holds E2's to E5's 23 tables and 106 functions:
+-- With payment rows the undo needs the export and the owner's written approval, named above. Under the lock, so the
+-- count cannot change before the drops.
+do $rows$
+declare
+  payment_rows bigint := (select count(*) from partner.payments) + (select count(*) from partner.payment_allocations)
+    + (select count(*) from partner.payment_reversals);
+begin
+  if payment_rows > 0
+     and (coalesce(current_setting('hid.undo_export_sha256', true), '') !~ '^[0-9a-f]{64}$'
+          or btrim(coalesce(current_setting('hid.undo_owner_approval', true), '')) = '') then
+    raise exception 'the payment tables hold % rows: set hid.undo_export_sha256 to the export''s sha256 and '
+      'hid.undo_owner_approval to the owner''s written approval first; undo nothing', payment_rows;
+  end if;
+end
+$rows$;
+-- Check by hand first: schema partner holds E2's to E5's 23 tables and 105 functions:
 --   select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r';  -- 23
---   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 106
+--   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 105
 drop table partner.payment_reversals, partner.payment_allocations, partner.payments;
-drop function partner.payment_json(uuid, boolean), partner.registrations_json(uuid[]),
+drop function partner.payment_json(uuid, boolean, uuid), partner.registrations_json(uuid[]),
   partner.report_rows(text, jsonb, uuid, boolean), partner.overview(), partner.earnings_list(jsonb, integer, integer),
   partner.payments_list(jsonb, integer, integer), partner.payment_get(uuid), partner.report(text, jsonb),
   partner.admin_overview(jsonb), partner.admin_adjust(uuid, bigint, text, text, text),
   partner.admin_payments_list(jsonb, integer, integer), partner.admin_payment_get(uuid),
   partner.admin_record_payment(jsonb, uuid[], text, text), partner.admin_reverse_payment(uuid, text, text, text),
-  partner.admin_report(text, jsonb), partner.admin_import(jsonb, text, text, text);
+  partner.admin_report(text, jsonb);
 set local search_path = pg_catalog, pg_temp;
 -- E4's commission_balance and member_totals, as its file holds them.
   create or replace function partner.commission_balance(commission uuid)
@@ -128,7 +148,7 @@ commit;
 - **Grants file:** also take E5's lines (the `grant execute on function partner.overview()...` block at the end) out
   of `services/ehr-api/database/runtime-grants.sql`. Otherwise its next run fails on the missing functions.
 - **identity-api:** no restart is needed (E2's functions stay). The overview, earnings, payments, report, adjustment,
-  payment, reversal and import routes answer 503 `PARTNER_UNAVAILABLE` (the functions are gone: 42883) until E5 is
+  payment and reversal routes answer 503 `PARTNER_UNAVAILABLE` (the functions are gone: 42883) until E5 is
   applied again. Earned figures stay; paid reads 0 and outstanding equals earned again (E4's bodies).
 - **The agents the QA master invited:** their members are inactive now, and a pending invitation of theirs can no
   longer be accepted (their master is inactive: HP422 `PARENT_NOT_ACTIVE_MASTER`). Their accounts, where they
@@ -141,3 +161,11 @@ commit;
   disabled until the owner decides. Any other row at a fixed id is `SEALED_QA_ID_TAKEN` (tested: the suite runs these
   steps, the three member updates and the account update as written here, with the tenant installed and an agent the
   QA master invited, and applies E5 again after them).
+- **Tested (7 Dec 2026),** each on a fresh copy of the live schema at 0164 with E1 to E5 applied, as the owner: with no
+  payment row, the undo commits with or without the two settings and E5 applies again; with one payment, it refuses
+  ("the payment tables hold 1 rows: ...; undo nothing") with no setting, with only the sha256, with only the approval,
+  with a sha256 of 63 characters, with one in upper case and with a blank approval, and every E5 table and function is
+  still there after each; with a payment and both settings, it commits and E5 applies again. With the QA tenant
+  installed before E5 (0123's install, as the suite calls it) and a payment: without the settings it refuses and the
+  two logins stay active; with both settings it commits, the member and account statements run after the check, both
+  logins are left inactive, and E5 applies again without a second QA row.

@@ -2336,7 +2336,7 @@ grant execute on function
   to hid_identity_runtime, hid_schema_test_runtime;
 
 -- EARN-1 E5 (Partner Hub payments and reports; docs/PARTNER_HUB_CONTRACT.md
--- section 6, Q-R5 A): EXECUTE on the 13 functions of 6.3 and 6.4 that E5
+-- section 6, Q-R5 A): EXECUTE on the 12 functions of 6.3 and 6.4 that E5
 -- makes, to the identity and schema test runtimes only. E5's helpers get
 -- nothing, and the two functions it replaces keep their grants (none).
 -- Unguarded, so a mistyped signature fails here.
@@ -2352,6 +2352,5 @@ grant execute on function
   partner.admin_payment_get(uuid),
   partner.admin_record_payment(jsonb, uuid[], text, text),
   partner.admin_reverse_payment(uuid, text, text, text),
-  partner.admin_report(text, jsonb),
-  partner.admin_import(jsonb, text, text, text)
+  partner.admin_report(text, jsonb)
   to hid_identity_runtime, hid_schema_test_runtime;

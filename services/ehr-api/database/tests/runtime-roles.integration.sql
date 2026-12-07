@@ -1508,8 +1508,8 @@ $$;
 
 -- EARN-1 E5 (Partner Hub payments and reports; contract 5.1, 5.5 and 6, Q-R5
 -- A), once E5 is applied, found by its objects: nothing is asked while none of
--- its three tables and 16 functions exists, and any one of them means all must
--- be there. Then EXECUTE on each of its 13 entry points is held directly by
+-- its three tables and 15 functions exists, and any one of them means all must
+-- be there. Then EXECUTE on each of its 12 entry points is held directly by
 -- exactly the identity and schema test runtimes (each where it exists), never
 -- by PUBLIC, never with grant option, and by no other runtime through
 -- membership; its three helpers are granted to nobody (E4's block keeps
@@ -1533,8 +1533,8 @@ declare
     'partner.admin_overview(jsonb)', 'partner.admin_adjust(uuid,bigint,text,text,text)',
     'partner.admin_payments_list(jsonb,integer,integer)', 'partner.admin_payment_get(uuid)',
     'partner.admin_record_payment(jsonb,uuid[],text,text)', 'partner.admin_reverse_payment(uuid,text,text,text)',
-    'partner.admin_report(text,jsonb)', 'partner.admin_import(jsonb,text,text,text)'];
-  helpers constant text[] := array['partner.payment_json(uuid,boolean)', 'partner.registrations_json(uuid[])',
+    'partner.admin_report(text,jsonb)'];
+  helpers constant text[] := array['partner.payment_json(uuid,boolean,uuid)', 'partner.registrations_json(uuid[])',
     'partner.report_rows(text,jsonb,uuid,boolean)'];
   -- Each table and the md5 of its policy's expression (contract 5.1).
   tables constant text[] := array[
