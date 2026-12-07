@@ -572,6 +572,88 @@ test('0188\'s header undo is the one its suite runs, and takes out exactly what 
   assert.match(putBack, /drop function commercial\.bill_payer_set\(uuid, jsonb, bigint, text, text\);\n\s+drop function commercial\.bill_payer_put\(uuid, jsonb, uuid, boolean\);/);
 });
 
+// 0189 (billing 2c, the referred-test functions; number provisional, so the file is found by its name's ending and the
+// number read from it): ACCESS SHARE on the ten tables the new and replaced bodies open when they are made, in one
+// NOWAIT attempt taken first; both refusals are retried, and no other 55P03 is raised.
+test('0189\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_referred_tests\.sql$/.test(name));
+  assert.ok(file, 'the migration file of billing 2c, the referred-test functions');
+  assert.deepEqual(others, []);
+  const number = file.slice(0, 4);
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'a table the replaced bodies open when they are made (bills, bill lines, payments, HMO covers, HMOs, '
+    + 'payment settings, patients, facilities, the waiting list, order routes)';
+  assert.deepEqual(refusals, [
+    `${number}: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not `
+      + `wait; nothing applied; ${tail}`,
+    `${number}: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2, 'no other 55P03 in the file');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))),
+      false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false);
+  }
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table commercial.bills, commercial.bill_lines, commercial.payments, '
+    + 'commercial.hmo_covers,\n        commercial.facility_hmos, commercial.payment_settings, identity.patients, '
+    + 'identity.facilities, ehr.visit_queue,\n        ehr.order_routes\n        in access share mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  assert.ok(attempt > 0 && attempt < handler, 'the ten tables are locked in the attempt');
+  // Those ten only, only ACCESS SHARE: no other LOCK TABLE in the file, and no table changed.
+  assert.equal((code.match(/\block table\b/gi) ?? []).length, 1);
+  assert.doesNotMatch(code, /\balter table\b/i);
+  for (const later of ['create function commercial.bill_referral', 'create function commercial.work_item_bill_new',
+    'pg_get_functiondef']) {
+    assert.ok(handler < code.indexOf(later), `after the locks: ${later}`);
+  }
+  // The new functions declare no %ROWTYPE or %TYPE (so making them opens no table beyond the sql one's reads), and the
+  // file writes no row outside the bodies it makes.
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  assert.doesNotMatch(code.replace(/\$create\$[\s\S]*?\$create\$/g, '').replace(/\$now\$[\s\S]*?\$now\$/g, ''),
+    /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+|delete\s+from)\b/i);
+});
+
+// 0189's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// the owner would sign is the one that is tested. Its edits are the file's step 3 edits, character for character, and
+// so are those of the blocks that take 0189 out first in 0188's and 0187's suites.
+test('0189\'s header undo is the one its suite runs, and reverses exactly the file\'s edits', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_referred_tests\.sql$/.test(name));
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  const header = sql.split('\n');
+  const from = header.indexOf('--   begin;');
+  const to = header.indexOf('--   commit;', from);
+  assert.ok(from > 0 && to > from, 'the header has the undo between begin; and commit;');
+  assert.ok(header.slice(from + 1, to).every((line) => line.startsWith('--   ')));
+  const undo = header.slice(from + 1, to).map((line) => line.replace(/^--   /, ''));
+  const suite = (await readFile(path.join(scripts, '..', 'database', 'tests', 'billing-referred-tests.integration.sql'),
+    'utf8')).split('\n');
+  const start = suite.indexOf('-- The header\'s undo, word for word (dry-run-attempts.test.mjs compares them):');
+  const end = suite.indexOf('-- The end of the header\'s undo.', start);
+  assert.ok(start > 0 && end > start, 'the suite marks the undo it runs');
+  assert.deepEqual(suite.slice(start + 1, end), undo);
+  // The edits array, as written (from its declaration to its closing "]];").
+  const editsOf = (text) => {
+    const at = text.indexOf('edits constant text[][] := array[');
+    assert.ok(at >= 0, 'an edits array');
+    return text.slice(at, text.indexOf("']];", at) + 4);
+  };
+  const body = header.slice(to + 1).join('\n');
+  const fileEdits = editsOf(body);
+  assert.equal((fileEdits.match(/\$was\$/g) ?? []).length, 2 * 16, 'sixteen edits');
+  assert.equal(editsOf(undo.join('\n')), fileEdits);
+  assert.match(undo.join('\n'), /for edit in reverse array_length\(edits, 1\)\.\.1 loop/);
+  assert.match(undo.join('\n'), /drop function commercial\.work_item_bill_new\(uuid, text, jsonb, jsonb, uuid, text, text\);\n\s+drop function commercial\.bill_referral\(uuid\);/);
+  for (const other of ['billing-payer.integration.sql', 'lab-bill-create.integration.sql']) {
+    const text = await readFile(path.join(scripts, '..', 'database', 'tests', other), 'utf8');
+    assert.equal(editsOf(text), fileEdits, `${other} takes 0189 out with the file's own edits`);
+  }
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
