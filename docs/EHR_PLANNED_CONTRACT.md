@@ -41,7 +41,7 @@ Rules that hold in every section:
 | [SX-6: Change password while signed in, and edit own profile](#sx-6-change-password-while-signed-in-and-edit-own-profile-planned-release-c-needs-a-migration-yes) | P1-8 | C | yes | M |
 | [SX-7: Preferences and up to 12 home shortcuts](#sx-7-preferences-and-up-to-12-home-shortcuts-planned-release-c-needs-a-migration-yes) | P1-8, home shortcuts | C | yes | S |
 | [CHW-1: A community health worker role for Outreach](#chw-1-a-community-health-worker-role-for-outreach-planned-release-c-needs-a-migration-yes) | N-2 (Outreach row) | C | yes | S |
-| [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-release-c-needs-a-migration-yes) | N-7 | C | yes | M |
+| [ORD-6: Several tests in one lab request](#ord-6-several-tests-in-one-lab-request-planned-after-0166s-release-needs-a-migration-yes) | N-7 | after 0166 | yes | M |
 | [ORD-8: Order sets, favourites, and note and visit templates](#ord-8-order-sets-favourites-and-note-and-visit-templates-planned-release-c-needs-a-migration-yes) | P0-5, P1-13, P1-12 | C | yes | L |
 | [ORD-11: Result and dispensed notices to the ordering doctor](#ord-11-result-and-dispensed-notices-to-the-ordering-doctor-planned-release-c-needs-a-migration-yes) | P1-6 | C | yes | L |
 | [Q24 B: "Discussed with the patient" on sensitive and critical lab results](#q24-b-discussed-with-the-patient-on-sensitive-and-critical-lab-results-planned-after-release-c-needs-a-migration-yes) | owner question Q24 | after C | yes | M |
@@ -1317,9 +1317,18 @@ migration ships it answers 404. ORD-9 and ORD-10 phase 2 fill their own fields.
 { "medicines": { "available": true, "version": "2026.1", "approvedAt": "2026-12-01" },
   "labTests":  { "available": true, "version": "2026.1", "approvedAt": "2026-12-01" },
   "diagnoses": { "available": false, "release": null },
-  "labTestNameOnly": true, "diagnosisNameOnly": false, "classDuplicateCheck": false,
+  "labTestNameOnly": true, "labRequestGroups": false, "diagnosisNameOnly": false, "classDuplicateCheck": false,
   "attribution": ["This material contains content from LOINC (http://loinc.org) ..."] }
 ```
+
+`labRequestGroups` (ORD-6, 0169) is ehr-api's `LAB_REQUEST_GROUPS_ENABLED`:
+whether several tests may be saved in one lab request. The website offers
+the multi-test form only when it is `true`; otherwise it saves one test per
+request. It cannot learn this from the group route: through the gateway
+that route's `503 LAB_REQUEST_GROUPS_UNAVAILABLE` is the gateway's own
+`503 UPSTREAM_UNAVAILABLE`. A backend before ORD-6 sends no
+`labRequestGroups`: read it as `false`. `@hid/api-client` types this answer
+as `EhrCatalogStatus`.
 
 **Medicine search.** `q` 2-100 characters after trimming. `limit` 1-25,
 default 10. Optional `doseForm` is one of section 46's values (`tablet`,
@@ -1482,7 +1491,7 @@ together, like section 46's setting.
 | 400 | `CATALOG_SEARCH_TEXT_TOO_SHORT` | "Type at least 2 letters to search." |
 | 400 | `CATALOG_SEARCH_TEXT_NOT_ALLOWED` | "Search by medicine or test name. Do not type a Health ID or NIN here." |
 | 400 | `LAB_TEST_CODE_INCOMPLETE` | "Test code and its code system must be supplied together." |
-| 400 | `VALIDATION_FAILED` | existing (unknown field, `null`, bad `limit`, `doseForm`, `kind` or `category`) |
+| 400 | `VALIDATION_FAILED` | existing (unknown field, `null`, bad `limit`, `doseForm`, `kind` or `category`); also a `q` with a control character other than tab (U+0000 included: "q must not contain control characters"), before the database, as for ORD-9's diagnosis search (since 0152's ehr-api; Rahman's last look at #320) |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | existing (`common/idempotency.ts:8-11`) |
 | 403 | existing permission refusal | — |
 | 404 | `CATALOG_ITEM_NOT_FOUND` | "This list item was not found at this facility." |
@@ -1516,8 +1525,9 @@ together, like section 46's setting.
 - On 503 or 429, fall back to the built-in list or typing. Never block the
   order.
 - Show the LOINC attribution from `attribution` on the About or Help page.
-- Several tests in one request is ORD-6 (Release C). Order sets and
-  favourites are ORD-8 (Release C).
+- Several tests in one request is ORD-6 (Release C), offered only when
+  `labRequestGroups` is true. Order sets and favourites are ORD-8
+  (Release C).
 - Admin screen: a "This facility's medicines and tests" list with Add and
   Withdraw.
 
@@ -1955,6 +1965,198 @@ file.
     COMMIT, the loader still ends with exit 1 and "nothing loaded" and
     leaves nothing, and the same load then loads.
 
+### Third slice: facility items (0165, draft, not live)
+
+Built on 26 Nov 2026 (lane D) as Ola's design note on hid-system#258
+(7192389223) sets out. It takes Rahman's reviews 7167521757 and
+7167526411 and the coordinator's Billing decision 7177222281 (option 2).
+Numbers are given in release order at integration: booked as 0155, it
+is 0165 after release H's Appointments (0155-0156) and release I's
+Billing (0157-0162) and Emergency (0163-0164) (#258, 7376330388). It
+was written on staging `0cfddcc9` (Release E) and uses only 0149's and
+0152's objects; the branch has Release G (`75fbc62a`, 0154) merged since
+28 Nov 2026 and staging `f1c068f9` (releases H and I, 0001-0164) since
+3 Dec 2026, so it holds 0001-0165 with no gap. Rahman's review of #347
+(7229814968) and Ola's calls on it (#258, 7241746749) are in. Lab tests
+and diagnoses by name only are 0166, a later file released alone.
+
+- **Built:** `ehr.catalog_facility_items`, its guard, the write check
+  `ehr.facility_item_write_allowed()`, the search
+  `ehr.search_catalog_facility_items(kind, q, limit)`, a new body for
+  `ehr.catalog_status()`, and the code `ehr.catalog.facility-item.write`
+  on `admin` only (owner question 5 is open: whether `org_admin`, the
+  pharmacist or the lab lead also get it; another role later is one role
+  row). The routes in the table above are built as follows:
+  - `GET .../catalog/facility-items` takes `kind` or none (both kinds),
+    and answers `{ "items": [...], "more": false }`: active and withdrawn,
+    by kind, the active first, then A to Z.
+  - The three facility-item routes are never kept: they answer
+    `Cache-Control: private, no-store`, not the `private, max-age=60` of
+    the status and the searches, since the list changes with each add and
+    withdrawal.
+  - Each item is in its search's shape, plus `itemId`, `kind`, `active`,
+    `rowVersion`, `addedAt` and `changedAt`. A facility item has
+    `codeSystem: "HID-FACILITY"`, `code` equal to `itemId`, `scope:
+    "facility"`, and for a medicine `source: "facility"`.
+  - A `POST` replayed with the same `Idempotency-Key` and body gives the
+    same answer: the item as it was added (`active: true`, `rowVersion: 1`,
+    `changedAt: null`), even if it has been withdrawn since. It adds
+    nothing, and its audit row is `.created` with `idempotentReplay: true`.
+  - `PATCH` asked for the state the item is already in answers it
+    unchanged and changes no row; it is still audited.
+  - Audit rows, one for every answer: `ehr.catalog.facility-item.created`
+    (with `idempotentReplay`), `.changed` (the new state, both row versions
+    and `unchanged`, `true` for a `PATCH` that changed nothing) and
+    `.list-read` (the count), each with the item and the actor and never a
+    name, in the same transaction as the read or write.
+  - A refusal the database makes after the guards let the call in (the
+    code removed since the session was read) is 403 `PERMISSION_DENIED`.
+- **The status and the searches** now run in a read-only transaction that
+  sets the session's facility, because 0165's status counts, and its
+  search returns, only that facility's items.
+  - A list is `available` when its national version or this facility's
+    items offer an item. `version`, `approvedAt`, `fileSha256` and the
+    notices stay the national list's; with only facility items they are
+    `null`.
+  - The medicine and lab-test searches return this facility's active
+    items with the national ones, merged in the first slice's order
+    (names that start with `q` first, then A to Z in the "C" collation),
+    at most `limit` in all. The merge lowers names as JavaScript does,
+    where the searches used PostgreSQL's `lower()`; they agree in a UTF-8
+    ctype, which the order assumes (in a "C" ctype a non-ASCII name may be
+    placed otherwise; which items match does not change). `listVersion` is the national list's (`null`
+    when only facility items matched). They answer when no national
+    version is active.
+  - A facility medicine is filtered by `doseForm` and `route` too: with a
+    filter, up to 25 of its matches are read and filtered, and `more` is
+    `true` when it had more.
+  - The facility search runs under a savepoint in that transaction, so each
+    side works without the other: on a schema without 0165, or after a role
+    bootstrap whose `runtime-grants.sql` lacks 0165's block, the medicine
+    and lab-test searches answer the national list alone (the latter is
+    logged by its SQLSTATE).
+  - The diagnosis search reads no facility item and stays as it was.
+- **Limits:**
+  - at most 500 active items of each kind per facility
+    (`FACILITY_ITEM_LIMIT`), bringing an item back included. The cap is
+    exact under READ COMMITTED (ehr-api's), and an add or a re-activation
+    under any other isolation level is refused
+    (`FACILITY_ITEM_READ_COMMITTED`); an item of another facility than the
+    session's is refused before the count (42501);
+  - one active item per name and kind, in any letter case
+    (`FACILITY_ITEM_EXISTS`), bringing an item back included; a withdrawn
+    item's name is free;
+  - `display` 1-500, `genericName` 1-200, `strength` up to 80 and
+    `specimen` up to 100 characters, counted as the database counts them;
+    at most 5 `routes`, each a plain word of letters, spaces and hyphens
+    (kept in lower case, as the national list keeps them); no control
+    character in any text;
+  - the list answers at most 1,000 items, with `more`.
+- **Privacy gate (Ola's call as clinical owner of the list).** A facility
+  item's code is a UUID, so only its name can keep it out of the
+  patient's own record chat. The same images carry a longer sensitive
+  list (tests, conditions and medicines in ehr-api's
+  `patient-evidence.policy.ts`; the test list in lab-api's copy,
+  `patient-results.service.ts`), made over six rounds of Ola's calls
+  (26 and 27 Nov 2026), each listed in its commit:
+  - **The any-separator rule.** Each initialism matches with any run of
+    marks that are not letters or digits, or none, between its letters,
+    then digits only ("R.V.S.", "V-D-R-L", "H C V", "C.D.4", "H.I.V1");
+    letters after a set-apart form are not read, so "Hb value" is not
+    H-B-V. CD4, which ends in a digit, takes no digit after it, in any
+    form: CD40, CD44 and CD45 (flow-cytometry markers) are shown, and "CD4
+    count", "CD4%" and "CD4/CD8" stay hidden (Ola's call on Rahman's
+    review of #347). A name of two or more parts matches with any marks or none
+    between them ("Viral-load", "CA 19.9", "Hep/B"); a few take narrower
+    marks where the wide form hid routine names (TP-PA, C section, and
+    "Ca" and a site).
+  - The HIV rapid-test kits named alone (Determine, Uni-Gold, Stat-Pak,
+    OraQuick), the programme tests, the cancer, pregnancy, genotype,
+    mental-health and violence tests, and in ehr-api the matching
+    conditions and the antiretroviral, hepatitis and PrEP medicines.
+  - **One string in both services.** lab-api builds the test pattern again
+    from the same initialisms and fragments, in the same order; its spec
+    checks the two strings are equal, and both query specs pin its sha256
+    (`0e07e613e8795ce595dd3d87c514f260be7f09cc5d2042b261a8d8a00e9cc34d`,
+    7,273 characters).
+    The syntax means the same in PostgreSQL and JavaScript (no backslash
+    or quote, one look-ahead).
+  - A facility test's UUID code is never read as a name.
+  A false match hides a name the patient could have seen until a clinician
+  marks it discussed: the safe side. Until these images are live,
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
+- **Billing: option 2** (the coordinator's decision, 7177222281). Billing's
+  0158 accepts `HID-FACILITY` codes for both kinds, and 0161's stock and
+  0162's hooks match a facility item by its code pair, as they match a
+  national code. 0165 does not change for it. What 0165 guarantees:
+  - the pair: code system `HID-FACILITY`, and the code is the item's id as
+    PostgreSQL writes it (36 characters, lower case); lab-api and
+    pharmacy-api copy the order's pair into the work item unchanged;
+  - the id is unique and never reused: it is the primary key, the guard
+    gives every add its own and refuses any change to it, and rows are
+    never deleted;
+  - withdrawing keeps the row and its id, and bringing it back keeps the
+    same id;
+  - the code reaches an order from the search answer; the create routes do
+    not change, so a hand-typed `HID-FACILITY` code is possible, and it
+    matches a price only if one was set for that code.
+  Billing answered both open questions (#336, 26 Nov 2026: `6b92cc15`,
+  `bf8c995d`, `4ebcd57c`):
+  - 0158 reads `ehr.catalog_facility_items` dynamically, and only when it
+    exists, so neither file waits for the other;
+  - 0162 skips another facility's `HID-FACILITY` code (Rahman checked it
+    against 0165's table: facility B's item is refused).
+  Kept stable for those reads: the name `ehr.catalog_facility_items`, an
+  ordinary table owned by the schema owner (the owner of
+  `ehr.catalog_versions`); the columns `id`, `facility_id`, `kind`
+  (`medicine` for Billing's `drug`, and `lab_test`) and `active`; `kind`'s
+  values `medicine` and `lab_test` (otherwise 0158 refuses every facility
+  price, silently); and the owner read policy, which shows every facility,
+  so such a read must match `facility_id` as well as `id`.
+- **Release and rollback:** 0165, then ehr-api, lab-api (the sensitive
+  list) and identity-api, then the website. Release G's (and E's) images
+  never read the table and get the same status answer while a facility has
+  no items, so they can be rolled back to, until the floor binds:
+  - **The floor:** once a facility lab test has been ordered **or a
+    facility medicine prescribed**, no rollback may restore images from
+    before 0165's. Their sensitive lists hide neither a dotted or kit test
+    name nor most facility medicines' names, and a facility item's code is
+    a UUID, so only its name can hide it (Release E's ehr-api shows
+    "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP").
+  - **It binds the whole receipt, not one component.** A rollback restores
+    every component's image from one receipt
+    (`COMPLETE_ROLLBACK_TARGET_REQUIRED`), so once the floor binds no
+    receipt from before 0165's images may be restored, identity-api's
+    included.
+  - **Whether it binds** is this query, recorded in the release
+    declaration and run before any rollback candidate is approved, as a
+    role that reads every row (both tables force row-level security: as
+    their NOSUPERUSER NOBYPASSRLS owner, or as a runtime, it answers
+    `false`):
+
+    ```sql
+    select exists (select 1 from ehr.lab_requests
+                    where upper(btrim(test_code_system)) = 'HID-FACILITY')
+        or exists (select 1 from ehr.prescriptions
+                    where upper(btrim(medication_code_system)) = 'HID-FACILITY')
+        as floor_binds;
+    ```
+
+  Withdrawing items stops new orders only; recorded requests and results
+  keep their names. 0165's undo (owner-signed) removes admin's row, puts
+  back 0152's status and may withdraw every item, then checks that no
+  item is active and FORCE is back; the table stays.
+- **Not in this slice:** lab tests and diagnoses by name only (0166),
+  `ehr.duplicate_class_rules` (ORD-10 phase 2, waiting on the WHOCC
+  terms), and the screens (the admin screen, "Added by this facility" in
+  the pickers).
+- **Checks:** the database suite `catalog-facility-items` on both cluster
+  kinds; ehr-api's catalogue, facility-item and client contract specs;
+  the sensitive-list cases in both services; identity-api's role-matrix
+  and product-gate specs; and ehr-api's services run against throwaway
+  0001-0165 builds as `hid_ehr_api_runtime` (27 checks on each cluster
+  kind).
+
 ### Lab requests by name only (F3; 0166, draft, not live)
 
 Built on 27 Nov 2026 (lane D) as Ola's design note on hid-system#258
@@ -2068,7 +2270,14 @@ approved in the seed's builder (`APPROVED_OTHER_NAMES`: "down syndrome",
 "gallstone"). They are kept apart from WHO's words and
 contain no ICD-10 content. A code typed exactly comes first, then an
 entry whose title or one of our other names is `q` itself, then those
-whose title or other name starts with `q`, then shorter titles.
+whose title or other name starts with `q`, then, for a `q` of 2 or more
+words not shaped like an ICD-11 code, those that name more of `q`'s words
+(every word, not only the first 6, with "w/o", "w.o" and "w/out" read as
+without and "w/" as with, that starts a word of the title or of one of our
+other names, never a part of the code, nor, when `q` has the word with, a
+word of a "without ..." clause; a word of `q`'s own "without ..." clause
+counts only in such a clause of the entry, and the word without itself not
+at all; 0167), then shorter titles.
 
 Example for `q=falciparum`:
 
@@ -2309,8 +2518,10 @@ file's seed in `docs/codes/catalog-approvals.json`.
 - **Search:** `GET /api/v1/ehr/terminology/diagnoses?q=&limit=` as above,
   with ORD-7's rules for `q` (6 words, never raw `to_tsquery`, no Health ID
   or NIN shapes, never logged) and its 429 and cache. Only the active
-  release is read, through its own rows: a release kept after a newer one
-  went live costs nothing.
+  release's entries are offered. Its id is read first, and a code through
+  the key (release, code); but the words' index finds every kept release's
+  matches, and the scan drops the other releases' (Rahman's last look at
+  #320: about 2 ms per kept release).
   - The code matches too, whole or in parts ("1F40", "1f40.z").
   - Titles and our other names are split into words as `q` is (lower case,
     at anything that is not a letter or a digit), as ORD-7's lists are. So
@@ -2325,22 +2536,153 @@ file's seed in `docs/codes/catalog-approvals.json`.
     word, so these found nothing). When nothing matched, the search runs
     once more with a final s dropped from each word of 4 or more letters
     ("parkinsons", "alzheimers"), and keeps only the entries where each
-    word so shortened is a whole word of the title or of one of our other
-    names. So "parkinsons" puts 8A00.0 Parkinson disease first, and "fits"
-    finds nothing: fit only starts "Fitting or adjustment of ..." entries,
-    which it used to offer. "gallstones" finds DC11 Cholelithiasis first
+    word so shortened, or the word as typed, is a whole word of the title
+    or of one of our other names. So "parkinsons" puts 8A00.0 Parkinson
+    disease first, and "fits" finds nothing: fit only starts "Fitting or
+    adjustment of ..." entries, which it used to offer, and neither fit nor
+    fits is a word of them. "gallstones" finds DC11 Cholelithiasis first
     this way, through its other name "gallstone", then DA91.30 Gallstone
     ileus of small intestine, as "gallstone" does. "gallstones" is not one
     of our other names: listed, it would be found on the first attempt,
     the second would not run, and it would offer DC11 alone, without
     DA91.30. Ola, clinical owner, dropped it on 25 Nov 2026 for that
     reason.
+  - A word that ends in s by itself is kept as typed (0167, Rahman's first
+    minor): before, the second attempt cut it to a word no title has
+    (thyroiditi, sclerosi, site, uteru), so "hashimotos thyroiditis",
+    "hodgkins lymphoma nodular sclerosis", "crohns disease of anastomotic
+    sites", "bitots spots" and "fibroids uterus" found nothing, and "Mature
+    B-cells neoplasms, unspecified" offered only 2A82.Z. Now each finds its
+    entry first (5A03.20, 2B30.10, DD70.6, 5B55.2, and 2E86.0 Leiomyoma of
+    uterus through our other name "fibroid uterus"), and the last gives
+    2A8Z, then 2A82.Z. A one-word `q` reaches the second attempt only when
+    no entry has a word starting with it, so its answer never changes.
   - The order: the entry whose code `q` is; then an entry whose title or
     one of our other names is `q` itself, as words ("ra" is FA20
     Rheumatoid arthritis, whose other name is ra, before shorter titles
     starting with ra; "urti" is CA07.0, "prom" JA89); then entries whose
-    title or other name starts with `q`; then shorter titles. A title's
-    own apostrophe-s is compared as `q`'s is.
+    title or other name starts with `q`; then, for a `q` of 2 or more
+    words not shaped like a code, entries that name more of `q`'s words;
+    then shorter titles. A title's own apostrophe-s is compared as `q`'s
+    is.
+  - Naming `q`'s words (0167, Rahman's second minor): each word of `q` as
+    searched (lower case, split as `q` is, each cut to 40 characters, and
+    every word, not only the first 6 that narrow the search) counts when it
+    starts a word of the title or of one of our other names, never a part
+    of the code. Before, words after the 6th did not rank, and a lone
+    stage, grade or type number also matched a code part: "HIV disease
+    stage 1 associated with tuberculosis" put 1C61.0, the malaria entry,
+    first, "grade 2 follicular lymphoma" put 2A80.0, grade 1, first, and
+    "hiv stage 2" put a stage 3 entry second. Now 1C60.0 comes first (then
+    1C61.0), 2A80.1 first, and the stage 2 entries before the stage 3
+    ones; "stage 3" puts 1C60.2 and 1C62.2 before 1C61.3, which is stage
+    4. The count never changes which entries match, how many, or `more`,
+    and the first three keys come before it, so a code typed in any form,
+    and a title typed as written, still come first.
+  - When `q` has the word with, words in a "without ..." clause do not
+    count (0167, Ola's addenda on hid-system#258, 27 Nov 2026): for a
+    `q` with the word with (since the fourth addendum, with or without the
+    word without), the count reads the entry's words with each "without
+    ..." clause taken out first, from the title and from our other names,
+    for every word of `q` outside `q`'s own clauses (the next points). A
+    clause is the word without, split as `q` is, up to the next `,` or
+    `;`, or the next word with, or the end.
+    "with" also starts "without", so before, "hiv disease clinical stage 4
+    with tuberculosis and malaria" put 1C62.3 ("... without mention of
+    tuberculosis or malaria") first, and "calculus of bile duct with
+    cholangitis and cholecystitis" put DC11.6 ("... without cholangitis or
+    cholecystitis") first: the opposite meaning, in the row a clinician
+    most often picks. Now 1C61.3 and 1C60.3 come before 1C62.3, and DC11.4
+    before DC11.6, and "diverticulitis of unspecified part of intestine with
+    complications" puts DD00.0 (with complication) first, not DD00.Z. A
+    clause ends at the next word with, so 6A02.2 "Autism spectrum disorder
+    without disorder of intellectual development and with impaired
+    functional language" still names functional and language ("autism with
+    functional language" keeps 0152's order); 4 titles of the 2026-01
+    release have such a clause (6A02.0, 6A02.2, 6C90.10 and 6C90.11).
+  - A `q` without the word with counts those words in every word of the
+    entry, the clause's too (the second addendum: taken out for every `q`,
+    a clause also took a site or a term that follows the negated words).
+    So "laceration of forearm" keeps NC31.0 Laceration without foreign
+    body of forearm third, as on 0152, and "pelvic fracture" keeps the
+    stable single-bone fractures ("... without disruption of pelvic ring")
+    first, and "spontaneous abortion complete w/o complication" keeps
+    JA00.09 (without complication) first. Which entries match, how many
+    and `more` do not change, and fix 1's whole-word rule still reads
+    every word of the entry.
+  - Words `q` excludes count by polarity (0167, Ola's fourth and last
+    addendum, 28 Nov 2026): `q`'s own "without ..." clauses (the word
+    without, or "w/o", "w.o" or "w/out" as read below, up to the next `,`
+    or `;`, or the next word with, or the end) hold the words the
+    clinician excludes. Those words count only when they start a word of
+    one of the entry's own "without ..." clauses; the word without itself
+    never counts, in `q` or in the entry. Every other word of `q` counts
+    as the two points above say: outside the entry's clauses when `q` has
+    the word with, in all its words otherwise. Before (the second
+    addendum), a `q` with the word without counted every word of `q` in
+    every word of the entry, so a word it excluded still counted toward
+    the entries that assert it: "hiv disease clinical stage 4 with
+    tuberculosis w/o malaria", or with the word without, put the 1C62.3
+    family (... without mention of tuberculosis or malaria) first and
+    1C60.3 5th (2nd on 0152). Now the 1C60.3 family comes first, then the
+    malaria entries (1C61.3, 1C61.3Z, 1C61.3Y), then the 1C62.3 family.
+    "toxic liver disease with chronic hepatitis without cirrhosis" puts
+    DB95.11 (without cirrhosis) first and DB95.10 (with cirrhosis) after
+    DB95.1 and DB95.1Z (second before). "meconium without ileus" still
+    puts KB87.1 Meconium plug without ileus first, and "liver without
+    hepatitis" DB94.3 Alcoholic cirrhosis of liver without hepatitis, now
+    by the count (each names its clause's word, the other entry does
+    not); "laceration of forearm w/o foreign body" puts NC31.0 before
+    NC31.1; "Injury of heart w/o haemopericardium, unspecified" puts its
+    own entry NB31.1Z first, then NB31.1, then NB31.0Z (with
+    haemopericardium, unspecified, which names as many words of `q` as
+    NB31.1Y Other specified injury of heart without haemopericardium: the
+    word without does not count for it). A `q` with no word without has
+    no excluded word, and its count is as before. Which entries match, how
+    many and `more` do not change.
+  - Shorthand counts as the word it stands for (0167, Ola's third
+    addendum, 27 Nov 2026): for the count only, the text `q`'s words are
+    split from (in lower case) reads "w/o", "w.o" and "w/out", with or
+    without spaces around the mark and with no letter or digit just
+    before the w or just after the o or out, as the word without; then
+    "w/", with no letter or digit just before the w and no digit just
+    after the mark, as the word with. "w/" before any other word is with
+    and that word: "w/oedema" is with oedema, never without, "w/o2" with
+    o2 and "w/ fever" with fever; "hw/o", "w/2" and "w.out" stay as
+    typed. So the stray o or out of the shorthand is no word of the count
+    (before, the o of "w/o" also started Other, of and or), and the rules
+    above read the words so read. "drug-induced or toxic liver disease
+    with chronic hepatitis w/o cirrhosis" excludes cirrhosis, so DB95.11
+    (without cirrhosis) comes first, and DB95.10 (with cirrhosis) 4th,
+    after DB95.1 and DB95.1Z (on the second addendum's body its clause
+    was taken out: DB95.10 first, DB95.11 4th; 19th on 0152; on the
+    third's, every word counted, cirrhosis too: DB95.10 second). "hiv
+    disease clinical stage 4 w/ tuberculosis and malaria" has the word
+    with, so 1C61.3 and 1C60.3 come first and 1C62.3 after them, as typed
+    with the word (before, 1C62.3 came first); "calculus of bile duct w/
+    cholangitis and cholecystitis" puts DC11.4 first again, "varicella w/
+    complication" 1E90.Y (with ... complication) before 1E90.0, and
+    "gestational proteinuria w/oedema" JA22.2 (oedema with proteinuria)
+    first. The match, "is `q`" and "starts with `q`"
+    still read `q` as typed (the words w and o), so which entries match,
+    how many and `more` do not change, and a `q` that is only shorthand
+    ("w/o", "W/O", "w / o", "w.o.", "w/") is one word for the count and
+    keeps 0152's order.
+  - A one-word `q`, or a `q` of an ICD-11 code's shape, counts nothing, so
+    its order is as before (Ola, clinical owner): a clinician who types a
+    code fragment such as "1a" or "da" usually means the code, so "1a"
+    still puts 1A00 Cholera before GC51.00 Female Genital Mutilation Type
+    1a and KB88.0 Necrotising enterocolitis of newborn, Stage 1A & B. The
+    shape is the code key's with a digit third, as every ICD-11 code has
+    ("ME24.A", "KA21.2", "1C62.3", "NC31 0"). "ME24.A" or "KA21.2" split
+    into two words, so before (Ola's addendum) their own subcodes fell
+    behind other entries in rows 2-5; now they keep 0152's rows. Four
+    letters or digits, a space and one or two more have the code key's
+    shape but no digit third, and are counted (the second addendum): "type
+    1" puts 7A20.1 Narcolepsy, Type 2 18th (third on 0152), after the type
+    1 entries, and "lung ca" the lung carcinomas first (Farmer lung,
+    CA70.0, whose code part starts with ca, first on 0152); "loss of"
+    keeps 0152's order.
   - With the 2026-01 release loaded, each of its 16,883 titles of 2 to 100
     characters, typed as written or in upper case, comes first. The 372
     longer ones, cut to 100 characters, are each in the first 25.
@@ -2391,14 +2733,18 @@ file's seed in `docs/codes/catalog-approvals.json`.
   - A word or a code takes 1–2 ms (`malaria` 1.5 ms, `9A03` 1.3 ms, `NB91`
     at limit 25 1.7 ms).
   - Two-letter `q` take longest: `di` (2,974 entries match) about 49 ms,
-    `in` about 73 ms, and the broadest, `of` (6,715), about 115 ms at limit
-    10 and 121 ms at 25, with single calls up to about 185 ms.
+    `in` about 73 ms, and `of` (6,715) about 115 ms at limit 10 and 121 ms
+    at 25, with single calls up to about 185 ms. The broadest `q` is not
+    `of` but one letter and a mark, such as `o.` (10,110 entries; Rahman's
+    last look at #320).
   - With a second release kept (2027-01 active and 2026-01 kept, as a new
-    WHO release leaves the old one), the times are the same, because only
-    the active release's rows are read: `of` 121 ms, `in` 74 ms, `di` 49
-    ms, `NB91` 1.7 ms. Before, the search read both releases' rows from the
-    sixth call on a connection: `of` 194 ms, `in` 119 ms, `di` 76 ms, `NB91`
-    2.7 ms.
+    WHO release leaves the old one), the times were about the same, because
+    the active release's id is read first: `of` 121 ms, `in` 74 ms, `di` 49
+    ms, `NB91` 1.7 ms. The words' index still finds both releases' matches,
+    and the scan drops the kept one's, about 2 ms per kept release (Rahman's
+    last look at #320). Before, the search read both releases' rows from
+    the sixth call on a connection: `of` 194 ms, `in` 119 ms, `di` 76 ms,
+    `NB91` 2.7 ms.
 - **Not in this slice:** recent diagnoses (the next slice, below), and
   diagnoses by name only and `codeStatus`, which alter `ehr.diagnoses` and
   need a lock plan.
@@ -2794,6 +3140,306 @@ above is the lab request's part.
   `apps/ehr`'s `test/clinical-record-detail.test.mjs` (run with `node
   --test`; `apps/ehr`'s `npm test` names its files in `package.json`,
   which this branch leaves unchanged, so adding it there is owed).
+
+### First slice, ranking fixes: Rahman's two minors (0167, draft, not live)
+
+Built on 27 Nov 2026 (lane D), on 0152, as the design note on
+hid-system#258 (Ola, 26 Nov 2026, 13:20 UTC) set out, with Ola's addendum
+there (27 Nov 2026, 10:10 UTC) from the build's clinical review, as her
+second addendum (16:20 UTC, from the first addendum's review) narrows it:
+when `q` has the word with and not the word without, the count reads no
+word of a "without ..." clause, which ends at the next `,`, `;` or word
+with; and a `q` of an ICD-11 code's shape counts nothing. Her third
+addendum (19:20 UTC, from the second addendum's review) reads shorthand
+in the count: "w/o", "w.o" and "w/out" as the word without, and "w/" as
+the word with. Her fourth and last addendum (28 Nov 2026, 18:50 UTC, from
+the third addendum's build) counts the words `q` excludes by polarity:
+the words of `q`'s own "without ..." clauses count only in the entry's
+own clauses, and the word without not at all, while its other words
+count as before, outside the entry's clauses whenever `q` has the word
+with (all four described above).
+Rahman's last look
+at #320 cleared 0152 to sign and left two ranking minors, to fix before any
+ICD-11 release is activated: the whole-word rule of the second attempt, and
+the count of `q`'s words named (both described in the first slice, above).
+The number was booked as 0157 and is given at integration in release
+order: release J's map (hid-system#258, 7376330388) makes it 0167, after
+0001-0164 (through release I) and lane D's 0165 (ORD-7's facility items)
+and 0166 (names only).
+
+- **Database (0167):** one `create or replace` of
+  `ehr.search_catalog_diagnoses(q, limit)`, with the same columns,
+  PL/pgSQL, STABLE, SECURITY DEFINER and `search_path`, all restated, so
+  its owner, grants and oid are kept. The body is 0152's but for the two
+  fixes and the new fourth key, with the addenda's changes to its count.
+  `q`'s words for the count are split from `q` lower-cased with its
+  shorthand read first (two `regexp_replace` calls, no backslash and no
+  nested look-around); the match, "is `q`" and "starts with `q`" read `q`
+  as searched. The two calls change no word of the 17,255 titles or of
+  the other names of either seed; on those, on 1,299 titles typed with
+  "w/o", "w/out" or "w/" for without or with (each read back as the
+  title's own words), on 68 adversarial strings and on the probe's
+  349,890 queries, they give the words of a character-by-character
+  reader of the rule. The words the count reads are listed once per row,
+  beside the entry's own words, only for a `q` with the word with and not
+  the word without, and only for an entry with the letters without in its
+  title or other names (260 titles of the 2026-01 release, and no other
+  name); every other entry's count reads its own words. A `,` is put
+  before each word with, and each clause then runs to the next `,` or
+  `;`, so no pattern nests a look-around; on the 17,255 titles and the
+  other names of both seeds it leaves the same words as the nested form
+  and as a word-by-word scan. The fourth addendum reads `q`'s own clauses
+  with the same two patterns, once per call: its positive words are the
+  words left when the clauses are taken out, its excluded words those of
+  each clause but the word without. The words of the entry's own clauses
+  (the word without not among them) are listed once per row, only for a
+  `q` with excluded words and only for an entry with the letters without.
+  With no word without in `q`, every word is positive and the count is as
+  before: on the 2026-01 release, 34,655 queries without it (each title
+  as written and with "w/" for with, and the first two and the first
+  three words of each title) give the third addendum's answers exactly.
+  Of 1,199 queries with it (titles with "w/o" or "w/out" for without,
+  titles that have the word, and short "P w/o X" and "P without X" forms
+  of the titles with a clause), 88 change order and 4 their first row
+  (the gestational oedema family, below); none changes which entries
+  match, how many or `more`, and in none of those 1,199 does the title's
+  own entry come lower than on the third addendum's body or on 0152 (a
+  `q` with the word with and an exclusion can put another entry first:
+  Known limits, below). In the probe's 342,403 queries on both seeds,
+  205 change order against the third addendum's body, every one with the
+  word without or its shorthand, and none changes which entries match,
+  how many or `more`. No table, index, trigger or grant
+  changes, and no table is locked (PL/pgSQL's body check is syntax only);
+  a search in progress finishes on the old body, and the next one uses the
+  new.
+  - Preconditions (55000 "0167: …", nothing applied): 0149's versions
+    table and 0152's list and search; "0167: already applied" when the
+    search's body is 0167's (md5 `e112b39f…`); otherwise the search as
+    0152 made it (the md5 of its body, `43f331b7…`, PL/pgSQL, SECURITY
+    DEFINER, STABLE, its `search_path`, its owner and its columns), and
+    0149's query helper as 0152 pins it. 0153-0166 and 0168 are not
+    required.
+  - Post-checks: the new body's md5, SECURITY DEFINER, STABLE,
+    `search_path` and owner; EXECUTE for the owner, the EHR runtime and
+    the schema test runtime only, each runtime that exists still holding
+    it; 0149's helper unchanged.
+- **Not changed:** the answer's shape, ehr-api, `runtime-grants.sql`,
+  0149's helper (words after the 6th still do not narrow; they only rank)
+  and the seed.
+- **Undo** (owner-signed, one transaction): `create or replace` with
+  0152's body verbatim, everything restated, and 0152's comment; then
+  check the md5 `43f331b7…`, STABLE, SECURITY DEFINER, `search_path`, owner
+  and grants. No table lock.
+- **Known limits** (Ola's addenda: accepted):
+  - Fix 1 and "mumps complications": 0152 found nothing; 0167 offers only
+    1D80.0 Mumps without complication. It is the negation blindness 0152
+    already has for "varicella complications", which again puts 1E90.0
+    Varicella without complication first, as on 0152 (it has no word with;
+    the first addendum's body put 1E90.Y first). Likewise "hiv stage 4
+    tuberculosis" puts 1C62.3 (... without mention of tuberculosis or
+    malaria) third, as on 0152 (fourth on the first addendum's body), and
+    "hiv stage 4 tuberculosis malaria" puts the 1C62.3 family first on
+    every body, the only one that names both words. The fix is an other
+    name in the seed follow-up (#342): "mumps with complication" on
+    1D80.1-1D80.Y. The same holds for the word with typed out and for
+    other plurals of what an entry negates: "mumps with complications",
+    "trichiasis entropions" and "fracture of pubis disruptions" found
+    nothing on 0152 and offer only 1D80.0, 9A04.0 Trichiasis without
+    entropion and NB52.14 Fracture of pubis without disruption of pelvic
+    ring on 0167, as their singulars already do on 0152 (the suite's case
+    5an).
+  - The cost of queries of many short words, as each word is counted for
+    each of thousands of entries: a junk `q` of 50 one-letter words that
+    start words of most entries takes about 280 ms, against about 125 ms
+    on 0152 (about 2.2 to 2.3 times). The worst found (the third review):
+    6 such words, which decide the matches, then 44 one-letter words that
+    start no word, each of which reads every word of every row, take about
+    3.4 times 0152's, about 430 ms against about 125 ms (Ola's third
+    addendum accepted 3.4 to 3.7 times, measured then as about 700 ms
+    against about 190 ms on another machine). A junk `q` with "w/o" ("o o
+    o o o o w/o o ..." to 99 characters), or with without, takes about 200
+    to 240 ms, 1.6 to 1.9 times 0152's (the higher end on a session's
+    first call): the words of each row's clauses are made once, as the
+    search's `found` is materialized. A `q` whose candidates are most of
+    the list (these junk `q`s and "o.") writes one temporary file of about
+    3 MB per call at the default `work_mem` of 4 MB; the times include it.
+    Inlined (the
+    coordinator's review, 4 Dec 2026), they were made again for each
+    excluded word, and such a `q` took about 750 ms, 6 times 0152's, in a
+    session's first five calls. Real queries are unchanged within noise;
+    a one-word `q` that matches thousands of entries ("in", "di", "of",
+    "o.") can take up to about 9% (3 to 9 ms) longer, as each candidate's
+    row is now kept. Measured on 4 Dec 2026 on the 2026-01 seed, limit 25,
+    warm, medians of 20 calls of each body in turn, both in a session's
+    first five calls (each planned for its own `q`) and in later ones (one
+    plan kept). The 100-character limit and the 429 rate limit bound them
+    all.
+  - An excluded word never counts against an entry; it only no longer
+    counts for it (the fourth addendum). So "hiv disease clinical stage 4
+    with tb w/o malaria" puts 1C61.3 (associated with malaria) first and
+    1C60.3, the entry meant, second, as 0152 does: tb starts no word, so
+    1C60.3 names no more of `q`'s words than the malaria entries (7th on
+    the third addendum's body, 5th on the second's). Typed with
+    tuberculosis, 1C60.3 comes first.
+  - A `q` with the word without and not the word with still counts its
+    other words in all of an entry's words, its clauses' too (the second
+    addendum's rule for them): "hiv disease clinical stage 4 tuberculosis
+    w/o malaria" puts the 1C62.3 family (... without mention of
+    tuberculosis or malaria) first, as the third addendum's body does
+    (0152 put 1C60.3 first).
+  - A `q` with both words counts its other words outside the entries'
+    clauses (the second addendum's rule for them), so a site that ICD-11
+    writes inside a clause no longer counts for the entry meant (the
+    fourth review): "laceration of forearm w/o foreign body with
+    infection" puts NC31.1 Laceration with foreign body of forearm first
+    and NC31.0 Laceration without foreign body of forearm second, as 0152
+    does (the third addendum's body put NC31.0 first); without the "with
+    ..." tail NC31.0 comes first. Of 255 such queries that match (the 24
+    "Laceration or Puncture wound without foreign body of ..." titles,
+    typed "<kind> of <site> w/o foreign body with ...", with four forms of
+    w/o and three tails), the entry meant comes first in 45, as on 0152
+    (255 on the third addendum's body), and lower than on 0152 in 12;
+    without the tail, first in all 85 that match (15 on 0152). The suite's
+    case 5ag holds it. A rule for it is for a later file: the fourth
+    addendum is the last 0167 rule.
+  - The word without of `q` never counts (the fourth addendum), so a `q`
+    that ends in it or in "w/o", as while typing, loses the third
+    addendum's lift: "bipolar type i disorder current episode manic
+    without" puts 6A60.1 (... with psychotic symptoms) first and 6A60.0
+    (... without psychotic symptoms) second (first on the third
+    addendum's body, 8th on 0152). The 260 titles with the word without,
+    each typed up to it with its punctuation dropped: ending in the word
+    (253 within 100 characters, all matching), the entry meant comes first
+    in 198 (211 on the third addendum's body, 197 on 0152); ending in
+    "w/o" (254), in 102 of the 226 that match (162, and 97 on 0152). None
+    comes lower than on 0152. No screen calls the search yet.
+  - A qualifier typed after `q`'s own "without ..." clause with no comma
+    is a word of that clause (which runs to the next `,` or `;`, the next
+    word with, or the end), so it is excluded and counts for no entry:
+    "bipolar type i depressive without psychotic symptoms moderate" puts
+    6A60.6 (severe) first, 6A61.4 second and 6A60.4 (moderate), the entry
+    meant, third; "single episode depressive without psychotic symptoms
+    moderate" puts 6A70.3 (severe) before 6A70.1, and "recurrent
+    depressive disorder without psychotic symptoms moderate" 6A71.3 before
+    6A71.1, each by its shorter title. 0152 gives the same orders, and the
+    entry meant is still offered. Typed with a comma before the qualifier
+    ("... without psychotic symptoms, moderate"), the clause ends there and
+    the entry meant comes first. Ola (clinical owner, 4 Dec 2026) keeps
+    the rule: ending `q`'s clause before the words no entry's clause names
+    would count them as wanted and invert real exclusions ("pneumonia
+    without effusion" would count effusion for the entries that have one).
+    A later file could treat severity words, a closed set such as mild,
+    moderate and severe, as never part of a "without ..." clause. The
+    suite's cases 5al and 5am hold both forms.
+  - Four problems 0152 already has in which entries match, outside 0167,
+    which never changes which entries match (Ola tracks them separately;
+    the fix is our other names in #342, or reading `q`'s shorthand in a
+    later file):
+    - "w/o" makes o a word that must match: the match still reads "w/o"
+      as the words w and o, so "migraine w/o aura" offers only 8A80.1Y
+      Other specified migraine with aura, and "malaria w/o complication",
+      "measles w/o complication" and "varicella w/o complication" only
+      entries with complications;
+    - ca matches calculus: "bladder ca" and "ca kidney" put GB71.0
+      Calculus in bladder and GB70.0 Calculus of kidney first, and "ca of
+      prostate" offers only GA91.3 Calculus of prostate;
+    - "1C62.3 hiv", a code and a word, is not a code, so 1C62.2 comes
+      first (the same answer on 0152 and 0167);
+    - "gestational hypertension with proteinuria" matches only "...
+      without hypertension" entries (JA22.0, JA22, JA22.2, KA00.1). It has
+      the word with, so 0167 puts JA22.2 Gestational oedema with
+      proteinuria without hypertension first, where 0152 put JA22.0;
+      neither is pre-eclampsia.
+- **The first addendum's known effects, as the second addendum resolves
+  them** (found by the build's second clinical and SQL reviews, on the
+  2026-01 release). Which entries match, how many and `more` never change;
+  only the order does:
+  - A clause taken out for every `q` also took a site or a term that
+    follows the negated words: "laceration of forearm" put NC31.0 11th, off
+    the default page of 10 (54 of 63 laceration answers across 21 sites in
+    three word orders moved the entry down), "pelvic fracture" put NB52.3
+    first and the stable single-bone fractures in rows 6-10, and "orbit
+    foreign body" put NA06.2 before NA06.1 Penetrating wound of orbit with
+    or without foreign body. Now such a `q`, with no word with, counts
+    every word, and each keeps 0152's order: all 63 laceration answers and
+    the 84 puncture wound answers put the entry where 0152 does.
+  - "w/o", "w.o" and "w/out" were not the word without, so a `q` typed
+    with them had the clauses taken out: "spontaneous abortion complete w/o
+    complication" put JA00.08 (with complications) first. On the second
+    addendum's body such a `q` counted every word, unless it also had the
+    word with, and put JA00.09 first again: of the 93 "without" titles
+    that the first addendum's body moved when typed with "w/o" (91 down, 2
+    up), 84 gave the design note's answer, and the other 9 had the word
+    with; typed with "w/out", 35 of 40, and the other 5 had the word with.
+    Since the third addendum such a `q` has the word without, so every
+    word counts even with the word with: the title's own entry comes first
+    for 90 of the 93 (19 on 0152, 39 on the second addendum's body),
+    higher than on 0152 for 71 and as high for 22, and typed with "w/out"
+    first for 39 of 40 (8 on 0152), higher for 31 and as high for 9; none
+    comes lower than on 0152. Against the second addendum's body one comes
+    lower: "gestational oedema with proteinuria w/o hypertension" puts
+    JA22.2 second, after the shorter JA22, as 0152 does (every word counts,
+    and both name all of `q`'s words). Since the fourth addendum
+    hypertension, excluded, counts only in the clauses, and the word with
+    only outside them, so JA22.2 comes first again. Typed with "w/" for
+    each word with, the 1,166 titles with that word put their own entry
+    first 1,162 times (780 on 0152), higher than on 0152 384 times and
+    never lower.
+  - The code shape took two-word queries such as "type 1", "lung ca",
+    "type 3", "type 4", "nose ca" and "cord ca", which kept 0152's order.
+    Now only an ICD-11 code's shape does, and those are counted (above).
+- **Known effects of the second addendum's rules** (listed in 0167's PR;
+  the 2026-01 release, the same on #342's seed; the first two open, the
+  third resolved by the third addendum). A `q` with the word with still
+  has the clauses taken out, so an entry whose clause names what was
+  typed comes lower:
+  - Of the 305,791 probe queries, 14 change order against 0152 this way:
+    10 two-word queries such as "measles with", "rubella with", "varicella
+    with" and "zoster with", which now put an entry with a complication
+    first, not the one without, and "migraine with", which puts 8A80.0
+    Migraine without aura third, after two aura entries (second on 0152);
+    and 4 titles typed as written, each still first. A site after a clause
+    still goes with it: "Laceration with foreign body of lower leg" puts
+    NC91.0 Laceration without foreign body of lower leg last, after NB51.1
+    and NB51.0 (second on 0152). Of 72 "with foreign body" queries (24
+    laceration and puncture wound sites, in three word orders), the entry
+    typed is first in all 72, as on 0152, and the same site's "without
+    foreign body" entry comes lower in 14, past the page of 10 in 4:
+    "puncture wound with foreign body of head" puts NA01.4 14th (7th on
+    0152), "... of neck" NA21.2 15th (8th), "... of thorax" NA81.2 16th
+    (10th) and "... of toe" ND12.62 13th (5th). The same on the first
+    addendum's body.
+  - A title that says "with or without X" loses X from the count when `q`
+    has the word with, though the entry covers "with X": 2 titles of the
+    2026-01 release, NA06.1 Penetrating wound of orbit with or without
+    foreign body and KA84.5 (... with or without concomitant diffuse
+    intravascular coagulation). No answer tried moves: each stays first
+    for its queries.
+  - Resolved by the third addendum (shorthand read in the count): a `q`
+    with the word with and "w/o", "w.o" or "w/out" had the clause typed
+    after "w/o" taken out too, and the o of "w/o" counted towards "Other",
+    "of" and "or": "drug-induced or toxic liver disease with chronic
+    hepatitis w/o cirrhosis" put DB95.10 (with cirrhosis) first and
+    DB95.11, the entry typed, 4th (19th on 0152); "syndromes with multiple
+    structural anomalies, w/o predominant body system involvement" put
+    LD2F 5th (4th on 0152); and "hiv disease clinical stage 4 with tb w/o
+    malaria" put 1C61.3Y Other specified HIV disease clinical stage 4
+    associated with malaria first and 1C60.3 5th (2nd on 0152). Now
+    DB95.11 and LD2F come first, and the hiv `q` put the 1C62.3 family
+    first and 1C60.3 7th on the third addendum's body (since the fourth,
+    2nd, as on 0152: a known limit, above). And "w/" was the word w,
+    not the word with, so a `q` typed with it kept 0152's order, with the
+    opposite meaning first: "varicella w/ complication" put 1E90.0
+    Varicella without complication first, "malaria w/ complication"
+    1F41.Z and 1F42.Z (both without complication), "needle stick w/
+    injury" QA8F Needle stick without injury or harm, and "migraine w/
+    aura" 8A80.0 Migraine without aura second. Now each puts an entry with
+    first (1E90.Y, 1F41.Y, PK81.F, 8A80.1), and 8A80.0 comes 4th.
+- **Release:** before the first ICD-11 release is activated. It rides
+  alone, or only with files of 0165-0169 (not 0166, which goes alone),
+  never with the sprint's files or 0178-0180 (Rahman's rule for lane D's
+  batch, 7167493074 point 3, as Ola's first addendum narrows it). It needs
+  no lock.
 
 
 ### Target
@@ -3304,6 +3950,7 @@ Answer `201`:
 What a merge does (ID-8b):
 
 - **Rows that move:** every row that names the source patient in the clinical, order, lab, pharmacy, waiting-list and document tables moves to the target, and each moved row is recorded in the manifest.
+  - ORD-11's order notices (`ehr.order_notices`, 0168) follow the owner's A/B choice for how a merge moves records (the clinical owner, #258 7192468568). The table's foreign key to `identity.patients` is how the check below finds it. Under B (link, don't rewrite) nothing more is needed: the notice list reads each order through the doctor's own session, so it follows whatever the merge helper does for orders. Under A they are on the "moved" list (owner decision Q127 A: notices follow the kept record): a notice moves with its order and is recorded in the manifest, so an undo moves it back; legal holds follow it. Either way the doctor sees it again once they have a basis on the target (the merge creates none).
 - **The table list is checked:** the migration and a test both read pg_catalog. Every foreign key to `identity.patients(id)` must be on the "moved" list or the "kept" list, or the migration fails.
 - **Rows that never move:** consent grants, access requests, break-glass grants, Access PINs, shares, audit rows, identifiers and the source's Health ID.
   - The source's active grants and open access requests are ended with the words "Record merged".
@@ -3729,17 +4376,17 @@ No new codes. These are the answers this role meets:
 
 Release C. Size S: role rows, the fence change and the gate test. Treat it as M if section 53's gate needs code beyond the permission rule for a hospital membership with Outreach codes only.
 
-## ORD-6: Several tests in one lab request (planned, Release C, needs a migration: yes)
+## ORD-6: Several tests in one lab request (planned, after 0166's release, needs a migration: yes)
 
 Akos items:
 - N-7 (several tests per request; "send to this facility's lab" on create)
 
-Status: planned, not live.
+Status: planned, not live. Built on 0166 (hid-system#258, the clinical owner's design note 7214746190, after Rahman's review 7167493074): 0169 (booked as 0158; its number was given at integration in release order, release J, #258 7376330388), and the ehr-api, lab-api and `@hid/api-client` changes, behind ehr-api's `LAB_REQUEST_GROUPS_ENABLED` (off by default). The website part waits for an approved `staff/**` exception.
 
 What exists today, so nothing here repeats it:
-- One lab request holds one test (`ehr.lab_requests.test_code`, `0004:243`; `CreateLabRequestDto`, `clinical.dto.ts:562-588`).
+- One lab request holds one test (`ehr.lab_requests.test_code`, `0004:243`; the shared fields `LabRequestDetailsDto`, `clinical.dto.ts:601-631`, `CreateLabRequestDto`, `:634-644`, and 0166's name-only class `CreateLabRequestNameOnlyDto`, `:654-666`).
 - Sending to this facility's lab on create already works: create with `status: "active"` and the answer carries `labWorkItem` and `labHandoff` (`lab-requests.service.ts` `create`). `status: "draft"` saves without sending. First activation needs no typed reason (Q105).
-- Lab can already hold several requested tests on one work item (`lab.work_item_requested_tests`, `0018:56`), but EHR sends one test per work item (`accept-ehr-order.dto.ts`).
+- Lab holds one requested test per work item. `lab.work_item_requested_tests` (`0018:56`) has an ordinal, but `lab.validate_work_item_child()` allows ordinal 1 only, and a requested test equal to its work item (`0073:58-62`). So each test of a group is its own Lab work item too.
 
 Design: one form, several tests, saved together. Each test becomes its own lab request (as today), linked by a `requestGroupId`. This keeps every per-request rule unchanged: progress (ORD-3), order routes, cancelling or holding one test, released results per order, and the reason rules (FR-1, Q105).
 
@@ -3751,6 +4398,8 @@ Design: one form, several tests, saved together. Each test becomes its own lab r
 | GET | `/api/v1/ehr/patients/:patientId/encounters/:encounterId/lab-requests?requestGroupId=<uuid>` | as today's list | `ehr.lab-request.read` |
 
 Headers as the single create: `X-Facility-Id`, `X-Purpose-Of-Use`, and a required `Idempotency-Key` (16-128 URL-safe characters, `common/idempotency.ts`). One key covers the whole group. Patient and visit are UUIDs; no Health ID anywhere.
+
+Whether groups are on: the catalogue status's `labRequestGroups` (`GET /api/v1/ehr/catalog/status`, ORD-7 above; the clinical owner's call, addendum 7223408785). The website offers the multi-test form only when it is `true`. The route's 503 below is a backstop that the browser never sees as such.
 
 Request:
 
@@ -3773,9 +4422,9 @@ Request:
 | `clinicalInformation` | optional, up to 4000 characters, copied to every test |
 | `tests` | 1-20 entries. Each takes today's single-create test fields with today's limits (R-2): `testCodeSystem` 1-255, `testCode` 1-100, `testDisplay` 1-500, optional `specimenTypeCode` up to 100, optional `priority`. |
 
-- A code is required until ORD-7 makes it optional. Use the HID-LAB codes (Wave 0, R-2) for tests with no LOINC code. Once ORD-7 ships, a test may name a catalogue item instead; that shape is ORD-7's.
-- The same code system and code twice in one group is refused.
-- Any field not listed is refused, and `null` is refused, as on every EHR body.
+- Each test is checked as the single create checks it (0166). While `LAB_REQUEST_NAME_ONLY_ENABLED` is off, its code pair is required. While it is on, a test may leave out `testCodeSystem` and `testCode`, both or neither (`400 LAB_TEST_CODE_INCOMPLETE`, naming each such test as `tests.<n>`, from 0); such a test is saved, answered and sent to Lab with both codes null, as a single one is. A group may mix coded and name-only tests. Use the HID-LAB codes (Wave 0, R-2) for tests with no LOINC code. Once ORD-7 ships, a test may name a catalogue item instead; that shape is ORD-7's.
+- A test that repeats another is refused as a likely double entry (`400 LAB_REQUEST_TEST_REPEATED`, naming each test that repeats an earlier one as `tests.<n>`, once the pair rule passes). Two tests repeat each other when they are the same test, by the same code system and code or by the same name, and their specimens are the same or either is missing. The code system, the code and `specimenTypeCode` (trimmed) are compared without case, so `LOINC` and `loinc`, `MCS` and `mcs`, and `Blood` and `BLOOD` are one; the name is compared without case or extra spaces. A missing or blank `specimenTypeCode` matches any specimen of the same test: a row with no specimen beside the same test with one is most likely the same sample entered twice. The check is pair by pair (at most 190 pairs for 20 tests). So two name-only tests with one name and one specimen are refused, and so is a blood culture on `Blood` beside the same code with no specimen. The clinical owner's calls (addendum 7223408785, and 27 Nov): one culture on blood and on urine goes in one Save; a second blood-culture set from another site, which has the same specimen, goes as its own request, with its site in that request's clinical information (screen notes).
+- Any field not listed is refused, and `null` is refused, as on every EHR body (`400 VALIDATION_FAILED`; a field inside a test is named `tests.<n>.<field>`, and a test that is not an object `tests.<n>`, so the form can mark the row). That includes `requestGroupId`, in the group, in a test, in the single create and in a PATCH (`400 VALIDATION_FAILED`): ehr-api makes the group's id and never takes one from a client.
 
 Answer `201`:
 
@@ -3791,45 +4440,55 @@ Answer `201`:
 
 - Each `labRequests` entry is the single create's full answer, plus `requestGroupId`, in the order sent.
 - All requests are written in one transaction: every one, or none.
-- With `status: "active"`, each is sent to this facility's lab after the commit. Each `labHandoff` reports its own outcome (`accepted`, `already_accepted` or `failed` with a code).
+- With `status: "active"`, each is sent to this facility's lab after the commit, in order, one at a time, with no group: Lab's validator copies the group from the EHR order (0169). Each `labHandoff` reports its own outcome: `accepted`, `already_accepted`, `failed` with a code, or `not_sent` with `LAB_PERMISSION_ABSENT` for a member without `lab.work-item.accept`, or with `ORDER_ROUTED` on a replay, for a test sent to another facility's lab since it was saved (as PATCH answers it).
+- The sends end 25 s after the request reached ehr-api, inside nginx's 30 s, Lab's answer's body included (a Lab that sends its headers and then stalls is cut off too). A send cut off then is `failed` with 503 `LAB_SERVICE_UNAVAILABLE`, and a send not tried before then is `failed` with 503 `LAB_HANDOFF_NOT_TRIED`. "Send to lab" sends either safely.
+- `@hid/api-client`'s `createLabRequestGroup` gives each attempt 30 s (`EHR_LAB_REQUEST_GROUP_TIMEOUT_MS`, per attempt). It tries twice, once more after a 502, 503 or 504 or no answer, with the same Idempotency-Key (safe: the second is a replay), so the call may take about 60 s in all.
 - Unlike the single create, which answers 409 `LAB_HANDOFF_REFUSED` or 502 `LAB_HANDOFF_UNCONFIRMED`, a group never fails because of the lab. Every request is saved, and a failed send shows only in its `labHandoff`.
-- A replay with the same key and body returns the same group as it is now. A different body gets 409 `IDEMPOTENCY_KEY_REUSED` (`clinical.repository.ts:148`).
-- Every lab request answer (list, read, create, update) gains `requestGroupId`: a UUID, or `null` for a single request.
-- Lab work items (`GET /api/v1/lab/work-items`, and by id) gain `requestGroupId`, so the lab can show a group's tests together.
+- A replay with the same key and body returns the same group as it is now, and sends every active test again, except one routed to another facility since; Lab replays the ones it already holds. It is answered whatever `LAB_REQUEST_GROUPS_ENABLED` says (the clinical owner's call, addendum 7223408785), so a retry never leads a clinician to order twice: while the setting is off only a new group is refused (503, below), and a replay writes no new group. A different body gets 409 `IDEMPOTENCY_KEY_REUSED` (`clinical.repository.ts:221`), whatever the setting says. The key is stored once for the whole call (`lab-request-group.create`) and once per test (`lab-request-group.test.1` to `.20`), so a key used on the single create never clashes with a group.
+- Every lab request answer (list, read, create, update) gains `requestGroupId`: a UUID, or `null` for a single request. It is answered, and the list's `?requestGroupId=` works, whatever `LAB_REQUEST_GROUPS_ENABLED` says.
+- This facility's own Lab work items (`GET /api/v1/lab/work-items`, by id, and the `accept-ehr-order` answer) gain `requestGroupId`, so the lab can show a group's tests together: `null` for a request ordered on its own. A work item from another facility's order route never carries one.
 - Accessions, specimens and results stay per test. Taking one sample for the whole group (one accession) is not in this package.
 
-Audit: today's `ehr.lab-request.create` row for each request, plus one `ehr.lab-request-group.create` row naming the patient, with the request ids and the count. No test names are stored in that row.
+Audit: today's `ehr.lab-request.create` row for each request, plus one `ehr.lab-request-group.create` row naming the patient and the group, with `{ labRequestIds, count, status, idempotentReplay }`. No test names are stored in that row. No group row is written when no group is (ORD-8 while `LAB_REQUEST_GROUPS_ENABLED` is off).
 
 ### Errors
 
 | HTTP | Code | Message |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | Names the field (for example, more than 20 tests). |
-| 400 | `LAB_REQUEST_TEST_REPEATED` | This test is already in the request. |
+| 400 | `VALIDATION_FAILED` | Names the field (for example, more than 20 tests): `tests.<n>.<field>` for a field inside a test, `tests.<n>` for a test that is not an object. |
+| 400 | `LAB_REQUEST_TEST_REPEATED` | This test is already in the request for this specimen, or with no specimen. If it is for another specimen, choose the specimen on each. To order it again, save this request, then add it on its own. Names each test that repeats an earlier one, on the same specimen or with either specimen missing (`tests.<n>`), each with the same words. |
+| 400 | `LAB_TEST_CODE_INCOMPLETE` | As the single create (0166, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on): a test with one code only. Names each such test. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | As today (`common/idempotency.ts:10`). |
 | 403 | `PERMISSION_DENIED` | As today. |
 | 403 | `CONSENT_REQUIRED` | As today: no access to this patient's records here. |
 | 404 | `CLINICAL_RESOURCE_NOT_FOUND` | As today: the visit is not found. |
 | 409 | `VISIT_ENTERED_IN_ERROR` | As today (EHR-C8a). |
-| 409 | `IDEMPOTENCY_KEY_REUSED`, `REQUEST_IN_PROGRESS` | As today (`clinical.repository.ts:148-151`). |
-| 503 | `LAB_REQUEST_GROUPS_UNAVAILABLE` | Several tests in one request are not available yet. Add each test on its own. |
+| 409 | `IDEMPOTENCY_KEY_REUSED`, `REQUEST_IN_PROGRESS` | As today (`clinical.repository.ts:221`, `:224`). |
+| 503 | `LAB_REQUEST_GROUPS_UNAVAILABLE` | Sent as "The service could not complete the request." (every 5xx detail is replaced by that text; the service's own words are "Several tests in one request are not available yet. Add each test on its own."). A new group while `LAB_REQUEST_GROUPS_ENABLED` is off: after the body and the Idempotency-Key (present, 16-128 URL-safe characters) are checked, when the caller holds no `lab-request-group.create` row for the key, and before the consent check. No lab request, group or key row is written (the usual `http-request` failure audit row is, as for any refusal), and Lab is not called. A same-key retry of a stored group is answered, not refused. A backstop only: through the public gateway the browser gets the gateway's own `503 UPSTREAM_UNAVAILABLE`, as for every ehr-api 502, 503 and 504 (`gateway/nginx.conf.template`), so the website reads the catalogue status's `labRequestGroups` instead. |
 
 ### Screen notes
 
 - **Before this ships:** let the clinician pick several tests. Send one `POST .../lab-requests` per test, each with its own Idempotency-Key and the same `status`. Show any test that failed by name ("Malaria RDT was not saved. Try again."). Keep the group only on the open page; the app stores nothing on the device. After a reload the tests show as separate requests. Treat a 409 or 502 handoff answer as "saved, not sent to lab", with "Send to lab" for that test.
-- **After:** one Save button. Show each test's own state from `labHandoff` and later from `ownProgress` (ORD-3): "Sent to lab", "Sample taken 09:30", "Results ready 11:05". Offer "Send to lab" (today's `POST .../lab-requests/:requestId/lab-work-item`) only on the tests whose send failed. Group rows by `requestGroupId` in the visit's order list, and let the clinician hold or cancel one test at a time.
+- **After:** read `labRequestGroups` from `catalog/status` with the page. While it is `false` (or absent), keep the stopgap above. While it is `true`, one Save button. Show each test's own state from `labHandoff` and later from `ownProgress` (ORD-3): "Sent to lab", "Sample taken 09:30", "Results ready 11:05". Offer "Send to lab" (today's `POST .../lab-requests/:requestId/lab-work-item`) only on the tests whose send failed. Group rows by `requestGroupId` in the visit's order list, and let the clinician hold or cancel one test at a time.
+- **A Save that got no answer, or a 503:** send it again with the same Idempotency-Key and body. The saved group comes back, even if the setting went off meanwhile; nothing is ordered twice. Never fall back to one test per request on the first 503 alone.
+- **If the resend also gets 503:** the setting may have gone off since the page read the status. A page reads the status once, when it loads, and the browser may answer a reload from its cache for up to 60 s (`private, max-age=60`), so a page open at a switch-off still offers the group; while ehr-api restarts, some of its servers may have the setting on and some off. Re-read `catalog/status` past the browser cache (`cache: 'no-store'`):
+  - **`labRequestGroups` now `false`:** re-read the visit's lab requests first, and show any of the tests already there with a `requestGroupId` as saved (a first Save still in progress on another server may have saved them). Then say "Several tests in one request are switched off. Add each test on its own." and open the stopgap above with the remaining tests filled in.
+  - **still `true`:** treat it as an outage. Keep the form, and offer "Try again" with the same key and body.
+- **The same test twice on one specimen, or twice where one has no specimen,** is refused (`LAB_REQUEST_TEST_REPEATED`, naming the row). Mark the row "This test is already in the request for this specimen, or with no specimen. If it is for another specimen, choose the specimen on each. To order it again, save this request, then add it on its own." A row with no specimen beside the same test with one is taken as the same sample entered twice: the clinician chooses the specimen on each, or removes the row. The same test on another specimen (a culture on blood and on urine) goes in the same Save. A second set on the same specimen, such as a second blood-culture set from another site, goes as its own request: Save the group first, then add the second set on its own, with its site in that request's `clinicalInformation` (for example "Blood culture, set 2: right arm"), so the lab can label the bottles (the clinical owner's call, 27 Nov). Ask for the site when the clinician adds the second set.
 - The lab work list may group by `requestGroupId` under one patient card. Its default stays open work plus the last 90 days (Q123 A).
 
 ### Depends on
 
 - ORD-3 (progress) and FR-1 and Q105 (no reason on a first activation): live contract sections.
 - ORD-7 (Release B) for catalogue picks and name-only tests. Its national list is kept by Health ID's named clinical lead (owner decision Q124 A, 19 Nov 2026).
-- Lab's `lab.validate_work_item` (0077) must also check `requestGroupId` against the EHR order.
-- ORD-8 uses groups when it applies an order set's tests.
+- 0166 (name-only tests), applied before 0169.
+- Lab's `lab.validate_work_item` (0086's body, `0086:9352-9419`) copies `requestGroupId` from the EHR order into Lab's own work item (0169), refuses a different one (23514 `LAB_REQUEST_GROUP_MISMATCH`) and refuses any group on a routed one. lab-api sends none and takes none; it only reads the column.
+- ORD-8 uses groups when it applies an order set's tests, through ehr-api's `createInTransaction` with its own part names. Option (b), the clinical owner's call: while `LAB_REQUEST_GROUPS_ENABLED` is off, `createInTransaction` writes a null group, so an order set's tests are saved as separate requests and ORD-8 writes no group audit row.
+- ORD-8's duties (Rahman's review of #350; the interface contract's ORD-6 section): `createInTransaction` enforces none of the group route's body checks (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat rule), so ORD-8 applies them first, with `repeatedTests` rather than per-code or per-name unique indexes. Its whole-call digest covers every test: `createInTransaction`'s own refusal catches a key reused with more tests than the stored group, not with fewer. One call is one visit of one patient: only ehr-api keeps a group to one visit, and the database does not.
 
 ### Target
 
-Release C (lane D). Size **M**: one column on `ehr.lab_requests` and on `lab.work_items`, one ehr-api route, an optional field on Lab's `accept-ehr-order`, and one Lab list field.
+0169 in its own release after 0166's (never in 0165's release, and only with files of 0165-0169; 0166 and 0168 each go alone), then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the setting on, then the website (lane D). Size **M**: one column on `ehr.lab_requests` and on `lab.work_items`, a guard that keeps the group and the validator's copy (0169), one ehr-api route and setting, and one Lab answer field.
 
 ## ORD-8: Order sets, favourites, and note and visit templates (planned, Release C, needs a migration: yes)
 
@@ -4006,47 +4665,66 @@ Release C (lane C). Size **L**: three tables (sets, templates, favourites), ten 
 Akos items:
 - P1-6 (new lab result, critical value, prescription dispensed; a results list with read and unread)
 
-Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen.
+Status: planned, not live. Owner decision Q128 A, 19 Nov 2026: an in-app notice list first; critical results must be marked Seen. Q162 puts ORD-11 in Phase 1. Built from the clinical owner's design note on #258 (26 Nov 2026), after Rahman's review: migration 0168 (booked as 0159; numbered at integration in release order, #258 7376330388: after lane D's 0167 and below ORD-6's 0169, which replaces `lab.validate_work_item()`, which 0168 pins), the four ehr-api routes below and their `@hid/api-client` calls. lab-api and pharmacy-api do not change.
 
-Today staff see only access requests as notifications (Akos P1-6). Lab writes a `LabResultReleased` outbox event when a result is released (`lab-executions.service.ts:167`). Pharmacy has no dispensing event (`pharmacy.service.ts` writes only `PharmacyWorkItemCreated` and import events). Lab's README says there is no critical-result acknowledgement today (`services/lab-api/src/lab/README.md:38`).
+Today staff see only access requests as notifications (Akos P1-6). Lab writes a `LabResultReleased` outbox event when a result is released (`lab-executions.service.ts:167`), and Pharmacy writes `MedicationDispensed` for every fill (`pharmacy.service.ts:828`). Both reach only the patient, as generic text. A reversal, a corrected result and a withdrawn result reach nobody. Lab's README says there is no critical-result acknowledgement today (`services/lab-api/src/lab/README.md:38`).
 
-Who gets a notice: only the person who placed the order (the lab request's or prescription's `createdBy` with `createdByMembershipId`), and only at the ordering facility. Nobody else sees it: not colleagues, admins or the patient.
+Who gets a notice:
+- The person who placed the order (its creator), at the ordering facility. The notice stores that account and facility when it is written:
+  - own lab and pharmacy work: the work item's `requested_by` or `prescribed_by` and its ordering facility. That account is the order's creator: the lab work-item check has compared it since 0018, and the pharmacy one since 0100 (older pharmacy items were not checked; the count check before switch-on confirms none differs);
+  - an order sent to another facility: the route's `orderer_account_id` (a copy of the order's creator) and its ordering facility.
+- It is shown to a session of that account at that facility whose active membership holds the kind's read permission: `ehr.lab-request.read` for lab notices, `ehr.prescription.read` for dispensing notices. Seen records that membership.
+- One person may hold several memberships at one facility. A sibling membership with the permission sees the same notices. That is the same person at the same facility, so it is allowed.
+- Nobody else sees a notice: not colleagues, admins, the laboratory, the pharmacy or the patient.
 
 When a notice is written:
-- lab-api writes it in the same transaction as the result release.
-- pharmacy-api writes it in the same transaction as the dispensing or reversal.
+- By five database triggers (0168), after each insert into `lab.result_releases`, `lab.result_invalidations`, `lab.order_route_result_reports`, `pharmacy.dispensings` and `pharmacy.dispensing_reversals`, in the same transaction as the event. Not by the services, because 0088 and 0090 write reversals, invalidations and route reports in SQL.
+- Routed work is found through the route reports that 0086's return triggers write just before, so 0090's late corrections write notices too.
+- A withdrawn result is told from what the ordering side is told: on a route, every `entered_in_error` route report, whoever writes it (0086's invalidation return, 0088 and 0090). Those two commands invalidate only each result's current version, and lab-api raises the current version as soon as a correction of a released result is entered, before it is checked or released; so with version 1 released and version 2 entered, the doctor is told from version 1's report (Rahman's review of 0168, 7230720975).
+- One withdrawn result counts once on a route. 0088 and 0090 write a report for every version released on the route, so with version 1 and a correction, version 2, both released, one command writes two reports for one test. The doctor is told once, from the latest released version's report: a report is not counted when the latest version of its result released on the route before it already has another `entered_in_error` report (Rahman's re-check of 0168, 7246717864). A version released after a withdrawal and then withdrawn is told again.
+- For the hospital's own work (no route), each invalidation counts: with version 1 released, invalidating version 2 (entered, never released) and then version 3 (entered after that) tells the doctor twice for one test. No service invalidates an own result today; this is a stated limit (Rahman's re-check of 0168, 7311454813).
+- The notice's times are the database's: `createdAt` when the notice was written, `lastEventAt` when an event last changed it. An event's own time (a release's `occurredAt`, set by the workstation) is never used, so a workstation clock behind or ahead can neither bring a notice to the sweep early nor pin it to the top. The event's own time stays on the result or dispensing, which the result page shows.
+- A notice never stops the event. One that cannot be written leaves a row in an owner-only gaps table and a warning, with no patient id; the count check before switch-on must find none.
+- The owner can stop the triggers with a switch row in the database, without DDL.
 
 So no notice is lost, and no event bus is needed. This works for the hospital's own lab and pharmacy and for order routes to other facilities.
 
 | `kind` | When | Needs Seen |
 |---|---|---|
-| `lab_result_ready` | a result for the order is released | no |
 | `lab_result_critical` | the released version's `abnormalFlag` is `critical_candidate` (`lab-api/src/lab/dto/execution.dto.ts:31`) | **yes** (owner decision Q128 A, 19 Nov 2026) |
-| `lab_result_corrected` | a correction to an already released result is released | no |
+| `lab_result_corrected` | a later version of a result that was already released is released | no |
+| `lab_result_ready` | any other release | no |
+| `lab_result_withdrawn` | a released version is withdrawn as entered in error: on a route, an `entered_in_error` route report (0086's return, 0088, 0090); for the hospital's own work, an invalidation of a result that has a released version (no service makes one today; the Lab runtime may). A result never released gets no notice | no |
 | `prescription_dispensed` | the first fill is dispensed (refills, ORD-12, do not notify) | no |
-| `dispensing_reversed` | a dispensing is reversed | no |
+| `dispensing_reversed` | a dispensing is reversed, a refill's too (owner item 2, pending) | no |
 
-- Each order keeps at most one unread notice per kind. A later event updates its time and count, for example "3 results ready".
+- Precedence for a release: critical, then corrected, then ready.
+- Each order keeps at most one unread notice per kind, critical aside. A later event adds 1 to its count and moves its time and version, for example "3 results ready".
 - A critical notice is never merged with another notice.
+- `lab_result_withdrawn` is the clinical owner's call (a doctor who acted on a result later marked entered in error must be told). Rule 4 sends it to the owner to confirm, here and in SX-7.
 
 ### Routes
 
 | Method | Path | Who | Permission |
 |---|---|---|---|
-| GET | `/api/v1/ehr/me/order-notices?state=unread\|all[&cursor=<noticeId>][&limit=1-50]` | the recipient, at the session facility | `ehr.lab-request.read` or `ehr.prescription.read` |
+| GET | `/api/v1/ehr/me/order-notices?state=unread\|all[&cursor=<nextCursor>][&limit=1-50]` | the recipient, at the session facility | `ehr.lab-request.read` or `ehr.prescription.read` |
 | GET | `/api/v1/ehr/me/order-notices/summary` | the recipient | as above |
 | POST | `/api/v1/ehr/me/order-notices/read` | the recipient | as above |
 | POST | `/api/v1/ehr/me/order-notices/:noticeId/seen` | the recipient | as above |
 
-All routes take `X-Purpose-Of-Use: direct-care`. No Health ID appears in any path, body or answer. The only ids are UUIDs.
+- All routes take `X-Purpose-Of-Use: direct-care` and `X-Facility-ID`. Staff only. No Health ID appears in any path, body or answer. The only ids are UUIDs.
+- Lab notices need `ehr.lab-request.read` and dispensing notices `ehr.prescription.read`, as MY-1. A member with neither is 403 `PERMISSION_DENIED`.
+- The answers are not cached (`Cache-Control: no-store`).
+- ehr-api serves them only while its setting `ORDER_NOTICES_ENABLED` is on. It is off by default; off, every route answers 503 `ORDER_NOTICES_UNAVAILABLE` and the sweep does not run. The database writes notices either way. Switch it on only after 0168 is applied and the count check has passed.
 
 Notice:
 
 ```json
 {
-  "noticeId": "uuid", "kind": "lab_result_critical", "createdAt": "2026-11-19T10:42:00.000Z",
+  "noticeId": "uuid", "kind": "lab_result_critical", "version": 1,
+  "createdAt": "2026-11-19T10:42:00.000Z", "lastEventAt": "2026-11-19T10:42:00.000Z",
   "count": 1, "readAt": null, "needsSeen": true, "seenAt": null,
-  "order": { "type": "lab_request", "id": "uuid", "encounterId": "uuid", "display": "Potassium" },
+  "order": { "type": "lab_request", "id": "uuid", "routeId": null, "encounterId": "uuid", "display": "Potassium" },
   "patient": { "patientId": "uuid", "fullName": "Amaka Okafor", "sex": "female",
                "dateOfBirth": "1990-05-01", "healthIdLast4": "AA22" },
   "accessEnded": false,
@@ -4054,42 +4732,84 @@ Notice:
 }
 ```
 
-- `patient` is the waiting-list card shape (EHR-C7). `order.display` is the test or medicine name.
+- `version` changes whenever the notice does (a merged event, read, Seen). Mark read sends it back.
+- `createdAt` is when the notice was written and `lastEventAt` when an event last changed it, both by the database's clock, never an event's own time. A merged notice moves `lastEventAt`, and the list is sorted by it.
+- `order.type` is `lab_request` or `prescription`. `order.display` is the test or medicine name.
+- `order.routeId` is the order route for an order sent to another facility. "Open result" then opens the result returned through that route (sections 21-24). For the hospital's own work it is `null`, and the clinician opens the result with today's reads, for example `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results`.
+- `patient` is the waiting-list card shape (EHR-C7). The patient and the display come from the order, as the recipient may read it now. So after an ID-8b merge a notice shows the kept record, never the old one.
 - Both are given only while the recipient may still read the patient's records here. That is checked on each read with the same consent check as other EHR reads, including own-facility access (0131). Consent rules are unchanged.
-- Otherwise `patient` and `order.display` are `null`, `accessEnded` is `true`, and the message is "A result is ready for a patient whose access has ended. Ask the patient for access to see it." For a critical notice it ends with ", or call the laboratory".
-- No result value is ever in a notice. The clinician opens the result with today's reads, for example `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results`.
+- Otherwise `patient`, `order.encounterId` and `order.display` are `null`, and `accessEnded` is `true`.
+- No result value is ever in a notice.
 
-List answer: `{ "items": [notice], "nextCursor": "uuid or null" }`, newest first, with critical notices that are not yet Seen always on top. `limit` defaults to 20.
+`message`, by kind (with `count` above 1, the plural form):
 
-Summary answer: `{ "unread": 4, "criticalNotSeen": 1 }`. It names no patient. Like the patient bell count (`patient-self.controller.ts:32`), it is not audited when it succeeds, because it is polled.
+| `kind` | While access lasts | When `accessEnded` is true |
+|---|---|---|
+| `lab_result_critical` | "Critical result: Potassium. Open it and mark it Seen." Once Seen: "Critical result: Potassium. Marked Seen." | "A result is ready for a patient whose access has ended. Ask the patient for access to see it, or call the laboratory." (Once Seen, without ", or call the laboratory".) |
+| `lab_result_ready` | "Result ready: Potassium." / "3 results ready: Potassium." | "A result is ready for a patient whose access has ended. Ask the patient for access to see it." |
+| `lab_result_corrected` | "Corrected result: Potassium." / "2 corrected results: Potassium." | "A corrected result is ready for a patient whose access has ended. Ask the patient for access to see it." |
+| `lab_result_withdrawn` | "Result withdrawn: Potassium. It was entered in error." / "2 results withdrawn: Potassium. They were entered in error." | "A result was withdrawn for a patient whose access has ended. Ask the patient for access to see it." |
+| `prescription_dispensed` | "Dispensed: Amoxicillin 500 mg." | "A prescription was dispensed for a patient whose access has ended. Ask the patient for access to see it." |
+| `dispensing_reversed` | "Dispensing reversed: Amoxicillin 500 mg." / "2 dispensings reversed: Amoxicillin 500 mg." | "A dispensing was reversed for a patient whose access has ended. Ask the patient for access to see it." |
+
+List answer: `{ "items": [notice], "nextCursor": "opaque string or null" }`.
+- Critical notices not yet Seen are always on top, read or not. Then newest first.
+- `state=unread` lists unread notices and critical notices not yet Seen. `state=all` lists every notice. `state` is required.
+- `cursor` is `nextCursor` from the page before, sent back as it came, with the same `state`. It is opaque: it records where that page was cut (whether its last notice was a critical one not Seen, that notice's `lastEventAt` to the microsecond, and its id), as it was then. So the notice the page was cut at, marked Seen or merged with a new event since, does not make the next page skip or repeat the rest.
+- **Limits of the cursor.** No cursor can hold a place in a list whose order changes, so two cases remain:
+  - with `state=all`, a critical notice marked Seen after its page was shown drops below the critical notices, at its own `lastEventAt`, and a later page lists it again;
+  - a notice further down that merges a new event moves above the place the page was cut, so the later pages of that pass never list it, though `summary` counts it.
+- So the website keeps one entry per `noticeId` (a notice listed again replaces the one shown), and loads the list again from the start when `summary` changes.
+- A cursor is accepted only in the form ehr-api writes it, for the member, facility and `state` it was made for (an unkeyed hash ties it to them; it is not a secret and gives no access). Any other is 400 `INVALID_CURSOR`; load the list from the start.
+- `limit` defaults to 20.
+
+Summary answer:
+
+```json
+{ "unread": 4, "criticalNotSeen": 1,
+  "byKind": { "lab_result_critical": { "unread": 1, "criticalNotSeen": 1 },
+              "lab_result_ready": { "unread": 3, "criticalNotSeen": 0 }, "...": "every kind, 0 when none" } }
+```
+
+- `unread` counts notices not yet read. `criticalNotSeen` counts critical notices not yet Seen, read or not.
+- The counts have no cap. The summary names no patient and reads no order.
+- Like the patient bell count (`patient-self.controller.ts:32`), it is not audited when it succeeds, because it is polled.
 
 Mark read:
-- Body `{ "noticeIds": ["uuid"] }`, 1-100 ids. Answer `{ "updated": n }`.
-- Ids that are not the caller's are ignored and not counted.
-- Reading does not clear `needsSeen`.
+- Body `{ "notices": [{ "noticeId": "uuid", "version": 3 }] }`: 1-100 pairs, each notice once, `version` as the list showed it. Answer `{ "updated": n }`.
+- Only a notice still at that version, and unread, is marked. One that changed since it was shown (a new event merged in, or read elsewhere) stays as it is and is not counted. That is not an error: show the list again.
+- Pairs that are not the caller's are ignored and not counted.
+- Mark read never needs access to the patient. It works while `accessEnded` is true.
+- Reading does not clear `needsSeen`. A critical notice read but not Seen stays counted in `criticalNotSeen` and stays on top.
 
 Mark Seen:
-- Body `{}`. Answer: the notice with `seenAt` set.
-- The recipient must be able to read the patient's records now, because Seen means they saw the result.
+- Body `{}`; it is not read. Answer: the notice with `seenAt` set.
+- A critical notice that was unread is marked read too (critical notices never merge). An ordinary notice stays as it was: an event may have merged into it since the list showed it, so only mark read, with the version, reads it.
+- Only Seen needs access: the recipient must be able to read the patient's records now, because Seen means they saw the result. Otherwise 403 `CONSENT_REQUIRED`.
 - Allowed on any notice. Required only for critical ones (owner decision Q128 A, 19 Nov 2026).
-- Seen is final and is recorded with who and when.
+- Seen is final. It records the time, the account and the membership. Seen again changes nothing.
 
-Keeping: a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. A critical notice that is not Seen is never removed (proposed).
+Keeping (proposed, owner item 3 with the DPO): a notice is kept 90 days after it is read, and a critical notice 90 days after it is Seen. An unread ordinary notice goes 90 days after its last event. A critical notice that is not Seen is never removed, also when its recipient has left the facility and nobody can see it any more. A notice under an unreleased legal hold on the patient, the recipient or the Seen account is kept. Gap rows are kept 90 days. All of these times are the database's. ehr-api sweeps every 10 minutes while `ORDER_NOTICES_ENABLED` is on; each run tests the holds of every notice past its time before it cuts the batch (about 11 microseconds a notice).
 
 Audit:
 - Each list read: one `ehr.order-notice.list` row (count, patient ids shown) plus one `ehr.order-notice.list.shown` row per patient shown, as EHR-C7 does.
-- Each read or Seen: `ehr.order-notice.read` or `ehr.order-notice.seen`, naming the patient.
+- Each mark read: one `ehr.order-notice.read` row per patient of the notices it marked. Each Seen: `ehr.order-notice.seen`, naming the patient.
+- The list, mark read and Seen also keep ehr-api's request row; the summary has one only when it fails.
+- The sweep writes one `ehr.order-notice.expire` row per notice it removes.
 - No test name, medicine or value goes in an audit row.
 
 ### Errors
 
 | HTTP | Code | Message |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | Names the field (for example, more than 100 ids). |
+| 400 | `VALIDATION_FAILED` | Names the field (for example, more than 100 pairs). |
+| 400 | `INVALID_CURSOR` | Pagination cursor is invalid. Load the list from the start. |
+| 400 | `BAD_REQUEST` | `:noticeId` in the Seen path is not a UUID (the house-wide UUID check on path ids). |
+| 400 | `PURPOSE_OF_USE_REQUIRED` | As today (direct care only). |
 | 403 | `PERMISSION_DENIED` | As today. |
 | 403 | `CONSENT_REQUIRED` | Ask the patient for access to see this result first. (Seen only.) |
 | 404 | `ORDER_NOTICE_NOT_FOUND` | This notice is not available. (Also for someone else's notice.) |
-| 503 | `ORDER_NOTICES_UNAVAILABLE` | Notices about your orders are not available yet. |
+| 503 | `ORDER_NOTICES_UNAVAILABLE` | sent as "The service could not complete the request." (`ORDER_NOTICES_ENABLED` off, a database without 0168, or any other database failure, such as a statement timeout or a deadlock, as MY-1. Every 5xx detail is replaced by that text, so a screen reads the status and the code, never the words, and uses its own. The request may be tried again.) |
 
 ### Screen notes
 
@@ -4097,24 +4817,28 @@ Audit:
   - Keep the bell for access requests only.
   - On the doctor's Home, show "Notices about your orders are not available yet. Check each order's progress." Link to each visit's order rows, which already show `ownProgress` (ORD-3): "Results ready 11:05", "Dispensed 11:05".
   - When MY-1 (0143, Release B) ships, use "Ordered by me" for this.
+- **How the website tells whether notices are served:** a 200 from `summary` or the list, or a 404 `ORDER_NOTICE_NOT_FOUND`, means served. A 404 with another code (an unknown route answers `NOT_FOUND`) means not served. 503 `ORDER_NOTICES_UNAVAILABLE` means not available right now: the setting is off, the database lacks 0168, or a passing database failure. Keep asking (see the polling note below), and never remember "not served" from a 503: once notices have been shown, a 503 keeps the last list and the critical ones on screen and says they could not be refreshed.
+- **While `summary` answers 503:** ask again slowly, once when the doctor signs in and then at most every 15 minutes, not once a minute. The summary writes an audit row only when it fails, so each 503 writes one failure row (`api.get./api/v1/ehr/me/order-notices/summary`); at once a minute that would be one row per signed-in doctor per minute until switch-on, which comes only after the count check. Go back to once a minute after the first 200.
 - **After:**
-  - Poll `summary` and put it on the bell: "4 new, 1 critical".
+  - Poll `summary` at most once a minute and put it on the bell: "4 new, 1 critical".
   - The results list puts critical notices first, in red, with "Open result" and then "Mark as Seen". Seen stays disabled until the result has been opened on the page.
+  - Keep one entry per `noticeId` while paging, and load the list again from the start when `summary` changes (see the limits of the cursor).
+  - Mark read sends the version the list showed.
   - Unread and read: bold and plain.
   - When `accessEnded` is true, show the message and "Ask for access". Show no name.
 - **Not in this package (each would be a later package):** sending to phone or email (the in-app list comes first, owner decision Q128 A, 19 Nov 2026), handing a notice to a colleague, and raising an alarm when a critical result is not Seen. Until then, the laboratory's phone call stays the safety net for critical results.
 
 ### Depends on
 
-- ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (no refill notices).
-- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record.
+- ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (0154: no refill notices).
+- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. `ehr.order_notices` has one foreign key, to `identity.patients`, so ID-8b's check finds it. It follows the owner's A/B choice: under B nothing more is needed; under A it is on the "moved" list.
 - Q128 A (owner decision, 19 Nov 2026).
 
 ### Target
 
-Release C (lane D). Size **L**:
-- writes from two services inside their own transactions (lab release and correction; pharmacy dispensing and reversal), including a new dispensing hook;
-- one ehr table with a per-read consent filter;
+Release C (lane D); Phase 1 (Q162). Size **L**:
+- five triggers in the database (0168) on Lab's releases, invalidations and route result reports and Pharmacy's dispensings and reversals, inside the event's own transaction;
+- one ehr table with a per-read consent filter, a gaps table and a switch row;
 - four routes;
 - audit;
 - a runtime check across Lab, Pharmacy and EHR.

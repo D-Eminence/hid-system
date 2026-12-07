@@ -7,10 +7,10 @@ import { isGatedLabResult, LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SEN
  * Ola's call S1 (0179): every fixture 0179's suite labels sensitive is gated by
  * lab-api (isGatedLabResult, which the clinician's list uses, and the patient
  * query's SQL pattern) and by ehr-api's isSensitiveTest; every other fixture of
- * the suite is ordinary to all three. This tree's list gates "Retroviral
- * screening" and the undotted "RVS"; "R.V.S." and other dotted initials are
- * gated by name only once 0165's list is live (#347, which releases before
- * 0179), and LAB_REQUEST_NAME_ONLY_ENABLED stays off until then.
+ * the suite is ordinary to all three. 0165's list (#347, which releases
+ * before 0179) is in this tree, so "Retroviral screening", the undotted "RVS"
+ * and the dotted "R.V.S." are all gated by name; LAB_REQUEST_NAME_ONLY_ENABLED
+ * stays off until that list's build is live.
  */
 // ehr-api's policy itself (it imports only its own types file), loaded by its path so lab-api's compile never takes it in.
 const POLICY = join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts');
@@ -86,18 +86,18 @@ describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and eh
         'http://loinc.org', 'normal').sensitive).toBe(false);
   });
 
-  it('gates "RVS" and "Retroviral screening" by name in this tree; "R.V.S." waits for 0165\'s list', () => {
+  it('gates "RVS", "Retroviral screening" and, with 0165\'s list in this tree, "R.V.S." by name', () => {
     for (const name of ['RVS', 'Retroviral screening']) {
       expect([name, isGatedLabResult(name, null, null, 'normal').sensitive, sqlPattern.test(name), isSensitiveTest(name, null, null)])
         .toEqual([name, true, true, true]);
     }
-    // Not this tree's list: once 0165 (#347) is merged, which releases before 0179, its list gates it.
+    // 0165's list (#347, merged; it releases before 0179) gates the dotted form too.
     expect([isGatedLabResult('R.V.S.', null, null, 'normal').sensitive, sqlPattern.test('R.V.S.'), isSensitiveTest('R.V.S.', null, null)])
-      .toEqual([false, false, false]);
+      .toEqual([true, true, true]);
   });
 });
 
-describe('ehr-api and lab-api read a test\'s code alike once #347 (0165) is merged, which releases first; until then ehr-api holds back a superset (Ola\'s call S3)', () => {
+describe('ehr-api and lab-api read a test\'s code alike now that #347 (0165) is merged, which releases first (Ola\'s call S3)', () => {
   // A facility's own test (0165): code system HID-FACILITY and the item's UUID; "cd4a" is one of its letter groups.
   const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
 
@@ -107,9 +107,9 @@ describe('ehr-api and lab-api read a test\'s code alike once #347 (0165) is merg
       expect([name, code, isGatedLabResult(name, code, system, 'normal').sensitive]).toEqual([name, code, isSensitiveTest(name, code, system)]);
   });
 
-  it('differs only on a facility test\'s UUID code: this tree\'s ehr-api reads it as a name and holds it back, lab-api does not', () => {
-    // ehr-api holds back more (the safe direction): such a result stays out of the patient chat and is not offered for a mark.
-    expect(isSensitiveTest('Full blood count', FACILITY_CODE, 'HID-FACILITY')).toBe(true);
+  it('agrees on a facility test\'s UUID code too: with 0165 in this tree neither service reads it as a name', () => {
+    // Before 0165 ehr-api read the UUID as a name and held back more; with 0165's rule both judge the item by its name only.
+    expect(isSensitiveTest('Full blood count', FACILITY_CODE, 'HID-FACILITY')).toBe(false);
     expect(isGatedLabResult('Full blood count', FACILITY_CODE, 'HID-FACILITY', 'normal').sensitive).toBe(false);
     // Every result lab-api gates, ehr-api holds back too.
     for (const [name, code, system] of [['CD4 count', FACILITY_CODE, 'HID-FACILITY'], ['Screen', 'HIV-AB', 'HID-FACILITY'],

@@ -388,11 +388,13 @@ export class PharmacyWorkItemProgressService {
 
 /**
  * The check, or the budget, whichever ends first: once the signal aborts,
- * this rejects with its reason. The Identity client stops its own time limit
- * and the abort once Identity's answer headers arrive, and reads the body
- * after them with neither, so one stalled answer would otherwise hold its
- * worker, and with it the whole call, past ehr-api's timeout. The check left
- * behind ends on its own; nothing waits for it, and its answer is not read.
+ * this rejects with its reason, so one stalled answer never holds its
+ * worker, and with it the whole call, past ehr-api's timeout. The Identity
+ * client (@hid/api-client) now holds its own time limit and the abort until
+ * Identity's answer body has been read (the clinical owner's call on #258,
+ * 7241746749), so the check left behind is cancelled with the signal, body
+ * read included; this race keeps the call from resting on the client alone.
+ * Nothing waits for the check, and its answer is not read.
  */
 async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<T> {
   let stop: () => void = () => undefined;
