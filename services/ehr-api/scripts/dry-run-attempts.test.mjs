@@ -561,6 +561,15 @@ test('0188\'s header undo is the one its suite runs, and takes out exactly what 
   const body = header.slice(to + 1).join('\n');
   assert.deepEqual(fragments(undo.join('\n')), fragments(body));
   assert.match(undo.join('\n'), /alter table commercial\.bills drop column payer_kind, drop column payer_facility_id/);
+  // 0187's suite runs 0187 as written on the state before it, which on a build with 0188 has 0188's two bodies put
+  // back as 0159 made them (0187 pins bill_create there) and 0188's two functions dropped: with 0188's own fragments,
+  // so a change to them here must be made there too (its md5 check would stop that suite otherwise).
+  const before0187 = await readFile(path.join(scripts, '..', 'database', 'tests', 'lab-bill-create.integration.sql'),
+    'utf8');
+  const putBack = before0187.slice(before0187.indexOf('create function pg_temp.before_0187()'));
+  assert.ok(putBack.length < before0187.length, 'the 0187 suite has its before_0187()');
+  assert.deepEqual(fragments(putBack), fragments(body));
+  assert.match(putBack, /drop function commercial\.bill_payer_set\(uuid, jsonb, bigint, text, text\);\n\s+drop function commercial\.bill_payer_put\(uuid, jsonb, uuid, boolean\);/);
 });
 
 test('anything else is not retried', () => {

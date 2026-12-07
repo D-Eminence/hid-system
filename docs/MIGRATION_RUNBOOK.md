@@ -773,8 +773,15 @@ helper, and `commercial.bill_json` and `commercial.bill_create` recreated from 0
 so every bill answer and the receipt name the payer and a bill can be made with one. Its number is provisional
 (booked on #258, 7426134847; coordinator's go, 7480712086): it ships after 0186 and 0187, on its own or with 0189,
 and takes the next free number then. Renumbering changes its sha256 only (no body names a number); the header's
-RENUMBERING list names every place. The release contract refuses the gap before it (0170-0187 not on this branch)
-until integration closes it up; that refusal in CI is expected.
+RENUMBERING list names every place. The release contract refuses the gap before it (0170-0185 not on this branch,
+which carries #419's 0186 and #420's 0187 merged) until integration closes it up; that refusal in CI is expected.
+
+**0187 first.** 0187 pins `commercial.bill_create` at 0159's body and refuses any other function that names
+`billing.bill.create`; 0188 replaces `bill_create` and adds the payer command, which names that code. So 0187 must be
+applied before 0188 (as the numbers say): run after it, 0187 refuses at its precondition c, nothing applied. 0187's
+suite runs 0187 as written on the state before it, so on a build with 0188 it first puts 0188's two bodies back as 0159
+made them and drops 0188's two functions (0188's own fragments, which `dry-run-attempts.test.mjs` compares with the
+file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, so CI runs that suite there.
 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
 name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,

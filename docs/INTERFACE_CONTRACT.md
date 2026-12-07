@@ -14254,7 +14254,11 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   (md5 pinned before and after, owner and grants kept). It holds ACCESS
   EXCLUSIVE on `commercial.bills` for its few tens of milliseconds (every
   billing command waits that long) and refuses busy after 5 seconds, nothing
-  applied. The runbook's "Before 0188" has the pre-sign count and the release.
+  applied. It ships after 0186 and 0187, and 0187 must come first: 0187 pins
+  `bill_create` at 0159's body and refuses another function naming
+  `billing.bill.create`, so it refuses after 0188; its suite puts 0188's bodies
+  back before it runs 0187 as written. The runbook's "Before 0188" has the
+  pre-sign count and the release.
 Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (107
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and

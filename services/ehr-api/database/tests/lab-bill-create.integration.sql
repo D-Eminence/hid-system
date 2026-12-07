@@ -18,7 +18,9 @@
 --       last table of the lock step), a third session sees that 0187 holds
 --       none of what an attempt takes between its attempts;
 --    1. back to the state before 0187 for this transaction (the row out, its
---       audit row out), and 0187 applies again: everything else in the
+--       audit row out; on a build with 0188, 0188's two bodies put back as
+--       0159 made them and its two functions dropped, as 0188's header undo
+--       does), and 0187 applies again: everything else in the
 --       database is as before (a print of every role, code and other role
 --       row, every other audit row, every table's row count, and every
 --       function, relation, policy and trigger with its owner and grants),
@@ -116,9 +118,41 @@ create function pg_temp.made() returns text language sql as $f$
 $f$;
 grant execute on function pg_temp.made() to public;
 -- The state before 0187 for this transaction: its row and its audit row out (audit.events refuses a delete through
--- its trigger, so the delete runs with triggers off).
+-- its trigger, so the delete runs with triggers off). On a build where 0188 (who pays a bill, after 0187 in the
+-- release order) is applied, 0188's bodies come out first, as its header undo takes them out: 0187 pins
+-- commercial.bill_create at 0159's body and refuses another function that names billing.bill.create, and 0188
+-- replaces bill_create and adds a payer command that names the code. So bill_json and bill_create are put back as 0159
+-- made them (0188's two fragments, the file's own, taken out; dry-run-attempts.test.mjs compares them with the file's,
+-- and the md5 check below stops the suite if they differ) and 0188's two functions are dropped. 0188's columns stay:
+-- 0187 reads none of them, and dropping them would lock commercial.bills ACCESS EXCLUSIVE, which B0 needs this
+-- transaction not to hold. Function changes only (no relation lock stronger than ACCESS SHARE).
 create function pg_temp.before_0187() returns void language plpgsql as $f$
+declare
+  json_fragment constant text := $fragment$'payer', jsonb_build_object('kind', bill.payer_kind,
+      'facility', (select jsonb_build_object('id', payer_facility.id, 'name', payer_facility.name)
+                     from identity.facilities payer_facility where payer_facility.id = bill.payer_facility_id),
+      'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name, 'reference', bill.payer_hmo_reference)
+                from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
+    $fragment$;
+  create_fragment constant text := $fragment$  -- The payer, when the request names one: a new bill takes it (else the patient, the column's default);
+  -- a visit's open bill keeps its own, and another payer is refused (PAYER_DIFFERS), nothing added.
+  if coalesce(requested->'payer', 'null'::jsonb) <> 'null'::jsonb then
+    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id, merged);
+  end if;
+$fragment$;
 begin
+  if to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)') is not null then
+    execute replace(pg_get_functiondef('commercial.bill_json(uuid)'::regprocedure), json_fragment, '');
+    execute replace(pg_get_functiondef('commercial.bill_create(jsonb,text,text)'::regprocedure), create_fragment, '');
+    if (select md5(prosrc) from pg_proc where oid = 'commercial.bill_json(uuid)'::regprocedure)
+         is distinct from '46b9c6cb4f4bb67c4cfdae60ac6b0786'
+       or (select md5(prosrc) from pg_proc where oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure)
+         is distinct from '665dc20070909425d73c65a2825e46b2' then
+      raise exception 'before 0187: 0188''s bodies did not go back to 0159''s (are these fragments 0188''s?)';
+    end if;
+    drop function commercial.bill_payer_set(uuid, jsonb, bigint, text, text);
+    drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
+  end if;
   delete from auth.role_permissions where role_code = 'lab' and permission_code = 'billing.bill.create';
   perform set_config('session_replication_role', 'replica', true);
   delete from audit.events where correlation_id = '0187-lab-bill-create';
@@ -361,6 +395,13 @@ select pg_temp.check_case('A4 the lab role''s billing codes: 0157''s four and bi
 select pg_temp.check_case('A5 the lab role holds neither of the attach step''s second codes', '0',
   (select count(*)::text from auth.role_permissions
     where role_code = 'lab' and permission_code in ('pharmacy.walk-in.create', 'identity.registration.write')));
+
+-- The state as the runner left it, for the check after part B. On a build with 0188 it is not the state B1's run
+-- of 0187 leaves (that state has 0188's bodies put back and its functions dropped, rolled back with B1), so it is
+-- read here, in a savepoint, so that the tables it counts are not kept locked for the rest of the suite.
+savepoint runner_state;
+select pg_temp.state_print() as q187_state_runner \gset
+rollback to savepoint runner_state;
 
 -- B1. Back to the state before 0187, and 0187 again: exactly its row and its audit row are added.
 savepoint b1;
@@ -1065,7 +1106,7 @@ select pg_temp.check_case('B5 auth.role_permissions written by another session, 
   'busy refusal: so it does not wait | at once | none | row 0 audit 0', :'q187_b5');
 \endif
 select pg_temp.check_case('B after part B the database is as the runner left it', 'row 1 audit 1 | the same',
-  pg_temp.made() || ' | ' || case when pg_temp.state_print() = :'q187_state_applied' then 'the same' else 'changed' end);
+  pg_temp.made() || ' | ' || case when pg_temp.state_print() = :'q187_state_runner' then 'the same' else 'changed' end);
 
 -- C. The data path. Fixtures: a standalone laboratory (LA), a hospital (HA), another laboratory (XB), a facility of
 -- the sealed QA tenant (QF) and one of the sealed demo tenant (DF); for the count, a suspended laboratory (SF) and a

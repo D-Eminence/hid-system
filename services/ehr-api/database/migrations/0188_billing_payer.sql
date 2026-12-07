@@ -10,9 +10,15 @@
 -- "0188, the payer") and the coordinator's go of 7 December 2026
 -- (7480712086: "Billing 0186-0192: go, in your order"). Written on
 -- staging-novu-ci-20261005 at d4879bb9 (0001-0169 live after release J-3's
--- deploy); 0186 and 0187 (#419, #420) come before it in Ola's order and
--- touch nothing it reads or replaces (0187 pins bill_create at 0159's body,
--- so 0187 must be applied first, as the numbers say). The number is
+-- deploy); 0186 and 0187 (#419, #420) come before it in Ola's order. 0186
+-- touches nothing 0188 reads or replaces. 0187 must be applied first: it pins
+-- commercial.bill_create at 0159's body and refuses any other function that
+-- names billing.bill.create, and 0188 replaces bill_create and adds a payer
+-- command that names the code, so 0187 run after 0188 refuses, nothing
+-- applied. 0187's suite, which runs 0187 as written, therefore puts 0188's
+-- two bodies back as 0159 made them and drops its two functions first (this
+-- branch carries #419 and #420 merged, so its build is the release order,
+-- 0186, 0187, 0188, as staging's will be once both land). The number is
 -- provisional, a booking in the free run after 0185 (#258); the file takes the
 -- next free number when it ships. No body this file makes, replaces or pins
 -- names a migration number, so renumbering leaves every md5. The declaration
