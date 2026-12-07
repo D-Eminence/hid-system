@@ -26,7 +26,8 @@
 --      whoever pays it (the payer clause waits for Ola), never a stat one (deferred or not), and naming a payer does
 --      not lift it for a role without billing.bill.defer; billing writes no order notice
 --      (0168); the referral-open rule in every read (the read, the list and its search, a command's answer, the
---      receipt, outstanding and HMO receivables) once the referral closes, while a visit's bill keeps the name; and
+--      receipt, outstanding and HMO receivables, the HMO reference and a cover's approval code, which receivables keep
+--      for the claim) once the referral closes, while a visit's bill keeps the name; and
 --      POST /commercial/bills with a lab work item as its basis (own, referred while open, stat, closed, another
 --      facility's, malformed, already billed).
 --   D. The file as written: back to the state before 0189 with the header's undo, word for word
@@ -94,7 +95,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
        'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 9ad722f395a61f722cb8867c18fd8a7d | '
-         || 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
+         || 'json a14e17164d3ff180391d7acc49d6b406 | create 8a02e8032b0f903003820cd9ac315564 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
          || 'gate 3a68a53512b2fae1b4db5dacb708bd29' as b189_after \gset
@@ -701,6 +702,12 @@ select pg_temp.check_case('C9 closed: the HMO payer''s reference is withheld, th
   pg_temp.read_bill('c9:hmo', pg_temp.bill_of(2)) || ' | ' || (pg_temp.v('c9:hmo')->>'displayName')
   || ' | ' || coalesce(pg_temp.v('c9:hmo')->'payer'->'hmo'->>'reference', 'null')
   || ' | ' || (pg_temp.v('c9:hmo')->'payer'->'hmo'->>'name'));
+select pg_temp.check_case('C9 the HMO cover''s approval code in the bill answer: answered while the referral is open '
+  || '(the cover''s command), withheld once it closes (the read); HMO receivables keep it for the claim (below)',
+  'APPROVE-RF-1 | null',
+  (select string_agg(cover->>'approvalCode', ',') from jsonb_array_elements(pg_temp.v('c9:cover')->'hmoCovers') cover)
+  || ' | ' || (select string_agg(coalesce(cover->>'approvalCode', 'null'), ',')
+                 from jsonb_array_elements(pg_temp.v('c9:hmo')->'hmoCovers') cover));
 select pg_temp.check_case('C9 closed: the list''s item shows no name; the other referral''s bills of the patient still do',
   'ok | Referred patient | Dupe Reffour,Dupe Reffour,Dupe Reffour',
   pg_temp.ehr('c9:list', 13, 'select commercial.bill_list(null, ''lab'', null, null, 1)')
@@ -942,7 +949,8 @@ lock table commercial.bills, commercial.bill_lines, commercial.payments, commerc
 do $undo0189$
 declare
   edits constant text[][] := array[
-    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name and the HMO reference.
+    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
+    -- HMO cover's approval code.
     array['commercial.bill_json(uuid)',
       $was$    from commercial.bills bill where bill.id = requested_bill$was$,
       $now$    from commercial.bills bill
@@ -967,6 +975,10 @@ declare
       $was$'reference', bill.payer_hmo_reference)$was$,
       $now$'reference',
                 case when referred.referral->>'patientWithheld' = 'true' then null else bill.payer_hmo_reference end)$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,$was$,
+      $now$'amountKobo', cover.amount_kobo,
+                'approvalCode', case when referred.referral->>'patientWithheld' = 'true' then null else cover.approval_code end,$now$, '1'],
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,

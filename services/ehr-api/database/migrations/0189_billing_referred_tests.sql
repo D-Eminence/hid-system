@@ -70,7 +70,13 @@
 --   shows the bill number and the Health ID's last 4 only, in every read and
 --   list; a visit's bill here keeps the name (the patient was checked in
 --   here). The HMO payer's reference (the patient's member or authorisation
---   number) is withheld with the name (0188's F8).
+--   number) is withheld with the name (0188's F8), and so is the approval
+--   code of an HMO cover on the bill (the HMO's authorisation number for this
+--   patient's care) in every bill answer. HMO receivables (R7, read with
+--   billing.report.read, which the front desk, the cashier and the lab do not
+--   hold) keep the approval code beside "Referred patient": the HMO pays a
+--   claim against it, and without it the facility could not claim a cover
+--   recorded before the referral closed.
 -- - A payer change in the bill's history (0188's open item 3) is not built:
 --   the audit row stays its trail.
 --
@@ -115,10 +121,11 @@
 --    for a bill with no referred test) before "handedOverAt"; and while R1
 --    says patientWithheld: "displayName" "Referred patient", "patient"
 --    {"patientId": null, "displayName": "Referred patient", "healthIdLast4":
---    the last 4}, and "payer"."hmo"."reference" null. Every bill answer is
---    bill_json: the read, the list's items, every bill and payment command, a
---    counter sale and the receipt (0160's commercial.receipt answers "bill":
---    bill_json), so each follows the rule with no change of its own.
+--    the last 4}, "payer"."hmo"."reference" null and each of "hmoCovers"
+--    "approvalCode" null. Every bill answer is bill_json: the read, the list's
+--    items, every bill and payment command, a counter sale and the receipt
+--    (0160's commercial.receipt answers "bill": bill_json), so each follows the
+--    rule with no change of its own.
 -- R4 commercial.bill_create(jsonb, text, text) (0188's body) takes "patient":
 --    {"labWorkItemId": ...} as its basis: R2 chooses or makes the bill and
 --    puts the first line on it, and the request's other lines follow as manual
@@ -137,7 +144,8 @@
 --    patient and no visit, R1 for each), and every read of a bill's patient
 --    there reads null for them.
 -- R7 commercial.hmo_receivables(uuid, integer) (0159's body): a cover's bill
---    that withholds its patient is named "Referred patient".
+--    that withholds its patient is named "Referred patient" (its approval
+--    code stays: the claim needs it).
 -- R8 commercial.hook_lab_work_item() (0162's body) no longer returns for a
 --    work item with an order route: the line is made as for an own test
 --    (0162's work_item_line: the facility's settings, the price by the code
@@ -255,7 +263,8 @@
 --   do $undo0189$
 --   declare
 --     edits constant text[][] := array[
---       -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name and the HMO reference.
+--       -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
+--       -- HMO cover's approval code.
 --       array['commercial.bill_json(uuid)',
 --         $was$    from commercial.bills bill where bill.id = requested_bill$was$,
 --         $now$    from commercial.bills bill
@@ -280,6 +289,10 @@
 --         $was$'reference', bill.payer_hmo_reference)$was$,
 --         $now$'reference',
 --                   case when referred.referral->>'patientWithheld' = 'true' then null else bill.payer_hmo_reference end)$now$, '1'],
+--       array['commercial.bill_json(uuid)',
+--         $was$'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,$was$,
+--         $now$'amountKobo', cover.amount_kobo,
+--                   'approvalCode', case when referred.referral->>'patientWithheld' = 'true' then null else cover.approval_code end,$now$, '1'],
 --       -- R4 bill_create: a lab work item as the basis.
 --       array['commercial.bill_create(jsonb,text,text)',
 --         $was$  if patient_input ? 'visitQueueEntryId' then$was$,
@@ -597,7 +610,7 @@ begin
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
       ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '9ad722f395a61f722cb8867c18fd8a7d', 'plpgsql', 'v', false),
-      ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1', 'sql', 's', false),
+      ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
@@ -757,7 +770,7 @@ begin
   if to_regprocedure('commercial.bill_referral(uuid)') is not null
      or to_regprocedure('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)') is not null
      or exists (select 1 from (values
-                  ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1'),
+                  ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406'),
                   ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564'),
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
@@ -1061,7 +1074,8 @@ $r1$;
 do $edit$
 declare
   edits constant text[][] := array[
-    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name and the HMO reference.
+    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
+    -- HMO cover's approval code.
     array['commercial.bill_json(uuid)',
       $was$    from commercial.bills bill where bill.id = requested_bill$was$,
       $now$    from commercial.bills bill
@@ -1086,6 +1100,10 @@ declare
       $was$'reference', bill.payer_hmo_reference)$was$,
       $now$'reference',
                 case when referred.referral->>'patientWithheld' = 'true' then null else bill.payer_hmo_reference end)$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,$was$,
+      $now$'amountKobo', cover.amount_kobo,
+                'approvalCode', case when referred.referral->>'patientWithheld' = 'true' then null else cover.approval_code end,$now$, '1'],
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,

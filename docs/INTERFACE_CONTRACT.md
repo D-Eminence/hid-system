@@ -14311,12 +14311,16 @@ names the patient only while the referral is open.
   lets the laboratory read the patient (accepted, completed or cancelled, before its read window ends: the window in
   which lab-api's own cards show the patient). Once no referral of the bill is open, a bill with a patient that is not a
   visit's bill here withholds the patient (`patientWithheld: true`): `displayName` is "Referred patient", `patient` is
-  `{ "patientId": null, "displayName": "Referred patient", "healthIdLast4": "…" }`, and `payer.hmo.reference` is
-  `null`; the bill number, lines, money and payments are as before. That holds in every bill answer (the read, every
-  list item, every bill and payment command, a counter sale's bill, the receipt's `bill`). The list's search (`q`) no
+  `{ "patientId": null, "displayName": "Referred patient", "healthIdLast4": "…" }`, `payer.hmo.reference` is `null`,
+  and each `hmoCovers[].approvalCode` is `null` (the HMO's authorisation number for this patient's care, as the
+  reference is); the bill number, lines, money and payments are as before. That holds in every bill answer (the read,
+  every list item, every bill and payment command, a counter sale's bill, the receipt's `bill`). The list's search (`q`) no
   longer finds such a bill by the patient's name (by its bill or receipt number as before). `GET .../outstanding` lists
   it, by bill number, in the group with no patient (`patient: null`, with the anonymous sales), never under the
-  patient's card. `GET .../hmo-receivables` names its cover's bill "Referred patient". A visit's bill here keeps the
+  patient's card. `GET .../hmo-receivables` names its cover's bill "Referred patient" and keeps its `approvalCode`:
+  the HMO pays a claim against it, so without it a cover recorded before the referral closed could not be claimed, and
+  that list needs `billing.report.read` (administrators and billing officers; not the front desk, cashiers or lab
+  staff, who read bills). A visit's bill here keeps the
   name: the patient was checked in here. The work list's bill badge (lab-api, #403) names no patient and is unchanged.
 - **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
   "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0187, the front desk, cashiers, billing officers):
@@ -14348,7 +14352,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (78 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (79 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.

@@ -94,7 +94,8 @@ set constraints all deferred;
 do $before0189$
 declare
   edits constant text[][] := array[
-    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name and the HMO reference.
+    -- R3 bill_json: the bill's referral, and the referral-open rule on the patient, the name, the HMO reference and the
+    -- HMO cover's approval code.
     array['commercial.bill_json(uuid)',
       $was$    from commercial.bills bill where bill.id = requested_bill$was$,
       $now$    from commercial.bills bill
@@ -119,6 +120,10 @@ declare
       $was$'reference', bill.payer_hmo_reference)$was$,
       $now$'reference',
                 case when referred.referral->>'patientWithheld' = 'true' then null else bill.payer_hmo_reference end)$now$, '1'],
+    array['commercial.bill_json(uuid)',
+      $was$'amountKobo', cover.amount_kobo, 'approvalCode', cover.approval_code,$was$,
+      $now$'amountKobo', cover.amount_kobo,
+                'approvalCode', case when referred.referral->>'patientWithheld' = 'true' then null else cover.approval_code end,$now$, '1'],
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,

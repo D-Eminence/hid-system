@@ -856,8 +856,9 @@ to be applied again.
 bill a test another facility referred to it, per test as an own test; defers the bill of a referred test marked
 urgent, asap or stat (`emergency`, by the system) and lets pay-before hold routine referred tests only (the payer is
 not read: that call is Ola's, still open); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
-with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID and HMO reference from every bill read and
-list once the referral closes (the bill number and the Health ID's last 4 only). It is two owner-only helpers and
+with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID, HMO reference and HMO
+cover approval codes from every bill read and list once the referral closes (the bill number and the Health ID's last
+4 only; HMO receivables keep the approval code for the claim). It is two owner-only helpers and
 seven bodies recreated from their definitions with md5-pinned edits (`bill_json`, `bill_create`, `bill_list`,
 `outstanding`, `hmo_receivables`, `hook_lab_work_item`, `pay_before_refusal`); no table, row, grant or code changes,
 so `runtime-grants.sql` has no 0189 block and no role bootstrap is needed. Its number is provisional (booked on #258,
