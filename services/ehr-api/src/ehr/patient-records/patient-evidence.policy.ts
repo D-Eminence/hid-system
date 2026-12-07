@@ -786,13 +786,13 @@ function sensitive(record: Evidence): boolean {
   switch (record.kind) {
     // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
     // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
-    // DBS specimen). These are the two fields her decision names; lab-api's patient query leaves the same results out.
-    // The unit and the reference range reach the patient too (PATIENT_FIELDS) and are free text as well, but are not
-    // read: whether to read them is a question put to Ola (review of 7 Dec 2026). A request carries none of these. The
-    // whole test list is read, so a few ordinary words in a value hide it too ("P 24%" in a differential reads as p24,
-    // "Hb as expected" as Hb AS): the safe side. "Could not be determined" is shown since Ola's calls for round 2.
+    // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
+    // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
+    // the same results out. A request carries none of these. The whole test list is read, so a few ordinary words hide
+    // a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb AS, a range for pregnancy as a
+    // pregnancy test): the safe side. "Could not be determined" is shown since her call 3.
     case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
-      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen);
+      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || isSensitiveTest(f.referenceRange);
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)

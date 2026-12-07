@@ -604,23 +604,38 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 
 // Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also left out
 // when the text of a value of its released version, or its specimen type, matches the test list, so a vague or missed
-// test name cannot carry a result that names the disease.
-describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)", () => {
+// test name cannot carry a result that names the disease; and, since her call 2 for round 2, when the unit or the
+// reference range of such a value does.
+describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit and reference range (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] }; unit: { hidden: string[]; shown: string[] };
+    referenceRange: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
-  it('leaves a result out when any value of its released version has text that matches, whatever its name', () => {
+  it('leaves a result out when any value of its released version has text, a unit or a range that matches, whatever its name', () => {
     const rule = " and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version\n"
-      + " and x.patient_id=r.patient_id and x.facility_id=r.facility_id and coalesce(x.text_value,'') ~* "
-      + `'${SENSITIVE_TEST_SQL_PATTERN}')`;
+      + " and x.patient_id=r.patient_id and x.facility_id=r.facility_id and (coalesce(x.text_value,'') ~* "
+      + `'${SENSITIVE_TEST_SQL_PATTERN}'\n or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* `
+      + `'${SENSITIVE_TEST_SQL_PATTERN}'))`;
     expect(PATIENT_SELF_LAB_QUERY).toContain(rule);
     // In the where clause, after the name and LOINC rules, so the placeholder of a pending correction is judged too.
     const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
     expect(where).toContain(rule);
     expect(where.indexOf(rule)).toBeGreaterThan(where.indexOf(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`));
-    expect(STAFF_LAB_QUERY).not.toContain('x.text_value');
+    for (const column of ['x.text_value', 'x.unit', 'x.reference_range']) expect(STAFF_LAB_QUERY).not.toContain(column);
+  });
+
+  it.each([...checks.unit.hidden, ...checks.referenceRange.hidden])('a unit or reference range reading %j leaves the result out', (text) => {
+    expect([text, re.test(text)]).toEqual([text, true]);
+  });
+
+  it.each([...checks.unit.shown, ...checks.referenceRange.shown])('a unit or reference range reading %j keeps an ordinary result', (text) => {
+    expect([text, re.test(text)]).toEqual([text, false]);
+  });
+
+  it('reads the whole list in a reference range too, so a few ordinary ones leave a result out: the safe side', () => {
+    expect(checks.referenceRange.hiddenOnTheSafeSide.filter(range => !re.test(range))).toEqual([]);
   });
 
   it('leaves a result out when its specimen type matches', () => {

@@ -1777,26 +1777,53 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 });
 
 // Ola's decision of 7 Dec 2026 (#258, 7496653943), the second layer of lab-api's patient query: a Lab result is also
-// hidden when its value's text or its specimen type matches the test list, whatever its name and code.
-describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4)", () => {
+// hidden when its value's text or its specimen type matches the test list, whatever its name and code, and since her
+// call 2 for round 2 when its unit or its reference range does.
+describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit and reference range (S4)", () => {
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] }; unit: { hidden: string[]; shown: string[] };
+    referenceRange: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
-  // A coded, ordinary name: only the value or the specimen can hide it.
-  const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test') => record('lab_result', { test,
+  // A coded, ordinary name: only the value, the specimen, the unit or the reference range can hide it.
+  const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test', unit: string | null = null,
+    referenceRange: string | null = null) => record('lab_result', { test,
     codeSystem: 'HID-LAB', code: 'RDT-1', specimen, resultType: textValue === null ? 'numeric' : 'text',
-    numericValue: textValue === null ? '5.4' : null, textValue, unit: null, referenceRange: null, recordedFlag: 'unknown',
+    numericValue: textValue === null ? '5.4' : null, textValue, unit, referenceRange, recordedFlag: 'unknown',
     revisionKind: 'original', collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
   { title: test });
+  const numeric = (unit: string | null, referenceRange: string | null) => lab(null, 'Whole blood', 'Full blood count', unit, referenceRange);
   const pending = (specimen: string, test = 'PCR test') => record('lab_result', { test, codeSystem: 'HID-LAB', code: 'PCR-1', specimen,
     collectedAt: '2026-10-01T08:00:00.000Z', correctionPending: true, status: LAB_CORRECTING }, { title: test });
 
-  // The unit and the reference range reach the patient too and are free text (up to 80 and 240 characters), but Ola's
-  // decision names the value's text and the specimen only: reading them is a question put to her (review of 7 Dec 2026).
-  it("reads a Lab result's value text and specimen, as decided", () => {
-    expect(PATIENT_FIELDS.lab_result).toEqual(expect.arrayContaining(['textValue', 'specimen']));
+  // The unit and the reference range reach the patient too and are free text (up to 80 and 240 characters, 0020); Ola's
+  // call 2 for round 2 reads them like the value's text.
+  it("reads a Lab result's value text, specimen, unit and reference range", () => {
+    expect(PATIENT_FIELDS.lab_result).toEqual(expect.arrayContaining(['textValue', 'specimen', 'unit', 'referenceRange']));
     expect(clean([lab('HIV-1/2 antibodies: REACTIVE'), lab('HIV 1 DNA detected', 'DBS', 'PCR test')])).toEqual([]);
-    expect(clean([lab('Reactive'), lab(null)])).toHaveLength(2);
+    expect(clean([numeric('HIV-1 RNA copies/mL', '< 20'), numeric('cells/uL', 'CD4 above 500 cells/uL'),
+      lab('Reactive', 'Serum', 'Rapid test', null, 'Non-reactive (HIV-1/2)')])).toEqual([]);
+    expect(clean([lab('Reactive'), lab(null), numeric('x10^9/L', '4.0-11.0'), numeric('g/dL', 'Male 13-17, female 12-15')])).toHaveLength(4);
+  });
+
+  it.each(checks.unit.hidden)('hides a result whose unit reads %j', (unit) => {
+    expect([unit, isSensitiveTest(unit), clean([numeric(unit, null)]).length]).toEqual([unit, true, 0]);
+  });
+
+  it.each(checks.unit.shown)('shows a result whose unit reads %j', (unit) => {
+    expect([unit, clean([numeric(unit, null)]).length]).toEqual([unit, 1]);
+  });
+
+  it.each(checks.referenceRange.hidden)('hides a result whose reference range reads %j', (range) => {
+    expect([range, isSensitiveTest(range), clean([numeric(null, range)]).length]).toEqual([range, true, 0]);
+  });
+
+  it.each(checks.referenceRange.shown)('shows a result whose reference range reads %j', (range) => {
+    expect([range, clean([numeric(null, range)]).length]).toEqual([range, 1]);
+  });
+
+  // A range written for pregnancy reads as a pregnancy test, so a TSH, prolactin or Hb result with one is hidden too.
+  it('reads the whole list in a reference range too, so a few ordinary ones hide a result: the safe side', () => {
+    expect(clean(checks.referenceRange.hiddenOnTheSafeSide.map(range => numeric('mIU/L', range)))).toEqual([]);
   });
 
   it.each(checks.resultText.hidden)('hides a result whose value reads %j', (value) => {
