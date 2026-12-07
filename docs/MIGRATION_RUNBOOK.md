@@ -893,7 +893,7 @@ select count(*) filter (where route.accepted_at > now() - interval '30 days') as
 ```
 
 Record the time and both counts in the schema declaration's evidence. Measured on throwaway PostgreSQL 16 with 0186,
-0187 and 0188 applied (fictional data), the whole file took 33-37 ms with either applier kind; no table is rewritten
+0187 and 0188 applied (fictional data), the whole file took 29-34 ms with either applier kind; no table is rewritten
 or validated, so it does not grow with the data. Outstanding (R6) reads each open lab bill's referral once per call:
 about 53 ms more at a facility with 5,000 open lab bills.
 

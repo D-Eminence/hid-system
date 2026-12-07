@@ -213,8 +213,8 @@
 -- applied (the state it ships on; fictional data), ten runs with a superuser
 -- applier and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh
 -- copy: the whole file, from its first statement to commit (the hold is that
--- less the moment before the lock attempt), took 32.6-37.1 ms and
--- 33.6-36.2 ms. What R6 adds to outstanding (finding the withheld bills), on a
+-- less the moment before the lock attempt), took 29.2-33.2 ms and
+-- 30.6-33.9 ms (measured again with the review's fixes in). What R6 adds to outstanding (finding the withheld bills), on a
 -- copy with 5,000 open lab bills at one facility, each with a lab line and no
 -- referral, took 53.0-53.9 ms (three runs, about 10 microseconds a bill); a
 -- bill read adds one such lookup. Behind another
