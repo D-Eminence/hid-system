@@ -143,8 +143,9 @@
 -- tables (9ad201d3a8e21824abc3125848bdae50), their indexes
 -- (c8d55e4d3348a3e1cd80a30f0d12f75e), its 23 triggers and its nine policies.
 -- name_key follows the database's LC_CTYPE, which step 1f holds to C (libc):
--- a letter outside ASCII is dropped from the key, the same in every
--- environment. The duplicate check compares keys made the same way.
+-- a letter outside ASCII is dropped from the key on every database this file
+-- applies to (step 1f refuses the others). The duplicate check compares keys
+-- made the same way.
 --
 -- Locks, taken first, NOWAIT, in one attempt made up to 50 times 100 ms apart
 -- (about 5 seconds), then 55P03 "earn1c: ... stayed busy for 5 seconds;
@@ -241,7 +242,13 @@
 --    f. the database's LC_CTYPE is C and its locale provider libc (contract
 --       5.3), so name_key is computed under a known character type. C with
 --       libc is what this repository's databases are made with (initdb
---       --no-locale); the RDS setup names no locale.
+--       --no-locale). The live database is probably not: infra/aws makes the
+--       RDS database hid with RDS's default locale, which the repository does
+--       not name and which is expected to be en_US.UTF-8 (not measured). This
+--       step refuses there unless that value is accepted. Before this file is
+--       signed, read datctype and datlocprovider of the database on staging
+--       (read-only); if they are not C and libc, the lead decides whether to
+--       accept them here, in the suite and in the contract (5.3, 16).
 -- 2. T1-T6, F1, the replacement, F2, the seeds and the grants.
 -- 3. Post-checks: schema partner holds exactly the fifteen tables of E2 and
 --    this file (their row and array types and their indexes) and the 75
