@@ -4715,7 +4715,7 @@ New roles (BILL-5), added the 0136 way (rows in `auth.roles` and `auth.role_perm
 | `admin`, `org_admin` | `billing.settings.manage`, `billing.catalogue.read`, `billing.catalogue.manage`, `billing.bill.read`, `billing.bill.adjust`, `billing.payment.confirm`, `billing.payment.void`, `billing.payment.waive`, `billing.shift.manage`, `billing.report.read` |
 | `receptionist` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create`, `billing.payment.record`, `billing.shift.own` (small clinics take money at the desk) |
 | `pharmacist` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create`, `billing.payment.record`, `billing.shift.own`, `pharmacy.stock.read`, `pharmacy.stock.manage`, `pharmacy.walk-in.create` |
-| `lab` | `billing.catalogue.read`, `billing.bill.read`, `billing.payment.record`, `billing.shift.own` |
+| `lab` | `billing.catalogue.read`, `billing.bill.read`, `billing.bill.create` (from 0187: owner answer 5 of 4 December 2026, number provisional), `billing.payment.record`, `billing.shift.own` |
 | `doctor`, `nurse`, `clinician` | `billing.bill.defer` only |
 
 Neither new role gets any `ehr.*`, `identity.patient.read` or clinical code: a cashier sees only what a bill shows. 0131's own-facility opening is not given to them.

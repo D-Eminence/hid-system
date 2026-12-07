@@ -455,3 +455,75 @@ harmless, since a tag only delimits the block, and they are left so the signed h
 - **Undo:** `docs/rollback/0157_*.md` to `0162_*.md` for Billing (each after the later ones). Before rolling ehr-api
   back past this image, switch `ED_BOARD_ENABLED` off on this image and clear the board's patients through the
   waiting list (release H's image answers 500 for a change of their rows).
+
+## Before 0187: Lab staff create bills (the pre-sign count, the hold, the acceptance, the undo)
+
+0187 (Billing 2b; owner answer 5 of 4 December 2026, "Yes", hid-system#258 7425928204; Ola's sizing 7416009646 and
+7426134847) gives the lab role `billing.bill.create`: one role row and its audit row, nothing else. Its number is
+provisional (coordinator, 7 December 2026, 7480712086): it ships after 0186 (the counter default), in the same release
+or the next, and takes the next free number then. The number is in its messages, its audit row and its count's
+setting, so it is fixed before the owner signs (the header's RENUMBERING list). The release contract refuses the gap
+before it (0166-0186 not on this branch) until integration closes it up; that refusal in CI is expected.
+
+**What lab staff can do from the next request.** Make a bill at their own facility (`POST /commercial/bills`: a
+waiting-list entry of that facility, or an anonymous walk-in) and add a line of any active priced item to any bill of
+their facility that is not void (`POST .../bills/:billId/lines`), exactly as the front desk can. The clinical owner's
+call: hospital lab scientists hold the same lab role, which is acceptable clinically; adding any priced item was the
+owner's financial call, answered yes. Unchanged: they cannot put a bill on a Health ID (that also needs
+`pharmacy.walk-in.create` or `identity.registration.write`), cancel a line, void a bill, waive, defer or run a till
+day beyond their own (`billing.shift.own`, which they already hold). Every service image since release I reads the
+code at those routes; no image changes, and identity-api admits every lab membership on exactly the sites it did.
+
+**Before signing (the owner's pre-sign count).** On production, before 0187 is applied (after it every lab member
+holds the code, and the count is 0), as any role that reads every row of the three tables (they force no row-level
+security), run this read-only count, the same query as 0187's own count. Record the time and
+the four numbers in the schema declaration's evidence; 0187 prints the same numbers at apply ("0187 count: ..."). The
+sealed QA tenant counts as a real facility (the owner's rule of 2 December 2026); the sealed demo tenant is counted on
+its own.
+
+```sql
+set session characteristics as transaction read only;
+with gaining as (
+  select membership.id, membership.account_id, membership.facility_id
+    from identity.staff_facility_memberships membership
+   where membership.active
+     and exists (select 1 from auth.account_roles assignment
+                  where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
+                    and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
+                    and assignment.revoked_at is null and assignment.role_code = 'lab')
+     and not exists (select 1 from auth.account_roles assignment
+                       join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
+                       join auth.role_permissions grant_row on grant_row.role_code = assignment.role_code
+                        and grant_row.permission_code = 'billing.bill.create'
+                      where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
+                        and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
+                        and assignment.revoked_at is null))
+select count(*) filter (where not identity.sealed_demo_facility(gaining.facility_id)) as real_memberships,
+       count(distinct gaining.account_id) filter (where not identity.sealed_demo_facility(gaining.facility_id))
+         as real_staff_logins,
+       count(*) filter (where identity.sealed_qa_facility(gaining.facility_id)) as of_them_at_the_qa_tenant,
+       count(*) filter (where identity.sealed_demo_facility(gaining.facility_id)) as sealed_demo_memberships
+  from gaining;
+```
+
+**Grants.** None change: `runtime-grants.sql` is unchanged and no role bootstrap is part of the release.
+
+**The hold.** From its lock step to commit 0187 holds `auth.role_permissions` at SHARE ROW EXCLUSIVE (other writers of
+role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE, the tables its rows' keys check at
+ROW SHARE (`auth.roles`, `auth.permissions`, `auth.accounts`, `identity.staff_facility_memberships`,
+`identity.organizations`, `identity.facilities`, `identity.patients`) and the tables its count reads at ACCESS SHARE
+(`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`). Only role-row writes and DDL on
+those tables wait. Measured at build on 0001-0165: 39.8-46.6 ms with a superuser applier and 44.0-59.4 ms with a
+NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and then refuse with its busy
+refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
+
+**Acceptance at QA Laboratory** (the QA tenant is a real facility). With the QA logins after their first password
+reset: `lab@` makes an anonymous walk-in lab bill at QA Laboratory with one priced item and adds a second line; the
+bill shows in Payments; `lab@` is refused (403 `BILLING_NOT_ALLOWED`) when putting it on a Health ID, cancelling a line
+or voiding it. QA Laboratory needs a price list first (`admin@`, Payment setup). `lab-bill-create.integration.sql`
+(section C) proves the same at the database, through ehr-api's runtime role.
+
+**The undo** (owner-signed, one transaction, not in the ledger; 0187's header gives it): under the same locks, take the
+one row (lab, `billing.bill.create`) out of `auth.role_permissions` again, with one audit row as the system actor
+(`auth.role-permission.remove`, correlation `undo-0187-lab-bill-create`). Lab members lose the code from their next
+request; bills and lines they made stay. The ledger row and 0187's audit row stay.
