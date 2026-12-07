@@ -137,9 +137,12 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'hep[^a-z0-9]*[abcde](?:[^a-z0-9]*[sec])?(?:[^a-z0-9]*a[gb])?',
   'hbs[^a-z0-9]*ag',
   // HIV rapid-test kits named alone (Determine, Uni-Gold and Stat-Pak: Nigeria's serial HIV algorithm; OraQuick:
-  // self-testing). A facility's own test (0165) is hidden by its name only. "Determine" may run on into letters or
-  // digits ("DetermineHIV"); the parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
-  'determine[a-z0-9]*','uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
+  // self-testing). A facility's own test (0165) is hidden by its name only. "Determine" is the kit as a whole word,
+  // digits after it or not, or run on into a test it is sold for ("DetermineHIV" above, "DetermineHBsAg",
+  // "DetermineHCV", "DetermineSyphilis", "DetermineTP"); since Ola's call 3 for round 2 (#258, 7496653943) it takes no
+  // other letters, so "determined" is shown, as in ehr-api. The parts of the others may be set apart by any marks or
+  // none ("Uni.Gold", "Stat Pack").
+  'determine[0-9]*','determine(?:hbsag|hcv|syphilis|tp)[a-z0-9]*','uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026): hepatitis B markers; syphilis, CT/NG and HPV; cancer pathology
   // and tumour markers written out; HIV programme tests; panels, drug screens and paternity tests.
   'hbs[^a-z0-9]*ab','anti[^a-z0-9]*hbs','hbe[^a-z0-9]*ab','anti[^a-z0-9]*hbe','hbc[^a-z0-9]*igm','hbc[^a-z0-9]*ag',
@@ -314,9 +317,9 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * antibodies: REACTIVE", "Infant PCR" on a DBS specimen). One matching value
  * leaves the whole result out (not exists over the version's values); a
  * numeric value has no text. The whole test list is read, so a few ordinary
- * words in a free-text value leave a result out too ("could not be
- * determined" reads as the Determine kit, "P 24%" in a differential as p24):
- * the safe side. ehr-api's policy reads the same two fields again. The unit
+ * words in a free-text value leave a result out too ("P 24%" in a
+ * differential reads as p24, "Hb as expected" as Hb AS): the safe side. "Could
+ * not be determined" is shown since Ola's calls for round 2. ehr-api's policy reads the same two fields again. The unit
  * and the reference range reach the patient too and are free text as well,
  * but are not read: Ola's decision names the value's text and the specimen,
  * and whether to read them is a question put to her (review of 7 Dec 2026).

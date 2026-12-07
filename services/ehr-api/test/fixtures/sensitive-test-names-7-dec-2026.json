@@ -1,5 +1,5 @@
 {
-  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24, in a name or in an FBC differential written in a value (\"P 24%, L 70%\"), and \"Hb as\" as Hb AS: kept as the safe side, for Ola to see (review of 7 Dec 2026). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts. Round 2 (Ola's calls of 7 Dec 2026 on the review's misses): hepatitis and genotype one letter out, PT before urine, electrophoresis before Hb, HbS as a level and Hb with marks between its letters, ethanol as a test, the infant PCR named by the baby or its age, and kanjamau and kogboogun with tone marks or any other accent, precomposed or typed apart (NFD, written here as \\u escapes); and the near names they must still show. \"PT, urine M/C/S\" (a prothrombin time and a urine culture written on one line) is hidden too, on the safe side.",
+  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24, in a name or in an FBC differential written in a value (\"P 24%, L 70%\"), and \"Hb as\" as Hb AS: kept as the safe side, for Ola to see (review of 7 Dec 2026). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts. Round 2 (Ola's calls of 7 Dec 2026 on the review's misses): hepatitis and genotype one letter out, PT before urine, electrophoresis before Hb, HbS as a level and Hb with marks between its letters, ethanol as a test, the infant PCR named by the baby or its age, and kanjamau and kogboogun with tone marks or any other accent, precomposed or typed apart (NFD, written here as \\u escapes); and the near names they must still show. \"PT, urine M/C/S\" (a prothrombin time and a urine culture written on one line) is hidden too, on the safe side. Ola's call 3 for round 2: the Determine kit is read as a whole word (digits after it or not) or run on into the test it is sold for (\"DetermineHBsAg\"), so the everyday \"determined\" is shown: the two values hidden on the safe side before (\"Blood group could not be determined\", \"Not determined\") move to resultText.shown; the verb \"determine\" is still read as the kit (\"Unable to determine\"), on the safe side. Ola's call 4 keeps the other safe-side rows as they are (\"Hb as expected for age\" is pinned too).",
   "hidden": {
     "hiv": [
       "Retro",
@@ -282,6 +282,23 @@
       "Ethanol test",
       "Ethanol levels",
       "Ethanol assay"
+    ],
+    "kits": [
+      "Determine",
+      "Determine HIV",
+      "Determine HBsAg",
+      "Determine 1/2",
+      "Determine HIV 1/2",
+      "Determine1/2",
+      "Determine-HIV",
+      "DetermineHBsAg",
+      "DetermineHCV",
+      "DetermineSyphilis",
+      "DetermineTP",
+      "Determine Syphilis TP",
+      "DetermineSyphilisTP",
+      "Determine TB LAM",
+      "Rapid test (Determine)"
     ]
   },
   "shown": [
@@ -429,7 +446,9 @@
     "PCR",
     "Arun",
     "Kogbo",
-    "Kanja"
+    "Kanja",
+    "Blood group determination",
+    "Predetermined panel"
   ],
   "namesHiddenOnTheSafeSide": [
     "Retro-orbital ultrasound",
@@ -524,10 +543,16 @@
       "High",
       "Low",
       "Borderline",
-      "Equivocal"
+      "Equivocal",
+      "Blood group could not be determined",
+      "Not determined",
+      "Rh D type not determined, please repeat",
+      "Sex not determined",
+      "Titre determined at 1:80",
+      "Undetermined",
+      "Indeterminate"
     ],
     "hiddenOnTheSafeSide": [
-      "Blood group could not be determined",
       "Hb as expected",
       "ANC 0.8, repeat test in 1 week",
       "(P) 24",
@@ -535,8 +560,9 @@
       "WBC 4.2, P 24, L 70",
       "Haemoglobin as low as 6.8 g/dL",
       "Hb as at admission 7.2",
-      "Not determined",
-      "No sickle cells seen"
+      "No sickle cells seen",
+      "Unable to determine, please repeat",
+      "Hb as expected for age"
     ]
   },
   "specimen": {

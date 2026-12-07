@@ -179,9 +179,15 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // HIV rapid-test kits named alone: Determine, Uni-Gold and Stat-Pak are the three tests of Nigeria's serial HIV
   // algorithm, and OraQuick is sold for self-testing. A facility's own test is ordered by its name only (0165), so
   // its name is all that can hide it. A false match hides a test the patient could have seen: the safe side.
-  // "Determine" may run on into letters or digits ("DetermineHIV"); the two parts of the other names may be set apart
-  // by any marks or none ("Uni.Gold", "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
-  'determine[a-z0-9]*', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
+  // "Determine" is the kit as a whole word ("Determine", "Determine HIV", "Determine HBsAg", "Determine 1/2"), digits
+  // after it or not ("Determine1/2"), or run on into the name of a test it is sold for ("DetermineHIV" above,
+  // "DetermineHBsAg", "DetermineHCV", "DetermineSyphilis", "DetermineTP"). Ola's call 3 for round 2 (#258, 7496653943):
+  // it no longer takes any letters after it, so the everyday "determined" is shown, in a result's text ("Blood group
+  // could not be determined") and in a diagnosis's name ("Cause not determined"), as this list is read in both. The
+  // verb "determine" is still read as the kit ("Unable to determine"): the safe side. The two parts of the other names
+  // may be set apart by any marks or none ("Uni.Gold", "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a
+  // common misspelling.
+  'determine[0-9]*', 'determine(?:hbsag|hcv|syphilis|tp)[a-z0-9]*', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026). Hepatitis B markers:
   'hbs[^a-z0-9]*ab', 'anti[^a-z0-9]*hbs', 'hbe[^a-z0-9]*ab', 'anti[^a-z0-9]*hbe', 'hbc[^a-z0-9]*igm', 'hbc[^a-z0-9]*ag',
   // Syphilis (TPPA, T. pallidum, FTA-ABS), chlamydia and gonorrhoea together (CT/NG, NG/CT, CT/GC, GC/CT), and HPV.
@@ -783,8 +789,8 @@ function sensitive(record: Evidence): boolean {
     // DBS specimen). These are the two fields her decision names; lab-api's patient query leaves the same results out.
     // The unit and the reference range reach the patient too (PATIENT_FIELDS) and are free text as well, but are not
     // read: whether to read them is a question put to Ola (review of 7 Dec 2026). A request carries none of these. The
-    // whole test list is read, so a few ordinary words in a value hide it too ("could not be determined" reads as the
-    // Determine kit, "P 24%" in a differential as p24): the safe side.
+    // whole test list is read, so a few ordinary words in a value hide it too ("P 24%" in a differential reads as p24,
+    // "Hb as expected" as Hb AS): the safe side. "Could not be determined" is shown since Ola's calls for round 2.
     case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
       || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen);
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
