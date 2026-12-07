@@ -2310,3 +2310,15 @@ revoke all on function ehr.order_notice_summary(), ehr.list_order_notices(text, 
   ehr.order_notice_from_dispensing(), ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid)
   from public;
 revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch from public;
+
+-- Several tests in one lab request (0169, ORD-6 of the Akos EHR plan; design
+-- note on hid-system#258, 27 November 2026, comment 7214746190), exactly as
+-- 0169 grants and revokes them: no role holds EXECUTE on the group guard
+-- ehr.lab_request_group_fixed() but its owner (the owner of ehr.lab_requests);
+-- its trigger lab_requests_group_fixed runs it as the updating role, without
+-- an EXECUTE check. The new request_group_id columns of ehr.lab_requests and
+-- lab.work_items are covered by those tables' grants above; no table
+-- privilege changes. The replaced lab.validate_work_item() keeps its ACL
+-- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
+-- ran too early to take away; its trigger runs it as its owner).
+revoke all on function ehr.lab_request_group_fixed() from public;

@@ -287,6 +287,100 @@ test('0166\'s undo, in its header: step 0b looks as the owner with FORCE lifted,
     'no statement both sets NOT NULL and drops a CHECK');
 });
 
+// 0169 (several tests in one lab request): ACCESS SHARE NOWAIT on ehr.order_routes (replacing the validator compiles
+// its ehr.order_routes%rowtype), then ACCESS EXCLUSIVE NOWAIT on ehr.lab_requests and lab.work_items, in one attempt's
+// subtransaction; both refusals name the three tables and are retried. The preconditions (55000) are not.
+test('0169\'s two busy refusals, read from the file, name the three tables and are retried', async () => {
+  const file = '0169_lab_request_groups.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'ehr.lab_requests, lab.work_items or ehr.order_routes';
+  assert.deepEqual(refusals, [
+    `0169: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0169: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0166_name_only_lab_tests_and_diagnoses.sql',
+      databaseError('55P03', message))), false);
+  }
+  for (const refusal of ['0169: already applied', '0169: not in the reviewed state',
+    '0169: 0001-0153 and 0166 must be applied first']) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', refusal))), false, refusal);
+  }
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  // The code without its comments (the header names what the code does).
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const routes = code.indexOf('lock table ehr.order_routes in access share mode nowait;');
+  const strong = code.indexOf('lock table ehr.lab_requests, lab.work_items in access exclusive mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', strong);
+  assert.ok(routes > 0 && routes < strong && strong < handler, 'the routes, then the two tables, in one attempt');
+  assert.equal(code.split('lock table ').length - 1, 2, 'no other lock statement');
+  // Nothing is changed, and no body that opens a table is compiled, before the locks.
+  for (const change of ['alter table ', 'create function ', 'create or replace function ', 'create trigger ']) {
+    assert.ok(handler < code.indexOf(change), `${change.trim()} after the locks`);
+  }
+  assert.ok(handler < code.search(/%rowtype/i), 'the validator\'s %rowtype is compiled under the locks');
+  // pg_get_constraintdef and pg_get_expr open the table they print for, and pg_get_triggerdef does for a trigger
+  // with a WHEN clause: printed before the locks, they would wait behind DDL on either table for the runner's
+  // lock_timeout and fail with the server's message, which the dry run does not retry (the review of this branch,
+  // 27 November 2026, as #344's test for 0154). So the preconditions print nothing; 0166's CHECKs are printed in
+  // section 2b and the trigger in section 6, both under the locks.
+  for (const printer of ['pg_get_constraintdef(', 'pg_get_triggerdef(', 'pg_get_expr(']) {
+    const first = code.indexOf(printer);
+    assert.ok(first === -1 || handler < first, `${printer.slice(0, -1)} only after the locks`);
+  }
+  assert.ok(handler < code.indexOf('pg_get_constraintdef(')
+    && code.indexOf('pg_get_constraintdef(') < code.indexOf('alter table '), '0166\'s CHECKs printed in section 2b');
+  // The file writes no row and runs no probe (no temporary table).
+  assert.doesNotMatch(code, /\b(insert into|update [a-z_]+\.[a-z_]+ set|delete from|truncate)\b/i);
+  assert.doesNotMatch(code, /\bcreate\s+(temporary|temp)\b/i);
+});
+
+test('0169\'s section 0 refuses every permission its sections need before the locks, CREATE on lab included', async () => {
+  // Rahman's review of #350 (nit): section 5's CREATE OR REPLACE of lab.validate_work_item() needs CREATE on lab, as
+  // section 4's CREATE FUNCTION needs it on ehr; checked only for USAGE, a missing CREATE on lab failed under the locks.
+  // lab-request-groups A3m refuses it live.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0169_lab_request_groups.sql'), 'utf8');
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const locks = code.indexOf('lock table ehr.order_routes in access share mode nowait;');
+  for (const [schema, privilege] of [['ehr', 'CREATE'], ['ehr', 'USAGE'], ['lab', 'CREATE'], ['lab', 'USAGE']]) {
+    const check = code.indexOf(`not has_schema_privilege(owner_oid, '${schema}', '${privilege}')`);
+    assert.ok(check > 0 && check < locks, `${privilege} on ${schema} checked before the locks`);
+  }
+  // The refusal names only what is wrong (his re-check, 7246725881, nit): no fallback that lists ownership already
+  // right; the schemas it lacks CREATE or USAGE on.
+  assert.doesNotMatch(code, /coalesce\(mismatch,/);
+  assert.match(code, /'needs CREATE and USAGE on '/);
+});
+
+test('0169\'s undo, in its header: the two column comments are the ones both suites set, word for word', async () => {
+  // Rahman's review of #350 (undo leftovers): after the undo this file's comments would describe a guard and a copy
+  // that are gone, so the undo sets both. lab-request-groups (A4) and name-only-codes (pg_temp.undo_0169, before part A
+  // and in B8e) run the header's statements.
+  const lines = (await readFile(path.join(scripts, '../database/migrations/0169_lab_request_groups.sql'), 'utf8'))
+    .split('\n');
+  const comments = [];
+  for (const [index, line] of lines.entries()) {
+    if (/^-- {5}comment on column (ehr\.lab_requests|lab\.work_items)\.request_group_id is$/.test(line)) {
+      comments.push([line.slice('--     '.length), lines[index + 1].replace(/^-- {7}/, '')]);
+    }
+  }
+  assert.deepEqual(comments.map(([statement]) => statement.split(' ')[3]),
+    ['ehr.lab_requests.request_group_id', 'lab.work_items.request_group_id'], 'the header gives both');
+  for (const [statement, text] of comments) {
+    assert.match(text, /^'0169 \(ORD-6\), undone: .*';$/);
+    assert.doesNotMatch(text, /lab_requests_group_fixed|copied by lab\.validate_work_item\(\) for/);
+    for (const suite of ['../test/database/lab-request-groups.integration.sql',
+      '../database/tests/name-only-codes.integration.sql']) {
+      const body = await readFile(path.join(scripts, suite), 'utf8');
+      assert.ok(new RegExp(`${statement.replace(/[.()]/g, '\\$&')}\\n\\s+${text.replace(/[.()'?*+]/g, '\\$&')}`)
+        .test(body), `${suite} sets ${statement.split(' ')[3]} as the header does`);
+    }
+  }
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
