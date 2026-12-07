@@ -54,18 +54,22 @@ export class AuditService {
   async record(event: AuditEventInput): Promise<void> {
     this.assertActorFacility(event);
     try {
-      await this.database.query(
-        `insert into audit.events (
-           correlation_id, actor_type, actor_subject, actor_account_id,
-           actor_membership_id, organization_id, facility_id, patient_id, action,
-           resource_type, resource_id, outcome, purpose_of_use, source_ip,
-           user_agent, details, provenance, source_system
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
-        this.values(event),
-      );
+      await this.insert(event);
     } catch {
       throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
     }
+  }
+
+  private async insert(event: AuditEventInput): Promise<void> {
+    await this.database.query(
+      `insert into audit.events (
+         correlation_id, actor_type, actor_subject, actor_account_id,
+         actor_membership_id, organization_id, facility_id, patient_id, action,
+         resource_type, resource_id, outcome, purpose_of_use, source_ip,
+         user_agent, details, provenance, source_system
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
+      this.values(event),
+    );
   }
 
   async recordWithClient(client: PoolClient, event: AuditEventInput): Promise<void> {
@@ -130,6 +134,16 @@ export class AuditService {
       }
       throw error;
     }
+  }
+
+  /**
+   * A guard refusal's row (GuardRefusalAuditService; #258, 7426112096): as
+   * record, but a failure is thrown as it is, not as a 503, because the
+   * refusal is answered as it was whether or not its row is written.
+   */
+  async recordRefusal(event: AuditEventInput): Promise<void> {
+    this.assertActorFacility(event);
+    await this.insert(event);
   }
 
   private values(event: AuditEventInput): unknown[] {

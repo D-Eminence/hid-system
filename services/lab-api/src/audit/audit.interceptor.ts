@@ -7,9 +7,10 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { Response } from 'express';
 import { catchError, from, mergeMap, type Observable, throwError } from 'rxjs';
-import { AUDIT_ACTION, AUDIT_FAILURES_ONLY, NO_AUDIT } from '../common/decorators';
+import { AUDIT_FAILURES_ONLY, NO_AUDIT } from '../common/decorators';
 import type { HidRequest } from '../common/request-context';
 import { AuditService } from './audit.service';
+import { routeAction } from './route-action';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
@@ -31,10 +32,7 @@ export class AuditInterceptor implements NestInterceptor {
 
     const request = context.switchToHttp().getRequest<HidRequest>();
     const response = context.switchToHttp().getResponse<Response>();
-    const action = this.reflector.getAllAndOverride<string>(AUDIT_ACTION, [
-      context.getHandler(),
-      context.getClass(),
-    ]) ?? `${request.method.toLowerCase()}.${request.route?.path ?? 'unresolved'}`;
+    const action = routeAction(this.reflector, context, request);
     const startedAt = Date.now();
 
     const responseStream = next.handle();
