@@ -11,15 +11,17 @@
 --      applied: the function renamed away, its argument names changed, its
 --      body changed (with or without the rule), SECURITY INVOKER, STABLE,
 --      another search_path, an extra setting, EXECUTE for PUBLIC, for another
---      role or with grant option, and an applier that neither owns the
---      function nor inherits from its owner (only where this session may
---      create a role);
---   3. the file applies on 0064's body and takes no table lock. It leaves the
---      body the migrated database has (md5): 0064's body but for the one
---      insertion right after the permission check, with the last Super Admin
---      guard still in it, and owner, ACL, SECURITY DEFINER, volatility,
---      settings, argument names and result unchanged. A second run answers
---      "already applied";
+--      role or with grant option, an applier that neither owns the function
+--      nor inherits from its owner (only where this session may create a
+--      role), and an applier that may SET ROLE to the owner but does not
+--      inherit from it (superuser only);
+--   3. with both runtimes given EXECUTE first, the file applies on 0064's
+--      body and takes no table lock. It leaves the body the migrated database
+--      has (md5): 0064's body but for the one insertion right after the
+--      permission check, with the last Super Admin guard still in it, and
+--      owner, ACL (both runtimes keep EXECUTE), SECURITY DEFINER, volatility,
+--      settings, argument names and result as just before the run. A second
+--      run answers "already applied";
 --   4. the function as an administrator calls it. A change to the caller's
 --      own roles is refused (42501 ADMIN_SELF_ROLE_CHANGE_REFUSED) with
 --      nothing written: a grant, a revoke, every role code (and an unknown
@@ -29,9 +31,14 @@
 --      ADMIN_ACCOUNT_NOT_FOUND. A grant and a revoke of another account still
 --      work (the row given or taken by the caller, the version bumped, a
 --      replay answering replayed), revoking another administrator's Super
---      Admin role among them (the guard's path, passed).
--- The last Super Admin guard itself is reached only when two administrators
--- revoke each other at the same time, which one session cannot show.
+--      Admin role among them (the guard's path, passed). The last Super Admin
+--      guard still refuses (23514 ADMIN_LAST_SUPER_ADMIN) with nothing
+--      written.
+-- With real roles the guard is reached only when two administrators revoke
+-- each other at the same time: only a Super Admin or a platform_admin holds
+-- platform.role.manage, and the guard counts both. One session reaches it
+-- here by lending platform.role.manage to support_admin for the transaction.
+-- test-platform-administration.mjs runs the real race on two connections.
 -- Synthetic values only.
 set plpgsql.variable_conflict = error;
 
@@ -205,7 +212,8 @@ select pg_temp.expect('2l a runtime''s EXECUTE WITH GRANT OPTION: refused',
 rollback to savepoint s0;
 -- An applier that neither owns the function nor inherits from its owner, given USAGE on schema auth so that the
 -- file reaches its own check. A role is made for the case, so only a session that may create one runs it.
-select (role_row.rolsuper or role_row.rolcreaterole) as may_create_role from pg_roles role_row
+select (role_row.rolsuper or role_row.rolcreaterole) as may_create_role, role_row.rolsuper as is_superuser
+  from pg_roles role_row
  where role_row.rolname = current_user \gset
 \if :may_create_role
 create role noself_suite_stranger nologin;
@@ -226,9 +234,31 @@ rollback to savepoint s0;
 \else
 \echo 'no-self suite: this session may not create a role, so 2m (an applier that does not own the function) is skipped'
 \endif
+-- An applier that may SET ROLE to the owner but does not inherit from it (INHERIT FALSE): CREATE OR REPLACE would
+-- fail with PostgreSQL's own error, so the file refuses it first. Only a superuser may make a role a member of the
+-- owner, so only a superuser session runs it.
+\if :is_superuser
+create role noself_suite_set_member nologin;
+grant usage on schema auth to noself_suite_set_member;
+select format('grant %I to noself_suite_set_member with inherit false, set true', :'function_owner') \gexec
+set local role noself_suite_set_member;
+:runNoself
+reset role;
+select pg_temp.expect('2n an applier that may SET ROLE to the owner but does not inherit from it: refused (42501)',
+  '42501 noself: noself_suite_set_member must own, or inherit from, ' || :'function_owner'
+  || ', the owner of auth.admin_change_platform_role; nothing applied | ' || :'before_md5',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.body_md5());
+rollback to savepoint s0;
+\else
+\echo 'no-self suite: only a superuser may make a role a member of the owner, so 2n (an applier that may SET ROLE to the owner but does not inherit from it) is skipped'
+\endif
 release savepoint s0;
 
--- 3. The file on 0064's body.
+-- 3. The file on 0064's body, with both runtimes given EXECUTE first (precondition f allows them), so that 3d does not
+-- depend on what the migrated database already had.
+grant execute on function auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)
+  to hid_identity_runtime, hid_schema_test_runtime;
+select pg_temp.settings() as settings_before_run \gset
 create temporary table locks_seen (label text, table_name text, mode text);
 create function pg_temp.record_locks(label text) returns void language sql as $$
   insert into locks_seen
@@ -256,8 +286,13 @@ select pg_temp.expect('3c the body the migrated database has (the after-md5)', :
   pg_temp.body_md5() || ' | ' || ((select proc.prosrc from pg_proc proc
     where proc.oid = 'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)'::regprocedure)
     = (select saved.body from saved_bodies saved where saved.label = 'applied'))::text);
-select pg_temp.expect('3d owner, ACL, SECURITY DEFINER, volatility, settings, argument names and result unchanged',
-  :'settings_applied', pg_temp.settings());
+select pg_temp.expect('3d owner, ACL, SECURITY DEFINER, volatility, settings, argument names and result as just before '
+  || 'the run; both runtimes keep EXECUTE', :'settings_before_run' || ' | true | true',
+  pg_temp.settings() || ' | '
+  || has_function_privilege('hid_identity_runtime',
+       'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)', 'EXECUTE')::text || ' | '
+  || has_function_privilege('hid_schema_test_runtime',
+       'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)', 'EXECUTE')::text);
 select pg_temp.expect('3e 0064''s body but for the one insertion, once, right after the permission check',
   'true | true | 1',
   (select (replace(proc.prosrc, pg_temp.self_rule(), '') = (select saved.body from saved_bodies saved
@@ -445,5 +480,30 @@ select pg_temp.change(:'admin_a', 'platform_super_admin', 'revoke', 'Revoke afte
   'noself-suite-after', repeat('c', 64)) as answer \gset
 select pg_temp.expect('4q in one session b, its role taken, cannot then take a''s: ADMIN_PERMISSION_DENIED, not the '
   || 'guard', '42501 ADMIN_PERMISSION_DENIED', :'answer');
+-- The last Super Admin guard in one session. For this transaction every other account holding platform_super_admin
+-- or platform_admin is disabled until tomorrow (a is then the only active Super Admin; 4p took b's role), and
+-- support_admin is lent platform.role.manage. The target (support_admin since 4d) then revokes a's role.
+update auth.accounts account_row set disabled_until = clock_timestamp() + interval '1 day'
+ where account_row.id <> :'admin_a'
+   and exists (select 1 from auth.account_roles assignment
+                where assignment.account_id = account_row.id and assignment.scope_type = 'platform'
+                  and assignment.revoked_at is null
+                  and assignment.role_code in ('platform_super_admin', 'platform_admin'));
+insert into auth.role_permissions (role_code, permission_code) values ('support_admin', 'platform.role.manage');
+create function pg_temp.active_super_admins() returns bigint language sql as $$
+  select count(distinct account_row.id)
+    from auth.accounts account_row
+    join auth.account_roles assignment on assignment.account_id = account_row.id
+   where assignment.scope_type = 'platform' and assignment.revoked_at is null
+     and assignment.role_code in ('platform_super_admin', 'platform_admin') and account_row.status = 'active'
+     and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp);
+$$;
+select pg_temp.bind('noself-suite:target');
+select pg_temp.footprint(:'admin_a') as footprint_a \gset
+select pg_temp.change(:'admin_a', 'platform_super_admin', 'revoke', 'Revoke of the last Super Admin',
+  'noself-suite-last', repeat('d', 64)) as answer \gset
+select pg_temp.expect('4r another account revokes the last active Super Admin''s role: ADMIN_LAST_SUPER_ADMIN, '
+  || 'nothing written', '23514 ADMIN_LAST_SUPER_ADMIN | ' || :'footprint_a' || ' | 1',
+  :'answer' || ' | ' || pg_temp.footprint(:'admin_a') || ' | ' || pg_temp.active_super_admins()::text);
 
 rollback;

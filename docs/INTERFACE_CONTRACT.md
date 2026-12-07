@@ -1897,11 +1897,11 @@ replays return `replayed: true`; a reused key with a different digest returns
 protection returns 409. No administrator changes their own platform roles: a
 grant or revoke on `platform-roles` for the caller's own account, for any role
 and a replay included, returns 403 `SELF_ROLE_CHANGE_REFUSED` ("Your own
-platform roles can be changed only by another Super Admin") and writes
-nothing. A caller without `platform.role.manage` still gets 403
-`PERMISSION_DENIED` first. Cookie mutations keep the existing exact Origin and
-CSRF contract. Problem Details and correlation IDs remain the only error
-surface.
+platform roles can be changed only by another Super Admin") and changes
+nothing (the request's failure audit row is still written). A caller without
+`platform.role.manage` still gets 403 `PERMISSION_DENIED` first. Cookie
+mutations keep the existing exact Origin and CSRF contract. Problem Details
+and correlation IDs remain the only error surface.
 
 Operations aggregation forwards `X-Correlation-ID`, uses a 250–5000 ms
 configured bound (1500 ms default), reports each dependency independently,
