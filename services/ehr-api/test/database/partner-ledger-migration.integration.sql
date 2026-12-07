@@ -30,10 +30,12 @@
 --      as it was, writes no row, answers "already applied" again, and a
 --      missing piece is not "already applied"; without hid_schema_test_runtime
 --      it grants to hid_identity_runtime alone; while this transaction holds
---      an earlier file's lock it applies in one attempt;
+--      an earlier file's lock it applies in one attempt; with no ledger row
+--      the undo document's first statement lets the undo go on;
 --   5. the runtimes: identity-api's login role executes an entry point and
 --      nothing else of E4; ehr-api's and pharmacy-api's execute nothing;
---   6. the table rules: truncate, update and delete refused,
+--   6. the undo document's first statement with a single ledger row; the
+--      table rules: truncate, update and delete refused,
 --      commission_rules_guard, the CHECKs (source import refused: nothing is
 --      imported), the unique backstops, the foreign keys;
 --   7. the money arithmetic through admin_preview and admin_record_transaction;
@@ -45,15 +47,18 @@
 --  12. the rule functions;
 --  13. the partner caller matrix: transactions_list, the finance scope of the
 --      lead answers and the activity; a lead that has left the caller's view
---      (its agent moved to another master or made independent, the lead
---      reassigned) shown as moved, with no lead id or name, judged on the day
---      of reading;
+--      (its agent moved to another master, moved twice in a day or made
+--      independent, the lead reassigned in 11e) shown as moved, with no lead
+--      id or name, in transaction_json and earning_json, judged on the day of
+--      reading;
 --  14. commission_balance, member_totals, lead_commissions,
 --      admin_commissions_list, admin_member_create's initialRule and E2's
 --      rules in the two E2 functions E4 replaces;
 --  15. idempotency, the audit rows and events, the ledger lock (exclusive,
 --      held to the end of the transaction) and the lock clauses; a member of
---      the owner reads no ledger row.
+--      the owner reads no ledger row; with ledger rows the undo document's
+--      first statement refuses unless the export and the owner's approval are
+--      named.
 -- Fictional people, places and amounts only; ids start e4.
 set plpgsql.variable_conflict = error;
 
@@ -183,6 +188,43 @@ create function pg_temp.touch(signature text) returns void language plpgsql as $
 begin
   execute regexp_replace(pg_get_functiondef(signature::regprocedure), '\$function\$\s*$',
     '-- changed' || chr(10) || '$function$');
+end
+$$;
+-- The 0213 undo's first statement after its lock, copied as docs/rollback/0213_partner_commission_ledger.md has it
+-- (the do $rows$ block, without its final semicolon).
+select set_config('e4.undo_guard', $guard$do $rows$
+declare
+  ledger_rows bigint := (select count(*) from partner.commission_rules)
+    + (select count(*) from partner.commission_rule_revisions) + (select count(*) from partner.transactions)
+    + (select count(*) from partner.commissions) + (select count(*) from partner.commission_adjustments);
+begin
+  if ledger_rows > 0
+     and (coalesce(current_setting('hid.undo_export_sha256', true), '') !~ '^[0-9a-f]{64}$'
+          or btrim(coalesce(current_setting('hid.undo_owner_approval', true), '')) = '') then
+    raise exception 'the ledger holds % rows: set hid.undo_export_sha256 to the export''s sha256 and '
+      'hid.undo_owner_approval to the owner''s written approval first; undo nothing', ledger_rows;
+  end if;
+end
+$rows$$guard$, false) is not null as undo_guard_copied \gset
+-- That statement run with the two settings given (null: not set), in a subtransaction that is always undone, so no
+-- setting outlives the case: "passes", or its refusal.
+create function pg_temp.undo_guard(export_sha256 text, owner_approval text) returns text language plpgsql as $$
+declare
+  answer text;
+begin
+  begin
+    if export_sha256 is not null then
+      perform set_config('hid.undo_export_sha256', export_sha256, true);
+    end if;
+    if owner_approval is not null then
+      perform set_config('hid.undo_owner_approval', owner_approval, true);
+    end if;
+    execute current_setting('e4.undo_guard');
+    raise exception using errcode = 'P0001', message = 'e4 suite: the undo guard passed';
+  exception when others then
+    answer := case when sqlerrm = 'e4 suite: the undo guard passed' then 'passes' else sqlstate || ' ' || sqlerrm end;
+  end;
+  return answer;
 end
 $$;
 \set made_all '5 tables, 15 functions'
@@ -956,6 +998,12 @@ select pg_temp.expect('4o while this transaction holds an earlier file''s lock (
 rollback to savepoint piece;
 select pg_temp.expect('4o back to the E4 of 4a', :'made_all' || ' | 0',
   pg_temp.made() || ' | ' || (select count(*) from partner.commission_rules));
+select pg_temp.expect('4p the undo''s first statement, as its document has it, with no ledger row: the undo goes on, without the two settings and with them',
+  '0 | passes | passes',
+  ((select count(*) from partner.commission_rules) + (select count(*) from partner.commission_rule_revisions)
+   + (select count(*) from partner.transactions) + (select count(*) from partner.commissions)
+   + (select count(*) from partner.commission_adjustments))::text
+  || ' | ' || pg_temp.undo_guard(null, null) || ' | ' || pg_temp.undo_guard(repeat('0a', 32), 'e4 suite approval'));
 
 
 -- From here on: the table for saved answers, and the functions as identity-api calls them.
@@ -1411,6 +1459,16 @@ select pg_temp.expect('m X and A1b set inactive', 'ok ok',
   || pg_temp.update_member('a1b off', 'super', :'a1b', '{"status": "inactive"}'));
 
 -- 6. Table rules, on owner rows in a savepoint.
+-- First the undo's first statement with a single ledger row (one rule, no revision): it refuses as with many.
+savepoint one_row;
+insert into partner.commission_rules (id, member_id, service_id, commission_type, commission_value, rule_scope,
+  effective_from, created_by_account_id)
+values (pg_temp.id(601), :'a1', :'emr', 'percentage', 1000, 'direct', current_date, pg_temp.id(1));
+select pg_temp.expect('6 the undo''s first statement with a single ledger row: it refuses without the two settings; with both it goes on',
+  'P0001 the ledger holds 1 rows: set hid.undo_export_sha256 to the export''s sha256 and '
+  || 'hid.undo_owner_approval to the owner''s written approval first; undo nothing | passes',
+  pg_temp.undo_guard(null, null) || ' | ' || pg_temp.undo_guard(repeat('0a', 32), 'e4 suite approval'));
+rollback to savepoint one_row;
 savepoint rules;
 insert into partner.commission_rules (id, member_id, service_id, commission_type, commission_value, rule_scope,
   effective_from, created_by_account_id)
@@ -2240,6 +2298,11 @@ select pg_temp.expect('11d a reference in use (after trimming) is 409 REFERENCE_
   || ' | ' || pg_temp.q('select count(*) from partner.transactions where reference is null'));
 -- The sale of 11d taken back.
 rollback to savepoint stale;
+-- A row helper's answer as its lead id (or null), lead name (or null) and moved.
+create function pg_temp.lead_view(answer jsonb) returns text language sql as $$
+  select concat_ws(' ', case when answer->'leadId' = 'null'::jsonb then 'null' else 'id' end,
+                   coalesce(answer->>'leadName', 'null'), answer->>'moved')
+$$;
 savepoint reassign;
 select pg_temp.expect('11e Lead A1 reassigned to A2 after recording: its transactions keep their member (A1); M2 and A2 read the lead with none of the commission rows of A1 or M1',
   'ok | Ike Agent, Ike Agent | ok [] | ok []',
@@ -2272,6 +2335,34 @@ select pg_temp.expect('11e transactions_list reads the transaction''s member, no
   || pg_temp.lead_rows('11e m1 list', :'lead_a1')
   || ' | ' || pg_temp.call('11e a1 list', 'a1', 'select partner.transactions_list(null, 1, 200)') || ' '
   || pg_temp.lead_rows('11e a1 list', :'lead_a1'));
+-- The lead's oldest transaction and its two commissions (A1's direct, M1's override).
+select transaction_row.id as reassigned_sale,
+       (select commission_row.id from partner.commissions commission_row
+         where commission_row.transaction_id = transaction_row.id and commission_row.earning_kind = 'direct') as reassigned_direct,
+       (select commission_row.id from partner.commissions commission_row
+         where commission_row.transaction_id = transaction_row.id and commission_row.earning_kind = 'override') as reassigned_override
+  from partner.transactions transaction_row where transaction_row.lead_id = :'lead_a1'
+ order by transaction_row.transaction_date, transaction_row.id limit 1 \gset
+select pg_temp.expect('11e the row helpers read the lead''s member, not the transaction''s: after the reassignment the sale, M1''s override and A1''s direct commission show moved (no lead id or name) for M1 and A1, and the name for M2 and A2, the lead''s network now',
+  'null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false || '
+  || 'null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false || '
+  || 'null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false',
+  (select string_agg(concat_ws(' | ', pg_temp.lead_view(answer.viewed->0), pg_temp.lead_view(answer.viewed->1),
+                               pg_temp.lead_view(answer.viewed->2), pg_temp.lead_view(answer.viewed->3)),
+                     ' || ' order by answer.position)
+     from (values (1, jsonb_build_array(partner.transaction_json(:'reassigned_sale', false, :'m1'),
+                                        partner.transaction_json(:'reassigned_sale', false, :'a1'),
+                                        partner.transaction_json(:'reassigned_sale', false, :'m2'),
+                                        partner.transaction_json(:'reassigned_sale', false, :'a2'))),
+                  (2, jsonb_build_array(partner.earning_json(:'reassigned_override', false, :'m1'),
+                                        partner.earning_json(:'reassigned_override', false, :'a1'),
+                                        partner.earning_json(:'reassigned_override', false, :'m2'),
+                                        partner.earning_json(:'reassigned_override', false, :'a2'))),
+                  (3, jsonb_build_array(partner.earning_json(:'reassigned_direct', false, :'m1'),
+                                        partner.earning_json(:'reassigned_direct', false, :'a1'),
+                                        partner.earning_json(:'reassigned_direct', false, :'m2'),
+                                        partner.earning_json(:'reassigned_direct', false, :'a2'))))
+          answer(position, viewed)));
 rollback to savepoint reassign;
 select pg_temp.expect('11f the ledger code: the partner admin (no ledger) and the review admin are refused preview and record; the super admin and the finance admin preview',
   'HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | ok | ok',
@@ -2516,11 +2607,6 @@ begin
       from jsonb_array_elements(pg_temp.v(label)->'items') with ordinality listed(item, position)), '');
 end
 $$;
--- A row helper's answer as its lead id (or null), lead name (or null) and moved.
-create function pg_temp.lead_view(answer jsonb) returns text language sql as $$
-  select concat_ws(' ', case when answer->'leadId' = 'null'::jsonb then 'null' else 'id' end,
-                   coalesce(answer->>'leadName', 'null'), answer->>'moved')
-$$;
 select (pg_temp.v('sale a1')->'commissions'->1->>'id')::uuid as a1_override \gset
 savepoint moved;
 select pg_temp.expect('13a before any move: M1 reads each lead''s name on its rows, none moved',
@@ -2566,6 +2652,21 @@ select pg_temp.expect('13a A1 moved back to M1 the same day: M1 reads the name a
   'ok | 3: Ike Agent 2000000 Ikeja Suite Clinic, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 Ikeja Suite Clinic',
   pg_temp.update_member('13a back', 'super', :'a1', jsonb_build_object('parentMemberId', :'m1'))
   || ' | ' || pg_temp.tx_leads('13a m1 back', 'm1'));
+-- (Each read comes in a statement after the moves: the row helpers are STABLE and read the statement's snapshot.)
+select pg_temp.update_member('13a twice m2', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2')) || ' '
+       || pg_temp.update_member('13a twice m3', 'super', :'a1', jsonb_build_object('parentMemberId', :'m3')) as twice_moved \gset
+select pg_temp.expect('13a moved twice the same day, A1 to M2 and then to M3: the latest move counts, so M1 and M2 read M1''s override as moved, M3 the name, and A1 its sale''s name',
+  'ok ok | null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false',
+  :'twice_moved' || ' | ' || concat_ws(' | ', pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m1')),
+                                       pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m2')),
+                                       pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m3')),
+                                       pg_temp.lead_view(partner.transaction_json(:'sale_a1', false, :'a1'))));
+select pg_temp.update_member('13a twice back', 'super', :'a1', jsonb_build_object('parentMemberId', :'m1')) as twice_back \gset
+select pg_temp.expect('13a then moved back to M1 the same day: M1 the name, M2 and M3 moved',
+  'ok | id Ikeja Suite Clinic false | null null true | null null true',
+  :'twice_back' || ' | ' || concat_ws(' | ', pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m1')),
+                                      pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m2')),
+                                      pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m3'))));
 select pg_temp.expect('13a A1 made independent: moved for M1 again; A1 reads its own lead''s name',
   'ok | 3: Ike Agent 2000000 moved null null, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 moved null null | '
   || '2: Ike Agent 2000000 Ikeja Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic',
@@ -3085,6 +3186,21 @@ select pg_temp.expect('15e the owner reads them all', 'true',
 \else
 \echo 'EARN-1 E4 suite: not a superuser session; the owner-member case (15e) is skipped'
 \endif
+-- 15f. The undo's first statement, as its document has it, with the ledger rows of the cases above: it refuses unless
+-- the export's sha256 (64 lower-case hex characters) and the owner's written approval (not blank) are both named.
+select ((select count(*) from partner.commission_rules) + (select count(*) from partner.commission_rule_revisions)
+        + (select count(*) from partner.transactions) + (select count(*) from partner.commissions)
+        + (select count(*) from partner.commission_adjustments))::text as ledger_rows \gset
+select pg_temp.expect('15f with ledger rows the undo refuses with no setting, with only the sha256, with only the approval, with a sha256 of 63 characters or in upper case, and with a blank approval; with both it goes on',
+  repeat('P0001 the ledger holds ' || :'ledger_rows' || ' rows: set hid.undo_export_sha256 to the export''s sha256 and '
+         || 'hid.undo_owner_approval to the owner''s written approval first; undo nothing | ', 6) || 'passes',
+  concat_ws(' | ', pg_temp.undo_guard(null, null), pg_temp.undo_guard(repeat('0a', 32), null),
+            pg_temp.undo_guard(null, 'e4 suite approval'), pg_temp.undo_guard(left(repeat('0a', 32), 63), 'e4 suite approval'),
+            pg_temp.undo_guard(upper(repeat('0a', 32)), 'e4 suite approval'), pg_temp.undo_guard(repeat('0a', 32), '   '),
+            pg_temp.undo_guard(repeat('0a', 32), 'e4 suite approval')));
+select pg_temp.expect('15f no setting outlives a case', 'null null',
+  coalesce(nullif(current_setting('hid.undo_export_sha256', true), ''), 'null') || ' '
+  || coalesce(nullif(current_setting('hid.undo_owner_approval', true), ''), 'null'));
 
 rollback;
 
