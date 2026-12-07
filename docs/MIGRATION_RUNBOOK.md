@@ -520,7 +520,7 @@ automatic lines and gates on for its facility.
   with its own 55P03 (the dry run retries; the apply does not, so run the release again). Its hold was 12-42 ms in
   the measurements in its header.
 - It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`); under plain
-  `psql -f` it refuses before any change.
+  `psql -f` with `ON_ERROR_STOP` it refuses before any change (without it, see the header).
 - `runtime-grants.sql` has no 0186 block: no grant changes (`commercial.payment_record` keeps the EHR and schema test
   runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0186 uses the release's file as
   it is.
