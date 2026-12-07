@@ -529,6 +529,19 @@ select pg_temp.expect('4g agreement 1.0 seeded inactive, effective the Lagos day
   (select concat_ws(' ', version, sequence, title, to_char(effective_on, 'YYYY-MM-DD'), requires_reacceptance, is_active,
                     coalesce(published_by_account_id::text, 'null'), body_sha256) from partner.agreement_versions))
   from partner.agreement_versions;
+select pg_temp.expect('4g v1.0''s body is the hub''s text (contract 5.2), its placeholders and the three marks the owner '
+  || 'is still to edit included, stored without its final line break: 12,260 bytes and their sha256',
+  '12260 a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899 t t t t t f',
+  (select concat_ws(' ', octet_length(body_markdown), body_sha256,
+                    starts_with(body_markdown, '# HEALTH ID AGGREGATOR PARTICIPATION AGREEMENT' || chr(10)),
+                    position('**Version:** 1.0 ' || chr(8212) || ' Draft for Legal Review' in body_markdown) > 0,
+                    position('**[Full Registered Legal Name of Health ID Operating Entity]**' in body_markdown) > 0,
+                    position('12.1. Either party may terminate participation by providing written notice of '
+                             || '**[notice period to be approved]**' in body_markdown) > 0,
+                    right(body_markdown, length('**Acceptance Status:** Accepted / Not Accepted'))
+                      = '**Acceptance Status:** Accepted / Not Accepted',
+                    right(body_markdown, 1) = chr(10))
+     from partner.agreement_versions where version = '1.0'));
 select pg_temp.expect('4h the six other tables are empty', '0 0 0 0 0 0',
   concat_ws(' ', (select count(*) from partner.members), (select count(*) from partner.member_parent_history),
             (select count(*) from partner.invitations), (select count(*) from partner.agreement_acceptances),
@@ -810,14 +823,18 @@ select pg_temp.expect('m QM, a QA master on a QA address (QA only), made and lin
 select pg_temp.expect('m QM''s new account is sealed QA (7i: one row, the account)', (:sealed_before + 1) || ' 1',
   (select count(*) from identity.sealed_qa_members) || ' '
   || (select count(*) from identity.sealed_qa_members where member_kind = 'account' and member_id = pg_temp.id(206)));
--- M4, an inactive master, and A4, its active agent, as an import leaves them (owner inserts; admin_import is E5's).
+-- M4, an inactive master, and A4 and A5, its active agents: a state no function reaches since the import was dropped
+-- (Q-O8 A), made by owner inserts with the hierarchy trigger off. The parent-active checks must still refuse it.
 insert into auth.accounts (id, subject, email, status) values
   (pg_temp.id(207), pg_temp.s('a4'), 'e2-a4@example.test', 'active');
-insert into partner.members (id, full_name, email, member_type, status, source) values
-  (pg_temp.id(304), 'Funmi Imported', 'e2-m4@example.test', 'master', 'inactive', 'import');
-insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source) values
-  (pg_temp.id(305), 'Gozie Imported', 'e2-a4@example.test', 'field', pg_temp.id(304), 'active', 'import'),
-  (pg_temp.id(306), 'Halima Imported', 'e2-a5@example.test', 'field', pg_temp.id(304), 'active', 'import');
+alter table partner.members disable trigger members_hierarchy;
+insert into partner.members (id, full_name, email, member_type, status, source, created_by_account_id) values
+  (pg_temp.id(304), 'Funmi Imported', 'e2-m4@example.test', 'master', 'inactive', 'manual', pg_temp.id(1));
+insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source,
+  created_by_account_id) values
+  (pg_temp.id(305), 'Gozie Imported', 'e2-a4@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1)),
+  (pg_temp.id(306), 'Halima Imported', 'e2-a5@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1));
+alter table partner.members enable trigger members_hierarchy;
 update partner.members set account_id = pg_temp.id(207), row_version = row_version + 1 where id = pg_temp.id(305);
 
 -- 6. Table rules.
@@ -852,7 +869,7 @@ select pg_temp.expect('6c members_guard: the immutable columns, the account once
   concat_ws(' | ',
     pg_temp.owner_try(format('update partner.members set member_type = ''field'', row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set is_qa = true, row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
-    pg_temp.owner_try(format('update partner.members set source = ''import'', created_by_account_id = null, row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
+    pg_temp.owner_try(format('update partner.members set source = ''qa_seed'', created_by_account_id = null, row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set created_by_account_id = %L, row_version = row_version + 1 where id = %L', pg_temp.id(2), pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set created_at = created_at - interval ''1 day'', row_version = row_version + 1 where id = %L', pg_temp.member_of(201))),
     pg_temp.owner_try(format('update partner.members set account_id = %L, row_version = row_version + 1 where id = %L', pg_temp.id(1), pg_temp.member_of(201))),
@@ -872,10 +889,18 @@ select pg_temp.expect('6d members_hierarchy: a field parent, a parent of the oth
     pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, created_by_account_id) values (''Iyabo Test'', ''e2-h1@example.test'', ''field'', %L, %L)', pg_temp.member_of(206), pg_temp.id(1))),
     pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, created_by_account_id) values (''Iyabo Test'', ''e2-h1@example.test'', ''field'', %L, %L)', pg_temp.id(999), pg_temp.id(1))),
     pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, created_by_account_id) values (''Iyabo Test'', ''e2-h1@example.test'', ''field'', %L, %L)', pg_temp.member_of(205), pg_temp.id(1)))));
-select pg_temp.expect('6d an import under an inactive master is admitted; a master with active agents is not set inactive',
-  'ok | HP409 MASTER_HAS_AGENTS',
-  pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, source) values (''Jide Import'', ''e2-h2@example.test'', ''field'', %L, ''import'')', pg_temp.member_of(205)))
-  || ' | ' || pg_temp.owner_try(format('update partner.members set status = ''inactive'', row_version = row_version + 1 where id = %L', pg_temp.member_of(202))));
+select pg_temp.expect('6d an insert under an inactive master is refused whatever its source, import included (Q-O8 A: '
+  || 'no insert exception, and the trigger answers before the CHECK); import is no source; a qa_seed row under an '
+  || 'active master is admitted; a master with active agents is not set inactive',
+  'HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER | HP422 PARENT_NOT_ACTIVE_MASTER | 23514 new row for '
+  || 'relation "members" violates check constraint "members_source_value_ck" | ok | HP409 MASTER_HAS_AGENTS',
+  concat_ws(' | ',
+    pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, source) values (''Jide Seed'', ''e2-h2@example.test'', ''field'', %L, ''qa_seed'')', pg_temp.member_of(205))),
+    pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, source) values (''Jide Seed'', ''e2-h2@example.test'', ''field'', %L, ''qa_seed'')', pg_temp.id(304))),
+    pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, source) values (''Jide Import'', ''e2-h2@example.test'', ''field'', %L, ''import'')', pg_temp.member_of(205))),
+    pg_temp.owner_try('insert into partner.members (full_name, email, member_type, source) values (''Jide Import'', ''e2-h3@example.test'', ''master'', ''import'')'),
+    pg_temp.owner_try(format('insert into partner.members (full_name, email, member_type, parent_member_id, source) values (''Kemi Seed'', ''e2-h4@example.test'', ''field'', %L, ''qa_seed'')', pg_temp.member_of(201))),
+    pg_temp.owner_try(format('update partner.members set status = ''inactive'', row_version = row_version + 1 where id = %L', pg_temp.member_of(202)))));
 select pg_temp.expect('6d under an inactive master: an agent set inactive and renamed is admitted (no parent check), set active is not',
   'ok | ok | HP422 PARENT_NOT_ACTIVE_MASTER',
   pg_temp.owner_try(format('update partner.members set status = ''inactive'', row_version = row_version + 1 where id = %L', pg_temp.id(306)))
@@ -906,6 +931,9 @@ select pg_temp.expect('6e the event CHECKs: a Kobo key on a team event, a financ
     left(pg_temp.owner_try(format('insert into partner.events (actor_kind, actor_account_id, scope_member_id, scope_kind, action, entity_type, details) values (''platform'', %L, %L, ''team'', ''member.updated'', ''member'', ''{"amountKobo": 1}'')', pg_temp.id(1), pg_temp.member_of(201))), 5),
     left(pg_temp.owner_try(format('insert into partner.events (actor_kind, actor_account_id, scope_member_id, scope_kind, action, entity_type) values (''platform'', %L, %L, ''team'', ''commission.created'', ''commission'')', pg_temp.id(1), pg_temp.member_of(201))), 5),
     left(pg_temp.owner_try(format('insert into partner.events (actor_kind, actor_account_id, scope_member_id, scope_kind, action, entity_type) values (''partner'', %L, %L, ''team'', ''member.updated'', ''member'')', pg_temp.id(201), pg_temp.member_of(201))), 5)));
+select pg_temp.expect('6e the event CHECKs: import.loaded is no event action (Q-O8 A)',
+  '23514 new row for relation "events" violates check constraint "events_action_ck"',
+  pg_temp.owner_try('insert into partner.events (actor_kind, scope_kind, action, entity_type) values (''system'', ''finance'', ''import.loaded'', ''import'')'));
 -- An invitation for A5 (an agent of the inactive M4), written as the owner, for the accept refusal below.
 insert into partner.invitations (id, member_id, email, token_hmac, code_hmac, hmac_key_version, created_at, expires_at,
   send_count, created_by_account_id)
@@ -1381,6 +1409,9 @@ select pg_temp.expect('7l audit_refusal: a partner''s refusal (system row) and a
     pg_temp.call('7l', 'super', 'select jsonb_build_object(''done'', true) from partner.audit_refusal(''admin.partner.member.create'', ''bad'', null)'))
   || ' | ' || pg_temp.q('select concat_ws('' '', actor_type, actor_account_id, details->>''code'', details->>''partnerMemberId'', resource_type) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l partner'')')
   || ' | ' || pg_temp.q('select concat_ws('' '', actor_type, actor_subject, details->>''code'', resource_type) from audit.events where correlation_id = (select correlation from pg_temp.e2_saved where label = ''7l admin'')'));
+select pg_temp.expect('7l audit_refusal: the import''s action is no command action (Q-O8 A): 400',
+  'HP400 VALIDATION_FAILED',
+  pg_temp.call('7l import', 'super', 'select jsonb_build_object(''done'', true) from partner.audit_refusal(''admin.partner.import.load'', ''IMPORT_NOT_ALLOWED'', null)'));
 select pg_temp.expect('7l audit_refusal as system:auth for an invitation action: the invitation''s member; an unknown invitation, none',
   'ok ok | ' || pg_temp.member_of(201) || ' ' || pg_temp.id(101) || ' INVITATION_USED | false',
   pg_temp.go('7l accept', 'system:auth', format('select jsonb_build_object(''done'', true) from partner.audit_refusal(''partner.invitation.accept'', ''INVITATION_USED'', %L)', pg_temp.id(101)))
@@ -1693,7 +1724,7 @@ select pg_temp.expect('10d admin_member_update locks the member and its agents F
   (select (length(prosrc) - length(replace(prosrc, 'for no key update', ''))) / length('for no key update') || ' '
           || (length(prosrc) - length(replace(prosrc, 'for update', ''))) / length('for update')
      from pg_proc where oid = 'partner.admin_member_update(uuid,jsonb,bigint,text,text)'::regprocedure));
-select pg_temp.expect('10e admin_invitation_resend refusals; an imported member never invited gets its first invitation',
+select pg_temp.expect('10e admin_invitation_resend refusals; a member never invited (M4, made with the trigger off) gets its first invitation',
   'HP404 MEMBER_NOT_FOUND | HP503 PARTNER_UNAVAILABLE | HP409 ALREADY_ACCEPTED | HP412 VERSION_CONFLICT {"field": "email"} | HP422 PARENT_NOT_ACTIVE_MASTER | ok 1',
   concat_ws(' | ',
     pg_temp.admin_resend('10e 1', 'padmin', pg_temp.id(999), 'e2-x@example.test', 160),

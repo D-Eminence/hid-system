@@ -764,7 +764,7 @@
       },
       {
         "name": "0211_partner_members_and_agreements.sql",
-        "sha256": "0ec37ea2ed599deef2f7d3da9fb3e92d102cd470cbe3895d20a82032eaf821ba"
+        "sha256": "e8d42f9310b1bd3a74f9812afa70383d2912d809c73ca298aeb2a4d8e8d01650"
       },
       {
         "name": "0212_partner_leads_and_catalogue.sql",

@@ -15,8 +15,10 @@
 -- Decisions this file builds, verbatim from the contract (merged in #360):
 -- the owner's Q-O2 A (Health ID staff manage partners in the admin console;
 -- a platform admin with no member gets no partner session), Q-O6 A (v1.0 seeded inactive: no partner gets past the
--- agreement page until the owner activates a legally approved version), Q-O9 A
--- (the parent on a day comes from the member's parent history), Q-O10 (sealed
+-- agreement page until the owner activates a legally approved version), Q-O8 A
+-- (7 Dec 2026: nothing is imported, so a member is always inserted under an
+-- active master), Q-O9 A (the parent on a day comes from the member's parent
+-- history), Q-O10 (sealed
 -- QA logins: is_qa members) and Q-O11 A (a staff member who is also a partner
 -- links the same login, signed in); Rahman's Q-R1 B (audit as the system actor for partner actions,
 -- as the platform actor for admin actions; no audit constraint changes),
@@ -26,7 +28,8 @@
 -- auth.accounts, under the lock below). PENDING, built at the recommended
 -- option: Q-D5 (a master sees its agents' contact fields), Q-D7 (no IP address
 -- or user agent on an acceptance), Q-D9 (a patient-only account cannot accept
--- an invitation signed in).
+-- an invitation signed in). PENDING the owner's three edits to agreement v1.0
+-- (the seeds, below).
 --
 -- WHAT IT DOES (nothing else)
 -- T1-T9 the nine tables of contract 5.2 in schema partner, owned by the
@@ -59,9 +62,17 @@
 -- Seeds: the 17 role_grants rows of 4.3; the settings row with every default;
 --    agreement version 1.0 (sequence 1, "Aggregator Participation
 --    Agreement", effective the Lagos day the file runs, requires
---    re-acceptance, inactive, published by nobody). Its body is a placeholder
---    until the owner supplies the hub's text; the body's sha256 is pinned
---    below, so the text and the pin change together.
+--    re-acceptance, inactive, published by nobody). Its body is the hub's
+--    text, as contract 5.2 says: the body of the insert in D-Eminence/hid-earn
+--    supabase/migrations/202610230006_agreement.sql, between its two
+--    $AGREEMENT$ delimiters, placeholders included (12,261 bytes, sha256
+--    5acabaa37c0c09971f31817cf546484a665532e38105b6e412e0d6e0e0229aa5). It is
+--    stored without its final line break, nothing else changed (12,260 bytes,
+--    sha256 a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899,
+--    pinned below as agreement_sha). PENDING the owner's three edits (the
+--    legal entity name placeholder, the notice period in 12.1, "Draft for
+--    Legal Review" on the version line): the text and agreement_sha are
+--    provisional and change together.
 -- No audit row and no partner event: this file changes no existing row.
 --
 -- Which file creates each function of contract section 6. Signatures never
@@ -76,7 +87,8 @@
 --       E5. Replaces member_totals (earned), validate_rates (the real check)
 --       and admin_member_create (initialRule).
 --   E5: commission_balance (unless E4 makes it); #11, #23, #25, #26, #29,
---       #30, #53-#57, #65, #66; the sealed QA step. Replaces member_totals
+--       #30, #53-#57, #65 (#66, the import, is removed: Q-O8 A); the sealed
+--       QA step. Replaces member_totals
 --       (paid, outstanding).
 -- The stand-ins are exact at this stop point: member_totals answers zeros
 -- (no lead, commission or payment table exists yet) and validate_rates
@@ -248,19 +260,242 @@ declare
     || 'master partner.agreement.accept,master partner.earnings.read,master partner.lead.read,'
     || 'master partner.lead.write,master partner.report.read,master partner.self.read,master partner.self.write,'
     || 'master partner.team.invite,master partner.team.read,master partner.team.write';
-  -- Agreement v1.0 (Q-O6 A). A placeholder until the owner supplies the hub's text with its placeholders; then the
-  -- text below and agreement_sha change together. Its first and last characters are not spaces (the body CHECK).
-  agreement_body constant text := $body$# Aggregator Participation Agreement
+  -- Agreement v1.0 (Q-O6 A): the hub's text as contract 5.2 says, placeholders included, without its final line break.
+  -- PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal
+  -- Review" on the version line): the text below and agreement_sha are provisional and change together. Its first and
+  -- last characters are not spaces (the body CHECK). The text holds no dollar sign, so its quote tag cannot occur in it.
+  agreement_body constant text := $agreement$# HEALTH ID AGGREGATOR PARTICIPATION AGREEMENT
 
-Version 1.0. Draft for Legal Review.
+**Version:** 1.0 — Draft for Legal Review
+**Effective Date:** Date of electronic acceptance
+**Platform:** Health ID Partner Hub
 
-This version holds the place of the Partner Hub's agreement text, which [LEGAL ENTITY NAME] supplies before any
-version is activated. No partner can accept it while it is inactive.
+This Aggregator Participation Agreement ("Agreement") is entered into between **[Full Registered Legal Name of Health ID Operating Entity]**, referred to as "Health ID," and the individual or organization accepting this Agreement, referred to as the "Aggregator."
 
-- Parties: [LEGAL ENTITY NAME] and the partner who accepts.
-- Notice period: [NOTICE PERIOD].
-$body$;
-  agreement_sha constant text := 'b94c32dfed105c62190eb9f712896708695ac946b5a985b20bd24d21dbbaaa26';
+By accepting this Agreement, the Aggregator agrees to participate in the Health ID partner network subject to the terms below.
+
+### 1. Purpose of the Agreement
+
+Health ID operates a digital healthcare technology ecosystem providing services to healthcare institutions, professionals, organizations, and individuals.
+
+The Aggregator is authorized to introduce prospective customers, support onboarding, promote approved Health ID services, and maintain accurate records of assigned activities through the Health ID Partner Hub.
+
+The Aggregator's specific responsibilities and permissions depend on their assigned role.
+
+### 2. Aggregator Categories
+
+Health ID recognizes the following categories:
+
+**Master Aggregator:** An approved partner authorized to recruit and manage field aggregators, register customers, monitor team performance, and receive applicable commissions.
+
+**Field Aggregator:** A partner authorized to introduce and onboard customers, manage assigned leads, and earn applicable commissions.
+
+**Independent Aggregator:** A partner operating directly under Health ID without a master aggregator.
+
+Every aggregator, regardless of who invited them, must individually accept this Agreement before gaining operational access.
+
+### 3. Appointment and Relationship
+
+3.1. Aggregators participate as independent business partners and not as employees of Health ID, unless a separate written agreement expressly establishes another relationship.
+
+3.2. This Agreement does not create a partnership, joint venture, employment relationship, or general agency relationship.
+
+3.3. Aggregators cannot sign contracts, make binding commitments, guarantee product capabilities, or collect payments on behalf of Health ID unless expressly authorized in writing.
+
+3.4. An invitation from a master aggregator establishes a reporting relationship but does not transfer ownership of the invited aggregator's account or records.
+
+3.5. Health ID retains final authority over participation, account status, customer attribution, commission configuration, and network assignments, subject to this Agreement and applicable law.
+
+### 4. Responsibilities of Aggregators
+
+Aggregators agree to:
+
+- Represent Health ID and its services accurately and professionally.
+- Introduce genuine prospective customers.
+- Register customers using accurate information.
+- Obtain appropriate permission before submitting another person's contact details.
+- Follow approved onboarding procedures.
+- Maintain accurate and up-to-date records.
+- Communicate professionally with customers and other aggregators.
+- Respect assigned roles and reporting relationships.
+- Report incorrect records, disputes, or suspicious activity promptly.
+- Use Health ID branding and promotional materials only as authorized.
+
+Aggregators must not submit fictitious customers, knowingly duplicate registrations, falsify transactions, misrepresent service capabilities, or engage in misleading marketing practices.
+
+### 5. Master Aggregator Responsibilities
+
+An approved master aggregator may invite and manage field aggregators within the permissions granted by Health ID.
+
+The master aggregator agrees to:
+
+- Provide accurate information when inviting agents.
+- Explain the nature of the Health ID opportunity.
+- Ensure invited agents complete their own onboarding and agreement acceptance.
+- Support agents in understanding the products they promote.
+- Monitor team performance and customer registration quality.
+- Avoid unauthorized promises regarding commission rates or payment dates.
+- Refer unresolved disputes to Health ID administration.
+
+A master aggregator may not unilaterally modify another aggregator's official commission entitlement or remove an agent's accrued earnings.
+
+Any reassignment, suspension, or termination of an agent's participation remains subject to Health ID's administrative procedures.
+
+### 6. Customer Registration and Attribution
+
+6.1. Customers registered through the platform must be genuine prospective or existing users of eligible Health ID services.
+
+6.2. Each customer registration will be associated with an authorized aggregator for tracking and commission purposes.
+
+6.3. Registering a customer does not automatically guarantee commission entitlement.
+
+6.4. Where two or more aggregators claim the same customer, Health ID will review the registration history, supporting evidence, and applicable attribution rules.
+
+6.5. Health ID may correct duplicate or inaccurate customer assignments after review and will communicate material changes to affected aggregators.
+
+6.6. Customer relationships, platform records, and service agreements remain governed by Health ID's agreements with those customers. Aggregators do not acquire ownership of customer accounts through referral or onboarding.
+
+### 7. Commissions and Earnings
+
+7.1. Aggregators may earn commissions from eligible activities according to their assigned commission schedule.
+
+7.2. Commission arrangements may include percentage-based commissions, fixed commissions, and approved master aggregator overrides.
+
+7.3. The applicable commission rate and calculation basis will be displayed in the Partner Hub or communicated in a separate commission schedule.
+
+7.4. A commission becomes earned when the eligibility conditions specified in the applicable commission schedule have been satisfied and the qualifying activity has been verified.
+
+7.5. A customer's registration alone does not create an entitlement to payment unless the applicable commission schedule expressly provides otherwise.
+
+7.6. Master aggregator override commissions are separate from field aggregator commissions unless the applicable commission schedule expressly provides for a shared commission allocation.
+
+7.7. Health ID may change commission rates prospectively by providing notice of the updated terms. Such changes will not reduce commissions already earned under the previous terms.
+
+7.8. Commission records will be maintained in the Partner Hub, including earned amounts, recorded payments, and outstanding balances.
+
+7.9. Where a commission is disputed, Health ID will review the relevant records and provide a decision with reasons.
+
+### 8. Commission Payments
+
+8.1. Health ID will maintain records of commission payments made to aggregators.
+
+8.2. Payment timing, methods, applicable thresholds, and any required documentation will be governed by the commission schedule provided to the aggregator.
+
+8.3. The Partner Hub is initially a commission recordkeeping system and does not provide automatic withdrawals or bank transfers.
+
+8.4. A displayed outstanding balance represents recorded unpaid commission entitlements and does not, by itself, establish that every amount is immediately due for payment.
+
+8.5. Aggregators may report discrepancies between their earnings records and payments received.
+
+8.6. Health ID will investigate reported discrepancies and correct confirmed errors.
+
+### 9. Confidentiality and Data Protection
+
+9.1. Aggregators must protect confidential business information and personal information accessed through the platform.
+
+9.2. Aggregators may use customer contact information only for authorized Health ID activities.
+
+9.3. Aggregators must not sell, disclose, export, or reuse customer information for unrelated purposes.
+
+9.4. Aggregators must not request or access patient medical records, clinical histories, or other sensitive health information unless separately authorized under an appropriate lawful arrangement.
+
+9.5. Suspected unauthorized disclosure or misuse of personal information must be reported promptly to Health ID.
+
+9.6. The parties will comply with applicable Nigerian data protection requirements, including the Nigeria Data Protection Act 2023.
+
+9.7. Where an aggregator processes personal information on Health ID's behalf in a manner requiring a separate data processing agreement, the parties will execute the necessary additional terms before that processing begins.
+
+### 10. Account Access and Platform Usage
+
+Each aggregator is responsible for maintaining the confidentiality of their login credentials.
+
+Accounts must not be shared with unauthorized individuals.
+
+Aggregators may access only the records and features made available to their assigned roles.
+
+Health ID may temporarily restrict access where reasonably necessary to investigate suspected misuse or protect customers and platform records.
+
+### 11. Professional Conduct
+
+Aggregators must conduct themselves professionally and avoid:
+
+- Misleading representations about Health ID.
+- Fraudulent customer registrations.
+- Unauthorized collection of customer payments.
+- Harassment or intimidation.
+- Misuse of customer information.
+- Falsification of commissions or onboarding records.
+- Misrepresentation of their authority.
+- Unauthorized use of Health ID branding.
+
+Material violations may result in suspension or termination, subject to applicable law and the circumstances of the violation.
+
+### 12. Suspension and Termination
+
+12.1. Either party may terminate participation by providing written notice of **[notice period to be approved]**, unless immediate termination is justified by a material breach or applicable law.
+
+12.2. Health ID may suspend participation while investigating suspected fraud, serious misconduct, or unauthorized data access.
+
+12.3. Upon termination, the aggregator's operational access may be withdrawn.
+
+12.4. Termination does not automatically cancel valid commissions earned before the effective termination date.
+
+12.5. Any continuing entitlement to commissions arising from later customer payments or renewals will be governed by the applicable commission schedule.
+
+12.6. Outstanding payment obligations and disputes will be reviewed and resolved under the agreed terms.
+
+12.7. Aggregators must cease unauthorized use of Health ID branding and confidential information following termination.
+
+### 13. Agreement Updates
+
+Health ID may update this Agreement to reflect operational, commercial, legal, or regulatory changes.
+
+Material changes will be communicated to affected aggregators.
+
+Where renewed acceptance is required, aggregators must review and accept the updated version before continuing affected activities.
+
+Updates will not retroactively eliminate valid accrued commission entitlements.
+
+### 14. Dispute Resolution
+
+The parties agree to first attempt to resolve disputes through good-faith discussions.
+
+An aggregator may submit a written complaint regarding commission calculations, customer attribution, team assignments, payments, or account restrictions.
+
+Health ID will acknowledge and review complaints within reasonable periods specified in its published dispute procedure.
+
+If a dispute cannot be resolved internally, the parties may pursue mediation or other remedies available under applicable Nigerian law.
+
+### 15. Governing Law
+
+This Agreement shall be governed by the laws of the Federal Republic of Nigeria.
+
+The parties' rights to pursue lawful remedies are preserved.
+
+### 16. Electronic Acceptance
+
+By selecting **"I Agree and Continue,"** the Aggregator confirms that they:
+
+- Have been provided with the complete Agreement.
+- Have had an opportunity to read and understand its terms.
+- Accept the responsibilities applicable to their assigned role.
+- Understand that commission eligibility is governed by the applicable commission schedule.
+- Agree to participate in the Health ID aggregator network under these terms.
+
+The platform will record the agreement version, accepting user, date, and time of acceptance.
+
+**Aggregator Name:** [Automatically populated]
+
+**Aggregator Role:** [Automatically populated]
+
+**Invited By:** [Health ID or Master Aggregator]
+
+**Agreement Version:** [Version]
+
+**Acceptance Date:** [Automatically recorded]
+
+**Acceptance Status:** Accepted / Not Accepted$agreement$;
+  agreement_sha constant text := 'a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899';
   agreement_title constant text := 'Aggregator Participation Agreement';
   usage_roles constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
   granted_to text[] := array[]::text[];
@@ -556,7 +791,7 @@ begin
     constraint members_address_ck check (address = btrim(address) and length(address) <= 500),
     constraint members_notes_ck check (notes = btrim(notes) and length(notes) <= 2000),
     constraint members_status_ck check (status in ('active', 'inactive')),
-    constraint members_source_value_ck check (source in ('manual', 'import', 'qa_seed')),
+    constraint members_source_value_ck check (source in ('manual', 'qa_seed')),
     constraint members_row_version_ck check (row_version > 0),
     constraint members_parent_ck check (parent_member_id is null or (member_type = 'field' and parent_member_id <> id)),
     constraint members_qa_address_ck check (not is_qa or identity.sealed_qa_recipient(email)),
@@ -744,7 +979,7 @@ begin
       'agreement.accepted', 'agreement.published', 'agreement.activated', 'settings.updated', 'service.saved',
       'category.saved', 'rule.saved', 'lead.created', 'lead.updated', 'lead.status-changed', 'lead.reassigned',
       'lead.linked', 'lead.unlinked', 'lead.duplicate-reviewed', 'transaction.recorded', 'commission.created',
-      'adjustment.recorded', 'payment.recorded', 'allocation.recorded', 'payment.reversed', 'import.loaded')),
+      'adjustment.recorded', 'payment.recorded', 'allocation.recorded', 'payment.reversed')),
     constraint events_entity_type_ck check (entity_type ~ '^[a-z][a-z-]{2,39}$'),
     constraint events_details_ck check (jsonb_typeof(details) = 'object'),
     constraint events_correlation_ck check (correlation_id is null
@@ -753,9 +988,9 @@ begin
       and (actor_kind <> 'partner' or actor_account_id is not null)
       and (actor_kind <> 'platform' or actor_account_id is not null)),
     constraint events_scope_ck check ((scope_kind = 'finance') = (action in ('rule.saved', 'commission.created',
-        'adjustment.recorded', 'payment.recorded', 'allocation.recorded', 'payment.reversed', 'import.loaded'))
+        'adjustment.recorded', 'payment.recorded', 'allocation.recorded', 'payment.reversed'))
       and (scope_member_id is null) = (action in ('agreement.published', 'agreement.activated', 'settings.updated',
-        'service.saved', 'category.saved', 'rule.saved', 'import.loaded'))),
+        'service.saved', 'category.saved', 'rule.saved'))),
     constraint events_no_kobo_on_team_ck check (scope_kind = 'finance'
       or not jsonb_path_exists(details, '$.keyvalue() ? (@.key like_regex "Kobo$")'))
   );
@@ -848,8 +1083,8 @@ begin
 
   -- members_hierarchy, on insert and on an update naming parent_member_id, member_type or status (it returns at once
   -- when none of the three changed). A parent is always a master on the member's side (is_qa); it must also be active
-  -- on insert (but not for an import), on a parent change and when the member is set active. A master with active
-  -- agents is never set inactive. The parent is read FOR SHARE, so a change of its status waits for this commit.
+  -- on insert, on a parent change and when the member is set active. A master with active agents is never set
+  -- inactive. The parent is read FOR SHARE, so a change of its status waits for this commit.
   create function partner.members_hierarchy()
   returns trigger
   language plpgsql
@@ -870,7 +1105,7 @@ begin
         raise exception using errcode = 'HP422', message = 'PARENT_NOT_ACTIVE_MASTER';
       end if;
       if v_parent.status <> 'active'
-         and ((tg_op = 'INSERT' and new.source <> 'import')
+         and (tg_op = 'INSERT'
               or (tg_op = 'UPDATE' and (new.parent_member_id is distinct from old.parent_member_id
                                         or (new.status = 'active' and old.status <> 'active')))) then
         raise exception using errcode = 'HP422', message = 'PARENT_NOT_ACTIVE_MASTER';
@@ -1745,7 +1980,7 @@ begin
   revoke all on function partner.invitation_send_result(uuid, boolean) from public;
 
   -- 6.2 #7 audit_refusal: one denied row after a command rolled back, with the refused request's actor (no actor
-  -- check). The action is one of the 30 command actions (12.2 and section 10), all listed here so no later file
+  -- check). The action is one of the 29 command actions (12.2 and section 10), all listed here so no later file
   -- replaces this function; the resource type is partner- and the action's noun. partnerMemberId (contract 12.1): for
   -- the three invitation actions identity-api calls as system:auth (open, accept, send-result), the member of the
   -- invitation named as the resource; for another partner.* action, the acting partner's member; left out when there
@@ -1769,8 +2004,7 @@ begin
          'admin.partner.rule.update', 'admin.partner.lead.create', 'admin.partner.lead.update',
          'admin.partner.lead.link', 'admin.partner.lead.unlink', 'admin.partner.transaction.record',
          'admin.partner.adjustment.record', 'admin.partner.payment.record', 'admin.partner.payment.reverse',
-         'admin.partner.agreement.publish', 'admin.partner.agreement.activate', 'admin.partner.settings.update',
-         'admin.partner.import.load')
+         'admin.partner.agreement.publish', 'admin.partner.agreement.activate', 'admin.partner.settings.update')
        or $2 is null or $2 !~ '^[A-Z][A-Z0-9_]{2,63}$' then
       raise exception using errcode = 'HP400', message = 'VALIDATION_FAILED';
     end if;
@@ -2831,8 +3065,8 @@ begin
   $fn$;
   revoke all on function partner.admin_member_update(uuid, jsonb, bigint, text, text) from public;
 
-  -- 6.4 #35 admin_invitation_resend: a new invitation for any member with no account (an imported one's first
-  -- included), to the address the admin route read first. Returns the internal envelope.
+  -- 6.4 #35 admin_invitation_resend: a new invitation for any member with no account, to the address the admin route
+  -- read first. Returns the internal envelope.
   create function partner.admin_invitation_resend(requested_member_id uuid, requested_email text,
     requested_invitation_id uuid, requested_token_hmac text, requested_code_hmac text,
     requested_hmac_key_version text, requested_qa_only boolean, requested_key text, requested_sha256 text)
@@ -3403,7 +3637,7 @@ begin
                             order by constraint_row.conrelid::regclass::text collate "C",
                                      constraint_row.conname collate "C"))
         from pg_constraint constraint_row
-       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6'
+       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from '9ad201d3a8e21824abc3125848bdae50'
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid::regclass::text = any (e2_tables) and not constraint_row.convalidated)
      or (select string_agg(constraint_row.conname || ' ' || constraint_row.confrelid::regclass::text || ' '
@@ -3503,7 +3737,7 @@ begin
       ('partner.agreement_current()', 's', '23820ff08e105ca1555a0cdb7b61d4aa'),
       ('partner.agreement_versions_guard()', 'v', '19bc4b8aacb5d92a5440739d943b5553'),
       ('partner.audit(text,text,text,uuid,jsonb)', 'v', '35b0d86063ec83427be95fb7598d6e46'),
-      ('partner.audit_refusal(text,text,uuid)', 'v', '13866b6abdeda85032919400ec10b00c'),
+      ('partner.audit_refusal(text,text,uuid)', 'v', '6ffb7048a95ddd606406f4913798a376'),
       ('partner.body_sha256(text)', 'i', '4b096d5d002ab8eecf1f112f3e2034f4'),
       ('partner.caller(text,boolean)', 's', 'bf32e01680b2491773ff67dd7d419652'),
       ('partner.command_record(text,text,text,uuid)', 'v', '30bcdd4ff9c7b87aed402e682926e01d'),
@@ -3526,7 +3760,7 @@ begin
       ('partner.member_totals(uuid)', 's', '9693c2a083a9cecc34ff5c2543f2fa18'),
       ('partner.member_update(uuid,jsonb,bigint,text,text)', 'v', '13591e7184ff325ef7b74f15229188b9'),
       ('partner.members_guard()', 'v', 'c5fbe2da2efeaefda3e715dafd7f357c'),
-      ('partner.members_hierarchy()', 'v', 'f35f4c6d2601d433f424d8a84db645be'),
+      ('partner.members_hierarchy()', 'v', '1234f8de54acd85f60974ddf13c7f54a'),
       ('partner.members_list(jsonb,integer,integer)', 's', '890f7a791514e48cb879a06031332458'),
       ('partner.normalize_email(text)', 'i', 'c3ccb6e31143fba0db04c695576824b8'),
       ('partner.override_beneficiary(uuid,date)', 's', 'c07231aa86dbfec2b4d84928231a6090'),
