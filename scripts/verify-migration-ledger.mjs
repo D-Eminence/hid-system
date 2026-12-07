@@ -196,6 +196,9 @@ const acceptedMigrations = new Map([
   // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 (provisional; the next free
   // number when it ships, #258 7480712086), unsigned.
   ['0188_billing_payer.sql', 'd76be522d503b2bd06955af41226afd4b93de92840b0a2da5deea41990d0fb92'],
+  // Billing 2c, the referred-test functions (lane D, #375; owner answers 1, 2 and 6 of 4 December 2026), booked as
+  // 0189 (provisional; the next free number when it ships, #258 7480712086), unsigned.
+  ['0189_billing_referred_tests.sql', 'be5b8253bb7a61721d60d74f44bfe1bb6b0f9324accfc2cf78c9634a312a0503'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
