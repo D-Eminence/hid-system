@@ -13,18 +13,19 @@
 --      tries for about 5 seconds (timed) and refuses with 55P03 "0215: ...
 --      stayed busy for 5 seconds; nothing applied; run the release again at a
 --      quieter time", or at once ("... so it does not wait; ...") when this
---      transaction already holds another file's strong lock; both are the
---      messages the runner's dry run retries, and nothing is applied;
+--      transaction already holds another file's strong lock (SHARE, and
+--      ACCESS EXCLUSIVE); both are the messages the runner's dry run retries,
+--      and nothing is applied;
 --   2. a second run answers "0215: already applied" and changes nothing;
 --   3. 0215 taken away for this transaction (the three bodies back to their
 --      before-md5s by the reverse replacement, the comments back): half
 --      states (one body alone, one edit alone, the comments left) and every
 --      precondition (markers, each body, each pinned helper, SECURITY
 --      DEFINER, search_path, volatility, EXECUTE for PUBLIC, with grant
---      option or for another runtime, the members table's row-level
---      security, policy, triggers and privileges, and, superuser only,
---      another owner and an applier that does not inherit the owner) refuse,
---      nothing applied;
+--      option or for another runtime, the members table's kind check, a
+--      column default, row-level security, policy, triggers and privileges,
+--      and, superuser only, another owner and an applier that does not
+--      inherit the owner) refuse, nothing applied;
 --   4. 0215 applies on the before bodies, taking ACCESS SHARE on the members
 --      table and no other lock on a relation outside the catalogs: the bodies,
 --      settings and comments the migrated database had, the members table
@@ -38,10 +39,12 @@
 --      desk's own side both ways (name and date of birth, sign-in phone,
 --      desk phone, stated Health ID, another facility's unknown record,
 --      an identified record's held phone), the open-case count and records
---      in review on the same side; review at a QA facility seals create_new;
---      the demo facility's create_new refused; the SMS claim closes a sealed
---      QA patient's reminder and never leases it, a real patient's is
---      leased, nothing with the control off;
+--      in review on the same side; review at a QA facility seals create_new,
+--      and its member insert failing fails the decision; the demo facility's
+--      create_new refused, and a demo case counted at no desk; the SMS claim
+--      closes a sealed QA patient's reminder and never leases it, a real
+--      patient's and a demo patient's are leased, nothing with the control
+--      off. The demo cases stand in for rows no command can write today;
 --   6. the callers: EXECUTE for Identity's runtime only, a staff session
 --      refused by the claim, another purpose or no permission refused by the
 --      desk, no runtime privilege on identity.sealed_qa_members; Identity's
@@ -346,6 +349,18 @@ select pg_temp.expect('1e the same while this transaction holds an earlier file'
   'busy refusal: so it does not wait | at once | register before, review before, claim before',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'elapsed_holding' || ' | '
   || :'made_holding');
+-- The mode earlier files take most often in the runner's dry run.
+savepoint holding;
+lock table ehr.appointments in access exclusive mode;
+select extract(epoch from clock_timestamp()) as started \gset
+:run0215
+select pg_temp.elapsed(:started) as elapsed_holding \gset
+select pg_temp.made0215() as made_holding \gset
+rollback to savepoint holding;
+select pg_temp.expect('1e2 the same while this transaction holds an earlier file''s ACCESS EXCLUSIVE lock: 0215 refuses at once',
+  'busy refusal: so it does not wait | at once | register before, review before, claim before',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'elapsed_holding' || ' | '
+  || :'made_holding');
 select public.dblink_exec('qd_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('qd_blocker') as disconnected \gset
 rollback to savepoint s1;
@@ -468,6 +483,16 @@ rollback to savepoint s3;
 select pg_temp.expect('3o identity.sealed_demo_facility and the members'' not-demo trigger function changed: refused',
   pg_temp.refused('functions', 'identity.sealed_demo_facility(uuid), identity.sealed_qa_members_not_demo()'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function('identity.sealed_qa_facility(uuid)', '\mselect\M', 'select /* changed */');
+:run0215
+rollback to savepoint s3;
+select pg_temp.expect('3o2 identity.sealed_qa_facility changed: refused',
+  pg_temp.refused('functions', 'identity.sealed_qa_facility(uuid)'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function('identity.sealed_demo_patient(uuid)', '\mselect\M', 'select /* changed */');
+:run0215
+rollback to savepoint s3;
+select pg_temp.expect('3o3 identity.sealed_demo_patient changed: refused',
+  pg_temp.refused('functions', 'identity.sealed_demo_patient(uuid)'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 alter function identity.review_patient_without_nin(uuid, bigint, text, uuid, text, text, text, text) security invoker;
 :run0215
 rollback to savepoint s3;
@@ -538,6 +563,19 @@ create trigger qadesk_suite_fourth before insert on identity.sealed_qa_members
 :run0215
 rollback to savepoint s3;
 select pg_temp.expect('3zb a fourth trigger on the members table: refused', pg_temp.refused('members'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- 0215 writes ('patient', id) through this table, so its kind check and its columns are pinned too.
+alter table identity.sealed_qa_members drop constraint sealed_qa_members_member_kind_check;
+alter table identity.sealed_qa_members add constraint sealed_qa_members_member_kind_check
+  check (member_kind in ('organization', 'facility', 'account')) not valid;
+:run0215
+rollback to savepoint s3;
+select pg_temp.expect('3zb2 the members'' kind check without ''patient'': refused', pg_temp.refused('members'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+alter table identity.sealed_qa_members alter column recorded_at drop default;
+:run0215
+rollback to savepoint s3;
+select pg_temp.expect('3zb3 the members'' recorded_at without its default: refused', pg_temp.refused('members'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- Another owner, and an applier that neither owns nor inherits the owner (roles the migrator cannot act as: the
 -- superuser pass only).
@@ -1103,6 +1141,30 @@ select pg_temp.expect('5zt the QA approver creates the patient: a sealed QA pati
 select pg_temp.expect('5zu the QA approver links the QA candidate', 'linked_existing/2/QA patient/false',
   pg_temp.review(6, 'qa-review', 'link_existing', 'QP2'));
 select pg_temp.expect('5zv the QA approver rejects', 'rejected/2/no patient/false', pg_temp.review(6, 'qa-review', 'reject'));
+-- Nothing left unsealed by an approver's create_new either: its member insert failing fails the decision. (5f's
+-- refusing trigger went with its savepoint, so it is made again here.)
+reset role;
+savepoint s5_review_seal;
+create function pg_temp.refuse_member() returns trigger language plpgsql as $$
+begin
+  raise exception using errcode = 'P0001', message = 'QADESK_SUITE_MEMBER_REFUSED';
+end
+$$;
+create trigger qadesk_suite_refuse before insert on identity.sealed_qa_members
+  for each row execute function pg_temp.refuse_member();
+\if :qd_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.footprint() as footprint_before \gset
+select pg_temp.expect('5zv2 the member insert refused: the QA approver''s create_new fails, no patient with its Health ID, nothing written',
+  'P0001 QADESK_SUITE_MEMBER_REFUSED | 0 | ' || :'footprint_before',
+  pg_temp.review(6, 'qa-review', 'create_new') || ' | '
+  || pg_temp.patients_with(pg_temp.hid_of('qa-review/create_new')) || ' | ' || pg_temp.footprint());
+reset role;
+rollback to savepoint s5_review_seal;
+\if :qd_as_runtime
+set local role hid_identity_api_runtime;
+\endif
 select pg_temp.expect('5zw a QA case started by an approver (the open QA case above counts too)',
   'review_required/QP2/open 1/name_and_date_of_birth+open_registration/sealedQa true/no patient',
   pg_temp.reg(6, 'qa-review-own', 'Chika', 'Qaonly', '1970-07-07', keep => true));
@@ -1130,6 +1192,13 @@ select pg_temp.footprint() as footprint_before \gset
 select pg_temp.expect('5zza the demo approver''s create_new is refused and creates no patient',
   '42501 NO_NIN_REGISTRATION_SEALED_FACILITY | ' || :'footprint_before',
   pg_temp.review(10, 'demo-case', 'create_new') || ' | ' || pg_temp.footprint());
+-- The demo case is an open registration at no desk: not at a real one, not at a QA one.
+select pg_temp.expect('5zza2 a real desk, the demo case''s name and date of birth: not counted',
+  'approved_new_identity/-/open 0/-/no sealedQa key/real patient',
+  pg_temp.reg(1, 'real-democase', 'Ada', 'Democase', '1982-02-02'));
+select pg_temp.expect('5zza3 a QA desk, the demo case''s name and date of birth: not counted',
+  'approved_new_identity/-/open 0/-/sealedQa true/QA patient',
+  pg_temp.reg(5, 'qa-democase', 'Ada', 'Democase', '1982-02-02'));
 
 -- 5zzb. The SMS claim. Three queued reminders, the oldest first: A (the QA desk's patient at Q1, pending), B (another
 -- QA desk patient at Q1, under a lapsed lease), C (a real desk's patient at R1, pending), each for an appointment
@@ -1228,6 +1297,51 @@ select pg_temp.expect('5zzf a claim of one: the QA patient''s oldest closed unse
   pg_temp.sms_claim(1) || ' | ' || pg_temp.sms_rows());
 select pg_temp.expect('5zzg the next claim of one: the other QA row closed unsent, nothing leased',
   '(none) | A failed:SEALED_QA_PATIENT:-, B failed:SEALED_QA_PATIENT:-, C claimed:-:qadesk-suite-sender',
+  pg_temp.sms_claim(1) || ' | ' || pg_temp.sms_rows());
+-- 5zzh. A demo patient's reminder is leased as before 0215. The demo desk records no contact today; one is written
+-- here as the owner, on the demo case above, to stand in for it: D, for DP1 at the demo facility.
+reset role;
+select pg_temp.as_member(9);
+insert into identity.registration_case_contacts (registration_case_id, facility_id, phone_ciphertext,
+  address_ciphertext, key_version, created_by_account_id, created_by_membership_id)
+values (pg_temp.case_of('demo-case'), pg_temp.uid('e2150000', 42), decode(repeat('11', 40), 'hex'),
+  decode(repeat('22', 60), 'hex'), 'k1', pg_temp.uid('e2150100', 9), pg_temp.uid('e2150300', 9));
+insert into identity.patient_facility_contacts (patient_id, facility_id, registration_case_id, phone_ciphertext,
+  address_ciphertext, key_version, created_by_account_id, created_by_membership_id)
+values (pg_temp.patient_of('DP1'), pg_temp.uid('e2150000', 42), pg_temp.case_of('demo-case'),
+  decode(repeat('11', 40), 'hex'), decode(repeat('22', 60), 'hex'), 'k1', pg_temp.uid('e2150100', 9),
+  pg_temp.uid('e2150300', 9));
+insert into qd_cases values ('demo-case', pg_temp.case_of('demo-case'));
+insert into qd_sms values ('D', 'DP1', 'D', 4, 'pending', '2001-01-01 00:00:04+00');
+insert into ehr.appointments (id, facility_id, organization_id, patient_id, department_code, starts_at, length_minutes,
+  ends_at, appointment_day, visit_type, status, booking_basis, booked_by_account_id, booked_by_membership_id,
+  status_changed_by_membership_id, updated_by_membership_id, reminder_sent_at)
+select pg_temp.uid('e2150700', sms.k), facility.facility, facility.organization, pg_temp.patient_of(sms.patient_label),
+       'general_outpatient', slot.starts, 30, slot.starts + interval '30 minutes',
+       (slot.starts at time zone 'Africa/Lagos')::date, 'follow_up', 'booked', 'own_facility',
+       pg_temp.uid('e2150100', desk.n), pg_temp.uid('e2150300', desk.n), pg_temp.uid('e2150300', desk.n),
+       pg_temp.uid('e2150300', desk.n), clock_timestamp() - interval '1 hour'
+  from qd_sms sms
+  join qd_facilities facility on facility.label = sms.facility_label
+  join qd_members desk on desk.facility_label = sms.facility_label and desk.role_code = 'receptionist'
+  cross join (select date_trunc('hour', clock_timestamp()) + interval '3 hours' as starts) slot
+ where sms.label = 'D';
+insert into ehr.appointment_sms_outbox (id, appointment_id, facility_id, patient_id, contact_id, created_at, state,
+  attempt_count)
+select pg_temp.uid('e2150800', sms.k), pg_temp.uid('e2150700', sms.k), facility.facility,
+       pg_temp.patient_of(sms.patient_label),
+       (select facility_contact.id from identity.patient_facility_contacts facility_contact
+         where facility_contact.patient_id = pg_temp.patient_of(sms.patient_label)
+           and facility_contact.facility_id = facility.facility),
+       sms.created, sms.state, 0
+  from qd_sms sms join qd_facilities facility on facility.label = sms.facility_label
+ where sms.label = 'D';
+\if :qd_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.expect('5zzh the next claim of one: the demo patient''s reminder leased, as before 0215',
+  'demo-case at QA desk suite clinic D | A failed:SEALED_QA_PATIENT:-, B failed:SEALED_QA_PATIENT:-, '
+  || 'C claimed:-:qadesk-suite-sender, D claimed:-:qadesk-suite-sender',
   pg_temp.sms_claim(1) || ' | ' || pg_temp.sms_rows());
 
 -- 6. The callers.
