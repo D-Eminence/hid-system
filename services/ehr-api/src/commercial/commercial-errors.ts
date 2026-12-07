@@ -39,6 +39,8 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   PAYER_LOCKED: [409, 'Money was recorded on this bill, so who pays it cannot change now.'],
   // 0188: the referring facility pays only a bill for a test it referred here (one referrer on the bill).
   PAYER_NOT_REFERRED: [409, 'Only a bill for a referred test can be paid by the facility that referred it.'],
+  // 0188: lines that join a visit's open bill never change its payer; another payer is refused, nothing added.
+  PAYER_DIFFERS: [409, 'This visit\'s bill has another payer. Leave the payer out, or change who pays that bill first.'],
   LINE_CANCEL_BELOW_PAID: [409, 'More has been paid than the bill would total. Cancel a payment first.'],
   BILL_NOT_A_COUNTER_SALE: [409, 'Only a counter sale can be put on a Health ID or handed over here.'],
   TILL_DAY_NOT_OPEN: [409, 'Open your day first.'],

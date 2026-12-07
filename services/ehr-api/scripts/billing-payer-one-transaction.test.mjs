@@ -99,7 +99,7 @@ test('0188 run by plain psql outside one transaction refuses at each step and le
                         where attribute.attrelid = 'commercial.bills'::regclass and not attribute.attisdropped
                           and attribute.attname like 'payer\\_%'), 'none') as columns,
              coalesce(to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')::text, 'none') as command,
-             coalesce(to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)')::text, 'none') as helper,
+             coalesce(to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)')::text, 'none') as helper,
              (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'commercial.bill_json(uuid)'::regprocedure) as json,
              (select md5(proc.prosrc) from pg_proc proc
                where proc.oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure) as create,
@@ -128,7 +128,7 @@ test('0188 run by plain psql outside one transaction refuses at each step and le
     assert.deepEqual(plain.errors, [outside, outside, outside, outside,
       `${number}: not as this file makes them: the payer columns of commercial.bills; the constraints (bills_payer_ck, `
         + 'bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), '
-        + 'commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid), '
+        + 'commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), '
         + 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions\' signatures']);
     assert.deepEqual(await state(), untouched);
 
@@ -147,8 +147,8 @@ test('0188 run by plain psql outside one transaction refuses at each step and le
     assert.deepEqual([applied.columns, applied.command, applied.helper, applied.json, applied.create, applied.bills_file,
       applied.ledger],
     ['payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference',
-      'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'commercial.bill_payer_put(uuid,jsonb,uuid)',
-      '6928d6d97b4ab265adc493077226ec53', '427bff10305a9ea940e6fe83d67dbb32', untouched.bills_file, files.length]);
+      'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)',
+      '6928d6d97b4ab265adc493077226ec53', '3182ca30ad2b806073d02d360222f3c6', untouched.bills_file, files.length]);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {

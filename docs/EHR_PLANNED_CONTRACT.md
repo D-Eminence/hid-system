@@ -5418,7 +5418,7 @@ The built page's `Bill` shape (POC section 3), with these additions and one wide
 - `lines`: 1-50, each an active item of this facility, `quantity` a whole number 1-10,000.
 - An anonymous `pharmacy` bill is a counter sale. It never takes a prescription-only medicine (422 `PRESCRIPTION_REQUIRED`): those are sold through `POST /pharmacy/walk-in-orders` with the outside prescriber (section 8).
 - An anonymous `lab` bill is a walk-in lab bill: `counter: false`, the name only, no hand-over, and it cannot be put on a Health ID (`BILL_NOT_A_COUNTER_SALE`).
-- `payer` (optional, 0188): who pays, in the shape of **Who pays** below. Absent or `null`, the patient pays, as before. A payer that is refused refuses the whole request: no bill is made and no line added. When the lines join a visit's open bill (`merged: true`), the payer is that bill's, under the same rules (`PAYER_LOCKED` once anything is paid on it).
+- `payer` (optional, 0188): who pays a new bill, in the shape of **Who pays** below. Absent or `null`, the patient pays, as before. A payer that is refused refuses the whole request: no bill is made and no line added. Lines that join a visit's open bill (`merged: true`) never change its payer: the same payer, or none, goes on; another is 409 `PAYER_DIFFERS` and no line is added, paid or not (change it with `POST .../payer` first, while nothing is paid).
 
 **Add a line** (`POST .../lines`): `{ "catalogueItemId", "quantity", "note" (optional, up to 200), "expectedVersion" }`. Not on a `void` bill. On a counter sale: never after its hand-over (409 `ALREADY_HANDED_OVER`: the goods have gone, and the new line could never be handed over), and never a prescription-only medicine (422 `PRESCRIPTION_REQUIRED`).
 
@@ -5577,6 +5577,7 @@ Messages are what the screen shows. None says "permission".
 | 409 | `BILL_HAS_PAYMENTS` | "This bill has payments. Cancel them first." |
 | 409 | `PAYER_LOCKED` | "Money was recorded on this bill, so who pays it cannot change now." (0188) |
 | 409 | `PAYER_NOT_REFERRED` | "Only a bill for a referred test can be paid by the facility that referred it." (0188) |
+| 409 | `PAYER_DIFFERS` | "This visit's bill has another payer. Leave the payer out, or change who pays that bill first." (0188: more lines for a visit's open bill named another payer) |
 | 409 | `LINE_CANCEL_BELOW_PAID` | "More has been paid than the bill would total. Cancel a payment first." |
 | 409 | `BILL_NOT_A_COUNTER_SALE` | "Only a counter sale can be put on a Health ID or handed over here." |
 | 409 | `TILL_DAY_NOT_OPEN` / `SHIFT_ALREADY_OPEN` / `TILL_DAY_OPEN` | "Open your day first." / "A day is already open here." / "Close the open day first." |

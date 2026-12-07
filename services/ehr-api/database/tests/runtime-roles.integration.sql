@@ -930,7 +930,7 @@ declare
     'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
     'hid_schema_test_runtime'];
   command_signature constant text := 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
-  helper_signature constant text := 'commercial.bill_payer_put(uuid,jsonb,uuid)';
+  helper_signature constant text := 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)';
   expected_names constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
   grantee_names text[];
   role_name text;

@@ -2334,4 +2334,4 @@ revoke all on function ehr.lab_request_group_fixed() from public;
 grant execute on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text)
   to hid_ehr_runtime, hid_schema_test_runtime;
 revoke all on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text),
-  commercial.bill_payer_put(uuid, jsonb, uuid) from public;
+  commercial.bill_payer_put(uuid, jsonb, uuid, boolean) from public;

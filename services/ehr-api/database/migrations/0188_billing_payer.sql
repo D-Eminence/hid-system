@@ -52,9 +52,9 @@
 --    No index: the two keys are never deleted from (facilities and HMOs are
 --    deactivated, not deleted), and nothing searches bills by payer yet.
 -- P2 commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb,
---    member_value uuid) returns void, the owner's helper (no runtime may
---    execute it, as 0159's bill_defer_put): sets the payer of a bill its
---    caller holds locked. The payer as the request names it:
+--    member_value uuid, merging boolean) returns void, the owner's helper
+--    (no runtime may execute it, as 0159's bill_defer_put): sets the payer
+--    of a bill its caller holds locked. The payer as the request names it:
 --    {"kind": "patient"}; {"kind": "referring_facility"}, with an optional
 --    "facilityId" that must match; {"kind": "hmo", "hmoId": ..., "reference":
 --    ...}; any other key or shape is HB400 VALIDATION_FAILED (field payer).
@@ -67,9 +67,12 @@
 --    such a line, so the referring facility is refused everywhere; it opens
 --    with 0189, which needs no change here. The HMO must be one of the bill's
 --    facility's active HMOs, else HB404 HMO_NOT_FOUND. A void bill: HB409
---    BILL_VOID. The same payer again writes nothing. Otherwise, once any
---    payment (any method, a waiver too, any status, a voided one too) is on
---    the bill: HB409 PAYER_LOCKED ("can change only while nothing is paid";
+--    BILL_VOID. The same payer again writes nothing. Called with merging
+--    (bill_create adding lines to a visit's open bill), any other payer is
+--    HB409 PAYER_DIFFERS: that bill keeps its payer, which only P3 changes.
+--    Otherwise, once any payment (any method, a waiver too, any status, a
+--    voided one too) is on the bill: HB409 PAYER_LOCKED ("can change only
+--    while nothing is paid";
 --    every payment prints a receipt, which names the payer, and a voided
 --    one's was printed). An HMO cover, live or cancelled, does not lock it:
 --    a cover is the HMO's approval, not money paid, and prints no receipt, so
@@ -106,11 +109,13 @@
 --    is staff data at the billing facility (Ola's privacy call); it is read
 --    from identity.facilities, which has no row security.
 -- P5 commercial.bill_create(jsonb, text, text) (0159) takes an optional
---    "payer" in the same shape: after its lines, P2 sets it (so a payer that
---    is refused refuses the whole bill, nothing made). With no payer, or
---    null, the bill's payer is the patient (the default), as today. A bill
---    merged into a visit's open bill sets that bill's payer, under the same
---    rules (PAYER_LOCKED once anything is paid).
+--    "payer" in the same shape: after its lines, P2 sets it on a new bill
+--    (so a payer that is refused refuses the whole request, nothing made).
+--    With no payer, or null, the bill's payer is the patient (the default),
+--    as today. Lines that join a visit's open bill (merged: true) never
+--    change its payer: P2 runs with merging, so the same payer goes on and
+--    any other is HB409 PAYER_DIFFERS, nothing added (the whole request
+--    fails); POST .../payer is the one way to change it.
 -- P4 and P5 are made as 0157 makes its role functions and 0186 its two
 -- bodies: each body is recreated from its current definition
 -- (pg_get_functiondef) with one insertion and nothing else, each md5 pinned
@@ -222,9 +227,10 @@
 --         'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name, 'reference', bill.payer_hmo_reference)
 --                   from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
 --       $fragment$;
---     create_fragment constant text := $fragment$  -- The payer, when the request names one; otherwise the patient (the column's default).
+--     create_fragment constant text := $fragment$  -- The payer, when the request names one: a new bill takes it (else the patient, the column's default);
+--     -- a visit's open bill keeps its own, and another payer is refused (PAYER_DIFFERS), nothing added.
 --     if coalesce(requested->'payer', 'null'::jsonb) <> 'null'::jsonb then
---       perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id);
+--       perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id, merged);
 --     end if;
 --   $fragment$;
 --   begin
@@ -237,7 +243,7 @@
 --       raise exception using errcode = '55000', message = 'undo 0188: a body is not as 0159 made it; nothing changed';
 --     end if;
 --     drop function commercial.bill_payer_set(uuid, jsonb, bigint, text, text);
---     drop function commercial.bill_payer_put(uuid, jsonb, uuid);
+--     drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
 --     alter table commercial.bills drop column payer_kind, drop column payer_facility_id, drop column payer_hmo_id,
 --       drop column payer_hmo_reference;
 --   end
@@ -455,10 +461,10 @@ begin
   -- B3. The four bodies exactly, with their owner, language, volatility, SECURITY DEFINER and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('commercial.bill_payer_put(uuid,jsonb,uuid)', '4146515ad0db1f8668e2234b78661dfe', 'plpgsql', 'v', false),
-      ('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', '8dbf53e2676f87e4e8584dc03967285d', 'plpgsql', 'v', true),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'e994add972caf5283a5fb0d206b2307b', 'plpgsql', 'v', false),
+      ('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', '4cdf441b1b5804da1faec4d9c54bb59d', 'plpgsql', 'v', true),
       ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53', 'sql', 's', false),
-      ('commercial.bill_create(jsonb,text,text)', '427bff10305a9ea940e6fe83d67dbb32', 'plpgsql', 'v', true)
+      ('commercial.bill_create(jsonb,text,text)', '3182ca30ad2b806073d02d360222f3c6', 'plpgsql', 'v', true)
     ) expected(signature, body_md5, language_name, volatility, definer)
    where not exists (select 1 from pg_proc proc
                       where proc.oid = to_regprocedure(expected.signature)
@@ -472,9 +478,9 @@ begin
   end if;
   -- B4. The two new functions' signatures as made.
   if not exists (select 1 from pg_proc proc
-                  where proc.oid = to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)')
+                  where proc.oid = to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)')
                     and proc.prorettype = 'void'::regtype and not proc.proretset and proc.prokind = 'f'
-                    and proc.proargnames = array['requested_bill', 'requested_payer', 'member_value'])
+                    and proc.proargnames = array['requested_bill', 'requested_payer', 'member_value', 'merging'])
      or not exists (select 1 from pg_proc proc
                      where proc.oid = to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')
                        and proc.prorettype = 'jsonb'::regtype and not proc.proretset and proc.prokind = 'f'
@@ -488,7 +494,7 @@ begin
   select string_agg(distinct listed.signature, ', ') into mismatch
     from (select proc.oid::regprocedure::text as signature
             from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-           where proc.oid in (to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)'),
+           where proc.oid in (to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)'),
                               to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)'),
                               to_regprocedure('commercial.bill_json(uuid)'),
                               to_regprocedure('commercial.bill_create(jsonb,text,text)'))
@@ -570,7 +576,7 @@ as $rest$
        from pg_proc proc
       where proc.pronamespace = 'commercial'::regnamespace
         and proc.oid::regprocedure::text not in ('commercial.bill_json(uuid)',
-          'commercial.bill_create(jsonb,text,text)', 'commercial.bill_payer_put(uuid,jsonb,uuid)',
+          'commercial.bill_create(jsonb,text,text)', 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)',
           'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)'))))
 $rest$;
 
@@ -602,12 +608,12 @@ begin
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid = 'commercial.bills'::regclass
                    and constraint_row.conname in ('bills_payer_ck', 'bills_payer_facility_fk', 'bills_payer_hmo_fk'))
-     or to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)') is not null
+     or to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)') is not null
      or to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)') is not null
      or (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'commercial.bill_json(uuid)'::regprocedure)
         = '6928d6d97b4ab265adc493077226ec53'
      or (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'commercial.bill_create(jsonb,text,text)'::regprocedure)
-        = '427bff10305a9ea940e6fe83d67dbb32' then
+        = '3182ca30ad2b806073d02d360222f3c6' then
     mismatch := pg_temp.billing_payer_0188_differs();
     if mismatch is null then
       raise exception using errcode = '55000', message = '0188: already applied';
@@ -765,7 +771,8 @@ begin
         || 'nothing applied';
   end if;
   execute $create$
-create function commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb, member_value uuid)
+create function commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb, member_value uuid,
+  merging boolean)
 returns void
 language plpgsql
 set search_path = pg_catalog, pg_temp
@@ -839,6 +846,11 @@ begin
      is not distinct from (kind_value, facility_value, hmo_value, reference_value) then
     return;
   end if;
+  -- Lines that join a visit's open bill (bill_create, merging) never change its payer: another payer is refused, and
+  -- the caller's whole request with it (POST .../payer is the one way to change it).
+  if merging then
+    raise exception using errcode = 'HB409', message = 'PAYER_DIFFERS';
+  end if;
   -- Only while nothing is paid: no payment of any method or status (a waiver and a voided one too) on the bill. An HMO
   -- cover is not money paid and prints no receipt, so it does not lock it. Every payment is written with the bill's
   -- row locked and updated in its transaction, so under the caller's lock none can be in flight.
@@ -873,13 +885,13 @@ begin
     return commercial.bill_json(replay.resource_id) || jsonb_build_object('replayed', true);
   end if;
   perform commercial.bill_lock(requested_bill, actor.facility_id, expected_version);
-  perform commercial.bill_payer_put(requested_bill, requested, actor.membership_id);
+  perform commercial.bill_payer_put(requested_bill, requested, actor.membership_id, false);
   perform commercial.command_record(requested_key, requested_sha256, 'bill.payer-set', requested_bill);
   return commercial.bill_json(requested_bill);
 end
 $$
 $create$;
-  execute 'revoke all on function commercial.bill_payer_put(uuid, jsonb, uuid), '
+  execute 'revoke all on function commercial.bill_payer_put(uuid, jsonb, uuid, boolean), '
     || 'commercial.bill_payer_set(uuid, jsonb, bigint, text, text) from public';
   foreach runtime_role in array array['hid_ehr_runtime', 'hid_schema_test_runtime'] loop
     if exists (select 1 from pg_roles where rolname = runtime_role) then
@@ -887,8 +899,8 @@ $create$;
         runtime_role);
     end if;
   end loop;
-  execute $comment$comment on function commercial.bill_payer_put(uuid, jsonb, uuid) is
-  '0188 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment (a waiver or a voided one too) is on the bill; an HMO cover does not lock it. Audited as commercial.bill.payer-set. Owner only.'$comment$;
+  execute $comment$comment on function commercial.bill_payer_put(uuid, jsonb, uuid, boolean) is
+  '0188 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment (a waiver or a voided one too) is on the bill; an HMO cover does not lock it. With merging (bill_create adding lines to a visit''s open bill), any other payer is refused PAYER_DIFFERS. Audited as commercial.bill.payer-set. Owner only.'$comment$;
   execute $comment$comment on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text) is
   '0188 (billing 2c, the payer): POST /commercial/bills/:billId/payer for a member with billing.bill.create at the bill''s facility; answers the bill.'$comment$;
 end
@@ -905,9 +917,10 @@ declare
       'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name, 'reference', bill.payer_hmo_reference)
                 from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
     $fragment$;
-  create_fragment constant text := $fragment$  -- The payer, when the request names one; otherwise the patient (the column's default).
+  create_fragment constant text := $fragment$  -- The payer, when the request names one: a new bill takes it (else the patient, the column's default);
+  -- a visit's open bill keeps its own, and another payer is refused (PAYER_DIFFERS), nothing added.
   if coalesce(requested->'payer', 'null'::jsonb) <> 'null'::jsonb then
-    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id);
+    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id, merged);
   end if;
 $fragment$;
   entries constant text[][] := array[

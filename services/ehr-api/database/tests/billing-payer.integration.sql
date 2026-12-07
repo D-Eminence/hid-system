@@ -43,8 +43,10 @@
 --      version, a void bill and a reused key are refused as BILL-1 refuses
 --      them, and a replay answers the same; POST /commercial/bills takes a
 --      payer (an HMO, or null for the patient), refuses a malformed or
---      unreferred one with no bill made, and a merged visit bill with a
---      payment refuses a new payer; the read and the list name the payer.
+--      unreferred one with no bill made, and lines that join a visit's open
+--      bill never change its payer (the same one or none goes on; another is
+--      PAYER_DIFFERS, paid or not, no line added); the read and the list name
+--      the payer.
 --   D. The file as written: back to the state before 0188 with the header's
 --      undo, word for word (dry-run-attempts.test.mjs compares them), which
 --      gives back 0159's bodies, drops the two functions and the columns, and
@@ -108,7 +110,7 @@ create function pg_temp.made() returns text language sql stable as $f$
                              where attribute.attrelid = 'commercial.bills'::regclass and not attribute.attisdropped
                                and attribute.attname like 'payer\_%'), 'none'),
     'put ' || coalesce((select md5(proc.prosrc) from pg_proc proc
-                         where proc.oid = to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)')), 'none'),
+                         where proc.oid = to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)')), 'none'),
     'set ' || coalesce((select md5(proc.prosrc) from pg_proc proc
                          where proc.oid = to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')), 'none'),
     'json ' || (select md5(proc.prosrc) from pg_proc proc where proc.oid = 'commercial.bill_json(uuid)'::regprocedure),
@@ -117,9 +119,9 @@ create function pg_temp.made() returns text language sql stable as $f$
 $f$;
 select 'columns none | put none | set none | json 46b9c6cb4f4bb67c4cfdae60ac6b0786 | create 665dc20070909425d73c65a2825e46b2'
          as b188_before,
-       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put 4146515ad0db1f8668e2234b78661dfe | '
-         || 'set 8dbf53e2676f87e4e8584dc03967285d | json 6928d6d97b4ab265adc493077226ec53 | '
-         || 'create 427bff10305a9ea940e6fe83d67dbb32' as b188_after \gset
+       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put e994add972caf5283a5fb0d206b2307b | '
+         || 'set 4cdf441b1b5804da1faec4d9c54bb59d | json 6928d6d97b4ab265adc493077226ec53 | '
+         || 'create 3182ca30ad2b806073d02d360222f3c6' as b188_after \gset
 select pg_get_userbyid(namespace.nspowner) as b188_owner,
        (select role_row.rolsuper from pg_roles role_row where role_row.oid = namespace.nspowner) as b188_owner_super,
        pg_get_userbyid(namespace.nspowner) = session_user as b188_owner_is_session
@@ -265,14 +267,14 @@ select pg_temp.check_case('B2 the CHECK that ties the columns to the kind, and t
     where constraint_row.conrelid = 'commercial.bills'::regclass and constraint_row.conname like 'bills\_payer\_%'));
 select pg_temp.check_case('B3 the two new functions as made: body, plpgsql, VOLATILE, SECURITY DEFINER for the command '
   || 'only, search_path, the commercial owner''s, signature',
-  'commercial.bill_payer_put(uuid,jsonb,uuid) 4146515ad0db1f8668e2234b78661dfe plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value}; '
-  || 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text) 8dbf53e2676f87e4e8584dc03967285d plpgsql v t {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill,requested,expected_version,requested_key,requested_sha256}',
+  'commercial.bill_payer_put(uuid,jsonb,uuid,boolean) e994add972caf5283a5fb0d206b2307b plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value,merging}; '
+  || 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text) 4cdf441b1b5804da1faec4d9c54bb59d plpgsql v t {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill,requested,expected_version,requested_key,requested_sha256}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
             proc.proowner = (select nspowner from pg_namespace where nspname = 'commercial'), proc.prorettype::regtype,
             proc.proargnames), '; ' order by proc.oid::regprocedure::text)
      from pg_proc proc join pg_language language_row on language_row.oid = proc.prolang
-    where proc.oid in (to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid)'),
+    where proc.oid in (to_regprocedure('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)'),
                        to_regprocedure('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)'))));
 -- The runtimes that may execute a function, directly or through membership (never the owner's own roles).
 create function pg_temp.executors(signature text) returns text language sql stable as $f$
@@ -301,8 +303,8 @@ select pg_temp.check_case('B4 the grants: the command to the EHR and schema test
   'set: ' || pg_temp.grantees('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')
   || ' | set as create: ' || (pg_temp.executors('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')
                               = pg_temp.executors('commercial.bill_create(jsonb,text,text)'))::text
-  || ' | put: ' || pg_temp.grantees('commercial.bill_payer_put(uuid,jsonb,uuid)') || ' / '
-  || split_part(pg_temp.executors('commercial.bill_payer_put(uuid,jsonb,uuid)'), ' / ', 1)
+  || ' | put: ' || pg_temp.grantees('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)') || ' / '
+  || split_part(pg_temp.executors('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)'), ' / ', 1)
   || ' | create: ' || pg_temp.grantees('commercial.bill_create(jsonb,text,text)')
   || ' | json: ' || pg_temp.grantees('commercial.bill_json(uuid)'));
 select pg_temp.check_case('B5 bill_json and bill_create: each 0159''s body with exactly one insertion and nothing else, '
@@ -319,9 +321,10 @@ select pg_temp.check_case('B5 bill_json and bill_create: each 0159''s body with 
      from pg_proc proc join pg_language language_row on language_row.oid = proc.prolang
     where proc.oid = 'commercial.bill_json(uuid)'::regprocedure)
   || ' | ' ||
-  (select format('%s %s %s %s %s %s', md5(replace(proc.prosrc, $fragment$  -- The payer, when the request names one; otherwise the patient (the column's default).
+  (select format('%s %s %s %s %s %s', md5(replace(proc.prosrc, $fragment$  -- The payer, when the request names one: a new bill takes it (else the patient, the column's default);
+  -- a visit's open bill keeps its own, and another payer is refused (PAYER_DIFFERS), nothing added.
   if coalesce(requested->'payer', 'null'::jsonb) <> 'null'::jsonb then
-    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id);
+    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id, merged);
   end if;
 $fragment$, '')), language_row.lanname, proc.provolatile, proc.prosecdef,
             proc.proconfig = array['search_path=pg_catalog, pg_temp'], (length(proc.prosrc) - length(replace(proc.prosrc,
@@ -739,7 +742,9 @@ select pg_temp.check_case('C11 a malformed payer, an inactive HMO or the referri
   || ' | ' || pg_temp.walk_in('c11e', 12, :'b188_item', '{"kind": "referring_facility"}') || ' | '
   || ((select count(*) from commercial.bills where facility_id = 'b1880002-0000-4000-8000-000000000001')
       - :b188_bills_before)::text);
--- The visit's bill: made with a payer, paid, then a further bill for the same visit (merged) cannot change the payer.
+-- The visit's bill, made with a payer. Lines that join it later (merged) never change its payer: the same payer, or
+-- none, goes on; another is refused PAYER_DIFFERS, whether or not anything is paid, and no line is added (POST
+-- .../payer is the one way to change it).
 create function pg_temp.visit_bill(label text, payer text default null) returns text language sql as $f$
   select pg_temp.ehr(label, 12, format('select commercial.bill_create(%L, %L, %L)',
     jsonb_build_object('source', 'visit', 'patient', jsonb_build_object('visitQueueEntryId', 'b1880007-0000-4000-8000-000000000001'),
@@ -747,13 +752,28 @@ create function pg_temp.visit_bill(label text, payer text default null) returns 
     || case when payer is null then '{}'::jsonb else jsonb_build_object('payer', payer::jsonb) end,
     pg_temp.k(label), pg_temp.h(label)))
 $f$;
-select pg_temp.check_case('C11 a visit''s bill made with an HMO payer, paid; a merged bill keeps it, and a new payer is '
-  || 'refused PAYER_LOCKED with no line added',
-  'ok hmo Adaeze Payerone | ok | ok true hmo 2 | HB409 PAYER_LOCKED 2',
+select pg_temp.check_case('C11 a visit''s bill made with an HMO payer names it, with one audit row',
+  format('ok hmo Adaeze Payerone | 1 patient>hmo %s/- staff', :'b188_hmo'),
   pg_temp.visit_bill('c11f', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0011"}', :'b188_hmo'))
   || ' ' || (pg_temp.v('c11f')->'bill'->'payer'->>'kind') || ' ' || (pg_temp.v('c11f')->'bill'->>'displayName')
-  || ' | ' || pg_temp.ehr('c11f:paid', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":500000}', %s, %L, %L)$s$,
-       pg_temp.v('c11f')->'bill'->>'id', pg_temp.v('c11f')->'bill'->>'version', pg_temp.k('c11f:paid'), pg_temp.h('c11f:paid')))
+  || ' | ' || pg_temp.payer_audits(pg_temp.v('c11f')->'bill'->>'id'));
+select pg_temp.check_case('C11 more lines for the visit naming another payer, nothing paid yet: PAYER_DIFFERS, no line '
+  || 'added, the payer and its audit rows as they were',
+  format('HB409 PAYER_DIFFERS | 1 | hmo - %s NHIA/PAY/0011 | 1', :'b188_hmo'),
+  pg_temp.visit_bill('c11u', '{"kind": "patient"}') || ' | ' || pg_temp.line_count(pg_temp.v('c11f')->'bill'->>'id')
+  || ' | ' || pg_temp.payer_columns(pg_temp.v('c11f')->'bill'->>'id')
+  || ' | ' || split_part(pg_temp.payer_audits(pg_temp.v('c11f')->'bill'->>'id'), ' ', 1));
+select pg_temp.check_case('C11 more lines for the visit naming the same payer: merged, the payer kept, no audit row',
+  'ok true hmo 2 | 1',
+  pg_temp.visit_bill('c11s', format('{"kind": "hmo", "hmoId": "%s", "reference": " NHIA/PAY/0011 "}', :'b188_hmo'))
+  || ' ' || (pg_temp.v('c11s')->>'merged') || ' ' || (pg_temp.v('c11s')->'bill'->'payer'->>'kind') || ' '
+  || jsonb_array_length(pg_temp.v('c11s')->'bill'->'lines')
+  || ' | ' || split_part(pg_temp.payer_audits(pg_temp.v('c11f')->'bill'->>'id'), ' ', 1));
+select pg_temp.check_case('C11 once paid: more lines with no payer keep it; naming another is still PAYER_DIFFERS (not '
+  || 'PAYER_LOCKED), no line added',
+  'ok | ok true hmo 3 | HB409 PAYER_DIFFERS 3',
+  pg_temp.ehr('c11f:paid', 13, format($s$select commercial.payment_record(%L, '{"method":"cash","amountKobo":500000}', %s, %L, %L)$s$,
+       pg_temp.v('c11s')->'bill'->>'id', pg_temp.v('c11s')->'bill'->>'version', pg_temp.k('c11f:paid'), pg_temp.h('c11f:paid')))
   || ' | ' || pg_temp.visit_bill('c11g') || ' ' || (pg_temp.v('c11g')->>'merged') || ' '
   || (pg_temp.v('c11g')->'bill'->'payer'->>'kind') || ' ' || jsonb_array_length(pg_temp.v('c11g')->'bill'->'lines')
   || ' | ' || pg_temp.visit_bill('c11h', '{"kind": "patient"}') || ' '
@@ -770,7 +790,7 @@ select pg_temp.check_case('C13 the Pharmacy and Lab runtimes cannot set a payer'
   has_function_privilege('hid_ehr_runtime', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'EXECUTE')::text
   || ' ' || has_function_privilege('hid_pharmacy_runtime', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'EXECUTE')::text
   || ' ' || has_function_privilege('hid_lab_runtime', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', 'EXECUTE')::text
-  || ' ' || has_function_privilege('hid_ehr_runtime', 'commercial.bill_payer_put(uuid,jsonb,uuid)', 'EXECUTE')::text);
+  || ' ' || has_function_privilege('hid_ehr_runtime', 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'EXECUTE')::text);
 
 -- D. The file as written. Back to the state before 0188 for this transaction with the header's undo, as the owner of
 -- schema commercial; then the preconditions, the apply and the re-runs. Rolled back.
@@ -837,7 +857,7 @@ create function pg_temp.commercial_rest() returns text language sql stable as $f
        from pg_proc proc
       where proc.pronamespace = 'commercial'::regnamespace
         and proc.oid::regprocedure::text not in ('commercial.bill_json(uuid)', 'commercial.bill_create(jsonb,text,text)',
-          'commercial.bill_payer_put(uuid,jsonb,uuid)', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')),
+          'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)')),
     pg_temp.commercial_rows()))
 $f$;
 \set b188_d '[]'
@@ -859,9 +879,10 @@ declare
       'hmo', (select jsonb_build_object('id', payer_hmo.id, 'name', payer_hmo.name, 'reference', bill.payer_hmo_reference)
                 from commercial.facility_hmos payer_hmo where payer_hmo.id = bill.payer_hmo_id)),
     $fragment$;
-  create_fragment constant text := $fragment$  -- The payer, when the request names one; otherwise the patient (the column's default).
+  create_fragment constant text := $fragment$  -- The payer, when the request names one: a new bill takes it (else the patient, the column's default);
+  -- a visit's open bill keeps its own, and another payer is refused (PAYER_DIFFERS), nothing added.
   if coalesce(requested->'payer', 'null'::jsonb) <> 'null'::jsonb then
-    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id);
+    perform commercial.bill_payer_put(bill_id, requested->'payer', actor.membership_id, merged);
   end if;
 $fragment$;
 begin
@@ -874,7 +895,7 @@ begin
     raise exception using errcode = '55000', message = 'undo 0188: a body is not as 0159 made it; nothing changed';
   end if;
   drop function commercial.bill_payer_set(uuid, jsonb, bigint, text, text);
-  drop function commercial.bill_payer_put(uuid, jsonb, uuid);
+  drop function commercial.bill_payer_put(uuid, jsonb, uuid, boolean);
   alter table commercial.bills drop column payer_kind, drop column payer_facility_id, drop column payer_hmo_id,
     drop column payer_hmo_reference;
 end
@@ -1066,7 +1087,7 @@ select case when :'b188_owner_is_session' then '00000 applied'
 \set QUIET off
 :refused
 \set b188_name 'D2 half state: a payer column alone'
-\set b188_expected '55000 0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of 0188 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures); not in the reviewed state; nothing applied'
+\set b188_expected '55000 0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of 0188 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
 alter table commercial.bills add column payer_kind text;
@@ -1076,10 +1097,11 @@ alter table commercial.bills add column payer_kind text;
 \set QUIET off
 :refused
 \set b188_name 'D2 half state: another commercial.bill_payer_put alone (PUBLIC may execute it, as CREATE leaves it)'
-\set b188_expected '55000 0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of 0188 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures; the grants (commercial.bill_payer_put(uuid,jsonb,uuid))); not in the reviewed state; nothing applied'
+\set b188_expected '55000 0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of 0188 (the payer columns of commercial.bills; the constraints (bills_payer_ck, bills_payer_facility_fk, bills_payer_hmo_fk); the functions (commercial.bill_create(jsonb,text,text), commercial.bill_json(uuid), commercial.bill_payer_put(uuid,jsonb,uuid,boolean), commercial.bill_payer_set(uuid,jsonb,bigint,text,text)); the new functions'' signatures; the grants (commercial.bill_payer_put(uuid,jsonb,uuid,boolean))); not in the reviewed state; nothing applied'
 :tamper
 :run_as_owner
-create function commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb, member_value uuid) returns void
+create function commercial.bill_payer_put(requested_bill uuid, requested_payer jsonb, member_value uuid,
+  merging boolean) returns void
   language sql set search_path = pg_catalog, pg_temp as $$ select $$;
 \set ON_ERROR_STOP off
 :run0188
@@ -1210,7 +1232,7 @@ set local role :"b188_owner";
 rollback to savepoint second;
 select :'LAST_ERROR_SQLSTATE' || ' ' || :'LAST_ERROR_MESSAGE' as b188_second \gset
 savepoint changed;
-select pg_temp.outcome('grant execute on function commercial.bill_payer_put(uuid, jsonb, uuid) to hid_ehr_runtime')
+select pg_temp.outcome('grant execute on function commercial.bill_payer_put(uuid, jsonb, uuid, boolean) to hid_ehr_runtime')
   as granted \gset
 set local role :"b188_owner";
 \set ON_ERROR_STOP off
@@ -1225,7 +1247,7 @@ select noted->>0, noted->>1, noted->>2 from jsonb_array_elements(:'b188_d'::json
 select pg_temp.check_case('D4 a second run answers already applied', '55000 0188: already applied', :'b188_second');
 select pg_temp.check_case('D4 a run after the helper is granted to a runtime: not in the reviewed state',
   '55000 0188: a payer column, constraint or function, or a body as 0188 leaves it, is there, but not all of 0188 (the '
-  || 'grants (commercial.bill_payer_put(uuid,jsonb,uuid))); not in the reviewed state; nothing applied', :'b188_changed');
+  || 'grants (commercial.bill_payer_put(uuid,jsonb,uuid,boolean))); not in the reviewed state; nothing applied', :'b188_changed');
 select pg_temp.check_case('D the state after the rolled-back runs is the migrated one', :'b188_after', pg_temp.made());
 
 -- The report.

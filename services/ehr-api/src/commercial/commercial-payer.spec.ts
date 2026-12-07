@@ -181,6 +181,17 @@ describe('0188 the payer of a bill', () => {
       expect(calls.map((call) => call.sql)).toEqual([SWITCHED_ON_SQL, FUNCTION_PRESENT_SQL]);
     });
 
+    it('lines for a visit\'s open bill that name another payer: 409 PAYER_DIFFERS in plain words, audited', async () => {
+      const { controller: routes, calls } = controller(databaseError('HB409', 'PAYER_DIFFERS'));
+      const visit = { ...body, source: 'visit', patient: { visitQueueEntryId: billId } };
+      const problem = await problemOf(routes.createBill(request(), { ...visit, payer: { kind: 'patient' } }, key));
+      expect([problem.getStatus(), problem.code]).toEqual([409, 'PAYER_DIFFERS']);
+      expect(problem.message).toBe('This visit\'s bill has another payer. Leave the payer out, or change who pays that '
+        + 'bill first.');
+      expect(calls.at(-1)).toEqual({ sql: AUDIT_REFUSAL_SQL,
+        values: ['commercial.bill.create', 'PAYER_DIFFERS', 'bill', null, 'ehr-api'] });
+    });
+
     it('with no payer, or payer null, calls bill_create as before (no lookup)', async () => {
       for (const extra of [{}, { payer: null }]) {
         const { controller: routes, calls } = controller({ bill, merged: true }, false);

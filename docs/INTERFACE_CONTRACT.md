@@ -14226,9 +14226,13 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   `BILL_NOT_FOUND`; 412 `VERSION_CONFLICT`. The same payer again writes
   nothing. Each change writes one audit row, `commercial.bill.payer-set` (the
   kinds from and to, the facility's or HMO's id, never the reference).
-- `POST /commercial/bills` takes an optional `payer` in the same shape; a
-  refused payer refuses the whole request, no bill made. Lines merged into a
-  visit's open bill set that bill's payer, under the same rules.
+- `POST /commercial/bills` takes an optional `payer` in the same shape for a
+  new bill; a refused payer refuses the whole request, no bill made. Lines that
+  join a visit's open bill (`merged: true`) never change its payer: the same
+  payer, or none, goes on, and another is 409 `PAYER_DIFFERS` ("This visit's
+  bill has another payer. Leave the payer out, or change who pays that bill
+  first."), no line added, paid or not; the payer route is the one way to
+  change it.
 - Nothing else changes: totals, what is due, pay-before, deferral, payments,
   HMO cover, receipt numbers, the hooks and every other route are as before.
 - ehr-api: on a schema without 0188 the payer route, and `POST
@@ -14251,7 +14255,7 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   EXCLUSIVE on `commercial.bills` for its few tens of milliseconds (every
   billing command waits that long) and refuses busy after 5 seconds, nothing
   applied. The runbook's "Before 0188" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (102
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (105
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
