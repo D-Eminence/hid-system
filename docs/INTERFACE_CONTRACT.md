@@ -14137,8 +14137,9 @@ act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
 The role-matrix fixture gains the Cashier and Billing officer columns and the
 four rows (derived: not rows of Akos's table).
 
-Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
-cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (338
+cases, four of them 0189's pay-before for a medicine an HMO pays),
+`services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
 file's precondition, busy and re-run refusals; other lanes' codes and triggers
 first, the Emergency board's and ORD-11's; two sessions paying at once;
 numbers without gaps; a payment while the day closes), ehr-api
@@ -14401,8 +14402,11 @@ names the patient only while the referral is open.
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
 Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (102 cases),
-`services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
-suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
+`services/ehr-api/test/database/patient-billing.integration.sql` (section 10, four cases: a medicine an HMO pays,
+through 0162's dispensing hook, held until the pharmacist, who names the HMO payer, records its cover on the
+medicine's own line), `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and
+that the 0187 and 0188 suites take it out with its own edits),
+`services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)

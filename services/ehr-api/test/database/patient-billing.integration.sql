@@ -42,7 +42,10 @@
 --      pay-before lets the corrected medicine through once it is paid), of
 --      one partly covered by an HMO and of one partly waived (the patient's
 --      money is given back first; cover left over the bill is shown); an
---      anonymous walk-in lab bill;
+--      anonymous walk-in lab bill; and 0189's pay-before for a medicine an
+--      HMO pays (Ola's call 4), through the dispensing hook: held until the
+--      pharmacist, who names the HMO payer, records its cover on the
+--      medicine's own line;
 --  11. refills (0154, or simulated without it): the line bills the first
 --      dispensing only; a refill of a billed work item is refused
 --      REFILL_BILLING_NOT_AVAILABLE and takes no stock; a second dispensing
@@ -1084,6 +1087,55 @@ update commercial.payment_settings set pay_before_pharmacy = false where facilit
 select pg_temp.accept(6, 8);
 select pg_temp.check_case('10 p8''s medicine is on a pharmacy bill', 'pharmacy/30000',
   (select format('%s/%s', source, total_kobo) from commercial.bills where id = pg_temp.bill_of(8)));
+-- 0189 (Ola's call 4 on hid-system#425, 7 December 2026: a medicine whose bill an HMO pays goes ahead once a cover of
+-- that HMO stands on its own live line), end to end: 0162's dispensing hook asks the gate for the pharmacy work item,
+-- and the pharmacist alone (payment is taken at the counter here too, wherePaid both) names the HMO payer and records
+-- its cover. With pay-before on for pharmacy, in a savepoint rolled back at once (p8's bill has no payment yet, so its
+-- payer may change): the patient pays, held; the pharmacist names the HMO payer with a member reference, still held (no
+-- cover); she records that HMO's cover of 1 kobo on the medicine's line, and the dispensing gets past the hook (in a
+-- savepoint of its own); the bill named the patient's again, held; the HMO's again with the cover cancelled by another
+-- officer, held; the pharmacist records the cover again, and the medicine is dispensed.
+savepoint medicine_hmo_cover;
+update commercial.payment_settings set pay_before_pharmacy = true where facility_id = 'b1620000-0000-4000-8000-000000000002';
+select pg_temp.dispense(6, 8, 2) as medicine_hmo_named \gset
+select :'medicine_hmo_named' || ' | ' || pg_temp.ehr('p8-payer-hmo', 3, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+    pg_temp.bill_of(8), format('{"kind": "hmo", "hmoId": "%s", "reference": "MEMBER-P8-0001"}', pg_temp.v('s1')->'hmos'->0->>'id'),
+    pg_temp.k('p8-payer-hmo'), pg_temp.h('p8-payer-hmo'))) as medicine_hmo_named \gset
+select :'medicine_hmo_named' || ' ' || coalesce(pg_temp.v('p8-payer-hmo')->'payer'->>'kind', 'none')
+  || ' | ' || pg_temp.dispense(6, 8, 2) as medicine_hmo_named \gset
+select pg_temp.ehr('p8-cover', 3, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":1,"hmoId":"%s","reference":"APP-P8-1","billLineId":"%s"}', null, '%s', '%s')$s$,
+    pg_temp.bill_of(8), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(8), 'pharmacy'),
+    pg_temp.k('p8-cover'), pg_temp.h('p8-cover'))) as medicine_hmo_cover \gset
+savepoint medicine_hmo_dispensed;
+select :'medicine_hmo_cover' || ' | ' || pg_temp.dispense(6, 8, 2) as medicine_hmo_cover \gset
+rollback to savepoint medicine_hmo_dispensed;
+select pg_temp.ehr('p8-payer-patient', 3, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+    pg_temp.bill_of(8), '{"kind": "patient"}', pg_temp.k('p8-payer-patient'), pg_temp.h('p8-payer-patient')))
+  as medicine_hmo_held \gset
+select :'medicine_hmo_held' || ' ' || coalesce(pg_temp.v('p8-payer-patient')->'payer'->>'kind', 'none')
+  || ' | ' || pg_temp.dispense(6, 8, 2)
+  || ' | ' || pg_temp.ehr('p8-payer-hmo-again', 3, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+    pg_temp.bill_of(8), format('{"kind": "hmo", "hmoId": "%s", "reference": "MEMBER-P8-0001"}', pg_temp.v('s1')->'hmos'->0->>'id'),
+    pg_temp.k('p8-payer-hmo-again'), pg_temp.h('p8-payer-hmo-again')))
+  || ' | ' || pg_temp.ehr('p8-cover-cancel', 9, format($s$select commercial.hmo_cover_cancel('%s', '%s', 'The HMO declined the medicine', null, '%s', '%s')$s$,
+    pg_temp.bill_of(8), (select id from commercial.hmo_covers where bill_id = pg_temp.bill_of(8) and status = 'pending_claim'),
+    pg_temp.k('p8-cover-cancel'), pg_temp.h('p8-cover-cancel')))
+  || ' | ' || pg_temp.dispense(6, 8, 2) as medicine_hmo_held \gset
+select pg_temp.ehr('p8-cover-again', 3, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":1,"hmoId":"%s","reference":"APP-P8-2","billLineId":"%s"}', null, '%s', '%s')$s$,
+    pg_temp.bill_of(8), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(8), 'pharmacy'),
+    pg_temp.k('p8-cover-again'), pg_temp.h('p8-cover-again'))) as medicine_hmo_again \gset
+select :'medicine_hmo_again' || ' | ' || pg_temp.dispense(6, 8, 2) as medicine_hmo_again \gset
+rollback to savepoint medicine_hmo_cover;
+select pg_temp.check_case('10 0189: with pay-before on, p8''s medicine is held while the patient pays, and still held once '
+  || 'the pharmacist names an HMO payer with a member reference (no cover)',
+  'HB409 PAYMENT_REQUIRED | ok hmo | HB409 PAYMENT_REQUIRED', :'medicine_hmo_named');
+select pg_temp.check_case('10 0189: the pharmacist records that HMO''s 1-kobo cover on the medicine''s own line, and 0162''s '
+  || 'dispensing hook lets the medicine through (Ola''s call 4)', 'ok | dispensed', :'medicine_hmo_cover');
+select pg_temp.check_case('10 0189: the bill named the patient''s with the cover on the line: held; the HMO''s again with '
+  || 'the cover cancelled by another officer: held', 'ok patient | HB409 PAYMENT_REQUIRED | ok | ok | HB409 PAYMENT_REQUIRED',
+  :'medicine_hmo_held');
+select pg_temp.check_case('10 0189: the pharmacist records the cover again, and the medicine is dispensed', 'ok | dispensed',
+  :'medicine_hmo_again');
 select pg_temp.check_case('10 the HMO covers 20000', 'ok',
   pg_temp.ehr('x', 2, format($s$select commercial.payment_record('%s', '{"method":"hmo","amountKobo":20000,"hmoId":"%s","reference":"APP-1001","billLineId":"%s"}', null, 'kbillingpay0000001005', repeat('f', 64))$s$,
     pg_temp.bill_of(8), pg_temp.v('s1')->'hmos'->0->>'id', pg_temp.line_of(pg_temp.bill_of(8), 'pharmacy'))));

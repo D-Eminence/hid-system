@@ -116,12 +116,14 @@
 --     standalone laboratory's or pharmacy's default), the lab scientist (or,
 --     for a medicine, the pharmacist) alone can name the HMO payer and record
 --     its cover, with any approval code and any amount from 1 kobo, and so lift
---     pay-before for that work item; the cover is then the trail. Whether a
---     cover must also come from another member than the one who named the
---     payer, or leave nothing of the line for the patient to pay, is left for
---     Ola's sign-off (the suite pins today's answer). A cover of another HMO
---     than the payer does not count. The member reference that naming an HMO
---     payer types (0188, billing.bill.create) never lifts it.
+--     pay-before for that work item; the cover is then the trail (pinned for
+--     the pharmacist, through 0162's dispensing hook, by the patient-billing
+--     suite's section 10). Whether a cover must also come from another member
+--     than the one who named the payer, or leave nothing of the line for the
+--     patient to pay, is left for Ola's sign-off (the suite pins today's
+--     answer). A cover of another HMO than the payer does not count. The
+--     member reference that naming an HMO payer types (0188,
+--     billing.bill.create) never lifts it.
 --   - Any other payer (the patient), and a medicine on a bill the referring
 --     facility pays: as 0162's gate holds them. A medicine with no cover of the
 --     payer HMO on its own line is held as before too, and its clinical way out
@@ -575,7 +577,10 @@
 -- services/ehr-api/database/tests/billing-referred-tests.integration.sql (its
 -- \ir path and every expected text naming 0189); 0188's and 0187's suites
 -- (billing-payer and lab-bill-create: the comments and messages of the blocks
--- that take 0189 out first); ehr-api's comments; and the docs
+-- that take 0189 out first); the patient-billing suite
+-- (services/ehr-api/test/database/patient-billing.integration.sql: the
+-- comment and case names of section 10's medicine an HMO pays); ehr-api's
+-- comments; and the docs
 -- (INTERFACE_CONTRACT.md BILL-1, EHR_PLANNED_CONTRACT.md BILL-1,
 -- MIGRATION_RUNBOOK.md "Before 0189").
 --
