@@ -9,6 +9,14 @@
 --    the attach step's second codes still off the lab role.
 -- B. The migration (0187 run as written, psql \ir, as the runner runs it
 --    inside its transaction, as the owner of auth.role_permissions):
+--    0. run first, on the state before 0187, while this transaction holds
+--       no strong lock (functions only until then: a temporary table would
+--       be one): another session writes auth.role_permissions, and 0187
+--       tries for about 5 seconds, then answers the runner's busy refusal
+--       ("... stayed busy for 5 seconds ..."), nothing applied, no lock
+--       kept; and with identity.staff under DDL in another session (the
+--       last table of the lock step), a third session sees that 0187 holds
+--       none of what an attempt takes between its attempts;
 --    1. back to the state before 0187 for this transaction (the row out, its
 --       audit row out), and 0187 applies again: everything else in the
 --       database is as before (a print of every role, code and other role
@@ -27,9 +35,8 @@
 --       0187's (a trigger);
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds auth.role_permissions as a writer would): at
---       once, "... so it does not wait ...", the runner's busy refusal (the
---       5-second one is proven by the runner in the build, as this
---       transaction always holds its temporary tables' locks).
+--       once, in one attempt, "... so it does not wait ...", the runner's
+--       busy refusal, nothing applied, no lock kept.
 -- C. The data path, through ehr-api's runtime role and the context its
 --    transactions set (commercial.bill_create, bill_line_add,
 --    bill_attach_patient):
@@ -61,9 +68,9 @@
 -- every one. Fixtures are inserted with session_replication_role = replica
 -- (no triggers or foreign-key checks; CHECK constraints still apply).
 
--- dblink is needed for B5's second session. Creating it inside the suite's transaction would lock its objects at
--- ACCESS EXCLUSIVE, so it is created before the transaction (when the server has it and it is not there yet) and
--- dropped again at the end.
+-- dblink is needed for the second sessions of B0 and B5. Creating it inside the suite's transaction would lock its
+-- objects at ACCESS EXCLUSIVE, which 0187 reads as "this transaction holds an earlier migration's locks", so it is
+-- created before the transaction (when the server has it and it is not there yet) and dropped again at the end.
 select exists (select 1 from pg_available_extensions where name = 'dblink') as q187_dblink_available,
        not exists (select 1 from pg_extension where extname = 'dblink') as q187_dblink_create \gset
 \if :q187_dblink_available
@@ -78,18 +85,17 @@ create extension dblink with schema public;
 -- (this suite goes on), and this line turns it on for 0187's own lines (0187 stops at its first error, as the
 -- runner's one transaction does). Each run is followed by "\set ON_ERROR_STOP on" and "\set QUIET off".
 \set run0187 '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\ir ../migrations/0187_lab_bill_create.sql'
+-- The same, with ON_ERROR_ROLLBACK on: psql undoes only the statement that failed, so the cases can read what this
+-- transaction still holds right after a refusal (B0, B5). Followed by "\set ON_ERROR_ROLLBACK off" as well.
+\set run0187kept '\\set QUIET on \\set LAST_ERROR_SQLSTATE 00000 \\set LAST_ERROR_MESSAGE applied \\set ON_ERROR_STOP on \\set ON_ERROR_ROLLBACK on \\ir ../migrations/0187_lab_bill_create.sql'
 
 begin;
+-- As the runner's transaction (apply-migrations.mjs): a wait 0187 does not take NOWAIT ends after 5 seconds, as it
+-- would there, instead of holding the suite.
+set local lock_timeout = '5s';
 
-create temporary table q187_outcomes (seq serial, name text primary key, expected text not null, actual text)
-  on commit drop;
-grant select, insert on q187_outcomes to public;
-grant usage on sequence q187_outcomes_seq_seq to public;
-create temporary table q187_saved (label text primary key, value jsonb) on commit drop;
-create function pg_temp.check_case(case_name text, expected text, actual text) returns void language sql as $f$
-  insert into pg_temp.q187_outcomes (name, expected, actual) values (case_name, expected, coalesce(actual, 'null'))
-$f$;
-grant execute on function pg_temp.check_case(text, text, text) to public;
+-- Functions only until B0 is done: a temporary table or sequence would be a relation this transaction holds at
+-- ACCESS EXCLUSIVE, so 0187 would make one attempt and refuse at once instead of trying for 5 seconds.
 create function pg_temp.run_outcome(sqlstate text, message text) returns text language sql immutable as $f$
   select case when message = 'applied' then 'applied' else sqlstate || ' ' || message end
 $f$;
@@ -117,6 +123,142 @@ begin
   perform set_config('session_replication_role', 'origin', true);
 end
 $f$;
+create function pg_temp.lock_rank(mode text) returns integer language sql immutable as $f$
+  select array_position(array['AccessShareLock', 'RowShareLock', 'RowExclusiveLock', 'ShareUpdateExclusiveLock',
+    'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock'], mode);
+$f$;
+-- The table locks a backend holds, as "relation:mode" pairs.
+create function pg_temp.locks_of(backend integer) returns text language sql as $f$
+  select coalesce(string_agg(lock_row.relation::text || ':' || lock_row.mode, ','), '') from pg_locks lock_row
+   where lock_row.pid = backend and lock_row.locktype = 'relation' and lock_row.granted
+$f$;
+-- The tables (not PostgreSQL's own, not temporary ones) in a list of "relation:mode" pairs, each at its strongest
+-- mode, leaving out the pairs listed in before; 'none' when there are none.
+create function pg_temp.locks_added(now_held text, before text) returns text language sql as $f$
+  select coalesce(string_agg(held.table_name || ' ' || held.strongest, ', ' order by held.table_name collate "C"), 'none')
+    from (select namespace.nspname || '.' || class.relname as table_name,
+                 (array_agg(pair.mode order by pg_temp.lock_rank(pair.mode) desc))[1] as strongest
+            from (select split_part(entry, ':', 1)::oid as relation, split_part(entry, ':', 2) as mode
+                    from unnest(string_to_array(nullif(now_held, ''), ',')) entry
+                   where not (entry = any (string_to_array(before, ',')))) pair
+            join pg_class class on class.oid = pair.relation and class.relkind in ('r', 'p')
+            join pg_namespace namespace on namespace.oid = class.relnamespace
+           where namespace.nspname not in ('pg_catalog', 'information_schema')
+             and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%'
+           group by namespace.nspname, class.relname) held
+$f$;
+-- 0187 runs as the owner of the role table, the role that applies it (the migration login in production).
+select pg_get_userbyid(relowner) as q187_owner from pg_class where oid = 'auth.role_permissions'::regclass \gset
+
+-- B0. The 5-second busy refusal, on the state before 0187, before this transaction holds any strong lock.
+select count(*)::text as q187_b0_strong from pg_locks held
+ where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+   and held.mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock') \gset
+\if :q187_dblink_available
+select public.dblink_connect('q187_blocker',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+-- a. Another session writes role rows (ROW EXCLUSIVE on auth.role_permissions, as an uncommitted role change would):
+-- 0187 tries every 100 ms for about 5 seconds, then the runner's busy refusal; nothing applied, nothing kept.
+savepoint b0;
+select pg_temp.before_0187();
+select pg_temp.locks_of(pg_backend_pid()) as q187_locks \gset
+select public.dblink_exec('q187_blocker', 'begin') as began \gset
+select public.dblink_exec('q187_blocker', 'lock table auth.role_permissions in row exclusive mode') as blocked \gset
+select clock_timestamp() as q187_started \gset
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187kept
+\set ON_ERROR_STOP on
+\set QUIET off
+\set ON_ERROR_ROLLBACK off
+reset role;
+select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+       || case when clock_timestamp() - :'q187_started'::timestamptz >= interval '4.9 seconds' then 'at least 4.9 s'
+               else (clock_timestamp() - :'q187_started'::timestamptz)::text end
+       || ' | ' || pg_temp.locks_added(pg_temp.locks_of(pg_backend_pid()), :'q187_locks') || ' | ' || pg_temp.made()
+         as q187_b0a \gset
+rollback to savepoint b0;
+select public.dblink_exec('q187_blocker', 'rollback') as ended \gset
+-- b. Another session runs DDL on identity.staff (ACCESS EXCLUSIVE), the last table of the lock step, so each attempt
+-- takes every lock before it and then fails: a third session samples this transaction's locks at about 2 and 3
+-- seconds, between attempts, and 0187 must hold none of what an attempt takes there (each attempt's subtransaction
+-- gives back what it took; the role table held for the 5 seconds would stop every role change). One sample could fall
+-- inside an attempt (about 0.1 ms in each 100), so either sample showing nothing is enough.
+select public.dblink_connect('q187_observer',
+  format('dbname=%s user=%s host=%s port=%s', quote_ident(current_database()), quote_ident(current_user),
+         coalesce(nullif(btrim(split_part(current_setting('unix_socket_directories'), ',', 1)), ''), '127.0.0.1'),
+         current_setting('port'))) as connected \gset
+select public.dblink_exec('q187_observer', $o$create function pg_temp.q187_sample(backend integer) returns text
+  language plpgsql as $s$
+  declare
+    samples text[] := '{}';
+  begin
+    perform pg_sleep(2);
+    samples := samples || (select coalesce(string_agg(lock_row.relation::text || ':' || lock_row.mode, ','), '')
+                             from pg_locks lock_row
+                            where lock_row.pid = backend and lock_row.locktype = 'relation' and lock_row.granted);
+    perform pg_sleep(1);
+    samples := samples || (select coalesce(string_agg(lock_row.relation::text || ':' || lock_row.mode, ','), '')
+                             from pg_locks lock_row
+                            where lock_row.pid = backend and lock_row.locktype = 'relation' and lock_row.granted);
+    return array_to_string(samples, '|');
+  end
+  $s$$o$) as made_sampler \gset
+savepoint b0;
+select pg_temp.before_0187();
+select pg_temp.locks_of(pg_backend_pid()) as q187_locks \gset
+select public.dblink_exec('q187_blocker', 'begin') as began \gset
+select public.dblink_exec('q187_blocker', 'lock table identity.staff in access exclusive mode') as blocked \gset
+select public.dblink_send_query('q187_observer', format('select pg_temp.q187_sample(%s)', pg_backend_pid())) as sent \gset
+select clock_timestamp() as q187_started \gset
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187kept
+\set ON_ERROR_STOP on
+\set QUIET off
+\set ON_ERROR_ROLLBACK off
+reset role;
+select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+       || case when clock_timestamp() - :'q187_started'::timestamptz >= interval '4.9 seconds' then 'at least 4.9 s'
+               else (clock_timestamp() - :'q187_started'::timestamptz)::text end
+       || ' | ' || (select case when bool_or(pg_temp.locks_added(sample, :'q187_locks') = 'none')
+                                then 'nothing held between attempts'
+                                else 'held between attempts: ' || string_agg(pg_temp.locks_added(sample, :'q187_locks'), ' / ')
+                           end
+                      from public.dblink_get_result('q187_observer') as sampled(samples text),
+                           unnest(string_to_array(sampled.samples, '|')) sample)
+       || ' | ' || pg_temp.locks_added(pg_temp.locks_of(pg_backend_pid()), :'q187_locks') || ' | ' || pg_temp.made()
+         as q187_b0b \gset
+rollback to savepoint b0;
+select public.dblink_exec('q187_blocker', 'rollback') as ended \gset
+select public.dblink_disconnect('q187_observer') as disconnected \gset
+select public.dblink_disconnect('q187_blocker') as disconnected \gset
+\else
+\echo '0187 suite: dblink is not available on this server, so the busy refusals (B0, B5) are skipped'
+\endif
+
+create temporary table q187_outcomes (seq serial, name text primary key, expected text not null, actual text)
+  on commit drop;
+grant select, insert on q187_outcomes to public;
+grant usage on sequence q187_outcomes_seq_seq to public;
+create temporary table q187_saved (label text primary key, value jsonb) on commit drop;
+create function pg_temp.check_case(case_name text, expected text, actual text) returns void language sql as $f$
+  insert into pg_temp.q187_outcomes (name, expected, actual) values (case_name, expected, coalesce(actual, 'null'))
+$f$;
+grant execute on function pg_temp.check_case(text, text, text) to public;
+select pg_temp.check_case('B0 this transaction held no strong table lock before B0', '0', :'q187_b0_strong');
+\if :q187_dblink_available
+select pg_temp.check_case('B0a auth.role_permissions written by another session: 0187 tries for about 5 seconds, '
+  || 'then refuses as the runner retries; nothing applied, and the attempts kept no lock',
+  'busy refusal: stayed busy for 5 seconds | at least 4.9 s | none | row 0 audit 0', :'q187_b0a');
+select pg_temp.check_case('B0b identity.staff under DDL in another session (the last table of the lock step): '
+  || 'between attempts 0187 holds none of what an attempt takes, as another session sees it; refused after about 5 '
+  || 'seconds; nothing applied, nothing kept',
+  'busy refusal: stayed busy for 5 seconds | at least 4.9 s | nothing held between attempts | none | row 0 audit 0',
+  :'q187_b0b');
+\endif
 -- Everything but 0187's row and audit row: every role, code and other role row; every other audit row; every
 -- table's row count (outside the temporary schemas; the two tables above counted without 0187's rows); and every
 -- function, relation, policy and trigger with its owner and grants. One line each.
@@ -190,9 +332,6 @@ begin
               then 'changed' else 'unchanged' end;
 end
 $f$;
--- 0187 runs as the owner of the role table, the role that applies it (the migration login in production).
-select pg_get_userbyid(relowner) as q187_owner from pg_class where oid = 'auth.role_permissions'::regclass \gset
-
 -- A. As the runner left it.
 select pg_temp.check_case('A1 the row lab / billing.bill.create, once', 'row 1 audit 1', pg_temp.made());
 select pg_temp.check_case('A2 its audit row, every column: the system actor, no person, facility or patient',
@@ -285,10 +424,6 @@ reset role;
 create temporary table locks_after on commit drop as
   select lock_row.relation, lock_row.mode from pg_locks lock_row
    where lock_row.pid = pg_backend_pid() and lock_row.granted and lock_row.locktype = 'relation';
-create function pg_temp.lock_rank(mode text) returns integer language sql immutable as $f$
-  select array_position(array['AccessShareLock', 'RowShareLock', 'RowExclusiveLock', 'ShareUpdateExclusiveLock',
-    'ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock'], mode);
-$f$;
 select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || (select string_agg(table_name || ' ' || strongest, ', ' order by table_name)
         from (select namespace.nspname || '.' || class.relname as table_name,
@@ -662,7 +797,7 @@ select pg_temp.check_case('B4t the post-check refuses another role row written b
 
 -- B5. The busy refusal while this transaction holds an earlier file's locks (here a SHARE lock an earlier file would
 -- hold): another session writes the role table (ROW EXCLUSIVE, as an uncommitted role change would), and 0187 refuses
--- at once.
+-- at once, in one attempt, keeping no lock.
 \if :q187_dblink_available
 savepoint busy;
 select pg_temp.before_0187();
@@ -673,23 +808,25 @@ select public.dblink_connect('q187_blocker',
          current_setting('port'))) as connected \gset
 select public.dblink_exec('q187_blocker', 'begin') as began \gset
 select public.dblink_exec('q187_blocker', 'lock table auth.role_permissions in row exclusive mode') as blocked \gset
-savepoint run;
+select pg_temp.locks_of(pg_backend_pid()) as q187_locks \gset
+select clock_timestamp() as q187_started \gset
 set local role :"q187_owner";
 \set ON_ERROR_STOP off
-:run0187
+:run0187kept
 \set ON_ERROR_STOP on
 \set QUIET off
-rollback to savepoint run;
-select pg_temp.made() as q187_made \gset
+\set ON_ERROR_ROLLBACK off
+reset role;
+select pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+       || case when clock_timestamp() - :'q187_started'::timestamptz < interval '1 second' then 'at once' else 'waited' end
+       || ' | ' || pg_temp.locks_added(pg_temp.locks_of(pg_backend_pid()), :'q187_locks') || ' | ' || pg_temp.made()
+         as q187_b5 \gset
 rollback to savepoint busy;
 select public.dblink_exec('q187_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('q187_blocker') as disconnected \gset
 select pg_temp.check_case('B5 auth.role_permissions written by another session, and this transaction holds an earlier '
-  || 'file''s locks: 0187 refuses at once, as the runner retries; nothing applied',
-  'busy refusal: so it does not wait | row 0 audit 0',
-  pg_temp.busy_refusal(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
-\else
-\echo '0187 suite: dblink is not available on this server, so B5 (the busy refusal) is skipped'
+  || 'file''s locks: 0187 refuses at once, as the runner retries; nothing applied, and the attempt kept no lock',
+  'busy refusal: so it does not wait | at once | none | row 0 audit 0', :'q187_b5');
 \endif
 select pg_temp.check_case('B after part B the database is as the runner left it', 'row 1 audit 1 | the same',
   pg_temp.made() || ' | ' || case when pg_temp.state_print() = :'q187_state_applied' then 'the same' else 'changed' end);
