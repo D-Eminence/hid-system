@@ -14220,7 +14220,9 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   facility's active HMOs; "This was not found at this facility."); 409
   `PAYER_NOT_REFERRED`; 409 `PAYER_LOCKED` ("Money was recorded on this bill, so
   who pays it cannot change now.") once any payment of any method and status (a
-  waiver, a voided one) or any HMO cover is on the bill; 409 `BILL_VOID`; 404
+  waiver, a voided one) is on the bill (an HMO cover, live or cancelled, is not
+  money paid and prints no receipt, so it locks nothing: the HMO's approval can
+  be recorded first and that HMO named after); 409 `BILL_VOID`; 404
   `BILL_NOT_FOUND`; 412 `VERSION_CONFLICT`. The same payer again writes
   nothing. Each change writes one audit row, `commercial.bill.payer-set` (the
   kinds from and to, the facility's or HMO's id, never the reference).
@@ -14249,7 +14251,7 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   EXCLUSIVE on `commercial.bills` for its few tens of milliseconds (every
   billing command waits that long) and refuses busy after 5 seconds, nothing
   applied. The runbook's "Before 0188" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (100
+Tests: `services/ehr-api/database/tests/billing-payer.integration.sql` (102
 cases), `runtime-roles.integration.sql` (the payer command's grants),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`

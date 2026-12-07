@@ -34,7 +34,8 @@ export const BILLING_MESSAGES: Readonly<Record<string, readonly [number, string]
   PAYMENT_PENDING_CHECK: [409, 'A transfer on this bill is waiting to be checked.'],
   BILL_VOID: [409, 'This bill was cancelled.'],
   BILL_HAS_PAYMENTS: [409, 'This bill has payments. Cancel them first.'],
-  // 0188: the payer changes only while nothing is paid (no payment of any kind, voided or not, and no HMO cover).
+  // 0188: the payer changes only while nothing is paid (no payment of any kind, a waiver too, voided or not; an HMO
+  // cover is not a payment and does not lock it).
   PAYER_LOCKED: [409, 'Money was recorded on this bill, so who pays it cannot change now.'],
   // 0188: the referring facility pays only a bill for a test it referred here (one referrer on the bill).
   PAYER_NOT_REFERRED: [409, 'Only a bill for a referred test can be paid by the facility that referred it.'],

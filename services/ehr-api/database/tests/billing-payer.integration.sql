@@ -35,8 +35,10 @@
 --      referred lab test (a route from the hospital) it is the route's
 --      ordering facility, named in the JSON, never another, and never with a
 --      second referrer's test on the bill; each kind's CHECK and the two keys,
---      written as the owner; once a payment is taken (or voided, or an HMO
---      cover recorded) PAYER_LOCKED, and the receipt names the payer; a member
+--      written as the owner; once a payment is taken (or voided)
+--      PAYER_LOCKED, and the receipt names the payer, while an HMO cover, live
+--      or cancelled, locks nothing (recorded before or after the HMO is named
+--      payer); a member
 --      without billing.bill.create, another facility's member, a stale
 --      version, a void bill and a reused key are refused as BILL-1 refuses
 --      them, and a replay answers the same; POST /commercial/bills takes a
@@ -115,7 +117,7 @@ create function pg_temp.made() returns text language sql stable as $f$
 $f$;
 select 'columns none | put none | set none | json 46b9c6cb4f4bb67c4cfdae60ac6b0786 | create 665dc20070909425d73c65a2825e46b2'
          as b188_before,
-       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put b11a62b509d54bed6a1cb0c019cc2b5b | '
+       'columns payer_kind,payer_facility_id,payer_hmo_id,payer_hmo_reference | put 4146515ad0db1f8668e2234b78661dfe | '
          || 'set 8dbf53e2676f87e4e8584dc03967285d | json 6928d6d97b4ab265adc493077226ec53 | '
          || 'create 427bff10305a9ea940e6fe83d67dbb32' as b188_after \gset
 select pg_get_userbyid(namespace.nspowner) as b188_owner,
@@ -263,7 +265,7 @@ select pg_temp.check_case('B2 the CHECK that ties the columns to the kind, and t
     where constraint_row.conrelid = 'commercial.bills'::regclass and constraint_row.conname like 'bills\_payer\_%'));
 select pg_temp.check_case('B3 the two new functions as made: body, plpgsql, VOLATILE, SECURITY DEFINER for the command '
   || 'only, search_path, the commercial owner''s, signature',
-  'commercial.bill_payer_put(uuid,jsonb,uuid) b11a62b509d54bed6a1cb0c019cc2b5b plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value}; '
+  'commercial.bill_payer_put(uuid,jsonb,uuid) 4146515ad0db1f8668e2234b78661dfe plpgsql v f {"search_path=pg_catalog, pg_temp"} t void {requested_bill,requested_payer,member_value}; '
   || 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text) 8dbf53e2676f87e4e8584dc03967285d plpgsql v t {"search_path=pg_catalog, pg_temp"} t jsonb {requested_bill,requested,expected_version,requested_key,requested_sha256}',
   (select string_agg(format('%s %s %s %s %s %s %s %s %s', replace(proc.oid::regprocedure::text, ' ', ''),
             md5(proc.prosrc), language_row.lanname, proc.provolatile, proc.prosecdef, proc.proconfig,
@@ -663,7 +665,7 @@ select pg_temp.check_case('C9 once paid, the payer cannot change, not even to th
   pg_temp.set_payer('c9a', 12, 'c9:paid', '{"kind": "patient"}') || ' | '
   || pg_temp.set_payer('c9b', 12, 'c9:paid', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0006"}', :'b188_hmo'))
   || ' | ' || pg_temp.set_payer('c9c', 12, 'c9:paid', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0005"}', :'b188_hmo')));
--- A voided payment still locks it (its receipt was printed naming the payer); so does an HMO cover with no payment.
+-- A voided payment still locks it (its receipt was printed naming the payer).
 savepoint voided;
 update commercial.payments set voided_at = clock_timestamp(), void_reason = 'Fictional: voided for the payer suite',
        voided_by_membership_id = 'b1880005-0000-4000-8000-000000000011'
@@ -671,6 +673,10 @@ update commercial.payments set voided_at = clock_timestamp(), void_reason = 'Fic
 select pg_temp.set_payer('c9d', 12, 'c9:paid', '{"kind": "patient"}') as b188_voided \gset
 rollback to savepoint voided;
 select pg_temp.check_case('C9 a voided payment still locks the payer', 'HB409 PAYER_LOCKED', :'b188_voided');
+-- An HMO cover does not lock it, live or cancelled: a cover is the HMO's approval, not money paid, and prints no
+-- receipt. So the cashier may record the HMO's approval first and then name that HMO as payer (the natural order), the
+-- payer may still change while a cover is live, and a cancelled cover leaves it free. The covers are written as the
+-- owner (L takes no "hmo" payment method here), as payment_record writes them.
 savepoint covered;
 select pg_temp.walk_in('c9e', 12, :'b188_item') as b188_c9e \gset
 insert into commercial.hmo_covers (facility_id, bill_id, bill_line_id, hmo_id, amount_kobo, approval_code,
@@ -679,10 +685,21 @@ select 'b1880002-0000-4000-8000-000000000001', (pg_temp.v('c9e')->'bill'->>'id')
        (pg_temp.v('c9e')->'bill'->'lines'->0->>'id')::uuid, :'b188_hmo'::uuid, 100000, 'APPROVAL-0188',
        'b1880005-0000-4000-8000-000000000013', 'billing-payer-cover-000001', repeat('c', 64);
 select pg_temp.set_payer('c9f', 12, 'c9e', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0007"}', :'b188_hmo'))
-  as b188_covered \gset
+  || ' ' || coalesce(pg_temp.v('c9f')->'payer'->>'kind', '-') as b188_cover_first \gset
+select pg_temp.set_payer('c9g', 12, 'c9f', '{"kind": "patient"}') || ' '
+  || coalesce(pg_temp.v('c9g')->'payer'->>'kind', '-') as b188_cover_live \gset
+update commercial.hmo_covers set status = 'cancelled', cancelled_at = clock_timestamp(),
+       cancel_reason = 'Fictional: cancelled for the payer suite',
+       cancelled_by_membership_id = 'b1880005-0000-4000-8000-000000000011'
+ where bill_id = (pg_temp.v('c9e')->'bill'->>'id')::uuid;
+select pg_temp.set_payer('c9h', 12, 'c9g', format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA/PAY/0013"}', :'b188_hmo'))
+  || ' ' || coalesce(pg_temp.v('c9h')->'payer'->>'kind', '-') as b188_cover_cancelled \gset
 rollback to savepoint covered;
-select pg_temp.check_case('C9 an HMO cover with no payment locks the payer too', 'ok HB409 PAYER_LOCKED',
-  :'b188_c9e' || ' ' || :'b188_covered');
+select pg_temp.check_case('C9 the HMO''s approval recorded first (a live cover), then that HMO named as payer: answered',
+  'ok ok hmo', :'b188_c9e' || ' ' || :'b188_cover_first');
+select pg_temp.check_case('C9 while a cover is live the payer can still change (a cover is not money paid)',
+  'ok patient', :'b188_cover_live');
+select pg_temp.check_case('C9 a cancelled cover does not lock the payer either', 'ok hmo', :'b188_cover_cancelled');
 -- C10. Who may set it, where, at which version, and once.
 select pg_temp.check_case('C10 a member without billing.bill.create (the administrator): BILLING_NOT_ALLOWED',
   'HB403 BILLING_NOT_ALLOWED', pg_temp.set_payer('c10a', 11, 'c3b', '{"kind": "patient"}'));

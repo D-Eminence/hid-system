@@ -68,11 +68,14 @@
 --    with 0189, which needs no change here. The HMO must be one of the bill's
 --    facility's active HMOs, else HB404 HMO_NOT_FOUND. A void bill: HB409
 --    BILL_VOID. The same payer again writes nothing. Otherwise, once any
---    payment (any method, any status, a voided one too) or any HMO cover is
---    on the bill: HB409 PAYER_LOCKED ("can change only while nothing is
---    paid"; a voided payment's receipt was printed naming the payer). Every
---    payment and cover is written by a function that updates the bill's row
---    in its transaction (its totals, under FOR UPDATE: 0159 T1), and the
+--    payment (any method, a waiver too, any status, a voided one too) is on
+--    the bill: HB409 PAYER_LOCKED ("can change only while nothing is paid";
+--    every payment prints a receipt, which names the payer, and a voided
+--    one's was printed). An HMO cover, live or cancelled, does not lock it:
+--    a cover is the HMO's approval, not money paid, and prints no receipt, so
+--    a cashier may record the HMO's approval first and then name that HMO as
+--    payer. Every payment is written by a function that updates the bill's
+--    row in its transaction (its totals, under FOR UPDATE: 0159 T1), and the
 --    caller holds that row locked, so none can be in flight. It writes the
 --    four columns, row_version + 1 and updated_at, and one audit row,
 --    commercial.bill.payer-set, resource bill (from and to kinds, the payer
@@ -452,7 +455,7 @@ begin
   -- B3. The four bodies exactly, with their owner, language, volatility, SECURITY DEFINER and search_path.
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
-      ('commercial.bill_payer_put(uuid,jsonb,uuid)', 'b11a62b509d54bed6a1cb0c019cc2b5b', 'plpgsql', 'v', false),
+      ('commercial.bill_payer_put(uuid,jsonb,uuid)', '4146515ad0db1f8668e2234b78661dfe', 'plpgsql', 'v', false),
       ('commercial.bill_payer_set(uuid,jsonb,bigint,text,text)', '8dbf53e2676f87e4e8584dc03967285d', 'plpgsql', 'v', true),
       ('commercial.bill_json(uuid)', '6928d6d97b4ab265adc493077226ec53', 'sql', 's', false),
       ('commercial.bill_create(jsonb,text,text)', '427bff10305a9ea940e6fe83d67dbb32', 'plpgsql', 'v', true)
@@ -836,11 +839,10 @@ begin
      is not distinct from (kind_value, facility_value, hmo_value, reference_value) then
     return;
   end if;
-  -- Only while nothing is paid: no payment of any method or status (a voided one too) and no HMO cover on the bill.
-  -- Every payment and cover is written with the bill's row locked and updated in its transaction, so under the
-  -- caller's lock none can be in flight.
-  if exists (select 1 from commercial.payments payment where payment.bill_id = bill.id)
-     or exists (select 1 from commercial.hmo_covers cover where cover.bill_id = bill.id) then
+  -- Only while nothing is paid: no payment of any method or status (a waiver and a voided one too) on the bill. An HMO
+  -- cover is not money paid and prints no receipt, so it does not lock it. Every payment is written with the bill's
+  -- row locked and updated in its transaction, so under the caller's lock none can be in flight.
+  if exists (select 1 from commercial.payments payment where payment.bill_id = bill.id) then
     raise exception using errcode = 'HB409', message = 'PAYER_LOCKED';
   end if;
   update commercial.bills bill_row
@@ -886,7 +888,7 @@ $create$;
     end if;
   end loop;
   execute $comment$comment on function commercial.bill_payer_put(uuid, jsonb, uuid) is
-  '0188 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment or HMO cover is on the bill. Audited as commercial.bill.payer-set. Owner only.'$comment$;
+  '0188 (billing 2c, the payer; owner answer 1 of 4 December 2026): sets a locked bill''s payer: the patient, the referring facility (the ordering facility of the route of the bill''s referred lab test) or one of the facility''s active HMOs with the member''s reference. Refused once any payment (a waiver or a voided one too) is on the bill; an HMO cover does not lock it. Audited as commercial.bill.payer-set. Owner only.'$comment$;
   execute $comment$comment on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text) is
   '0188 (billing 2c, the payer): POST /commercial/bills/:billId/payer for a member with billing.bill.create at the bill''s facility; answers the bill.'$comment$;
 end
