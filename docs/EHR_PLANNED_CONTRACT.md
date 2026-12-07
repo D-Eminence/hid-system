@@ -5341,7 +5341,7 @@ Gateway (BILL-9): `gateway/nginx.conf.template` gains `location ^~` blocks sendi
 | `receiptFooter` | up to 300 characters. |
 | `version` | `PUT` sends the whole object with `expectedVersion`; a stale one is 412 `VERSION_CONFLICT`. |
 
-A facility with no settings row answers defaults: `wherePaid: "cashier"`, `methods: ["cash","pos","transfer"]`, both `payBefore` off, `allowDeferredFor: ["emergency"]`, `dayCloseBy: "facility"`, nothing else, `version: 0`.
+A facility with no settings row answers defaults: `wherePaid: "counter"` at a standalone pharmacy or laboratory (its organisation is recorded as a pharmacy or a laboratory and not as a hospital or clinic, read as the sign-in gate reads it; owner answer 3 of 4 December 2026, 0186) and `wherePaid: "cashier"` everywhere else, `methods: ["cash","pos","transfer"]`, both `payBefore` off, `allowDeferredFor: ["emergency"]`, `dayCloseBy: "facility"`, nothing else, `version: 0`. The payment record reads the same default, so at a standalone pharmacy or laboratory with no saved row its pharmacist or lab scientist takes the payment. Reading the settings never saves a row; a saved row always wins.
 
 #### 2. Price list
 
