@@ -477,27 +477,47 @@ code at those routes; no image changes, and identity-api admits every lab member
 **Before signing (the owner's pre-sign count).** On production, before 0187 is applied (after it every lab member
 holds the code, and the count is 0), as any role that reads every row of the three tables (they force no row-level
 security), run this read-only count, the same query as 0187's own count. Record the time and
-the four numbers in the schema declaration's evidence; 0187 prints the same numbers at apply ("0187 count: ..."). The
-sealed QA tenant counts as a real facility (the owner's rule of 2 December 2026); the sealed demo tenant is counted on
-its own.
+the four numbers in the schema declaration's evidence; 0187 prints the same numbers at apply ("0187 count: ..."). It
+counts by 0136's "active" rule (`identity.has_active_membership`'s and `auth.membership_has_permission`'s), so it is
+exactly the memberships whose permission check for the code turns from no to yes: the membership active and not held
+by the cutover, its login active and not disabled, its staff record active and verified, its facility and
+organisation active, an unrevoked lab role, and no other active role that grants the code already. A login that
+cannot sign in today (locked, disabled, or a QA login before its first password reset) is not counted; it holds the
+code once it is active. The sealed QA tenant counts as a real facility (the owner's rule of 2 December 2026); the
+sealed demo tenant is counted on its own.
 
 ```sql
 set session characteristics as transaction read only;
-with gaining as (
+with live_membership as (
   select membership.id, membership.account_id, membership.facility_id
     from identity.staff_facility_memberships membership
-   where membership.active
-     and exists (select 1 from auth.account_roles assignment
-                  where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
-                    and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
-                    and assignment.revoked_at is null and assignment.role_code = 'lab')
-     and not exists (select 1 from auth.account_roles assignment
-                       join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
-                       join auth.role_permissions grant_row on grant_row.role_code = assignment.role_code
+    join auth.accounts account_row on account_row.id = membership.account_id
+    join identity.staff staff_row on staff_row.id = membership.staff_id
+    join identity.facilities facility on facility.id = membership.facility_id
+    join identity.organizations organization_row on organization_row.id = membership.organization_id
+   where membership.active and membership.migration_hold_reason is null
+     and account_row.status = 'active'
+     and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp)
+     and staff_row.active and lower(staff_row.verification_status) in ('verified', 'approved', 'active')
+     and facility.active and facility.organization_id = membership.organization_id and organization_row.active
+),
+live_role as (
+  select live.id as membership_id, role_row.code as role_code
+    from live_membership live
+    join auth.account_roles assignment
+      on assignment.membership_id = live.id and assignment.account_id = live.account_id
+     and assignment.facility_id = live.facility_id and assignment.scope_type = 'facility'
+     and assignment.revoked_at is null
+    join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
+),
+gaining as (
+  select live.id, live.account_id, live.facility_id
+    from live_membership live
+   where exists (select 1 from live_role where live_role.membership_id = live.id and live_role.role_code = 'lab')
+     and not exists (select 1 from live_role
+                       join auth.role_permissions grant_row on grant_row.role_code = live_role.role_code
                         and grant_row.permission_code = 'billing.bill.create'
-                      where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
-                        and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
-                        and assignment.revoked_at is null))
+                      where live_role.membership_id = live.id))
 select count(*) filter (where not identity.sealed_demo_facility(gaining.facility_id)) as real_memberships,
        count(distinct gaining.account_id) filter (where not identity.sealed_demo_facility(gaining.facility_id))
          as real_staff_logins,
@@ -512,8 +532,8 @@ select count(*) filter (where not identity.sealed_demo_facility(gaining.facility
 role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE, the tables its rows' keys check at
 ROW SHARE (`auth.roles`, `auth.permissions`, `auth.accounts`, `identity.staff_facility_memberships`,
 `identity.organizations`, `identity.facilities`, `identity.patients`) and the tables its count reads at ACCESS SHARE
-(`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`). Only role-row writes and DDL on
-those tables wait. Measured at build on 0001-0165: 39.8-46.6 ms with a superuser applier and 44.0-59.4 ms with a
+(`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`, `identity.staff`). Only role-row
+writes and DDL on those tables wait. Measured at build on 0001-0165: 39.8-46.6 ms with a superuser applier and 44.0-59.4 ms with a
 NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and then refuse with its busy
 refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
 

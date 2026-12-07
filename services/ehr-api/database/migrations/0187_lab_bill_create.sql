@@ -34,13 +34,22 @@
 --                           0187-lab-bill-create, source hid-0187, reason and
 --                           details as written below (the role, the code, the
 --                           migration and the decision; never a name).
--- L3 The 0136-style count (numbers only, no stop), as 0157's B6: a NOTICE
---    with the active memberships that gain the code, those with an active
---    facility lab role and no other active facility role that holds it
---    already (a lab scientist who is also the front desk gains nothing), and
---    the staff logins behind them. Real facilities are counted, and the
---    sealed QA tenant counts as real (the owner's rule of 2 December 2026,
---    #258 7348046670: acceptance happens there); the sealed demo tenant is
+-- L3 The 0136-style count (numbers only, no stop): a NOTICE with the
+--    memberships that gain the code, and the staff logins behind them. It
+--    uses 0136's "active" rule, which is identity.has_active_membership's
+--    and auth.membership_has_permission's, so it counts exactly the
+--    memberships whose permission check for the code turns from no to yes
+--    at commit: the membership active and not held by the cutover, its login
+--    active and not disabled, its staff record active and verified, its
+--    facility and organisation active; an unrevoked facility lab role; and
+--    no other unrevoked facility role, active, that grants the code already
+--    (a lab scientist who is also the front desk gains nothing). A login
+--    that cannot sign in today (locked, disabled, or the sealed QA tenant's
+--    before its first password reset) is not counted; it holds the code
+--    once it is active, as every lab member does. (0157's B6 counted
+--    membership.active only.) Real facilities are counted, and the sealed QA
+--    tenant counts as real (the owner's rule of 2 December 2026, #258
+--    7348046670: acceptance happens there); the sealed demo tenant is
 --    counted on its own. The same numbers are kept in the transaction-local
 --    setting hid.m0187_gains for the suite. There is no stop: the owner
 --    answered yes for every lab member, so the numbers are recorded, not
@@ -94,11 +103,12 @@
 -- and on auth.accounts, identity.staff_facility_memberships,
 -- identity.organizations, identity.facilities and identity.patients (the
 -- audit row's foreign keys open every table it references, even for a null
--- key, as 0150 says; the count reads the memberships); ACCESS SHARE on
--- auth.account_roles, identity.sealed_demo_members and
--- identity.sealed_qa_members (the count reads them, through 0098's and
--- 0123's facility tests for the last two). That is every existing table this
--- file locks, at the strongest mode it takes (pg_locks before commit; the
+-- key, as 0150 says; the count reads the memberships, logins, facilities and
+-- organisations); ACCESS SHARE on auth.account_roles,
+-- identity.sealed_demo_members, identity.sealed_qa_members and
+-- identity.staff (the count reads them, the sealed members through 0098's
+-- and 0123's facility tests). That is every existing table this file
+-- locks, at the strongest mode it takes (pg_locks before commit; the
 -- suite compares them, B3). A busy table fails the attempt at once and its
 -- subtransaction gives back what it took. The attempt is made 50 times, 100
 -- ms apart (about 5 seconds), then 55P03 "0187: ... stayed busy for 5
@@ -216,7 +226,7 @@ begin
       lock table auth.roles, auth.permissions, auth.accounts, identity.staff_facility_memberships,
                  identity.organizations, identity.facilities, identity.patients
         in row share mode nowait;
-      lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members
+      lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members, identity.staff
         in access share mode nowait;
       exit;
     exception when lock_not_available then
@@ -224,16 +234,16 @@ begin
       if holding then
         raise exception using errcode = '55P03',
           message = '0187: auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, '
-            || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles and the '
-            || 'sealed demo and QA members) is busy, and this transaction already holds an earlier migration''s '
-            || 'locks, so it does not wait; nothing applied; run the release again at a quieter time';
+            || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles, staff '
+            || 'records and the sealed demo and QA members) is busy, and this transaction already holds an earlier '
+            || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
       end if;
       if attempt >= 50 then
         raise exception using errcode = '55P03',
           message = '0187: auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, '
-            || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles and the '
-            || 'sealed demo and QA members) stayed busy for 5 seconds; nothing applied; run the release again at a '
-            || 'quieter time';
+            || 'permissions, accounts, staff memberships, organizations, facilities, patients, account roles, staff '
+            || 'records and the sealed demo and QA members) stayed busy for 5 seconds; nothing applied; run the '
+            || 'release again at a quieter time';
       end if;
       perform pg_sleep(0.1);
     end;
@@ -388,23 +398,39 @@ begin
   select md5(string_agg(to_jsonb(permission_row)::text, ',' order by permission_row.code collate "C"))
     into codes_before from auth.permissions permission_row;
 
-  -- L3. The memberships that gain the code: active, with an active facility lab role, and no other active facility
-  -- role that holds the code already. The same query is the runbook's pre-sign count ("Before 0187").
-  with gaining as (
+  -- L3. The memberships that gain the code, by 0136's "active" rule (identity.has_active_membership's and
+  -- auth.membership_has_permission's): live, with an unrevoked facility lab role, and no other unrevoked facility role,
+  -- active, that grants the code already. The same query is the runbook's pre-sign count ("Before 0187").
+  with live_membership as (
     select membership.id, membership.account_id, membership.facility_id
       from identity.staff_facility_memberships membership
-     where membership.active
-       and exists (select 1 from auth.account_roles assignment
-                    where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
-                      and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
-                      and assignment.revoked_at is null and assignment.role_code = 'lab')
-       and not exists (select 1 from auth.account_roles assignment
-                         join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
-                         join auth.role_permissions grant_row on grant_row.role_code = assignment.role_code
+      join auth.accounts account_row on account_row.id = membership.account_id
+      join identity.staff staff_row on staff_row.id = membership.staff_id
+      join identity.facilities facility on facility.id = membership.facility_id
+      join identity.organizations organization_row on organization_row.id = membership.organization_id
+     where membership.active and membership.migration_hold_reason is null
+       and account_row.status = 'active'
+       and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp)
+       and staff_row.active and lower(staff_row.verification_status) in ('verified', 'approved', 'active')
+       and facility.active and facility.organization_id = membership.organization_id and organization_row.active
+  ),
+  live_role as (
+    select live.id as membership_id, role_row.code as role_code
+      from live_membership live
+      join auth.account_roles assignment
+        on assignment.membership_id = live.id and assignment.account_id = live.account_id
+       and assignment.facility_id = live.facility_id and assignment.scope_type = 'facility'
+       and assignment.revoked_at is null
+      join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
+  ),
+  gaining as (
+    select live.id, live.account_id, live.facility_id
+      from live_membership live
+     where exists (select 1 from live_role where live_role.membership_id = live.id and live_role.role_code = 'lab')
+       and not exists (select 1 from live_role
+                         join auth.role_permissions grant_row on grant_row.role_code = live_role.role_code
                           and grant_row.permission_code = 'billing.bill.create'
-                        where assignment.membership_id = membership.id and assignment.account_id = membership.account_id
-                          and assignment.facility_id = membership.facility_id and assignment.scope_type = 'facility'
-                          and assignment.revoked_at is null))
+                        where live_role.membership_id = live.id))
   select count(*) filter (where not identity.sealed_demo_facility(gaining.facility_id)),
          count(distinct gaining.account_id) filter (where not identity.sealed_demo_facility(gaining.facility_id)),
          count(*) filter (where identity.sealed_qa_facility(gaining.facility_id)),
@@ -413,7 +439,7 @@ begin
     from gaining;
   perform set_config('hid.m0187_gains', format('real %s (%s staff logins), of them at the sealed QA tenant %s; '
     || 'sealed demo %s', real_members, real_logins, qa_members, demo_members), true);
-  raise notice '0187 count: lab memberships that gain billing.bill.create: % at real facilities (% staff logins; % of them at the sealed QA tenant, which counts as real), % at the sealed demo tenant. Numbers only: the owner answered yes for every lab member (4 December 2026).',
+  raise notice '0187 count: live lab memberships that gain billing.bill.create (0136''s rule: their permission check turns from no to yes): % at real facilities (% staff logins; % of them at the sealed QA tenant, which counts as real), % at the sealed demo tenant. Numbers only: the owner answered yes for every lab member (4 December 2026).',
     real_members, real_logins, qa_members, demo_members;
 
   -- L1 and L2.

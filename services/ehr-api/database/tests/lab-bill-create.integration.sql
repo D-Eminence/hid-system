@@ -35,8 +35,16 @@
 --    bill_attach_patient):
 --    1. the count (L3): lab memberships that gain the code, at real
 --       facilities (the sealed QA tenant included) and at the sealed demo
---       tenant, leaving out an inactive membership and a lab scientist who
---       is also the front desk;
+--       tenant, by 0136's "active" rule, checked member by member against
+--       auth.membership_has_permission (the memberships whose check turns
+--       from no to yes): one fixture for each thing the rule leaves out (the
+--       membership inactive or held by the cutover, the login disabled,
+--       disabled until tomorrow or before its first password reset, the staff
+--       record inactive or not verified, the facility suspended, the
+--       organisation inactive or not the facility's, the lab role revoked, a
+--       lab scientist who is also the front desk), one login with two lab
+--       memberships, and one whose other role lists the code but is
+--       inactive;
 --    2. a lab member at a standalone laboratory makes an anonymous walk-in
 --       lab bill and adds a line, at their own facility only: with another
 --       facility in the session they are refused, and a lab member of
@@ -303,7 +311,7 @@ select pg_temp.check_case('B3 the locks: the tables and modes 0187''s Locks para
   || 'auth.permissions RowShareLock, auth.role_permissions ShareRowExclusiveLock, auth.roles RowShareLock, '
   || 'identity.facilities RowShareLock, identity.organizations RowShareLock, identity.patients RowShareLock, '
   || 'identity.sealed_demo_members AccessShareLock, identity.sealed_qa_members AccessShareLock, '
-  || 'identity.staff_facility_memberships RowShareLock', :'q187_b3');
+  || 'identity.staff AccessShareLock, identity.staff_facility_memberships RowShareLock', :'q187_b3');
 
 -- B4. The preconditions and the post-check refuse, nothing applied. Each in a savepoint of its own, on the state
 -- before 0187 (the half states on their own state), as the owner of the role table.
@@ -687,31 +695,44 @@ select pg_temp.check_case('B after part B the database is as the runner left it'
   pg_temp.made() || ' | ' || case when pg_temp.state_print() = :'q187_state_applied' then 'the same' else 'changed' end);
 
 -- C. The data path. Fixtures: a standalone laboratory (LA), a hospital (HA), another laboratory (XB), a facility of
--- the sealed QA tenant (QF) and one of the sealed demo tenant (DF).
+-- the sealed QA tenant (QF) and one of the sealed demo tenant (DF); for the count, a suspended laboratory (SF) and a
+-- laboratory whose organisation is inactive (IO).
 set local session_replication_role = replica;
 insert into identity.purpose_of_use_codes (code, display, source_system) values
   ('direct-care', 'Direct patient care', 'lab-bill-test'),
   ('healthcare-operations', 'Healthcare operations', 'lab-bill-test')
   on conflict (code) do update set active = true;
-create temporary table q187_places (key text primary key, organization uuid, facility uuid, name text) on commit drop;
+create temporary table q187_places (key text primary key, organization uuid, facility uuid, name text,
+  organization_active boolean, facility_status text) on commit drop;
 insert into q187_places values
-  ('LA', 'b1870000-0000-4000-8000-000000000001', 'b1870000-0000-4000-8000-000000000011', 'Fictional Laboratory A'),
-  ('HA', 'b1870000-0000-4000-8000-000000000002', 'b1870000-0000-4000-8000-000000000012', 'Fictional Hospital A'),
-  ('XB', 'b1870000-0000-4000-8000-000000000003', 'b1870000-0000-4000-8000-000000000013', 'Fictional Laboratory B'),
-  ('QF', 'b1870000-0000-4000-8000-000000000004', 'b1870000-0000-4000-8000-000000000014', 'Fictional QA Laboratory'),
-  ('DF', 'b1870000-0000-4000-8000-000000000005', 'b1870000-0000-4000-8000-000000000015', 'Fictional Demo Laboratory');
-insert into identity.organizations (id, name, slug)
-select organization, name || ' Group', 'q187-' || lower(key) from q187_places;
+  ('LA', 'b1870000-0000-4000-8000-000000000001', 'b1870000-0000-4000-8000-000000000011', 'Fictional Laboratory A', true, 'verified'),
+  ('HA', 'b1870000-0000-4000-8000-000000000002', 'b1870000-0000-4000-8000-000000000012', 'Fictional Hospital A', true, 'verified'),
+  ('XB', 'b1870000-0000-4000-8000-000000000003', 'b1870000-0000-4000-8000-000000000013', 'Fictional Laboratory B', true, 'verified'),
+  ('QF', 'b1870000-0000-4000-8000-000000000004', 'b1870000-0000-4000-8000-000000000014', 'Fictional QA Laboratory', true, 'verified'),
+  ('DF', 'b1870000-0000-4000-8000-000000000005', 'b1870000-0000-4000-8000-000000000015', 'Fictional Demo Laboratory', true, 'verified'),
+  ('SF', 'b1870000-0000-4000-8000-000000000006', 'b1870000-0000-4000-8000-000000000016', 'Fictional Suspended Laboratory', true, 'suspended'),
+  ('IO', 'b1870000-0000-4000-8000-000000000007', 'b1870000-0000-4000-8000-000000000017', 'Fictional Closed Group Laboratory', false, 'verified');
+insert into identity.organizations (id, name, slug, active)
+select organization, name || ' Group', 'q187-' || lower(key), organization_active from q187_places;
 insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
-select facility, organization, name, 'Q187-' || key, 'Africa/Lagos', true, 'verified' from q187_places;
+select facility, organization, name, 'Q187-' || key, 'Africa/Lagos', facility_status = 'verified', facility_status
+  from q187_places;
 insert into identity.sealed_qa_members (member_kind, member_id)
 select 'facility', facility from q187_places where key = 'QF';
 insert into identity.sealed_demo_members (member_kind, member_id)
 select 'facility', facility from q187_places where key = 'DF';
--- Members: n, place, roles (one facility assignment each), active.
-create temporary table q187_members (n integer primary key, place text, roles text[], active boolean, name text)
-  on commit drop;
-insert into q187_members values
+-- A fictional retired role that still lists the code but is inactive, so it grants nothing (member 21).
+insert into auth.roles (code, description, active) values ('q187_retired_desk', 'Fictional retired desk role (0187 suite)', false);
+insert into auth.role_permissions (role_code, permission_code) values ('q187_retired_desk', 'billing.bill.create');
+-- Members: n, place, roles (one facility assignment each), membership active, name; then what C1's count turns on:
+-- the login of another member (a second membership of one person), the login's status and disabled_until, the staff
+-- record's active and verification, the cutover's hold, the roles revoked, and an organisation other than the
+-- facility's.
+create temporary table q187_members (n integer primary key, place text, roles text[], active boolean, name text,
+  login integer, account_status text not null default 'active', disabled_until timestamptz,
+  staff_active boolean not null default true, verification text not null default 'verified', hold text,
+  revoked text[] not null default '{}', organization_place text) on commit drop;
+insert into q187_members (n, place, roles, active, name) values
   (1, 'LA', array['lab'], true, 'Ada Labone'),
   (2, 'LA', array['admin'], true, 'Bola Adminone'),
   (3, 'HA', array['lab'], true, 'Chidi Labtwo'),
@@ -721,9 +742,35 @@ insert into q187_members values
   (7, 'LA', array['lab', 'receptionist'], true, 'Gbenga Bothfour'),
   (8, 'LA', array['lab'], false, 'Hauwa Formerfive'),
   (9, 'QF', array['lab'], true, 'Ife Qalabsix'),
-  (10, 'DF', array['lab'], true, 'Jide Demolabseven');
+  (10, 'DF', array['lab'], true, 'Jide Demolabseven'),
+  (17, 'SF', array['lab'], true, 'Rotimi Suspendedlab'),
+  (18, 'IO', array['lab'], true, 'Sade Closedgroup'),
+  (21, 'LA', array['lab', 'q187_retired_desk'], true, 'Uche Retireddesk');
+insert into q187_members (n, place, roles, active, name, account_status) values
+  (11, 'LA', array['lab'], true, 'Kunle Disabledlogin', 'disabled'),
+  (12, 'QF', array['lab'], true, 'Lola Qafirstreset', 'pending_reset');
+insert into q187_members (n, place, roles, active, name, disabled_until) values
+  (13, 'LA', array['lab'], true, 'Musa Pausedlogin', now() + interval '1 day');
+insert into q187_members (n, place, roles, active, name, staff_active) values
+  (14, 'LA', array['lab'], true, 'Nkem Staffinactive', false);
+insert into q187_members (n, place, roles, active, name, verification) values
+  (15, 'LA', array['lab'], true, 'Obi Unverified', 'pending');
+insert into q187_members (n, place, roles, active, name, hold) values
+  (16, 'LA', array['lab'], true, 'Pelu Cutoverhold', 'Fictional cutover hold (0187 suite)');
+insert into q187_members (n, place, roles, active, name, login) values
+  (19, 'HA', array['lab'], true, 'Femi Labthree (second membership)', 6);
+insert into q187_members (n, place, roles, active, name, revoked) values
+  (20, 'LA', array['admin', 'lab'], true, 'Tobi Revokedlab', array['lab']);
+insert into q187_members (n, place, roles, active, name, organization_place) values
+  (22, 'LA', array['lab'], true, 'Vera Othergroup', 'HA');
+create function pg_temp.login_of(n integer) returns integer language sql stable as $f$
+  select coalesce(member_row.login, member_row.n) from pg_temp.q187_members member_row where member_row.n = login_of.n
+$f$;
 create function pg_temp.account(n integer) returns uuid language sql immutable as $f$
   select ('b1870100-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid
+$f$;
+create function pg_temp.staff(n integer) returns uuid language sql immutable as $f$
+  select ('b1870200-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid
 $f$;
 create function pg_temp.member(n integer) returns uuid language sql immutable as $f$
   select ('b1870300-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid
@@ -732,21 +779,29 @@ create function pg_temp.facility_of(n integer) returns uuid language sql stable 
   select place_row.facility from pg_temp.q187_members member_row
     join pg_temp.q187_places place_row on place_row.key = member_row.place where member_row.n = facility_of.n
 $f$;
-insert into auth.accounts (id, subject, email, display_name, status)
-select pg_temp.account(n), 'synthetic:q187-member-' || n, 'q187-member-' || n || '@example.invalid', name, 'active'
-  from q187_members;
-insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)
-select ('b1870200-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.account(n), name,
-       'q187-member-' || n || '@example.invalid', 'verified', roles[1]
-  from q187_members;
+insert into auth.accounts (id, subject, email, display_name, status, disabled_until)
+select pg_temp.account(n), 'synthetic:q187-member-' || n, 'q187-member-' || n || '@example.invalid', name,
+       account_status, disabled_until
+  from q187_members where login is null;
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+select pg_temp.staff(n), pg_temp.account(n), name, 'q187-member-' || n || '@example.invalid', verification, roles[1],
+       staff_active
+  from q187_members where login is null;
 insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
-  membership_role, app_role, is_primary, active)
-select pg_temp.member(n), ('b1870200-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, pg_temp.account(n),
-       place_row.organization, place_row.facility, roles[1], roles[1], true, member_row.active
-  from q187_members member_row join q187_places place_row on place_row.key = member_row.place;
-insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
-select gen_random_uuid(), pg_temp.account(n), role_code, 'facility', pg_temp.member(n), place_row.facility,
-       'Synthetic 0187 suite role'
+  membership_role, app_role, is_primary, active, migration_hold_reason)
+select pg_temp.member(n), pg_temp.staff(pg_temp.login_of(n)), pg_temp.account(pg_temp.login_of(n)),
+       coalesce(organization_row.organization, place_row.organization), place_row.facility, roles[1], roles[1],
+       member_row.login is null, member_row.active, member_row.hold
+  from q187_members member_row join q187_places place_row on place_row.key = member_row.place
+  left join q187_places organization_row on organization_row.key = member_row.organization_place;
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason,
+  granted_at, revoked_at, revoked_by, revocation_reason)
+select gen_random_uuid(), pg_temp.account(pg_temp.login_of(n)), role_code, 'facility', pg_temp.member(n),
+       place_row.facility, 'Synthetic 0187 suite role',
+       now() - interval '1 day',
+       case when role_code = any (member_row.revoked) then now() - interval '1 hour' end,
+       case when role_code = any (member_row.revoked) then pg_temp.account(2) end,
+       case when role_code = any (member_row.revoked) then 'Synthetic 0187 suite: moved to the front desk' end
   from q187_members member_row join q187_places place_row on place_row.key = member_row.place,
        unnest(member_row.roles) role_code;
 -- A patient checked in at the hospital's front desk (for the visit bill).
@@ -830,11 +885,31 @@ create function pg_temp.bill(wanted text) returns uuid language sql stable as $f
   select coalesce(pg_temp.v(wanted)->'bill'->>'id', pg_temp.v(wanted)->>'id')::uuid
 $f$;
 
--- C1. The count: 0187 on the state before it, with these members on file, against B1's run before them. Gaining:
--- 1 (LA), 3 (HA), 6 (XB) and 9 (the QA tenant, counted as real), each their own login; 10 at the demo tenant on its
--- own; not 7 (the front desk already holds the code), 8 (inactive), nor the administrators and the front desk.
+-- C1. The count: 0187 on the state before it, with these members on file, against B1's run before them. It counts by
+-- 0136's "active" rule, which is auth.membership_has_permission's, so it is checked against that function, member by
+-- member: the memberships whose check for billing.bill.create turns from no to yes. Gaining: 1 (LA), 3 (HA), 6 (XB),
+-- 19 (HA, 6's own login again), 21 (LA; their other role lists the code but is inactive) and 9 (the QA tenant, counted
+-- as real), five logins; 10 at the demo tenant on its own. Not 7 (the front desk already holds the code), 8 (membership
+-- inactive), 11 (login disabled), 12 (the QA tenant's login before its first password reset), 13 (login disabled
+-- until tomorrow), 14 (staff record inactive), 15 (staff record not verified), 16 (held by the cutover), 17 (facility
+-- suspended), 18 (organisation inactive), 20 (lab role revoked), 22 (membership of another organisation than its
+-- facility's), nor the administrators and the front desk.
+create function pg_temp.holders_among_members() returns integer[] language sql stable as $f$
+  select coalesce(array_agg(member_row.n order by member_row.n), '{}') from pg_temp.q187_members member_row
+   where auth.membership_has_permission('synthetic:q187-member-' || pg_temp.login_of(member_row.n),
+           pg_temp.member(member_row.n), pg_temp.facility_of(member_row.n), 'billing.bill.create')
+$f$;
+create function pg_temp.count_of(members integer[]) returns text language sql stable as $f$
+  select format('real +%s (+%s staff logins), of them at the sealed QA tenant +%s; sealed demo +%s',
+           count(*) filter (where not identity.sealed_demo_facility(pg_temp.facility_of(n))),
+           count(distinct pg_temp.login_of(n)) filter (where not identity.sealed_demo_facility(pg_temp.facility_of(n))),
+           count(*) filter (where identity.sealed_qa_facility(pg_temp.facility_of(n))),
+           count(*) filter (where identity.sealed_demo_facility(pg_temp.facility_of(n))))
+    from unnest(members) n
+$f$;
 savepoint count;
 select pg_temp.before_0187();
+select pg_temp.holders_among_members()::text as q187_c1_held_before \gset
 savepoint run;
 set local role :"q187_owner";
 \set ON_ERROR_STOP off
@@ -850,12 +925,20 @@ select pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as q18
                     '^real (\d+) \((\d+) staff logins\), of them at the sealed QA tenant (\d+); sealed demo (\d+)$') as after_count,
                   regexp_match(:'q187_gains_base',
                     '^real (\d+) \((\d+) staff logins\), of them at the sealed QA tenant (\d+); sealed demo (\d+)$') as base_count)
-          counts) as q187_c1_count \gset
+          counts) as q187_c1_count,
+  (select array_to_string(array_agg(n order by n), ',')
+     from unnest(pg_temp.holders_among_members()) n where n <> all (:'q187_c1_held_before'::integer[])) as q187_c1_flipped,
+  (select pg_temp.count_of(array_agg(n))
+     from unnest(pg_temp.holders_among_members()) n where n <> all (:'q187_c1_held_before'::integer[])) as q187_c1_truth \gset
 rollback to savepoint count;
 select pg_temp.check_case('C1 0187 applies with lab members on file', 'applied', :'q187_c1_run');
-select pg_temp.check_case('C1 the count: four lab memberships at real facilities (four logins), one of them at the QA '
-  || 'tenant, one at the demo tenant, against the count before these members',
-  'real +4 (+4 staff logins), of them at the sealed QA tenant +1; sealed demo +1', :'q187_c1_count');
+select pg_temp.check_case('C1 the permission check (auth.membership_has_permission) turns from no to yes for members 1, '
+  || '3, 6, 9, 10, 19 and 21 only', '1,3,6,9,10,19,21', :'q187_c1_flipped');
+select pg_temp.check_case('C1 the count: six lab memberships at real facilities (five logins: 19 is 6''s second '
+  || 'membership), one of them at the QA tenant, one at the demo tenant, against the count before these members',
+  'real +6 (+5 staff logins), of them at the sealed QA tenant +1; sealed demo +1', :'q187_c1_count');
+select pg_temp.check_case('C1 the count is exactly the memberships whose permission check turned (0136''s rule)',
+  :'q187_c1_truth', :'q187_c1_count');
 
 -- The price lists and settings, by each facility's administrator.
 select pg_temp.check_case('C0 the laboratory''s settings', 'ok',

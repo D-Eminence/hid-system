@@ -121,7 +121,8 @@ test('0187\'s two busy refusals, read from the file, are retried, and its locks 
   const file = '0187_lab_bill_create.sql';
   const refusals = await busyRefusalsOf(file);
   const tables = 'auth.role_permissions, audit.events or a table 0187 reads or its rows check (the roles, permissions, '
-    + 'accounts, staff memberships, organizations, facilities, patients, account roles and the sealed demo and QA members)';
+    + 'accounts, staff memberships, organizations, facilities, patients, account roles, staff records and the sealed demo '
+    + 'and QA members)';
   assert.deepEqual(refusals, [
     `0187: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
       + `nothing applied; ${tail}`,
@@ -140,7 +141,7 @@ test('0187\'s two busy refusals, read from the file, are retried, and its locks 
   for (const statement of ['lock table audit.events\n        in row exclusive mode nowait;',
     'lock table auth.roles, auth.permissions, auth.accounts, identity.staff_facility_memberships,\n'
       + '                 identity.organizations, identity.facilities, identity.patients\n        in row share mode nowait;',
-    'lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members\n'
+    'lock table auth.account_roles, identity.sealed_demo_members, identity.sealed_qa_members, identity.staff\n'
       + '        in access share mode nowait;']) {
     const at = code.indexOf(statement);
     assert.ok(at > attempt && at < handler, `in the attempt: ${statement.split('\n')[0]}`);
