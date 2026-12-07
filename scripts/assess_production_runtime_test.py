@@ -57,26 +57,53 @@ class ProductionAssessmentTests(unittest.TestCase):
         for value in ((now+datetime.timedelta(days=8)).isoformat(),'2026-12-01T00:00:00','not-a-date',None):
             with self.subTest(value=value), self.assertRaises(RuntimeError):a.validate_inputs(*with_expiry(value))
 
-    def test_committed_policy_renews_the_assessment_and_the_five_libssl3t64_findings_to_2027_01_02_q303(self):
-        import json
+    def test_committed_policy_q304_newer_base_without_openssl_zlib_zstd(self):
+        import hashlib,json
         policy=json.loads(a.POLICY.read_text())
-        expiring={f['id']:f['expires_at'] for f in policy['findings'] if 'expires_at' in f}
-        # Q303 A (2026-12-03): renewed for 30 days from the re-check; the five keep the policy's own expiry, never later.
-        self.assertEqual(expiring,{'CVE-2026-107493':'2027-01-02T00:00:00+00:00','CVE-2026-124709':'2027-01-02T00:00:00+00:00',
-                                  'CVE-2026-84786':'2027-01-02T00:00:00+00:00','CVE-2026-121482':'2027-01-02T00:00:00+00:00',
-                                  'CVE-2026-107494':'2027-01-02T00:00:00+00:00'})
+        # Q304 A (2026-12-03): the base moves to the 2026-11-25 digest and the images drop libssl3t64, libzstd1 and zlib1g.
+        self.assertEqual(policy['base_digest'],'sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34')
+        # The Q303 A window is kept: assessed no later than the first build, at most 30 days.
         self.assertEqual(policy['assessed_at'],'2026-12-03T00:00:00+00:00')
         self.assertEqual(policy['expires_at'],'2027-01-02T00:00:00+00:00')
         span=datetime.datetime.fromisoformat(policy['expires_at'])-datetime.datetime.fromisoformat(policy['assessed_at'])
         self.assertLessEqual(span,datetime.timedelta(days=30))
+        # Exactly three findings remain, at the versions the new base ships; the nine libssl3t64 entries are removed
+        # (the package is gone) and CVE-2026-5435 and CVE-2026-19499 are retired (fixed in libc6 2.41-12+deb13u5).
+        gcc={p:'14.2.0-19' for p in ('gcc-14-base','libgcc-s1','libgomp1','libstdc++6')}
+        self.assertEqual({f['id']:f['versions'] for f in policy['findings']},
+                         {'CVE-2026-95619':gcc,'CVE-2026-102010':gcc,'CVE-2026-84243':{'libc6':'2.41-12+deb13u5'}})
         for f in policy['findings']:
-            if 'expires_at' in f:
-                for text in ('Rechecked 2026-12-01','Q297 A','Rechecked 2026-12-03','Q303 A'):self.assertIn(text,f['rationale'])
-        # A Debian fix has shipped for these two (libc6 2.41-12+deb13u5): retired by repinning, not renewed again.
-        for f in policy['findings']:
-            if f['id'] in ('CVE-2026-5435','CVE-2026-19499'):
-                self.assertIn('2.41-12+deb13u5',f['rationale']);self.assertIn('not renewed again',f['rationale'])
+            self.assertEqual(sorted(f['packages']),sorted(f['versions']))
+            self.assertNotIn('expires_at',f)
+            for text in ('Rechecked 2026-12-03 under Q304 A','sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34'):
+                self.assertIn(text,f['rationale'])
+        # No reviewed ELF belongs to a removed package; every component has the 277 base ELFs, plus the
+        # eight Argon2 prebuilds for the three images that carry argon2.
+        inventory=policy['elf_inventory']
+        base=None
+        for component,entries in inventory.items():
+            for path in entries:
+                self.assertNotRegex(path,r'(^|/)(lib(ssl|crypto|z|zstd)\.so|engines-3/)')
+            own={k:v for k,v in entries.items() if not k.startswith('app/')}
+            self.assertEqual(len(own),277,component)
+            base=base or own;self.assertEqual(own,base,component)
+            self.assertEqual(len(entries)-len(own),8 if component in ('identity-api','ehr-api','database-migration') else 0,component)
+        self.assertEqual(len(inventory),12)
+        # Every cited base evidence file is the committed one, byte for byte (Node 22.23.4, zlib deb13u1, Node 22.23.5, this repin).
+        evidence_files=[n for n in policy['native_evidence_provenance'] if n.endswith('-runtime-evidence.json')]
+        self.assertEqual(evidence_files,['node-22.23.4-runtime-evidence.json','zlib-deb13u1-runtime-evidence.json',
+                                         'node-22.23.5-runtime-evidence.json','libc6-deb13u5-runtime-evidence.json'])
+        for name in evidence_files:
+            digest=policy['native_evidence_provenance'][name]
+            self.assertEqual(hashlib.sha256((a.ROOT/'security'/name).read_bytes()).hexdigest(),digest,name)
+        evidence=json.loads((a.ROOT/'security/libc6-deb13u5-runtime-evidence.json').read_text())
+        self.assertEqual(evidence['base_digest'],policy['base_digest'])
+        self.assertEqual(evidence['elf_diff']['elf_count'],277)
+        approval='"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)"'
+        self.assertIn(approval,evidence['owner_approval'])
+        for f in policy['findings']:self.assertIn(approval,f['rationale'])
         self.assertIn('"Q297 A: renew the five libssl3t64 entries in production-runtime-assessment.json to 2026-12-12 after re-review."',policy['review_basis'])
         self.assertIn('"Approve renewing the production runtime assessment, its five libssl3t64 exceptions and the gateway OpenVEX for up to 30 days from a fresh re-check (Q303 A), renewable the same way each month until a permanent fix ships."',policy['review_basis'])
+        self.assertIn('OWNER APPROVAL: D-Eminence, verbatim in the coordinator\'s chat on 2026-12-03: '+approval,policy['review_basis'])
 
 if __name__=='__main__':unittest.main()

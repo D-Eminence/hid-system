@@ -434,6 +434,26 @@ rollback is not a down migration: use additive correction or the approved
 PITR/incident path. Preserve deployment parameters, manifest, approvals,
 redacted test evidence, reconciliation totals, and rollback decision.
 
+Rollback floors. A release declaration may record a floor query that says
+whether images older than that release may still be restored. Before a backend
+rollback candidate is approved, run the floor query of every release applied
+since the receipt to be restored, as a role that reads every row (a table that
+forces row-level security answers its NOSUPERUSER NOBYPASSRLS owner with only
+the rows its policies show). If any answers true, that receipt may not be
+restored for any component: a rollback restores the whole set of images from
+one receipt (`COMPLETE_ROLLBACK_TARGET_REQUIRED`). 0165 (a facility's own
+medicines and lab tests, ORD-7) records one: once a facility lab test has been
+ordered or a facility medicine prescribed, older images' sensitive lists would
+show its name to the patient.
+
+```sql
+select exists (select 1 from ehr.lab_requests
+                where upper(btrim(test_code_system)) = 'HID-FACILITY')
+    or exists (select 1 from ehr.prescriptions
+                where upper(btrim(medication_code_system)) = 'HID-FACILITY')
+    as floor_binds;
+```
+
 Local implementation leaves every operation in sections 3–11 externally
 pending; no account, DNS, provider, database, or production state is mutated by
 repository acceptance.
