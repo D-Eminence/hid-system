@@ -658,26 +658,49 @@ select pg_temp.check_case('C6 another referred test''s bill: paid by an HMO, wit
 -- that HMO's cover stands on the test's own line. Never a stat one (deferred, or not, whoever pays: the route's
 -- priority alone).
 -- The gate is the one the specimen trigger (0162's zz_billing_collect_gate) and the dispensing hook ask, called here as
--- the owner.
+-- they call it: as the owner of schema commercial (both are SECURITY DEFINER), in the member's session, so the bills,
+-- their lines and the HMO covers are read under their forced row security (the owner's rows at the session's
+-- facility), as in production, where that owner is not a superuser (on a build whose owner is a superuser, nothing
+-- changes).
 select pg_temp.check_case('C7 pay-before for lab and pharmacy switched on, a second HMO listed', 'ok 2',
   pg_temp.ehr('settings:pay-before', 11, format($s$select commercial.settings_put('{"wherePaid":"cashier","methods":["cash","pos","transfer","hmo"],"payBefore":{"pharmacy":true,"lab":true},"allowDeferredFor":["emergency"],"transferAccount":null,"hmos":[{"id":"%s","name":"Fictional Referral HMO"},{"name":"Fictional Second HMO"}],"tills":[],"dayCloseBy":"facility","receiptFooter":null,"checkInChargeItemId":null}', %s, true, false, %L, %L)$s$,
     :'b189_hmo', :'b189_settings_version', pg_temp.k('settings:pay-before'), pg_temp.h('settings:pay-before')))
   || ' ' || jsonb_array_length(pg_temp.v('settings:pay-before')->'hmos'));
 select (select value->>'id' from jsonb_array_elements(pg_temp.v('settings:pay-before')->'hmos') value
          where value->>'name' = 'Fictional Second HMO') as b189_hmo2 \gset
+create function pg_temp.as_owner() returns void language plpgsql as $f$
+begin
+  execute format('set local role %I', (select pg_get_userbyid(namespace.nspowner) from pg_namespace namespace
+                                        where namespace.nspname = 'commercial'));
+end
+$f$;
 create function pg_temp.gate(n integer) returns text language plpgsql as $f$
+declare
+  answer text;
 begin
   perform pg_temp.as_member(14, 'direct-care');
-  return coalesce(commercial.pay_before_refusal('b1890002-0000-4000-8000-000000000001', 'lab', pg_temp.work_id(n)),
-                  'goes ahead');
+  perform pg_temp.as_owner();
+  answer := coalesce(commercial.pay_before_refusal('b1890002-0000-4000-8000-000000000001', 'lab', pg_temp.work_id(n)),
+                     'goes ahead');
+  reset role;
+  return answer;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
 end
 $f$;
 -- The gate for a medicine (a pharmacy work item), as 0162's dispensing hook asks it.
 create function pg_temp.medicine_gate(work uuid) returns text language plpgsql as $f$
+declare
+  answer text;
 begin
   perform pg_temp.as_member(13);
-  return coalesce(commercial.pay_before_refusal('b1890002-0000-4000-8000-000000000001', 'pharmacy', work),
-                  'goes ahead');
+  perform pg_temp.as_owner();
+  answer := coalesce(commercial.pay_before_refusal('b1890002-0000-4000-8000-000000000001', 'pharmacy', work),
+                     'goes ahead');
+  reset role;
+  return answer;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
 end
 $f$;
 -- An HMO cover of amount_kobo on the work item's line, recorded by the cashier (POST .../payments, method hmo).
