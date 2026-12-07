@@ -14202,7 +14202,9 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   reference with it is text (3-60 characters, trimmed). Ola's sizing proposed a
   free-text HMO name for want of an HMO register; BILL-1's per-facility list is
   that register, so the HMO is named the same way on the price list, the cover
-  and the payer.
+  and the payer (this choice awaits Ola's explicit sign-off). So an HMO can
+  be named only after an administrator has added it to the facility's Payment
+  setup; the website's payer choice lists that setup's active HMOs.
 - The referring facility is never chosen from a list: it is the ordering
   facility of the lab request route (`ehr.order_routes`, 0086) that sent the
   bill's live lab test here. A bill with no such test, or with tests from two
