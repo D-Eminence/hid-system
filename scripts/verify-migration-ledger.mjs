@@ -182,6 +182,9 @@ const acceptedMigrations = new Map([
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
   ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 (provisional; the next free number
+  // when it ships, #258 7480712086), unsigned.
+  ['0186_billing_counter_default.sql', '4a28e30beb88a9beff82456adc545c29262ceabe18037ff2363fa061e18bbc9c'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
