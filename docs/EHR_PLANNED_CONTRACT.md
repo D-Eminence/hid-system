@@ -1954,6 +1954,198 @@ file.
     COMMIT, the loader still ends with exit 1 and "nothing loaded" and
     leaves nothing, and the same load then loads.
 
+### Third slice: facility items (0165, draft, not live)
+
+Built on 26 Nov 2026 (lane D) as Ola's design note on hid-system#258
+(7192389223) sets out. It takes Rahman's reviews 7167521757 and
+7167526411 and the coordinator's Billing decision 7177222281 (option 2).
+Numbers are given in release order at integration: booked as 0155, it
+is 0165 after release H's Appointments (0155-0156) and release I's
+Billing (0157-0162) and Emergency (0163-0164) (#258, 7376330388). It
+was written on staging `0cfddcc9` (Release E) and uses only 0149's and
+0152's objects; the branch has Release G (`75fbc62a`, 0154) merged since
+28 Nov 2026 and staging `f1c068f9` (releases H and I, 0001-0164) since
+3 Dec 2026, so it holds 0001-0165 with no gap. Rahman's review of #347
+(7229814968) and Ola's calls on it (#258, 7241746749) are in. Lab tests
+and diagnoses by name only are 0166, a later file released alone.
+
+- **Built:** `ehr.catalog_facility_items`, its guard, the write check
+  `ehr.facility_item_write_allowed()`, the search
+  `ehr.search_catalog_facility_items(kind, q, limit)`, a new body for
+  `ehr.catalog_status()`, and the code `ehr.catalog.facility-item.write`
+  on `admin` only (owner question 5 is open: whether `org_admin`, the
+  pharmacist or the lab lead also get it; another role later is one role
+  row). The routes in the table above are built as follows:
+  - `GET .../catalog/facility-items` takes `kind` or none (both kinds),
+    and answers `{ "items": [...], "more": false }`: active and withdrawn,
+    by kind, the active first, then A to Z.
+  - The three facility-item routes are never kept: they answer
+    `Cache-Control: private, no-store`, not the `private, max-age=60` of
+    the status and the searches, since the list changes with each add and
+    withdrawal.
+  - Each item is in its search's shape, plus `itemId`, `kind`, `active`,
+    `rowVersion`, `addedAt` and `changedAt`. A facility item has
+    `codeSystem: "HID-FACILITY"`, `code` equal to `itemId`, `scope:
+    "facility"`, and for a medicine `source: "facility"`.
+  - A `POST` replayed with the same `Idempotency-Key` and body gives the
+    same answer: the item as it was added (`active: true`, `rowVersion: 1`,
+    `changedAt: null`), even if it has been withdrawn since. It adds
+    nothing, and its audit row is `.created` with `idempotentReplay: true`.
+  - `PATCH` asked for the state the item is already in answers it
+    unchanged and changes no row; it is still audited.
+  - Audit rows, one for every answer: `ehr.catalog.facility-item.created`
+    (with `idempotentReplay`), `.changed` (the new state, both row versions
+    and `unchanged`, `true` for a `PATCH` that changed nothing) and
+    `.list-read` (the count), each with the item and the actor and never a
+    name, in the same transaction as the read or write.
+  - A refusal the database makes after the guards let the call in (the
+    code removed since the session was read) is 403 `PERMISSION_DENIED`.
+- **The status and the searches** now run in a read-only transaction that
+  sets the session's facility, because 0165's status counts, and its
+  search returns, only that facility's items.
+  - A list is `available` when its national version or this facility's
+    items offer an item. `version`, `approvedAt`, `fileSha256` and the
+    notices stay the national list's; with only facility items they are
+    `null`.
+  - The medicine and lab-test searches return this facility's active
+    items with the national ones, merged in the first slice's order
+    (names that start with `q` first, then A to Z in the "C" collation),
+    at most `limit` in all. The merge lowers names as JavaScript does,
+    where the searches used PostgreSQL's `lower()`; they agree in a UTF-8
+    ctype, which the order assumes (in a "C" ctype a non-ASCII name may be
+    placed otherwise; which items match does not change). `listVersion` is the national list's (`null`
+    when only facility items matched). They answer when no national
+    version is active.
+  - A facility medicine is filtered by `doseForm` and `route` too: with a
+    filter, up to 25 of its matches are read and filtered, and `more` is
+    `true` when it had more.
+  - The facility search runs under a savepoint in that transaction, so each
+    side works without the other: on a schema without 0165, or after a role
+    bootstrap whose `runtime-grants.sql` lacks 0165's block, the medicine
+    and lab-test searches answer the national list alone (the latter is
+    logged by its SQLSTATE).
+  - The diagnosis search reads no facility item and stays as it was.
+- **Limits:**
+  - at most 500 active items of each kind per facility
+    (`FACILITY_ITEM_LIMIT`), bringing an item back included. The cap is
+    exact under READ COMMITTED (ehr-api's), and an add or a re-activation
+    under any other isolation level is refused
+    (`FACILITY_ITEM_READ_COMMITTED`); an item of another facility than the
+    session's is refused before the count (42501);
+  - one active item per name and kind, in any letter case
+    (`FACILITY_ITEM_EXISTS`), bringing an item back included; a withdrawn
+    item's name is free;
+  - `display` 1-500, `genericName` 1-200, `strength` up to 80 and
+    `specimen` up to 100 characters, counted as the database counts them;
+    at most 5 `routes`, each a plain word of letters, spaces and hyphens
+    (kept in lower case, as the national list keeps them); no control
+    character in any text;
+  - the list answers at most 1,000 items, with `more`.
+- **Privacy gate (Ola's call as clinical owner of the list).** A facility
+  item's code is a UUID, so only its name can keep it out of the
+  patient's own record chat. The same images carry a longer sensitive
+  list (tests, conditions and medicines in ehr-api's
+  `patient-evidence.policy.ts`; the test list in lab-api's copy,
+  `patient-results.service.ts`), made over six rounds of Ola's calls
+  (26 and 27 Nov 2026), each listed in its commit:
+  - **The any-separator rule.** Each initialism matches with any run of
+    marks that are not letters or digits, or none, between its letters,
+    then digits only ("R.V.S.", "V-D-R-L", "H C V", "C.D.4", "H.I.V1");
+    letters after a set-apart form are not read, so "Hb value" is not
+    H-B-V. CD4, which ends in a digit, takes no digit after it, in any
+    form: CD40, CD44 and CD45 (flow-cytometry markers) are shown, and "CD4
+    count", "CD4%" and "CD4/CD8" stay hidden (Ola's call on Rahman's
+    review of #347). A name of two or more parts matches with any marks or none
+    between them ("Viral-load", "CA 19.9", "Hep/B"); a few take narrower
+    marks where the wide form hid routine names (TP-PA, C section, and
+    "Ca" and a site).
+  - The HIV rapid-test kits named alone (Determine, Uni-Gold, Stat-Pak,
+    OraQuick), the programme tests, the cancer, pregnancy, genotype,
+    mental-health and violence tests, and in ehr-api the matching
+    conditions and the antiretroviral, hepatitis and PrEP medicines.
+  - **One string in both services.** lab-api builds the test pattern again
+    from the same initialisms and fragments, in the same order; its spec
+    checks the two strings are equal, and both query specs pin its sha256
+    (`0e07e613e8795ce595dd3d87c514f260be7f09cc5d2042b261a8d8a00e9cc34d`,
+    7,273 characters).
+    The syntax means the same in PostgreSQL and JavaScript (no backslash
+    or quote, one look-ahead).
+  - A facility test's UUID code is never read as a name.
+  A false match hides a name the patient could have seen until a clinician
+  marks it discussed: the safe side. Until these images are live,
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off.
+- **Billing: option 2** (the coordinator's decision, 7177222281). Billing's
+  0158 accepts `HID-FACILITY` codes for both kinds, and 0161's stock and
+  0162's hooks match a facility item by its code pair, as they match a
+  national code. 0165 does not change for it. What 0165 guarantees:
+  - the pair: code system `HID-FACILITY`, and the code is the item's id as
+    PostgreSQL writes it (36 characters, lower case); lab-api and
+    pharmacy-api copy the order's pair into the work item unchanged;
+  - the id is unique and never reused: it is the primary key, the guard
+    gives every add its own and refuses any change to it, and rows are
+    never deleted;
+  - withdrawing keeps the row and its id, and bringing it back keeps the
+    same id;
+  - the code reaches an order from the search answer; the create routes do
+    not change, so a hand-typed `HID-FACILITY` code is possible, and it
+    matches a price only if one was set for that code.
+  Billing answered both open questions (#336, 26 Nov 2026: `6b92cc15`,
+  `bf8c995d`, `4ebcd57c`):
+  - 0158 reads `ehr.catalog_facility_items` dynamically, and only when it
+    exists, so neither file waits for the other;
+  - 0162 skips another facility's `HID-FACILITY` code (Rahman checked it
+    against 0165's table: facility B's item is refused).
+  Kept stable for those reads: the name `ehr.catalog_facility_items`, an
+  ordinary table owned by the schema owner (the owner of
+  `ehr.catalog_versions`); the columns `id`, `facility_id`, `kind`
+  (`medicine` for Billing's `drug`, and `lab_test`) and `active`; `kind`'s
+  values `medicine` and `lab_test` (otherwise 0158 refuses every facility
+  price, silently); and the owner read policy, which shows every facility,
+  so such a read must match `facility_id` as well as `id`.
+- **Release and rollback:** 0165, then ehr-api, lab-api (the sensitive
+  list) and identity-api, then the website. Release G's (and E's) images
+  never read the table and get the same status answer while a facility has
+  no items, so they can be rolled back to, until the floor binds:
+  - **The floor:** once a facility lab test has been ordered **or a
+    facility medicine prescribed**, no rollback may restore images from
+    before 0165's. Their sensitive lists hide neither a dotted or kit test
+    name nor most facility medicines' names, and a facility item's code is
+    a UUID, so only its name can hide it (Release E's ehr-api shows
+    "Tivicay 50 mg", "Sofosbuvir 400 mg", "Q-TIB" and "Oral PrEP").
+  - **It binds the whole receipt, not one component.** A rollback restores
+    every component's image from one receipt
+    (`COMPLETE_ROLLBACK_TARGET_REQUIRED`), so once the floor binds no
+    receipt from before 0165's images may be restored, identity-api's
+    included.
+  - **Whether it binds** is this query, recorded in the release
+    declaration and run before any rollback candidate is approved, as a
+    role that reads every row (both tables force row-level security: as
+    their NOSUPERUSER NOBYPASSRLS owner, or as a runtime, it answers
+    `false`):
+
+    ```sql
+    select exists (select 1 from ehr.lab_requests
+                    where upper(btrim(test_code_system)) = 'HID-FACILITY')
+        or exists (select 1 from ehr.prescriptions
+                    where upper(btrim(medication_code_system)) = 'HID-FACILITY')
+        as floor_binds;
+    ```
+
+  Withdrawing items stops new orders only; recorded requests and results
+  keep their names. 0165's undo (owner-signed) removes admin's row, puts
+  back 0152's status and may withdraw every item, then checks that no
+  item is active and FORCE is back; the table stays.
+- **Not in this slice:** lab tests and diagnoses by name only (0166),
+  `ehr.duplicate_class_rules` (ORD-10 phase 2, waiting on the WHOCC
+  terms), and the screens (the admin screen, "Added by this facility" in
+  the pickers).
+- **Checks:** the database suite `catalog-facility-items` on both cluster
+  kinds; ehr-api's catalogue, facility-item and client contract specs;
+  the sensitive-list cases in both services; identity-api's role-matrix
+  and product-gate specs; and ehr-api's services run against throwaway
+  0001-0165 builds as `hid_ehr_api_runtime` (27 checks on each cluster
+  kind).
+
 ### Lab requests by name only (F3; 0166, draft, not live)
 
 Built on 27 Nov 2026 (lane D) as Ola's design note on hid-system#258
