@@ -182,6 +182,14 @@ output "release_read_access" {
   value       = try(jsondecode(aws_iam_role_policy.release_read[0].policy), null)
 }
 
+output "repin_read_access" {
+  description = "Rendered trust and policy of the website re-pin's read role, for tests; not exported by the root module."
+  value = try({
+    trust  = jsondecode(aws_iam_role.repin_read[0].assume_role_policy)
+    policy = jsondecode(aws_iam_role_policy.repin_read[0].policy)
+  }, null)
+}
+
 output "runtime_environment_configuration" {
   description = "Public/non-secret runtime identity, origin and provider endpoint settings for release review."
   value = {
