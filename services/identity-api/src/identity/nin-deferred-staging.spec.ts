@@ -18,6 +18,7 @@ import { HidCodeGenerator } from './hid-code-generator.service';
 import { NinIdentifierProtector } from './nin-identifier-protector';
 import { NIN_VERIFICATION_PROVIDER, type NinVerificationProvider } from './nin.types';
 import { DeferredNinVerificationProvider, DeterministicTestNinVerificationProvider } from './nin-verification.provider';
+import { WITHOUT_NIN_SEALED_SQL } from './registration-without-nin.service';
 
 // Provider tests use a trusted synthetic request context; capabilities boundary
 // tests use the actual SecurityGuard with synthetic token verification. No
@@ -170,12 +171,16 @@ describe('explicitly deferred staging NIN', () => {
 
   it('reports the deferred capability without a NIN call', async () => {
     await startModule();
+    // QA item 1 (0215): the desk is not the sealed demo facility's.
+    database.query.mockImplementation(async (sql: string) =>
+      ({ rows: [sql === WITHOUT_NIN_SEALED_SQL ? { sealed: false } : { enabled: true }] }));
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities');
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
       newPatientRegistrationRequiresNin: false });
+    expect(database.query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
@@ -272,6 +277,9 @@ describe('explicitly deferred staging NIN', () => {
       actor: { ...actor, facilities: [actor.facility!] }, claims: {},
     }) };
     await startModule(tokens);
+    // QA item 1 (0215): the desk is not the sealed demo facility's.
+    database.query.mockImplementation(async (sql: string) =>
+      ({ rows: [sql === WITHOUT_NIN_SEALED_SQL ? { sealed: false } : { enabled: true }] }));
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities')
       .set('authorization', 'Bearer synthetic-token').set('x-facility-id', facilityId);
     expect(response.status).toBe(200);
@@ -279,6 +287,7 @@ describe('explicitly deferred staging NIN', () => {
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
       newPatientRegistrationRequiresNin: false });
+    expect(database.query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
     expect(tokens.verify).toHaveBeenCalledWith('synthetic-token');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

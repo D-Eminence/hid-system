@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as environment from '../config/environment';
@@ -9,7 +11,7 @@ import { RegisterWithoutNinDto } from './dto/register-without-nin.dto';
 import { NinRegistrationController } from './nin-registration.controller';
 import { NinRegistrationService } from './nin-registration.service';
 import {
-  NO_NIN_FACILITY_DAILY_ALERT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES,
+  NO_NIN_FACILITY_DAILY_ALERT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES, WITHOUT_NIN_SEALED_SQL,
 } from './registration-without-nin.service';
 
 // 0130 (ID-2, owner Q106 of 18 November 2026). Fictional people and identifiers only.
@@ -215,6 +217,8 @@ describe('registration without a NIN (0130, ID-2)', () => {
       ['55000', 'VERSION_CONFLICT', 412, 'VERSION_CONFLICT'],
       ['55000', 'PATIENT_NOT_A_REVIEW_CANDIDATE', 409, 'PATIENT_NOT_A_REVIEW_CANDIDATE'],
       ['55000', 'NO_NIN_REVIEW_NOT_AWAITING', 409, 'REGISTRATION_CASE_ALREADY_DECIDED'],
+      // QA item 1 (0215): create_new is refused at the sealed demo facility.
+      ['42501', 'NO_NIN_REGISTRATION_SEALED_FACILITY', 403, 'REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE'],
       // 0145 (ID-7): the trigger refuses a case resolved to a record that is still unknown.
       ['P0001', 'PATIENT_RECORD_UNKNOWN', 409, 'PATIENT_RECORD_UNKNOWN'],
     ])('answers %s %s as %s %s', async (sqlstate, message, status, code) => {
@@ -300,6 +304,76 @@ describe('registration without a NIN (0130, ID-2)', () => {
       const answer = await service.getCase(caseId, context(approverAccount,
         ['identity.registration.write', 'identity.registration.approve']));
       expect(answer.candidates).toEqual([{ patientId, fullName: 'Ada Fictional', dateOfBirth: '1980-01-02' }]);
+    });
+  });
+
+  describe('where the desk may register without a NIN (QA item 1, 0215)', () => {
+    const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+    /** The capabilities route with the service; `answer`: the demo seal read's rows, or the error it raises. */
+    function capabilities(answer: Array<Record<string, unknown>> | Error) {
+      const statements: Array<{ sql: string; values: unknown[] }> = [];
+      const database = {
+        query: jest.fn(async (sql: string, values: unknown[] = []) => {
+          statements.push({ sql, values });
+          if (answer instanceof Error) throw answer;
+          return { rows: answer, rowCount: answer.length };
+        }),
+        withTransaction: jest.fn(),
+      };
+      const service = new RegistrationWithoutNinService(database as never, { record: jest.fn() } as never, {} as never);
+      const routes = new NinRegistrationController({} as never, undefined, service);
+      return { service, statements, database,
+        answer: routes.capabilities({ facilityId, actor: context().actor } as never) };
+    }
+
+    it('is off at the sealed demo facility, read with the desk\'s facility only', async () => {
+      const { answer, statements, database } = capabilities([{ sealed: true }]);
+      expect((await answer).withoutNin).toEqual({ enabled: false, phoneRequiredUnlessChild: true,
+        reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] });
+      expect(statements).toEqual([{ sql: WITHOUT_NIN_SEALED_SQL, values: [facilityId] }]);
+      expect(database.withTransaction).not.toHaveBeenCalled();
+    });
+
+    it('is on at a QA facility and at a real one: the read names the demo seal only', async () => {
+      const { answer } = capabilities([{ sealed: false }]);
+      expect((await answer).withoutNin.enabled).toBe(true);
+      expect(WITHOUT_NIN_SEALED_SQL).toMatch(/identity\.sealed_demo_facility\(\$1::uuid\)/);
+      expect(WITHOUT_NIN_SEALED_SQL).not.toMatch(/sealed_qa/);
+    });
+
+    it.each([
+      ['the read fails', new Error('connection lost')],
+      ['the read answers no row', []],
+      ['the read answers no boolean', [{ sealed: 'yes' }]],
+    ] as const)('stays on when %s: the database still refuses the demo facility', async (_label, answer) => {
+      const { answer: capability } = capabilities(answer as never);
+      expect((await capability).withoutNin.enabled).toBe(true);
+    });
+
+    it('stays on without the service (the route itself answers 503 then)', async () => {
+      const answer = await new NinRegistrationController({} as never).capabilities({ facilityId } as never);
+      expect(answer.withoutNin.enabled).toBe(true);
+    });
+
+    it('fails the read itself when it gives no answer, so the route decides', async () => {
+      const { service } = capabilities([{ enabled: true }]);
+      await expect(service.enabledAt(facilityId)).rejects.toThrow('The demo facility read gave no answer');
+    });
+
+    it('answers the demo facility\'s refusal in words for the demo facility only', async () => {
+      const { service } = setup([databaseError('42501', 'NO_NIN_REGISTRATION_SEALED_FACILITY')]);
+      const failure = await service.register(body(), 'no-nin-spec-key-0008', context()).catch((error: unknown) => error);
+      expect((failure as DomainProblem).message).toBe("Demo facilities can't register new patients without a NIN.");
+      expect(WITHOUT_NIN_MESSAGES.sealed).not.toMatch(/test|QA/i);
+    });
+
+    it('runs, in the database suite, the capability read word for word', () => {
+      // qa-desk-registration-migration.integration.sql runs this read as Identity's runtime role: true at the demo
+      // facility, false at a QA facility, a real facility and no facility. It must keep testing what the code sends.
+      const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/qa-desk-registration-migration.integration.sql'), 'utf8');
+      const read = /create function pg_temp\.desk_without_nin_sealed\([\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1]
+        ?? 'pg_temp.desk_without_nin_sealed is missing';
+      expect(words(read)).toBe(words(WITHOUT_NIN_SEALED_SQL));
     });
   });
 });

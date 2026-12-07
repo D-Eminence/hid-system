@@ -36,10 +36,28 @@ export class NinRegistrationController {
       // (or NIN checks are off), so the desk knows before it asks.
       nin: await this.ninCapability(request),
       // ID-2 (0130, owner Q106): the desk may register a patient without a
-      // NIN; a phone (and address) is required except for a child.
-      withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...NO_NIN_REASONS] },
+      // NIN; a phone (and address) is required except for a child. QA item 1
+      // (0215): off only at the sealed demo facility, where the database
+      // refuses it; a QA facility's desk registers sealed QA patients.
+      withoutNin: {
+        enabled: await this.withoutNinEnabled(request), phoneRequiredUnlessChild: true, reasons: [...NO_NIN_REASONS],
+      },
       newPatientRegistrationRequiresNin: false,
     };
+  }
+
+  /**
+   * QA item 1: false only where the database refuses the desk (the sealed demo facility). True without the service
+   * (the route then answers 503 itself) and when the read fails: the database still refuses the demo facility, and a
+   * failed read must not hide the desk's registration or fail the whole answer.
+   */
+  private async withoutNinEnabled(request: HidRequest): Promise<boolean> {
+    if (!this.withoutNin) return true;
+    try {
+      return await this.withoutNin.enabledAt(request.facilityId);
+    } catch {
+      return true;
+    }
   }
 
   private async ninCapability(request: HidRequest): Promise<{ enabled: boolean; state: string; available: boolean }> {

@@ -35,6 +35,16 @@ export const NO_NIN_FACILITY_DAILY_ALERT = 50;
 
 export type WithoutNinDecision = 'create_new' | 'link_existing' | 'reject';
 
+/**
+ * QA item 1 (0215): whether this facility's desk is refused a registration without a NIN, which is the case at the
+ * sealed demo facility only. A QA facility's desk registers sealed QA patients, as a real facility's desk registers
+ * real ones. The database decides (identity.register_patient_without_nin and identity.review_patient_without_nin
+ * refuse the demo facility); this read only lets the desk hide Create record where it would be refused. Identity's
+ * runtime may call identity.sealed_demo_facility (runtime-grants.sql), and the Postgres suite
+ * qa-desk-registration-migration.integration.sql runs this read word for word.
+ */
+export const WITHOUT_NIN_SEALED_SQL = 'select coalesce(identity.sealed_demo_facility($1::uuid), false) as sealed';
+
 interface RegisterRow extends QueryResultRow {
   case_id: string;
   case_status: 'approved_new_identity' | 'review_required';
@@ -88,7 +98,7 @@ export const WITHOUT_NIN_MESSAGES = {
   invalid: 'Some details are missing or not valid. Check them and try again.',
   statedHealthId: 'Give the Health ID only when the patient says they already have one.',
   denied: 'You cannot register patients at this facility.',
-  sealed: 'Registration without a NIN is not available at a demonstration or test facility.',
+  sealed: "Demo facilities can't register new patients without a NIN.",
   keyReused: 'This request was already sent with different details. Start a new registration.',
   reviewDenied: 'Only an approver at this facility can decide this registration.',
   secondPerson: 'Another approver must decide this registration, because you started it.',
@@ -191,6 +201,17 @@ export class RegistrationWithoutNinService {
     };
   }
 
+  /**
+   * Whether the desk at this facility may register a patient without a NIN: false at the sealed demo facility only
+   * (WITHOUT_NIN_SEALED_SQL). Throws when the read gives no answer; the caller decides what that means.
+   */
+  async enabledAt(facilityId: string | undefined): Promise<boolean> {
+    const result = await this.database.query<{ sealed: unknown }>(WITHOUT_NIN_SEALED_SQL, [facilityId ?? null]);
+    const sealed = result?.rows?.[0]?.sealed;
+    if (typeof sealed !== 'boolean') throw new Error('The demo facility read gave no answer');
+    return !sealed;
+  }
+
   /** Whether the case at this facility was registered without a NIN (null when there is no such case here). */
   async evidenceOf(caseId: string, context: DataAccessContext): Promise<'none' | 'nin_verified' | null> {
     return this.database.withTransaction(context, async (client) => {
@@ -276,6 +297,9 @@ export class RegistrationWithoutNinService {
         return new DomainProblem(403, 'REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED', WITHOUT_NIN_MESSAGES.secondPerson);
       case 'NO_NIN_REVIEW_INVALID':
         return new DomainProblem(400, 'REGISTRATION_REVIEW_INVALID', WITHOUT_NIN_MESSAGES.invalid);
+      // QA item 1 (0215): create_new is refused at the sealed demo facility (no case without a NIN can arise there).
+      case 'NO_NIN_REGISTRATION_SEALED_FACILITY':
+        return new DomainProblem(403, 'REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE', WITHOUT_NIN_MESSAGES.sealed);
       case 'REGISTRATION_CASE_NOT_FOUND':
         return new DomainProblem(404, 'REGISTRATION_CASE_NOT_FOUND', WITHOUT_NIN_MESSAGES.notFound);
       case 'NO_NIN_REVIEW_NOT_AWAITING':

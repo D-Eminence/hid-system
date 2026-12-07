@@ -5418,10 +5418,21 @@ non-demo address (400 `SHARE_INVITATION_EMAIL_INVALID`, 409
 `CONTACT_UNAVAILABLE`, `EMERGENCY_CONTACT_DESTINATION_NOT_ALLOWED`).
 
 Known limits (accepted): a QA facility admin cannot invite a new login (the new
-account is real, and the seal refuses a real account at a QA facility); no new
-patient is created inside QA (facility registration needs a QoreID NIN check,
-kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
-and patients.
+account is real, and the seal refuses a real account at a QA facility); facility
+registration with a NIN needs a QoreID check, kept off, and sign-ups in the app
+are platform-wide, so they create no QA patient. Testing uses the seeded logins and
+patients.
+
+QA item 1 (provisional migration 0215; coordinator, 5 December 2026): a QA
+facility's front desk registers a patient without a NIN (ID-2) as a real
+facility's desk does, and every patient it creates, at once or by an approver's
+create_new, is a sealed QA patient, written in the same transaction (as 0145's
+unknown records at QA are). Its possible duplicates are QA's only (QA patients,
+and open registrations and unknown records at QA facilities); a real desk's are
+real only. The sealed demo facility is still refused. A QA patient gets no
+appointment reminder SMS, whatever phone the desk recorded: the SMS sender closes
+it unsent (`SEALED_QA_PATIENT`). A QA desk's patient gets an ordinary Health ID
+(item 18 waits).
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)
 
@@ -8685,7 +8696,10 @@ the owner ruled out. The NIN route and outreach and patient self sign-up are unc
 
 `GET identity/registration-capabilities` now answers
 `withoutNin: { enabled: true, phoneRequiredUnlessChild: true, reasons: [...] }` and
-`newPatientRegistrationRequiresNin: false`. No new setting or platform control.
+`newPatientRegistrationRequiresNin: false`. No new setting or platform control. QA item 1 (0215): `withoutNin.enabled`
+is `false` at the sealed demo facility only, where the database refuses the desk (read with
+`identity.sealed_demo_facility`; a read that fails answers `true`, and the database still refuses); a QA facility's
+desk registers sealed QA patients, so the website offers Create record there.
 
 `POST identity/registration-cases/without-nin` (permission `identity.registration.write`, `Idempotency-Key` required)
 
@@ -8713,11 +8727,14 @@ registered. An approver will review it before a record is made." and no `patient
 Possible duplicates (any one sends the case for review): an active patient with the same date of birth and the same
 last name (or the first and last names swapped); the same phone (a patient's sign-in phone, or a phone a desk recorded
 for a registration without a NIN, compared by the contact lookup HMAC); the stated Health ID; an open registration
-without a NIN with the same date of birth and last name or the same phone. Sealed demo and QA patients are never
-candidates, and registration without a NIN is refused at a sealed facility.
+without a NIN with the same date of birth and last name or the same phone. Each rule reads the desk's own side only
+(QA item 1, 0215): at a QA facility, sealed QA patients and open registrations and unknown records at QA facilities;
+at a real facility, real ones. Sealed demo patients are never candidates, and registration without a NIN is refused at
+the sealed demo facility. A QA facility's new patient is a sealed QA patient, and its audit row adds `sealedQa: true`.
 
 Refusals (problem details, plain words): 400 `PHONE_REQUIRED`, `NOT_A_CHILD`, `REGISTRATION_WITHOUT_NIN_INVALID`,
-`VALIDATION_FAILED`; 403 `REGISTRATION_WITHOUT_NIN_DENIED`, `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE` (sealed facility);
+`VALIDATION_FAILED`; 403 `REGISTRATION_WITHOUT_NIN_DENIED`, `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE` (the sealed demo
+facility: "Demo facilities can't register new patients without a NIN.");
 409 `IDEMPOTENCY_KEY_REUSED`. There is no daily limit for a member or a facility (owner Q109), so a busy day, or a day
 QoreID is down, is never refused; every registration is audited and waits as a case until a NIN check or an approver
 decides it. At 50 in a day at one facility Identity logs `identity.registration.without_nin.facility_daily_high` (facility id and count
@@ -8734,8 +8751,9 @@ it:
   a NIN case answers 409 `REGISTRATION_CASE_HAS_NIN`).
 
 Refusals: 403 `REGISTRATION_REVIEW_SECOND_PERSON_REQUIRED` (the approver started the case), 403
-`REGISTRATION_REVIEW_DENIED`, 404 `REGISTRATION_CASE_NOT_FOUND`, 409 `PATIENT_NOT_A_REVIEW_CANDIDATE`,
-`REGISTRATION_CASE_ALREADY_DECIDED`, 412 `VERSION_CONFLICT`.
+`REGISTRATION_REVIEW_DENIED`, 403 `REGISTRATION_WITHOUT_NIN_NOT_AVAILABLE` (approve-new at the sealed demo facility,
+QA item 1), 404 `REGISTRATION_CASE_NOT_FOUND`, 409 `PATIENT_NOT_A_REVIEW_CANDIDATE`,
+`REGISTRATION_CASE_ALREADY_DECIDED`, 412 `VERSION_CONFLICT`. At a QA facility approve-new creates a sealed QA patient.
 
 `GET identity/registration-cases/:caseId` and the list answer `identityEvidence` (`nin` or `none`); for a case without a
 NIN, `candidates` is empty unless the reader is an approver who did not start it (minimal cards: patient id, full name,
@@ -8746,6 +8764,8 @@ Screen change (Akos's frontend branch): "Register without a NIN" from an empty s
 "NIN Not Verified"; show "Sent for review" without any other person's details; approvers' review screen gains Reject.
 
 Suites: `services/ehr-api/test/database/desk-registration-without-nin.integration.sql`;
+`qa-desk-registration-migration.integration.sql` (QA item 1: the demo refusal, sealing at QA, same-side duplicates,
+the SMS claim);
 `collect-signup-fields.integration.sql` (a resolved case's patient holds its NIN) and
 `registration-case-list.integration.sql` (the evidence filter) changed. Runtime:
 `services/identity-api/scripts/verify-desk-registration-own-facility-runtime.mjs`.
@@ -13790,7 +13810,8 @@ next 24 hours (an unsent SMS kept by a move further ahead waits), and only one i
 sender, and only that sender records the outcome (any other record answers `stale` and changes nothing). An SMS that
 can never be sent is closed unsent: `APPOINTMENT_NOT_BOOKED` (moved away, cancelled, checked in),
 `APPOINTMENT_STARTED`, `PATIENT_NOT_REACHABLE` (the patient has since become inactive, merged, deceased or deleted, or
-turned notices off), `CONTACT_ERASED` (no unerased phone of the patient at the facility is left) or
+turned notices off), `SEALED_QA_PATIENT` (QA item 1, 0215: a sealed QA patient gets no SMS, whatever phone a QA desk
+recorded; never leased), `CONTACT_ERASED` (no unerased phone of the patient at the facility is left) or
 `ATTEMPTS_EXHAUSTED` (5 attempts). At most one unsent SMS per appointment: a rescheduled appointment keeps its unsent
 one (the sender reads the new time when it claims it), and gets a new one only after the earlier one was sent or
 failed; an appointment moved while its SMS is being sent, or after that SMS spent its 5 attempts, waits for the next
