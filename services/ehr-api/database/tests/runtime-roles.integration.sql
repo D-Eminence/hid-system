@@ -1395,7 +1395,7 @@ declare
     'partner.admin_transactions_list(jsonb,integer,integer)', 'partner.admin_record_transaction(jsonb,text,text,text)',
     'partner.admin_commissions_list(jsonb,integer,integer)'];
   helpers constant text[] := array['partner.resolve_rate(uuid,uuid,date,text)', 'partner.commission_balance(uuid)',
-    'partner.rule_json(uuid)', 'partner.transaction_json(uuid,boolean)', 'partner.earning_json(uuid,boolean)',
+    'partner.rule_json(uuid)', 'partner.transaction_json(uuid,boolean,uuid)', 'partner.earning_json(uuid,boolean,uuid)',
     'partner.compute_commissions(uuid,uuid,bigint,date)', 'partner.commission_rules_guard()'];
   -- The functions E4 replaces that are granted to nobody.
   replaced constant text[] := array['partner.validate_rates()', 'partner.member_totals(uuid)',
