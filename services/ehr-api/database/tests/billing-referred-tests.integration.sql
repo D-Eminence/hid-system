@@ -22,8 +22,9 @@
 --      to the Lab runtime; two tests of one request group are two bills; stat, urgent and asap ones are deferred
 --      (emergency, by the system), a routine one is not; an unpriced one is counted and not billed; X, with no
 --      settings, bills nothing; a referred test of a patient with a visit open here joins the visit's bill; the
---      referring facility and an HMO can be named payer (0188's command); pay-before holds a routine referred test
---      the patient pays, never a stat one (deferred or not) or one another payer pays; billing writes no order notice
+--      referring facility and an HMO can be named payer (0188's command); pay-before holds a routine referred test,
+--      whoever pays it (the payer clause waits for Ola), never a stat one (deferred or not), and naming a payer does
+--      not lift it for a role without billing.bill.defer; billing writes no order notice
 --      (0168); the referral-open rule in every read (the read, the list and its search, a command's answer, the
 --      receipt, outstanding and HMO receivables) once the referral closes, while a visit's bill keeps the name; and
 --      POST /commercial/bills with a lab work item as its basis (own, referred while open, stat, closed, another
@@ -96,7 +97,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
-         || 'gate de01e876e64b56d80703e7b792421c90' as b189_after \gset
+         || 'gate 3a68a53512b2fae1b4db5dacb708bd29' as b189_after \gset
 select pg_get_userbyid(namespace.nspowner) as b189_owner,
        (select role_row.rolsuper from pg_roles role_row where role_row.oid = namespace.nspowner) as b189_owner_super,
        pg_get_userbyid(namespace.nspowner) = session_user as b189_owner_is_session
@@ -623,9 +624,10 @@ select pg_temp.check_case('C6 another referred test''s bill: paid by an HMO, wit
   pg_temp.ehr('c6b', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)', pg_temp.bill_of(2),
     format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA-REF-77"}', :'b189_hmo'), pg_temp.k('c6b'), pg_temp.h('c6b')))
   || ' ' || (pg_temp.v('c6b')->'payer'->>'kind') || ' ' || (pg_temp.v('c6b')->'payer'->'hmo'->>'reference'));
--- C7. Pay-before for lab, switched on at L: it holds a routine referred test the patient pays (and an own test), never
--- a stat one (deferred, or not: the route's priority alone), nor one the referring facility or an HMO pays. The gate
--- is the one the specimen trigger (0162's zz_billing_collect_gate) asks, called here as the owner.
+-- C7. Pay-before for lab, switched on at L: it holds a routine referred test (and an own test), whoever is named to pay
+-- it (the gate does not read the payer: 0188's open item 1 waits for Ola), never a stat one (deferred, or not: the
+-- route's priority alone). The gate is the one the specimen trigger (0162's zz_billing_collect_gate) asks, called here
+-- as the owner.
 select pg_temp.check_case('C7 pay-before for lab switched on', 'ok',
   pg_temp.ehr('settings:pay-before', 11, format($s$select commercial.settings_put('{"wherePaid":"cashier","methods":["cash","pos","transfer","hmo"],"payBefore":{"pharmacy":false,"lab":true},"allowDeferredFor":["emergency"],"transferAccount":null,"hmos":[{"id":"%s","name":"Fictional Referral HMO"}],"tills":[],"dayCloseBy":"facility","receiptFooter":null,"checkInChargeItemId":null}', %s, true, false, %L, %L)$s$,
     :'b189_hmo', :'b189_settings_version', pg_temp.k('settings:pay-before'), pg_temp.h('settings:pay-before'))));
@@ -637,8 +639,22 @@ begin
 end
 $f$;
 select pg_temp.check_case('C7 a routine referred test the patient pays: held', 'PAYMENT_REQUIRED', pg_temp.gate(3));
-select pg_temp.check_case('C7 a routine referred test the referring facility pays, or an HMO: goes ahead',
-  'goes ahead | goes ahead', pg_temp.gate(1) || ' | ' || pg_temp.gate(2));
+select pg_temp.check_case('C7 a routine referred test the referring facility pays, or an HMO: held too (the payer is '
+  || 'not read)', 'PAYMENT_REQUIRED | PAYMENT_REQUIRED', pg_temp.gate(1) || ' | ' || pg_temp.gate(2));
+-- The lab scientist holds billing.bill.create (0187) but not billing.bill.defer: naming an HMO payer with any reference
+-- on an own routine test's bill does not do what only a deferral may (the reviewer's probe: it did before).
+select pg_temp.work(23, 2, 'lab', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w23 \gset
+select pg_temp.check_case('C7 a role without billing.bill.defer names an HMO payer: the bill still due, its specimen '
+  || 'still held',
+  'ok | PAYMENT_REQUIRED | HB403 BILLING_NOT_ALLOWED | ok hmo 300000 | PAYMENT_REQUIRED',
+  :'b189_w23' || ' | ' || pg_temp.gate(23)
+  || ' | ' || pg_temp.ehr('c7:defer', 14, format('select commercial.bill_defer(%L, ''emergency'', null, %L, %L)',
+                pg_temp.bill_of(23), pg_temp.k('c7:defer'), pg_temp.h('c7:defer')))
+  || ' | ' || pg_temp.ehr('c7:payer', 14, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+                pg_temp.bill_of(23), format('{"kind": "hmo", "hmoId": "%s", "reference": "ANY"}', :'b189_hmo'),
+                pg_temp.k('c7:payer'), pg_temp.h('c7:payer')))
+  || ' ' || (pg_temp.v('c7:payer')->'payer'->>'kind') || ' ' || (pg_temp.v('c7:payer')->>'dueKobo')
+  || ' | ' || pg_temp.gate(23));
 select pg_temp.check_case('C7 a stat referred test, deferred: goes ahead', 'goes ahead', pg_temp.gate(4));
 savepoint undeferred;
 -- The stat test's bill as if it were not deferred (written as the owner): the route's priority alone lets it go ahead.
@@ -1017,7 +1033,7 @@ $was$,
       where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
-    -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
+    -- R9 pay_before_refusal: never for a referred test marked other than routine.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$    return null;
   end if;
@@ -1026,8 +1042,7 @@ $was$,
       $now$    return null;
   end if;
   -- A test referred here that the referrer marked other than routine (urgent, asap or stat) never waits for payment:
-  -- pay-before holds routine referred tests only. Nor does a bill another payer pays (the referring facility or an
-  -- HMO) wait for the patient's money.
+  -- pay-before holds routine referred tests only.
   if requested_kind = 'lab'
      and exists (select 1 from ehr.order_routes route
                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
@@ -1036,12 +1051,6 @@ $was$,
     return null;
   end if;
   select bill_row.* into bill from commercial.bill_lines line
-$now$, '1'],
-    array['commercial.pay_before_refusal(uuid,text,uuid)',
-      $was$or bill.deferred_reason is not null
-$was$,
-      $now$or bill.deferred_reason is not null
-     or bill.payer_kind <> 'patient'
 $now$, '1']];
   edit integer;
   signature text;

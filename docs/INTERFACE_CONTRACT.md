@@ -14250,8 +14250,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   does not look at the payer yet: once a facility switches it on (after BILL-3
   is signed), a bill paid by an HMO or the referring facility would still hold
   the specimen or the medicine for the patient's money. Whether such a bill
-  meets the gate is Ola's clinical call, built by 0189 (below: such a bill never
-  meets it).
+  meets the gate is still open for Ola's clinical call; 0189 does not change
+  it (below).
 - ehr-api: on a schema without 0188 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
@@ -14301,9 +14301,11 @@ names the patient only while the referral is open.
   "emergency", "by": "system" }`, so the badge reads deferred `emergency`. When the test joins a visit's bill here
   instead, that bill is not deferred with it (the visit's fee or medicines stay due); the gate lets the test itself go
   ahead by its priority. Pay-before (off until BILL-3 is signed) holds a referred test only when the referrer marked it
-  routine, even where its bill is not deferred, and never holds
-  a bill another payer pays (the referring facility or an HMO): the patient does not owe it. No specimen is held for
-  money on a stat or urgent referred test.
+  routine, even where its bill is not deferred. No specimen is held for money on a stat or urgent referred test. The
+  gate does not read the payer: a routine test on a bill the referring facility or an HMO pays is held as any is, until
+  Ola rules on 0188's open item. Naming a payer needs only `billing.bill.create`, which the cashier, the lab, the
+  pharmacist and the front desk hold without `billing.bill.defer`, so a payer exemption would let them lift pay-before
+  by naming an HMO with any reference, pharmacy included; it waits for Ola's call and its scope.
 - **The referral-open rule (answer 6).** A bill whose lab lines include a referred test answers `referral` `{ "open":
   true | false, "patientWithheld": true | false }` (`null` for every other bill). The referral is open while its route
   lets the laboratory read the patient (accepted, completed or cancelled, before its read window ends: the window in
@@ -14344,7 +14346,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (76 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (77 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.

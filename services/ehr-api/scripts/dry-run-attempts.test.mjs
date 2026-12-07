@@ -644,7 +644,7 @@ test('0189\'s header undo is the one its suite runs, and reverses exactly the fi
   };
   const body = header.slice(to + 1).join('\n');
   const fileEdits = editsOf(body);
-  assert.equal((fileEdits.match(/\$was\$/g) ?? []).length, 2 * 16, 'sixteen edits');
+  assert.equal((fileEdits.match(/\$was\$/g) ?? []).length, 2 * 15, 'fifteen edits');
   assert.equal(editsOf(undo.join('\n')), fileEdits);
   assert.match(undo.join('\n'), /for edit in reverse array_length\(edits, 1\)\.\.1 loop/);
   assert.match(undo.join('\n'), /drop function commercial\.work_item_bill_new\(uuid, text, jsonb, jsonb, uuid, text, text\);\n\s+drop function commercial\.bill_referral\(uuid\);/);

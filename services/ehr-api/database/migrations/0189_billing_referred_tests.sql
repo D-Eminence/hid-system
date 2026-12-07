@@ -54,10 +54,14 @@
 -- - Pay-before (0162's gate, off everywhere until BILL-3 is signed) holds a
 --   referred test only when the referrer marked it routine: a test marked
 --   otherwise goes ahead even on a bill that is not deferred (a visit's bill,
---   or a deferral cancelled by hand), read from the route's priority. And a
---   bill another payer pays (0188's referring facility or an HMO) never meets
---   the gate: the patient does not owe it, so a specimen or a medicine is
---   never held for it (0188's open item 1; Ola's call, to confirm on #258).
+--   or a deferral cancelled by hand), read from the route's priority. The gate
+--   does not look at the payer (0188's open item 1 stays open for Ola on #258):
+--   a bill another payer pays (0188's referring facility or an HMO) meets it as
+--   any bill does. Naming a payer needs only billing.bill.create (0188's
+--   bill_payer_set), which the cashier, the lab, the pharmacist and the front
+--   desk hold without billing.bill.defer, so a payer clause in the gate would
+--   let them lift pay-before by naming an HMO with any reference, for pharmacy
+--   too; it is held until Ola confirms it and its scope.
 -- - "While the referral is open" is the route's read window (0086's H6/H7):
 --   accepted, completed or cancelled, before its access_ends_at, the window in
 --   which lab-api's own cards show the patient (less the member's own receive
@@ -142,7 +146,7 @@
 --    when it is the test's own; a visit's bill is not.
 -- R9 commercial.pay_before_refusal(uuid, text, uuid) (0162's body): null
 --    (goes ahead) for a lab work item referred here whose route's priority is
---    not routine, and for a bill whose payer is not the patient.
+--    not routine; nothing else changes (the payer is not read).
 -- R3-R9 are made as 0157 makes its role functions and 0186 and 0188 their
 -- bodies: each is recreated from its current definition (pg_get_functiondef)
 -- with the edits in step 3 and nothing else, each md5 pinned before and after.
@@ -352,7 +356,7 @@
 --         where line.id = line_value and bill.visit_queue_entry_id is null;
 --     end if;
 --   $now$, '1'],
---       -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
+--       -- R9 pay_before_refusal: never for a referred test marked other than routine.
 --       array['commercial.pay_before_refusal(uuid,text,uuid)',
 --         $was$    return null;
 --     end if;
@@ -361,8 +365,7 @@
 --         $now$    return null;
 --     end if;
 --     -- A test referred here that the referrer marked other than routine (urgent, asap or stat) never waits for payment:
---     -- pay-before holds routine referred tests only. Nor does a bill another payer pays (the referring facility or an
---     -- HMO) wait for the patient's money.
+--     -- pay-before holds routine referred tests only.
 --     if requested_kind = 'lab'
 --        and exists (select 1 from ehr.order_routes route
 --                     where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
@@ -371,12 +374,6 @@
 --       return null;
 --     end if;
 --     select bill_row.* into bill from commercial.bill_lines line
---   $now$, '1'],
---       array['commercial.pay_before_refusal(uuid,text,uuid)',
---         $was$or bill.deferred_reason is not null
---   $was$,
---         $now$or bill.deferred_reason is not null
---        or bill.payer_kind <> 'patient'
 --   $now$, '1']];
 --     edit integer;
 --     signature text;
@@ -605,7 +602,7 @@ begin
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
       ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
-      ('commercial.pay_before_refusal(uuid,text,uuid)', 'de01e876e64b56d80703e7b792421c90', 'plpgsql', 'v', false)
+      ('commercial.pay_before_refusal(uuid,text,uuid)', '3a68a53512b2fae1b4db5dacb708bd29', 'plpgsql', 'v', false)
     ) expected(signature, body_md5, language_name, volatility, definer)
    where not exists (select 1 from pg_proc proc
                       where proc.oid = to_regprocedure(expected.signature)
@@ -765,7 +762,7 @@ begin
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
                   ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
-                  ('commercial.pay_before_refusal(uuid,text,uuid)', 'de01e876e64b56d80703e7b792421c90')) made(signature, body_md5)
+                  ('commercial.pay_before_refusal(uuid,text,uuid)', '3a68a53512b2fae1b4db5dacb708bd29')) made(signature, body_md5)
                  where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                        = made.body_md5) then
     mismatch := pg_temp.billing_referred_0189_differs();
@@ -1166,7 +1163,7 @@ $was$,
       where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
-    -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
+    -- R9 pay_before_refusal: never for a referred test marked other than routine.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$    return null;
   end if;
@@ -1175,8 +1172,7 @@ $was$,
       $now$    return null;
   end if;
   -- A test referred here that the referrer marked other than routine (urgent, asap or stat) never waits for payment:
-  -- pay-before holds routine referred tests only. Nor does a bill another payer pays (the referring facility or an
-  -- HMO) wait for the patient's money.
+  -- pay-before holds routine referred tests only.
   if requested_kind = 'lab'
      and exists (select 1 from ehr.order_routes route
                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
@@ -1185,12 +1181,6 @@ $was$,
     return null;
   end if;
   select bill_row.* into bill from commercial.bill_lines line
-$now$, '1'],
-    array['commercial.pay_before_refusal(uuid,text,uuid)',
-      $was$or bill.deferred_reason is not null
-$was$,
-      $now$or bill.deferred_reason is not null
-     or bill.payer_kind <> 'patient'
 $now$, '1']];
   edit integer;
   signature text;

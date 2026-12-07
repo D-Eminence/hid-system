@@ -152,7 +152,7 @@ test('0189 run by plain psql outside one transaction refuses at each step and le
       + 'json 9a4e6ec4f8fcc2f5d059e3848ecdd3d1 | create 8a02e8032b0f903003820cd9ac315564 | '
       + 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
       + 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
-      + 'gate de01e876e64b56d80703e7b792421c90', untouched.bills, files.length]);
+      + 'gate 3a68a53512b2fae1b4db5dacb708bd29', untouched.bills, files.length]);
     process.stdout.write(`# ${number} under plain psql: ${plain.errors.length} refusals without ON_ERROR_STOP, `
       + `${stopped.errors.length} with it, nothing changed; applied with --single-transaction\n`);
   } finally {

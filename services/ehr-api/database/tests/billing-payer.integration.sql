@@ -196,7 +196,7 @@ $was$,
       where line.id = line_value and bill.visit_queue_entry_id is null;
   end if;
 $now$, '1'],
-    -- R9 pay_before_refusal: never for a referred test marked other than routine, nor for a bill another payer pays.
+    -- R9 pay_before_refusal: never for a referred test marked other than routine.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$    return null;
   end if;
@@ -205,8 +205,7 @@ $was$,
       $now$    return null;
   end if;
   -- A test referred here that the referrer marked other than routine (urgent, asap or stat) never waits for payment:
-  -- pay-before holds routine referred tests only. Nor does a bill another payer pays (the referring facility or an
-  -- HMO) wait for the patient's money.
+  -- pay-before holds routine referred tests only.
   if requested_kind = 'lab'
      and exists (select 1 from ehr.order_routes route
                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
@@ -215,12 +214,6 @@ $was$,
     return null;
   end if;
   select bill_row.* into bill from commercial.bill_lines line
-$now$, '1'],
-    array['commercial.pay_before_refusal(uuid,text,uuid)',
-      $was$or bill.deferred_reason is not null
-$was$,
-      $now$or bill.deferred_reason is not null
-     or bill.payer_kind <> 'patient'
 $now$, '1']];
   edit integer;
   signature text;

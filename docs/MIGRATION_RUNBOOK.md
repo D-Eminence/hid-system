@@ -786,8 +786,8 @@ file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
 name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
 receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
-(off until BILL-3 is signed) does not look at the payer in 0188; from 0189, a bill paid by an HMO or the referring
-facility never meets it (Ola's call, built in 0189).
+(off until BILL-3 is signed) does not look at the payer; whether a bill paid by an HMO or the referring facility meets
+it is open for Ola's clinical call (0189 does not change it).
 
 **Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
@@ -854,9 +854,9 @@ to be applied again.
 0189 (Billing 2c, the referred-test functions; the owner's answers 1, 2 and 6 of 4 December 2026, hid-system#258
 7425928204, on Ola's re-sizing 7426134847, item 4, and her clinical call in 7416009646) makes the performing laboratory
 bill a test another facility referred to it, per test as an own test; defers the bill of a referred test marked
-urgent, asap or stat (`emergency`, by the system) and lets pay-before hold routine referred tests only, and never a
-bill another payer pays; lets a lab work item be a manual bill's basis (`POST /commercial/bills` with `"patient": {
-"labWorkItemId" }`); and withholds a referred patient's name, Health ID and HMO reference from every bill read and
+urgent, asap or stat (`emergency`, by the system) and lets pay-before hold routine referred tests only (the payer is
+not read: that call is Ola's, still open); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
+with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID and HMO reference from every bill read and
 list once the referral closes (the bill number and the Health ID's last 4 only). It is two owner-only helpers and
 seven bodies recreated from their definitions with md5-pinned edits (`bill_json`, `bill_create`, `bill_list`,
 `outstanding`, `hmo_receivables`, `hook_lab_work_item`, `pay_before_refusal`); no table, row, grant or code changes,
