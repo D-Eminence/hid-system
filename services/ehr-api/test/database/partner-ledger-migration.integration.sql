@@ -34,8 +34,8 @@
 --   5. the runtimes: identity-api's login role executes an entry point and
 --      nothing else of E4; ehr-api's and pharmacy-api's execute nothing;
 --   6. the table rules: truncate, update and delete refused,
---      commission_rules_guard, the CHECKs, the unique backstops, the foreign
---      keys;
+--      commission_rules_guard, the CHECKs (source import refused: nothing is
+--      imported), the unique backstops, the foreign keys;
 --   7. the money arithmetic through admin_preview and admin_record_transaction;
 --   8. rate resolution by day and scope (resolve_rate);
 --   9. the override's beneficiary by day (the parent history);
@@ -44,7 +44,10 @@
 --  11. the preview and record refusals, and what a record writes;
 --  12. the rule functions;
 --  13. the partner caller matrix: transactions_list, the finance scope of the
---      lead answers and the activity;
+--      lead answers and the activity; a lead that has left the caller's view
+--      (its agent moved to another master or made independent, the lead
+--      reassigned) shown as moved, with no lead id or name, judged on the day
+--      of reading;
 --  14. commission_balance, member_totals, lead_commissions,
 --      admin_commissions_list, admin_member_create's initialRule and E2's
 --      rules in the two E2 functions E4 replaces;
@@ -773,7 +776,7 @@ select pg_temp.expect('4f each table: row level security enabled and forced, one
                          and attribute_row.attacl is not null)
       and (select count(*) from pg_policy other where other.polrelid = class_row.oid) = 1));
 select pg_temp.expect('4g the constraints of the five tables exactly as made (every CHECK, key and foreign key: the md5 the file''s post-check compares)',
-  '2506c5462b1bd0597e5316e06ad7f6f8',
+  'bd6b52bf8274d1ceaedfbb3f33c721b1',
   (select md5(string_agg(constraint_row.conrelid::regclass::text || ' ' || constraint_row.conname || ' '
                          || pg_get_constraintdef(constraint_row.oid), chr(10)
                          order by constraint_row.conrelid::regclass::text collate "C", constraint_row.conname collate "C"))
@@ -1362,20 +1365,24 @@ select pg_temp.expect('m the partner matrix made and linked: M1 with A1 and A1b,
     pg_temp.create_member('m qa1', 'super', jsonb_build_object('fullName', 'QA Field Suite', 'email', 'earn+e4suite2@healthidentitydirectory.com',
       'memberType', 'field', 'parentMemberId', pg_temp.member_of(208), 'isQa', true), 109, true)
       || ' ' || pg_temp.link('l qa1', 109, 209, 'qa1')));
--- M4, an inactive master, and A4, its active agent, as an import leaves them (owner inserts; admin_import is E5's).
+-- M4, an inactive master, and A4, its active agent: a state no function reaches since the import was dropped
+-- (Q-O8 A), made by owner inserts with the hierarchy trigger off. The parent-active checks must still refuse it.
 insert into auth.accounts (id, subject, email, status) values
   (pg_temp.id(211), pg_temp.s('a4'), 'e4-a4@example.test', 'active');
-insert into partner.members (id, full_name, email, member_type, status, source) values
-  (pg_temp.id(304), 'Funmi Imported', 'e4-m4@example.test', 'master', 'inactive', 'import');
-insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source) values
-  (pg_temp.id(305), 'Gozie Imported', 'e4-a4@example.test', 'field', pg_temp.id(304), 'active', 'import');
+alter table partner.members disable trigger members_hierarchy;
+insert into partner.members (id, full_name, email, member_type, status, source, created_by_account_id) values
+  (pg_temp.id(304), 'Funmi Imported', 'e4-m4@example.test', 'master', 'inactive', 'manual', pg_temp.id(1));
+insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source,
+  created_by_account_id) values
+  (pg_temp.id(305), 'Gozie Imported', 'e4-a4@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1));
+alter table partner.members enable trigger members_hierarchy;
 update partner.members set account_id = pg_temp.id(211), row_version = row_version + 1 where id = pg_temp.id(305);
 select pg_temp.member_of(201) as m1, pg_temp.member_of(202) as a1, pg_temp.member_named('Uche Resting') as a1b,
        pg_temp.member_of(204) as m2, pg_temp.member_of(205) as a2, pg_temp.member_of(210) as m3,
        pg_temp.member_of(206) as f3, pg_temp.member_of(207) as x, pg_temp.member_of(208) as qm,
        pg_temp.member_of(209) as qa1, pg_temp.id(304) as m4, pg_temp.id(305) as a4,
        pg_temp.svc('Hospital EMR') as emr, pg_temp.svc('Laboratory Management') as lab \gset
--- Each member's history from 400 days ago (as an import brings it), so transactions on past days have parents.
+-- Each member's history from 400 days ago (owner rows), so transactions on past days have parents.
 select pg_temp.expect('m the parents from 400 days ago: A1, A1b under M1, A2 under M2, QA1 under QM, A4 under M4', 'ok ok ok ok ok',
   concat_ws(' ', pg_temp.history(:'a1', :'m1', -400), pg_temp.history(:'a1b', :'m1', -400),
             pg_temp.history(:'a2', :'m2', -400), pg_temp.history(:'qa1', :'qm', -400), pg_temp.history(:'a4', :'m4', -400)));
@@ -1488,11 +1495,11 @@ select pg_temp.expect('6d the CHECKs of the rules and revisions (23514), each na
        format('insert into partner.commission_rule_revisions (rule_id, revision, before, after) values (%L, 2, %L, %L)', pg_temp.id(601), '{"commissionType": "fixed"}', '{"commissionType": "fixed", "commissionValue": 1, "ruleScope": "direct", "effectiveFrom": "2026-12-01", "status": "active"}'),
        format('insert into partner.commission_rule_revisions (rule_id, revision, before, after) values (%L, 2, %L, %L)', pg_temp.id(601), '[1]', '{"commissionType": "fixed", "commissionValue": 1, "ruleScope": "direct", "effectiveFrom": "2026-12-01", "status": "active"}')])
           with ordinality item(statement, position)));
-select pg_temp.expect('6d the CHECKs of the transactions (23514), each named; an import without recorder and hash is admitted',
+select pg_temp.expect('6d the CHECKs of the transactions (23514), each named; source import is refused, with a recorder and hash or without (nothing is imported, Q-O8 A)',
   'transactions_amount_ck transactions_amount_ck transactions_currency_ck transactions_description_ck '
   || 'transactions_description_ck transactions_description_ck transactions_reference_ck transactions_reference_ck '
   || 'transactions_notes_ck transactions_notes_ck transactions_source_value_ck transactions_preview_sha256_ck '
-  || 'transactions_source_ck transactions_source_ck | ok',
+  || 'transactions_source_ck transactions_source_ck | transactions_source_value_ck transactions_source_ck',
   (select string_agg(pg_temp.check_name(statement), ' ' order by position)
      from unnest(array[
        format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 0, current_date, ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3)),
@@ -1510,11 +1517,13 @@ select pg_temp.expect('6d the CHECKs of the transactions (23514), each named; an
        format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64))', :'lead_a1', :'emr', :'a1'),
        format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3))])
           with ordinality item(statement, position))
-  || ' | ' || pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Imported sale'', 1, current_date, ''import'')', :'lead_a1', :'emr', :'a1')));
-select pg_temp.expect('6d the CHECKs of the commissions and adjustments (23514), each named; an imported adjustment without recorder is admitted',
+  || ' | ' || pg_temp.check_name(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Imported sale'', 1, current_date, ''import'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3)))
+  || ' ' || pg_temp.check_name(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Imported sale'', 1, current_date, ''import'')', :'lead_a1', :'emr', :'a1')));
+select pg_temp.expect('6d the CHECKs of the commissions and adjustments (23514), each named; source import is refused, an adjustment''s with a recorder or without (nothing is imported, Q-O8 A)',
   'commissions_amount_ck commissions_value_ck commissions_earning_kind_ck commissions_commission_type_ck commissions_source_ck '
   || 'commission_adjustments_amount_ck commission_adjustments_reason_ck commission_adjustments_reason_ck '
-  || 'commission_adjustments_reason_ck commission_adjustments_source_ck commission_adjustments_source_value_ck | ok',
+  || 'commission_adjustments_reason_ck commission_adjustments_source_ck commission_adjustments_source_value_ck | '
+  || 'commissions_source_ck commission_adjustments_source_value_ck commission_adjustments_source_ck',
   (select string_agg(pg_temp.check_name(statement), ' ' order by position)
      from unnest(array[
        format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''percentage'', 1, -1, ''manual'')', pg_temp.id(611), :'m1'),
@@ -1529,7 +1538,9 @@ select pg_temp.expect('6d the CHECKs of the commissions and adjustments (23514),
        format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source) values (%L, 1, ''Fixed it'', ''manual'')', pg_temp.id(621)),
        format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source, recorded_by_account_id) values (%L, 1, ''Fixed it'', ''other'', %L)', pg_temp.id(621), pg_temp.id(3))])
           with ordinality item(statement, position))
-  || ' | ' || pg_temp.owner_try(format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source) values (%L, 1, ''Imported fix'', ''import'')', pg_temp.id(621))));
+  || ' | ' || pg_temp.check_name(format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''percentage'', 1, 1, ''import'')', pg_temp.id(611), :'m1'))
+  || ' ' || pg_temp.check_name(format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source, recorded_by_account_id) values (%L, 1, ''Imported fix'', ''import'', %L)', pg_temp.id(621), pg_temp.id(3)))
+  || ' ' || pg_temp.check_name(format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source) values (%L, 1, ''Imported fix'', ''import'')', pg_temp.id(621))));
 select pg_temp.expect('6d the edges admitted: a percentage of 10000, a fixed rule above it, a commission of 0, a reason of 5 and of 500',
   'ok ok ok ok ok',
   concat_ws(' ',
@@ -1546,16 +1557,16 @@ select pg_temp.expect('6e the unique backstops (23505): a rule''s member, servic
   concat_ws(' ',
     pg_temp.unique_name(format('insert into partner.commission_rules (member_id, service_id, commission_type, commission_value, rule_scope, effective_from, status) values (%L, %L, ''fixed'', 1, ''direct'', (select effective_from from partner.commission_rules where id = %L), ''inactive'')', :'a1', :'emr', pg_temp.id(601))),
     pg_temp.unique_name(format('insert into partner.commission_rule_revisions (rule_id, revision, after) values (%L, 1, %L)', pg_temp.id(601), '{"commissionType": "fixed", "commissionValue": 1, "ruleScope": "direct", "effectiveFrom": "2026-12-01", "status": "active"}')),
-    pg_temp.unique_name(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, reference, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''RULE-611'', ''import'')', :'lead_a1', :'emr', :'a1')),
-    pg_temp.unique_name(format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''direct'', ''fixed'', 1, 1, ''import'')', pg_temp.id(611), :'a1'))));
+    pg_temp.unique_name(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, reference, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''RULE-611'', ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3))),
+    pg_temp.unique_name(format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''direct'', ''fixed'', 1, 1, ''manual'')', pg_temp.id(611), :'a1'))));
 select pg_temp.expect('6e admitted beside them: the same day in the other scope, a reference in another case, more transactions without one, the same member with the other kind',
   'ok ok ok ok ok',
   concat_ws(' ',
     pg_temp.owner_try(format('insert into partner.commission_rules (member_id, service_id, commission_type, commission_value, rule_scope, effective_from) values (%L, %L, ''fixed'', 1, ''direct'', (select effective_from from partner.commission_rules where id = %L))', :'m1', :'emr', pg_temp.id(602))),
-    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, reference, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''rule-611'', ''import'')', :'lead_a1', :'emr', :'a1')),
-    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''import'')', :'lead_a1', :'emr', :'a1')),
-    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''import'')', :'lead_a1', :'emr', :'a1')),
-    pg_temp.owner_try(format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''fixed'', 1, 1, ''import'')', pg_temp.id(611), :'a1'))));
+    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, reference, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''rule-611'', ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3))),
+    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3))),
+    pg_temp.owner_try(format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', :'a1', pg_temp.id(3))),
+    pg_temp.owner_try(format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''fixed'', 1, 1, ''manual'')', pg_temp.id(611), :'a1'))));
 create function pg_temp.key_name(statement text) returns text language sql as $$
   select coalesce(substring(pg_temp.owner_try(statement) from '^23503 .*constraint "([^"]+)"'), pg_temp.owner_try(statement))
 $$;
@@ -1568,12 +1579,12 @@ select pg_temp.expect('6f the foreign keys (23503): a rule''s member and service
        format('insert into partner.commission_rules (member_id, service_id, commission_type, commission_value, rule_scope, effective_from) values (%L, %L, ''fixed'', 1, ''direct'', current_date)', pg_temp.id(999), :'emr'),
        format('insert into partner.commission_rules (member_id, service_id, commission_type, commission_value, rule_scope, effective_from) values (%L, %L, ''fixed'', 1, ''direct'', current_date)', :'a1', pg_temp.id(999)),
        format('insert into partner.commission_rule_revisions (rule_id, revision, after) values (%L, 1, %L)', pg_temp.id(999), '{"commissionType": "fixed", "commissionValue": 1, "ruleScope": "direct", "effectiveFrom": "2026-12-01", "status": "active"}'),
-       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''import'')', pg_temp.id(999), :'emr', :'a1'),
-       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''import'')', :'lead_a1', pg_temp.id(999), :'a1'),
-       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source) values (%L, %L, %L, ''Sale'', 1, current_date, ''import'')', :'lead_a1', :'emr', pg_temp.id(999)),
-       format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''direct'', ''fixed'', 1, 1, ''import'')', pg_temp.id(999), :'a1'),
-       format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''fixed'', 1, 1, ''import'')', pg_temp.id(611), pg_temp.id(999)),
-       format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source) values (%L, 1, ''Imported fix'', ''import'')', pg_temp.id(999))])
+       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64), %L)', pg_temp.id(999), :'emr', :'a1', pg_temp.id(3)),
+       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64), %L)', :'lead_a1', pg_temp.id(999), :'a1', pg_temp.id(3)),
+       format('insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source, preview_sha256, recorded_by_account_id) values (%L, %L, %L, ''Sale'', 1, current_date, ''manual'', repeat(''a'', 64), %L)', :'lead_a1', :'emr', pg_temp.id(999), pg_temp.id(3)),
+       format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''direct'', ''fixed'', 1, 1, ''manual'')', pg_temp.id(999), :'a1'),
+       format('insert into partner.commissions (transaction_id, member_id, earning_kind, commission_type, commission_value, commission_amount_kobo, source) values (%L, %L, ''override'', ''fixed'', 1, 1, ''manual'')', pg_temp.id(611), pg_temp.id(999)),
+       format('insert into partner.commission_adjustments (commission_id, amount_kobo, reason, source, recorded_by_account_id) values (%L, 1, ''Suite fix'', ''manual'', %L)', pg_temp.id(999), pg_temp.id(3))])
           with ordinality item(statement, position)));
 \if :e4_superuser
 -- A member, service and lead the ledger names cannot be deleted even past their no_delete triggers (ON DELETE
@@ -1583,15 +1594,16 @@ alter table partner.members disable trigger no_delete;
 alter table partner.services disable trigger no_delete;
 alter table partner.leads disable trigger no_delete;
 set local role :"e4_owner";
-insert into partner.members (id, full_name, email, member_type, source) values
-  (pg_temp.id(641), 'Restrict Suite Master', 'e4-restrict@example.test', 'master', 'import');
+insert into partner.members (id, full_name, email, member_type, source, created_by_account_id) values
+  (pg_temp.id(641), 'Restrict Suite Master', 'e4-restrict@example.test', 'master', 'manual', pg_temp.id(1));
 insert into partner.services (id, name) values (pg_temp.id(642), 'Restrict Suite Service');
 insert into partner.leads (id, name, category_id, member_id, registered_on) values
   (pg_temp.id(643), 'Restrict Suite Clinic', pg_temp.cat('Clinic'), :'m3', current_date);
 insert into partner.commission_rules (member_id, service_id, commission_type, commission_value, rule_scope, effective_from)
 values (pg_temp.id(641), pg_temp.id(642), 'fixed', 1, 'override', current_date);
-insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source)
-values (pg_temp.id(643), pg_temp.id(642), :'m3', 'Sale', 1, current_date, 'import');
+insert into partner.transactions (lead_id, service_id, member_id, description, amount_kobo, transaction_date, source,
+  preview_sha256, recorded_by_account_id)
+values (pg_temp.id(643), pg_temp.id(642), :'m3', 'Sale', 1, current_date, 'manual', repeat('a', 64), pg_temp.id(3));
 select pg_temp.expect('6f a member, a service and a lead the ledger names: never deleted (on delete restrict)',
   'commission_rules_member_id_fkey commission_rules_service_id_fkey transactions_lead_id_fkey',
   concat_ws(' ', pg_temp.key_name(format('delete from partner.members where id = %L', pg_temp.id(641))),
@@ -1825,13 +1837,14 @@ select pg_temp.expect('9c M1 set inactive once its active agent moved to M2: A1'
     'agentDisposition', jsonb_build_object('action', 'reassign', 'masterId', :'m2')))
   || ' ' || (pg_temp.v('9c m1 off')->>'status') || ' | ' || pg_temp.split('9c', :'lead_a1', :'emr', 100000, pg_temp.day(-390)));
 rollback to savepoint beneficiary;
--- The override row on its own: MK, a master, and AK, its agent from 400 days ago (owner rows, as an import leaves
--- them), with a lead for EMR, LAB and PHARMACY. AK's direct rates are 0 on EMR and LAB, so the override row is read alone.
+-- The override row on its own: MK, a master, and AK, its agent from 400 days ago (owner rows), with a lead for EMR,
+-- LAB and PHARMACY. AK's direct rates are 0 on EMR and LAB, so the override row is read alone.
 savepoint override_row;
-insert into partner.members (id, full_name, email, member_type, status, source) values
-  (pg_temp.id(901), 'Kola Master', 'e4-mk@example.test', 'master', 'active', 'import');
-insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source) values
-  (pg_temp.id(902), 'Kayode Agent', 'e4-ak@example.test', 'field', pg_temp.id(901), 'active', 'import');
+insert into partner.members (id, full_name, email, member_type, status, source, created_by_account_id) values
+  (pg_temp.id(901), 'Kola Master', 'e4-mk@example.test', 'master', 'active', 'manual', pg_temp.id(1));
+insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source,
+  created_by_account_id) values
+  (pg_temp.id(902), 'Kayode Agent', 'e4-ak@example.test', 'field', pg_temp.id(901), 'active', 'manual', pg_temp.id(1));
 select pg_temp.expect('9e MK and AK: AK under MK from 400 days ago, its lead with EMR, LAB and PHARMACY; AK''s EMR and LAB at 0 bp, MK''s EMR override 4999 from day -400 and 5000 from day -10, MK''s LAB override 2500',
   'ok ok | ok ok ok ok ok',
   pg_temp.history(pg_temp.id(902), pg_temp.id(901), -400) || ' '
@@ -2240,15 +2253,25 @@ select pg_temp.expect('11e Lead A1 reassigned to A2 after recording: its transac
   || (pg_temp.v('11e m2')->'commissions')::text
   || ' | ' || pg_temp.call('11e a2', 'a2', format('select partner.lead_get(%L)', :'lead_a1')) || ' '
   || (pg_temp.v('11e a2')->'commissions')::text);
-select pg_temp.expect('11e transactions_list reads the transaction''s member, not the lead''s: after the move A2 and M2 list none of the lead''s transactions recorded for A1, and M1 still lists them',
-  'true | ok 0 | ok 0 | ok 2',
+-- The lead's transactions in a partner's list, and how many of them show as moved (no lead id or name).
+create function pg_temp.lead_rows(label text, lead uuid) returns text language sql volatile as $$
+  select count(*) || ' moved ' || count(*) filter (where item->'moved' = 'true'::jsonb and item->'leadId' = 'null'::jsonb
+                                                   and item->'leadName' = 'null'::jsonb)
+    from jsonb_array_elements(pg_temp.v(label)->'items') item
+   where (item->>'id')::uuid in (select transaction_row.id from partner.transactions transaction_row
+                                  where transaction_row.lead_id = lead)
+$$;
+select pg_temp.expect('11e transactions_list reads the transaction''s member, not the lead''s: after the move A2 and M2 list none of the lead''s transactions recorded for A1; M1 and A1 still list them, as moved (the lead has left their view, contract 4.4)',
+  'true | ok 0 moved 0 | ok 0 moved 0 | ok 2 moved 2 | ok 2 moved 2',
   ((select count(*) from partner.transactions where lead_id = :'lead_a1' and member_id = :'a1') = 2)::text
   || ' | ' || pg_temp.call('11e a2 list', 'a2', 'select partner.transactions_list(null, 1, 200)') || ' '
-  || (select count(*) from jsonb_array_elements(pg_temp.v('11e a2 list')->'items') item where item->>'leadId' = :'lead_a1')
+  || pg_temp.lead_rows('11e a2 list', :'lead_a1')
   || ' | ' || pg_temp.call('11e m2 list', 'm2', 'select partner.transactions_list(null, 1, 200)') || ' '
-  || (select count(*) from jsonb_array_elements(pg_temp.v('11e m2 list')->'items') item where item->>'leadId' = :'lead_a1')
+  || pg_temp.lead_rows('11e m2 list', :'lead_a1')
   || ' | ' || pg_temp.call('11e m1 list', 'm1', 'select partner.transactions_list(null, 1, 200)') || ' '
-  || (select count(*) from jsonb_array_elements(pg_temp.v('11e m1 list')->'items') item where item->>'leadId' = :'lead_a1'));
+  || pg_temp.lead_rows('11e m1 list', :'lead_a1')
+  || ' | ' || pg_temp.call('11e a1 list', 'a1', 'select partner.transactions_list(null, 1, 200)') || ' '
+  || pg_temp.lead_rows('11e a1 list', :'lead_a1'));
 rollback to savepoint reassign;
 select pg_temp.expect('11f the ledger code: the partner admin (no ledger) and the review admin are refused preview and record; the super admin and the finance admin preview',
   'HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | ok | ok',
@@ -2470,16 +2493,84 @@ select pg_temp.expect('13a transactions_list: a master its own and its agents'' 
   concat_ws(' | ', pg_temp.tx_listed('13a m1', 'm1', null), pg_temp.tx_listed('13a a1', 'a1', null),
             pg_temp.tx_listed('13a f3', 'f3', null), pg_temp.tx_listed('13a qm', 'qm', null),
             pg_temp.tx_listed('13a m2', 'm2', null), pg_temp.tx_listed('13a a2', 'a2', null), pg_temp.tx_listed('13a m3', 'm3', null)));
-select pg_temp.expect('13a each item is TransactionRow, exactly ten keys: never the notes, the recorder or the preview hash; the values as recorded',
-  'amountKobo description id leadId leadName memberId reference serviceId serviceName transactionDate | true',
+select pg_temp.expect('13a each item is TransactionRow, exactly eleven keys: never the notes, the recorder or the preview hash; the values as recorded, M1 the viewer',
+  'amountKobo description id leadId leadName memberId moved reference serviceId serviceName transactionDate | true',
   (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('13a m1')->'items'->0) key)
-  || ' | ' || (select bool_and(item = partner.transaction_json((item->>'id')::uuid, false))::text
+  || ' | ' || (select bool_and(item = partner.transaction_json((item->>'id')::uuid, false, :'m1'))::text
                  from jsonb_array_elements(pg_temp.v('13a m1')->'items') item));
+-- A partner's TransactionRows as member, amount and the lead's name, or "moved" with the lead id and name it shows.
+create function pg_temp.tx_leads(label text, who text) returns text language plpgsql as $$
+declare
+  answer text := pg_temp.call(label, who, 'select partner.transactions_list(null, 1, 50)');
+begin
+  if answer <> 'ok' then
+    return answer;
+  end if;
+  return (pg_temp.v(label)->>'total') || ': ' || coalesce((
+    select string_agg(concat_ws(' ', (select full_name from partner.members where id = (item->>'memberId')::uuid),
+                                item->>'amountKobo',
+                                case when item->'moved' = 'true'::jsonb
+                                     then 'moved ' || coalesce(item->>'leadId', 'null') || ' ' || coalesce(item->>'leadName', 'null')
+                                     when item->'moved' = 'false'::jsonb then item->>'leadName'
+                                     else 'no moved key' end), ', ' order by position)
+      from jsonb_array_elements(pg_temp.v(label)->'items') with ordinality listed(item, position)), '');
+end
+$$;
+-- A row helper's answer as its lead id (or null), lead name (or null) and moved.
+create function pg_temp.lead_view(answer jsonb) returns text language sql as $$
+  select concat_ws(' ', case when answer->'leadId' = 'null'::jsonb then 'null' else 'id' end,
+                   coalesce(answer->>'leadName', 'null'), answer->>'moved')
+$$;
+select (pg_temp.v('sale a1')->'commissions'->1->>'id')::uuid as a1_override \gset
 savepoint moved;
-select pg_temp.expect('13a A1 moved to M2: M1 still lists A1''s transactions (it earned their override), M2 lists them now (A1 is its agent)',
-  'ok | 3: Ike Agent 2000000, Ada Okafor 1000000, Ike Agent 1000000 | 3: Ike Agent 2000000, Chidi Eze 500000, Ike Agent 1000000',
+select pg_temp.expect('13a before any move: M1 reads each lead''s name on its rows, none moved',
+  '3: Ike Agent 2000000 Ikeja Suite Clinic, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 Ikeja Suite Clinic',
+  pg_temp.tx_leads('13a m1 names', 'm1'));
+select pg_temp.expect('13a A1 moved to M2 today: M1 still lists A1''s transactions (it earned their override) as moved, with no lead id or name, the sale of 300 days ago too (the parent on the day of reading counts, not on the transaction day); its own lead keeps its name; the total is unchanged',
+  'ok | 3: Ike Agent 2000000 moved null null, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 moved null null',
   pg_temp.update_member('13a move', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2'))
-  || ' | ' || pg_temp.tx_listed('13a m1 after', 'm1', null) || ' | ' || pg_temp.tx_listed('13a m2 after', 'm2', null));
+  || ' | ' || pg_temp.tx_leads('13a m1 after', 'm1'));
+select pg_temp.expect('13a a moved row keeps the rest of TransactionRow: the id, day, service, member, description, amount and reference',
+  'amountKobo description id leadId leadName memberId moved reference serviceId serviceName transactionDate | true | '
+  || 'Clinic subscription INV-001 Hospital EMR ' || pg_temp.today(-1) || ' 2000000',
+  (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('13a m1 after')->'items'->0) key)
+  || ' | ' || ((pg_temp.v('13a m1 after')->'items'->0) - 'leadId' - 'leadName' - 'moved'
+               = partner.transaction_json(:'sale_a1', false) - 'leadId' - 'leadName' - 'moved')::text
+  || ' | ' || concat_ws(' ', pg_temp.v('13a m1 after')->'items'->0->>'description',
+                        pg_temp.v('13a m1 after')->'items'->0->>'reference', pg_temp.v('13a m1 after')->'items'->0->>'serviceName',
+                        pg_temp.v('13a m1 after')->'items'->0->>'transactionDate', pg_temp.v('13a m1 after')->'items'->0->>'amountKobo'));
+select pg_temp.expect('13a after the move M2 and A1 read the lead''s name (their own network), so does the admin; M1''s lead_get of it is 404 as before',
+  '3: Ike Agent 2000000 Ikeja Suite Clinic, Chidi Eze 500000 Lekki Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic | '
+  || '2: Ike Agent 2000000 Ikeja Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic | '
+  || 'ok id Ikeja Suite Clinic false, id Ikeja Suite Clinic false | HP404 LEAD_NOT_FOUND',
+  pg_temp.tx_leads('13a m2 after', 'm2') || ' | ' || pg_temp.tx_leads('13a a1 after', 'a1')
+  || ' | ' || pg_temp.call('13a admin after', 'pfinance',
+                format('select partner.admin_transactions_list(%L::jsonb, 1, 50)', jsonb_build_object('leadId', :'lead_a1')))
+  || ' ' || (select string_agg(pg_temp.lead_view(item), ', ' order by position)
+               from jsonb_array_elements(pg_temp.v('13a admin after')->'items') with ordinality listed(item, position))
+  || ' | ' || pg_temp.call('13a m1 lead', 'm1', format('select partner.lead_get(%L)', :'lead_a1')));
+select pg_temp.expect('13a the helpers after the move: with no viewer (the admin functions, lead_commissions) the name and moved false; with M1 as viewer moved, no lead id or name; with M2 or A1 the name',
+  'id Ikeja Suite Clinic false | id Ikeja Suite Clinic false | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false || '
+  || 'id Ikeja Suite Clinic false | id Ikeja Suite Clinic false | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false',
+  concat_ws(' | ', pg_temp.lead_view(partner.transaction_json(:'sale_a1', false)),
+            pg_temp.lead_view(partner.transaction_json(:'sale_a1', true)),
+            pg_temp.lead_view(partner.transaction_json(:'sale_a1', false, :'m1')),
+            pg_temp.lead_view(partner.transaction_json(:'sale_a1', false, :'m2')),
+            pg_temp.lead_view(partner.transaction_json(:'sale_a1', false, :'a1')))
+  || ' || ' || concat_ws(' | ', pg_temp.lead_view(partner.earning_json(:'a1_override', false)),
+            pg_temp.lead_view(partner.earning_json(:'a1_override', true)),
+            pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m1')),
+            pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'m2')),
+            pg_temp.lead_view(partner.earning_json(:'a1_override', false, :'a1'))));
+select pg_temp.expect('13a A1 moved back to M1 the same day: M1 reads the name again',
+  'ok | 3: Ike Agent 2000000 Ikeja Suite Clinic, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 Ikeja Suite Clinic',
+  pg_temp.update_member('13a back', 'super', :'a1', jsonb_build_object('parentMemberId', :'m1'))
+  || ' | ' || pg_temp.tx_leads('13a m1 back', 'm1'));
+select pg_temp.expect('13a A1 made independent: moved for M1 again; A1 reads its own lead''s name',
+  'ok | 3: Ike Agent 2000000 moved null null, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 moved null null | '
+  || '2: Ike Agent 2000000 Ikeja Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic',
+  pg_temp.update_member('13a independent', 'super', :'a1', '{"parentMemberId": null}')
+  || ' | ' || pg_temp.tx_leads('13a m1 independent', 'm1') || ' | ' || pg_temp.tx_leads('13a a1 independent', 'a1'));
 rollback to savepoint moved;
 select pg_temp.expect('13a the filters from and to on the transaction day (inclusive), paging; another key, a bad day, page 0 or page size 0: 400',
   '2: Ike Agent 2000000, Ada Okafor 1000000 | 2: Ada Okafor 1000000, Ike Agent 1000000 | 3: Ada Okafor 1000000 | '
@@ -2523,6 +2614,12 @@ select pg_temp.expect('13d a lead''s commissions: A1 reads its direct rows only,
     pg_temp.call('13d m1', 'm1', format('select partner.lead_get(%L)', :'lead_a1')) || ' ' || pg_temp.earning_line(pg_temp.v('13d m1')->'commissions'),
     pg_temp.call('13d admin', 'padmin', format('select partner.admin_lead_get(%L)', :'lead_a1')) || ' '
       || pg_temp.earning_line(pg_temp.v('13d admin')->'commissions')));
+select pg_temp.expect('13d a lead''s commissions in view carry its id and name and moved false (lead_commissions passes no viewer), for the agent, the master and the admin',
+  'id Ikeja Suite Clinic false',
+  (select string_agg(distinct pg_temp.lead_view(item), ' / ')
+     from (select jsonb_array_elements(pg_temp.v('13d a1')->'commissions') union all
+           select jsonb_array_elements(pg_temp.v('13d m1')->'commissions') union all
+           select jsonb_array_elements(pg_temp.v('13d admin')->'commissions')) listed(item)));
 select pg_temp.expect('13d a lead''s activity holds transaction.recorded (team, by details.leadId), for the master and the agent; the admin''s too',
   '2 2 2',
   concat_ws(' ', (select count(*) from jsonb_array_elements(pg_temp.v('13d m1')->'activity') item where item->>'action' = 'transaction.recorded'),
@@ -2587,8 +2684,8 @@ select pg_temp.expect('14b E2''s member answers show them: members_list''s earne
       || (select item->>'totalPaidKobo' from jsonb_array_elements(pg_temp.v('14b team')->'items') item where item->>'memberId' = :'m1') || ' '
       || coalesce((select item->>'totalPaidKobo' from jsonb_array_elements(pg_temp.v('14b team')->'items') item where item->>'memberId' = :'a1'), 'null'),
     pg_temp.call('14b admin', 'pfinance', format('select partner.admin_member_get(%L)', :'a1')) || ' ' || (pg_temp.v('14b admin')->'finance')::text));
-select pg_temp.expect('14c lead_commissions: EarningRow (exactly its sixteen keys) of each commission on the lead, newest transaction first, one member''s when named',
-  'adjustmentsKobo allocatedKobo commissionId createdAt earnedKobo earningKind leadId leadName originalKobo outstandingKobo paymentStatus rate serviceId serviceName transactionDate transactionId | commissionType commissionValue | 4 true | 2 true | 0',
+select pg_temp.expect('14c lead_commissions: EarningRow (exactly its seventeen keys) of each commission on the lead, newest transaction first, one member''s when named',
+  'adjustmentsKobo allocatedKobo commissionId createdAt earnedKobo earningKind leadId leadName moved originalKobo outstandingKobo paymentStatus rate serviceId serviceName transactionDate transactionId | commissionType commissionValue | 4 true | 2 true | 0',
   (select string_agg(key, ' ' order by key) from jsonb_object_keys(partner.lead_commissions(:'lead_a1', null)->0) key)
   || ' | ' || (select string_agg(key, ' ' order by key) from jsonb_object_keys(partner.lead_commissions(:'lead_a1', null)->0->'rate') key)
   || ' | ' || jsonb_array_length(partner.lead_commissions(:'lead_a1', null)) || ' '
@@ -2665,7 +2762,7 @@ select pg_temp.expect('14f admin_transactions_list: every transaction but those 
             pg_temp.transactions_listed('14f q description', 'padmin', '{"q": "CLINIC SUB"}'),
             pg_temp.transactions_listed('14f page', 'padmin', null, 2, 2)));
 select pg_temp.expect('14f each item is AdminTransactionRow (TransactionRow and its notes, source, recorder, preview hash, creation and commissions, direct first)',
-  'amountKobo commissions createdAt description id leadId leadName memberId notes previewSha256 recordedByAccountId reference serviceId serviceName source transactionDate | true | Paid by transfer manual true | direct Ike Agent 200000, override Ada Okafor 50000',
+  'amountKobo commissions createdAt description id leadId leadName memberId moved notes previewSha256 recordedByAccountId reference serviceId serviceName source transactionDate | true | Paid by transfer manual true | direct Ike Agent 200000, override Ada Okafor 50000',
   (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('14f all')->'items'->0) key)
   || ' | ' || (select bool_and(item = partner.transaction_json((item->>'id')::uuid, true))::text
                  from jsonb_array_elements(pg_temp.v('14f all')->'items') item)

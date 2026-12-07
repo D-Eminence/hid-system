@@ -16,9 +16,14 @@
 --
 -- Decisions this file builds, verbatim from the contract: the owner's Q-O2 A
 -- (Health ID staff keep the commission rules and record the transactions in
--- the admin console) and Q-O9 A (the override goes to the member's master on
--- the transaction day, read from the parent history; an inactive historical
--- master still earns it; only the direct member must be active); Rahman's
+-- the admin console), Q-O8 A (7 Dec 2026: nothing is imported, so every
+-- ledger row is recorded by an admin: source is 'manual' only) and Q-O9 A
+-- (the override goes to the member's master on the transaction day, read
+-- from the parent history; an inactive historical master still earns it;
+-- only the direct member must be active); the owner's 7 Dec rule for a lead
+-- that has left a partner's view (contract 4.4: the partner keeps its rows
+-- and totals, and the lead shows as moved, with no id or name; judged from
+-- the parent history on the Lagos day of reading); Rahman's
 -- Q-R2 A (one owner-relative policy per table, scope inside the functions),
 -- Q-R5 A (grants at the end of runtime-grants.sql, unguarded) and Q-R7 A (no
 -- foreign key to a shared table, and none on a *_by_account_id column).
@@ -48,6 +53,8 @@
 --    function commission_rules_guard) and three internal ones that build the
 --    answers in one place: rule_json (RuleRow), transaction_json
 --    (TransactionRow and AdminTransactionRow) and earning_json (EarningRow).
+--    The last two take a viewer (default null): given one, a partner's read,
+--    a lead out of the viewer's view shows as moved (contract 4.4).
 -- F2 entry points, EXECUTE for hid_identity_runtime and
 --    hid_schema_test_runtime only, each where the role exists
 --    (runtime-grants.sql gives the same at its end): 6.3 #24 and 6.4 #40-#42
@@ -90,18 +97,16 @@
 --       #24, #40-#42, #49-#52. Replaces validate_rates (the real check),
 --       member_totals (earned, outstanding), lead_commissions (EarningRow),
 --       admin_member_create (initialRule) and member_invite (validate_rates).
---   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65, #66 and their helpers;
---       the sealed QA step. Replaces commission_balance (allocated,
---       outstanding, paymentStatus) and member_totals (paid, outstanding).
---       E3's header says E5 replaces lead_commissions too; contract 6.1 now
---       says it is replaced once, here, and E5 replaces commission_balance.
+--   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65 (#66 is removed) and
+--       their helpers; the sealed QA step. Replaces commission_balance
+--       (allocated, outstanding, paymentStatus) and member_totals (paid,
+--       outstanding).
 -- Left to E5, and why: #25, #26, #54-#57 read or write the payment tables;
 -- #11 and #30 answer the payments' paid and outstanding figures with the
 -- rest; #29 and #65 have the recorded-payments kind; #23 and #53 stay with
--- E5 as E2's and E3's headers say (both read allocated figures); #66 writes
--- every ledger and payment table. Every allocated figure reaches E4's answers
--- through commission_balance, so E5 replaces it and member_totals and nothing
--- else of this file.
+-- E5 as E2's and E3's headers say (both read allocated figures). Every
+-- allocated figure reaches E4's answers through commission_balance, so E5
+-- replaces it and member_totals and nothing else of this file.
 -- The stand-ins are exact at this stop point, where no payment table exists:
 -- commission_balance answers allocated 0, so outstanding is earned and the
 -- payment status follows contract 5.6 (a commission whose earned is 0 reads
@@ -143,7 +148,7 @@
 -- 01f33f75ca79b5a088ef6a87bd45ce56, member_invite
 -- c2e42096c62fb5b3509e30c5634cd7c5 and lead_commissions
 -- 61d155eee61fcf1f80d379f61116f616 among them), the constraints of their
--- tables (E2's dfd684d99fa8e0aa7456fdb18307b0e6, E3's
+-- tables (E2's 9ad201d3a8e21824abc3125848bdae50, E3's
 -- 4249a053ec553412586ec24027aae462), their indexes (E2's
 -- c8d55e4d3348a3e1cd80a30f0d12f75e, E3's c7bd04ba9cd3dc1b068257d036f07d82),
 -- their 35 triggers, their fifteen policies, E3's columns that may be null
@@ -194,10 +199,13 @@
 -- the five tables are exported: they are the partner ledger, kept 6 years
 -- under Q-D3): drop the five tables and the 15 functions and put E2's
 -- validate_rates, admin_member_create and member_invite and E3's
--- member_totals and lead_commissions back, in one transaction. Dropping the
--- tables takes ACCESS EXCLUSIVE on partner.members, partner.services and
--- partner.leads and on nothing outside schema partner. This file writes no
--- audit row, so after the undo it applies again as written.
+-- member_totals and lead_commissions back, in one transaction. While any of
+-- the five tables holds a row, the undo refuses unless the export's sha256
+-- and the owner's written approval are named first (hid.undo_export_sha256,
+-- hid.undo_owner_approval). Dropping the tables takes ACCESS EXCLUSIVE on
+-- partner.members, partner.services and partner.leads and on nothing outside
+-- schema partner. This file writes no audit row, so after the undo it applies
+-- again as written.
 --
 -- The whole file is one statement (do $earn1d$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -280,7 +288,7 @@ declare
     'partner.member_json(uuid,boolean)=s=43714a648ed4eafa2ca31cee9d732e04',
     'partner.event_json(partner.events,boolean)=s=67e136a12fa40c098981d6093a1b5b70',
     'partner.members_guard()=v=c5fbe2da2efeaefda3e715dafd7f357c',
-    'partner.members_hierarchy()=v=f35f4c6d2601d433f424d8a84db645be',
+    'partner.members_hierarchy()=v=1234f8de54acd85f60974ddf13c7f54a',
     'partner.invitations_guard()=v=6446782c564ad6f75c6a65af7866bf1d',
     'partner.agreement_versions_guard()=v=19bc4b8aacb5d92a5440739d943b5553',
     'partner.acceptances_guard()=v=5cdce7dab224de510bd6f68c9a393f45',
@@ -290,7 +298,7 @@ declare
     'partner.invitation_open(uuid,text,text,text,text,boolean)=v=d5876bc473926f238ab6a8ea9ce076fd',
     'partner.invitation_accept(uuid,uuid,text,boolean)=v=bb2ae87cd98d9e4a5d8e088d3ea2ee2a',
     'partner.invitation_send_result(uuid,boolean)=v=81c61ab76c2edfff1b8484eb5f7991db',
-    'partner.audit_refusal(text,text,uuid)=v=13866b6abdeda85032919400ec10b00c',
+    'partner.audit_refusal(text,text,uuid)=v=6ffb7048a95ddd606406f4913798a376',
     'partner.me()=s=1f4eea92a9ac6fc141b32cc72d5a9881',
     'partner.agreement_current()=s=23820ff08e105ca1555a0cdb7b61d4aa',
     'partner.agreement_accept(text,text,text,text)=v=f749251ead0004126a50e914a0f1c5e0',
@@ -354,11 +362,11 @@ declare
     'partner.resolve_rate(uuid,uuid,date,text)=s=031137eabc7b9fe3aaacb37e91b7dc20',
     'partner.commission_balance(uuid)=s=61f988adddbee5ef3afa6afba8e53b9b',
     'partner.rule_json(uuid)=s=0958f8291ed1dd03c0b3e67efd14a24a',
-    'partner.transaction_json(uuid,boolean)=s=38a980f5b0a35752f3e6b4f4a10edab8',
-    'partner.earning_json(uuid,boolean)=s=673935938d683cd3ae6d0413f018d0e4',
+    'partner.transaction_json(uuid,boolean,uuid)=s=15588ce2e0cf53590f9903fecc0fde10',
+    'partner.earning_json(uuid,boolean,uuid)=s=e95f0f0df2ff002a2242cf78f4305236',
     'partner.compute_commissions(uuid,uuid,bigint,date)=s=f3c8e0c0c76251bda110bdb9f493aab2',
     'partner.commission_rules_guard()=v=14113ccb734396c6ac4e634337e80c47',
-    'partner.transactions_list(jsonb,integer,integer)=s=8207d76e768059ade316833c65c345e2',
+    'partner.transactions_list(jsonb,integer,integer)=s=607b5be9ea2ca3fe175985a97c8f2a78',
     'partner.admin_rules_list(jsonb,integer,integer)=s=74550f718f9bcaea81c40057c8a979b8',
     'partner.admin_rules_save(uuid,jsonb,bigint,text,text)=v=577bda301a8efab6a91a970ce53fd4d0',
     'partner.admin_rule_revisions(uuid)=s=9818bdaa68d6ce705d9a174387670a7a',
@@ -509,7 +517,7 @@ begin
                             order by constraint_row.conrelid::regclass::text collate "C",
                                      constraint_row.conname collate "C"))
         from pg_constraint constraint_row
-       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6'
+       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from '9ad201d3a8e21824abc3125848bdae50'
      or (select md5(string_agg(constraint_row.conrelid::regclass::text || ' ' || constraint_row.conname || ' '
                                || pg_get_constraintdef(constraint_row.oid), chr(10)
                                order by constraint_row.conrelid::regclass::text collate "C",
@@ -804,7 +812,7 @@ begin
     '5.4). Never deleted; a rule is set inactive instead. Only the partner functions read and write it, as its owner.';
 
   -- T2 partner.commission_rule_revisions (append-only): one row per save of a rule. Revision 1 has no before (the
-  -- create, or an import), every later one has one; both sides hold exactly the five keys of contract 5.4.
+  -- create), every later one has one; both sides hold exactly the five keys of contract 5.4.
   create table partner.commission_rule_revisions (
     id uuid not null default gen_random_uuid(),
     rule_id uuid not null,
@@ -830,7 +838,8 @@ begin
     'read and write it, as its owner.';
 
   -- T3 partner.transactions (append-only): a payment Health ID received for a lead's service. member_id is the lead's
-  -- member when it was recorded. A manual one carries its recorder and the preview hash it was checked against.
+  -- member when it was recorded. Each carries its recorder and the preview hash it was checked against (nothing is
+  -- imported, Q-O8 A).
   create table partner.transactions (
     id uuid not null default gen_random_uuid(),
     lead_id uuid not null,
@@ -858,10 +867,9 @@ begin
     constraint transactions_reference_ck check (reference is null or (btrim(reference) <> ''
       and reference = btrim(reference) and length(reference) <= 200)),
     constraint transactions_notes_ck check (notes = btrim(notes) and length(notes) <= 2000),
-    constraint transactions_source_value_ck check (source in ('manual', 'import')),
+    constraint transactions_source_value_ck check (source = 'manual'),
     constraint transactions_preview_sha256_ck check (preview_sha256 is null or preview_sha256 ~ '^[0-9a-f]{64}$'),
-    constraint transactions_source_ck check (source = 'import'
-      or (recorded_by_account_id is not null and preview_sha256 is not null))
+    constraint transactions_source_ck check (recorded_by_account_id is not null and preview_sha256 is not null)
   );
   create unique index transactions_reference_uq on partner.transactions (reference) where reference is not null;
   create index transactions_lead_idx on partner.transactions (lead_id);
@@ -891,7 +899,7 @@ begin
     constraint commissions_commission_type_ck check (commission_type in ('percentage', 'fixed')),
     constraint commissions_value_ck check (commission_value >= 0),
     constraint commissions_amount_ck check (commission_amount_kobo >= 0),
-    constraint commissions_source_ck check (source in ('manual', 'import'))
+    constraint commissions_source_ck check (source = 'manual')
   );
   create index commissions_member_idx on partner.commissions (member_id, created_at, id);
   comment on table partner.commissions is
@@ -912,8 +920,8 @@ begin
       references partner.commissions (id) on delete restrict,
     constraint commission_adjustments_amount_ck check (amount_kobo <> 0),
     constraint commission_adjustments_reason_ck check (reason = btrim(reason) and length(reason) between 5 and 500),
-    constraint commission_adjustments_source_value_ck check (source in ('manual', 'import')),
-    constraint commission_adjustments_source_ck check (source = 'import' or recorded_by_account_id is not null)
+    constraint commission_adjustments_source_value_ck check (source = 'manual'),
+    constraint commission_adjustments_source_ck check (recorded_by_account_id is not null)
   );
   create index commission_adjustments_commission_idx on partner.commission_adjustments (commission_id);
   comment on table partner.commission_adjustments is
@@ -1065,8 +1073,11 @@ begin
 
   -- transaction_json: a transaction as TransactionRow (contract 9), or as AdminTransactionRow for the admin functions
   -- (its notes, source, recorder, preview hash, creation and commissions, direct first). Never the notes, the recorder
-  -- or the hash without admin_view (contract 6.3). Null for an unknown id.
-  create function partner.transaction_json(transaction uuid, admin_view boolean)
+  -- or the hash without admin_view (contract 6.3). With a viewer (a partner's read; contract 4.4) the row is moved
+  -- when the lead's member is not the viewer and its parent on the Lagos day of reading (override_beneficiary, from
+  -- the parent history) is not the viewer either: then leadId and leadName are null, and the rest of the row stays.
+  -- Without a viewer (the admin functions) moved is false. Null for an unknown id.
+  create function partner.transaction_json(transaction uuid, admin_view boolean, viewer uuid default null)
   returns jsonb
   language plpgsql
   stable
@@ -1078,7 +1089,9 @@ begin
   begin
     select jsonb_build_object(
              'id', transaction_row.id, 'transactionDate', to_char(transaction_row.transaction_date, 'YYYY-MM-DD'),
-             'leadId', transaction_row.lead_id, 'leadName', lead_row.name, 'serviceId', transaction_row.service_id,
+             'leadId', case when view_row.moved then null else transaction_row.lead_id end,
+             'leadName', case when view_row.moved then null else lead_row.name end, 'moved', view_row.moved,
+             'serviceId', transaction_row.service_id,
              'serviceName', service_row.name, 'memberId', transaction_row.member_id,
              'description', transaction_row.description, 'amountKobo', transaction_row.amount_kobo,
              'reference', transaction_row.reference)
@@ -1099,16 +1112,21 @@ begin
       from partner.transactions transaction_row
       join partner.leads lead_row on lead_row.id = transaction_row.lead_id
       join partner.services service_row on service_row.id = transaction_row.service_id
+      cross join lateral (select $3 is not null and lead_row.member_id <> $3
+                                 and partner.override_beneficiary(lead_row.member_id,
+                                       partner.lagos_day(clock_timestamp())) is distinct from $3 as moved) view_row
      where transaction_row.id = $1;
     return v_transaction;
   end
   $fn$;
-  revoke all on function partner.transaction_json(uuid, boolean) from public;
+  revoke all on function partner.transaction_json(uuid, boolean, uuid) from public;
 
   -- earning_json: a commission as EarningRow (contract 9), its balance from commission_balance (so E5's replacement
   -- of it reaches every answer), adjustmentsKobo the sum of its adjustments (0 when none); with with_member also its
-  -- beneficiary's id and name (the admin list's EarningRow & {memberId, memberName}). Null for an unknown id.
-  create function partner.earning_json(commission uuid, with_member boolean)
+  -- beneficiary's id and name (the admin list's EarningRow & {memberId, memberName}). With a viewer (a partner's
+  -- read; contract 4.4) the row is moved as in transaction_json: leadId and leadName null, the rest kept. Without a
+  -- viewer (lead_commissions, whose lead is in view, and the admin functions) moved is false. Null for an unknown id.
+  create function partner.earning_json(commission uuid, with_member boolean, viewer uuid default null)
   returns jsonb
   language plpgsql
   stable
@@ -1121,7 +1139,8 @@ begin
     select jsonb_build_object(
              'commissionId', commission_row.id, 'transactionId', transaction_row.id,
              'transactionDate', to_char(transaction_row.transaction_date, 'YYYY-MM-DD'),
-             'leadId', transaction_row.lead_id, 'leadName', lead_row.name,
+             'leadId', case when view_row.moved then null else transaction_row.lead_id end,
+             'leadName', case when view_row.moved then null else lead_row.name end, 'moved', view_row.moved,
              'serviceId', transaction_row.service_id, 'serviceName', service_row.name,
              'earningKind', commission_row.earning_kind,
              'rate', jsonb_build_object('commissionType', commission_row.commission_type,
@@ -1143,11 +1162,14 @@ begin
       join partner.services service_row on service_row.id = transaction_row.service_id
       join partner.members member_row on member_row.id = commission_row.member_id
       cross join lateral partner.commission_balance(commission_row.id) balance
+      cross join lateral (select $3 is not null and lead_row.member_id <> $3
+                                 and partner.override_beneficiary(lead_row.member_id,
+                                       partner.lagos_day(clock_timestamp())) is distinct from $3 as moved) view_row
      where commission_row.id = $1;
     return v_earning;
   end
   $fn$;
-  revoke all on function partner.earning_json(uuid, boolean) from public;
+  revoke all on function partner.earning_json(uuid, boolean, uuid) from public;
 
   -- compute_commissions (contract 6.4, admin_preview): the rows a transaction would earn and their hash, shared by the
   -- preview and the record. Refusals in this order, nothing written: the lead unknown, the day after Lagos today, the
@@ -1336,8 +1358,9 @@ begin
 
   -- lead_commissions, replacing E3's stand-in (its body pinned in step 1c): the lead's commissions as EarningRow,
   -- only member's when member is not null (lead_get passes the caller: a master sees its override rows on an agent's
-  -- lead, never the agent's direct row; admin_lead_get passes null), newest transaction first. lead_get and
-  -- admin_lead_get are not replaced.
+  -- lead, never the agent's direct row; admin_lead_get passes null), newest transaction first. It passes no viewer to
+  -- earning_json: the lead is in the caller's view (lead_get answers 404 otherwise). lead_get and admin_lead_get are
+  -- not replaced.
   create or replace function partner.lead_commissions(lead uuid, member uuid)
   returns jsonb
   language sql
@@ -1631,7 +1654,8 @@ begin
   -- 6.3 #24 transactions_list: the transactions of the caller's visible members (contract 4.4: itself and, for a
   -- master, its direct agents, of any status) and those on which the caller earned a commission (an override a master
   -- keeps seeing after its agent moved away; contract 6.3); filters from and to on the transaction day; newest first.
-  -- TransactionRow only: never the notes, the recorder or the preview hash.
+  -- TransactionRow only: never the notes, the recorder or the preview hash. The caller is the viewer, so a row whose
+  -- lead has left its view shows as moved, with no lead id or name (contract 4.4).
   create function partner.transactions_list(requested_filters jsonb, requested_page integer,
     requested_page_size integer)
   returns jsonb
@@ -1685,7 +1709,8 @@ begin
                           and commission_row.member_id = partner.finance_member(v_caller)))
        and (v_from is null or transaction_row.transaction_date >= v_from)
        and (v_to is null or transaction_row.transaction_date <= v_to);
-    select coalesce(jsonb_agg(partner.transaction_json(page_row.id, false) order by page_row.ordinal), '[]'::jsonb)
+    select coalesce(jsonb_agg(partner.transaction_json(page_row.id, false, v_caller) order by page_row.ordinal),
+                    '[]'::jsonb)
       into v_items
       from (select transaction_row.id,
                    row_number() over (order by transaction_row.transaction_date desc, transaction_row.created_at desc,
@@ -2467,7 +2492,7 @@ begin
                             order by constraint_row.conrelid::regclass::text collate "C",
                                      constraint_row.conname collate "C"))
         from pg_constraint constraint_row
-       where constraint_row.conrelid::regclass::text = any (e4_tables)) is distinct from '2506c5462b1bd0597e5316e06ad7f6f8'
+       where constraint_row.conrelid::regclass::text = any (e4_tables)) is distinct from 'bd6b52bf8274d1ceaedfbb3f33c721b1'
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid::regclass::text = any (e2_tables || e3_tables || e4_tables)
                    and not constraint_row.convalidated)
@@ -2484,7 +2509,7 @@ begin
                                order by constraint_row.conrelid::regclass::text collate "C",
                                         constraint_row.conname collate "C"))
            from pg_constraint constraint_row
-          where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6'
+          where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from '9ad201d3a8e21824abc3125848bdae50'
      or (select md5(string_agg(constraint_row.conrelid::regclass::text || ' ' || constraint_row.conname || ' '
                                || pg_get_constraintdef(constraint_row.oid), chr(10)
                                order by constraint_row.conrelid::regclass::text collate "C",
