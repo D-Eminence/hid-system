@@ -248,6 +248,18 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * lab is correcting the result and carries no value. A result whose current or
  * last released version was entered in error is left out, and so is a
  * sensitive test.
+ *
+ * A test is sensitive by its name, by a listed LOINC code, or (Ola's decision
+ * of 7 Dec 2026, #258, 7496653943) by the result's own text: a released result
+ * is left out when the text of any of its values for the released version, or
+ * its specimen type, matches the test list. So a vague or missed name cannot
+ * carry a result that names the disease ("Rapid test" with the value "HIV-1/2
+ * antibodies: REACTIVE", "Infant PCR" on a DBS specimen). One matching value
+ * leaves the whole result out (not exists over the version's values); a
+ * numeric value has no text. The whole test list is read, so a few ordinary
+ * words in a free-text value leave a result out too ("could not be
+ * determined" reads as the Determine kit): the safe side. ehr-api's policy
+ * reads the same two fields again.
  */
 export const PATIENT_SELF_LAB_QUERY = `select r.id,
  case when rel.result_version=r.current_version then r.current_version::text||':'||rel.id::text
@@ -277,6 +289,9 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  where i.result_id=r.id and i.result_version=rel.result_version and i.patient_id=r.patient_id)
  and coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
  and not (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
+ and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version
+ and x.patient_id=r.patient_id and x.facility_id=r.facility_id and coalesce(x.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}')
+ and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
  order by r.id::text limit 201`;
 
 @Injectable()

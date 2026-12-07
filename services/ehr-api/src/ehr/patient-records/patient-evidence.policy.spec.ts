@@ -1759,3 +1759,50 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect(clean([diagnosis('RVD'), diagnosis('HEI on prophylaxis')])).toEqual([]);
   });
 });
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the second layer of lab-api's patient query: a Lab result is also
+// hidden when its value's text or its specimen type matches the test list, whatever its name and code.
+describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4)", () => {
+  const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    specimen: { hidden: string[]; shown: string[] } } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  // A coded, ordinary name: only the value or the specimen can hide it.
+  const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test') => record('lab_result', { test,
+    codeSystem: 'HID-LAB', code: 'RDT-1', specimen, resultType: textValue === null ? 'numeric' : 'text',
+    numericValue: textValue === null ? '5.4' : null, textValue, unit: null, referenceRange: null, recordedFlag: 'unknown',
+    revisionKind: 'original', collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const pending = (specimen: string, test = 'PCR test') => record('lab_result', { test, codeSystem: 'HID-LAB', code: 'PCR-1', specimen,
+    collectedAt: '2026-10-01T08:00:00.000Z', correctionPending: true, status: LAB_CORRECTING }, { title: test });
+
+  it('reads the two free-text fields a Lab result carries to the patient', () => {
+    expect(PATIENT_FIELDS.lab_result).toEqual(expect.arrayContaining(['textValue', 'specimen']));
+    expect(clean([lab('HIV-1/2 antibodies: REACTIVE'), lab('HIV 1 DNA detected', 'DBS', 'PCR test')])).toEqual([]);
+    expect(clean([lab('Reactive'), lab(null)])).toHaveLength(2);
+  });
+
+  it.each(checks.resultText.hidden)('hides a result whose value reads %j', (value) => {
+    expect([value, isSensitiveTest(value), clean([lab(value)]).length]).toEqual([value, true, 0]);
+  });
+
+  it.each(checks.resultText.shown)('shows a result whose value reads %j', (value) => {
+    expect([value, clean([lab(value)]).length]).toEqual([value, 1]);
+  });
+
+  it('reads the whole list, so a few ordinary words hide a result too: the safe side', () => {
+    expect(clean(checks.resultText.hiddenOnTheSafeSide.map(value => lab(value)))).toEqual([]);
+  });
+
+  it.each(checks.specimen.hidden)('hides a result on a %j specimen, and its pending-correction placeholder', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toEqual([]);
+  });
+
+  it.each(checks.specimen.shown)('shows a result on a %j specimen', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toHaveLength(2);
+  });
+
+  it('leaves a request as it was: it carries no value or specimen', () => {
+    expect(clean([record('investigation', { ...completed, test: 'Rapid test', codeSystem: 'HID-LAB', code: 'RDT-1', status: 'completed' },
+      { title: 'Rapid test' })])).toHaveLength(1);
+  });
+});

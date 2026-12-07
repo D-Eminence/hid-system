@@ -593,3 +593,50 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect(ordinary.items.flatMap(item => item.names.filter(name => re.test(name)).map(name => `${item.id} ${name}`))).toEqual([]);
   });
 });
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also left out
+// when the text of a value of its released version, or its specimen type, matches the test list, so a vague or missed
+// test name cannot carry a result that names the disease.
+describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)", () => {
+  const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    specimen: { hidden: string[]; shown: string[] } } = JSON.parse(
+    readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+
+  it('leaves a result out when any value of its released version has text that matches, whatever its name', () => {
+    const rule = " and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version\n"
+      + " and x.patient_id=r.patient_id and x.facility_id=r.facility_id and coalesce(x.text_value,'') ~* "
+      + `'${SENSITIVE_TEST_SQL_PATTERN}')`;
+    expect(PATIENT_SELF_LAB_QUERY).toContain(rule);
+    // In the where clause, after the name and LOINC rules, so the placeholder of a pending correction is judged too.
+    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
+    expect(where).toContain(rule);
+    expect(where.indexOf(rule)).toBeGreaterThan(where.indexOf(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`));
+    expect(STAFF_LAB_QUERY).not.toContain('x.text_value');
+  });
+
+  it('leaves a result out when its specimen type matches', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(` and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'\n order by r.id::text limit 201`);
+    expect(STAFF_LAB_QUERY).not.toContain('coalesce(s.specimen_type');
+  });
+
+  it.each(checks.resultText.hidden)('a value reading %j leaves the result out', (value) => {
+    expect([value, re.test(value)]).toEqual([value, true]);
+  });
+
+  it.each(checks.resultText.shown)('a value reading %j keeps an ordinary result', (value) => {
+    expect([value, re.test(value)]).toEqual([value, false]);
+  });
+
+  it('reads the whole list, so a few ordinary words leave a result out too: the safe side', () => {
+    expect(checks.resultText.hiddenOnTheSafeSide.filter(value => !re.test(value))).toEqual([]);
+  });
+
+  it.each(checks.specimen.hidden)('a specimen %j leaves the result out', (specimen) => {
+    expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
+  });
+
+  it.each(checks.specimen.shown)('a specimen %j keeps an ordinary result', (specimen) => {
+    expect([specimen, re.test(specimen)]).toEqual([specimen, false]);
+  });
+});

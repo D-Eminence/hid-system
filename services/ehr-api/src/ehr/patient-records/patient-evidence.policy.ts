@@ -675,7 +675,14 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
   switch (record.kind) {
-    case 'lab_result': case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
+    // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
+    // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
+    // DBS specimen). These are the result's only free-text fields that reach the patient (PATIENT_FIELDS); lab-api's
+    // patient query leaves the same results out. A request carries neither. The whole test list is read, so a few
+    // ordinary words in a value hide it too ("could not be determined" reads as the Determine kit): the safe side.
+    case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
+      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen);
+    case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
