@@ -14000,7 +14000,7 @@ shape, code, grant or service changes; `runtime-grants.sql` has no 0186 block. 0
 `commercial.default_where_paid(facility)` and recreates `commercial.settings_json` and `commercial.payment_record` from
 their definitions with one replacement each (md5 pinned before and after), holding only ACCESS SHARE on the four
 tables those bodies open when made. Its suite is `services/ehr-api/database/tests/billing-counter-default.integration.sql`
-(41 cases); its busy refusals and header undo are checked in `services/ehr-api/scripts/dry-run-attempts.test.mjs`;
+(60 cases); its busy refusals and header undo are checked in `services/ehr-api/scripts/dry-run-attempts.test.mjs`;
 the runbook's "Before 0186" has the pre-sign count.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
