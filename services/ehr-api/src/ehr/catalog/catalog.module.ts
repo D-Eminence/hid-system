@@ -3,6 +3,7 @@ import { CatalogController, TerminologyController } from './catalog.controller';
 import { CatalogService } from './catalog.service';
 import { FacilityItemsService } from './facility-items.service';
 import { RecentDiagnosesService } from './recent-diagnoses.service';
+import { NAME_ONLY_CODES_PROVIDER } from '../shared/name-only-codes';
 
 /**
  * ORD-7 (0149): the medicine and lab-test lists, and (0165) each facility's
@@ -11,6 +12,7 @@ import { RecentDiagnosesService } from './recent-diagnoses.service';
  */
 @Module({
   controllers: [CatalogController, TerminologyController],
-  providers: [CatalogService, RecentDiagnosesService, FacilityItemsService],
+  // NameOnlyCodes: the status's labTestNameOnly and diagnosisNameOnly (0166).
+  providers: [CatalogService, RecentDiagnosesService, FacilityItemsService, NAME_ONLY_CODES_PROVIDER],
 })
 export class CatalogModule {}
