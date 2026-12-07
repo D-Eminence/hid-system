@@ -255,6 +255,33 @@ $was$,
     return null;
   end if;
   select bill_row.* into bill from commercial.bill_lines line
+$now$, '1'],
+    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover stands.
+    array['commercial.pay_before_refusal(uuid,text,uuid)',
+      $was$  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
+$was$,
+      $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
+  -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
+  -- pays is held until a cover of that HMO stands on the bill (pending claim, or claimed or accepted once claims
+  -- ship; never cancelled or rejected), as a typed member reference alone never lifts it. Any other payer, and
+  -- pharmacy, as before.
+  if requested_kind = 'lab'
+     and ((bill.payer_kind = 'referring_facility'
+           and exists (select 1 from ehr.order_routes route
+                        where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                          and route.receiving_facility_id = requested_facility
+                          and route.ordering_facility_id = bill.payer_facility_id))
+          or (bill.payer_kind = 'hmo'
+              and exists (select 1 from commercial.hmo_covers cover
+                           where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+                             and cover.status in ('pending_claim', 'claimed', 'accepted')))) then
+    return null;
+  end if;
+  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
 $now$, '1']];
   edit integer;
   signature text;

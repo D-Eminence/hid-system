@@ -11,18 +11,19 @@
 -- day-bill join, since bills stay per test ... Privacy: add the
 -- referral-open rule to 2c"), Ola's sizing (7416009646, item 2c, and her
 -- clinical call: "A referred test marked stat or urgent never waits for
--- payment. Its bill is deferred as triage deferral is, and pay-before, when a
--- facility switches it on, applies to routine referred tests only"), her
--- re-sizing (7426134847, item 4, "0189, the referred-test functions") and the
--- coordinator's go of 7 December 2026 (7480712086: "Billing 0186-0192: go, in
--- your order"). Written on staging-novu-ci-20261005 at d4879bb9 (0001-0169
--- live after release J-3's deploy) with 0186, 0187 and 0188 (#419, #420 and
--- feature/billing-payer, which carries both) applied before it: 0188's payer
--- is what lets a referring facility pay. The number is provisional, a booking
--- in the free run after 0185 (#258); the file takes the next free number when
--- it ships. No body this file makes, replaces or pins names a migration
--- number, so renumbering leaves every md5. The declaration is signed
--- separately.
+-- payment. Its bill is deferred as triage deferral is, and pay-before, when
+-- a facility switches it on, applies to routine referred tests only"), her
+-- re-sizing (7426134847, item 4, "0189, the referred-test functions"), the
+-- coordinator's go of 7 December 2026 (7480712086: "Billing 0186-0192: go,
+-- in your order") and Ola's calls on what 0188 left open (7494827894: item 2,
+-- pay-before and the payer; item 3, the deferral's reason). Written on
+-- staging-novu-ci-20261005 at d4879bb9 (0001-0169 live after release J-3's
+-- deploy) with 0186, 0187 and 0188 (#419, #420 and feature/billing-payer,
+-- which carries both) applied before it: 0188's payer is what lets a
+-- referring facility pay. The number is provisional, a booking in the free
+-- run after 0185 (#258); the file takes the next free number when it ships.
+-- No body this file makes, replaces or pins names a migration number, so
+-- renumbering leaves every md5. The declaration is signed separately.
 --
 -- THE GAP. 0162's hook_lab_work_item returns at once for a work item that
 -- came by an order route (0162's H4: "an own lab work item (no order
@@ -42,26 +43,60 @@
 --   bill, as an own test. No day bill. A request group of several referred
 --   tests (0169) is several routes and several work items (a routed work item
 --   carries no group), so several bills.
--- - The deferral of a stat or urgent referred test reuses 'emergency', by the
---   system, as triage defers a visit's bill (0159's bill_new and 0162's H2),
---   with the note "Referred test marked stat" (or urgent, asap). No reason of
---   its own, so no change to commercial.bills' CHECK and no table lock. "Stat
---   or urgent" is every priority but routine: asap ranks between urgent and
---   stat (0004's priorities: routine, urgent, asap, stat). Only the test's own
---   bill is deferred: on a visit's bill here (the patient checked in here) the
---   visit's other charges (a fee, a medicine) are not deferred with it, and
---   the gate lets the test itself go ahead by its priority (below).
--- - Pay-before (0162's gate, off everywhere until BILL-3 is signed) holds a
---   referred test only when the referrer marked it routine: a test marked
---   otherwise goes ahead even on a bill that is not deferred (a visit's bill,
---   or a deferral cancelled by hand), read from the route's priority. The gate
---   does not look at the payer (0188's open item 1 stays open for Ola on #258):
---   a bill another payer pays (0188's referring facility or an HMO) meets it as
---   any bill does. Naming a payer needs only billing.bill.create (0188's
---   bill_payer_set), which the cashier, the lab, the pharmacist and the front
---   desk hold without billing.bill.defer, so a payer clause in the gate would
---   let them lift pay-before by naming an HMO with any reference, for pharmacy
---   too; it is held until Ola confirms it and its scope.
+-- - The deferral of a stat or urgent referred test reuses 'emergency' (Ola's
+--   call 3), by the system, as triage defers a visit's bill (0159's bill_new
+--   and 0162's H2), with the note "Referred test marked stat" (or urgent,
+--   asap). No reason of its own, so no change to commercial.bills' CHECK and
+--   no table lock. "Stat or urgent" is every priority but routine: asap ranks
+--   between urgent and stat (0004's priorities: routine, urgent, asap, stat).
+--   Only the test's own bill is deferred: on a visit's bill here (the patient
+--   checked in here) the visit's other charges (a fee, a medicine) are not
+--   deferred with it, and the gate lets the test itself go ahead by its
+--   priority (below).
+-- - Pay-before (0162's gate, off everywhere until BILL-3 is signed) never
+--   holds a referred test the referrer marked other than routine: it goes
+--   ahead even on a bill that is not deferred (a visit's bill, or a deferral
+--   cancelled by hand), read from the route's priority, whoever pays.
+-- - Pay-before and the payer (Ola's call 2, on 0188's open item 1: "Pay-before
+--   does not hold a test whose bill's payer is the referring facility (that
+--   payer is read from the route, never typed, so it cannot be used as a way
+--   round). For an HMO payer, pay-before is lifted only once an HMO cover is
+--   recorded on the bill: a typed member reference alone never lifts it. In
+--   every other case it applies as today. Stat, urgent and asap never wait in
+--   any case."), for lab work items only:
+--   - The referring facility: a lab test referred here whose bill names as
+--     payer the facility that referred it (the ordering facility of the test's
+--     own route) is not held. 0188's bill_payer_put names that payer only from
+--     the route of a live referred lab line, never typed. A test the payer did
+--     not refer is held as before: an own test, or another facility's referral,
+--     on a visit's bill that facility pays (the cashier names the payer of the
+--     whole bill, so a payer read from one test's route lifts that test alone,
+--     never the visit's own tests; that is what keeps it from being a way
+--     round).
+--   - An HMO: a lab test whose bill an HMO pays is held until a cover of that
+--     HMO stands on the bill: status pending_claim (the status every cover is
+--     recorded with and keeps until it is cancelled), or claimed or accepted
+--     (the statuses 0159's T4 says claims add, which no cover can have until
+--     they ship); never cancelled (the facility withdrew it; today's way to
+--     record an HMO's refusal) or rejected (the HMO declined it, once claims
+--     ship), and no other status a later file adds until it is named here. A
+--     cover is recorded with billing.payment.record, the right that takes
+--     money (the front desk, cashiers, pharmacists, billing officers and lab
+--     staff hold it): POST .../payments, method hmo, at a facility whose
+--     payment methods include it, from its HMO list, with the HMO's approval
+--     code and an amount on a line of the bill; audited, listed in HMO
+--     receivables for the claim, and cancelled only by another member with
+--     billing.payment.void. A cover of another HMO than the payer does not
+--     count. The member reference that naming an HMO payer types (0188,
+--     billing.bill.create) never lifts it.
+--   - Any other payer (the patient), and every pharmacy work item: as 0162's
+--     gate holds them. The gate is shared: 0162's dispensing hook asks it for
+--     a medicine (kind pharmacy), the collection gate for a specimen (kind
+--     lab). Ola's call is about lab tests, so the payer rule reads
+--     requested_kind = 'lab'; a medicine on a bill an HMO or a referring
+--     facility pays is held as before, which holds no more than 0162 does
+--     today, and its clinical way out is unchanged (a deferral, which clinical
+--     staff hold).
 -- - "While the referral is open" is the route's read window (0086's H6/H7):
 --   accepted, completed or cancelled, before its access_ends_at, the window in
 --   which lab-api's own cards show the patient (less the member's own receive
@@ -155,7 +190,13 @@
 --    when it is the test's own; a visit's bill is not.
 -- R9 commercial.pay_before_refusal(uuid, text, uuid) (0162's body): null
 --    (goes ahead) for a lab work item referred here whose route's priority is
---    not routine; nothing else changes (the payer is not read).
+--    not routine, before the bill is read; and, for a lab work item whose
+--    bill would hold it, null when the bill's payer is the referring facility
+--    of the test's own route (its ordering facility), or an HMO with a cover
+--    of that HMO on the bill whose status is pending_claim, claimed or
+--    accepted. Every other case, and every pharmacy work item, as 0162 made
+--    it. Two edits: the priority before the bill is read, the payer just
+--    before the amount due is.
 -- R3-R9 are made as 0157 makes its role functions and 0186 and 0188 their
 -- bodies: each is recreated from its current definition (pg_get_functiondef)
 -- with the edits in step 3 and nothing else, each md5 pinned before and after.
@@ -213,9 +254,13 @@
 -- applied (the state it ships on; fictional data), ten runs with a superuser
 -- applier and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh
 -- copy: the whole file, from its first statement to commit (the hold is that
--- less the moment before the lock attempt), took 29.2-33.2 ms and
--- 30.6-33.9 ms (measured again with the review's fixes in). What R6 adds to outstanding (finding the withheld bills), on a
--- copy with 5,000 open lab bills at one facility, each with a lab line and no
+-- less the moment before the lock attempt), took 29.4-36.5 ms and
+-- 30.1-33.8 ms (measured again with the payer rule in; an earlier set of ten
+-- had one superuser run at 53.9 ms, the others 29.8-41.8 ms). The gate's
+-- payer rule adds no lock: its reads of the HMO covers and the order routes
+-- run when it is called, not when it is made. What R6 adds to outstanding
+-- (finding the withheld bills), on a copy with 5,000 open lab bills at one
+-- facility, each with a lab line and no
 -- referral, took 53.0-53.9 ms (three runs, about 10 microseconds a bill); a
 -- bill read adds one such lookup. Behind another
 -- session's ACCESS EXCLUSIVE on commercial.payment_settings the file stopped
@@ -249,9 +294,11 @@
 -- sends no labWorkItemId; the new image's POST /commercial/bills with one on a
 -- schema without 0189 answers 503 BILLING_UNAVAILABLE before anything runs (it
 -- checks for commercial.work_item_bill_new in the same transaction), where the
--- old bill_create would answer 400 (the patient). With pay-before off
--- (COMMERCIAL_PAY_BEFORE_ENABLED, until BILL-3 is signed) the gate changes
--- nothing today.
+-- old bill_create would answer 400 (the patient). The gate's refusals are
+-- the same two (PAYMENT_REQUIRED, PAYMENT_PENDING_CHECK), so lab-api's and
+-- pharmacy-api's handling of them does not change; they come for fewer lab
+-- tests. With pay-before off (COMMERCIAL_PAY_BEFORE_ENABLED, until BILL-3 is
+-- signed) the gate changes nothing today.
 --
 -- Undo (owner-signed, one transaction, as the owner of schema commercial; no
 -- row to undo). Every lock first, NOWAIT, as step 0 takes them; the edits are
@@ -389,6 +436,33 @@
 --       return null;
 --     end if;
 --     select bill_row.* into bill from commercial.bill_lines line
+--   $now$, '1'],
+--       -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover stands.
+--       array['commercial.pay_before_refusal(uuid,text,uuid)',
+--         $was$  if bill.due_kobo > 0 then
+--       return 'PAYMENT_REQUIRED';
+--     end if;
+--   $was$,
+--         $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
+--     -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
+--     -- pays is held until a cover of that HMO stands on the bill (pending claim, or claimed or accepted once claims
+--     -- ship; never cancelled or rejected), as a typed member reference alone never lifts it. Any other payer, and
+--     -- pharmacy, as before.
+--     if requested_kind = 'lab'
+--        and ((bill.payer_kind = 'referring_facility'
+--              and exists (select 1 from ehr.order_routes route
+--                           where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+--                             and route.receiving_facility_id = requested_facility
+--                             and route.ordering_facility_id = bill.payer_facility_id))
+--             or (bill.payer_kind = 'hmo'
+--                 and exists (select 1 from commercial.hmo_covers cover
+--                              where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+--                                and cover.status in ('pending_claim', 'claimed', 'accepted')))) then
+--       return null;
+--     end if;
+--     if bill.due_kobo > 0 then
+--       return 'PAYMENT_REQUIRED';
+--     end if;
 --   $now$, '1']];
 --     edit integer;
 --     signature text;
@@ -508,11 +582,13 @@
 --       hid_ehr_runtime and hid_schema_test_runtime alone (EXECUTE only, no
 --       grant option, no PUBLIC);
 --    f. the columns read, by name and type (ehr.order_routes kind,
---       lab_work_item_id, receiving_facility_id, patient_id, priority, state
---       and access_ends_at; identity.own_work_patients kind, facility_id,
---       patient_id and work_item_id; lab.work_items order_route_id and
---       priority; commercial.bills payer_kind, visit_queue_entry_id and
---       source); 0162's zz_billing_lab_work_item (AFTER INSERT on
+--       lab_work_item_id, receiving_facility_id, ordering_facility_id,
+--       patient_id, priority, state and access_ends_at;
+--       identity.own_work_patients kind, facility_id, patient_id and
+--       work_item_id; lab.work_items order_route_id and priority;
+--       commercial.bills payer_kind, payer_facility_id, payer_hmo_id,
+--       visit_queue_entry_id and source; commercial.hmo_covers bill_id, hmo_id
+--       and status); 0162's zz_billing_lab_work_item (AFTER INSERT on
 --       lab.work_items) and zz_billing_collect_gate (BEFORE UPDATE OF status on
 --       lab.specimens) enabled and calling the hook and the gate; and the
 --       owner of schema commercial may read ehr.order_routes and
@@ -617,7 +693,7 @@ begin
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
       ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
-      ('commercial.pay_before_refusal(uuid,text,uuid)', '3a68a53512b2fae1b4db5dacb708bd29', 'plpgsql', 'v', false)
+      ('commercial.pay_before_refusal(uuid,text,uuid)', '8ced1680103a92fc367027f1f9a12a76', 'plpgsql', 'v', false)
     ) expected(signature, body_md5, language_name, volatility, definer)
    where not exists (select 1 from pg_proc proc
                       where proc.oid = to_regprocedure(expected.signature)
@@ -777,7 +853,7 @@ begin
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
                   ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
-                  ('commercial.pay_before_refusal(uuid,text,uuid)', '3a68a53512b2fae1b4db5dacb708bd29')) made(signature, body_md5)
+                  ('commercial.pay_before_refusal(uuid,text,uuid)', '8ced1680103a92fc367027f1f9a12a76')) made(signature, body_md5)
                  where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                        = made.body_md5) then
     mismatch := pg_temp.billing_referred_0189_differs();
@@ -859,15 +935,17 @@ begin
       message = '0189: a function this file replaces is granted to another role than 0159, 0162 and runtime-grants.sql '
         || 'grant it; nothing applied';
   end if;
-  -- f. The columns the referred tests' billing reads, by name and type; the lab hook and the collection gate still
-  -- called by 0162's two triggers; and the owner's right to read the order routes and 0133's own work list (whose row
-  -- security, on and not forced, has no policy, so only its owner, or a role with the owner's rights, reads it).
+  -- f. The columns the referred tests' billing and the gate's payer rule read, by name and type; the lab hook and the
+  -- collection gate still called by 0162's two triggers; and the owner's right to read the order routes and 0133's own
+  -- work list (whose row security, on and not forced, has no policy, so only its owner, or a role with the owner's
+  -- rights, reads it).
   if (select count(*) from pg_attribute attribute
        where not attribute.attisdropped
          and (attribute.attrelid, attribute.attname, attribute.atttypid) in (
            ('ehr.order_routes'::regclass, 'kind', 'text'::regtype),
            ('ehr.order_routes'::regclass, 'lab_work_item_id', 'uuid'::regtype),
            ('ehr.order_routes'::regclass, 'receiving_facility_id', 'uuid'::regtype),
+           ('ehr.order_routes'::regclass, 'ordering_facility_id', 'uuid'::regtype),
            ('ehr.order_routes'::regclass, 'patient_id', 'uuid'::regtype),
            ('ehr.order_routes'::regclass, 'priority', 'text'::regtype),
            ('ehr.order_routes'::regclass, 'state', 'text'::regtype),
@@ -879,8 +957,13 @@ begin
            ('lab.work_items'::regclass, 'order_route_id', 'uuid'::regtype),
            ('lab.work_items'::regclass, 'priority', 'text'::regtype),
            ('commercial.bills'::regclass, 'payer_kind', 'text'::regtype),
+           ('commercial.bills'::regclass, 'payer_facility_id', 'uuid'::regtype),
+           ('commercial.bills'::regclass, 'payer_hmo_id', 'uuid'::regtype),
            ('commercial.bills'::regclass, 'visit_queue_entry_id', 'uuid'::regtype),
-           ('commercial.bills'::regclass, 'source', 'text'::regtype))) <> 16
+           ('commercial.bills'::regclass, 'source', 'text'::regtype),
+           ('commercial.hmo_covers'::regclass, 'bill_id', 'uuid'::regtype),
+           ('commercial.hmo_covers'::regclass, 'hmo_id', 'uuid'::regtype),
+           ('commercial.hmo_covers'::regclass, 'status', 'text'::regtype))) <> 22
      or (select count(*) from pg_trigger trigger_row
           where not trigger_row.tgisinternal and trigger_row.tgenabled = 'O'
             and ((trigger_row.tgrelid = 'lab.work_items'::regclass and trigger_row.tgname = 'zz_billing_lab_work_item'
@@ -897,8 +980,9 @@ begin
      or (select relation.relforcerowsecurity from pg_class relation
           where relation.oid = 'identity.own_work_patients'::regclass) then
     raise exception using errcode = '55000',
-      message = format('0189: the order routes, the own work list, the lab work items or the bills are not as 0086, '
-        || '0133, 0159 and 0188 made them, 0162''s lab triggers do not call its hook and gate, or %s (the owner of schema '
+      message = format('0189: the order routes, the own work list, the lab work items, the bills or the HMO covers are '
+        || 'not as 0086, 0133, 0159 and 0188 made them, 0162''s lab triggers do not call its hook and gate, or %s (the '
+        || 'owner of schema '
         || 'commercial) may not read the order routes and the own work list; nothing applied',
         pg_get_userbyid(owner_oid));
   end if;
@@ -1201,6 +1285,33 @@ $was$,
     return null;
   end if;
   select bill_row.* into bill from commercial.bill_lines line
+$now$, '1'],
+    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover stands.
+    array['commercial.pay_before_refusal(uuid,text,uuid)',
+      $was$  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
+$was$,
+      $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
+  -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
+  -- pays is held until a cover of that HMO stands on the bill (pending claim, or claimed or accepted once claims
+  -- ship; never cancelled or rejected), as a typed member reference alone never lifts it. Any other payer, and
+  -- pharmacy, as before.
+  if requested_kind = 'lab'
+     and ((bill.payer_kind = 'referring_facility'
+           and exists (select 1 from ehr.order_routes route
+                        where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                          and route.receiving_facility_id = requested_facility
+                          and route.ordering_facility_id = bill.payer_facility_id))
+          or (bill.payer_kind = 'hmo'
+              and exists (select 1 from commercial.hmo_covers cover
+                           where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+                             and cover.status in ('pending_claim', 'claimed', 'accepted')))) then
+    return null;
+  end if;
+  if bill.due_kobo > 0 then
+    return 'PAYMENT_REQUIRED';
+  end if;
 $now$, '1']];
   edit integer;
   signature text;
@@ -1260,8 +1371,9 @@ begin
     raise exception using errcode = '55000', message = '0189: something else in schema commercial changed';
   end if;
   raise notice using message = '0189: a test referred here is billed per test at a facility that uses billing; one '
-    || 'marked other than routine is deferred and never waits for payment; a lab work item may be a bill''s basis; and a '
-    || 'referred patient''s bill shows the name and Health ID only while the referral is open.';
+    || 'marked other than routine is deferred and never waits for payment; pay-before does not hold a lab test the '
+    || 'facility that referred it pays, nor one an HMO pays once that HMO''s cover is recorded; a lab work item may be a '
+    || 'bill''s basis; and a referred patient''s bill shows the name and Health ID only while the referral is open.';
 end
 $$;
 drop function pg_temp.billing_referred_0189_differs();
