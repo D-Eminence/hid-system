@@ -456,6 +456,130 @@ harmless, since a tag only delimits the block, and they are left so the signed h
   back past this image, switch `ED_BOARD_ENABLED` off on this image and clear the board's patients through the
   waiting list (release H's image answers 500 for a change of their rows).
 
+## Before 0166: ANALYZE the six tables (recommended)
+
+0166 (lab tests and diagnoses by name only) checks every row of six tables while it holds them, so it first reads
+each table's size. It reads no row. It refuses (55000, nothing applied) when a table that has been analysed is above
+5,000,000 rows (`pg_class.reltuples`), or when a table that has never been analysed (`reltuples` -1) is above 2 GiB
+on disk (`pg_relation_size`, 2,147,483,648 bytes). 2 GiB is about 3.7 million rows of the widest of the six
+(`ehr.order_routes`), below the 5,000,000 rows, with a margin; 0166's header gives the measurement. It also refuses
+when the six together hold more than 170,000 pages (each table's pages the larger of `relpages` and its file's size
+now, about 1.3 GiB), so that its hold stays under 1 s: the six scans add up in one hold, at most 5.1 microseconds a
+page as measured. The file checks this itself at every run, whether or not the step below was run.
+
+So ANALYZE is not required: without it, 0166 bounds a never-analysed table by its size on disk, and a fresh install
+goes on, including one on Amazon RDS, where 0102 leaves a few demo rows in five of the six tables, most of them never
+analysed. No migration file before 0166 needs to end with ANALYZE either. On a new RDS database, release 0166 on its
+own after 0102, as everywhere: a dry run of 0102 and 0166 in one transaction stops at 0166 (55006, "pending trigger
+events" on `ehr.order_routes` from 0102's demo orders). ANALYZE is still recommended: it gives each table its row
+count, so the row bound applies (autovacuum analyses a table only after about 50 changes, so a small table, the routed
+result reports say, may never have been analysed), and it gives the figures the schema declaration records. It does
+not get a never-analysed table that 0166 refuses for its size through: 2 GiB is 262,144 pages, above the 170,000 pages
+the six may hold together, so the page bound refuses that table before or after an ANALYZE. Above any bound the pair
+checks go in NOT VALID with a follow-up file.
+
+The deploy tool runs only the plan, dry run and apply tasks of the migration runner, so this step, when it is run, is
+by hand:
+
+- **Where:** every environment whose six tables hold rows (production and staging).
+- **Who:** the release operator, connected as the role that owns the six tables (the migration role) or as the
+  database owner. On PostgreSQL 16 only they or a superuser may ANALYZE them.
+- **What:**
+
+  ```sql
+  analyze ehr.lab_requests, ehr.diagnoses, ehr.order_routes, lab.work_items, lab.work_item_requested_tests,
+    lab.order_route_result_reports;
+  select relation.oid::regclass, relation.reltuples::bigint, relation.relpages, pg_relation_size(relation.oid)
+    from pg_class relation
+   where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                          'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                          'lab.order_route_result_reports'::regclass);
+  -- The six together, as 0166 adds them (it refuses above 170,000), and the hold they give at 5.1 microseconds a page.
+  select sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) as pages,
+         round(sum(greatest(relation.relpages::bigint, pg_relation_size(relation.oid) / 8192)) * 5.1 / 1000)
+           as scan_ms_at_most
+    from pg_class relation
+   where relation.oid in ('ehr.lab_requests'::regclass, 'ehr.diagnoses'::regclass, 'ehr.order_routes'::regclass,
+                          'lab.work_items'::regclass, 'lab.work_item_requested_tests'::regclass,
+                          'lab.order_route_result_reports'::regclass);
+  ```
+
+- **When:** finished before the deploy is dispatched.
+- **Recorded:** the time and the figures above in the schema declaration's evidence, with the six tables' pages
+  added (`greatest(relpages, pg_relation_size / 8192)` for each) and the hold they give at 5.1 microseconds a page.
+  Above 170,000 pages 0166 refuses (55000, nothing applied), and the pair checks go in NOT VALID with a follow-up
+  file.
+
+ANALYZE takes SHARE UPDATE EXCLUSIVE, which no read or write waits for. But an ANALYZE or autovacuum still running on
+one of the six when 0166 starts makes 0166 stop after 5 seconds with its busy refusal, nothing applied, and so does DDL
+held or queued on one of them. The dry run tries again; the apply does not, so run the release again.
+
+0166 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
+plain `psql -f` it refuses before any lock. Its undo, by hand and owner-signed, is in its header as exact SQL, run as
+the tables' owner: only before any name-only row is saved, and only while 0166 is the newest applied file that needs it
+(with 0169 applied, 0169's undo comes first). After the undo, 0166's two lines leave `runtime-grants.sql` before the next
+role bootstrap, which otherwise fails (42883).
+
+## 0169: several tests in one lab request (release set, switch-off, undo)
+
+0169 (ORD-6) adds `request_group_id` to `ehr.lab_requests` and `lab.work_items` (catalog only), a guard that keeps a
+lab request's group fixed, and a new `lab.validate_work_item()` that copies the group from the EHR row into Lab's own
+work item. Its header gives the details and the measurements.
+
+- **Release set.** 0169 goes after 0166's own release, never in 0165's release, and only with files of 0165-0169
+  (0166 and 0168 each go alone). It never rides with another lane's files (0170-0177 among them) or with 0178-0180.
+  In the runner's dry run 0169's locks (ACCESS EXCLUSIVE on `ehr.lab_requests` and `lab.work_items`) last until the
+  dry run rolls back, through every later file, so the release declaration records the measured dry-run window, from
+  the first strong lock of the release to the rollback, with the real release set at production row counts, well
+  under 15 s.
+- **Busy.** An open read of either table, DDL held or queued on either table or on `ehr.order_routes`, or an
+  autovacuum or ANALYZE of either table makes 0169 stop after 5 seconds with its busy refusal (55P03), nothing
+  applied; at once when the same transaction already holds an earlier file's locks. The dry run tries again; the
+  apply does not, so run the release again at a quieter time. 0169's preconditions read the catalog only and print
+  no CHECK or trigger before its locks, so none of these reaches the runner's lock timeout instead.
+- **Integration with 0168.** 0169 sorts after 0168 (ORD-11, booked as 0159), as it must: 0169 replaces
+  `lab.validate_work_item()`, which 0168 pins (efac1507), so a fresh build that applied 0169 first would stop at
+  0168's pin. 0168's file does not change, but its suite (`database/tests/order-notices`) takes 0168 away and runs it
+  again; on a build that also carries 0169, 0168's pin stops each run. That suite takes 0169 back inside a savepoint
+  first, as `name-only-codes` does for 0166.
+- **Merging.** #350 is based on #346's branch (0166), so merging it as GitHub offers would put 0166 and 0169 in one
+  release, which the release set above rules out. Merge #350 only after 0166's release is applied.
+- **At integration, also:** Billing's real 0162 (booked as 0167) adds `zz_billing_lab_work_item` on `lab.work_items`;
+  `name-only-codes` keeps that trigger instead of its stand-in (#346's 4749ad00), so its 0169 cases and data path run
+  on such a build.
+  ORD-8 (0180) calls `LabRequestsService.createInTransaction`, which enforces none of the group route's body checks
+  (1-20 tests, both codes or neither, name-only tests only while `LAB_REQUEST_NAME_ONLY_ENABLED` is on, the repeat
+  rule), and whose partial-replay refusal catches a key reused with more tests than the stored group but not with
+  fewer: 0180 applies the checks itself, with `repeatedTests` rather than per-code or per-name unique indexes, and
+  its own whole-call digest covers every test (the method's docstring; 0169's header, "THE OTHER FILES").
+- **Order.** 0169 first, then lab-api and ehr-api in either order with `LAB_REQUEST_GROUPS_ENABLED` off, then the
+  setting on, then the website. ORD-6's images select the new column, so they need 0169 applied. If the apply stops
+  at 0169 after an earlier file of the same release committed, hold the ORD-6 images until 0169 applies.
+- **Switching off,** before an ehr-api image rollback or the undo: `LAB_REQUEST_GROUPS_ENABLED` off and
+  `ORDER_SETS_ENABLED` off. Written groups stay and are still answered, a same-key retry of one included; no new
+  group is written, and the catalogue status's `labRequestGroups` is false, so the website offers no group on a page
+  loaded after the switch. A page already open keeps offering groups until it is reloaded, and up to 60 s after a
+  reload (the status is kept `private, max-age=60`); its Save is refused 503, and the website then falls back to one
+  test per request (the planned contract's ORD-6 screen notes). While ehr-api's tasks restart, some may answer with
+  the setting on and some off.
+- **Undo** (a migration, only if the owner signs it; one transaction, after the switch-off): ACCESS SHARE on
+  `ehr.order_routes` and ACCESS EXCLUSIVE on `ehr.lab_requests`, NOWAIT, with the 5-second loop, the one-attempt rule
+  and both busy refusals under the undo file's own number; then drop the trigger `lab_requests_group_fixed` and the
+  function `ehr.lab_request_group_fixed()`, restore 0086's `lab.validate_work_item()` (md5
+  `efac15072e0a6e68dff199026ff6f73e`, SECURITY DEFINER and its search_path restated, its ACL kept), set both
+  `request_group_id` comments to the words in 0169's header (0169's own would describe a guard and a copy that are
+  gone), and post-check them. The columns stay, and so does 0169's ledger row. After it, a test accepted by Lab gets
+  no group; earlier work items keep theirs.
+- **After the undo,** 0169's line in `runtime-grants.sql` (the REVOKE on `ehr.lab_request_group_fixed()`) goes before
+  the next role bootstrap, not merely in the same release: with the function dropped the REVOKE fails with 42883 and
+  the bootstrap stops until it goes, as for 0166's lines.
+- **With 0166's undo:** 0169's undo comes first. 0166's undo runs only while 0166 is the newest applied file that
+  needs it; its check-first (step 0a) refuses while 0169 is applied, and takes 0169 as undone once 0169's trigger
+  and guard are gone and `lab.validate_work_item()` is back at efac1507, whether 0169's two columns stay or not (the
+  ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
+  are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
+  is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
 ## Before 0178: One-person lab check (the owner's pre-sign check, the hold, the switch, the undo)
 
 0178 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on

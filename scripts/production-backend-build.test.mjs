@@ -50,6 +50,12 @@ test('build, evidence and deployment controller scripts rebuild and redeploy eve
     'scripts/assess-staging-runtime.py','package.json','.dockerignore','.gitattributes'])
     assert.deepEqual(selectComponents([p]),components,p);
 });
+test('the Node image check and the node-runtime contract it reads rebuild and re-check every component',()=>{
+  for(const p of ['scripts/check-node-image.mjs','scripts/verify-node-runtime-base.mjs'])
+    assert.deepEqual(selectComponents([p]),components,p);
+  // Its test runs in the select job on every run and selects no image.
+  assert.deepEqual(selectComponents(['scripts/tests/check-node-image.test.mjs']),[]);
+});
 test('an unknown path under scripts/ or packages/ selects all 13 components',()=>{
   assert.equal(components.length,13);
   for(const p of ['scripts/new-helper.mjs','scripts/attestation.mjs','scripts/apply-something.py','scripts/run-container-database-acceptance.sh',
@@ -121,6 +127,8 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/database/runtime-grants.sql',['ehr-api','ocr-worker','outreach-api','database-migration']],
     ['services/ehr-api/database/tests/schema.integration.sql',['ehr-api','ocr-worker','outreach-api','database-migration']],
     ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['ehr-api','lab-api','pharmacy-api']],
+    ['services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',['ehr-api','lab-api','database-migration']],
+    ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
@@ -420,9 +428,51 @@ test('the production PR check runs the staging script tests and watches the stag
   const pr=text.slice(text.indexOf('  pull_request:'),text.indexOf('  push:'));
   assert.ok(pr.includes("'.github/workflows/staging-backend-images.yml'"));
   const select=text.slice(text.indexOf('- name: Verify retained database and workload source compatibility'),text.indexOf('- id: matrix'));
+  // Q304 A: the image workflow itself holds every Dockerfile to the node-runtime contract.
   for(const command of ['node --test scripts/production-backend-build.test.mjs','node --test scripts/staging-backend-build.test.mjs',
+    'node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs',
     "python3 -m unittest discover -s scripts -p 'assess*runtime_test.py'"]) assert.ok(select.includes(command),command);
+  const stagingSelect=staging.slice(staging.indexOf('- name: Check component selection and scan guards'),staging.indexOf('- id: matrix'));
+  for(const command of ['node --test scripts/tests/node-runtime-base.test.mjs','node --test scripts/tests/check-node-image.test.mjs'])
+    assert.ok(stagingSelect.includes(command),`staging: ${command}`);
   assert.ok(!/^\s*pull_request:/m.test(staging));
+});
+// Q304 A follow-up: the build job checks every Node image against node-runtime built from
+// the same Dockerfile, right after the build and before anything scans or packs it, and
+// keeps the report when the job fails. pack saves the image only with a passed report for
+// its image ID, the receipt hashes the report, and publish re-checks both.
+test('every Node image is checked against node-runtime right after its build',()=>{
+  const check=['      - name: Verify the Node image against node-runtime',
+    "        if: matrix.component != 'gateway'",
+    '        run: node scripts/check-node-image.mjs "$COMPONENT" "hid-ci/$COMPONENT:$GITHUB_SHA"',''].join('\n');
+  const report='build-evidence/${{ matrix.component }}/node-image-check.json';
+  for(const [file,script] of [['production-backend-images.yml','production-backend-build.mjs'],['staging-backend-images.yml','staging-backend-build.mjs']]){
+    const text=readFileSync(new URL(`../.github/workflows/${file}`,import.meta.url),'utf8');
+    const build=['      - name: Build ARM64 image without cloud credentials',`        run: node scripts/${script} build "$COMPONENT"`,''].join('\n');
+    assert.equal(text.split(check).length,2,`${file}: the check step appears once`);
+    assert.equal(text.split(build).length,2,`${file}: the build step appears once`);
+    // The step ends at its run line (the next line starts the next step), and nothing in
+    // the workflow may fail without failing its job.
+    assert.ok(text.includes(build+check+'      - name: '),`${file}: the check is the step right after the build, and the whole of it`);
+    assert.ok(!/continue-on-error/.test(text),`${file}: no step or job continues on error`);
+    assert.ok(text.indexOf(check)<text.indexOf('syft "docker:hid-ci/$COMPONENT:$GITHUB_SHA"'),`${file}: the check runs before the SBOM`);
+    assert.ok(text.indexOf(check)<text.indexOf(`run: node scripts/${script} pack "$COMPONENT"`),`${file}: the check runs before pack`);
+    const upload=text.slice(text.indexOf('        if: failure()\n        with:'));
+    assert.ok(upload.slice(0,upload.indexOf('retention-days')).includes(report),`${file}: a failed job keeps the check's report`);
+    const digest=text.slice(text.indexOf('-digest-${{ matrix.component }}'));
+    assert.ok(digest.slice(0,digest.indexOf('retention-days')).includes(report),`${file}: the digest evidence keeps the check's report`);
+    const source=readFileSync(new URL(script,import.meta.url),'utf8');
+    const bind='if(nodeImage) assertPassedCheck(JSON.parse(readFileSync(nodeImageCheck)),c,local,image.Id);';
+    assert.ok(source.includes("const nodeImage=nodeImageComponents.includes(c), nodeImageCheck=`${directory}/node-image-check.json`;"),script);
+    const pack=source.slice(source.indexOf("if(mode==='pack')"),source.indexOf("if(mode!=='publish')"));
+    const publish=source.slice(source.indexOf("if(mode!=='publish')"));
+    assert.ok(pack.indexOf(bind)>0&&pack.indexOf(bind)<pack.indexOf("run('docker',['save'"),`${script}: pack binds the passed check before it saves the image`);
+    assert.ok(pack.includes('node_image_check_sha256:nodeImage?hashFile(nodeImageCheck):null'),`${script}: the receipt hashes the report`);
+    assert.ok(publish.includes("if(receipt.node_image_check_sha256!==(nodeImage?hashFile(nodeImageCheck):null)) throw Error('Image check evidence changed in transfer');"),
+      `${script}: publish re-hashes the report`);
+    assert.ok(publish.indexOf(bind)>publish.indexOf("throw Error('Loaded image mismatch')")&&publish.indexOf(bind)<publish.indexOf("run('docker',['push'"),
+      `${script}: publish re-checks the report against the loaded image before it pushes`);
+  }
 });
 // Coverage guard for the changed-path selector. Each production image's inputs are
 // the non --from COPY sources of the stages its target reaches (FROM <stage> and
@@ -436,7 +486,18 @@ function dockerStages(file){
   for(const raw of text.split(/\r?\n/)){
     const line=raw.trim();
     const from=line.match(/^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?/i);
-    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[]});continue;}
+    if(from){stages.push({name:from[2]??String(stages.length),base:from[1],copies:[],mounts:[]});continue;}
+    // RUN --mount=...,from=<stage or image>: that stage is an input of this one (Q304 A's node-runtime
+    // mounts the pinned busybox read-only); its own context COPY sources count like a FROM base.
+    const mount=line.match(/^RUN\s+((?:--\S+\s+)*)/i);
+    if(mount){
+      assert.ok(stages.length,`${file}: RUN before FROM`);
+      for(const flag of mount[1].split(/\s+/).filter(f=>f.startsWith('--mount='))){
+        const from=flag.slice(8).split(',').find(o=>o.startsWith('from='));
+        if(from) stages.at(-1).mounts.push(from.slice(5));
+      }
+      continue;
+    }
     const copy=line.match(/^(COPY|ADD)\s+(.*)$/i);
     if(!copy) continue;
     assert.ok(stages.length,`${file}: COPY before FROM`);
@@ -460,6 +521,7 @@ function imageInputs(file,target){
   while(queue.length){
     const stage=byName.get(queue.shift());
     reach(stage.base,'all');
+    for(const m of stage.mounts) reach(m,'all');
     for(const c of stage.copies) if(c.fromStage!==null)
       reach(c.fromStage,c.sources.every(s=>s.startsWith('/app/packages/'))?'packages':'all');
   }
@@ -502,6 +564,14 @@ test('the image input parser sees the inputs that the selector map relies on',()
   assert.ok(imageInputs('services/ehr-api/Dockerfile','runtime').has('services/ehr-api/src'));
   assert.ok(imageInputs('services/identity-api/Dockerfile','runtime').has('services/workload-token-agent/src'));
   assert.ok(imageInputs('gateway/Dockerfile','runtime').has('gateway/nginx.conf.template'));
+  // Q304 A: the runtime and migration targets reach node-runtime, and node-runtime mounts the busybox stage.
+  for(const c of components.filter(c=>c!=='gateway')){
+    const {dockerfile,target}=componentConfig(c), stages=dockerStages(dockerfile), byName=new Map(stages.map(s=>[s.name,s]));
+    assert.equal(byName.get(target).base,'node-runtime',c);
+    assert.deepEqual(byName.get('node-runtime').mounts,['distroless-busybox'],c);
+    assert.match(byName.get('distroless-busybox').base,/^gcr\.io\/distroless\/static-debian13@sha256:[a-f0-9]{64}$/,c);
+    assert.deepEqual(stages.flatMap(s=>s.mounts),['distroless-busybox'],c);
+  }
 });
 
 // Every scripts/ path the production workflows run, with the modules those scripts
@@ -510,7 +580,7 @@ test('the image input parser sees the inputs that the selector map relies on',()
 // publish, candidate, deploy, rollback) runs for every release and belongs to all.
 // Test files that the select job runs are verified on every run and are exempt, but
 // the modules they import are not.
-const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|[^/]+\.test\.mjs)$/.test(p);
+const testFile=p=>/^scripts\/(test_[^/]+\.py|[^/]+_test\.py|(?:tests\/)?[^/]+\.test\.mjs)$/.test(p);
 function workflowSteps(file){
   const steps=[];let job=null,inJobs=false,step=null;
   for(const line of readFileSync(join(repoRoot,file),'utf8').split('\n')){
@@ -660,7 +730,9 @@ test('every file a service test reads from outside the service selects that serv
     'services/ocr-worker/src/database-privileges.spec.ts -> services/ehr-api/database/runtime-grants.sql',
     'services/outreach-api/src/outreach/health-id-unclaimed.spec.ts -> gateway/nginx.conf.template',
     'services/workload-token-agent/test/issuer.test.mjs -> infra/aws/runtime/workload-issuer/issuer.mjs',
-    'services/lab-api/src/lab/lab-order-route-cannot-complete.spec.ts -> services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql'])
+    'services/lab-api/src/lab/lab-order-route-cannot-complete.spec.ts -> services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/national-sensitive-lab-tests.json'])
     assert.ok(reads.has(known),`test read scanner missed ${known}`);
   for(const [key,{reader,target}] of reads){
     assert.ok(existsSync(join(repoRoot,target)),`${key}: not in the repository`);
