@@ -231,6 +231,26 @@ try {
     assert.equal((await labRuntime.query(PATIENT_SELF_LAB_QUERY,[a,''])).rows.length,0,'Other patient cannot be selected by changing SQL parameter');
     assert.equal((await labRuntime.query("select has_table_privilege(current_user,'ehr.clinical_notes','SELECT') allowed")).rows[0].allowed,false);
     await labRuntime.query('rollback');
+    // Ola's decision of 7 Dec 2026 (#258, 7496653943), run in PostgreSQL as lab-api runs it: the same released result is
+    // left out when its value's text or its specimen type names a sensitive test, when its test is one of Ola's new
+    // names, and when its requested test has no code (name only, 0166) until 0179's mark. Each change is made by the
+    // superuser with triggers off, inside a transaction that is rolled back, so the rows below are as they were.
+    const withheldIf=async change=>{await admin.query('begin');
+      try {await admin.query("set local session_replication_role=replica");await admin.query(change);
+        return (await admin.query(PATIENT_SELF_LAB_QUERY,['50000000-0000-4000-8000-000000000001',''])).rows.length===0;}
+      finally {await admin.query('rollback');}};
+    const labResult="result_id='f2000000-0000-4000-8000-000000000002' and version=2";
+    const labTest="id='f1000000-0000-4000-8000-000000000006'";
+    assert.equal(await withheldIf('select 1'),false,'An ordinary coded result is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='HIV-1/2 antibodies: REACTIVE' where ${labResult}`),true,'A value whose text names the test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Malaria parasite seen (++)' where ${labResult}`),false,'An ordinary text value is shown');
+    assert.equal(await withheldIf("update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'"),true,
+      'A dried blood spot specimen is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`),true,'A new name is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`),true,
+      'A test with no code is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -266,8 +286,21 @@ try {
     insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-test','Synthetic investigation','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-retro','Retro status','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,null,null,'Synthetic name-only investigation','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
+  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
+  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark.
+  const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
+  const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
+    client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
+  assert.deepEqual(investigations,['Synthetic investigation'],'A sensitive name and a name-only test are left out by the patient query');
   snapshot=await evidence.snapshot(request);
+  assert.deepEqual(snapshot.records.filter(r=>r.kind==='investigation').map(r=>r.title),['Synthetic investigation']);
   for(const kind of ['prescription','diagnosis','vital','investigation'])assert.ok(snapshot.records.some(r=>r.kind===kind),kind+' adapter available to restricted patient context');
   const denied=await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-forbidden-clinical-write',client=>
     client.query("update ehr.prescriptions set status='cancelled' where patient_id=$1",[a]));
@@ -305,7 +338,7 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, name and no code'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});
