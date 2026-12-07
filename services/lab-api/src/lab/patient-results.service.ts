@@ -69,10 +69,11 @@ export const dottedInitialism=(letters:string):string=>[...letters].join('[^a-z0
  */
 export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}${/[0-9]$/.test(letters)?'':'[0-9]*'}`;
 /**
- * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI and
- * HBsAg in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag"), at the end of the pattern as in ehr-api.
+ * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI,
+ * HBsAg and HTC in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag", "H.T.C"), at the end of the pattern as in
+ * ehr-api.
  */
-export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag'] as const;
+export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag','htc'] as const;
 export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
@@ -184,7 +185,8 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
-  // prothrombin time to every clinician); "LAM" alone (urine TB LAM) and "Paps" alone; the genotype tests; DBS; mental
+  // prothrombin time to every clinician); "LAM" alone (urine TB LAM) and "Paps" alone; the genotype tests; DBS, and a
+  // dried blood spot written out (the national list's specimen of the infant HIV test, LAB-0045); mental
   // health and drug tests by their test names; lithium only with a test word after it (level, assay, concentration,
   // moles, serum or plasma), a lithium carbonate level, "Li level" and "Serum Li" (Ola's fifth list: "Plasma (lithium
   // heparin)", a tube, is shown, and so are "Serum lithium" and "Lithium" alone, misses Ola accepts); and clozapine levels.
@@ -194,7 +196,7 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   '(?:sickl[a-z]*|h(?:a?emoglobin|gb|b)[^a-z0-9]*s)(?:[^a-z0-9]+[a-z]+){0,5}[^a-z0-9]*solubility',
   'hgb[^a-z0-9]*electrophoresis','hb[^a-z0-9]*typing','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:variants?|hplc|pattern)',
   'ha?emoglobinopath[a-z]*[^a-z0-9]*(?:screen[a-z]*|tests?)',
-  'dbs(?:[^a-z0-9]*pcr)?',
+  'dbs(?:[^a-z0-9]*pcr)?','dried[^a-z0-9]*blood[^a-z0-9]*spots?',
   '(?:depression|anxiety)[^a-z0-9]*screen[a-z]*','epds','hads','mental[^a-z0-9]*status','tox(?:icology)?[^a-z0-9]*screen[a-z]*',
   'urine[^a-z0-9]*tox(?:icology)?','uds','doas?',
   '(?:cannabis|thc|opiates?|cocaine|amphetamines?|benzodiazepines?)[^a-z0-9]*(?:screen[a-z]*|tests?)',
@@ -203,32 +205,38 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // Ola's list of 7 Dec 2026 (#258, 7496653943), test words only, as in ehr-api (whose comments say what each one
   // hides and which near names stay shown: "Review", "Retrograde pyelogram", "Artery", "Serology", "Index finger X-ray").
   // HIV: "Retro" alone; retroviral misspelt ("Rertroviral", "Retroviarl", "Retrovial", "Retoviral", "Retrovral",
-  // "Retrvoiral") and retro VS; RV screen..., test or status; sero status and seroconversion; early infant diagnosis,
-  // infant PCR and DNA PCR (almost always the infant HIV test here, so hidden whatever it is for: the safe side); HTC
-  // and PICT; the tie-breaker; HAART labs and the ART or HAART clinic; viral load misspelt ("Viral lode", "Viraload",
-  // "Viral ld") and viral suppression; p24 alone; T cell and T-lymphocyte counts; index, couple and partner testing;
-  // kanjamau (Hausa) and kogboogun (Yoruba).
-  'retro','rer?tr?o?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:screen[a-z]*|tests?|status)',
+  // "Retrvoiral", "Reteroviral", "Retriviral", "Rtroviral"; "Retrieval", "Revival" and "Rotaviral" are shown) and retro
+  // VS; RV scr..., test or status; sero status and seroconversion; early infant diagnosis (or Dx), infant PCR and DNA
+  // PCR (almost always the infant HIV test here, so hidden whatever it is for: the safe side); PICT (HTC is an
+  // initialism above); the tie-breaker; HAART labs, the ART or HAART clinic, and ARV clinic, labs, monitoring or
+  // baseline; viral load misspelt ("Viral lode", "Viraload", "Viral ld", "Virol load") and viral suppression; p24
+  // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing; kanjamau (Hausa) and
+  // kogboogun (Yoruba).
+  'retro','r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
   'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
-  'early[^a-z0-9]*infant[^a-z0-9]*diagnos[a-z]*','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
-  'htc','pict','tie[^a-z0-9]*breakers?',
+  'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
+  'pict','tie[^a-z0-9]*breakers?',
   'haart[^a-z0-9]*labs?','(?:haart|art)[^a-z0-9]*clinic(?:[^a-z0-9]*labs?)?',
-  'viral?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
+  'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)',
+  'vir[ao]?l?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
   'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
-  'index[^a-z0-9]*testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
+  'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
   'kanjamau','kogbo{1,2}gun',
-  // Hepatitis B misspelt with no "e" ("Hpatitis B"). Pregnancy: QhCG, Gravindex, "Urine for PT" ("PT" alone stays shown).
-  'hpatit[a-z]*',
+  // Hepatitis B misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"). Pregnancy: QhCG, Gravindex, "Urine
+  // for PT" ("PT" alone stays shown).
+  'ha?patit[a-z]*',
   'q[^a-z0-9]*(?:b|beta)?[^a-z0-9]*hcgs?','gravindex','urine[^a-z0-9]*for[^a-z0-9]*p[^a-z0-9]*t',
-  // Genotype: geno type set apart, Hb gen, Hb electro or E/P, Hb AS or SS and AS/SS, sickle cell, haemoglobin phenotype,
-  // chromosome analysis ("Electrophoresis" alone is shown: serum protein electrophoresis is not genetic).
-  'geno[^a-z0-9]*typ[a-z]*','h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
-  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:as|ss)','as[^a-z0-9]*ss','sickle?[^a-z0-9]*cells?','h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*',
-  'chromosom[a-z]*',
+  // Genotype: geno type set apart, Hb gen, Hb type, Hb electro or E/P, the Hb genotypes AS, AC, SS, SC and CC (run
+  // together or set apart) and the pairs AS/SS, AS/SC and SS/SC, sickle cell, haemoglobin phenotype, chromosome analysis
+  // ("Hb A1c", "Hb A2", "Hb E" and "Electrophoresis" alone are shown: serum protein electrophoresis is not genetic).
+  'geno[^a-z0-9]*typ[a-z]*','h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?','h(?:a?emoglobin|gb|b)[^a-z0-9]*types?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)','(?:as|ss)[^a-z0-9]*(?:ss|sc)','sickle?[^a-z0-9]*cells?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*','chromosom[a-z]*',
   // Drug screens: a drug test, tramadol, codeine, opioid(s), marijuana, Indian hemp, toxicology, cotinine, an alcohol
-  // test, Rohypnol.
+  // test or blood alcohol, Rohypnol, methamphetamine.
   'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
-  'cotinine','alcohol[^a-z0-9]*test[a-z]*','rohypnol',
+  'cotinine','alcohol[^a-z0-9]*test[a-z]*','blood[^a-z0-9]*alcohol','rohypnol','methamphetamines?',
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ].join('|')+')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[

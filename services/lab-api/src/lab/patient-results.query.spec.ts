@@ -17,7 +17,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('948322df91513a3c686ee194755e256098078880062391d3f0200d6ab9cb89ba');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('f8b8ddf2530afed166acece8cca335ff2b872ec67c0bf789c5fc8f49f6303816');
   });
 
   it('never gives the patient the correction reason', () => {

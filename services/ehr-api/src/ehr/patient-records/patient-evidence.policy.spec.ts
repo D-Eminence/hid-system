@@ -1720,11 +1720,13 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
   const HIDDEN = Object.entries(checks.hidden).flatMap(([kind, names]) => names.map(name => [kind, name] as const));
 
   it('builds the pattern as decided: test words and test-only initialisms at its end, one look-ahead, no quote', () => {
-    expect(SENSITIVE_TEST_ONLY_INITIALISMS).toEqual(['rvd', 'rvt', 'hei', 'hbsag']);
+    expect(SENSITIVE_TEST_ONLY_INITIALISMS).toEqual(['rvd', 'rvt', 'hei', 'hbsag', 'htc']);
     expect(SENSITIVE_TEST_SQL_PATTERN.endsWith('|r[^a-z0-9]*v[^a-z0-9]*d[0-9]*|r[^a-z0-9]*v[^a-z0-9]*t[0-9]*'
-      + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*)($|[^a-z0-9])')).toBe(true);
-    for (const fragment of ['retro', 'rer?tr?o?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'htc', 'pict', 'kanjamau', 'kogbo{1,2}gun', 'hpatit[a-z]*',
-      'gravindex', 'sickle?[^a-z0-9]*cells?', 'chromosom[a-z]*', 'tramadol', 'rohypnol'])
+      + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*|h[^a-z0-9]*t[^a-z0-9]*c[0-9]*)($|[^a-z0-9])'))
+      .toBe(true);
+    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', 'kanjamau', 'kogbo{1,2}gun',
+      'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?', 'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
+      'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
@@ -1760,7 +1762,8 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 
   it('reads none of them in a diagnosis: the condition pattern is as it was', () => {
     for (const condition of ['Retro-orbital cellulitis', 'Sickle cell disease', 'Sickle cell anaemia (HbSS)', 'Renal vein thrombosis (RVT)',
-      'Opioid-induced constipation', 'Codeine allergy', 'Chromosome 22q11 deletion', 'Partner violence screening declined'])
+      'Opioid-induced constipation', 'Codeine allergy', 'Chromosome 22q11 deletion', 'Partner violence screening declined',
+      'Haemoglobin SC disease', 'Sickle cell disease (Hb S/C)', 'Hypothyroidism on newborn dried blood spot screen'])
       expect([condition, clean([diagnosis(condition)]).length]).toEqual([condition, 1]);
     // RVD and HEI were in the condition list already, and still are.
     expect(clean([diagnosis('RVD'), diagnosis('HEI on prophylaxis')])).toEqual([]);

@@ -1,5 +1,5 @@
 {
-  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\"), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24. Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
+  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (\"determined\" reads as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24. Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts.",
   "hidden": {
     "hiv": [
       "Retro",
@@ -85,7 +85,26 @@
       "Cutar kanjamau",
       "Arun kogboogun",
       "Arun kogboogun test",
-      "Kogbogun"
+      "Kogbogun",
+      "Reteroviral",
+      "Reteroviral screening",
+      "Retriviral",
+      "Rtroviral",
+      "Virol load",
+      "RV scr",
+      "RV scrn",
+      "H.T.C",
+      "H T C",
+      "Early infant Dx",
+      "Index case testing",
+      "Index client testing",
+      "ARV clinic",
+      "ARV clinic labs",
+      "ARV clinic (labs)",
+      "ARV labs",
+      "ARV monitoring",
+      "ARV baseline",
+      "ARVs clinic"
     ],
     "hepatitisB": [
       "H.B.s.Ag",
@@ -94,7 +113,8 @@
       "H.B.sAg",
       "H.B.s Ag",
       "Hpatitis",
-      "Hpatitis B"
+      "Hpatitis B",
+      "Hapatitis B"
     ],
     "pregnancy": [
       "QhCG",
@@ -134,7 +154,20 @@
       "Chromosomal analysis",
       "Chromosome studies",
       "Karyotype",
-      "Karyotyping"
+      "Karyotyping",
+      "Hb type",
+      "Haemoglobin type",
+      "Hb SC",
+      "HbSC",
+      "Hb AC",
+      "HbAC",
+      "Hb CC",
+      "Hb S/C",
+      "Hb A/S",
+      "Hb S/S",
+      "Haemoglobin SC",
+      "AS/SC",
+      "SS/SC"
     ],
     "drugs": [
       "Drug test",
@@ -160,7 +193,11 @@
       "Alcohol test",
       "Alcohol testing",
       "Rohypnol",
-      "Rohypnol screen"
+      "Rohypnol screen",
+      "Blood alcohol",
+      "Blood alcohol level",
+      "Methamphetamine",
+      "Methamphetamine test"
     ]
   },
   "shown": [
@@ -258,7 +295,24 @@
     "Electrocardiogram",
     "Chest X-ray",
     "TSH",
-    "Free T4"
+    "Free T4",
+    "Retrieval",
+    "Revival",
+    "Retrovesical",
+    "Rotaviral",
+    "Rotavirus antigen",
+    "Virology",
+    "Viral",
+    "Hb A2",
+    "Hb S",
+    "HbS",
+    "Hb A",
+    "ARV",
+    "ARV refill",
+    "Art therapy",
+    "Alcohol",
+    "Blood spot",
+    "Haematocrit (HCT)"
   ],
   "namesHiddenOnTheSafeSide": [
     "Retro-orbital ultrasound",
@@ -288,7 +342,9 @@
       "GNID seen",
       "Determine reactive, Uni-Gold reactive",
       "Kanjamau: positive",
-      "CD4 350 cells/uL"
+      "CD4 350 cells/uL",
+      "Hb SC",
+      "Genotype: AS"
     ],
     "shown": [
       "Reactive",
@@ -362,7 +418,10 @@
       "DBS",
       "DBS card",
       "Urethral swab",
-      "Cervical smear"
+      "Cervical smear",
+      "Dried blood spot",
+      "Dried blood spots",
+      "Dried-blood-spot card"
     ],
     "shown": [
       "Blood",
@@ -400,7 +459,6 @@
       "Skin snip",
       "Blood (capillary or EDTA) or serum",
       "Swab (nasal or nasopharyngeal)",
-      "Dried blood spot",
       "Swab (nasopharyngeal)",
       "Serum or plasma",
       "Patient (bedside test)",
