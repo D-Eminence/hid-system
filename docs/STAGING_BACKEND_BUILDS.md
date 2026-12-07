@@ -867,7 +867,8 @@ cost about USD 63 a month (703 initial scans), and the release gate above
 already scans every image before publication; Inspector's one unique value was
 rescanning images already in production when a new vulnerability is published.
 `Daily image rescan` (`.github/workflows/daily-image-rescan.yml`) replaces that,
-at no AWS cost beyond a few S3 and ECR reads.
+at no AWS cost beyond a few S3 and ECR reads and the private findings report
+(well under USD 1 a month).
 
 Each day it:
 
@@ -907,16 +908,22 @@ why, and the scanner version: never a component's findings, CVE, package,
 version or digest. Why an image was not scanned is one of a fixed set of
 reasons (for example "ECR refused the pull" or "the image was not found in
 ECR"), never the tool's own error text, which can carry image references, paths
-or package names; that text is only in the encrypted report. The logs name the
+or package names; that text is only in the private report. The logs name the
 images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
-kept only encrypted: the job puts the report, results, live digests, scans and
-SBOMs into a tar file and encrypts it with `openssl cms` for the certificate in
-the repository variable `DAILY_RESCAN_REPORT_CERT`, then uploads only the
-encrypted file as the artifact `daily-image-rescan-report-<run id>-<attempt>`
-(30 days). Without that variable nothing detailed is kept, and the issue says so.
-To set it up once, keep the key off GitHub:
+kept encrypted in two places: the private AWS bucket and the encrypted artifact.
+The job puts the report, results, live digests, scans and SBOMs into one tar
+file on the runner. It encrypts that file with `openssl cms` for the
+certificate in the repository variable `DAILY_RESCAN_REPORT_CERT` and uploads
+only the encrypted file as the artifact
+`daily-image-rescan-report-<run id>-<attempt>` (30 days). It also saves the same
+tar file, `report.md` and an admin-shaped findings record to the private bucket
+(see "Private findings report (AWS)", 90 days). Without the certificate the run
+keeps no encrypted artifact; without the bucket nothing goes to AWS; without
+either nothing detailed is kept, and the issue says so. The plaintext tar file
+and findings record are removed from the runner before the job ends.
+To set up the artifact once, keep the key off GitHub:
 
 ```sh
 openssl req -x509 -newkey rsa:4096 -nodes -days 730 -subj '/CN=hid daily image rescan' \
@@ -932,7 +939,7 @@ repository secret `DAILY_RESCAN_FINDINGS_KEY` (any long random value): the issue
 then holds a keyed hash of the findings, which nobody without the key can match
 against a guessed list. Without it, the issue comments only when the status
 changes, and new findings in a run already failing for findings show only in
-that run's encrypted report.
+the private findings report and that run's encrypted artifact.
 
 ### How to read a finding
 
@@ -966,8 +973,9 @@ workflow also needs, names the key) and pulls the images
 release state or deploy. It trusts the backend repository's
 `staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
 No build or deploy role is used, and no session policy is involved. The only
-other role, assumed after the scan, is the status writer (see "Status record
-for the admin page (AWS)").
+other role, assumed after the scan, is the status writer, which may only write:
+the status record and heartbeat, and the private findings report (see "Status
+record for the admin page (AWS)" and "Private findings report (AWS)").
 
 The ECR pull permission is an IAM change on `dev`, branch
 `claude/release-read-ecr-pull`, which adds those four ECR actions to the
@@ -1026,8 +1034,9 @@ the issue carry the status alone, as before.
 
 The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
 (Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
-put that parameter and metric data in the `HID/Ops` namespace (IAM can limit
-`cloudwatch:PutMetricData` by namespace, not by metric name), and trusts only this workflow's
+put that parameter, metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name) and the private
+findings report's objects (below), and trusts only this workflow's
 `job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
 outputs held only by the write step. While the variable is empty, the step is
 skipped with a notice. A failed write is a warning and does not change the
@@ -1037,8 +1046,72 @@ one, which it reports as missed after 36 hours. The write happens in the
 rescan job, which already holds an OIDC token, so the report job keeps no
 `id-token` and the workflow adds no job to those that could use the build role
 (see "Access"). The rescan job runs the scanners before this write, so a step
-taken over there could also forge this one record; it gains nothing else from
-the status-writer role.
+taken over there could also forge this record and the latest findings report
+(below); it cannot read either, and gains nothing else from the status-writer
+role.
+
+### Private findings report (AWS)
+
+So the owner and the admin page can see the findings without the certificate's
+key, the rescan job also saves the detail to a private S3 bucket, named in the
+repository variable `RESCAN_REPORT_BUCKET` (in production
+`hid-production-rescan-reports-659225405023-eu-west-1`, created by Terraform on
+`dev`). Each run writes, after the status record is built:
+
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/findings.json`: the findings
+  record (schema `hid.daily-image-rescan-findings/v1`). It has the status and
+  the same counts as the status record; each image, whether it was scanned (with
+  a fixed code if not), its revision and digest prefix; and each uncovered High
+  or Critical finding: the service, CVE or GHSA id, severity, package and its
+  type, installed version, fix state and fixed-in versions, a fixed code for why
+  it is not covered (for example `NOT_ASSESSED` or `ASSESSMENT_EXPIRED`) and an
+  advisory link (https on a short list of advisory sites only, otherwise none).
+  Critical findings come first; at most 1000 rows and 1 MB, with the total. It
+  has no tool error text, image references, full digests, purls or task
+  definitions; those are in the other two files;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/report.md`: the report, as in
+  the artifact;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/evidence.tar.gz`: the same tar
+  file the artifact encrypts (results, live digests, scans, SBOMs and
+  assessments);
+- `reports/latest.json`: a copy of that run's `findings.json`, replaced every
+  run, and only once the three files above are saved. It is the only object the
+  admin page reads.
+
+The dated files are written once: each upload sends `If-None-Match: *`, and the
+bucket policy refuses any other write there. Every object is encrypted with
+SSE-KMS under the release KMS key (`RELEASE_KMS_KEY_ARN`, with the S3 bucket
+key), and every upload checks that the bucket belongs to account
+`659225405023`. The dated files expire after 90 days, and earlier versions of
+`latest.json` are kept for 30 days. The artifact is still kept for 30 days.
+
+Who can read it:
+
+- the owner, in the AWS console: S3, the bucket, `reports/daily/`, the day and
+  run, then Open `report.md` or `findings.json`, or Download `evidence.tar.gz`;
+- identity-api, for the admin System health page (platform admins only), reads
+  `reports/latest.json` and nothing else;
+- the status writer may put these objects but cannot read or list the bucket,
+  so a step taken over in the rescan job cannot read past reports; the bucket
+  policy also denies reads to the release-read role. Nothing on GitHub can read
+  it.
+
+Nothing of the report reaches the public run. The output of every `aws` call is
+discarded, because AWS error text can carry ARNs, keys and the account; the log
+shows only a fixed warning when the save fails. The bucket name, keys and files
+are never printed, and the report job has no AWS access.
+
+To turn it on, once Terraform has created the bucket and the grants:
+
+```sh
+gh variable set RESCAN_REPORT_BUCKET --body hid-production-rescan-reports-659225405023-eu-west-1
+```
+
+While the variable is empty, the step is skipped with a notice and only the
+status record is written. A failed save is a warning and does not change the
+job's result or stop the status record; `latest.json` then stays at the last
+run that saved, and the admin page shows that run's date. The bucket holds a
+few GB at most and uses no new KMS key, so it costs about USD 0.10 a month.
 
 ### Schedule and gaps
 
