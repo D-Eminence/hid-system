@@ -882,6 +882,39 @@ select pg_temp.check_case('C7 that test''s cover cancelled: held; a 1-kobo cover
   || 'does not lift it; nor does that cover once the medicine''s dispensing is reversed (the cover left over the bill)',
   'ok cancelled | PAYMENT_REQUIRED | ok | PAYMENT_REQUIRED | 1 kobo cover over, 1 cover pending | PAYMENT_REQUIRED',
   :'b189_c7_medicine_cover' || ' | ' || :'b189_c7_cover_over');
+-- Who a cover on a line counts for. An own (not referred) routine test on that HMO-paid visit bill goes ahead once the
+-- payer HMO's cover is on its own line, as a referred one does, while X's referral there, with none, is held; the
+-- medicine on that bill is held even with the payer HMO's cover on its own line (pharmacy keeps 0162's gate); and a
+-- cover on a test's line does not lift a bill the patient pays (the payer is the patient on every bill a facility
+-- recorded a cover on before 0188). In a savepoint rolled back at once: the later cases read these bills.
+savepoint own_cover;
+select pg_temp.work(35, 3, 'lab', 'lab', 'LAB-RFB', 'Referred malaria smear', 'routine') || ' '
+       || pg_temp.work(36, 3, 'other', 'lab', 'LAB-RFB', 'Referred malaria smear', 'routine') as b189_c7_own_works \gset
+select :'b189_c7_own_works'
+       || ' | ' || pg_temp.cover('c7:w35:cover', 35, :'b189_hmo', 50000, 'APPROVE-OWN-35')
+       || ' | ' || pg_temp.gate(35) || ' | ' || pg_temp.gate(36) as b189_c7_own_cover \gset
+select pg_temp.ehr('c7:medicine3:hmo', 13, format($s$select commercial.payment_record(%L, '{"method":"hmo","amountKobo":50000,"hmoId":"%s","reference":"APPROVE-MED-3","billLineId":"%s"}', null, %L, %L)$s$,
+         pg_temp.bill_of(9), :'b189_hmo',
+         (select line.id from commercial.bill_lines line where line.work_item_kind = 'pharmacy'
+             and line.work_item_id = 'b189000c-0000-4000-8000-000000000003' and not line.cancelled),
+         pg_temp.k('c7:medicine3:hmo'), pg_temp.h('c7:medicine3:hmo'))) as b189_c7_medicine_hmo \gset
+select :'b189_c7_medicine_hmo' || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003')
+       as b189_c7_medicine_hmo \gset
+select (select bill.payer_kind from commercial.bills bill where bill.id = pg_temp.bill_of(3))
+       || ' | ' || pg_temp.cover('c7:w3:cover', 3, :'b189_hmo', 50000, 'APPROVE-PATIENT-3') as b189_c7_patient_cover \gset
+select :'b189_c7_patient_cover'
+       || ' | ' || (select count(*) from commercial.hmo_covers cover where cover.bill_id = pg_temp.bill_of(3)
+                      and cover.status = 'pending_claim') || ' cover on its line'
+       || ' | ' || pg_temp.gate(3) as b189_c7_patient_cover \gset
+rollback to savepoint own_cover;
+select pg_temp.check_case('C7 an own routine test on the HMO-paid visit bill: goes ahead once the payer HMO''s cover is '
+  || 'on its own line, as a referred one does; another facility''s referral there, with no cover, is held',
+  'ok ok | ok | goes ahead | PAYMENT_REQUIRED', :'b189_c7_own_cover');
+select pg_temp.check_case('C7 the medicine on that HMO-paid bill, with the payer HMO''s cover on its own line: held as '
+  || 'before (pharmacy keeps 0162''s gate)', 'ok | PAYMENT_REQUIRED', :'b189_c7_medicine_hmo');
+select pg_temp.check_case('C7 the patient pays and an HMO''s cover is on the test''s line: held (only an HMO payer''s own '
+  || 'cover lifts it)',
+  'patient | ok | 1 cover on its line | PAYMENT_REQUIRED', :'b189_c7_patient_cover');
 select pg_temp.check_case('C8 billing a referred test writes no order notice (0168)', :'b189_notices_before',
   (select count(*) from ehr.order_notices)::text);
 
