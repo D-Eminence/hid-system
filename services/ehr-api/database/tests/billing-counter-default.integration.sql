@@ -858,6 +858,20 @@ $report$;
 
 rollback;
 
+-- Rolled back, the fixtures and commands still leave dead rows: about 50 in auth.accounts, auth.account_roles,
+-- identity.staff and identity.staff_facility_memberships (and more in audit.events and the commercial tables), past
+-- autovacuum's threshold on a small table. Autovacuum would then take SHARE UPDATE EXCLUSIVE on them while a later
+-- suite runs a migration file as written, whose NOWAIT lock step refuses at once when its transaction already holds
+-- strong locks (0147's suite, narrow-roles-0136-counted, after this one in a run of every suite on one database). So
+-- they are vacuumed here, in this session (a role that may not vacuum a table gets a warning and goes on).
+vacuum auth.accounts, auth.account_roles, identity.staff, identity.staff_facility_memberships, identity.organizations,
+  identity.facilities, identity.organization_applications, identity.organization_products, identity.sealed_qa_members,
+  identity.purpose_of_use_codes, identity.patients, identity.patient_identifiers, identity.patient_assurance_states,
+  identity.consent_grants, identity.patient_consent_shares, platform.control_settings, audit.events,
+  commercial.payment_settings, commercial.catalogue_items, commercial.catalogue_item_prices, commercial.catalogue_events,
+  commercial.commands, commercial.number_counters, commercial.till_days, commercial.bills, commercial.bill_lines,
+  commercial.bill_events, commercial.payments;
+
 \if :b186_dblink_create
 \if :b186_dblink_available
 drop extension dblink;
