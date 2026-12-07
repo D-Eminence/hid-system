@@ -57,13 +57,18 @@ export const UNCODED_SERVER_PROBLEM = 'UNCODED_SERVER_PROBLEM';
 /**
  * Deliberate 503 codes that do not end in one of the suffixes below:
  * PLATFORM_MAINTENANCE, and ehr-api's OFFLINE_ESCROW_UNAVAILABLE (answered
- * while OFFLINE_ESCROW_ENABLED is off, which production holds off on purpose).
+ * while OFFLINE_ESCROW_ENABLED is off, which production holds off on purpose),
+ * LAB_REQUEST_GROUPS_UNAVAILABLE (while LAB_REQUEST_GROUPS_ENABLED is off) and
+ * ORDER_NOTICES_UNAVAILABLE (while ORDER_NOTICES_ENABLED is off; release J-3,
+ * both off in production until switched on).
  * test/service-sources.spec.ts lists every 503 code the services answer and
  * how it is classified, so a new one cannot page by accident.
  */
 const DELIBERATE_UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   'PLATFORM_MAINTENANCE',
   'OFFLINE_ESCROW_UNAVAILABLE',
+  'LAB_REQUEST_GROUPS_UNAVAILABLE',
+  'ORDER_NOTICES_UNAVAILABLE',
 ]);
 const DELIBERATE_UNAVAILABLE_SUFFIX = /_(?:DISABLED|NOT_AVAILABLE|PAUSED|DEFERRED)$/;
 
