@@ -56,7 +56,14 @@
 -- - Pay-before (0162's gate, off everywhere until BILL-3 is signed) never
 --   holds a referred test the referrer marked other than routine: it goes
 --   ahead even on a bill that is not deferred (a visit's bill, or a deferral
---   cancelled by hand), read from the route's priority, whoever pays.
+--   cancelled by hand), read from the route's priority, whoever pays. Ola's
+--   "Stat, urgent and asap never wait in any case" (call 2, below) is read
+--   with her earlier call (7416009646, about referred tests) as this: whoever
+--   pays, a referred test. A facility's own stat test is held or not as 0162
+--   holds it: it goes ahead on a deferred bill (its visit's triage deferral)
+--   and is held on one that is not, whoever pays. Reading an own test's
+--   priority too would be a change of its own, with its cases, if Ola meant
+--   every lab test.
 -- - Pay-before and the payer (Ola's call 2, on 0188's open item 1: "Pay-before
 --   does not hold a test whose bill's payer is the referring facility (that
 --   payer is read from the route, never typed, so it cannot be used as a way

@@ -973,6 +973,20 @@ select pg_temp.check_case('C7 the lab scientist names an HMO payer and records i
   || 'goes ahead (the way round left for Ola''s call)',
   'ok | ok hmo | PAYMENT_REQUIRED | HB403 PAYMENT_AT_CASHIER_ONLY | PAYMENT_REQUIRED | ok | ok | goes ahead',
   :'b189_c7_w37');
+-- "Stat, urgent and asap never wait in any case" (Ola's call 2) is read with her earlier call (7416009646, about
+-- referred tests): whoever pays, a referred test marked other than routine. L's own stat test (C3: its own bill, not
+-- deferred, since only a referred test's priority defers) is held as 0162 holds it, the patient paying or an HMO with no
+-- cover: an own test goes ahead on a deferred bill (a visit's triage deferral). Pinned so a wider reading shows as a
+-- changed case. In a savepoint rolled back at once.
+savepoint own_stat;
+select pg_temp.gate(24) as b189_c7_own_stat \gset
+update commercial.bills set payer_kind = 'hmo', payer_hmo_id = :'b189_hmo'::uuid, payer_hmo_reference = 'NHIA-OWN-24'
+ where id = pg_temp.bill_of(24);
+select :'b189_c7_own_stat' || ' | ' || pg_temp.gate(24) as b189_c7_own_stat \gset
+rollback to savepoint own_stat;
+select pg_temp.check_case('C7 L''s own stat test on a bill that is not deferred: held, the patient paying or an HMO with '
+  || 'no cover (the priority rule reads a referred test''s route)', 'PAYMENT_REQUIRED | PAYMENT_REQUIRED',
+  :'b189_c7_own_stat');
 select pg_temp.check_case('C8 billing a referred test writes no order notice (0168)', :'b189_notices_before',
   (select count(*) from ehr.order_notices)::text);
 

@@ -14309,7 +14309,10 @@ names the patient only while the referral is open.
   instead, that bill is not deferred with it (the visit's fee or medicines stay due); the gate lets the test itself go
   ahead by its priority. Pay-before (off until BILL-3 is signed) never holds a referred test the referrer marked other
   than routine, even where its bill is not deferred, whoever pays it. No specimen is held for money on a stat, urgent or
-  asap referred test.
+  asap referred test. Ola's "Stat, urgent and asap never wait in any case" (call 2) is read with her earlier call
+  (7416009646, about referred tests): whoever pays, a referred test. A facility's own stat test is held or not as 0162
+  holds it: it goes ahead on a deferred bill (its visit's triage deferral) and is held on one that is not, whoever pays;
+  an own test's priority is not read (open for Ola's sign-off).
 - **Who pays, and pay-before (Ola's call, #258 7494827894, item 2, on 0188's open item).** For a lab test whose bill
   would hold it (pay-before on for lab, the bill not deferred, money due), the gate reads the bill's payer:
   - **The referring facility:** a test whose bill names as payer the facility that referred that test (the ordering
@@ -14386,7 +14389,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (95 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (96 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
