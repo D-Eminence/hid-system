@@ -115,7 +115,9 @@
 --      trigger on the other table are each refused by section 0 (and by the
 --      post-check when left in place). On a build with 0169 (which replaces
 --      lab.validate_work_item(), pinned by 0168, and comes after it), 0169
---      is taken back first inside a savepoint and put back after; 18i,
+--      is taken back first inside a savepoint and put back after, and on
+--      one with 0173 (ID-8b, which replaces the consent gate 0168 pins at
+--      0104's body) 0104's gate body is put back the same way; 18i,
 --      undone: the route reports' recorded_at with another default than
 --      0086's clock_timestamp() is refused by section 0;
 --  19. SERIALIZABLE (a second transaction with a small fixture of its own):
@@ -2800,6 +2802,45 @@ begin
   execute 'reset role';
   raise notice 'ORD-11 order notices suite: 0169 taken back for case 18';
 end $$;
+-- 0173 (ID-8b, another lane's, after 0169 in release J) replaces the consent
+-- gate identity.has_active_consent_grant in place (0104's body, md5
+-- 732d1189, becomes its own, e71c7b0e), which 0168's section 0 f pins at
+-- 0104's, so on a build with 0173 the file would refuse there, before the
+-- trigger checks these cases are about. Where the gate is 0173's, 0104's
+-- body is put back for the cases below: rebuilt from 0173's text by the
+-- exact reverse edits and checked by its md5 (as 0173's own migration suite
+-- does), with CREATE OR REPLACE as the gate's owner (owner, grants and
+-- attributes kept), inside savepoint before_0169, which 18h rolls back to.
+-- Any other body is left as it is.
+select md5(proc.prosrc) as o168_gate_before from pg_proc proc
+ where proc.oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'::regprocedure \gset
+do $$
+declare
+  gate regprocedure := 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'::regprocedure;
+  body_0104 text;
+begin
+  if (select md5(proc.prosrc) from pg_proc proc where proc.oid = gate)
+     is distinct from 'e71c7b0e27a5ec62c308043ca6ee0f0b' then
+    return;
+  end if;
+  body_0104 := (select replace(replace(regexp_replace(regexp_replace(regexp_replace(proc.prosrc,
+                   E'\n    -- 0173 \\(ID-8b\\): write_records.*?\n    \\)\n', E'\n'),
+                   E'        -- 0173 \\(ID-8b\\): the cover tests.*?\n        \\)\n', ''),
+                   E'  -- 0173 \\(ID-8b\\): the effective patient.*?\\) effective\n', ''),
+                   'directive.patient_id in (effective.patient_id, request_patient_id)',
+                   'directive.patient_id = request_patient_id'),
+                 'effective.patient_id', 'request_patient_id')
+                  from pg_proc proc where proc.oid = gate);
+  if md5(body_0104) is distinct from '732d11892dd4e27e1ff9093ae3b7de5a' then
+    raise exception 'ORD-11 order notices suite: the consent gate is 0173''s, but 0104''s body cannot be rebuilt from it';
+  end if;
+  execute format('set local role %I', (select pg_get_userbyid(proc.proowner) from pg_proc proc where proc.oid = gate));
+  execute format('create or replace function identity.has_active_consent_grant(%s) returns boolean language sql '
+    || 'stable security definer set search_path = identity, auth, pg_temp as %L', pg_get_function_arguments(gate),
+    body_0104);
+  execute 'reset role';
+  raise notice 'ORD-11 order notices suite: 0104''s consent gate put back for case 18';
+end $$;
 savepoint other_lanes;
 select pg_temp.take_0168_away();
 select pg_temp.same('18a 0168 taken away for the cases below', pg_temp.made_0168(),
@@ -2880,10 +2921,14 @@ select pg_temp.same('18g with the other trigger left in place the post-check ref
   || 'after the route return');
 rollback to savepoint other_lanes;
 rollback to savepoint before_0169;
-select pg_temp.same('18h 0168 is back as it was, and lab.validate_work_item() as built (0169''s where it is applied)',
+select pg_temp.same('18h 0168 is back as it was, lab.validate_work_item() as built (0169''s where it is applied) and '
+  || 'the consent gate as built (0173''s where it is applied)',
   pg_temp.made_0168() || ' | ' || ((select md5(proc.prosrc) from pg_proc proc
-    where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o168_validator_before')::text,
-  '3 tables, 14 functions, 5 triggers, switch true | true');
+    where proc.oid = 'lab.validate_work_item()'::regprocedure) = :'o168_validator_before')::text || ' | '
+  || ((select md5(proc.prosrc) from pg_proc proc
+        where proc.oid = 'identity.has_active_consent_grant(uuid,text,uuid,uuid,text,text,timestamptz)'::regprocedure)
+      = :'o168_gate_before')::text,
+  '3 tables, 14 functions, 5 triggers, switch true | true | true');
 -- 18i. Section 0 e pins the route reports' recorded_at default, 0086's
 -- clock_timestamp(), which the reports trigger's early return and the count
 -- check compare (Rahman's 7311454813, nit 1): with another default section
