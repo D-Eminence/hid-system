@@ -12,10 +12,10 @@
 -- body this file makes, replaces or pins names a migration number, so
 -- renumbering leaves every md5. The number is written in the "0186: " prefix
 -- of every message (both busy refusals: the dry run retries only a file's own
--- number), the transaction marks (hid.m0186_*), the step 2 helper's name and
+-- number), the transaction marks (hid.m0186_*), the comparison helper's name and
 -- the comment on the new function; outside this file in the ledger,
--- components.json, the suite billing-counter-default, dry-run-attempts.test.mjs
--- and the docs. It uses 0126's identity.organization_staff_kinds and
+-- components.json, the suite billing-counter-default (its \ir path and the
+-- messages it expects), dry-run-attempts.test.mjs and the docs. It uses 0126's identity.organization_staff_kinds and
 -- Billing's 0158 and 0160 (BILL-1, 0157-0162); nothing 0161-0165 make. The
 -- declaration is signed separately.
 --
@@ -46,7 +46,8 @@
 --    whose organisation records no kind, answers 'cashier'. QA and demo
 --    facilities are not special: QA Pharmacy and QA Laboratory (0123: an
 --    approved pharmacy and laboratory application each) answer 'counter' and
---    QA Hospital (no kind) 'cashier', as a real facility of the same kinds.
+--    QA Hospital (no kind) 'cashier', as a real facility of the same kinds
+--    (the demo's laboratory and pharmacy, 0098, likewise).
 --    plpgsql (no %ROWTYPE or %TYPE, so making it opens no table), STABLE,
 --    not SECURITY DEFINER (it runs as the caller: the two bodies below, which
 --    run as the owner of schema commercial), search_path pg_catalog, pg_temp,
@@ -107,11 +108,25 @@
 -- tables (DDL, VACUUM FULL, LOCK TABLE). Every read and write of them, every
 -- billing command and every other table go on.
 -- Measured on throwaway PostgreSQL 16 with 0001-0165 applied (fictional
--- data), with a superuser applier and with a NOSUPERUSER NOBYPASSRLS
--- applier: see the measurements under "Release" in the pull request and
--- the runbook ("Before 0186"). pg_locks before commit, on tables: ACCESS
--- SHARE on the four tables above and nothing else (no identity, auth or
--- other commercial table).
+-- data), ten runs with a superuser applier and ten with a NOSUPERUSER
+-- NOBYPASSRLS applier, each on a fresh copy: the hold, from the lock attempt
+-- to commit, was 11.9-41.5 ms and 13.8-36.8 ms. Behind another session's
+-- ACCESS EXCLUSIVE on commercial.tills the file stopped with the 5-second
+-- refusal after 4.98 s (both kinds), and with an earlier lock held in its own
+-- transaction at once (9 ms), nothing applied. With 0186's transaction open,
+-- reads of the four tables, ROW EXCLUSIVE (every write) and EXCLUSIVE on all
+-- four, and ACCESS EXCLUSIVE on identity.facilities, identity.organizations,
+-- identity.organization_applications and auth.account_roles were granted at
+-- once; ACCESS EXCLUSIVE on commercial.tills waited (55P03 under a 200 ms
+-- lock_timeout). pg_locks before commit, on tables: ACCESS SHARE on
+-- commercial.bills, commercial.facility_hmos, commercial.payment_settings and
+-- commercial.tills, and nothing else (no identity, auth or other commercial
+-- table). On other objects: ACCESS SHARE on schema commercial and on
+-- plpgsql (a function is made there), SHARE UPDATE EXCLUSIVE on the new
+-- function (its comment), ACCESS EXCLUSIVE on the comparison helper (dropped
+-- at the end) and a lock on this session's own temporary schema, and with the
+-- NOSUPERUSER applier ACCESS SHARE on that role; none on the two replaced
+-- functions, so their calls go on.
 --
 -- Old services on this schema: ehr-api calls settings_get, settings_put and
 -- payment_record as before (same signatures and answer shapes). At a
@@ -168,12 +183,17 @@
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. inside one transaction (the mark; under plain psql -f each statement
 --       commits on its own and the mark is gone: "0186: runs only inside one
---       transaction ..."); b. 0126, 0158 and 0160 applied; c. not applied
---       yet: "0186: already applied" only when every comparison of step 2's
---       helper holds (the new function and both bodies as this file leaves
---       them, with their owner, language, volatility, SECURITY DEFINER,
---       search_path and grants); any other state with the new function or a
---       body as this file leaves it: "not in the reviewed state"; d. by md5
+--       transaction ..."; with ON_ERROR_STOP psql stops there, nothing
+--       applied; without it psql goes on, D1 alone commits, step 3 and step 4
+--       refuse, and a later run answers "not in the reviewed state": drop D1,
+--       which nothing calls yet, and run it again in one transaction);
+--       b. 0126, 0158 and 0160 applied; c. not applied
+--       yet: "0186: already applied" only when every comparison of the
+--       helper below holds (the new function and both bodies as this file
+--       leaves them, with their owner, language, volatility, SECURITY
+--       DEFINER, search_path and grants); any other state with the new
+--       function or a body as this file leaves it: "not in the reviewed
+--       state"; d. by md5
 --       of pg_proc.prosrc: the two bodies replaced (0158's settings_json
 --       49d373b14f8c3a4c851e06690b43cdf1, 0160's payment_record
 --       60a18efffc086786dd9910808049b6a0), and the two the new answers rely
@@ -191,12 +211,13 @@
 --       as that owner inside the two bodies); g. the applier is the owner of
 --       schema commercial (42501), so the new function has the same owner and
 --       the two bodies can be replaced.
--- 2. The step 2 helper (pg_temp, dropped at the end, as 0165 makes its
---    own): the comparisons of step 6 in one function, which names what
---    differs from what 0186 leaves, or answers null; 1c asks it too. It reads
---    the system catalogue only.
--- 3. D1, its grants (none) and comment. 4. D2 and D3. 5. (No row, no grant.)
--- 6. Post-checks (55000): every comparison of the helper; both replaced
+-- Step 4's comparisons are one helper, made after step 0 for this
+-- transaction (pg_temp, dropped at the end, as 0165 makes its own):
+-- pg_temp.billing_counter_default_0186_differs() names what differs from
+-- what 0186 leaves, or answers null; 1c asks it too. It reads the system
+-- catalogue only.
+-- 2. D1, its grants (none) and comment. 3. D2 and D3. No row and no grant.
+-- 4. Post-checks (55000): every comparison of the helper; both replaced
 --    functions' ACLs exactly as before the file; and no payment settings row
 --    inserted, updated or deleted while it ran.
 
@@ -238,7 +259,7 @@ begin
       perform pg_sleep(0.1);
     end;
   end loop;
-  -- For this transaction only: the locks are held, and the payment settings writes made so far (step 6 compares).
+  -- For this transaction only: the locks are held, and the payment settings writes made so far (step 4 compares).
   perform set_config('hid.m0186_locked', 'held', true);
   perform set_config('hid.m0186_settings_writes',
     coalesce((select (stats.n_tup_ins + stats.n_tup_upd + stats.n_tup_del)::text from pg_stat_xact_user_tables stats
@@ -246,9 +267,9 @@ begin
 end
 $locks$;
 
--- Step 6's comparisons, as one helper for this file (as 0165 makes its own in pg_temp), dropped at its end: it names
+-- Step 4's comparisons, as one helper for this file (as 0165 makes its own in pg_temp), dropped at its end: it names
 -- what differs from what 0186 leaves, or answers null. Precondition c answers "already applied" only when it answers
--- null, and step 6 asks it again after the file. It finds the functions by to_regprocedure, so it answers for a state
+-- null, and step 4 asks it again after the file. It finds the functions by to_regprocedure, so it answers for a state
 -- with a part missing, and reads the system catalogue only.
 create or replace function pg_temp.billing_counter_default_0186_differs()
 returns text
@@ -325,7 +346,8 @@ begin
      or to_regprocedure('commercial.settings_json(uuid)') is null
      or to_regprocedure('commercial.payment_record(uuid,jsonb,bigint,text,text)') is null
      or to_regprocedure('commercial.counter_staff_only(uuid)') is null then
-    raise exception using errcode = '55000', message = '0186: 0126, 0158 and 0160 must be applied first; nothing applied';
+    raise exception using errcode = '55000',
+      message = '0186: 0126, 0158 and 0160 must be applied first; nothing applied';
   end if;
   -- c. Not applied yet.
   if to_regprocedure('commercial.default_where_paid(uuid)') is not null
@@ -403,16 +425,17 @@ begin
       message = format('0186: apply 0186 as %s, the owner of schema commercial (the role that applied 0157-0162), '
         || 'not %s; nothing applied', pg_get_userbyid(owner_oid), current_user);
   end if;
-  -- For step 6: both replaced functions' ACLs as they are now (CREATE OR REPLACE keeps them).
-  perform set_config('hid.m0186_acls', (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
-                                                            order by proc.oid::regprocedure::text)
-                                          from pg_proc proc
-                                         where proc.oid in ('commercial.settings_json(uuid)'::regprocedure,
-                                           'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure)), true);
+  -- For step 4: both replaced functions' ACLs as they are now (CREATE OR REPLACE keeps them).
+  perform set_config('hid.m0186_acls',
+    (select string_agg(proc.oid::regprocedure::text || '=' || coalesce(proc.proacl::text, '-'), ' '
+                       order by proc.oid::regprocedure::text)
+       from pg_proc proc
+      where proc.oid in ('commercial.settings_json(uuid)'::regprocedure,
+                         'commercial.payment_record(uuid,jsonb,bigint,text,text)'::regprocedure)), true);
 end
 $$;
 
--- 3. D1: the default for a facility with no settings row.
+-- 2. D1: the default for a facility with no settings row.
 create function commercial.default_where_paid(requested_facility uuid)
 returns text
 language plpgsql
@@ -441,7 +464,7 @@ revoke all on function commercial.default_where_paid(uuid) from public;
 comment on function commercial.default_where_paid(uuid) is
   '0186 (billing gap 2A; owner answer 3 of 4 December 2026): where a facility with no payment settings row takes money. counter when its organisation''s kinds (identity.organization_staff_kinds, as the sign-in gate reads them) include pharmacy or laboratory and neither hospital nor clinic; otherwise cashier (also with no recorded kind). commercial.settings_json and commercial.payment_record use it only where no row is saved; a saved row always wins. Owner only.';
 
--- 4. D2 and D3: each body from its current definition with one replacement and nothing else (as 0157 makes its role
+-- 3. D2 and D3: each body from its current definition with one replacement and nothing else (as 0157 makes its role
 -- functions), so the owner, ACL, language, volatility, SECURITY DEFINER and search_path stay as they are.
 do $$
 declare
@@ -463,14 +486,15 @@ begin
     source := pg_get_functiondef(to_regprocedure(entry->>'f'));
     if (length(source) - length(replace(source, old_text, ''))) / length(old_text) <> 1 then
       raise exception using errcode = '55000',
-        message = '0186: ' || (entry->>'f') || ' does not read the default once as 0158 and 0160 made it; nothing applied';
+        message = '0186: ' || (entry->>'f') || ' does not read the default once as 0158 and 0160 made it; '
+          || 'nothing applied';
     end if;
     execute replace(source, old_text, entry->>'to');
   end loop;
 end
 $$;
 
--- 6. Post-checks: every comparison of the helper, the two ACLs as before, and no settings row written.
+-- 4. Post-checks: every comparison of the helper, the two ACLs as before, and no settings row written.
 do $$
 declare
   mismatch text := pg_temp.billing_counter_default_0186_differs();
