@@ -14209,7 +14209,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   facility of the lab request route (`ehr.order_routes`, 0086) that sent the
   bill's live lab test here. A bill with no such test, or with tests from two
   referring facilities, answers 409 `PAYER_NOT_REFERRED`; until 0189 bills
-  referred tests no bill has one, so the kind is refused everywhere until then.
+  referred tests no bill has one, so the kind is refused everywhere until then
+  (from 0189, a referred test's bill takes it).
   A referring facility is never the bill's own. Its name is staff data at the
   billing facility (Ola's privacy call).
 - Privacy: `payer.hmo.reference` is the patient's member or authorisation
@@ -14249,8 +14250,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   does not look at the payer yet: once a facility switches it on (after BILL-3
   is signed), a bill paid by an HMO or the referring facility would still hold
   the specimen or the medicine for the patient's money. Whether such a bill
-  meets the gate is open for Ola's clinical call before 0189
-  (`docs/EHR_PLANNED_CONTRACT.md`, BILL-1, "Left for 0189").
+  meets the gate is Ola's clinical call, built by 0189 (below: such a bill never
+  meets it).
 - ehr-api: on a schema without 0188 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
@@ -14281,6 +14282,66 @@ cases), `runtime-roles.integration.sql` (the payer command's grants),
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api
 `src/commercial/commercial-payer.spec.ts`.
+
+**0189: referred tests (Billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026, #258
+7425928204, on Ola's re-sizing 7426134847, item 4, and her clinical call in 7416009646; number provisional, not live
+until signed).** The performing laboratory bills a test another facility referred to it, a referred test marked other
+than routine never waits for payment, a lab work item can be a manual bill's basis, and a referred patient's bill
+names the patient only while the referral is open.
+- **Billed per test, as an own test (answers 1 and 2).** A lab work item that came by an order route is billed when it
+  is accepted, as an own one is (0162's hook): at a facility with payment settings, the active lab test priced by the
+  work item's code pair goes on a bill; an unpriced code is counted for "Not on the price list" and the test stays "Not
+  billed". With no visit of the patient at the laboratory (the usual case) the bill is the test's own, one per test;
+  with a visit open there (or closed there today), the visit's bill, as for an own test. No day bill. A request group
+  (ORD-6, 0169) reaches the laboratory as one route per test, so a group of three is three bills. The payer is the
+  patient until someone names another (0188): the referring facility, from the route, or an HMO. Tests accepted before
+  0189 stay "Not billed"; they can be billed by hand (below) while their referral is open.
+- **Stat and urgent never wait (Ola's clinical call).** A referred test whose priority is anything but routine (urgent,
+  asap or stat) has its bill deferred when it is billed, as triage defers a visit's bill: `deferred` `{ "reason":
+  "emergency", "by": "system" }`, so the badge reads deferred `emergency`. Pay-before (off until BILL-3 is signed)
+  holds a referred test only when the referrer marked it routine, even where its bill is not deferred, and never holds
+  a bill another payer pays (the referring facility or an HMO): the patient does not owe it. No specimen is held for
+  money on a stat or urgent referred test.
+- **The referral-open rule (answer 6).** A bill whose lab lines include a referred test answers `referral` `{ "open":
+  true | false, "patientWithheld": true | false }` (`null` for every other bill). The referral is open while its route
+  lets the laboratory read the patient (accepted, completed or cancelled, before its read window ends: the window in
+  which lab-api's own cards show the patient). Once no referral of the bill is open, a bill with a patient that is not a
+  visit's bill here withholds the patient (`patientWithheld: true`): `displayName` is "Referred patient", `patient` is
+  `{ "patientId": null, "displayName": "Referred patient", "healthIdLast4": "…" }`, and `payer.hmo.reference` is
+  `null`; the bill number, lines, money and payments are as before. That holds in every bill answer (the read, every
+  list item, every bill and payment command, a counter sale's bill, the receipt's `bill`). The list's search (`q`) no
+  longer finds such a bill by the patient's name (by its bill or receipt number as before). `GET .../outstanding` lists
+  it, by bill number, in the group with no patient (`patient: null`, with the anonymous sales), never under the
+  patient's card. `GET .../hmo-receivables` names its cover's bill "Referred patient". A visit's bill here keeps the
+  name: the patient was checked in here. The work list's bill badge (lab-api, #403) names no patient and is unchanged.
+- **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
+  "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0187, the front desk, cashiers, billing officers):
+  this facility's own lab work item, or one referred here while its referral is open. It makes the test's own lab bill
+  for the work item's patient; the request's first line bills the test (a lab test of the price list; its line names
+  the work item, origin `lab`, so the work list shows its badge) and the other lines follow as manual lines; a referred
+  test marked other than routine is deferred, as above; `payer` may be given as for any new bill (so the referring
+  facility can pay at once); `merged` is `false`. Refusals: 400 `VALIDATION_FAILED` with `field` `source` (not a lab
+  bill), `patient` (another key beside `labWorkItemId`, or not a uuid) or `lines` (the first line is not a lab test);
+  404 `PATIENT_NOT_FOUND` (not this facility's work item; "This was not found at this facility."); 409
+  `REFERRAL_CLOSED` ("The referral for this test has closed, so it cannot be billed here now."); 409
+  `WORK_ITEM_ALREADY_BILLED` ("This test is already on a bill. Open that bill instead."), when the test already has a
+  live line (the hook's, or a bill made this way). Each refusal is audited as BILL-1's are. On a schema without 0189,
+  ehr-api answers 503 `BILLING_UNAVAILABLE` before anything runs (it checks for 0189's helper in the same transaction).
+- **Services.** ehr-api: the basis check and the two refusals' words. lab-api (#403's badge reads
+  `commercial.work_item_bills`, unchanged), pharmacy-api and `@hid/api-client` do not change. The website shows
+  "Referred patient" as it shows "Walk-in", and its lab "Take payment" appears on a referred test once it has a bill.
+- **Database.** Two owner-only helpers, `commercial.bill_referral(bill)` (the `referral` above) and
+  `commercial.work_item_bill_new(...)` (the basis), and seven bodies recreated from their definitions with
+  md5-pinned edits, owner and grants kept: `bill_json`, `bill_create` (0188's), `bill_list`, `outstanding`,
+  `hmo_receivables` (0159's), `hook_lab_work_item` and `pay_before_refusal` (0162's). No table, row, grant or code
+  changes (`runtime-grants.sql` has no 0189 block). It holds ACCESS SHARE on the ten tables those bodies open when made
+  (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
+  0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
+  written. The runbook's "Before 0189" has the pre-sign count and the release.
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (70 cases),
+`services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
+suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
+(plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 
