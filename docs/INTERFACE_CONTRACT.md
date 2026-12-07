@@ -13973,6 +13973,17 @@ act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
 The role-matrix fixture gains the Cashier and Billing officer columns and the
 four rows (derived: not rows of Akos's table).
 
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
+cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
+file's precondition, busy and re-run refusals; other lanes' codes and triggers
+first, the Emergency board's and ORD-11's; two sessions paying at once;
+numbers without gaps; a payment while the day closes), ehr-api
+`src/commercial/commercial.spec.ts`, pharmacy-api
+`src/pharmacy/stock/stock.spec.ts` and `src/pharmacy/pharmacist-acceptance.spec.ts`
+(the acceptance kept after a pay-before refusal), lab-api
+`src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
+specs.
+
 **0187: lab staff create bills (Billing 2b; owner answer 5 of 4 December 2026,
 "Yes", #258 7425928204; number provisional, not live until signed).** The lab
 role gains `billing.bill.create`: one role row and its audit row, nothing else.
@@ -13992,19 +14003,8 @@ these routes since release I, and identity-api's product gate reads no
 a billing membership; no SX-1 area level changes (the role-matrix fixture's lab
 list gains the code). The runbook's "Before 0187" has the pre-sign count of the
 lab memberships that gain it. Tests:
-`services/ehr-api/database/tests/lab-bill-create.integration.sql` (63 cases),
+`services/ehr-api/database/tests/lab-bill-create.integration.sql` (80 cases),
 identity-api `src/auth/product-gate.spec.ts` ("0187") and the role-matrix spec.
-
-Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
-cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
-file's precondition, busy and re-run refusals; other lanes' codes and triggers
-first, the Emergency board's and ORD-11's; two sessions paying at once;
-numbers without gaps; a payment while the day closes), ehr-api
-`src/commercial/commercial.spec.ts`, pharmacy-api
-`src/pharmacy/stock/stock.spec.ts` and `src/pharmacy/pharmacist-acceptance.spec.ts`
-(the acceptance kept after a pay-before refusal), lab-api
-`src/lab/lab-pay-before.spec.ts`, and the role-matrix and facility-module
-specs.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 
