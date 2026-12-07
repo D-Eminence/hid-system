@@ -755,6 +755,47 @@ values ('b1870400-0000-4000-8000-000000000001', 'HID-QBLA87', 'Kemi', 'Billone',
         date '1990-03-04', 'active', 'hid');
 set local session_replication_role = origin;
 
+-- Billing's and stock's tables (0158-0161) each have a facility_owner_rows policy whose USING and WITH CHECK name the
+-- role that applied them: (CURRENT_USER = '<that role>'::name) AND the session's facility. Once the tables move to
+-- another owner (the rehearsal's non-superuser ownership check gives every object to a NOLOGIN NOSUPERUSER
+-- NOBYPASSRLS owner), those policies refuse that owner's own definer functions ("new row violates row-level security
+-- policy for table payment_settings"), so no bill can be made at all. They are 0158-0161's, not 0187's, and 0179's
+-- suite (section D) re-points 0095's family the same way. So, for this transaction only, every policy that names a
+-- role other than its table's owner as CURRENT_USER is re-pointed to the owner, with nothing else in it changed. On
+-- any build the runner made (the applier owns the tables), nothing matches and nothing changes. Rolled back with the
+-- rest of the suite.
+do $repoint$
+declare
+  stranded record;
+  using_new text;
+  check_new text;
+  repointed integer := 0;
+begin
+  for stranded in
+    select policy_row.polname, policy_row.polrelid::regclass::text as relation_name, owner_row.rolname as owner_name,
+           pg_get_expr(policy_row.polqual, policy_row.polrelid) as using_clause,
+           pg_get_expr(policy_row.polwithcheck, policy_row.polrelid) as check_clause
+      from pg_policy policy_row
+      join pg_class relation on relation.oid = policy_row.polrelid
+      join pg_roles owner_row on owner_row.oid = relation.relowner
+     order by 2, 1
+  loop
+    using_new := regexp_replace(stranded.using_clause, 'CURRENT_USER = ''[a-z0-9_]+''::name',
+      format('CURRENT_USER = %L::name', stranded.owner_name), 'g');
+    check_new := regexp_replace(stranded.check_clause, 'CURRENT_USER = ''[a-z0-9_]+''::name',
+      format('CURRENT_USER = %L::name', stranded.owner_name), 'g');
+    if using_new is distinct from stranded.using_clause or check_new is distinct from stranded.check_clause then
+      execute format('alter policy %I on %s%s%s', stranded.polname, stranded.relation_name,
+        case when stranded.using_clause is null then '' else format(' using (%s)', using_new) end,
+        case when stranded.check_clause is null then '' else format(' with check (%s)', check_new) end);
+      repointed := repointed + 1;
+    end if;
+  end loop;
+  raise notice '0187 suite, section C: % policies naming a role other than their table''s owner re-pointed to the owner, '
+    'for this transaction only', repointed;
+end
+$repoint$;
+
 create function pg_temp.as_member(n integer, facility uuid default null) returns void language sql as $f$
   select set_config('app.actor_subject', 'synthetic:q187-member-' || n, true),
     set_config('app.membership_id', pg_temp.member(n)::text, true),
