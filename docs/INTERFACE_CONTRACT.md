@@ -1891,6 +1891,7 @@ GET /api/v1/admin/operations/services
 GET /api/v1/admin/operations/events
 GET /api/v1/admin/operations/health          (platform.dashboard.read; OPS-1)
 GET /api/v1/admin/overview/activity?days=    (platform.dashboard.read; OPS-1)
+GET /api/v1/admin/operations/security-findings (platform.dashboard.read; OPS-2)
 ```
 
 Principal search requires at least two characters. `POST principals/search`
@@ -14577,6 +14578,7 @@ Where each card comes from (identity-api's task role; Terraform `operations-heal
   placeholder, generatedAt 1970, reads as missed). A value that is not the contract is `INVALID_PARAMETER`.
   `approvalsExpireAt` is answered as a date `YYYY-MM-DD` or null: the record's value when it is a real calendar date
   (the contract), the UTC date of an ISO instant with a zone (an older writer), and null for anything else.
+  Counts only; the findings themselves, one row each, are a separate route: OPS-2.
 - `cost`: AWS Budgets DescribeBudgets: the budget `OPS_HEALTH_BUDGET_NAME`, else the largest monthly cost budget;
   amounts in USD, rounded to cents; `forecastUsd` null when AWS has no forecast yet.
 
@@ -14646,3 +14648,75 @@ counted `care` and `migrateAsk` figures come from `identity.admin_activity_summa
 does not admit the function's owner. The website should show a null as "Not measured yet", not as 0.
 `recentSignups` and `recentUploads` are always empty: they would be rows about people, and this route returns counts
 only.
+
+## OPS-2. Admin security scan findings (owner decision A of 7 December 2026; ships with OPS-1 and migration 0170; not live until released)
+
+The owner chose on 7 December 2026 that the daily image rescan also saves its full report to a private, encrypted
+S3 bucket in the production account, and that the admin dashboard shows the findings. This route is that list. It
+is the only admin route that answers a row per finding; OPS-1 stays counts only. No patient data: a row names a
+service image, a weakness id and a package.
+
+**Who.** `platform.dashboard.read` (0170: `platform_super_admin` and `platform_admin` only), and an admin context
+(`platform.admin.access`). `platform.operations.read` alone (operations admins, security auditors) is refused 403
+`PERMISSION_DENIED`. Every read is audited (`admin.operations.security-findings.read.request`, by the global
+interceptor; denials by the guard); no weakness id goes into the audit details. `Cache-Control: no-store`.
+
+**Source.** One object, `OPS_HEALTH_RESCAN_REPORT_KEY` (default `reports/latest.json`), in
+`OPS_HEALTH_RESCAN_REPORT_BUCKET` (default `hid-production-rescan-reports-<account>-<region>`, as Terraform names
+it), read with `ExpectedBucketOwner` set to the task's own account. The daily rescan writes it last, after that
+run's dated `findings.json`, `report.md` and evidence (which only the owner opens, in the AWS console), with its
+write-only role; identity-api's task role may read that one object and nothing else in the bucket (Terraform
+`rescan-findings-read`). Its schema is `hid.daily-image-rescan-findings/v1`. Both settings are optional and never
+block a boot. The object is read once per 5 minutes at most (an unavailable answer is not kept), within a 10-second
+deadline, and refused above 2 MB.
+
+```json
+{
+  "state": "ok",
+  "data": {
+    "generatedAt": "2026-12-07T04:10:00.000Z", "status": "findings", "stale": false,
+    "grypeDbBuilt": "2026-12-07T00:00:00.000Z", "approvalsExpireAt": "2027-01-02",
+    "counts": { "scanned": 13, "notScanned": 1, "high": 1, "critical": 1 },
+    "services": [
+      { "service": "identity-api", "scanned": true, "notScannedCode": null, "revision": "0123456789ab" },
+      { "service": "workload-token-agent", "scanned": false, "notScannedCode": "ECR_PULL_REFUSED", "revision": null }
+    ],
+    "findings": [
+      { "service": "gateway", "id": "CVE-0000-0002", "severity": "Critical", "package": "example-ssl", "packageType": "deb",
+        "installed": "3.0.0-1", "fixedIn": [], "fixState": "not-fixed", "reasonCode": "CRITICAL_NOT_ADMITTED",
+        "advisoryUrl": null },
+      { "service": "identity-api", "id": "CVE-0000-0001", "severity": "High", "package": "example-lib", "packageType": "npm",
+        "installed": "1.0.0", "fixedIn": ["1.0.1"], "fixState": "fixed", "reasonCode": "NOT_ASSESSED",
+        "advisoryUrl": "https://nvd.nist.gov/vuln/detail/CVE-0000-0001" }
+    ],
+    "truncated": false, "totalFindings": 2
+  }
+}
+```
+
+The report is checked strictly, and anything out of shape makes the whole answer `INVALID_REPORT` (no row of
+security data is dropped quietly; the OPS-1 `securityScan` card still shows the counts): `status` is `clean`,
+`findings` or `incomplete`; `generatedAt` (and `grypeDbBuilt` when not null) an ISO instant; `approvalsExpireAt` null
+or a date (answered `YYYY-MM-DD`); the four counts non-negative safe integers; `service` one of the 14 images the
+rescan judges (the 12 release components, `database-migration` and `workload-token-agent`); `id` a CVE, a GitHub
+advisory id or another tracker's `PREFIX-...` id; `severity` `Critical` or `High`; `package` (at most 214
+characters), `installed` and each of at most 10 `fixedIn` versions (at most 128) plain text with no control
+characters; `revision` 12 lower-case hex characters or null. `fixState` is `fixed`, `not-fixed`, `wont-fix` or
+`unknown`, and `reasonCode` (`CRITICAL_NOT_ADMITTED`, `NOT_ASSESSED`, `ASSESSMENT_EXPIRED`, `ASSESSMENT_REFUSED`,
+`VEX_NOT_APPLIED`, `GATEWAY_VEX_MISSING`, `GATEWAY_VEX_UNUSABLE`, `VEX_NOT_APPROVED`, `VEX_REFUSED`) and
+`notScannedCode` (`ECR_PULL_REFUSED`, `IMAGE_NOT_FOUND`, `NOT_DIGEST_PINNED`, `NOT_ARM64`, `NO_REVISION_LABEL`,
+`DISTRO_UNKNOWN`, `GRYPE_INCOMPLETE`, `RUNNER_DISK_FULL`, `SCAN_FAILED`) come from their lists: any other value is
+answered as `unknown` / `UNKNOWN`, never passed through. `advisoryUrl` is kept only over https on nvd.nist.gov,
+github.com/advisories/, security-tracker.debian.org, ubuntu.com/security/, security.alpinelinux.org or osv.dev,
+else null. Never answered: digests, image or registry names, task definitions, ARNs, the bucket, run ids or raw tool
+text.
+
+Rows are sorted Critical first, then by service, then by id, and at most 500 are answered: `truncated` is true when
+rows were left out here or by the writer (which keeps at most 1,000), and `totalFindings` is the report's total.
+`stale` is true when `generatedAt` is more than 36 hours old (as OPS-1's `missed`); the list is still answered.
+
+Fixed reasons (`{"state":"unavailable","reason":...}`, HTTP 200): `NOT_CONFIGURED` (no bucket setting and no
+region), `NOT_FOUND` (no such bucket or object), `AWS_ACCESS_DENIED`, `AWS_THROTTLED`, `AWS_CREDENTIALS_UNAVAILABLE`,
+`TIMEOUT`, `INVALID_REPORT`, `UPSTREAM_UNAVAILABLE`. The task role has no `s3:ListBucket` on the bucket, so S3
+answers a missing `reports/latest.json` with 403: before the first report is saved, as before the grant is applied,
+the reason is `AWS_ACCESS_DENIED`, not `NOT_FOUND`.

@@ -19,6 +19,7 @@ import { AdminActivityService } from './dashboard/activity.service';
 import { AdminDashboardController } from './dashboard/admin-dashboard.controller';
 import { OperationsAwsClients } from './dashboard/operations-aws';
 import { PublicSiteVisits } from './dashboard/public-site-visits';
+import { SecurityFindingsService } from './dashboard/security-findings.service';
 import { SystemHealthService } from './dashboard/system-health.service';
 
 @Module({
@@ -28,9 +29,11 @@ import { SystemHealthService } from './dashboard/system-health.service';
     AdminOrderRouteReadsController, AdminOrderRouteCommandsController,
     // OCR page allowance and monthly use per facility (migration 0107).
     AdminOcrUsageController,
-    // The super admin's dashboard figures: System health and activity (0170, monitoring plan of 3 December 2026).
+    // The super admin's dashboard figures: System health, activity (0170, monitoring plan of 3 December 2026) and the
+    // security scan findings (the daily rescan's private report, owner decision of 7 December 2026).
     AdminDashboardController],
   providers: [AdminService, AdminOperationsService, PricingService, IntegrationAdminService, AdminOrderRoutesService,
-    AdminOcrUsageService, OperationsAwsClients, PublicSiteVisits, SystemHealthService, AdminActivityService],
+    AdminOcrUsageService, OperationsAwsClients, PublicSiteVisits, SystemHealthService, AdminActivityService,
+    SecurityFindingsService],
 })
 export class AdminModule {}

@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req } from '@nestjs/common';
+import { Controller, Get, Header, Query, Req } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsIn } from 'class-validator';
 import { AuditAction, FacilityOptional, RequirePermissions } from '../../common/decorators';
@@ -6,6 +6,7 @@ import type { HidRequest } from '../../common/request-context';
 import { IsOptionalButNotNull } from '../../common/validation';
 import { requireAdminContext } from '../admin-context';
 import { ACTIVITY_PERIODS, AdminActivityService, type ActivityPeriod } from './activity.service';
+import { SecurityFindingsService } from './security-findings.service';
 import { SystemHealthService } from './system-health.service';
 
 /**
@@ -26,13 +27,27 @@ export class ActivityQueryDto {
 @Controller('admin')
 @FacilityOptional()
 export class AdminDashboardController {
-  constructor(private readonly health: SystemHealthService, private readonly activity: AdminActivityService) {}
+  constructor(private readonly health: SystemHealthService, private readonly activity: AdminActivityService,
+    private readonly securityFindings: SecurityFindingsService) {}
 
   @Get('operations/health')
   @RequirePermissions(DASHBOARD_PERMISSION)
   @AuditAction('admin.operations.health.read.request')
   systemHealth(@Req() request: HidRequest) {
     return this.health.health(requireAdminContext(request));
+  }
+
+  /**
+   * The daily image rescan's latest findings, one row each (OPS-2): the only admin route that answers per-finding rows.
+   * Never cached by a browser or proxy.
+   */
+  @Get('operations/security-findings')
+  @RequirePermissions(DASHBOARD_PERMISSION)
+  @AuditAction('admin.operations.security-findings.read.request')
+  @Header('Cache-Control', 'no-store')
+  securityScanFindings(@Req() request: HidRequest) {
+    requireAdminContext(request);
+    return this.securityFindings.findings();
   }
 
   @Get('overview/activity')

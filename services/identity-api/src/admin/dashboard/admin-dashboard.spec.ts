@@ -1,7 +1,8 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
-import { ValidationPipe, type ArgumentMetadata } from '@nestjs/common';
+import { RequestMethod, ValidationPipe, type ArgumentMetadata } from '@nestjs/common';
+import { HEADERS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { AUDIT_ACTION, REQUIRED_PERMISSIONS } from '../../common/decorators';
-import type { PlatformAdminContext } from '../../common/request-context';
+import type { HidRequest, PlatformAdminContext } from '../../common/request-context';
 import type { DatabaseService } from '../../database/database.service';
 import { AdminController } from '../admin.controller';
 import { AdminActivityService } from './activity.service';
@@ -22,6 +23,27 @@ describe('AdminDashboardController gate', () => {
     expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, handler)).toEqual(['platform.dashboard.read']);
     expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, handler)).not.toContain('platform.operations.read');
     expect(Reflect.getMetadata(AUDIT_ACTION, handler)).toMatch(/^admin\.(operations\.health|overview\.activity)\.read\.request$/);
+  });
+
+  it('securityScanFindings needs platform.dashboard.read, has its own audit action and is never cached', () => {
+    const handler = AdminDashboardController.prototype.securityScanFindings;
+    expect(Reflect.getMetadata(REQUIRED_PERMISSIONS, handler)).toEqual(['platform.dashboard.read']);
+    expect(Reflect.getMetadata(AUDIT_ACTION, handler)).toMatch(/^admin\.operations\.security-findings\.read\.request$/);
+    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe('operations/security-findings');
+    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.GET);
+    expect(Reflect.getMetadata(HEADERS_METADATA, handler)).toEqual([{ name: 'Cache-Control', value: 'no-store' }]);
+  });
+
+  it('answers the findings only for an admin context, from the findings service', async () => {
+    const findings = { findings: jest.fn(async () => ({ state: 'unavailable', reason: 'NOT_FOUND' })) };
+    const controller = new AdminDashboardController({} as never, {} as never, findings as never);
+    const request = (platformPermissions: string[]) => ({ correlationId: 'findings-correlation-0001',
+      actor: { kind: 'staff', platformPermissions }, header: () => undefined }) as unknown as HidRequest;
+    await expect(controller.securityScanFindings(request(['platform.admin.access', 'platform.dashboard.read'])))
+      .resolves.toEqual({ state: 'unavailable', reason: 'NOT_FOUND' });
+    expect(() => controller.securityScanFindings(request(['platform.dashboard.read']))).toThrow(
+      expect.objectContaining({ status: 403 }));
+    expect(findings.findings).toHaveBeenCalledTimes(1);
   });
 
   it('leaves the existing operations routes on platform.operations.read', () => {

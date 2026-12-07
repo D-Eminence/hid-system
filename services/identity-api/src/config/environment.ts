@@ -295,6 +295,13 @@ const environmentSchema = z.object({
   OPS_HEALTH_RELEASE_BUCKET: optionalString,
   OPS_HEALTH_RELEASE_PREFIX: z.preprocess(emptyToUndefined, z.string().trim().default('production/releases/')),
   OPS_HEALTH_BUDGET_NAME: optionalString,
+  // The admin's security scan findings (GET /admin/operations/security-findings):
+  // the private report bucket the daily image rescan writes (default
+  // hid-production-rescan-reports-<account>-<region>, as Terraform names it)
+  // and the one object identity-api may read in it. Optional: unset or
+  // unusable, the findings list says it cannot be read.
+  OPS_HEALTH_RESCAN_REPORT_BUCKET: optionalString,
+  OPS_HEALTH_RESCAN_REPORT_KEY: z.preprocess(emptyToUndefined, z.string().trim().default('reports/latest.json')),
   // Public-site visits (Cloudflare Web Analytics for healthidentitydirectory.com
   // only): the account and site tags (not secret, from Terraform) and an API
   // token with Account Analytics Read only (Secrets Manager

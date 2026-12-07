@@ -16,7 +16,9 @@ const ACCESS_DENIED = new Set(['AccessDeniedException', 'AccessDenied', 'Unautho
   'UnrecognizedClientException', 'ExpiredTokenException', 'InvalidClientTokenId', 'NotAuthorized']);
 const NOT_FOUND = new Set(['ParameterNotFound', 'NoSuchKey', 'NoSuchBucket', 'NotFoundException', 'ResourceNotFoundException',
   'ClusterNotFoundException']);
-const THROTTLED = new Set(['ThrottlingException', 'Throttling', 'TooManyRequestsException', 'LimitExceededException']);
+// S3 says SlowDown.
+const THROTTLED = new Set(['ThrottlingException', 'Throttling', 'TooManyRequestsException', 'LimitExceededException',
+  'SlowDown']);
 const TIMEOUT = new Set(['AbortError', 'TimeoutError', 'RequestTimeout', 'RequestTimeoutException']);
 
 /** The fixed code for a failed read: never the upstream message, which can name ARNs or accounts. */

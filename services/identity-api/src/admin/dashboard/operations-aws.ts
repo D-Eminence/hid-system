@@ -19,7 +19,8 @@ export interface CommandClient {
  * abnormality codes; it cannot be scoped to a resource), DescribeServices,
  * GetParameter on the rescan parameter, ListBucket and GetObject on the
  * release receipts, ListBackupJobs and ViewBudget (Terraform
- * operations-health-read). No CloudWatch Logs call is made. STS
+ * operations-health-read), and GetObject on the rescan report's
+ * reports/latest.json alone (rescan-findings-read). No CloudWatch Logs call is made. STS
  * GetCallerIdentity needs no grant. Each call is tried at most twice and
  * times out after 3 seconds; every System health card also aborts its
  * calls at its own deadline.
