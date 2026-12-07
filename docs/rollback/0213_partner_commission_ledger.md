@@ -17,7 +17,8 @@ wrote (`audit.events` is append-only) and the `partner.commands` rows: a replay 
 The undo refuses while any of the five tables holds a row (QA rows count too), unless the transaction first names the
 export's sha256 (`hid.undo_export_sha256`, 64 lower-case hex characters, as `sha256sum` prints it) and where the owner
 approved the undo in writing (`hid.undo_owner_approval`, not blank). Its first statement after the lock checks this,
-before anything is dropped.
+before anything is dropped. The ledger suite (`partner-ledger-migration.integration.sql`) runs a copy of that statement
+with no row, one row and many rows: change the copy with the statement.
 
 ## The lock
 
