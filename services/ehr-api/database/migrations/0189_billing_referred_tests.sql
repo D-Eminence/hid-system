@@ -70,58 +70,62 @@
 --   round). For an HMO payer, pay-before is lifted only once an HMO cover is
 --   recorded on the bill: a typed member reference alone never lifts it. In
 --   every other case it applies as today. Stat, urgent and asap never wait in
---   any case."), for lab work items only:
---   - The referring facility: a lab test referred here whose bill names as
---     payer the facility that referred it (the ordering facility of the test's
---     own route) is not held. 0188's bill_payer_put names that payer only from
---     the route of a live referred lab line, never typed. A test the payer did
---     not refer is held as before: an own test, or another facility's referral,
---     on a visit's bill that facility pays (the cashier names the payer of the
---     whole bill, so a payer read from one test's route lifts that test alone,
---     never the visit's own tests; that is what keeps it from being a way
---     round).
---   - An HMO: a lab test whose bill an HMO pays is held until a cover of that
---     HMO stands on the test's own line. BILL-1 records each HMO cover against
---     its bill line (0159's T4, the owner's call of 26 November 2026), so for
---     a test "an HMO cover recorded on the bill" is read as a cover of that
---     test: a cover of another line of the bill (a fee, a medicine, another
---     test, or a line taken off since, its cover left over the bill) never
---     lifts it, so one approval for another service cannot release every test
---     on a visit's bill, tests added later included. A cover stands at status
---     pending_claim (the status every cover is
---     recorded with and keeps until it is cancelled), or claimed or accepted
---     (the statuses 0159's T4 says claims add, which no cover can have until
---     they ship); never cancelled (the facility withdrew it; today's way to
---     record an HMO's refusal) or rejected (the HMO declined it, once claims
---     ship), and no other status a later file adds until it is named here. A
---     cover is recorded with billing.payment.record, the right that takes
---     money (the front desk, cashiers, pharmacists, billing officers and lab
---     staff hold it): POST .../payments, method hmo, at a facility whose
+--   any case."), and her call 4 on medicines (#425, 7 December 2026, on the
+--   review's F5: "Medicines: yes. My call wasn't limited to tests. A medicine
+--   goes ahead once a cover of the payer HMO stands on its own live line, by
+--   the same line rule. The referring-facility rule stays for tests, because a
+--   referral is for a test."). The gate is shared: 0162's collection gate asks
+--   it for a specimen (kind lab, the lab work item), its dispensing hook for a
+--   medicine (kind pharmacy, the pharmacy work item, whose live line is a
+--   pharmacy line). So:
+--   - The referring facility, for lab tests only (a referral is for a test): a
+--     lab test referred here whose bill names as payer the facility that
+--     referred it (the ordering facility of the test's own route) is not held.
+--     0188's bill_payer_put names that payer only from the route of a live
+--     referred lab line, never typed. A test the payer did not refer is held as
+--     before: an own test, or another facility's referral, on a visit's bill
+--     that facility pays (the cashier names the payer of the whole bill, so a
+--     payer read from one test's route lifts that test alone, never the visit's
+--     own tests; that is what keeps it from being a way round).
+--   - An HMO, for a lab test or a medicine alike: a work item whose bill an HMO
+--     pays is held until a cover of that HMO stands on its own line (the work
+--     item's live line, of its kind). BILL-1 records each HMO cover against its
+--     bill line (0159's T4, the owner's call of 26 November 2026), so "an HMO
+--     cover recorded on the bill" is read as a cover of that test or medicine:
+--     a cover of another line of the bill (a fee, another test or medicine, or
+--     a line taken off since, its cover left over the bill, as a reversed
+--     dispensing leaves one) never lifts it, so one approval for another
+--     service cannot release every test and medicine on a visit's bill, those
+--     added later included. A cover stands at status pending_claim (the status
+--     every cover is recorded with and keeps until it is cancelled), or claimed
+--     or accepted (the statuses 0159's T4 says claims add, which no cover can
+--     have until they ship); never cancelled (the facility withdrew it; today's
+--     way to record an HMO's refusal) or rejected (the HMO declined it, once
+--     claims ship), and no other status a later file adds until it is named
+--     here. A cover is recorded with billing.payment.record, the right that
+--     takes money (the front desk, cashiers, pharmacists, billing officers and
+--     lab staff hold it): POST .../payments, method hmo, at a facility whose
 --     payment methods include it, from its HMO list, with the HMO's approval
 --     code and an amount on a line of the bill; audited, listed in HMO
 --     receivables for the claim, and cancelled only by another member with
 --     billing.payment.void. Where payment is taken at the cashier (wherePaid
---     cashier: a saved setting, or with none the default for a facility that
---     is not a standalone pharmacy or laboratory, 0186), a member whose only
---     roles there are pharmacist or lab is refused PAYMENT_AT_CASHIER_ONLY
---     (0160's payment_record) and records no cover. Where it is taken at the
---     counter (a standalone laboratory's default), the lab scientist alone
---     can name the HMO payer and record its cover, with any approval code and
---     any amount from 1 kobo, and so lift pay-before for that test; the cover
---     is then the trail. Whether a cover must also come from another member
---     than the one who named the payer, or leave nothing of the line for the
---     patient to pay, is left for Ola's sign-off (the suite pins today's
---     answer). A cover of another HMO than the payer does not count. The
---     member reference that naming an HMO payer types (0188,
---     billing.bill.create) never lifts it.
---   - Any other payer (the patient), and every pharmacy work item: as 0162's
---     gate holds them. The gate is shared: 0162's dispensing hook asks it for
---     a medicine (kind pharmacy), the collection gate for a specimen (kind
---     lab). Ola's call is about lab tests, so the payer rule reads
---     requested_kind = 'lab'; a medicine on a bill an HMO or a referring
---     facility pays is held as before, which holds no more than 0162 does
---     today, and its clinical way out is unchanged (a deferral, which clinical
---     staff hold).
+--     cashier: a saved setting, or with none the default for a facility that is
+--     not a standalone pharmacy or laboratory, 0186), a member whose only roles
+--     there are pharmacist or lab is refused PAYMENT_AT_CASHIER_ONLY (0160's
+--     payment_record) and records no cover. Where it is taken at the counter (a
+--     standalone laboratory's or pharmacy's default), the lab scientist (or,
+--     for a medicine, the pharmacist) alone can name the HMO payer and record
+--     its cover, with any approval code and any amount from 1 kobo, and so lift
+--     pay-before for that work item; the cover is then the trail. Whether a
+--     cover must also come from another member than the one who named the
+--     payer, or leave nothing of the line for the patient to pay, is left for
+--     Ola's sign-off (the suite pins today's answer). A cover of another HMO
+--     than the payer does not count. The member reference that naming an HMO
+--     payer types (0188, billing.bill.create) never lifts it.
+--   - Any other payer (the patient), and a medicine on a bill the referring
+--     facility pays: as 0162's gate holds them. A medicine with no cover of the
+--     payer HMO on its own line is held as before too, and its clinical way out
+--     is unchanged (a deferral, which clinical staff hold).
 -- - "While the referral is open" is the route's read window (0086's H6/H7):
 --   accepted, completed or cancelled, before its access_ends_at, the window in
 --   which lab-api's own cards show the patient (less the member's own receive
@@ -215,13 +219,13 @@
 --    when it is the test's own; a visit's bill is not.
 -- R9 commercial.pay_before_refusal(uuid, text, uuid) (0162's body): null
 --    (goes ahead) for a lab work item referred here whose route's priority is
---    not routine, before the bill is read; and, for a lab work item whose
---    bill would hold it, null when the bill's payer is the referring facility
---    of the test's own route (its ordering facility), or an HMO with a cover
---    of that HMO on the test's own live line whose status is pending_claim,
---    claimed or accepted. Every other case, and every pharmacy work item, as
---    0162 made it. Two edits: the priority before the bill is read, the payer
---    just before the amount due is.
+--    not routine, before the bill is read; and, for a work item whose bill
+--    would hold it, null when the bill's payer is the referring facility of a
+--    lab work item's own route (its ordering facility), or an HMO with a cover
+--    of that HMO, at status pending_claim, claimed or accepted, on the work
+--    item's own live line (a lab test's lab line, a medicine's pharmacy line).
+--    Every other case as 0162 made it. Two edits: the priority before the bill
+--    is read, the payer just before the amount due is.
 -- R3-R9 are made as 0157 makes its role functions and 0186 and 0188 their
 -- bodies: each is recreated from its current definition (pg_get_functiondef)
 -- with the edits in step 3 and nothing else, each md5 pinned before and after.
@@ -279,11 +283,11 @@
 -- applied (the state it ships on; fictional data), ten runs with a superuser
 -- applier and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh
 -- copy: the whole file, from its first statement to commit (the hold is that
--- less the moment before the lock attempt), took 34.1-36.9 ms and
--- 30.8-40.2 ms (measured again with the payer rule reading the test's own
--- line; with the bill-wide rule 29.4-36.5 ms and 30.1-33.8 ms). The gate's
--- payer rule adds no lock: its reads of the HMO covers, the bill lines and
--- the order routes run when it is called, not when it is made. What R6 adds
+-- less the moment before the lock attempt), took 32.0-37.0 ms and
+-- 33.4-36.9 ms (measured again with the payer rule for medicines too, Ola's
+-- call 4; with it for lab tests only, 34.1-36.9 ms and 30.8-40.2 ms). The
+-- gate's payer rule adds no lock: its reads of the HMO covers, the bill lines
+-- and the order routes run when it is called, not when it is made. What R6 adds
 -- to outstanding (finding the withheld bills), on a copy with 5,000 open lab
 -- bills at one facility, each with a lab line and no
 -- referral, took 53.0-53.9 ms (three runs, about 10 microseconds a bill); a
@@ -322,8 +326,10 @@
 -- old bill_create would answer 400 (the patient). The gate's refusals are
 -- the same two (PAYMENT_REQUIRED, PAYMENT_PENDING_CHECK), so lab-api's and
 -- pharmacy-api's handling of them does not change; they come for fewer lab
--- tests. With pay-before off (COMMERCIAL_PAY_BEFORE_ENABLED, until BILL-3 is
--- signed) the gate changes nothing today.
+-- tests and medicines (a medicine whose bill an HMO pays dispenses once that
+-- HMO's cover is on its line). With pay-before off
+-- (COMMERCIAL_PAY_BEFORE_ENABLED, until BILL-3 is signed) the gate changes
+-- nothing today.
 --
 -- Undo (owner-signed, one transaction, as the owner of schema commercial; no
 -- row to undo). Every lock first, NOWAIT, as step 0 takes them; the edits are
@@ -462,31 +468,32 @@
 --     end if;
 --     select bill_row.* into bill from commercial.bill_lines line
 --   $now$, '1'],
---       -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover of the test
---       -- stands.
+--       -- R9 pay_before_refusal: who pays: the referring facility, for a test it referred; an HMO, for a test or a
+--       -- medicine, once its cover stands on that work item's own line.
 --       array['commercial.pay_before_refusal(uuid,text,uuid)',
 --         $was$  if bill.due_kobo > 0 then
 --       return 'PAYMENT_REQUIRED';
 --     end if;
 --   $was$,
---         $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
---     -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
---     -- pays is held until a cover of that HMO stands on the test's own line (pending claim, or claimed or accepted once
---     -- claims ship; never cancelled or rejected): a typed member reference alone never lifts it, nor a cover of another
---     -- line (BILL-1 records each cover against its line). Any other payer, and pharmacy, as before.
---     if requested_kind = 'lab'
---        and ((bill.payer_kind = 'referring_facility'
---              and exists (select 1 from ehr.order_routes route
---                           where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
---                             and route.receiving_facility_id = requested_facility
---                             and route.ordering_facility_id = bill.payer_facility_id))
---             or (bill.payer_kind = 'hmo'
---                 and exists (select 1 from commercial.hmo_covers cover
---                               join commercial.bill_lines covered on covered.id = cover.bill_line_id
---                              where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
---                                and cover.status in ('pending_claim', 'claimed', 'accepted')
---                                and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
---                                and not covered.cancelled))) then
+--         $now$  -- Who pays (Ola's calls on pay-before and the payer): a test whose bill the facility that referred it
+--     -- pays is not held (that payer is read from the test's route, never typed; a referral is for a test, so lab work
+--     -- only); a test or a medicine whose bill an HMO pays is held until a cover of that HMO stands on the work item's
+--     -- own live line, of its kind (pending claim, or claimed or accepted once claims ship; never cancelled or
+--     -- rejected): a typed member reference alone never lifts it, nor a cover of another line (BILL-1 records each
+--     -- cover against its line). Any other payer as before.
+--     if (requested_kind = 'lab'
+--         and bill.payer_kind = 'referring_facility'
+--         and exists (select 1 from ehr.order_routes route
+--                      where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+--                        and route.receiving_facility_id = requested_facility
+--                        and route.ordering_facility_id = bill.payer_facility_id))
+--        or (bill.payer_kind = 'hmo'
+--            and exists (select 1 from commercial.hmo_covers cover
+--                          join commercial.bill_lines covered on covered.id = cover.bill_line_id
+--                         where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+--                           and cover.status in ('pending_claim', 'claimed', 'accepted')
+--                           and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
+--                           and not covered.cancelled)) then
 --       return null;
 --     end if;
 --     if bill.due_kobo > 0 then
@@ -722,7 +729,7 @@ begin
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
       ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e', 'plpgsql', 'v', true),
-      ('commercial.pay_before_refusal(uuid,text,uuid)', '12ffdbd43833e824ee8be469c9e3a552', 'plpgsql', 'v', false)
+      ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865', 'plpgsql', 'v', false)
     ) expected(signature, body_md5, language_name, volatility, definer)
    where not exists (select 1 from pg_proc proc
                       where proc.oid = to_regprocedure(expected.signature)
@@ -882,7 +889,7 @@ begin
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
                   ('commercial.hook_lab_work_item()', '1ef7fc74a525b9283f670bda5496f42e'),
-                  ('commercial.pay_before_refusal(uuid,text,uuid)', '12ffdbd43833e824ee8be469c9e3a552')) made(signature, body_md5)
+                  ('commercial.pay_before_refusal(uuid,text,uuid)', 'd8aeaf1c5dab40f4d55f734bb2773865')) made(signature, body_md5)
                  where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(made.signature))
                        = made.body_md5) then
     mismatch := pg_temp.billing_referred_0189_differs();
@@ -1316,31 +1323,32 @@ $was$,
   end if;
   select bill_row.* into bill from commercial.bill_lines line
 $now$, '1'],
-    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover of the test
-    -- stands.
+    -- R9 pay_before_refusal: who pays: the referring facility, for a test it referred; an HMO, for a test or a
+    -- medicine, once its cover stands on that work item's own line.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$  if bill.due_kobo > 0 then
     return 'PAYMENT_REQUIRED';
   end if;
 $was$,
-      $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
-  -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
-  -- pays is held until a cover of that HMO stands on the test's own line (pending claim, or claimed or accepted once
-  -- claims ship; never cancelled or rejected): a typed member reference alone never lifts it, nor a cover of another
-  -- line (BILL-1 records each cover against its line). Any other payer, and pharmacy, as before.
-  if requested_kind = 'lab'
-     and ((bill.payer_kind = 'referring_facility'
-           and exists (select 1 from ehr.order_routes route
-                        where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
-                          and route.receiving_facility_id = requested_facility
-                          and route.ordering_facility_id = bill.payer_facility_id))
-          or (bill.payer_kind = 'hmo'
-              and exists (select 1 from commercial.hmo_covers cover
-                            join commercial.bill_lines covered on covered.id = cover.bill_line_id
-                           where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
-                             and cover.status in ('pending_claim', 'claimed', 'accepted')
-                             and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
-                             and not covered.cancelled))) then
+      $now$  -- Who pays (Ola's calls on pay-before and the payer): a test whose bill the facility that referred it
+  -- pays is not held (that payer is read from the test's route, never typed; a referral is for a test, so lab work
+  -- only); a test or a medicine whose bill an HMO pays is held until a cover of that HMO stands on the work item's
+  -- own live line, of its kind (pending claim, or claimed or accepted once claims ship; never cancelled or
+  -- rejected): a typed member reference alone never lifts it, nor a cover of another line (BILL-1 records each
+  -- cover against its line). Any other payer as before.
+  if (requested_kind = 'lab'
+      and bill.payer_kind = 'referring_facility'
+      and exists (select 1 from ehr.order_routes route
+                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                     and route.receiving_facility_id = requested_facility
+                     and route.ordering_facility_id = bill.payer_facility_id))
+     or (bill.payer_kind = 'hmo'
+         and exists (select 1 from commercial.hmo_covers cover
+                       join commercial.bill_lines covered on covered.id = cover.bill_line_id
+                      where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+                        and cover.status in ('pending_claim', 'claimed', 'accepted')
+                        and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
+                        and not covered.cancelled)) then
     return null;
   end if;
   if bill.due_kobo > 0 then
@@ -1406,8 +1414,9 @@ begin
   end if;
   raise notice using message = '0189: a test referred here is billed per test at a facility that uses billing; one '
     || 'marked other than routine is deferred and never waits for payment; pay-before does not hold a lab test the '
-    || 'facility that referred it pays, nor one an HMO pays once that HMO''s cover of it is recorded; a lab work item may '
-    || 'be a bill''s basis; and a referred patient''s bill shows the name and Health ID only while the referral is open.';
+    || 'facility that referred it pays, nor a test or a medicine an HMO pays once that HMO''s cover is recorded on its '
+    || 'own line; a lab work item may be a bill''s basis; and a referred patient''s bill shows the name and Health ID '
+    || 'only while the referral is open.';
 end
 $$;
 drop function pg_temp.billing_referred_0189_differs();

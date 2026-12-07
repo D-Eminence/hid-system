@@ -24,14 +24,16 @@
 --      billed; X, with no settings, bills nothing; a referred test of a patient with a visit open here joins the
 --      visit's bill, and a stat one there does not defer the visit's bill; the referring facility and an HMO can be
 --      named payer (0188's command); pay-before never holds a stat, urgent or asap referred test (deferred or not,
---      whoever pays); for a routine one it reads who pays (Ola's call 2, lab work only): held when the patient pays,
---      not held when the facility that referred it pays (named from its route), while an own test and another
---      facility's referral on a visit's bill that facility pays are held; held when an HMO pays until that HMO's
---      cover stands on the test's own line (pending claim; claimed and accepted, simulated as claims will add them),
---      never on another HMO's cover, a cancelled one, a rejected one or a cover of another line of the bill (a
---      visit's other tests, a medicine, a cover left over the bill); a role without billing.bill.defer cannot lift it by
---      naming an HMO with any reference; a medicine on the same bills is held as before (pharmacy keeps 0162's gate);
---      the basis with the referring facility as payer goes ahead; billing writes no order notice (0168); the
+--      whoever pays); for a routine one it reads who pays (Ola's call 2): held when the patient pays, not held when
+--      the facility that referred it pays (named from its route), while an own test and another facility's referral
+--      on a visit's bill that facility pays are held; held when an HMO pays until that HMO's cover stands on the
+--      test's own line (pending claim; claimed and accepted, simulated as claims will add them), never on another
+--      HMO's cover, a cancelled one, a rejected one or a cover of another line of the bill (a visit's other tests, a
+--      medicine, a cover left over the bill); a role without billing.bill.defer cannot lift it by naming an HMO with
+--      any reference; a medicine (Ola's call 4) by the same line rule: held until the payer HMO's cover stands on its
+--      own live line, never on a cover of the test's line or another medicine's, another HMO's cover, a cancelled one
+--      or one left over its reversed line, and held when the patient or the referring facility pays (a referral is for
+--      a test); the basis with the referring facility as payer goes ahead; billing writes no order notice (0168); the
 --      referral-open rule in every read
 --      (the read, the list and its search, a command's answer, the receipt, outstanding and HMO receivables, the HMO
 --      reference and a cover's approval code, which receivables keep for the claim) once the referral closes, also
@@ -108,7 +110,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
-         || 'gate 12ffdbd43833e824ee8be469c9e3a552' as b189_after \gset
+         || 'gate d8aeaf1c5dab40f4d55f734bb2773865' as b189_after \gset
 select pg_get_userbyid(namespace.nspowner) as b189_owner,
        (select role_row.rolsuper from pg_roles role_row where role_row.oid = namespace.nspowner) as b189_owner_super,
        pg_get_userbyid(namespace.nspowner) = session_user as b189_owner_is_session
@@ -652,11 +654,11 @@ select pg_temp.check_case('C6 another referred test''s bill: paid by an HMO, wit
   pg_temp.ehr('c6b', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)', pg_temp.bill_of(2),
     format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA-REF-77"}', :'b189_hmo'), pg_temp.k('c6b'), pg_temp.h('c6b')))
   || ' ' || (pg_temp.v('c6b')->'payer'->>'kind') || ' ' || (pg_temp.v('c6b')->'payer'->'hmo'->>'reference'));
--- C7. Pay-before for lab (and pharmacy), switched on at L, with a second HMO on its list: it holds a routine referred
--- test (and an own test) the patient pays; who pays is read for lab work only (Ola's call 2 on 0188's open item 1):
--- not when the facility that referred the test pays it (named from the route), and when an HMO pays it, only until
--- that HMO's cover stands on the test's own line. Never a stat one (deferred, or not, whoever pays: the route's
--- priority alone).
+-- C7. Pay-before for lab and pharmacy, switched on at L, with a second HMO on its list: it holds a routine referred
+-- test (and an own test, and a medicine) the patient pays; who pays is read (Ola's call 2 on 0188's open item 1, and
+-- her call 4 on medicines): not when the facility that referred the test pays it (named from the route; tests only),
+-- and when an HMO pays a test or a medicine, only until that HMO's cover stands on its own line. Never a stat
+-- referred test (deferred, or not, whoever pays: the route's priority alone).
 -- The gate is the one the specimen trigger (0162's zz_billing_collect_gate) and the dispensing hook ask, called here as
 -- they call it: as the owner of schema commercial (both are SECURITY DEFINER), in the member's session, so the bills,
 -- their lines and the HMO covers are read under their forced row security (the owner's rows at the session's
@@ -834,9 +836,11 @@ select pg_temp.check_case('C7 the referring facility pays a visit''s bill: the t
                                             pg_temp.work_id(33), pg_temp.work_id(34))) || ' tests on the visit''s bill'
   || ' | ' || pg_temp.gate(18) || ' | ' || pg_temp.gate(31) || ' | ' || pg_temp.gate(32) || ' | ' || pg_temp.gate(33)
   || ' | ' || pg_temp.gate(34));
--- Pharmacy keeps 0162's gate (the payer rule is for lab work only). P3's visit bill (R's routine test, C5) named an
--- HMO's to pay, and a medicine on it and on P5's (a pharmacy work item's line, written as the owner as 0162's pharmacy
--- hook writes one): once the HMO's cover is recorded the lab test goes ahead, and the medicines are held as before.
+-- A medicine on these bills (a pharmacy work item's line, written as the owner as 0162's pharmacy hook writes one), on
+-- P3's visit bill (R's routine test, C5) named an HMO's to pay, and on P5's, which the referring facility pays: once
+-- the HMO's cover is recorded on the test's line the test goes ahead, while the medicine there is still held (Ola's
+-- call 4 reads the same line rule for a medicine: a cover of another line, here the test's, is not its own); the
+-- medicine on P5's bill is held (the referring-facility rule is for tests, because a referral is for a test).
 select pg_temp.ehr('c7:visit3:payer', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
          pg_temp.bill_of(9), format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA-VISIT-3"}', :'b189_hmo'),
          pg_temp.k('c7:visit3:payer'), pg_temp.h('c7:visit3:payer')))
@@ -848,8 +852,8 @@ select pg_temp.ehr('c7:visit3:payer', 12, format('select commercial.bill_payer_s
          pg_temp.bill_of(18), :'b189_fee', 'b189000c-0000-4000-8000-000000000005', 'b1890005-0000-4000-8000-000000000013',
          pg_temp.k('c7:medicine5'), pg_temp.h('c7:medicine5'))) as b189_c7_medicines \gset
 select pg_temp.check_case('C7 an HMO pays a visit''s bill: before its cover the routine lab test and a medicine are held; '
-  || 'once its cover is recorded the test goes ahead, while the medicine is held as before, and so is one on the bill '
-  || 'the referring facility pays (pharmacy keeps 0162''s gate)',
+  || 'once its cover is recorded on the test''s line the test goes ahead, while the medicine is still held (a cover of '
+  || 'another line, the test''s), and so is one on the bill the referring facility pays (a referral is for a test)',
   'ok hmo | ok ok | PAYMENT_REQUIRED PAYMENT_REQUIRED | ok | goes ahead | PAYMENT_REQUIRED | PAYMENT_REQUIRED',
   :'b189_c7_visit3_payer' || ' | ' || :'b189_c7_medicines'
   || ' | ' || pg_temp.gate(9) || ' ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003')
@@ -906,8 +910,7 @@ select pg_temp.check_case('C7 that test''s cover cancelled: held; a 1-kobo cover
   'ok cancelled | PAYMENT_REQUIRED | ok | PAYMENT_REQUIRED | 1 kobo cover over, 1 cover pending | PAYMENT_REQUIRED',
   :'b189_c7_medicine_cover' || ' | ' || :'b189_c7_cover_over');
 -- Who a cover on a line counts for. An own (not referred) routine test on that HMO-paid visit bill goes ahead once the
--- payer HMO's cover is on its own line, as a referred one does, while X's referral there, with none, is held; the
--- medicine on that bill is held even with the payer HMO's cover on its own line (pharmacy keeps 0162's gate); and a
+-- payer HMO's cover is on its own line, as a referred one does, while X's referral there, with none, is held; and a
 -- cover on a test's line does not lift a bill the patient pays (the payer is the patient on every bill a facility
 -- recorded a cover on before 0188). In a savepoint rolled back at once: the later cases read these bills.
 savepoint own_cover;
@@ -916,13 +919,6 @@ select pg_temp.work(35, 3, 'lab', 'lab', 'LAB-RFB', 'Referred malaria smear', 'r
 select :'b189_c7_own_works'
        || ' | ' || pg_temp.cover('c7:w35:cover', 35, :'b189_hmo', 50000, 'APPROVE-OWN-35')
        || ' | ' || pg_temp.gate(35) || ' | ' || pg_temp.gate(36) as b189_c7_own_cover \gset
-select pg_temp.ehr('c7:medicine3:hmo', 13, format($s$select commercial.payment_record(%L, '{"method":"hmo","amountKobo":50000,"hmoId":"%s","reference":"APPROVE-MED-3","billLineId":"%s"}', null, %L, %L)$s$,
-         pg_temp.bill_of(9), :'b189_hmo',
-         (select line.id from commercial.bill_lines line where line.work_item_kind = 'pharmacy'
-             and line.work_item_id = 'b189000c-0000-4000-8000-000000000003' and not line.cancelled),
-         pg_temp.k('c7:medicine3:hmo'), pg_temp.h('c7:medicine3:hmo'))) as b189_c7_medicine_hmo \gset
-select :'b189_c7_medicine_hmo' || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003')
-       as b189_c7_medicine_hmo \gset
 select (select bill.payer_kind from commercial.bills bill where bill.id = pg_temp.bill_of(3))
        || ' | ' || pg_temp.cover('c7:w3:cover', 3, :'b189_hmo', 50000, 'APPROVE-PATIENT-3') as b189_c7_patient_cover \gset
 select :'b189_c7_patient_cover'
@@ -933,11 +929,94 @@ rollback to savepoint own_cover;
 select pg_temp.check_case('C7 an own routine test on the HMO-paid visit bill: goes ahead once the payer HMO''s cover is '
   || 'on its own line, as a referred one does; another facility''s referral there, with no cover, is held',
   'ok ok | ok | goes ahead | PAYMENT_REQUIRED', :'b189_c7_own_cover');
-select pg_temp.check_case('C7 the medicine on that HMO-paid bill, with the payer HMO''s cover on its own line: held as '
-  || 'before (pharmacy keeps 0162''s gate)', 'ok | PAYMENT_REQUIRED', :'b189_c7_medicine_hmo');
 select pg_temp.check_case('C7 the patient pays and an HMO''s cover is on the test''s line: held (only an HMO payer''s own '
   || 'cover lifts it)',
   'patient | ok | 1 cover on its line | PAYMENT_REQUIRED', :'b189_c7_patient_cover');
+-- Medicines (Ola's call 4, on the review's F5: "Medicines: yes. My call wasn't limited to tests. A medicine goes ahead
+-- once a cover of the payer HMO stands on its own live line, by the same line rule. The referring-facility rule stays
+-- for tests, because a referral is for a test."). 0162's dispensing hook asks the gate for a medicine with kind
+-- pharmacy and the pharmacy work item, whose live line is a pharmacy line. On P3's HMO-paid visit bill (the payer HMO's
+-- cover on w9's line, above), for the medicine there: another HMO's cover on its own line does not lift it, and the
+-- payer HMO's does; with the bill named the patient's to pay, that cover does not, and named the HMO's again, it does;
+-- the cover cancelled (as a facility records an HMO's refusal today), held; recorded again, it goes ahead. A second
+-- medicine that joins the bill with no cover of its own is held (the first medicine's cover is not on its line). Then
+-- the first medicine's dispensing is reversed, its line cancelled as 0162's reversal hook cancels it (written as the
+-- owner), which leaves its covers over the bill (the payer HMO's and the other HMO's): the medicine's next line
+-- (written as the owner, as refills will add one line per fill, ORD-12's follow-up; no path writes a second line of a
+-- work item today) is held. On P5's visit bill, which the referring facility pays, the medicine is held, even with an
+-- HMO's cover on its own line. In a savepoint rolled back at once: the later cases read these bills.
+create function pg_temp.medicine_cover(label text, bill uuid, line uuid, hmo text, approval text) returns text
+language sql as $f$
+  select pg_temp.ehr(label, 13, format($s$select commercial.payment_record(%L, '{"method":"hmo","amountKobo":10000,"hmoId":"%s","reference":"%s","billLineId":"%s"}', null, %L, %L)$s$,
+    bill, hmo, approval, line, pg_temp.k(label), pg_temp.h(label)))
+$f$;
+create function pg_temp.medicine_line(label text, bill uuid, work uuid) returns text language sql as $f$
+  select pg_temp.outcome(format('select commercial.bill_line_put(%L, %L, 1, ''pharmacy'', ''pharmacy'', %L, false, null, %L, %L, %L)',
+    bill, pg_temp.v('item:fee')->>'id', work,
+    'b1890005-0000-4000-8000-000000000013', pg_temp.k(label), pg_temp.h(label)))
+$f$;
+savepoint medicine_cover;
+select (select line.id from commercial.bill_lines line where line.work_item_kind = 'pharmacy'
+          and line.work_item_id = 'b189000c-0000-4000-8000-000000000003' and not line.cancelled) as b189_medicine3_line,
+       (select line.id from commercial.bill_lines line where line.work_item_kind = 'pharmacy'
+          and line.work_item_id = 'b189000c-0000-4000-8000-000000000005' and not line.cancelled) as b189_medicine5_line \gset
+select pg_temp.medicine_cover('c7:m3:other', pg_temp.bill_of(9), :'b189_medicine3_line', :'b189_hmo2', 'OTHER-HMO-M3')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003') as b189_c7_m3_other \gset
+select pg_temp.medicine_cover('c7:m3:cover', pg_temp.bill_of(9), :'b189_medicine3_line', :'b189_hmo', 'APPROVE-MED-3')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003') as b189_c7_m3_own \gset
+select pg_temp.ehr('c7:m3:patient', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+         pg_temp.bill_of(9), '{"kind": "patient"}', pg_temp.k('c7:m3:patient'), pg_temp.h('c7:m3:patient')))
+       || ' ' || (pg_temp.v('c7:m3:patient')->'payer'->>'kind')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003')
+       || ' | ' || pg_temp.ehr('c7:m3:hmo-again', 12, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+         pg_temp.bill_of(9), format('{"kind": "hmo", "hmoId": "%s", "reference": "NHIA-VISIT-3"}', :'b189_hmo'),
+         pg_temp.k('c7:m3:hmo-again'), pg_temp.h('c7:m3:hmo-again')))
+       || ' ' || (pg_temp.v('c7:m3:hmo-again')->'payer'->>'kind')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003') as b189_c7_m3_patient \gset
+select (select cover.id from commercial.hmo_covers cover where cover.bill_line_id = :'b189_medicine3_line'
+          and cover.hmo_id = :'b189_hmo'::uuid and cover.status = 'pending_claim') as b189_m3_cover \gset
+select pg_temp.ehr('c7:m3:cancel', 11, format('select commercial.hmo_cover_cancel(%L, %L, %L, null, %L, %L)',
+         pg_temp.bill_of(9), :'b189_m3_cover', 'The HMO declined this cover', pg_temp.k('c7:m3:cancel'),
+         pg_temp.h('c7:m3:cancel')))
+       || ' ' || pg_temp.cover_status(:'b189_m3_cover')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003')
+       || ' | ' || pg_temp.medicine_cover('c7:m3:again', pg_temp.bill_of(9), :'b189_medicine3_line', :'b189_hmo',
+                     'APPROVE-MED-3B')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003') as b189_c7_m3_cancel \gset
+select pg_temp.medicine_line('c7:medicine6', pg_temp.bill_of(9), 'b189000c-0000-4000-8000-000000000006')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000006') as b189_c7_m6 \gset
+update commercial.bill_lines
+   set dispensing_reversed_at = clock_timestamp(), cancelled = true, cancel_reason = 'Dispensing reversed',
+       cancelled_by_membership_id = 'b1890005-0000-4000-8000-000000000013', cancelled_at = clock_timestamp()
+ where id = :'b189_medicine3_line';
+select commercial.bill_recompute(pg_temp.bill_of(9)) \gset b189_ignored_
+select (select count(*) from commercial.hmo_covers cover where cover.bill_line_id = :'b189_medicine3_line'
+          and cover.hmo_id = :'b189_hmo'::uuid and cover.status = 'pending_claim') || ' cover of the payer HMO pending on '
+       || 'the reversed line, ' || (select bill.cover_over_kobo from commercial.bills bill where bill.id = pg_temp.bill_of(9))
+       || ' kobo cover over'
+       || ' | ' || pg_temp.medicine_line('c7:medicine3:next', pg_temp.bill_of(9), 'b189000c-0000-4000-8000-000000000003')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000003') as b189_c7_m3_reversed \gset
+select pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000005')
+       || ' | ' || pg_temp.medicine_cover('c7:m5:cover', pg_temp.bill_of(18), :'b189_medicine5_line', :'b189_hmo',
+                     'APPROVE-MED-5')
+       || ' | ' || pg_temp.medicine_gate('b189000c-0000-4000-8000-000000000005') as b189_c7_m5 \gset
+rollback to savepoint medicine_cover;
+select pg_temp.check_case('C7 a medicine on the HMO-paid visit bill, with another HMO''s cover on its own line: held '
+  || '(only the payer HMO''s cover counts)', 'ok | PAYMENT_REQUIRED', :'b189_c7_m3_other');
+select pg_temp.check_case('C7 that medicine with the payer HMO''s cover on its own live line: goes ahead (Ola''s call 4: '
+  || 'medicines too, by the same line rule)', 'ok | goes ahead', :'b189_c7_m3_own');
+select pg_temp.check_case('C7 the bill named the patient''s to pay, the cover still on the medicine''s line: held; named '
+  || 'the HMO''s again: goes ahead', 'ok patient | PAYMENT_REQUIRED | ok hmo | goes ahead', :'b189_c7_m3_patient');
+select pg_temp.check_case('C7 the medicine''s cover cancelled (the HMO declined it): held; recorded again: goes ahead',
+  'ok cancelled | PAYMENT_REQUIRED | ok | goes ahead', :'b189_c7_m3_cancel');
+select pg_temp.check_case('C7 a second medicine that joins that bill with no cover of its own: held (the first '
+  || 'medicine''s cover is on its own line)', 'ok | PAYMENT_REQUIRED', :'b189_c7_m6');
+select pg_temp.check_case('C7 the medicine''s dispensing reversed, its cover left over the bill: the medicine''s next line '
+  || '(as refills will add one, simulated) is held',
+  '1 cover of the payer HMO pending on the reversed line, 20000 kobo cover over | ok | PAYMENT_REQUIRED',
+  :'b189_c7_m3_reversed');
+select pg_temp.check_case('C7 a medicine on the bill the referring facility pays: held, even with an HMO''s cover on its '
+  || 'own line (the referring-facility rule is for tests)', 'PAYMENT_REQUIRED | ok | PAYMENT_REQUIRED', :'b189_c7_m5');
 -- Who can record the cover that lifts it (billing.payment.record). Where payment is taken at the cashier (L's wherePaid),
 -- the lab scientist, whose only role here is lab, is refused PAYMENT_AT_CASHIER_ONLY, so she cannot lift pay-before
 -- alone: R's routine test for P1 stays held after she names the HMO payer with the reference "ANY". Where it is taken
@@ -1419,31 +1498,32 @@ $was$,
   end if;
   select bill_row.* into bill from commercial.bill_lines line
 $now$, '1'],
-    -- R9 pay_before_refusal: who pays, for lab work only: the referring facility, or an HMO once its cover of the test
-    -- stands.
+    -- R9 pay_before_refusal: who pays: the referring facility, for a test it referred; an HMO, for a test or a
+    -- medicine, once its cover stands on that work item's own line.
     array['commercial.pay_before_refusal(uuid,text,uuid)',
       $was$  if bill.due_kobo > 0 then
     return 'PAYMENT_REQUIRED';
   end if;
 $was$,
-      $now$  -- Who pays, for lab work only (Ola's call on pay-before and the payer): a test whose bill the facility that
-  -- referred it pays is not held (that payer is read from the test's route, never typed); a test whose bill an HMO
-  -- pays is held until a cover of that HMO stands on the test's own line (pending claim, or claimed or accepted once
-  -- claims ship; never cancelled or rejected): a typed member reference alone never lifts it, nor a cover of another
-  -- line (BILL-1 records each cover against its line). Any other payer, and pharmacy, as before.
-  if requested_kind = 'lab'
-     and ((bill.payer_kind = 'referring_facility'
-           and exists (select 1 from ehr.order_routes route
-                        where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
-                          and route.receiving_facility_id = requested_facility
-                          and route.ordering_facility_id = bill.payer_facility_id))
-          or (bill.payer_kind = 'hmo'
-              and exists (select 1 from commercial.hmo_covers cover
-                            join commercial.bill_lines covered on covered.id = cover.bill_line_id
-                           where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
-                             and cover.status in ('pending_claim', 'claimed', 'accepted')
-                             and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
-                             and not covered.cancelled))) then
+      $now$  -- Who pays (Ola's calls on pay-before and the payer): a test whose bill the facility that referred it
+  -- pays is not held (that payer is read from the test's route, never typed; a referral is for a test, so lab work
+  -- only); a test or a medicine whose bill an HMO pays is held until a cover of that HMO stands on the work item's
+  -- own live line, of its kind (pending claim, or claimed or accepted once claims ship; never cancelled or
+  -- rejected): a typed member reference alone never lifts it, nor a cover of another line (BILL-1 records each
+  -- cover against its line). Any other payer as before.
+  if (requested_kind = 'lab'
+      and bill.payer_kind = 'referring_facility'
+      and exists (select 1 from ehr.order_routes route
+                   where route.lab_work_item_id = requested_work and route.kind = 'lab_request'
+                     and route.receiving_facility_id = requested_facility
+                     and route.ordering_facility_id = bill.payer_facility_id))
+     or (bill.payer_kind = 'hmo'
+         and exists (select 1 from commercial.hmo_covers cover
+                       join commercial.bill_lines covered on covered.id = cover.bill_line_id
+                      where cover.bill_id = bill.id and cover.hmo_id = bill.payer_hmo_id
+                        and cover.status in ('pending_claim', 'claimed', 'accepted')
+                        and covered.work_item_kind = requested_kind and covered.work_item_id = requested_work
+                        and not covered.cancelled)) then
     return null;
   end if;
   if bill.due_kobo > 0 then

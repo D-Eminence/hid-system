@@ -786,9 +786,10 @@ file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, 
 **What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
 name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
 receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
-(off until BILL-3 is signed) does not look at the payer in 0188. Ola has ruled on it (#258 7494827894, item 2), for lab
-tests only, and 0189 builds it: a test whose bill the facility that referred it pays is not held, and one whose bill an
-HMO pays is held until that HMO's cover is recorded on the test's own line; a medicine is held as before.
+(off until BILL-3 is signed) does not look at the payer in 0188. Ola has ruled on it (#258 7494827894, item 2; for
+medicines, her call 4 on hid-system#425, 7 December 2026), and 0189 builds it: a test whose bill the facility that
+referred it pays is not held, and a test or a medicine whose bill an HMO pays is held until that HMO's cover is recorded
+on its own line; a medicine on a bill the referring facility pays is held as before.
 
 **Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
 it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
@@ -856,9 +857,10 @@ to be applied again.
 7425928204, on Ola's re-sizing 7426134847, item 4, and her clinical call in 7416009646) makes the performing laboratory
 bill a test another facility referred to it, per test as an own test; defers the bill of a referred test marked
 urgent, asap or stat (`emergency`, by the system: Ola's call 3, 7494827894) and lets pay-before hold routine referred
-tests only; makes pay-before read who pays a lab test (Ola's call 2, 7494827894: not held when the facility that
-referred the test pays it, held when an HMO pays it until that HMO's cover is recorded on the test's own line, a
-medicine as before); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
+tests only; makes pay-before read who pays (Ola's call 2, 7494827894, and her call 4 on medicines, hid-system#425, 7
+December 2026: a lab test is not held when the facility that referred it pays it; a test or a medicine is held when an
+HMO pays it until that HMO's cover is recorded on its own line; a medicine on a bill the referring facility pays is
+held as before); lets a lab work item be a manual bill's basis (`POST /commercial/bills`
 with `"patient": { "labWorkItemId" }`); and withholds a referred patient's name, Health ID, HMO reference and HMO
 cover approval codes from every bill read and list once the referral closes (the bill number and the Health ID's last
 4 only; HMO receivables keep the approval code for the claim). It is two owner-only helpers and
@@ -883,8 +885,9 @@ show "Referred patient" and the Health ID's last 4; outstanding lists them in th
 pay-before on for lab (after BILL-3 is signed), a routine test whose bill the referring facility pays, or an HMO with
 its cover of that test recorded on the test's line (`POST .../payments`, method `hmo`, `billLineId`), is collected
 without waiting for money, while its badge still reads the bill `unpaid`; naming an HMO payer with a member reference
-alone does not release it, nor does a cover of another line. A medicine is held as
-before, whoever pays.
+alone does not release it, nor does a cover of another line. With pay-before on for pharmacy, a medicine whose bill
+an HMO pays is dispensed once that HMO's cover is recorded on the medicine's own line (a cover of a test's line or of
+another medicine's does not release it); on a bill the patient or the referring facility pays it is held as before.
 
 **Before signing (the pre-sign count).** 0189 changes no row; the count is of what its first days touch: the
 referred lab tests accepted in the last 30 days (they stayed "Not billed"; only those at laboratories with payment
