@@ -519,8 +519,11 @@ automatic lines and gates on for its facility.
   for it but DDL on those four (ACCESS EXCLUSIVE); a payment in flight finishes with the old body. Busy, it refuses
   with its own 55P03 (the dry run retries; the apply does not, so run the release again). Its hold was 12-42 ms in
   the measurements in its header.
-- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`); under plain
-  `psql -f` with `ON_ERROR_STOP` it refuses before any change (without it, see the header).
+- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`). Under plain
+  `psql -f` it refuses before any change: with `ON_ERROR_STOP` at its first precondition; without it the steps that
+  make the new function and replace the two bodies refuse in the same words, and the post-check finds the function
+  missing, so nothing outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-counter-default-one-transaction.test.mjs`, against a disposable server).
 - `runtime-grants.sql` has no 0186 block: no grant changes (`commercial.payment_record` keeps the EHR and schema test
   runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0186 uses the release's file as
   it is.

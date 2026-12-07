@@ -15,9 +15,11 @@
 -- number), the transaction marks (hid.m0186_*), the comparison helper's name and
 -- the comment on the new function; outside this file in the ledger,
 -- components.json, the suite billing-counter-default (its \ir path and the
--- messages it expects), dry-run-attempts.test.mjs and the docs. It uses 0126's identity.organization_staff_kinds and
--- Billing's 0158 and 0160 (BILL-1, 0157-0162); nothing 0161-0165 make. The
--- declaration is signed separately.
+-- messages it expects), dry-run-attempts.test.mjs and
+-- billing-counter-default-one-transaction.test.mjs (both find the file by its
+-- name's ending and read the number from it) and the docs. It uses 0126's
+-- identity.organization_staff_kinds and Billing's 0158 and 0160 (BILL-1,
+-- 0157-0162); nothing 0161-0165 make. The declaration is signed separately.
 --
 -- THE GAP. The column default of commercial.payment_settings.where_paid
 -- ('cashier', 0158) is never reached, because the settings save
@@ -183,10 +185,10 @@
 -- 1. Preconditions (55000, or 42501 for the applier; nothing applied):
 --    a. inside one transaction (the mark; under plain psql -f each statement
 --       commits on its own and the mark is gone: "0186: runs only inside one
---       transaction ..."; with ON_ERROR_STOP psql stops there, nothing
---       applied; without it psql goes on, D1 alone commits, step 3 and step 4
---       refuse, and a later run answers "not in the reviewed state": drop D1,
---       which nothing calls yet, and run it again in one transaction);
+--       transaction ..."; with ON_ERROR_STOP psql stops there; without it
+--       psql goes on, steps 2 and 3 check the mark again and refuse with the
+--       same words, and step 4 finds the new function missing, so either way
+--       nothing outside the session's pg_temp is made or changed);
 --       b. 0126, 0158 and 0160 applied; c. not applied
 --       yet: "0186: already applied" only when every comparison of the
 --       helper below holds (the new function and both bodies as this file
@@ -216,7 +218,10 @@
 -- pg_temp.billing_counter_default_0186_differs() names what differs from
 -- what 0186 leaves, or answers null; 1c asks it too. It reads the system
 -- catalogue only.
--- 2. D1, its grants (none) and comment. 3. D2 and D3. No row and no grant.
+-- 2. D1, its grants (none) and comment, in one block that checks the mark
+--    first (the three statements run by EXECUTE as written, so the function
+--    is what a plain CREATE makes). 3. D2 and D3, in one block that checks
+--    the mark first. No row and no grant.
 -- 4. Post-checks (55000): every comparison of the helper; both replaced
 --    functions' ACLs exactly as before the file; and no payment settings row
 --    inserted, updated or deleted while it ran.
@@ -435,7 +440,17 @@ begin
 end
 $$;
 
--- 2. D1: the default for a facility with no settings row.
+-- 2. D1: the default for a facility with no settings row, its grants (none) and comment. One block that checks step 0's
+-- mark first, as step 3 does, so a run outside one transaction makes nothing here; the three statements are the plain
+-- ones, run by EXECUTE, so the function's text (body md5 32b498cb...) is what a plain CREATE gives.
+do $d1$
+begin
+  if coalesce(current_setting('hid.m0186_locked', true), '') <> 'held' then
+    raise exception using errcode = '55000',
+      message = '0186: runs only inside one transaction (the runner, or psql --single-transaction with ON_ERROR_STOP); '
+        || 'nothing applied';
+  end if;
+  execute $create$
 create function commercial.default_where_paid(requested_facility uuid)
 returns text
 language plpgsql
@@ -457,12 +472,13 @@ begin
   end if;
   return 'cashier';
 end
-$$;
-
-revoke all on function commercial.default_where_paid(uuid) from public;
-
-comment on function commercial.default_where_paid(uuid) is
-  '0186 (billing gap 2A; owner answer 3 of 4 December 2026): where a facility with no payment settings row takes money. counter when its organisation''s kinds (identity.organization_staff_kinds, as the sign-in gate reads them) include pharmacy or laboratory and neither hospital nor clinic; otherwise cashier (also with no recorded kind). commercial.settings_json and commercial.payment_record use it only where no row is saved; a saved row always wins. Owner only.';
+$$
+$create$;
+  execute 'revoke all on function commercial.default_where_paid(uuid) from public';
+  execute $comment$comment on function commercial.default_where_paid(uuid) is
+  '0186 (billing gap 2A; owner answer 3 of 4 December 2026): where a facility with no payment settings row takes money. counter when its organisation''s kinds (identity.organization_staff_kinds, as the sign-in gate reads them) include pharmacy or laboratory and neither hospital nor clinic; otherwise cashier (also with no recorded kind). commercial.settings_json and commercial.payment_record use it only where no row is saved; a saved row always wins. Owner only.'$comment$;
+end
+$d1$;
 
 -- 3. D2 and D3: each body from its current definition with one replacement and nothing else (as 0157 makes its role
 -- functions), so the owner, ACL, language, volatility, SECURITY DEFINER and search_path stay as they are.
