@@ -1,6 +1,7 @@
+import { Logger } from '@nestjs/common';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { DomainProblem } from '../../common/problem';
+import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { resetEnvironmentForTests } from '../../config/environment';
 import { LabApiService } from '../../integrations/lab-api.service';
@@ -793,5 +794,73 @@ describe('ORD-6 with LAB_REQUEST_GROUPS_ENABLED off: no new group, stored groups
     const update = statements.find(({ sql }) => /^\s*update ehr\.lab_requests/.test(sql));
     expect(update?.sql.split(/\bwhere\b/)[0]).not.toMatch(/request_group_id/);
     expect(updated).toMatchObject({ requestGroupId: storedGroup });
+  });
+});
+
+/*
+ * The coordinator's ask on hid-system#258 (7489633661): LAB_REQUEST_GROUPS_UNAVAILABLE is the switched-off answer
+ * and nothing else. Unlike ORD-11's service, the group route has no database fallback of its own: the real
+ * ClinicalRepository passes an SQLSTATE it does not know on, and ProblemDetailsFilter answers it 500 INTERNAL_ERROR,
+ * a server problem; a SQLSTATE it knows keeps its code. So no LAB_REQUEST_GROUPS_STORE_UNAVAILABLE is needed.
+ */
+describe('ORD-6: LAB_REQUEST_GROUPS_UNAVAILABLE is only the switched-off answer', () => {
+  /** The status and code ProblemDetailsFilter answers for `error`, as the app answers it. */
+  const answered = (error: unknown): [number, string] => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const response = { status: jest.fn().mockReturnThis(), type: jest.fn().mockReturnThis(),
+      json: jest.fn().mockReturnThis() };
+    const request = { correlationId: 'correlation-123456', method: 'POST',
+      route: { path: '/api/v1/ehr/patients/:patientId/encounters/:encounterId/lab-request-groups' } };
+    new ProblemDetailsFilter().catch(error, { switchToHttp: () => ({ getRequest: () => request,
+      getResponse: () => response }) } as never);
+    const body = response.json.mock.calls[0]?.[0] as { status: number; code: string };
+    return [body.status, body.code];
+  };
+  /** The real ClinicalRepository over a database whose every transaction fails with `error`, or finds no key row. */
+  const over = (error: Error | undefined, enabled: boolean) => {
+    const database = { withTransaction: jest.fn(async (_context: unknown,
+      operation: (client: unknown) => Promise<unknown>, _options?: unknown) => {
+      if (error) throw error;
+      return operation({ query: async () => ({ rows: [], rowCount: 0 }) });
+    }) };
+    const identity = { authorize: jest.fn(async () => ({ allowed: true, breakGlass: false })) };
+    const repository = new ClinicalRepository(database as never, { record: jest.fn(async () => undefined) } as never,
+      identity as never);
+    return { database, identity, labRequests: new LabRequestsService(repository, lab().labApi as never,
+      noRoutes as never, new LabRequestGroups(enabled)) };
+  };
+  const failure = async (labRequests: LabRequestsService): Promise<unknown> => {
+    try {
+      await labRequests.createGroup(context(), patientId, encounterId, group(), key, Date.now());
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected a failure');
+  };
+  const databaseError = (code: string, message: string) => Object.assign(new Error(message), { code });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('off: a new key is still 503 LAB_REQUEST_GROUPS_UNAVAILABLE, with no consent check and nothing written', async () => {
+    const { database, identity, labRequests } = over(undefined, false);
+    expect(answered(await failure(labRequests))).toEqual([503, 'LAB_REQUEST_GROUPS_UNAVAILABLE']);
+    expect(database.withTransaction).toHaveBeenCalledTimes(1);
+    expect(database.withTransaction.mock.calls[0]?.[2]).toEqual({ readOnly: true });
+    expect(identity.authorize).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('an unknown database error (setting on: %s) is passed on and answered 500 INTERNAL_ERROR, never '
+    + 'the switched-off code', async (enabled) => {
+    for (const error of [databaseError('57014', 'canceling statement due to statement timeout'),
+      databaseError('XX000', 'internal error'), new Error('Connection terminated unexpectedly')]) {
+      const thrown = await failure(over(error, enabled).labRequests);
+      expect(thrown).toBe(error);
+      expect(answered(thrown)).toEqual([500, 'INTERNAL_ERROR']);
+    }
+  });
+
+  it('a database error the repository knows keeps its code (23503: 409 INVALID_CLINICAL_REFERENCE)', async () => {
+    const thrown = await failure(over(databaseError('23503', 'insert violates foreign key'), true).labRequests);
+    expect(answered(thrown)).toEqual([409, 'INVALID_CLINICAL_REFERENCE']);
   });
 });
