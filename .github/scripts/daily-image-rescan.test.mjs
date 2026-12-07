@@ -392,6 +392,28 @@ test('the report step writes the dated objects once, then latest, and prints not
   for (const file of ['rescan-findings.json', 'report.tar.gz', 'rescan-status.json']) assert.ok(!existsSync(join(dir, file)), file);
 });
 
+test('the final step names only the private copies this run saved', () => {
+  const job = jobText(workflowText(), 'rescan', 'report');
+  const tail = job.slice(job.indexOf('- name: Fail unless every live image passes'));
+  assert.match(tail, /SAVED: \$\{\{ steps\.report-write\.outcome == 'success' && 'report' \|\| '' \}\}\$\{\{ steps\.upload\.outcome == 'success' && 'artifact' \|\| '' \}\}\n/);
+  const script = stepScript(tail + '\n', '- name: Fail unless every live image passes', '\n\n');
+  const run = (STATUS, SAVED) => {
+    try {
+      return execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
+        { env: { PATH: process.env.PATH, STATUS, SAVED }, encoding: 'utf8' });
+    } catch (error) { return `exit ${error.status}: ${error.stdout}`; }
+  };
+  const report = 'the private findings report in AWS (admin System health page)', artifact = 'the encrypted artifact of this run';
+  assert.equal(run('findings', 'reportartifact'), `exit 1: ::error::Images running in production have High or Critical findings with no approved statement; the details are in ${report} and ${artifact}.\n`);
+  assert.match(run('findings', 'report'), new RegExp(`^exit 1: .*the details are in ${report.replace(/[()]/g, '\\$&')}\\.\\n$`));
+  assert.match(run('findings', 'artifact'), /^exit 1: .*the details are in the encrypted artifact of this run\.\n$/);
+  const neither = run('findings', '');
+  assert.match(neither, /^exit 1: .*no private copy of the details was saved this run; see the warnings above\.\n$/);
+  assert.ok(!neither.includes('AWS (admin'));
+  assert.equal(run('clean', ''), 'No uncovered High or Critical finding in the images checked.\n');
+  assert.match(run('incomplete', 'reportartifact'), /^exit 1: ::error::The rescan did not complete/);
+});
+
 test('approvals expire at the earliest gate-enforced expiry in security/', () => {
   // Fixtures only. This self-test runs first in every production rescan, and no pull request
   // runs it, so it never asserts the committed approval files: a renewal or a removed
@@ -574,6 +596,44 @@ test('the findings record is admin-shaped: fixed codes, no tool text, Critical f
   assert.ok(sized.findings.every(f => f.package.length === 214 && f.installed.length === 128 && f.fixedIn.length === 10));
 });
 
+test('the findings record holds only rows identity-api can read', () => {
+  // identity-api's rules (services/identity-api/src/admin/dashboard/security-findings.service.ts): one row it
+  // cannot read makes the whole report unreadable, and the admin list goes blank.
+  const NOT_PLAIN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+  const readable = (value, max) => typeof value === 'string' && value.length > 0 && value.length <= max && value.trim() === value
+    && !NOT_PLAIN.test(value);
+  const row = (id, extra = {}) => ({ ...finding, id, code: 'NOT_ASSESSED', ...extra });
+  const results = { generated_at: '2026-12-03T00:00:00Z', errors: [], images: [
+    image('ehr-api', [row('CVE-0000-0001', { package: 'libstdc++6', version: '12.2.0-14+deb12u1', fix_versions: ['12.2.0-14+deb12u2'] }),
+      row('CVE-0000-0002', { package: 'libssl3', version: '3.0.15-1~deb12u1', fix_versions: ['3.0.16-1~deb12u1', ' \u0085 '] }),
+      row('CVE-0000-0003', { package: ' zlib1g\u202e\u0000', version: '1.3\t', type: 'not a type', fix_versions: ['\u2066 1.3.1 \u2069'] }),
+      row('GHSA-2222-3333-4444', { type: 'go-module' }),
+      row('CVE-0000-0005', { package: '' }), row('CVE-0000-0006', { version: null }), row('CVE-0000-0007', { package: '\u200e\u0007 ' }),
+      row('not an id'), row(null), row('CVE-0000-0008\n')]),
+    image('Not A Name', [row('CVE-0000-0009')]), image('../gateway', [], 'denied')] };
+  const record = findingsRecord(results);
+  // Debian and C++ versions and names keep their + and ~.
+  assert.deepEqual(record.findings.map(f => [f.id, f.package, f.packageType, f.installed, f.fixedIn]), [
+    ['CVE-0000-0001', 'libstdc++6', 'deb', '12.2.0-14+deb12u1', ['12.2.0-14+deb12u2']],
+    ['CVE-0000-0002', 'libssl3', 'deb', '3.0.15-1~deb12u1', ['3.0.16-1~deb12u1']],
+    // Control and bidirectional characters become spaces and the ends are trimmed; an unknown type is 'unknown'.
+    ['CVE-0000-0003', 'zlib1g', 'unknown', '1.3', ['1.3.1']],
+    ['GHSA-2222-3333-4444', 'zlib1g', 'go-module', '1.3', ['1.3.1']]]);
+  // The rest are counted, so the page says the list is incomplete; report.md lists them.
+  assert.deepEqual([record.totalFindings, record.truncated], [11, true]);
+  // An image without a well-formed name is left out of the services list but still counted.
+  assert.deepEqual(record.services.map(s => s.service), ['ehr-api']);
+  assert.deepEqual([record.counts.scanned, record.counts.notScanned], [2, 1]);
+  for (const f of record.findings) {
+    assert.match(f.id, /^(CVE-\d{4}-\d{4,7}|GHSA(-[23456789cfghjmpqrvwx]{4}){3}|[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9.:_-]{1,48})$/);
+    assert.match(f.packageType, /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/);
+    assert.ok(readable(f.package, 214) && readable(f.installed, 128) && f.fixedIn.every(v => readable(v, 128)), f.id);
+  }
+  // No row is dropped when everything is readable.
+  const clean = findingsRecord({ errors: [], images: [image('ehr-api', [row('CVE-0000-0001')])] });
+  assert.deepEqual([clean.findings.length, clean.totalFindings, clean.truncated], [1, 1, false]);
+});
+
 test('advisory links are kept only for https on the allowlist', () => {
   for (const url of ['https://nvd.nist.gov/vuln/detail/CVE-0000-0001', 'https://github.com/advisories/GHSA-0000-0000-0000',
     'https://security-tracker.debian.org/tracker/CVE-0000-0001', 'https://ubuntu.com/security/CVE-0000-0001',
@@ -657,7 +717,7 @@ test('the public summary and issue carry the status alone', () => {
     assert.ok(!text.includes(secret), secret);
   assert.match(renderPublic(pub), /^<!-- daily-image-rescan status:incomplete findings:[a-f0-9]{16} -->/);
   assert.match(renderPublic(pub), /Not scanned: lab-api: ECR refused the pull/);
-  assert.match(renderPublic(pub), /Details: the private findings report in AWS \(admin System health page\) and the run's encrypted artifact `daily-image-rescan-report-1-1`\./);
+  assert.match(renderPublic(pub), /Details: the private findings report in AWS \(admin System health page\), once it is set up, and the run's encrypted artifact `daily-image-rescan-report-1-1`\./);
   assert.match(renderPublic(publicSummary({ images: [image('ehr-api', [finding])] })), /findings:unkeyed[\s\S]*repository is public[\s\S]*DAILY_RESCAN_REPORT_CERT/);
   assert.match(renderPublic(publicSummary({ images: [image('gateway')] })), /No uncovered High or Critical finding in the images checked/);
 });

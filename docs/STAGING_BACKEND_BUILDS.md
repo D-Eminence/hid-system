@@ -1066,8 +1066,10 @@ repository variable `RESCAN_REPORT_BUCKET` (in production
   type, installed version, fix state and fixed-in versions, a fixed code for why
   it is not covered (for example `NOT_ASSESSED` or `ASSESSMENT_EXPIRED`) and an
   advisory link (https on a short list of advisory sites only, otherwise none).
-  Critical findings come first; at most 1000 rows and 1 MB, with the total. It
-  has no tool error text, image references, full digests, purls or task
+  Critical findings come first; at most 1000 rows and 1 MB, with the total. A
+  finding the admin page could not read (no recognised id, package or installed
+  version) is counted in the total but not listed, so the page says the list is
+  incomplete. It has no tool error text, image references, full digests, purls or task
   definitions; those are in the other two files;
 - `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/report.md`: the report, as in
   the artifact;
@@ -1098,8 +1100,10 @@ Who can read it:
 
 Nothing of the report reaches the public run. The output of every `aws` call is
 discarded, because AWS error text can carry ARNs, keys and the account; the log
-shows only a fixed warning when the save fails. The bucket name, keys and files
-are never printed, and the report job has no AWS access.
+shows only a fixed warning when the save fails. The report's files and their
+contents are never printed, and the report job has no AWS access. The bucket
+name, the KMS key ARN and the account are not secret: they are published here,
+and the save step's environment shows them in the run log.
 
 To turn it on, once Terraform has created the bucket and the grants:
 

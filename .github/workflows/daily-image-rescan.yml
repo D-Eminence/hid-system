@@ -300,8 +300,10 @@ jobs:
       # after all three are in does the findings record replace reports/latest.json, the one
       # object the admin page reads. SSE-KMS with the release key, the bucket owner checked.
       # Every aws call's output is discarded (AWS error text can carry ARNs, keys and the
-      # account), so the log only ever shows the fixed warning. Before the status write, so
-      # a heartbeat means the report was at least attempted; independent of it otherwise.
+      # account), so of the save the log shows only the fixed warning. The bucket name, key
+      # ARN and account are not secret: they are in the docs, and the step's env shows them
+      # in the run log. Before the status write, so a heartbeat means the report was at
+      # least attempted; independent of it otherwise.
       - id: report-write
         name: Save the private findings report to AWS (output not logged)
         if: always() && vars.RESCAN_REPORT_BUCKET != '' && steps.status-role.outcome == 'success' && steps.findings-record.outcome == 'success'
@@ -367,10 +369,18 @@ jobs:
         if: always()
         env:
           STATUS: ${{ steps.publish.outputs.status }}
+          # Where the details went this run: each is skipped or fails while it is not set up.
+          SAVED: ${{ steps.report-write.outcome == 'success' && 'report' || '' }}${{ steps.upload.outcome == 'success' && 'artifact' || '' }}
         run: |
+          case "$SAVED" in
+            reportartifact) details='the details are in the private findings report in AWS (admin System health page) and the encrypted artifact of this run' ;;
+            report) details='the details are in the private findings report in AWS (admin System health page)' ;;
+            artifact) details='the details are in the encrypted artifact of this run' ;;
+            *) details='no private copy of the details was saved this run; see the warnings above' ;;
+          esac
           case "$STATUS" in
             clean) echo 'No uncovered High or Critical finding in the images checked.' ;;
-            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the private findings report in AWS (admin System health page) and the encrypted artifact of this run.'; exit 1 ;;
+            findings) echo "::error::Images running in production have High or Critical findings with no approved statement; $details."; exit 1 ;;
             *) echo '::error::The rescan did not complete, so it gives no assurance; see the run summary.'; exit 1 ;;
           esac
 

@@ -346,8 +346,13 @@ export function advisoryUrl(value) {
   return url.href;
 }
 
-// Plain text of at most max characters, or null.
-const plain = (value, max) => typeof value === 'string' && value ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, max) : null;
+// Plain text of at most max characters, or null: control and bidirectional formatting
+// characters become spaces, then the ends are trimmed, as identity-api requires.
+const NOT_PLAIN = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
+const plain = (value, max) => (typeof value === 'string' ? value.replace(NOT_PLAIN, ' ').slice(0, max).trim() || null : null);
+// What identity-api accepts as a finding's id and package type (security-findings.service.ts).
+const WEAKNESS_ID = /^(CVE-\d{4}-\d{4,7}|GHSA(-[23456789cfghjmpqrvwx]{4}){3}|[A-Z][A-Z0-9]{1,15}-[A-Za-z0-9.:_-]{1,48})$/;
+const PACKAGE_TYPE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
 const hexPrefix = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value.match(pattern)[1].slice(0, 12) : null);
 const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 
@@ -356,24 +361,32 @@ export function findingsRecord(results, { runId = null, runAttempt = null, appro
   const record = statusRecord(results, { approvalsExpireAt: expires, now });
   const r = results && typeof results === 'object' && !Array.isArray(results) ? results : {};
   const images = Array.isArray(r.images) ? r.images.filter(i => i && typeof i === 'object') : [];
-  const service = i => (NAME.test(i.component ?? '') ? i.component : 'unknown');
-  const services = images.map(i => ({ service: service(i),
+  // identity-api refuses the whole record for one unreadable row, so an image without a
+  // well-formed name is left out of the lists (it is still in the counts and report.md).
+  const named = images.filter(i => NAME.test(i.component ?? ''));
+  const services = named.map(i => ({ service: i.component,
     assessedAs: NAME.test(i.assessed_as ?? '') && i.assessed_as !== i.component ? i.assessed_as : null,
     scanned: !i.error, notScannedCode: i.error ? notScannedCode(i.error) : null,
     revision: hexPrefix(i.revision, /^([a-f0-9]{40})$/), digestPrefix: hexPrefix(i.digest, /^sha256:([a-f0-9]{64})$/),
     rawHighCritical: i.error ? null : count(i.raw_high_critical) }));
   // Each component, CVE, package and version once, as the status record counts them.
   const seen = new Set(), rows = [];
+  // Rows identity-api could not read (no id it recognises, no package or version) are left
+  // out of the list but counted in totalFindings, so the page says the list is incomplete;
+  // report.md lists them.
+  let unreadable = 0;
   for (const i of images.filter(i => !i.error)) {
     for (const f of (Array.isArray(i.uncovered) ? i.uncovered : []).filter(f => SEVERE.has(f?.severity))) {
-      const id = [service(i), f.id, f.package, f.version].join('\n');
+      const id = [i.component, f.id, f.package, f.version].join('\n');
       if (seen.has(id)) continue;
       seen.add(id);
-      rows.push({ service: service(i), id: plain(f.id, 64), severity: f.severity, package: plain(f.package, 214),
-        packageType: plain(f.type, 32), installed: plain(f.version, 128),
+      const row = { service: i.component, id: WEAKNESS_ID.test(f.id ?? '') ? f.id : null, severity: f.severity, package: plain(f.package, 214),
+        packageType: PACKAGE_TYPE.test(f.type ?? '') ? f.type : 'unknown', installed: plain(f.version, 128),
         fixState: FIX_STATES.has(f.fix_state) ? f.fix_state : 'unknown',
         fixedIn: (Array.isArray(f.fix_versions) ? f.fix_versions : []).map(v => plain(v, 128)).filter(Boolean).slice(0, 10),
-        reasonCode: REASON_CODES.includes(f.code) ? f.code : 'UNKNOWN', advisoryUrl: advisoryUrl(f.url) });
+        reasonCode: REASON_CODES.includes(f.code) ? f.code : 'UNKNOWN', advisoryUrl: advisoryUrl(f.url) };
+      if (NAME.test(row.service ?? '') && row.id && row.package && row.installed) rows.push(row);
+      else unreadable += 1;
     }
   }
   const order = { Critical: 0, High: 1 };
@@ -388,7 +401,7 @@ export function findingsRecord(results, { runId = null, runAttempt = null, appro
     backendRelease: /^[A-Za-z0-9._:-]{1,64}$/.test(r.index?.backend_release ?? '') ? r.index.backend_release : null,
     approvalsExpireAt: record.approvalsExpireAt,
     counts: { scanned: record.scannedCount, notScanned: record.notScannedCount, high: record.findingsHigh, critical: record.findingsCritical },
-    services, findings: [], truncated: false, totalFindings: rows.length };
+    services, findings: [], truncated: false, totalFindings: rows.length + unreadable };
   // At most FINDINGS_ROW_LIMIT rows and FINDINGS_BYTE_LIMIT bytes, Critical first; the rest are in report.md.
   let size = Buffer.byteLength(JSON.stringify({ ...out, truncated: true }));
   for (const row of rows.slice(0, FINDINGS_ROW_LIMIT)) {
@@ -396,7 +409,7 @@ export function findingsRecord(results, { runId = null, runAttempt = null, appro
     if (size > FINDINGS_BYTE_LIMIT) break;
     out.findings.push(row);
   }
-  out.truncated = out.findings.length < rows.length;
+  out.truncated = out.findings.length < out.totalFindings;
   return out;
 }
 
@@ -417,7 +430,7 @@ export function renderPublic(summary) {
   // Fixed wording: never the bucket, a key or an ARN.
   const store = 'the private findings report in AWS (admin System health page)';
   if (status !== 'clean') lines.push(summary.detail === 'encrypted'
-    ? `Details: ${store} and the run's encrypted artifact \`${cell(summary.artifact)}\`.`
+    ? `Details: ${store}, once it is set up, and the run's encrypted artifact \`${cell(summary.artifact)}\`.`
     : summary.detail === 'failed' ? `Details: ${store}, once it is set up. Encrypting the run's copy failed; see the run.`
       : `Details: ${store}, once it is set up. The run keeps no encrypted copy, because no recipient certificate is set (repository variable DAILY_RESCAN_REPORT_CERT).`, '');
   lines.push('This issue closes itself when a complete rescan is clean. See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".');
