@@ -475,10 +475,11 @@ day beyond their own (`billing.shift.own`, which they already hold). Every servi
 code at those routes; no image changes, and identity-api admits every lab membership on exactly the sites it did.
 
 **Before signing (the owner's pre-sign count).** On production, before 0187 is applied (after it every lab member
-holds the code, and the count is 0), as any role that reads every row of the three tables (they force no row-level
-security), run this read-only count, the same query as 0187's own count. Record the time and
-the four numbers in the schema declaration's evidence; 0187 prints the same numbers at apply ("0187 count: ..."). It
-counts by 0136's "active" rule (`identity.has_active_membership`'s and `auth.membership_has_permission`'s), so it is
+holds the code, and the count is 0), as the migration login (the owner of the eight tables it reads and of the two
+sealed-tenant helpers it calls, `identity.sealed_demo_facility` and `identity.sealed_qa_facility`, which only their
+owner and two runtime roles may execute; none of the eight has row-level security), run this read-only count, the same
+query as 0187's own count. Record the time and the four numbers in the schema declaration's evidence; 0187 prints
+the same numbers at apply ("0187 count: ..."). It counts by 0136's "active" rule (`identity.has_active_membership`'s and `auth.membership_has_permission`'s), so it is
 exactly the memberships whose permission check for the code turns from no to yes: the membership active and not held
 by the cutover, its login active and not disabled, its staff record active and verified, its facility and
 organisation active, an unrevoked lab role, and no other active role that grants the code already. A login that
