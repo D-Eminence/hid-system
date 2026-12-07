@@ -185,6 +185,8 @@ const acceptedMigrations = new Map([
   ['0166_name_only_lab_tests_and_diagnoses.sql', 'e3a84bbada1661626e9662a140d2fd0fe24bce0ee8ff35c038fa59e9d0e34f4a'],
   // ORD-9's ranking fixes (lane D; release J after release I), booked as 0157 and renumbered at integration (#258), unsigned.
   ['0167_diagnosis_search_ranking.sql', 'bda4e456320a396e8229b265db68c7055c2d07097ec1ca1f8bac52f1dc2ce22c'],
+  // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
+  ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

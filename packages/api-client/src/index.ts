@@ -151,13 +151,14 @@ export type {
   PharmacyRefillsClosedReason,
   ReversePharmacyDispensingInput,
 } from './pharmacy';
-export { EhrApiClient, EhrApiProblem } from './ehr';
+export { EHR_ORDER_NOTICES_PAGE_MAX, EhrApiClient, EhrApiProblem } from './ehr';
 export type {
   CreateEhrFacilityItemInput, EhrCatalogDoseForm, EhrCatalogLabCategory, EhrCatalogLabTest, EhrCatalogLabTestQuery,
   EhrCatalogListStatus, EhrCatalogMedicine, EhrCatalogMedicineQuery, EhrCatalogSearchAnswer, EhrCatalogStatus,
   EhrClientOptions, EhrFacilityItem, EhrFacilityItemKind, EhrFacilityItemList, EhrFacilityLabTest, EhrFacilityMedicine,
-  EhrInternalCaller, EhrOcrClinicalNoteImport, EhrOcrDocumentSource, EhrRequestContext, EhrResourceReference,
-  EhrStaffRequestContext, UpdateEhrFacilityItemInput,
+  EhrInternalCaller, EhrOcrClinicalNoteImport, EhrOcrDocumentSource, EhrOrderNotice, EhrOrderNoticeCounts,
+  EhrOrderNoticeKind, EhrOrderNoticeListQuery, EhrOrderNoticePage, EhrOrderNoticeSummary, EhrOrderNoticeVersion,
+  EhrRequestContext, EhrResourceReference, EhrStaffRequestContext, UpdateEhrFacilityItemInput,
 } from './ehr';
 export { OcrApiClient, OcrContractError } from './ocr';
 export type {

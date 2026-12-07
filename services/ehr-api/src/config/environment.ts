@@ -139,6 +139,9 @@ const environmentSchema = z
     // Stays off until 0165's sensitive-test list build is live, as the lab request setting does. The first switch-on in
     // production is recorded (hid-system#258); after it lab-api stays at or above 0166's image.
     DIAGNOSIS_NAME_ONLY_ENABLED: booleanString,
+    // Notices to the ordering doctor (ORD-11, needs 0168): off by default. Off, the four routes answer 503
+    // ORDER_NOTICES_UNAVAILABLE without reading the database, and the sweep does not run.
+    ORDER_NOTICES_ENABLED: booleanString,
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {

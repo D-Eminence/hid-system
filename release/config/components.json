@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0167",
-    "count": 168,
+    "last": "0168",
+    "count": 169,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -769,6 +769,10 @@
       {
         "name": "0167_diagnosis_search_ranking.sql",
         "sha256": "bda4e456320a396e8229b265db68c7055c2d07097ec1ca1f8bac52f1dc2ce22c"
+      },
+      {
+        "name": "0168_order_notices.sql",
+        "sha256": "bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf"
       }
     ]
   },
