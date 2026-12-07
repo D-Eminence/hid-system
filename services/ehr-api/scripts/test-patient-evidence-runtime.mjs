@@ -249,6 +249,14 @@ try {
     assert.equal(await withheldIf("update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'"),true,
       'A dried blood spot specimen is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`),true,'A new name is withheld');
+    // The names the review of 7 Dec 2026 added: the national list's specimen of the infant HIV test written out, an
+    // ARV clinic name, and an Hb genotype in a value under an ordinary name.
+    assert.equal(await withheldIf("update lab.specimens set specimen_type='Dried blood spot' where id='f1000000-0000-4000-8000-000000000005'"),
+      true,'A dried blood spot specimen written out is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='ARV clinic labs' where ${labTest}`),true,
+      'An ARV clinic name is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Hb SC' where ${labResult}`),true,'An Hb genotype in a value is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`),true,
       'A test with no code is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
