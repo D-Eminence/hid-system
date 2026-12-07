@@ -126,6 +126,19 @@ describe('The staff chat\'s results read: a :patientId that is no patient, or no
         details: expect.objectContaining({ method: 'GET', requestedPatientId: unknownPatient }) }]);
     });
 
+  // What identity-api answers today for a v4 id that is no patient (the review's F3): its own audit row fails on the
+  // patient key, so it answers 503, and lab-api passes that on. lab-api's own row is still written, naming no patient;
+  // the 403 or 404 above is what this route answers once identity-api writes its rows as lab-api now does (#258).
+  it('passes on Identity\'s 503 for a v4 id that is no patient, and still writes its own row naming no patient', async () => {
+    authorize.mockRejectedValue(new IdentityApiProblem(503, { code: 'DEPENDENCY_UNAVAILABLE',
+      detail: 'Audit persistence is unavailable; request was denied' }));
+    const response = await read(unknownPatient);
+    expect([response.status, response.body.code]).toEqual([503, 'DEPENDENCY_UNAVAILABLE']);
+    expect(refused).toEqual(['23503']);
+    expect(rows).toEqual([{ patientId: null, action, outcome: 'failure',
+      details: expect.objectContaining({ method: 'GET', requestedPatientId: unknownPatient }) }]);
+  });
+
   it('answers a known patient the member may not see the same 403, its row naming the patient', async () => {
     authorize.mockRejectedValue(new IdentityApiProblem(403, { code: 'PATIENT_ACCESS_DENIED', detail: 'Synthetic Identity refusal' }));
     const response = await read(knownPatient);
