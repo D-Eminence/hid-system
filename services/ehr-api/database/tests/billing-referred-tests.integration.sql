@@ -98,7 +98,7 @@ select 'referral none | basis none | json 6928d6d97b4ab265adc493077226ec53 | cre
          || 'receivables c9f81bf8b21dd0ac3e4ab3d5f0732ae3 | hook 903edbb2d3a10fc4a91610cec007349a | '
          || 'gate 221e77c9fa06bab796189469f4e38c99' as b189_before,
        'referral 8f63b5f82ef8e2e056f95a9057256645 | basis 9ad722f395a61f722cb8867c18fd8a7d | '
-         || 'json a14e17164d3ff180391d7acc49d6b406 | create 8a02e8032b0f903003820cd9ac315564 | '
+         || 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
          || 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
          || 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
          || 'gate 3a68a53512b2fae1b4db5dacb708bd29' as b189_after \gset
@@ -1030,8 +1030,9 @@ declare
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,
-      $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
-  -- first line, which bills the test; the request's other lines follow.
+      $now$  -- A lab work item of this facility as the basis: the bill the billing hook would put the test on (the patient's
+  -- visit bill here, merged when it was there; else the test's own lab bill, one per test), with its first line, which
+  -- bills the test; the request's other lines follow.
   if patient_input ? 'labWorkItemId' then
     select made.bill_id, made.merged into bill_id, merged
       from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,

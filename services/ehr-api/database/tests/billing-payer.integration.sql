@@ -127,8 +127,9 @@ declare
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,
-      $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
-  -- first line, which bills the test; the request's other lines follow.
+      $now$  -- A lab work item of this facility as the basis: the bill the billing hook would put the test on (the patient's
+  -- visit bill here, merged when it was there; else the test's own lab bill, one per test), with its first line, which
+  -- bills the test; the request's other lines follow.
   if patient_input ? 'labWorkItemId' then
     select made.bill_id, made.merged into bill_id, merged
       from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,

@@ -296,8 +296,9 @@
 --       -- R4 bill_create: a lab work item as the basis.
 --       array['commercial.bill_create(jsonb,text,text)',
 --         $was$  if patient_input ? 'visitQueueEntryId' then$was$,
---         $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
---     -- first line, which bills the test; the request's other lines follow.
+--         $now$  -- A lab work item of this facility as the basis: the bill the billing hook would put the test on (the patient's
+--     -- visit bill here, merged when it was there; else the test's own lab bill, one per test), with its first line, which
+--     -- bills the test; the request's other lines follow.
 --     if patient_input ? 'labWorkItemId' then
 --       select made.bill_id, made.merged into bill_id, merged
 --         from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
@@ -611,7 +612,7 @@ begin
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
       ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '9ad722f395a61f722cb8867c18fd8a7d', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406', 'sql', 's', false),
-      ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564', 'plpgsql', 'v', true),
+      ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
@@ -771,7 +772,7 @@ begin
      or to_regprocedure('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)') is not null
      or exists (select 1 from (values
                   ('commercial.bill_json(uuid)', 'a14e17164d3ff180391d7acc49d6b406'),
-                  ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564'),
+                  ('commercial.bill_create(jsonb,text,text)', '88e9aff1791047436481d5e14e30f149'),
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
@@ -1107,8 +1108,9 @@ declare
     -- R4 bill_create: a lab work item as the basis.
     array['commercial.bill_create(jsonb,text,text)',
       $was$  if patient_input ? 'visitQueueEntryId' then$was$,
-      $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
-  -- first line, which bills the test; the request's other lines follow.
+      $now$  -- A lab work item of this facility as the basis: the bill the billing hook would put the test on (the patient's
+  -- visit bill here, merged when it was there; else the test's own lab bill, one per test), with its first line, which
+  -- bills the test; the request's other lines follow.
   if patient_input ? 'labWorkItemId' then
     select made.bill_id, made.merged into bill_id, merged
       from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,

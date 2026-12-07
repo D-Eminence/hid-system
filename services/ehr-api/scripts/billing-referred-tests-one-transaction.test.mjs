@@ -149,7 +149,7 @@ test('0189 run by plain psql outside one transaction refuses at each step and le
     const applied = await state();
     assert.deepEqual([applied.made, applied.bills, applied.ledger],
     ['referral 8f63b5f82ef8e2e056f95a9057256645 | basis 9ad722f395a61f722cb8867c18fd8a7d | '
-      + 'json a14e17164d3ff180391d7acc49d6b406 | create 8a02e8032b0f903003820cd9ac315564 | '
+      + 'json a14e17164d3ff180391d7acc49d6b406 | create 88e9aff1791047436481d5e14e30f149 | '
       + 'list 4728f72f486ccf24e4816991dfdf181e | outstanding 30d904c63273717d6770ec0223216e35 | '
       + 'receivables 248fd35993391c41787cba6e6aaafb66 | hook 1ef7fc74a525b9283f670bda5496f42e | '
       + 'gate 3a68a53512b2fae1b4db5dacb708bd29', untouched.bills, files.length]);
