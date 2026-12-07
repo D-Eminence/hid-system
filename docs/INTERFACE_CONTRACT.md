@@ -14212,6 +14212,13 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   referred tests no bill has one, so the kind is refused everywhere until then.
   A referring facility is never the bill's own. Its name is staff data at the
   billing facility (Ola's privacy call).
+- Privacy: `payer.hmo.reference` is the patient's member or authorisation
+  number with the HMO. Like the patient's name on the bill, it is answered to
+  members with `billing.bill.read` at the bill's facility, in the read, every
+  list item and the receipt (staff need it to claim from the HMO), and never
+  written to an audit row. 0189's referral-open rule (owner answer 6: once a
+  referral closes, the bill number and the last 4 only) withholds it as well,
+  with the name and Health ID, in every bill answer.
 - `POST /commercial/bills/:billId/payer` (`billing.bill.create`, as for making
   a bill: the front desk, cashiers, pharmacists, billing officers, and lab staff
   after 0187; `X-Purpose-Of-Use: healthcare-operations`; `Idempotency-Key`):
