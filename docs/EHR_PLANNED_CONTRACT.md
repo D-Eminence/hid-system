@@ -1427,8 +1427,9 @@ item and the actor. No patient is involved.
 **Lab requests by name only (F3).** While `LAB_REQUEST_NAME_ONLY_ENABLED`
 is `true`, `POST .../encounters/:encounterId/lab-requests` takes
 `testCodeSystem` and `testCode` as optional, both or neither. `testDisplay`
-is still required (1-500). The setting is ehr-api's only, like section 46's
-setting. lab-api reads no setting for it: it needs only 0166's image, whose
+is still required (1-500). The setting is ehr-api's only (unlike section
+46's setting, which is set in ehr-api and pharmacy-api together). lab-api
+reads no setting for it: it needs only 0166's image, whose
 `AcceptEhrOrderDto` takes the pair as optional, both or neither.
 
 - Every lab request answer (list, read, create, update, replay) gives
@@ -1438,19 +1439,23 @@ setting. lab-api reads no setting for it: it needs only 0166's image, whose
   ORD-2) and to another facility's lab (order routes) carries the nulls. The
   route mapping already types the test code as nullable
   (`order-route.mapping.ts:89`).
-- A request or result with no code is kept out of every patient read
-  until 0179's "Discussed with the patient" mark is live, whatever its
-  name (Ola's decision of 7 Dec 2026, #258, 7496653943; 0179 is where
+- A request or result with no code is kept out of the patient's record
+  chat until 0179's "Discussed with the patient" mark is live, whatever
+  its name (Ola's decision of 7 Dec 2026, #258, 7496653943; 0179 is where
   this rule is to be relaxed): ehr-api's `PATIENT_EVIDENCE_QUERY` reads
   only requests with a code (`l.test_code is not null`,
-  `patient-evidence.query.ts:128`), lab-api's `PATIENT_SELF_LAB_QUERY`
+  `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
   only results of a requested test with a code (`t.code is not null`,
-  `patient-results.service.ts:305`), and the record chat's second layer
+  `patient-results.service.ts:317`), and the record chat's second layer
   leaves out a lab result or request whose code is null or blank
-  (`patient-evidence.policy.ts:685-689`). Only the name-only path writes
+  (`patient-evidence.policy.ts:705-709`). Only the name-only path writes
   a null code (both columns were `NOT NULL` before 0166), so nothing a
   patient sees today is hidden by it. A coded test is still judged by its
-  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:550-554`).
+  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:567-571`).
+  One read is not covered, as Ola accepted on #258: a request routed to
+  another facility's lab still shows its test name and clinical
+  information on the patient's Sent orders card
+  (`ehr.patient_list_order_routes`, through `patientOrderRoute`).
 - While the setting is off, the routes behave exactly as today. Ola asked
   on 7 Dec 2026 to keep it off; her conditions for switching it on are in
   that comment.
@@ -2101,36 +2106,53 @@ and diagnoses by name only are 0166, a later file released alone.
     - **More typed names**, at the end of the test list as test words
       only, so the condition list is unchanged: "Retro" alone and the
       retroviral misspellings, RVD, RVT, HEI and HBsAg set apart in any
-      way, "RV" before screen, test or status, sero status and
-      seroconversion, early infant diagnosis, infant and DNA PCR, HTC,
-      PICT, the tie-breaker, HAART labs and the ART clinic, viral load
-      misspelt and viral suppression, p24, T-cell counts, index, couple
-      and partner testing, kanjamau and kogboogun; "Hpatitis"; QhCG,
-      Gravindex and urine for PT ("PT" alone stays shown); geno type set
-      apart, Hb gen, Hb electro and E/P, Hb AS and SS, sickle cell,
-      haemoglobin phenotype and chromosome analysis ("Electrophoresis"
-      alone stays shown); drug tests, tramadol, codeine, opioids,
-      marijuana, Indian hemp, toxicology, cotinine, alcohol tests and
-      Rohypnol. "Rapid test", "Screening test", "Serology", "First
-      Response" and "HCT" are not added: the next two rules cover them.
-      The string is still one in both services, now sha256
-      `948322df91513a3c686ee194755e256098078880062391d3f0200d6ab9cb89ba`
-      (8,487 characters), pinned in both query specs.
+      way, "RV" before scr..., test or status, sero status and
+      seroconversion, early infant diagnosis (or Dx), infant and DNA PCR,
+      HTC (set apart in any way too), PICT, the tie-breaker, HAART labs,
+      the ART clinic and ARV clinic, labs, monitoring or baseline, viral
+      load misspelt and viral suppression, p24, T-cell counts, index
+      (case or client), couple and partner testing, kanjamau and
+      kogboogun; "Hpatitis" and "Hapatitis"; QhCG, Gravindex and urine for
+      PT ("PT" alone stays shown); geno type set apart, Hb gen, Hb type,
+      Hb electro and E/P, the Hb genotypes AS, AC, SS, SC and CC and the
+      pairs AS/SS, AS/SC and SS/SC, sickle cell, haemoglobin phenotype and
+      chromosome analysis ("Electrophoresis", "Hb A1c" and "Hb E" stay
+      shown); a dried blood spot written out, beside DBS (the national
+      list's specimen of the infant HIV test, LAB-0045); drug tests,
+      tramadol, codeine, opioids, marijuana, Indian hemp, toxicology,
+      cotinine, alcohol tests and blood alcohol, Rohypnol and
+      methamphetamine. Two reviews of the branch on 7 Dec 2026 added, for
+      Ola to confirm: HTC set apart, "RV scr", early infant Dx, the ARV
+      names, the misspellings "Reteroviral", "Retriviral", "Rtroviral",
+      "Virol load" and "Hapatitis", index case or client testing, Hb type,
+      the Hb genotypes beyond AS and SS, the dried blood spot, blood
+      alcohol and methamphetamine. "Rapid test", "Screening test", "Serology", "First Response" and
+      "HCT" are not added: the next two rules cover them. The string is
+      still one in both services, now sha256
+      `f8b8ddf2530afed166acece8cca335ff2b872ec67c0bf789c5fc8f49f6303816`
+      (8,804 characters), pinned in both query specs.
     - **The result's own text.** lab-api's `PATIENT_SELF_LAB_QUERY` also
       leaves a released result out when the text of a value of its
       released version (`not exists` over `lab.result_revisions`) or its
       specimen type matches the test list
-      (`patient-results.service.ts:302-304`), and the record chat's second
+      (`patient-results.service.ts:314-316`), and the record chat's second
       layer reads a lab result's `textValue` and `specimen` with the same
-      list (`patient-evidence.policy.ts:690-697`). So "Rapid test" with the
+      list (`patient-evidence.policy.ts:710-719`). So "Rapid test" with the
       value "HIV-1/2 antibodies: REACTIVE", or "Infant PCR" on a DBS
       specimen, is hidden. The whole list is read, so a few ordinary words
-      in a free-text value hide a result too ("could not be determined"
-      reads as the Determine kit): the safe side.
-    - **No code, no patient read.** A lab request or result with no code
-      (0166's name-only path) is kept out of every patient read until
-      0179's "Discussed with the patient" mark is live, whatever its name
-      (ORD-7, "Lab requests by name only", above).
+      in a free-text value hide a result too ("Not determined" reads as
+      the Determine kit, "P 24%" in a full blood count's differential as
+      p24, "Hb as" as Hb AS): the safe side, pinned in the specs for Ola
+      to see. The result's unit and reference range also reach the
+      patient and are free text too, but are not read: Ola's decision
+      names the value's text and the specimen, and whether to read the
+      other two is a question put to her.
+    - **No code, no record chat.** A lab request or result with no code
+      (0166's name-only path) is kept out of the patient's record chat
+      until 0179's "Discussed with the patient" mark is live, whatever its
+      name (ORD-7, "Lab requests by name only", above). A routed order
+      still shows its test name on the patient's Sent orders card, which
+      Ola accepted.
   A false match hides a name the patient could have seen until a clinician
   marks it discussed: the safe side. Until these images are live,
   `LAB_REQUEST_NAME_ONLY_ENABLED` stays off; Ola asked on 7 Dec 2026 to
@@ -2231,8 +2253,9 @@ release, the "one way once used" rule and its undo are in ORD-9's
   missed ("Retro status", "RVD screening", "Kanjamau test"). Her fix, on
   `feature/sensitive-test-names` (0165's "Privacy gate" above), adds those
   names, reads a result's own text and specimen, and keeps a test with no
-  code out of every patient read, whatever its name, until 0179's
-  "Discussed with the patient" mark is live. Before the setting is
+  code out of the patient's record chat, whatever its name, until 0179's
+  "Discussed with the patient" mark is live (a routed order's test name
+  still shows on the patient's Sent orders card, as Ola accepted). Before the setting is
   switched on: that fix released, the website's "Use as written" flow past
   her review, a dev Terraform input for ehr-api only (held false in
   production), a 0166 rollback floor in the next declaration, and the
@@ -2425,7 +2448,7 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:533,579-618,669-673,700-701`; the ranges are listed in
+  (`patient-evidence.policy.ts:550,596-635,686-690,722-723`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
   - The ICD-10 pattern runs exactly as before for every code system
     containing "ICD", so nothing hidden before is shown.
@@ -3029,9 +3052,9 @@ above is the lab request's part.
     `DIAGNOSIS_NAME_ONLY_ENABLED` waits for 0165's list build too, as
     `LAB_REQUEST_NAME_ONLY_ENABLED` does.
   - On 7 Dec 2026 (#258, 7496653943) Ola asked to keep both off. A lab
-    request or result with no code is now kept out of every patient read,
-    whatever its name, until 0179's "Discussed with the patient" mark is
-    live (ORD-7, "Lab requests by name only"). A diagnosis by name only is
+    request or result with no code is now kept out of the patient's record
+    chat, whatever its name, until 0179's "Discussed with the patient" mark
+    is live (ORD-7, "Lab requests by name only"). A diagnosis by name only is
     still judged by its name alone: the diagnosis setting is a separate
     decision with its own name check.
   - The catalogue status's `diagnosisNameOnly` and `labTestNameOnly` are the
