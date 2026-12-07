@@ -14074,8 +14074,10 @@ ehr-api; `pricing` and `demo-requests` stay on identity-api.
 an optional `batchId`; a stock-kept item is taken expiry-first (409
 `OUT_OF_STOCK` with `onHand`, `unit`, `expiredOnHand`; 409
 `STOCK_UNIT_MISMATCH`), and with pay-before on, 409 `PAYMENT_REQUIRED` or
-`PAYMENT_PENDING_CHECK`; an ORD-12 refill of a work item with a line on a
-bill, 409 `REFILL_BILLING_NOT_AVAILABLE` until refills are billed (each
+`PAYMENT_PENDING_CHECK` (from 0189 not when an HMO pays the bill and its
+cover of the medicine is recorded on the medicine's line: below); an ORD-12
+refill of a work item with a line on a bill, 409
+`REFILL_BILLING_NOT_AVAILABLE` until refills are billed (each
 audited as the dispensing's denied row); the
 dispensing's audit row gains `stockTaken` (batch ids and counts). When that
 dispensing would have accepted the item (ORD-4), the acceptance is recorded on
@@ -14092,7 +14094,10 @@ while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
 billing (nothing otherwise, as before). Lab specimen collection answers 409
-`PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
+`PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab (from
+0189 never for a referred test marked other than routine, nor for one whose
+bill the referring facility pays, or an HMO with its cover recorded on the
+test's line: below). The
 check-in answer is unchanged (0162 opens the visit bill with the check-in
 charge when one is set).
 
@@ -14132,8 +14137,9 @@ act `billing.catalogue.manage`), `endOfDay` (`billing.shift.own`),
 The role-matrix fixture gains the Cashier and Billing officer columns and the
 four rows (derived: not rows of Akos's table).
 
-Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (334
-cases), `services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
+Tests: `services/ehr-api/test/database/patient-billing.integration.sql` (338
+cases, four of them 0189's pay-before for a medicine an HMO pays),
+`services/ehr-api/scripts/test-patient-billing-migrations.mjs` (each
 file's precondition, busy and re-run refusals; other lanes' codes and triggers
 first, the Emergency board's and ORD-11's; two sessions paying at once;
 numbers without gaps; a payment while the day closes), ehr-api
@@ -14209,7 +14215,8 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   facility of the lab request route (`ehr.order_routes`, 0086) that sent the
   bill's live lab test here. A bill with no such test, or with tests from two
   referring facilities, answers 409 `PAYER_NOT_REFERRED`; until 0189 bills
-  referred tests no bill has one, so the kind is refused everywhere until then.
+  referred tests no bill has one, so the kind is refused everywhere until then
+  (from 0189, a referred test's bill takes it).
   A referring facility is never the bill's own. Its name is staff data at the
   billing facility (Ola's privacy call).
 - Privacy: `payer.hmo.reference` is the patient's member or authorisation
@@ -14246,11 +14253,15 @@ counter sale's bill and the receipt's `bill`, all `commercial.bill_json`) gains
   change it.
 - Nothing else changes: totals, what is due, deferral, payments, HMO cover,
   receipt numbers, the hooks and every other route are as before. Pay-before
-  does not look at the payer yet: once a facility switches it on (after BILL-3
-  is signed), a bill paid by an HMO or the referring facility would still hold
-  the specimen or the medicine for the patient's money. Whether such a bill
-  meets the gate is open for Ola's clinical call before 0189
-  (`docs/EHR_PLANNED_CONTRACT.md`, BILL-1, "Left for 0189").
+  does not look at the payer in 0188: once a facility switches it on (after
+  BILL-3 is signed), a bill paid by an HMO or the referring facility would
+  still hold the specimen or the medicine for the patient's money. Ola has
+  ruled on it (#258 7494827894, item 2; for medicines, her call 4 on #425, 7
+  December 2026), and 0189 builds it: a test whose bill the facility that
+  referred it pays is not held; a test or a medicine whose bill an HMO pays is
+  held until that HMO's cover is recorded on its own line (a typed member
+  reference alone never lifts it, nor a cover of another line of the bill); a
+  medicine on a bill the referring facility pays is held as before.
 - ehr-api: on a schema without 0188 the payer route, and `POST
   /commercial/bills` with a payer, answer 503 `BILLING_UNAVAILABLE`; the latter
   checks for the payer command in the same transaction before making the bill,
@@ -14281,6 +14292,128 @@ cases), `runtime-roles.integration.sql` (the payer command's grants),
 header undo), `services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api
 `src/commercial/commercial-payer.spec.ts`.
+
+**0189: referred tests (Billing 2c, the referred-test functions; owner answers 1, 2 and 6 of 4 December 2026, #258
+7425928204, on Ola's re-sizing 7426134847, item 4, and her clinical call in 7416009646; number provisional, not live
+until signed).** The performing laboratory bills a test another facility referred to it, a referred test marked other
+than routine never waits for payment, a lab work item can be a manual bill's basis, and a referred patient's bill
+names the patient only while the referral is open.
+- **Billed per test, as an own test (answers 1 and 2).** A lab work item that came by an order route is billed when it
+  is accepted, as an own one is (0162's hook): at a facility with payment settings, the active lab test priced by the
+  work item's code pair goes on a bill; an unpriced code is counted for "Not on the price list" and the test stays "Not
+  billed". With no visit of the patient at the laboratory (the usual case) the bill is the test's own, one per test;
+  with a visit open there (or closed there today), the visit's bill, as for an own test. No day bill. A request group
+  (ORD-6, 0169) reaches the laboratory as one route per test, so a group of three is three bills. The payer is the
+  patient until someone names another (0188): the referring facility, from the route, or an HMO. Tests accepted before
+  0189 stay "Not billed"; they can be billed by hand (below) while their referral is open.
+- **Stat and urgent never wait (Ola's clinical call; her call 3 of 7494827894: the reason is `emergency`).** A referred
+  test whose priority is anything but routine (urgent, asap or stat) has its own bill deferred when it is billed, as
+  triage defers a visit's bill: `deferred` `{ "reason": "emergency", "by": "system" }`, so the badge reads deferred
+  `emergency`. When the test joins a visit's bill here
+  instead, that bill is not deferred with it (the visit's fee or medicines stay due); the gate lets the test itself go
+  ahead by its priority. Pay-before (off until BILL-3 is signed) never holds a referred test the referrer marked other
+  than routine, even where its bill is not deferred, whoever pays it. No specimen is held for money on a stat, urgent or
+  asap referred test. Ola's "Stat, urgent and asap never wait in any case" (call 2) is read with her earlier call
+  (7416009646, about referred tests): whoever pays, a referred test; her call on the review's F4 (#425, 7 December 2026)
+  keeps it: "as built for 0189, for referred tests whoever pays". A facility's own stat test is held or not as 0162
+  holds it: it goes ahead on a deferred bill (its visit's triage deferral) and is held on one that is not, whoever pays;
+  0189 does not read an own test's priority. Clinically an own test marked stat, urgent or asap should not wait for
+  payment either (her same call), but that changes 0162's rule for own tests, so it is a follow-up of its own for the
+  coordinator to number (EHR_PLANNED_CONTRACT BILL-1).
+- **Who pays, and pay-before (Ola's call, #258 7494827894, item 2, on 0188's open item; and her call 4 on medicines,
+  #425, 7 December 2026: "Medicines: yes. My call wasn't limited to tests. A medicine goes ahead once a cover of the
+  payer HMO stands on its own live line, by the same line rule. The referring-facility rule stays for tests, because a
+  referral is for a test.").** For a lab test or a medicine whose bill would hold it (pay-before on for lab or
+  pharmacy, the bill not deferred, money due), the gate reads the bill's payer:
+  - **The referring facility, for tests only (a referral is for a test):** a test whose bill names as payer the
+    facility that referred that test (the ordering facility of its own route) is not held. That payer is never typed:
+    0188's payer command reads it from the route of the bill's live referred test. A test the payer did not refer is
+    held as before, even on a bill that facility pays: the visit's own tests, or another facility's referral, on a
+    visit's bill named the referrer's.
+  - **An HMO, for a test or a medicine alike:** a test or a medicine whose bill an HMO pays is held until a cover of
+    that HMO stands on its own line: `hmoCovers[]` with that `hmoId`, the `billLineId` of its live line (the test's lab
+    line, the medicine's pharmacy line), and status `pending_claim` (what every cover is recorded with), or `claimed` or
+    `accepted` once HMO claims add them. Each cover is recorded against a bill line (BILL-1), so a cover of another line
+    of the bill (the visit's fee, another test or medicine, or a line taken off since, such as a reversed dispensing's,
+    its cover left over the bill) does not lift it: one approval for another service does not release every test and
+    medicine on a visit's bill. A cancelled cover (the facility withdrew it, as it records an HMO's refusal today) or a
+    rejected one (once claims ship), and a cover of another HMO, do not count either. Naming an HMO payer
+    (`billing.bill.create`, with the member's reference) never lifts it: the cashier, the front desk, the pharmacist and
+    the lab name payers without `billing.bill.defer`. A cover is `POST .../payments` with `method` `hmo`
+    (`billing.payment.record`, the right that takes money; the lab and the front desk hold it too), at a facility whose
+    payment methods include `hmo`, from its HMO list, with the HMO's approval code and an amount on a line of the bill:
+    audited, listed in HMO receivables for the claim, and cancelled only by another member with `billing.payment.void`.
+    Where payment is taken at the cashier (`wherePaid` `cashier`), an account whose only roles there are pharmacist or
+    lab is refused 403 `PAYMENT_AT_CASHIER_ONLY` and records no cover. Where it is taken at the counter (a standalone
+    laboratory's or pharmacy's default, 0186), the lab scientist alone can name the HMO payer and record its cover (any
+    approval code, any amount from 1 kobo), and so release the specimen, and the pharmacist likewise a medicine; the
+    cover is the trail. That stays as built (Ola's call on the review's F2, #425, 7 December 2026: any member with
+    `billing.payment.record` can record it, as with any cover): pay-before protects the facility's takings, so a hold
+    lifted wrongly costs money, never the patient's safety, and a 1-kobo cover with a made-up code shows up at the
+    claim. A narrower rule (the cover from another member than the one who named the payer, or one that leaves nothing
+    of the line for the patient) can follow as a replacement if the owner wants one.
+  - **The patient:** held as before, until paid or deferred.
+  - **A medicine** (pharmacy's dispensing asks the same gate, for the pharmacy work item): by the HMO rule above, as a
+    test (Ola's call 4). On a bill the referring facility pays, or the patient pays, it is held as before. Its other
+    way out is unchanged: a deferral by clinical staff (`billing.bill.defer`).
+  The answers are the same two refusals (`PAYMENT_REQUIRED`, `PAYMENT_PENDING_CHECK`), so lab-api and pharmacy-api do
+  not change. The work list's badge (#403, unchanged) still reads the bill's status, so a test on a bill the referring
+  facility pays, or an HMO with its cover of the test recorded, reads `unpaid` while its specimen may be collected, and
+  a medicine's likewise while it may be dispensed.
+- **The referral-open rule (answer 6).** A bill whose lab lines include a referred test answers `referral` `{ "open":
+  true | false, "patientWithheld": true | false }` (`null` for every other bill). The referral is open while its route
+  lets the laboratory read the patient (accepted, completed or cancelled, before its read window ends: the window in
+  which lab-api's own cards show the patient). Once no referral of the bill is open, a bill with a patient that is not a
+  visit's bill here withholds the patient (`patientWithheld: true`): `displayName` is "Referred patient", `patient` is
+  `{ "patientId": null, "displayName": "Referred patient", "healthIdLast4": "…" }`, `payer.hmo.reference` is `null`,
+  and each `hmoCovers[].approvalCode` is `null` (the HMO's authorisation number for this patient's care, as the
+  reference is); the bill number, lines, money and payments are as before. That holds in every bill answer (the read,
+  every list item, every bill and payment command, a counter sale's bill, the receipt's `bill`). The list's search (`q`) no
+  longer finds such a bill by the patient's name (by its bill or receipt number as before). `GET .../outstanding` lists
+  it, by bill number, in the group with no patient (`patient: null`, with the anonymous sales), never under the
+  patient's card. `GET .../hmo-receivables` names its cover's bill "Referred patient" and keeps its `approvalCode`:
+  the HMO pays a claim against it, so without it a cover recorded before the referral closed could not be claimed, and
+  that list needs `billing.report.read` (administrators and billing officers; not the front desk, cashiers or lab
+  staff, who read bills). A visit's bill here keeps the
+  name: the patient was checked in here. The work list's bill badge (lab-api, #403) names no patient and is unchanged.
+- **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
+  "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0187, the front desk, cashiers, billing officers):
+  this facility's own lab work item, or one referred here while its referral is open. The test goes on the bill the
+  billing hook would have put it on: the work item's patient's visit bill here when the patient has a visit open here
+  (or closed here today), so a visit's triage deferral covers the test as it covers the hook's own tests (`merged` is
+  `true` when that bill was there, as for `visitQueueEntryId`); else the test's own lab bill, one per test (`merged`
+  `false`). The request's first line bills the test once (a lab test of the price list, `quantity` 1; its line names
+  the work item, origin `lab`, so the work list shows its badge). Which lab test is the lab's choice: the work item's
+  code may be one the lab does not price (the hook could not bill it), so the item is not matched to the code. The
+  other lines follow as manual lines; a referred test marked other than routine is deferred, as above; `payer` may be
+  given as for any bill: a new bill takes it (so the referring facility can pay at once), and a visit's open bill
+  keeps its own (another is 409 `PAYER_DIFFERS`, nothing added). Refusals: 400 `VALIDATION_FAILED` with `field`
+  `source` (not a lab bill), `patient` (another key beside `labWorkItemId`, or not a uuid) or `lines` (the first line
+  is not a lab test, or its quantity is not 1);
+  404 `PATIENT_NOT_FOUND` (not this facility's work item; "This was not found at this facility."); 409
+  `REFERRAL_CLOSED` ("The referral for this test has closed, so it cannot be billed here now."); 409
+  `WORK_ITEM_ALREADY_BILLED` ("This test is already on a bill. Open that bill instead."), when the test already has a
+  live line (the hook's, or a bill made this way). Each refusal is audited as BILL-1's are. On a schema without 0189,
+  ehr-api answers 503 `BILLING_UNAVAILABLE` before anything runs (it checks for 0189's helper in the same transaction).
+- **Services.** ehr-api: the basis check and the two refusals' words. lab-api (#403's badge reads
+  `commercial.work_item_bills`, unchanged), pharmacy-api and `@hid/api-client` do not change. The website shows
+  "Referred patient" as it shows "Walk-in", and its lab "Take payment" appears on a referred test once it has a bill.
+- **Database.** Two owner-only helpers, `commercial.bill_referral(bill)` (the `referral` above) and
+  `commercial.work_item_bill_new(...)` (the basis), and seven bodies recreated from their definitions with
+  md5-pinned edits, owner and grants kept: `bill_json`, `bill_create` (0188's), `bill_list`, `outstanding`,
+  `hmo_receivables` (0159's), `hook_lab_work_item` and `pay_before_refusal` (0162's: two edits, the referred test's
+  priority before the bill is read, and who pays before the amount due is). No table, row, grant or code
+  changes (`runtime-grants.sql` has no 0189 block). It holds ACCESS SHARE on the ten tables those bodies open when made
+  (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
+  0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
+  written. The runbook's "Before 0189" has the pre-sign count and the release.
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (102 cases),
+`services/ehr-api/test/database/patient-billing.integration.sql` (section 10, four cases: a medicine an HMO pays,
+through 0162's dispensing hook, held until the pharmacist, who names the HMO payer, records its cover on the
+medicine's own line), `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and
+that the 0187 and 0188 suites take it out with its own edits),
+`services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
+(plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
 
 ## ED-1. Emergency department board and triage (Release D, migrations 0163 and 0164, renumbered from 0168 and 0169; not live until signed)
 
