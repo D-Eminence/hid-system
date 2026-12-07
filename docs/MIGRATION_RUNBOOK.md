@@ -801,8 +801,8 @@ select stats.n_live_tup as bills_estimate, pg_size_pretty(pg_table_size('commerc
 ```
 
 Record the time, the estimate and the size in the schema declaration's evidence. Measured on throwaway PostgreSQL 16
-(fictional data), the whole file took 31-38 ms with no bills and 33-48 ms with 5,000, with either applier kind; a table
-many times larger takes longer to validate, and every billing command waits that long.
+with 0186 and 0187 applied (fictional data), the whole file took 29-34 ms with no bills and 30-39 ms with 5,000, with
+either applier kind; a table many times larger takes longer to validate, and every billing command waits that long.
 
 **The release.**
 - Just before it runs, check that no other transaction holds a lock on the bills (a long report, an open

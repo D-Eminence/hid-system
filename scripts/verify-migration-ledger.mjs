@@ -195,7 +195,7 @@ const acceptedMigrations = new Map([
   ['0187_lab_bill_create.sql', 'c8b411eab56b41283b1002f9afa1c4ffb6e9d43476bbf8b9b6c6b2323a87c769'],
   // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 (provisional; the next free
   // number when it ships, #258 7480712086), unsigned.
-  ['0188_billing_payer.sql', 'd9664d2696fe8eaa98391f264d04c76fead18071c5d7b4ac03da26dff1a45dc5'],
+  ['0188_billing_payer.sql', 'd76be522d503b2bd06955af41226afd4b93de92840b0a2da5deea41990d0fb92'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

@@ -169,14 +169,14 @@
 -- never fail for it); writes to identity.facilities and
 -- commercial.facility_hmos (facility changes, Payment setup's save); and DDL
 -- on the five tables read. Every other read and write goes on.
--- Measured on throwaway PostgreSQL 16 with 0001-0169 applied (fictional
--- data), ten runs with a superuser applier and ten with a NOSUPERUSER
--- NOBYPASSRLS applier, each on a fresh copy: the whole file, from its first
--- statement to commit (the hold is that less the moment before the lock
--- attempt), took 31.5-37.5 ms and 32.1-34.5 ms. On copies with 5,000 bills
--- (fictional; ten and five runs), 33.4-48.4 ms (one run over 36 ms) and
--- 32.6-33.8 ms (the CHECK and the two keys are validated by one read of the
--- table), and the table kept its file every time. Behind another
+-- Measured on throwaway PostgreSQL 16 with 0001-0169, 0186 and 0187 applied
+-- (the state it ships on; fictional data), ten runs with a superuser applier
+-- and ten with a NOSUPERUSER NOBYPASSRLS applier, each on a fresh copy: the
+-- whole file, from its first statement to commit (the hold is that less the
+-- moment before the lock attempt), took 29.1-31.0 ms and 29.2-33.5 ms. On
+-- copies with 5,000 bills (fictional; ten and five runs), 30.4-38.8 ms (one
+-- run over 32 ms) and 30.4-36.0 ms (the CHECK and the two keys are validated
+-- by one read of the table), and the table kept its file every time. Behind another
 -- session's open transaction that had read a bill, the file stopped with the
 -- 5-second refusal after 4.96-4.97 s (both kinds), and with an earlier lock
 -- held in its own transaction at once (2 ms), nothing applied. With
@@ -303,7 +303,9 @@
 -- billing-payer-one-transaction.test.mjs (both find the file by its name's
 -- ending and read the number from it); the suite
 -- services/ehr-api/database/tests/billing-payer.integration.sql (its \ir path
--- and every expected text naming 0188); runtime-grants.sql's and
+-- and every expected text naming 0188); 0187's suite
+-- lab-bill-create.integration.sql (the comments and message of its
+-- before_0187, which puts 0188's bodies back); runtime-grants.sql's and
 -- runtime-roles.integration.sql's comments; ehr-api's comments; and the docs
 -- (INTERFACE_CONTRACT.md BILL-1, EHR_PLANNED_CONTRACT.md BILL-1,
 -- MIGRATION_RUNBOOK.md "Before 0188").
