@@ -182,6 +182,8 @@ const acceptedMigrations = new Map([
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
   // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
   ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  // Billing 2b, the lab role's billing.bill.create (lane D; number provisional, given at integration, #258), unsigned.
+  ['0187_lab_bill_create.sql', '2f2ebf17ad5c10f1a72f1c9547d9205d8bfa0ccf3dbdbebbe2ac068696bac873'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
