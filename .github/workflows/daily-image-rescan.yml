@@ -3,11 +3,12 @@ name: Daily image rescan
 # gate's pinned Grype, OpenVEX and runtime assessment, so a vulnerability
 # published after release is found. Replaces Amazon Inspector ECR scanning, which
 # is off by owner decision of 2 December 2026. Read-only against AWS except the
-# counts-only status record and heartbeat for the admin page (rescan job, its own
-# single-purpose role); its only GitHub write is the one issue 'Daily image rescan:
-# new findings'. The repository is public: the issue and the run summary carry the
-# status only, the High and Critical counts go only to AWS, and the findings go
-# only into an artifact encrypted for the DAILY_RESCAN_REPORT_CERT recipient.
+# counts-only status record and heartbeat for the admin page and the private
+# findings report (rescan job, its own write-only role); its only GitHub write is
+# the one issue 'Daily image rescan: new findings'. The repository is public: the
+# issue and the run summary carry the status only, the High and Critical counts go
+# only to AWS, and the findings go only to the private AWS report store and into an
+# artifact encrypted for the DAILY_RESCAN_REPORT_CERT recipient.
 # See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".
 on:
   # GitHub runs schedules only from the default branch (main). That run only
@@ -99,10 +100,10 @@ jobs:
     # scan uses only the read-only release-read role: the release index read (S3
     # and KMS through S3) and image pulls from ECR, no push, write or deploy.
     # After publish, the status-writer role (RESCAN_STATUS_ROLE_ARN) may only put
-    # the admin page's counts-only SSM record and metric data in the HID/Ops
-    # namespace (the heartbeat); it is written
-    # here so the counts never leave this job in an output or log, and no other
-    # job needs a token. Every run step, the scanners included, starts without the OIDC
+    # the admin page's counts-only SSM record, metric data in the HID/Ops
+    # namespace (the heartbeat) and the private findings report (write-only); they
+    # are written here so the counts and findings never leave this job in an output
+    # or log, and no other job needs a token. Every run step, the scanners included, starts without the OIDC
     # request variables (the default shell below), so a tool cannot pick up the
     # job's token from its environment. That is a mitigation, not a boundary:
     # code that takes over a step can still reach the token through the runner.
@@ -218,7 +219,17 @@ jobs:
           node .github/scripts/daily-image-rescan.mjs finalize "$RESCAN_DIR"
       # The repository is public, so its artifacts are too: the report, results,
       # live digests, scans and SBOMs leave the runner only encrypted for the
-      # recipient certificate. Without one, they are not kept at all.
+      # recipient certificate, or to the private AWS report store below (write-only
+      # role, SSE-KMS). Without either, they are not kept at all. The plaintext
+      # tarball both use stays in the runner's temporary directory and is removed
+      # before the job ends.
+      - id: bundle
+        name: Bundle the detailed report and evidence (runner only)
+        if: always()
+        continue-on-error: true
+        run: |
+          (cd "$RESCAN_DIR" && find . -type f \( -name '*.json' -o -name 'report.md' \) -print0 \
+            | tar --null --files-from=- -czf "$RUNNER_TEMP/report.tar.gz")
       - id: encrypt
         name: Encrypt the detailed report for its recipient
         if: always() && vars.DAILY_RESCAN_REPORT_CERT != ''
@@ -227,11 +238,8 @@ jobs:
         run: |
           printf '%s\n' "$REPORT_CERT" > "$RUNNER_TEMP/report-recipient.pem"
           openssl x509 -in "$RUNNER_TEMP/report-recipient.pem" -noout -subject -enddate -checkend 0
-          (cd "$RESCAN_DIR" && find . -type f \( -name '*.json' -o -name 'report.md' \) -print0 \
-            | tar --null --files-from=- -czf "$RUNNER_TEMP/report.tar.gz")
           openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$RUNNER_TEMP/report.tar.gz" \
             -out "$RUNNER_TEMP/$REPORT_ARTIFACT.p7m" "$RUNNER_TEMP/report-recipient.pem"
-          rm "$RUNNER_TEMP/report.tar.gz"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.encrypt.outcome == 'success'
@@ -260,11 +268,23 @@ jobs:
         if: always()
         continue-on-error: true
         run: node .github/scripts/daily-image-rescan.mjs status-record "$RESCAN_DIR" "$RUNNER_TEMP/rescan-status.json"
+      # The private findings report: the admin-shaped findings record (fixed codes, no tool
+      # text, image references or full digests), built from results.json into a runner file.
+      # It goes only to the private report bucket (repository variable RESCAN_REPORT_BUCKET),
+      # with report.md and the evidence tarball, never to a job output, env or the log.
+      - id: findings-record
+        name: Build the findings record for the admin page (not logged)
+        if: always()
+        continue-on-error: true
+        run: node .github/scripts/daily-image-rescan.mjs findings-record "$RESCAN_DIR" "$RUNNER_TEMP/rescan-findings.json"
       - name: Skip the AWS status record (no status-writer role configured)
         if: always() && vars.RESCAN_STATUS_ROLE_ARN == ''
-        run: echo '::notice::Repository variable RESCAN_STATUS_ROLE_ARN is not set, so the rescan status was not written to AWS for the admin page.'
+        run: echo '::notice::Repository variable RESCAN_STATUS_ROLE_ARN is not set, so the rescan status and the private findings report were not written to AWS for the admin page.'
+      - name: Skip the private findings report (no report bucket configured)
+        if: always() && vars.RESCAN_STATUS_ROLE_ARN != '' && vars.RESCAN_REPORT_BUCKET == ''
+        run: echo '::notice::Repository variable RESCAN_REPORT_BUCKET is not set, so the private findings report was not saved to AWS; only the counts-only status record is written.'
       - id: status-role
-        name: Assume the status-writer role (one SSM parameter and HID/Ops metrics only)
+        name: Assume the status-writer role (status record, HID/Ops metrics and the private findings report; write-only)
         if: always() && vars.RESCAN_STATUS_ROLE_ARN != '' && steps.status-record.outcome == 'success'
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
@@ -275,6 +295,37 @@ jobs:
           role-duration-seconds: 900
           output-credentials: true
           output-env-credentials: false
+      # Each run's findings record, report.md and evidence tarball go under
+      # reports/daily/<UTC date>/<run id>-<attempt>/, written once (if-none-match), and only
+      # after all three are in does the findings record replace reports/latest.json, the one
+      # object the admin page reads. SSE-KMS with the release key, the bucket owner checked.
+      # Every aws call's output is discarded (AWS error text can carry ARNs, keys and the
+      # account), so the log only ever shows the fixed warning. Before the status write, so
+      # a heartbeat means the report was at least attempted; independent of it otherwise.
+      - id: report-write
+        name: Save the private findings report to AWS (output not logged)
+        if: always() && vars.RESCAN_REPORT_BUCKET != '' && steps.status-role.outcome == 'success' && steps.findings-record.outcome == 'success'
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ steps.status-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.status-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.status-role.outputs.aws-session-token }}
+          BUCKET: ${{ vars.RESCAN_REPORT_BUCKET }}
+          KEY_ARN: ${{ vars.RELEASE_KMS_KEY_ARN }}
+          OWNER: '659225405023'
+        run: |
+          prefix="reports/daily/$(date -u +%Y/%m/%d)/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          put() {
+            aws s3api put-object --region eu-west-1 --bucket "$BUCKET" --key "$1" --body "$2" --content-type "$3" \
+              --server-side-encryption aws:kms --ssekms-key-id "$KEY_ARN" --bucket-key-enabled \
+              --expected-bucket-owner "$OWNER" ${4:+--if-none-match '*'} > /dev/null 2>&1
+          }
+          put "$prefix/findings.json" "$RUNNER_TEMP/rescan-findings.json" application/json once \
+            && put "$prefix/report.md" "$RESCAN_DIR/report.md" text/markdown once \
+            && put "$prefix/evidence.tar.gz" "$RUNNER_TEMP/report.tar.gz" application/gzip once \
+            && put reports/latest.json "$RUNNER_TEMP/rescan-findings.json" application/json \
+            || { echo '::warning::The private findings report could not be saved.'; exit 1; }
+          rm -f "$RUNNER_TEMP/rescan-findings.json"
       # The heartbeat means a completed rescan: it is put only when the record's status is
       # clean or findings. An incomplete run writes its record but no heartbeat, so the
       # DailyImageRescanCompleted alarm pages after 36 hours without a completed run.
@@ -303,6 +354,15 @@ jobs:
           always() && (steps.status-record.outcome == 'failure'
           || steps.status-role.outcome == 'failure' || steps.status-write.outcome == 'failure')
         run: echo '::warning::The rescan status could not be written to AWS (role RESCAN_STATUS_ROLE_ARN, SSM /hid/production/ops/daily-image-rescan, HID/Ops DailyImageRescanCompleted); the admin page shows the previous result until the next run.'
+      # A failed save warns in its own step; this covers a report that could not be attempted.
+      - name: Report a private findings report that could not be saved
+        if: >-
+          always() && vars.RESCAN_REPORT_BUCKET != '' && (steps.findings-record.outcome == 'failure'
+          || steps.status-record.outcome == 'failure' || steps.status-role.outcome == 'failure')
+        run: echo '::warning::The private findings report could not be saved to AWS (repository variable RESCAN_REPORT_BUCKET); the admin page shows the previous findings until the next run.'
+      - name: Remove the plaintext report files from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/report.tar.gz" "$RUNNER_TEMP/rescan-findings.json" "$RUNNER_TEMP/rescan-status.json"
       - name: Fail unless every live image passes
         if: always()
         env:
@@ -310,7 +370,7 @@ jobs:
         run: |
           case "$STATUS" in
             clean) echo 'No uncovered High or Critical finding in the images checked.' ;;
-            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the encrypted report.'; exit 1 ;;
+            findings) echo '::error::Images running in production have High or Critical findings with no approved statement; the details are in the private findings report in AWS (admin System health page) and the encrypted artifact of this run.'; exit 1 ;;
             *) echo '::error::The rescan did not complete, so it gives no assurance; see the run summary.'; exit 1 ;;
           esac
 

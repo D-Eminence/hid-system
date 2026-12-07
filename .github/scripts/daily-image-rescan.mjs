@@ -11,11 +11,12 @@
 // that no approved statement covers, with the reason.
 //
 // The repository is public. The findings (component, CVE, package, version) go
-// only into report.md and the evidence files, which the workflow encrypts for the
-// recipient certificate in DAILY_RESCAN_REPORT_CERT. The run summary and the
-// tracking issue carry the status alone (publicSummary, renderPublic). The counts of
-// uncovered High and Critical findings go only to AWS (status-record), never to a job
-// output, the run summary or the log.
+// only into report.md, the evidence files and the findings record. Detail leaves the
+// runner only to the private AWS report store (write-only role) and, encrypted for the
+// recipient certificate in DAILY_RESCAN_REPORT_CERT, to the run's artifact. The run
+// summary and the tracking issue carry the status alone (publicSummary, renderPublic).
+// The counts of uncovered High and Critical findings go only to AWS (status-record,
+// findings-record), never to a job output, the run summary or the log.
 //
 // Modes:
 //   scan <live-images.json> <dir>   pull, scan and judge each image (no AWS credentials)
@@ -27,6 +28,9 @@
 //                                   results.json and the approval expiries in security/;
 //                                   written to <file> only, never logged (the workflow puts the
 //                                   heartbeat only for HEARTBEAT_STATUSES)
+//   findings-record <dir> <file>    the admin-shaped findings (FINDINGS_SCHEMA) for the private
+//                                   AWS report store, from results.json; written to <file>
+//                                   only, never logged
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -57,39 +61,47 @@ export function assertCompleteReport(report, version = GRYPE_VERSION) {
   return report;
 }
 
-export function finding(m, reason) {
+// Why a finding is not covered, as a fixed code for the findings record (the admin page
+// shows words for it); the reason text beside it stays in report.md for the owner.
+export const REASON_CODES = ['CRITICAL_NOT_ADMITTED', 'NOT_ASSESSED', 'ASSESSMENT_EXPIRED', 'ASSESSMENT_REFUSED',
+  'VEX_NOT_APPLIED', 'GATEWAY_VEX_MISSING', 'GATEWAY_VEX_UNUSABLE', 'VEX_NOT_APPROVED', 'VEX_REFUSED'];
+
+export function finding(m, code, reason) {
   return { id: m.vulnerability.id, severity: m.vulnerability.severity, package: m.artifact.name,
     version: m.artifact.version, type: m.artifact.type, purl: m.artifact.purl,
     fix_state: m.vulnerability.fix?.state ?? null, fix_versions: m.vulnerability.fix?.versions ?? [],
-    namespace: m.vulnerability.namespace ?? null, url: m.vulnerability.dataSource ?? null, reason };
+    namespace: m.vulnerability.namespace ?? null, url: m.vulnerability.dataSource ?? null, code, reason };
 }
 
 // The per-finding half of scripts/assess-staging-runtime.py assess(), which the
 // production gate runs: exact CVE, package and version, never Critical, and a
 // per-finding expires_at that must be timezone-aware and still in the future.
-export function assessmentGap(m, policy, now = Date.now()) {
-  if (m.vulnerability.severity === 'Critical') return 'Critical: the release gate admits no Critical finding';
+// { code, reason }, or null when the assessment may cover the finding.
+function gap(m, policy, now) {
+  if (m.vulnerability.severity === 'Critical')
+    return { code: 'CRITICAL_NOT_ADMITTED', reason: 'Critical: the release gate admits no Critical finding' };
   const entry = (policy?.findings ?? []).find(f => f.id === m.vulnerability.id
     && f.packages?.includes(m.artifact.name) && f.versions?.[m.artifact.name] === m.artifact.version);
-  if (!entry) return 'no approved assessment for this CVE, package and version';
+  if (!entry) return { code: 'NOT_ASSESSED', reason: 'no approved assessment for this CVE, package and version' };
   if ('expires_at' in entry && !(typeof entry.expires_at === 'string'
     && /(Z|[+-]\d{2}:\d{2})$/.test(entry.expires_at) && now < Date.parse(entry.expires_at)))
-    return `its approved assessment expired at ${entry.expires_at}`;
+    return { code: 'ASSESSMENT_EXPIRED', reason: `its approved assessment expired at ${entry.expires_at}` };
   return null;
 }
+export const assessmentGap = (m, policy, now = Date.now()) => gap(m, policy, now)?.reason ?? null;
 
 // Gateway: the committed OpenVEX only, under assertGatewayVex (expiry, reviewed
 // gateway files unchanged, exact purls, status Grype itself applied).
 export function judgeGateway({ raw, vexed, vex, assertVex = assertGatewayVex, now = Date.now() }) {
   const found = severe(raw.matches);
   if (!found.length) return [];
-  if (!vex) return found.map(m => finding(m, 'no gateway OpenVEX is committed'));
+  if (!vex) return found.map(m => finding(m, 'GATEWAY_VEX_MISSING', 'no gateway OpenVEX is committed'));
   try { assertVex([], vex, now); }
-  catch (error) { return found.map(m => finding(m, `the gateway OpenVEX is not usable: ${error.message}`)); }
-  const uncovered = severe(vexed.matches).map(m => finding(m, 'no approved OpenVEX statement'));
+  catch (error) { return found.map(m => finding(m, 'GATEWAY_VEX_UNUSABLE', `the gateway OpenVEX is not usable: ${error.message}`)); }
+  const uncovered = severe(vexed.matches).map(m => finding(m, 'VEX_NOT_APPROVED', 'no approved OpenVEX statement'));
   for (const m of severe(vexed.ignoredMatches)) {
     try { assertVex([m], vex, now); }
-    catch (error) { uncovered.push(finding(m, `suppressed in a way the release gate refuses: ${error.message}`)); }
+    catch (error) { uncovered.push(finding(m, 'VEX_REFUSED', `suppressed in a way the release gate refuses: ${error.message}`)); }
   }
   return uncovered;
 }
@@ -103,8 +115,8 @@ export function judgeGateway({ raw, vexed, vex, assertVex = assertGatewayVex, no
 export function judgeAssessed({ raw, policy, assess, rescanWithVex, now = Date.now() }) {
   const uncovered = [], candidates = [];
   for (const m of severe(raw.matches)) {
-    const gap = assessmentGap(m, policy, now);
-    if (gap) uncovered.push(finding(m, gap)); else candidates.push(m);
+    const why = gap(m, policy, now);
+    if (why) uncovered.push(finding(m, why.code, why.reason)); else candidates.push(m);
   }
   if (!candidates.length) return uncovered;
   let assessment;
@@ -112,14 +124,14 @@ export function judgeAssessed({ raw, policy, assess, rescanWithVex, now = Date.n
   catch (error) {
     if (!error?.refusal) throw error;
     const reason = `the runtime assessment refused this image: ${error.message}`;
-    return [...uncovered, ...candidates.map(m => finding(m, reason))];
+    return [...uncovered, ...candidates.map(m => finding(m, 'ASSESSMENT_REFUSED', reason))];
   }
   const vexed = rescanWithVex();
   const reviewed = new Set((assessment.reviewed_not_affected ?? []).map(r => [r.id, r.package, r.version, r.purl].join('\n')));
   const suppressed = new Set(severe(vexed.ignoredMatches)
     .filter(m => m.appliedIgnoreRules?.some(r => r.namespace === 'vex' && r['vex-status'] === 'not_affected')).map(key));
   for (const m of candidates)
-    if (!reviewed.has(key(m)) || !suppressed.has(key(m))) uncovered.push(finding(m, 'the assessment VEX was not applied to this match'));
+    if (!reviewed.has(key(m)) || !suppressed.has(key(m))) uncovered.push(finding(m, 'VEX_NOT_APPLIED', 'the assessment VEX was not applied to this match'));
   return uncovered;
 }
 
@@ -146,7 +158,8 @@ export const COVERAGE = 'the twelve service images and the migration image that 
   + '(production/current.json) recorded at the last verified deployment, and the workload-token-agent sidecar '
   + 'image that production.tfvars on dev pins';
 
-// The private report: every uncovered finding with its reason. Encrypted, never published.
+// The private report: every uncovered finding with its reason. Kept only in the private AWS
+// report store and the run's encrypted artifact, never published.
 export function renderReport(results, { limit = 60000 } = {}) {
   const status = overallStatus(results);
   const lines = [
@@ -200,21 +213,24 @@ export function severityCount(results, severity) {
 
 // Why an image was not scanned, in the public run summary, issue and log: a fixed reason,
 // never the tool's own error text (a Docker, Python or Grype message can carry image
-// references, paths or package names). The raw text stays in the encrypted report.
+// references, paths or package names). The raw text stays in the private report. Each
+// reason has a fixed code for the findings record.
 const PUBLIC_REASONS = [
-  [/^ECR refused the pull/, 'ECR refused the pull (the release-read role needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer)'],
-  [/manifest (for \S+ )?(not found|unknown)|not found: manifest/i, 'the image was not found in ECR'],
-  [/^Not a digest-pinned production image$/, 'not a digest-pinned production image'],
-  [/^Not the Linux ARM64 image the gate assessed$/, 'not the Linux ARM64 image the gate assessed'],
-  [/^Image has no source revision label$/, 'the image has no source revision label'],
-  [/^Exact image distribution cannot be established$/, 'the image distribution could not be established'],
-  [/^(Complete Grype report with OS distribution required|Grype \S+ report required)/, 'the Grype report was incomplete or not from the pinned Grype'],
-  [/no space left on device/i, 'the runner ran out of disk space'],
+  [/^ECR refused the pull/, 'ECR_PULL_REFUSED', 'ECR refused the pull (the release-read role needs ecr:BatchGetImage and ecr:GetDownloadUrlForLayer)'],
+  [/manifest (for \S+ )?(not found|unknown)|not found: manifest/i, 'IMAGE_NOT_FOUND', 'the image was not found in ECR'],
+  [/^Not a digest-pinned production image$/, 'NOT_DIGEST_PINNED', 'not a digest-pinned production image'],
+  [/^Not the Linux ARM64 image the gate assessed$/, 'NOT_ARM64', 'not the Linux ARM64 image the gate assessed'],
+  [/^Image has no source revision label$/, 'NO_REVISION_LABEL', 'the image has no source revision label'],
+  [/^Exact image distribution cannot be established$/, 'DISTRO_UNKNOWN', 'the image distribution could not be established'],
+  [/^(Complete Grype report with OS distribution required|Grype \S+ report required)/, 'GRYPE_INCOMPLETE', 'the Grype report was incomplete or not from the pinned Grype'],
+  [/no space left on device/i, 'RUNNER_DISK_FULL', 'the runner ran out of disk space'],
 ];
+const publicEntry = error => { const text = String(error ?? ''); return PUBLIC_REASONS.find(([pattern]) => pattern.test(text)); };
 export function publicReason(error) {
-  const text = String(error ?? '');
-  return PUBLIC_REASONS.find(([pattern]) => pattern.test(text))?.[1] ?? 'the scan failed (the reason is in the encrypted report)';
+  return publicEntry(error)?.[2] ?? 'the scan failed (the reason is in the encrypted report)';
 }
+// The same reason as a code, for the findings record's services.
+export const notScannedCode = error => publicEntry(error)?.[1] ?? 'SCAN_FAILED';
 
 // The public log line for one image: whether it was scanned, and if not, the fixed reason.
 export const progressLine = image => `${image.component}: ${image.error ? `not scanned: ${publicReason(image.error)}` : 'scanned'}`;
@@ -230,8 +246,9 @@ export function publicSummary(results, { detail = 'withheld', key = null, artifa
 
 // --- The status record the admin System health page reads (AWS SSM) -----------
 
-// Written by the rescan job, after publish, through the single-purpose role in repository
-// variable RESCAN_STATUS_ROLE_ARN. Counts and dates only: no image names, digests, CVEs or
+// Written by the rescan job, after publish, through the status-writer role in repository
+// variable RESCAN_STATUS_ROLE_ARN (write-only: this record, the heartbeat and the private
+// findings report). Counts and dates only: no image names, digests, CVEs or
 // reasons. Built from results.json in that job, so the counts never reach a job output.
 export const STATUS_PARAMETER = '/hid/production/ops/daily-image-rescan';
 export const STATUS_METRIC = { namespace: 'HID/Ops', name: 'DailyImageRescanCompleted' };
@@ -295,12 +312,92 @@ export function statusRecord(results, { approvalsExpireAt: expires = null, now =
     findingsHigh: severityCount({ images }, 'High'), findingsCritical: severityCount({ images }, 'Critical') };
 }
 
-// The record status-record mode writes: the approvals counted are those in force at the
-// record's generatedAt (the run's start, or now when there are no results).
-export function recordFor(results, { now = Date.now(), expiries = approvalsExpireAt } = {}) {
+// The record status-record mode (or, with build: findingsRecord, findings-record mode) writes:
+// the approvals counted are those in force at the record's generatedAt (the run's start, or
+// now when there are no results).
+export function recordFor(results, { now = Date.now(), expiries = approvalsExpireAt, build = statusRecord, ...options } = {}) {
   const at = isoOrNull(results && typeof results === 'object' && !Array.isArray(results) ? results.generated_at : null);
   const generated = at ? Date.parse(at) : now;
-  return statusRecord(results, { approvalsExpireAt: expiries({ now: generated }), now: generated });
+  return build(results, { ...options, approvalsExpireAt: expiries({ now: generated }), now: generated });
+}
+
+// --- The findings record: the private AWS report store and the admin page --------
+
+// Written by the rescan job to the private report bucket in repository variable
+// RESCAN_REPORT_BUCKET (reports/daily/<date>/<run>-<attempt>/findings.json, and the same
+// bytes as reports/latest.json, the only object identity-api may read), through the
+// status-writer role, which may write there but not read. Admin-shaped: the uncovered
+// findings with fixed codes for why, never the tools' text, image references, full
+// digests, purls or task definitions; those stay in report.md and the evidence tarball.
+export const FINDINGS_SCHEMA = 'hid.daily-image-rescan-findings/v1';
+export const FINDINGS_ROW_LIMIT = 1000;
+export const FINDINGS_BYTE_LIMIT = 1000000;
+// Advisory links the admin page may open: https on these hosts (and path prefixes) only.
+export const ADVISORY_HOSTS = { 'nvd.nist.gov': '/', 'github.com': '/advisories/', 'security-tracker.debian.org': '/',
+  'ubuntu.com': '/security/', 'security.alpinelinux.org': '/', 'osv.dev': '/' };
+const FIX_STATES = new Set(['fixed', 'not-fixed', 'wont-fix']);
+
+export function advisoryUrl(value) {
+  if (typeof value !== 'string' || value.length > 512) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  const prefix = Object.hasOwn(ADVISORY_HOSTS, url.hostname) ? ADVISORY_HOSTS[url.hostname] : null;
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || prefix === null || !url.pathname.startsWith(prefix)) return null;
+  return url.href;
+}
+
+// Plain text of at most max characters, or null.
+const plain = (value, max) => typeof value === 'string' && value ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').slice(0, max) : null;
+const hexPrefix = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value.match(pattern)[1].slice(0, 12) : null);
+const count = value => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+export function findingsRecord(results, { runId = null, runAttempt = null, approvalsExpireAt: expires = null, now = Date.now() } = {}) {
+  // Status, run time, counts and approval expiry are the status record's own, so the two agree.
+  const record = statusRecord(results, { approvalsExpireAt: expires, now });
+  const r = results && typeof results === 'object' && !Array.isArray(results) ? results : {};
+  const images = Array.isArray(r.images) ? r.images.filter(i => i && typeof i === 'object') : [];
+  const service = i => (NAME.test(i.component ?? '') ? i.component : 'unknown');
+  const services = images.map(i => ({ service: service(i),
+    assessedAs: NAME.test(i.assessed_as ?? '') && i.assessed_as !== i.component ? i.assessed_as : null,
+    scanned: !i.error, notScannedCode: i.error ? notScannedCode(i.error) : null,
+    revision: hexPrefix(i.revision, /^([a-f0-9]{40})$/), digestPrefix: hexPrefix(i.digest, /^sha256:([a-f0-9]{64})$/),
+    rawHighCritical: i.error ? null : count(i.raw_high_critical) }));
+  // Each component, CVE, package and version once, as the status record counts them.
+  const seen = new Set(), rows = [];
+  for (const i of images.filter(i => !i.error)) {
+    for (const f of (Array.isArray(i.uncovered) ? i.uncovered : []).filter(f => SEVERE.has(f?.severity))) {
+      const id = [service(i), f.id, f.package, f.version].join('\n');
+      if (seen.has(id)) continue;
+      seen.add(id);
+      rows.push({ service: service(i), id: plain(f.id, 64), severity: f.severity, package: plain(f.package, 214),
+        packageType: plain(f.type, 32), installed: plain(f.version, 128),
+        fixState: FIX_STATES.has(f.fix_state) ? f.fix_state : 'unknown',
+        fixedIn: (Array.isArray(f.fix_versions) ? f.fix_versions : []).map(v => plain(v, 128)).filter(Boolean).slice(0, 10),
+        reasonCode: REASON_CODES.includes(f.code) ? f.code : 'UNKNOWN', advisoryUrl: advisoryUrl(f.url) });
+    }
+  }
+  const order = { Critical: 0, High: 1 };
+  const by = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  rows.sort((a, b) => order[a.severity] - order[b.severity] || by(a.service, b.service) || by(a.id ?? '', b.id ?? '')
+    || by(a.package ?? '', b.package ?? '') || by(a.installed ?? '', b.installed ?? ''));
+  const out = { schema: FINDINGS_SCHEMA, generatedAt: record.generatedAt,
+    runId: /^\d{1,20}$/.test(String(runId ?? '')) ? String(runId) : null,
+    runAttempt: /^\d{1,6}$/.test(String(runAttempt ?? '')) && Number(runAttempt) > 0 ? Number(runAttempt) : null,
+    status: record.status, grypeVersion: /^\d+\.\d+\.\d+$/.test(r.grype_version ?? '') ? r.grype_version : null,
+    grypeDbBuilt: record.grypeDbBuilt, rulesRevision: /^[a-f0-9]{40}$/.test(r.rules_revision ?? '') ? r.rules_revision : null,
+    backendRelease: /^[A-Za-z0-9._:-]{1,64}$/.test(r.index?.backend_release ?? '') ? r.index.backend_release : null,
+    approvalsExpireAt: record.approvalsExpireAt,
+    counts: { scanned: record.scannedCount, notScanned: record.notScannedCount, high: record.findingsHigh, critical: record.findingsCritical },
+    services, findings: [], truncated: false, totalFindings: rows.length };
+  // At most FINDINGS_ROW_LIMIT rows and FINDINGS_BYTE_LIMIT bytes, Critical first; the rest are in report.md.
+  let size = Buffer.byteLength(JSON.stringify({ ...out, truncated: true }));
+  for (const row of rows.slice(0, FINDINGS_ROW_LIMIT)) {
+    size += Buffer.byteLength(JSON.stringify(row)) + 1;
+    if (size > FINDINGS_BYTE_LIMIT) break;
+    out.findings.push(row);
+  }
+  out.truncated = out.findings.length < rows.length;
+  return out;
 }
 
 export const marker = summary => `<!-- daily-image-rescan status:${summary.status} findings:${summary.findings_mac ?? 'unkeyed'} -->`;
@@ -317,10 +414,12 @@ export function renderPublic(summary) {
   for (const image of summary.not_scanned ?? []) lines.push(`- Not scanned: ${cell(image.component)}: ${cell(image.reason)}`);
   if (summary.errors?.length || summary.not_scanned?.length) lines.push('');
   if (summary.scanned?.length) lines.push(`Scanned: ${summary.scanned.map(cell).join(', ')}.`, '');
+  // Fixed wording: never the bucket, a key or an ARN.
+  const store = 'the private findings report in AWS (admin System health page)';
   if (status !== 'clean') lines.push(summary.detail === 'encrypted'
-    ? `Details: the run's artifact \`${cell(summary.artifact)}\`, encrypted for the DAILY_RESCAN_REPORT_CERT recipient.`
-    : summary.detail === 'failed' ? 'Details: encrypting the report failed, so no details were kept; see the run.'
-      : 'Details: not kept, because no recipient certificate is set (repository variable DAILY_RESCAN_REPORT_CERT). Set it and run the workflow again.', '');
+    ? `Details: ${store} and the run's encrypted artifact \`${cell(summary.artifact)}\`.`
+    : summary.detail === 'failed' ? `Details: ${store}, once it is set up. Encrypting the run's copy failed; see the run.`
+      : `Details: ${store}, once it is set up. The run keeps no encrypted copy, because no recipient certificate is set (repository variable DAILY_RESCAN_REPORT_CERT).`, '');
   lines.push('This issue closes itself when a complete rescan is clean. See docs/STAGING_BACKEND_BUILDS.md, "Daily rescan of live production images".');
   return lines.join('\n');
 }
@@ -569,6 +668,15 @@ async function main() {
     writeFileSync(args[1], JSON.stringify(recordFor(results)) + '\n');
     // The log is public: it never shows the record's counts.
     console.log('Status record written for the admin page.');
+    return;
+  }
+  if (mode === 'findings-record') {
+    let results = null;
+    try { results = JSON.parse(readFileSync(join(args[0], 'results.json'), 'utf8')); } catch {}
+    const record = recordFor(results, { build: findingsRecord, runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT });
+    writeFileSync(args[1], JSON.stringify(record) + '\n');
+    // The log is public: it never shows the record.
+    console.log('Findings record written for the admin page.');
     return;
   }
   throw Error('Unknown mode');

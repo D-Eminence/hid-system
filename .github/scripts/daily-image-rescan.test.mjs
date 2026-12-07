@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { assertGatewayVex, gatewayBoundFiles } from '../../scripts/production-backend-build.mjs';
-import { APPROVAL_FILES, GRYPE_VERSION, HEARTBEAT_STATUSES, ISSUE_LABEL, ISSUE_TITLE, STATUS_METRIC, STATUS_PARAMETER, approvalsExpireAt,
-  assertCompleteReport, assessmentGap, finalize, findingsMac, issueAction, judgeAssessed, judgeGateway, marker, overallStatus,
-  progressLine, publicReason, publicSummary, reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
+import { APPROVAL_FILES, FINDINGS_BYTE_LIMIT, FINDINGS_ROW_LIMIT, FINDINGS_SCHEMA, GRYPE_VERSION, HEARTBEAT_STATUSES, ISSUE_LABEL, ISSUE_TITLE,
+  REASON_CODES, STATUS_METRIC, STATUS_PARAMETER, advisoryUrl, approvalsExpireAt, assertCompleteReport, assessmentGap, finalize, findingsMac,
+  findingsRecord, issueAction, judgeAssessed, judgeGateway, marker, notScannedCode, overallStatus, progressLine, publicReason, publicSummary,
+  reconcileIssue, recordFor, renderPublic, renderReport, reportedSummary, severityCount, statusRecord } from './daily-image-rescan.mjs';
 
 const NOW = Date.parse('2026-12-02T12:00:00Z');
 const match = (id, name, version, severity = 'High', extra = {}) => ({
@@ -188,11 +189,11 @@ test('the rescan job scans with only the read-only release-read role', () => {
   const code = job.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
   assert.ok(!/inline-session-policy|managed-session-policies|ecr-build|pull-role/.test(code));
   const scanCode = scanPart.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
-  assert.ok(!/RESCAN_STATUS_ROLE_ARN|put-parameter|put-metric-data/.test(scanCode));
-  // Both scan-side AWS calls take the release-read session's credentials, the status write the
-  // status-writer's, and nothing else holds either.
+  assert.ok(!/RESCAN_STATUS_ROLE_ARN|RESCAN_REPORT_BUCKET|put-parameter|put-metric-data|s3api/.test(scanCode));
+  // Both scan-side AWS calls take the release-read session's credentials, the report and status
+  // writes the status-writer's, and nothing else holds either.
   const uses = [...job.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]);
-  assert.deepEqual(uses, ['read-role', 'read-role', 'status-role']);
+  assert.deepEqual(uses, ['read-role', 'read-role', 'status-role', 'status-role']);
   assert.match(job, /- id: ecr-login[\s\S]*AWS_SESSION_TOKEN: \$\{\{ steps\.read-role\.outputs\.aws-session-token \}\}/);
   assert.equal(job.match(/output-env-credentials: false/g).length, 2);
   // Run steps still start without the OIDC request variables.
@@ -209,7 +210,7 @@ test('only the rescan job may request a token; the report job has no AWS access'
   assert.ok(jobText(workflow, 'rescan', 'report').includes('id-token: write'));
   const report = jobText(workflow, 'report');
   assert.match(report, /permissions:\n {6}contents: read\n {6}issues: write\n {4}steps:/);
-  assert.ok(!/id-token|configure-aws-credentials|AWS_|aws |RESCAN_STATUS_ROLE_ARN|status-record/.test(report));
+  assert.ok(!/id-token|configure-aws-credentials|AWS_|aws |RESCAN_STATUS_ROLE_ARN|RESCAN_REPORT_BUCKET|status-record|findings-record|s3api/.test(report));
   assert.equal(workflow.match(/aws-actions\/configure-aws-credentials@/g).length, 2);
   // Every action is pinned by full commit, and both AWS steps use the same reviewed commit.
   for (const [, ref] of workflow.matchAll(/uses:\s*([^\s#]+)/g)) assert.match(ref, /^[a-z0-9-]+\/[a-z0-9-]+@[a-f0-9]{40}$/, ref);
@@ -234,25 +235,72 @@ test('the rescan job writes the counts-only status record through the status-wri
   assert.match(role, /role-session-name: daily-image-rescan-status/);
   assert.match(role, /aws-region: eu-west-1/);
   assert.match(role, /output-env-credentials: false/);
-  // Only the write step holds the credentials, and it writes exactly the contract's parameter and metric.
-  assert.deepEqual([...code.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]), ['status-role']);
+  // Only the two write steps (report-write, then status-write) hold the credentials, and the status
+  // write writes exactly the contract's parameter and metric.
+  assert.deepEqual([...code.matchAll(/AWS_ACCESS_KEY_ID: \$\{\{ steps\.([a-z-]+)\.outputs/g)].map(m => m[1]), ['status-role', 'status-role']);
   const write = code.slice(code.indexOf('- id: status-write'));
   assert.match(write, new RegExp(`aws ssm put-parameter --region eu-west-1 --name ${STATUS_PARAMETER} --type String --overwrite`));
   assert.match(write, /--value "file:\/\/\$RUNNER_TEMP\/rescan-status\.json" > \/dev\/null/);
   assert.match(write, new RegExp(`put-metric-data --region eu-west-1 --namespace ${STATUS_METRIC.namespace} --metric-name ${STATUS_METRIC.name}`));
   assert.equal(write.match(/put-metric-data/g).length, 1);
-  assert.ok(!/SecureString|kms|cat |GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY/i.test(code));
-  // A failed write warns but does not fail anything.
-  assert.equal(code.match(/continue-on-error: true/g).length, 3);
+  assert.equal(code.match(/put-metric-data/g).length, 1);
+  // KMS appears only in the report write, as exactly its SSE-KMS arguments; never SecureString.
+  const reportWrite = code.slice(code.indexOf('- id: report-write'), code.indexOf('- id: status-write'));
+  const others = code.replace(reportWrite, '');
+  assert.ok(!/SecureString|kms|cat |GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY/i.test(others));
+  assert.ok(!/SecureString|cat |GITHUB_OUTPUT|GITHUB_ENV|GITHUB_STEP_SUMMARY/i.test(reportWrite));
+  assert.deepEqual(reportWrite.match(/--server-side-encryption \S+|--ssekms-key-id \S+|--bucket-key-enabled/g),
+    ['--server-side-encryption aws:kms', '--ssekms-key-id "$KEY_ARN"', '--bucket-key-enabled']);
+  assert.equal(reportWrite.match(/kms/gi).length, 3); // aws:kms, --ssekms-key-id and RELEASE_KMS_KEY_ARN
+  // A failed write warns but does not fail anything: status-record, findings-record, status-role,
+  // report-write and status-write.
+  assert.equal(code.match(/continue-on-error: true/g).length, 5);
   assert.match(code, /::warning::The rescan status could not be written to AWS/);
 });
 
+test('the rescan job saves the private findings report through the status-writer role, or skips with a notice', () => {
+  const workflow = workflowText();
+  const job = jobText(workflow, 'rescan', 'report');
+  // One tarball, built once after finalize, feeds both the encrypted artifact and the report store.
+  const ids = [...job.matchAll(/^ {6}- id: ([a-z-]+)$/gm)].map(m => m[1]);
+  assert.deepEqual(ids.slice(ids.indexOf('finalize')), ['finalize', 'bundle', 'encrypt', 'upload', 'publish', 'status-record',
+    'findings-record', 'status-role', 'report-write', 'status-write']);
+  const bundle = job.slice(job.indexOf('- id: bundle'), job.indexOf('- id: encrypt'));
+  assert.match(bundle, /if: always\(\)\n\s+continue-on-error: true\n/);
+  assert.match(bundle, /\(cd "\$RESCAN_DIR" && find \. -type f \\\( -name '\*\.json' -o -name 'report\.md' \\\) -print0 \\\n\s+\| tar --null --files-from=- -czf "\$RUNNER_TEMP\/report\.tar\.gz"\)/);
+  const encrypt = job.slice(job.indexOf('- id: encrypt'), job.indexOf('- id: upload'));
+  assert.match(encrypt, /-in "\$RUNNER_TEMP\/report\.tar\.gz"/);
+  assert.ok(!/(^|\s)(tar|rm) /m.test(encrypt), 'the encrypt step uses the bundle and leaves its removal to the cleanup step');
+  const code = statusSteps(job).split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
+  assert.match(code, /- id: findings-record\n\s+name: [^\n]+\n\s+if: always\(\)\n\s+continue-on-error: true\n\s+run: node \.github\/scripts\/daily-image-rescan\.mjs findings-record "\$RESCAN_DIR" "\$RUNNER_TEMP\/rescan-findings\.json"\n/);
+  // Unset bucket: a notice, and the report step does not run.
+  assert.match(code, /if: always\(\) && vars\.RESCAN_STATUS_ROLE_ARN != '' && vars\.RESCAN_REPORT_BUCKET == ''\n\s+run: echo '::notice::Repository variable RESCAN_REPORT_BUCKET is not set/);
+  const write = code.slice(code.indexOf('- id: report-write'), code.indexOf('- id: status-write'));
+  assert.match(write, /if: always\(\) && vars\.RESCAN_REPORT_BUCKET != '' && steps\.status-role\.outcome == 'success' && steps\.findings-record\.outcome == 'success'\n\s+continue-on-error: true\n/);
+  assert.match(write, /BUCKET: \$\{\{ vars\.RESCAN_REPORT_BUCKET \}\}\n\s+KEY_ARN: \$\{\{ vars\.RELEASE_KMS_KEY_ARN \}\}\n\s+OWNER: '659225405023'\n/);
+  // Every aws call is silenced; only fixed lines are printed, and nothing names the bucket or key.
+  assert.equal(write.match(/aws s3api put-object/g).length, 1);
+  assert.match(write, /\$\{4:\+--if-none-match '\*'\} > \/dev\/null 2>&1\n/);
+  assert.deepEqual(write.match(/echo .*/g), ["echo '::warning::The private findings report could not be saved.'; exit 1; }"]);
+  assert.ok(!/echo [^']*\$/.test(write));
+  // The cleanup step removes every plaintext file the steps above leave on the runner.
+  assert.match(code, /- name: Remove the plaintext report files from the runner\n\s+if: always\(\)\n\s+run: rm -f "\$RUNNER_TEMP\/report\.tar\.gz" "\$RUNNER_TEMP\/rescan-findings\.json" "\$RUNNER_TEMP\/rescan-status\.json"\n/);
+  assert.match(code, /::warning::The private findings report could not be saved to AWS \(repository variable RESCAN_REPORT_BUCKET\)/);
+  // Nothing of the report reaches the report job, which keeps no AWS access.
+  assert.equal(workflow.match(/RESCAN_REPORT_BUCKET/g).length, job.match(/RESCAN_REPORT_BUCKET/g).length);
+});
+
+// A step's own bash script, from its `run: |` block, to run with a stand-in aws.
+const stepScript = (job, from, to) => {
+  const step = job.slice(job.indexOf(from), job.indexOf(to));
+  const lines = step.slice(step.indexOf('run: |\n') + 'run: |\n'.length).split('\n');
+  const indent = lines[0].match(/^ */)[0];
+  return lines.filter(line => line.startsWith(indent) || !line.trim()).map(line => line.slice(indent.length)).join('\n');
+};
+
 test('the write step puts the heartbeat only for a completed (clean or findings) rescan, and the record always', () => {
   const job = jobText(workflowText(), 'rescan', 'report');
-  const write = job.slice(job.indexOf('- id: status-write'), job.indexOf('- name: Report a failed AWS status write'));
-  const lines = write.slice(write.indexOf('run: |\n') + 'run: |\n'.length).split('\n');
-  const indent = lines[0].match(/^ */)[0];
-  const script = lines.filter(line => line.startsWith(indent) || !line.trim()).map(line => line.slice(indent.length)).join('\n');
+  const script = stepScript(job, '- id: status-write', '- name: Report a failed AWS status write');
   assert.deepEqual(HEARTBEAT_STATUSES, ['clean', 'findings']);
   // Run the step's own script with a stand-in aws that records its calls.
   const dir = mkdtempSync(join(tmpdir(), 'rescan-heartbeat-'));
@@ -271,6 +319,77 @@ test('the write step puts the heartbeat only for a completed (clean or findings)
     assert.ok(!out.includes('findingsHigh') && !out.includes('"status"'));
     assert.throws(() => readFileSync(join(dir, 'rescan-status.json')), /ENOENT/);
   }
+});
+
+test('the report step writes the dated objects once, then latest, and prints nothing from AWS', () => {
+  const job = jobText(workflowText(), 'rescan', 'report');
+  const script = stepScript(job, '- id: report-write', '- id: status-write');
+  const cleanup = job.slice(job.indexOf('- name: Remove the plaintext report files from the runner'));
+  const remove = cleanup.match(/run: (rm -f .*)/)[1];
+  const dir = mkdtempSync(join(tmpdir(), 'rescan-report-'));
+  mkdirSync(join(dir, 'bin'));
+  mkdirSync(join(dir, 'evidence'));
+  // A stand-in aws that records each call's arguments, answers on stdout and stderr with text that
+  // carries an ARN and the bucket (as AWS errors can), and fails the evidence put when asked to.
+  writeFileSync(join(dir, 'bin', 'aws'), [
+    '#!/bin/bash',
+    'printf "%s\\n" "$(printf "%s|" "$@")" >> "$CALLS"',
+    'echo "{\\"ETag\\": \\"x\\", \\"SSEKMSKeyId\\": \\"$KEY_ARN\\"}"',
+    'echo "An error occurred (AccessDenied) when calling the PutObject operation: User: arn:aws:sts::659225405023:assumed-role/x is not authorized on $BUCKET" >&2',
+    'case "$*" in *evidence.tar.gz*) [ -n "$FAIL_EVIDENCE" ] && exit 254 ;; esac',
+    'exit 0', ''].join('\n'), { mode: 0o755 });
+  const bucket = 'hid-test-rescan-reports-000000000000-eu-west-1';
+  const keyArn = 'arn:aws:kms:eu-west-1:000000000000:key/00000000-0000-0000-0000-000000000000';
+  const run = (name, extra = {}) => {
+    const calls = join(dir, `${name}.calls`);
+    writeFileSync(calls, '');
+    writeFileSync(join(dir, 'rescan-findings.json'), '{"schema":"x"}\n');
+    writeFileSync(join(dir, 'report.tar.gz'), 'tar');
+    writeFileSync(join(dir, 'rescan-status.json'), '{}');
+    writeFileSync(join(dir, 'evidence', 'report.md'), 'report');
+    // In a directory with files, so an unquoted * would be expanded by the shell.
+    const env = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RUNNER_TEMP: dir, RESCAN_DIR: 'evidence', CALLS: calls,
+      GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '2', BUCKET: bucket, KEY_ARN: keyArn, OWNER: '659225405023', ...extra };
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], { cwd: dir, env, encoding: 'utf8' });
+    return { ...result, calls: readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).map(line => line.split('|').slice(0, -1)) };
+  };
+  const arg = (call, name) => (call.includes(name) ? call[call.indexOf(name) + 1] : null);
+  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '/');
+
+  // Success: findings, report.md, evidence (each once only), then latest (overwritten each run).
+  const ok = run('ok');
+  assert.equal(ok.status, 0);
+  assert.deepEqual(ok.calls.map(c => arg(c, '--key')), [`reports/daily/${day}/123-2/findings.json`, `reports/daily/${day}/123-2/report.md`,
+    `reports/daily/${day}/123-2/evidence.tar.gz`, 'reports/latest.json']);
+  assert.deepEqual(ok.calls.map(c => arg(c, '--body')), [join(dir, 'rescan-findings.json'), 'evidence/report.md', join(dir, 'report.tar.gz'),
+    join(dir, 'rescan-findings.json')]);
+  assert.deepEqual(ok.calls.map(c => arg(c, '--content-type')), ['application/json', 'text/markdown', 'application/gzip', 'application/json']);
+  assert.deepEqual(ok.calls.map(c => arg(c, '--if-none-match')), ['*', '*', '*', null]);
+  for (const call of ok.calls) {
+    assert.deepEqual(call.slice(0, 2), ['s3api', 'put-object']);
+    assert.equal(arg(call, '--bucket'), bucket);
+    assert.equal(arg(call, '--expected-bucket-owner'), '659225405023');
+    assert.equal(arg(call, '--server-side-encryption'), 'aws:kms');
+    assert.equal(arg(call, '--ssekms-key-id'), keyArn);
+    assert.ok(call.includes('--bucket-key-enabled'));
+    assert.equal(arg(call, '--region'), 'eu-west-1');
+  }
+  // Nothing AWS answered reaches the log, not even on success.
+  assert.equal(ok.stdout, '');
+  assert.equal(ok.stderr, '');
+  assert.ok(!existsSync(join(dir, 'rescan-findings.json')));
+
+  // The evidence put fails: latest is not written, and the log has the one fixed warning only.
+  const failed = run('failed', { FAIL_EVIDENCE: '1' });
+  assert.equal(failed.status, 1);
+  assert.deepEqual(failed.calls.map(c => arg(c, '--key').split('/').at(-1)), ['findings.json', 'report.md', 'evidence.tar.gz']);
+  assert.equal(failed.stdout, '::warning::The private findings report could not be saved.\n');
+  assert.equal(failed.stderr, '');
+  for (const text of ['arn:', 'AccessDenied', bucket, '000000000000', 'SSEKMSKeyId', 'rescan-reports'])
+    assert.ok(!(failed.stdout + failed.stderr).includes(text), text);
+  // The cleanup step removes what the failed step left behind.
+  execFileSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', remove], { env: { PATH: process.env.PATH, RUNNER_TEMP: dir } });
+  for (const file of ['rescan-findings.json', 'report.tar.gz', 'rescan-status.json']) assert.ok(!existsSync(join(dir, file)), file);
 });
 
 test('approvals expire at the earliest gate-enforced expiry in security/', () => {
@@ -381,6 +500,147 @@ test('status-record mode writes the record to its file and logs no counts', () =
   assert.equal(JSON.parse(readFileSync(join(empty, 'record.json'), 'utf8')).status, 'incomplete');
 });
 
+test('the findings record is admin-shaped: fixed codes, no tool text, Critical first, capped', () => {
+  const raw = (id, version, severity = 'High') => ({ ...finding, id, version, severity, purl: `pkg:deb/debian/zlib1g@${version}`,
+    namespace: 'debian:distro:debian:12', code: 'NOT_ASSESSED', reason: `its approved assessment expired at 2026-12-01 KeyError /var/lib/docker` });
+  const results = { run_url: 'run', generated_at: '2026-12-03T02:41:07.123Z', grype_db_built: '2026-12-02T00:28:53Z',
+    grype_version: '0.120.0', rules_revision: 'b'.repeat(40), index: { key: 'production/current.json', version_id: 'v7', backend_release: 'J-0' },
+    errors: [], images: [
+      { ...image('lab-api', [raw('CVE-0000-0003', '1.3'), { ...raw('CVE-0000-0001', '1.3', 'Critical'), code: 'CRITICAL_NOT_ADMITTED',
+        url: 'https://nvd.nist.gov/vuln/detail/CVE-0000-0001' }]), revision: 'c'.repeat(40), raw_high_critical: 4,
+        image_uri: `659225405023.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/lab-api@sha256:${'a'.repeat(64)}` },
+      { ...image('ehr-api', [raw('CVE-0000-0002', '1.3'), raw('CVE-0000-0002', '1.3'), { ...raw('CVE-0000-0004', '2.0'), code: 'SOMETHING_NEW',
+        url: 'http://nvd.nist.gov/x', fix_state: 'odd', fix_versions: ['2.1', 7, 'x'.repeat(300)] }]), revision: 'd'.repeat(40), raw_high_critical: 2 },
+      { ...image('workload-token-agent'), assessed_as: 'identity-api', revision: 'e'.repeat(40), raw_high_critical: 0 },
+      image('gateway', [], "KeyError: 'libssl3' in /var/lib/docker/x"),
+      image('pharmacy-api', [], 'Error response from daemon: pull access denied'),
+      image('ocr-api', [], 'ECR refused the pull (it needs ecr:BatchGetImage): denied for 659225405023.dkr.ecr.eu-west-1.amazonaws.com/staging/hid/ocr-api')] };
+  const record = findingsRecord(results, { runId: '47', runAttempt: '1', approvalsExpireAt: '2026-12-12T00:00:00.000Z' });
+  assert.deepEqual(Object.keys(record), ['schema', 'generatedAt', 'runId', 'runAttempt', 'status', 'grypeVersion', 'grypeDbBuilt',
+    'rulesRevision', 'backendRelease', 'approvalsExpireAt', 'counts', 'services', 'findings', 'truncated', 'totalFindings']);
+  assert.deepEqual({ ...record, services: undefined, findings: undefined }, { schema: FINDINGS_SCHEMA, generatedAt: '2026-12-03T02:41:07.123Z',
+    runId: '47', runAttempt: 1, status: 'incomplete', grypeVersion: '0.120.0', grypeDbBuilt: '2026-12-02T00:28:53.000Z',
+    rulesRevision: 'b'.repeat(40), backendRelease: 'J-0', approvalsExpireAt: '2026-12-12', counts: { scanned: 3, notScanned: 3, high: 3, critical: 1 },
+    services: undefined, findings: undefined, truncated: false, totalFindings: 4 });
+  // The counts are the status record's own.
+  const status = statusRecord(results, { approvalsExpireAt: '2026-12-12T00:00:00.000Z' });
+  assert.deepEqual(record.counts, { scanned: status.scannedCount, notScanned: status.notScannedCount, high: status.findingsHigh, critical: status.findingsCritical });
+  assert.deepEqual(record.services, [
+    { service: 'lab-api', assessedAs: null, scanned: true, notScannedCode: null, revision: 'c'.repeat(12), digestPrefix: 'a'.repeat(12), rawHighCritical: 4 },
+    { service: 'ehr-api', assessedAs: null, scanned: true, notScannedCode: null, revision: 'd'.repeat(12), digestPrefix: 'a'.repeat(12), rawHighCritical: 2 },
+    { service: 'workload-token-agent', assessedAs: 'identity-api', scanned: true, notScannedCode: null, revision: 'e'.repeat(12), digestPrefix: 'a'.repeat(12), rawHighCritical: 0 },
+    { service: 'gateway', assessedAs: null, scanned: false, notScannedCode: 'SCAN_FAILED', revision: null, digestPrefix: 'a'.repeat(12), rawHighCritical: null },
+    { service: 'pharmacy-api', assessedAs: null, scanned: false, notScannedCode: 'SCAN_FAILED', revision: null, digestPrefix: 'a'.repeat(12), rawHighCritical: null },
+    { service: 'ocr-api', assessedAs: null, scanned: false, notScannedCode: 'ECR_PULL_REFUSED', revision: null, digestPrefix: 'a'.repeat(12), rawHighCritical: null }]);
+  // Critical first, then service, then id; each component, CVE, package and version once.
+  assert.deepEqual(record.findings.map(f => [f.severity, f.service, f.id]), [['Critical', 'lab-api', 'CVE-0000-0001'],
+    ['High', 'ehr-api', 'CVE-0000-0002'], ['High', 'ehr-api', 'CVE-0000-0004'], ['High', 'lab-api', 'CVE-0000-0003']]);
+  for (const row of record.findings) assert.deepEqual(Object.keys(row), ['service', 'id', 'severity', 'package', 'packageType', 'installed',
+    'fixState', 'fixedIn', 'reasonCode', 'advisoryUrl']);
+  assert.deepEqual(record.findings[0], { service: 'lab-api', id: 'CVE-0000-0001', severity: 'Critical', package: 'zlib1g', packageType: 'deb',
+    installed: '1.3', fixState: 'fixed', fixedIn: ['1.3.1'], reasonCode: 'CRITICAL_NOT_ADMITTED', advisoryUrl: 'https://nvd.nist.gov/vuln/detail/CVE-0000-0001' });
+  // An unknown code, fix state or off-allowlist link is never passed through.
+  assert.deepEqual(record.findings[2], { service: 'ehr-api', id: 'CVE-0000-0004', severity: 'High', package: 'zlib1g', packageType: 'deb',
+    installed: '2.0', fixState: 'unknown', fixedIn: ['2.1', 'x'.repeat(128)], reasonCode: 'UNKNOWN', advisoryUrl: null });
+  assert.equal(record.findings[1].advisoryUrl, null); // example.invalid
+  // Codes, not text: no reason text, tool output, image reference, full digest, purl or index version.
+  const text = JSON.stringify(record);
+  for (const raw of ['KeyError', '/var/lib/docker', 'dkr.ecr', 'sha256:', 'expired at', 'daemon', 'pkg:', 'debian:distro', 'v7',
+    'a'.repeat(13), 'production/current.json'])
+    assert.ok(!text.includes(raw), raw);
+  // The CVE ids are there: this record is private.
+  assert.ok(text.includes('CVE-0000-0001'));
+
+  // No results at all: incomplete, nothing listed.
+  assert.deepEqual(findingsRecord(null, { now: NOW }), { schema: FINDINGS_SCHEMA, generatedAt: new Date(NOW).toISOString(), runId: null,
+    runAttempt: null, status: 'incomplete', grypeVersion: null, grypeDbBuilt: null, rulesRevision: null, backendRelease: null,
+    approvalsExpireAt: null, counts: { scanned: 0, notScanned: 0, high: 0, critical: 0 }, services: [], findings: [], truncated: false, totalFindings: 0 });
+  assert.deepEqual(findingsRecord({ images: [image('gateway')], errors: [] }, { runId: 'x/1', runAttempt: 0, now: NOW }).runId, null);
+
+  // Capped at FINDINGS_ROW_LIMIT rows, Critical first, with the true total.
+  const many = { generated_at: '2026-12-03T00:00:00Z', errors: [], images: [image('ehr-api', Array.from({ length: FINDINGS_ROW_LIMIT + 5 },
+    (_, i) => ({ ...finding, id: `CVE-0000-${String(i).padStart(5, '0')}`, code: 'NOT_ASSESSED', severity: i === FINDINGS_ROW_LIMIT + 4 ? 'Critical' : 'High' })))] };
+  const capped = findingsRecord(many);
+  assert.equal(capped.findings.length, FINDINGS_ROW_LIMIT);
+  assert.deepEqual([capped.truncated, capped.totalFindings, capped.counts.high, capped.counts.critical], [true, FINDINGS_ROW_LIMIT + 5, FINDINGS_ROW_LIMIT + 4, 1]);
+  assert.equal(capped.findings[0].severity, 'Critical');
+  // And at FINDINGS_BYTE_LIMIT bytes.
+  const big = { generated_at: '2026-12-03T00:00:00Z', errors: [], images: [image('ehr-api', Array.from({ length: FINDINGS_ROW_LIMIT },
+    (_, i) => ({ ...finding, id: `CVE-0000-${String(i).padStart(5, '0')}`, package: 'p'.repeat(300), version: 'v'.repeat(300),
+      fix_versions: Array.from({ length: 12 }, () => 'f'.repeat(300)) })))] };
+  const sized = findingsRecord(big);
+  assert.ok(sized.truncated && sized.findings.length < FINDINGS_ROW_LIMIT && sized.findings.length > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(sized)) <= FINDINGS_BYTE_LIMIT);
+  assert.ok(sized.findings.every(f => f.package.length === 214 && f.installed.length === 128 && f.fixedIn.length === 10));
+});
+
+test('advisory links are kept only for https on the allowlist', () => {
+  for (const url of ['https://nvd.nist.gov/vuln/detail/CVE-0000-0001', 'https://github.com/advisories/GHSA-0000-0000-0000',
+    'https://security-tracker.debian.org/tracker/CVE-0000-0001', 'https://ubuntu.com/security/CVE-0000-0001',
+    'https://security.alpinelinux.org/vuln/CVE-0000-0001', 'https://osv.dev/vulnerability/GHSA-0000-0000-0000'])
+    assert.equal(advisoryUrl(url), url);
+  for (const url of ['http://nvd.nist.gov/vuln/detail/CVE-0000-0001', 'https://github.com/someone/repo', 'https://ubuntu.com/download',
+    'https://nvd.nist.gov.example.com/x', 'https://user:pass@nvd.nist.gov/x', 'https://nvd.nist.gov:8443/x', 'javascript:alert(1)',
+    'https://example.invalid/CVE-9', 'nvd.nist.gov/x', `https://nvd.nist.gov/${'x'.repeat(600)}`, null, 7, ''])
+    assert.equal(advisoryUrl(url), null, String(url));
+});
+
+test('every reason the rules give has a fixed code, and every not-scanned reason too', () => {
+  // The judge*() fixtures above, each reason they can give.
+  const covered = match('CVE-1', 'libc6', '2.41');
+  const reviewed = { reviewed_not_affected: [{ id: 'CVE-1', package: 'libc6', version: '2.41', purl: covered.artifact.purl }] };
+  const assessed = (m, options = {}) => judgeAssessed({ raw: { matches: [m] }, policy, now: NOW, assess: () => reviewed,
+    rescanWithVex: () => ({ matches: [m], ignoredMatches: [] }), ...options });
+  const codes = [
+    [assessed(match('CVE-1', 'libc6', '2.41', 'Critical')), 'CRITICAL_NOT_ADMITTED'],
+    [assessed(match('CVE-9', 'libc6', '2.41')), 'NOT_ASSESSED'],
+    [assessed(match('CVE-2', 'libssl3t64', '3.5.7')), 'ASSESSMENT_EXPIRED'],
+    [assessed(covered, { assess: () => { throw Object.assign(Error('RuntimeError: x'), { refusal: true }); } }), 'ASSESSMENT_REFUSED'],
+    [assessed(covered), 'VEX_NOT_APPLIED'],
+    [judgeGateway({ raw: { matches: [covered] }, vex: null }), 'GATEWAY_VEX_MISSING'],
+    [judgeGateway({ raw: { matches: [covered] }, vex: {}, assertVex: () => { throw Error('expired'); } }), 'GATEWAY_VEX_UNUSABLE'],
+    [judgeGateway({ raw: { matches: [covered] }, vexed: { matches: [covered], ignoredMatches: [] }, vex: {}, assertVex: () => {} }), 'VEX_NOT_APPROVED'],
+    [judgeGateway({ raw: { matches: [covered] }, vexed: { matches: [], ignoredMatches: [covered] }, vex: {},
+      assertVex: ignored => { if (ignored.length) throw Error('wrong'); } }), 'VEX_REFUSED']];
+  for (const [found, code] of codes) {
+    assert.equal(found.length, 1, code);
+    assert.equal(found[0].code, code);
+    // report.md keeps the text.
+    assert.ok(found[0].reason.length > 10, code);
+  }
+  assert.deepEqual(codes.map(([, code]) => code), REASON_CODES);
+  // Not scanned: the fixed public reasons, one code each, and SCAN_FAILED for anything else.
+  for (const [error, code] of [['ECR refused the pull (x): denied', 'ECR_PULL_REFUSED'], ['manifest unknown', 'IMAGE_NOT_FOUND'],
+    ['Not a digest-pinned production image', 'NOT_DIGEST_PINNED'], ['Not the Linux ARM64 image the gate assessed', 'NOT_ARM64'],
+    ['Image has no source revision label', 'NO_REVISION_LABEL'], ['Exact image distribution cannot be established', 'DISTRO_UNKNOWN'],
+    ['Grype 0.120.0 report required, got 0.119.0', 'GRYPE_INCOMPLETE'], ['write: no space left on device', 'RUNNER_DISK_FULL'],
+    ["KeyError: 'libssl3'", 'SCAN_FAILED'], ['', 'SCAN_FAILED'], [null, 'SCAN_FAILED']])
+    assert.equal(notScannedCode(error), code, String(error));
+});
+
+test('findings-record mode writes the record to its file and logs one line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rescan-findings-'));
+  const results = { generated_at: '2026-12-03T02:41:07.123Z', grype_db_built: '2026-12-02T00:28:53Z', errors: [],
+    images: [image('ehr-api', [{ ...finding, id: 'CVE-0000-0001', code: 'NOT_ASSESSED' }, { ...finding, id: 'CVE-0000-0002', severity: 'Critical' }]), image('gateway')] };
+  writeFileSync(join(dir, 'results.json'), JSON.stringify(results));
+  const script = new URL('./daily-image-rescan.mjs', import.meta.url).pathname;
+  const env = { PATH: process.env.PATH, GITHUB_RUN_ID: '47', GITHUB_RUN_ATTEMPT: '2' };
+  const out = execFileSync(process.execPath, [script, 'findings-record', dir, join(dir, 'findings.json')], { env, encoding: 'utf8' });
+  assert.equal(out, 'Findings record written for the admin page.\n');
+  const record = JSON.parse(readFileSync(join(dir, 'findings.json'), 'utf8'));
+  // The committed approvals, whatever they are today, as in force at the run's generatedAt.
+  assert.deepEqual(record, findingsRecord(results, { runId: '47', runAttempt: '2',
+    approvalsExpireAt: approvalsExpireAt({ now: Date.parse(results.generated_at) }) }));
+  assert.deepEqual([record.status, record.runId, record.runAttempt, record.counts.high, record.counts.critical], ['findings', '47', 2, 1, 1]);
+  // It agrees with the status record of the same run.
+  assert.equal(record.approvalsExpireAt, recordFor(results).approvalsExpireAt);
+  // No results at all: still a record, incomplete.
+  const empty = mkdtempSync(join(tmpdir(), 'rescan-findings-'));
+  assert.equal(execFileSync(process.execPath, [script, 'findings-record', empty, join(empty, 'findings.json')], { env, encoding: 'utf8' }),
+    'Findings record written for the admin page.\n');
+  assert.equal(JSON.parse(readFileSync(join(empty, 'findings.json'), 'utf8')).status, 'incomplete');
+});
+
 test('the public summary and issue carry the status alone', () => {
   const results = { run_url: 'run', images: [{ ...image('ehr-api', [finding]), revision: 'c'.repeat(40), image_uri: 'x@sha256:' + 'a'.repeat(64) },
     image('lab-api', [], 'ECR refused the pull')], index: { version_id: 'v7' } };
@@ -397,7 +657,7 @@ test('the public summary and issue carry the status alone', () => {
     assert.ok(!text.includes(secret), secret);
   assert.match(renderPublic(pub), /^<!-- daily-image-rescan status:incomplete findings:[a-f0-9]{16} -->/);
   assert.match(renderPublic(pub), /Not scanned: lab-api: ECR refused the pull/);
-  assert.match(renderPublic(pub), /artifact `daily-image-rescan-report-1-1`, encrypted/);
+  assert.match(renderPublic(pub), /Details: the private findings report in AWS \(admin System health page\) and the run's encrypted artifact `daily-image-rescan-report-1-1`\./);
   assert.match(renderPublic(publicSummary({ images: [image('ehr-api', [finding])] })), /findings:unkeyed[\s\S]*repository is public[\s\S]*DAILY_RESCAN_REPORT_CERT/);
   assert.match(renderPublic(publicSummary({ images: [image('gateway')] })), /No uncovered High or Critical finding in the images checked/);
 });
@@ -423,6 +683,12 @@ test('an image not scanned gets a fixed public reason; the raw tool error stays 
   const text = JSON.stringify(pub) + renderPublic(pub) + lines.join('\n');
   for (const raw of ['KeyError', 'libssl3', 'sha256', 'e'.repeat(12), 'dkr.ecr', 'daemon', 'manifest unknown', '0.119.0', '/var/lib/docker'])
     assert.ok(!text.includes(raw), raw);
+  // The public text names the private report in fixed words only: never the bucket, a key or an ARN.
+  for (const detail of ['encrypted', 'failed', 'withheld']) {
+    const body = renderPublic(publicSummary({ images: [image('ehr-api', [finding])] }, { detail, artifact: 'daily-image-rescan-report-1-1' }));
+    assert.match(body, /the private findings report in AWS \(admin System health page\)/, detail);
+    for (const raw of ['rescan-reports', 's3://', 'arn:', 'reports/', '659225405023']) assert.ok(!body.includes(raw), `${detail}: ${raw}`);
+  }
   // Every reason is one of a fixed set, whatever the tool printed.
   for (const raw of [manifest, keyError, refused, '', null, 'Traceback (most recent call last):', `docker: ${digest}`])
     assert.ok(!/sha256|KeyError|Traceback|docker:/.test(publicReason(raw)), String(raw));
