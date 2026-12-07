@@ -7995,7 +7995,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
   the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:135,151-268,276`).
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:533,579-618,669-673,700-701`).
   Both code checks below run for every code system containing "ICD",
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
@@ -8092,11 +8092,14 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   13 tests the screen fills by name only are refused unless the clinician
   types a code.
 - **Planned (0166, draft, not live):** with 0166 and its ehr-api and
-  lab-api, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on (off by default, and
-  kept off until 0165's sensitive-test list build is live), a request may
-  be saved and sent to Lab by its name only, with `testCodeSystem` and
-  `testCode` both left out (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests
-  by name only"). Off, everything above holds.
+  lab-api, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on (ehr-api's setting
+  only, off by default; Ola asked on 7 Dec 2026 to keep it off until her
+  fix below is released and the website's "Use as written" flow has passed
+  her review), a request may be saved and sent to Lab by its name only,
+  with `testCodeSystem` and `testCode` both left out
+  (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests by name only"). Such a
+  request and its result are kept out of every patient read until 0179's
+  "Discussed with the patient" mark is live. Off, everything above holds.
 - **Answer for tests with no LOINC code: use the local code system
   `HID-LAB`.** Send `testCodeSystem: "HID-LAB"`, the code from the table as
   `testCode`, and the name from the table as `testDisplay`. The codes are
@@ -8130,11 +8133,23 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:62-75,146-148`),
+  the code text against its word list (`patient-evidence.policy.ts:80-355,537-554`),
   and the database filter checks the name only
-  (`patient-evidence.query.ts:120-121`). "HIV screening",
+  (`patient-evidence.query.ts:124-128`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
   genotype" all match that list.
+- **Planned (Ola's decision of 7 Dec 2026, #258, 7496653943; branch
+  `feature/sensitive-test-names`, not live):** the list also takes the
+  typed names clinicians use for these tests ("Retro status", "RVD
+  screening", "H.B.s.Ag", "QhCG", "Hb gen", "Drug test" and others;
+  `EHR_PLANNED_CONTRACT.md`, 0165, "Privacy gate"). A released result is
+  also left out when its value's text or its specimen type matches the
+  list (lab-api's patient query and the chat's second layer), so a vague
+  name such as "Rapid test" with the value "HIV-1/2 antibodies: REACTIVE"
+  is not shown. And a request or result with no code (0166's name-only
+  path) is kept out of every patient read, whatever its name, until 0179's
+  "Discussed with the patient" mark is live. A coded request is judged as
+  above.
 - **Planned (ORD-7, Release B):** a lab test catalogue with LOINC codes, into
   which the HID-LAB codes move, and a lab request saved with a name and no
   code.
@@ -8213,8 +8228,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:78-98`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:134-135,151-268,276`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:356-376,550-554`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:533,579-618,669-673,700-701`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
