@@ -534,9 +534,10 @@ role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE
 ROW SHARE (`auth.roles`, `auth.permissions`, `auth.accounts`, `identity.staff_facility_memberships`,
 `identity.organizations`, `identity.facilities`, `identity.patients`) and the tables its count reads at ACCESS SHARE
 (`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`, `identity.staff`). Only role-row
-writes and DDL on those tables wait. Measured at build on 0001-0165: 39.8-46.6 ms with a superuser applier and 44.0-59.4 ms with a
-NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and then refuse with its busy
-refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
+writes and DDL on those tables wait. Measured on 0001-0165, five runs each: 27.3-32.1 ms with a superuser applier
+and 25.8-29.6 ms with a NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and
+then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release
+again.
 
 **Acceptance at QA Laboratory** (the QA tenant is a real facility). With the QA logins after their first password
 reset: `lab@` makes an anonymous walk-in lab bill at QA Laboratory with one priced item and adds a second line; the

@@ -131,7 +131,8 @@
 -- role assignments. Measured on throwaway PostgreSQL 16 with 0001-0165
 -- applied (fictional data), five runs each with a superuser applier and a
 -- NOSUPERUSER NOBYPASSRLS applier: the hold, from the lock attempt to
--- commit, was 39.8-46.6 ms and 44.0-59.4 ms.
+-- commit, was 27.3-32.1 ms and 25.8-29.6 ms (this file as reviewed, with
+-- the count's identity.staff and the fourteen pins).
 --
 -- Services: no image changes. Every ehr-api image since release I (0157-0162)
 -- checks billing.bill.create at these three routes and reads the role table
