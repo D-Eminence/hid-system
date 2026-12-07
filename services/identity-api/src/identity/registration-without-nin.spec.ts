@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as environment from '../config/environment';
@@ -292,6 +294,7 @@ describe('registration without a NIN (0130, ID-2)', () => {
       ['the read fails', new Error('connection reset')],
       ['the read answers no row', undefined],
       ['the read answers no boolean', { sealed: null }],
+      ['the read answers a truthy non-boolean', { sealed: 'yes' }],
     ])('stays on when %s: the database still decides, and the rest of the answer is unchanged', async (_case, answer) => {
       const capabilitiesAnswer = await capabilities(answer).answer;
       expect(capabilitiesAnswer.withoutNin).toEqual(offered(true));
@@ -307,6 +310,18 @@ describe('registration without a NIN (0130, ID-2)', () => {
       expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_demo_facility($1::uuid)');
       expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_qa_facility($1::uuid)');
       expect(WITHOUT_NIN_SEALED_SQL).not.toContain('$2');
+    });
+
+    it('runs, in the database suite, the capability read word for word', () => {
+      // desk-registration-without-nin.integration.sql runs this read as Identity's runtime role: true at the sealed
+      // demo facility and at a sealed QA facility, false at a real facility and for no facility. It must keep testing
+      // what the code sends.
+      const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+      const suite = readFileSync(
+        join(__dirname, '../../../ehr-api/test/database/desk-registration-without-nin.integration.sql'), 'utf8');
+      const read = /create function pg_temp\.desk_without_nin_sealed\([\s\S]*?as \$f\$([\s\S]*?)\$f\$/.exec(suite)?.[1]
+        ?? 'pg_temp.desk_without_nin_sealed is missing';
+      expect(words(read)).toBe(words(WITHOUT_NIN_SEALED_SQL));
     });
 
     it('tells a desk the database refuses in plain words', async () => {
