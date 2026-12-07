@@ -57,23 +57,27 @@ assessment in `security/production-runtime-assessment.json`; CVE-2026-76844 was
 added on 2026-11-06 after owner approval. The two zlib advisories were fixed by
 DSA-6613-1 and removed on 2026-11-12 (see below). Four OpenSSL advisories in
 libssl3t64 3.5.7-1~deb13u3 were added on 2026-11-17 and two more on 2026-11-18,
-so eleven High advisory IDs remain (seventeen package matches):
+so eleven High advisory IDs remained (seventeen package matches). On 2026-12-03
+(Q304 A) the base was repinned to libc6 2.41-12+deb13u5 and libssl3t64, libzstd1
+and zlib1g were removed from the Node images (see "3 December 2026: newer base
+without the system OpenSSL, zlib and zstd" below), so three High advisory IDs
+remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-102010.
 
 | Advisory | Package(s) | Current scan result |
 |---|---|---|
 | CVE-2026-85091 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 |
-| CVE-2026-5435 | libc6 | wont-fix; Debian calls this a minor deprecated-function issue |
-| CVE-2026-19499 | libc6 | wont-fix; Debian calls this a minor formatting-function issue |
+| CVE-2026-5435 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-19499 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95619 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
-| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31) |
+| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03) |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
-| CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17) |
-| CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17) |
-| CVE-2026-88823 | libssl3t64 | not-fixed; AES-GCM-SIV empty AAD update (added 2026-11-17) |
-| CVE-2026-107496 | libssl3t64 | not-fixed; CMS_encrypt with EC group order 1 (added 2026-11-17) |
-| CVE-2026-107493 | libssl3t64 | not-fixed; PEM_X509_INFO_read_bio_ex with a caller-supplied stack (added 2026-11-18) |
-| CVE-2026-124709 | libssl3t64 | not-fixed; QUIC server keeps rejected streams (added 2026-11-18) |
+| CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-88823 | libssl3t64 | not-fixed; AES-GCM-SIV empty AAD update (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-107496 | libssl3t64 | not-fixed; CMS_encrypt with EC group order 1 (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-107493 | libssl3t64 | not-fixed; PEM_X509_INFO_read_bio_ex with a caller-supplied stack (added 2026-11-18); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
+| CVE-2026-124709 | libssl3t64 | not-fixed; QUIC server keeps rejected streams (added 2026-11-18); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 
 Sources: [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091),
 [glibc deprecated functions](https://security-tracker.debian.org/tracker/CVE-2026-5435),
@@ -212,6 +216,253 @@ base, and those two entries are retired by repinning the base to a deb13u5
 digest (new image builds, a new `elf_inventory` and a re-assessment). Under Q303 A
 they are not renewed again: a fix has shipped. Everything else may be renewed
 the same way each month until a permanent fix ships.
+
+**3 December 2026: newer base without the system OpenSSL, zlib and zstd (Q304 A).**
+The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)".
+
+- Base: every service Dockerfile (all eleven, support-api included) and the EHR
+  migration target now start `FROM node-runtime`, a stage built from
+  `gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34`
+  (pushed 2026-11-25; arm64 manifest `90088702...`, amd64 `08c6dd07...`). Versus
+  `af2e7dd3...` it moves libc6 to 2.41-12+deb13u5, base-files to 13.8+deb13u8,
+  libssl3t64 to 3.5.9-1~deb13u1 and libzstd1 to 1.5.7+dfsg-1+deb13u1; the GCC
+  runtime and Node 22.23.5 layers are byte-identical.
+- Removal: one `RUN` in `node-runtime` deletes the files of libssl3t64 (the system
+  `libssl.so.3`, `libcrypto.so.3` and `engines-3`), libzstd1 and zlib1g, as listed in
+  each package's own md5sums, plus the `libz.so.1` and `libzstd.so.1` links and the
+  three dpkg records (`var/lib/dpkg/status.d`), so Syft and Grype no longer see the
+  packages; it fails the build if any of those libraries is left. It runs the
+  statically linked busybox of
+  `gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f`,
+  the `static-debian13:debug` tag as resolved on 2026-12-03 (plain
+  `static-debian13`, `:latest` `sha256:4c2cd1de...` that day, has no busybox, so a
+  repin must take the `:debug` digest again), from a read-only bind mount with
+  `--network=none`, so nothing from that image
+  enters the result and the image still has no shell. The 22 base layers are kept
+  unchanged and the step adds one layer of whiteouts only, so every kept file keeps
+  its bytes, owner and mode (`/tmp` 1777, `/home/nonroot` 0700 65532:65532), the CA
+  bundle and the image config (user, `PATH`, `SSL_CERT_FILE`, entrypoint) are the
+  Distroless ones, and `base_digest` still names the digest the image is built
+  from. The deleted bytes remain inside the compressed base layers that are pulled
+  with the image; they are absent from the image filesystem, `docker export` and the
+  squashed SBOM that the gate scans.
+- Why nothing needs them: node links its own OpenSSL 3.5.9 and, like the Argon2
+  addon, needs none of libssl, libcrypto, libz or libzstd; only `libssl.so.3` and
+  the engines-3 modules needed `libcrypto.so.3`, and only `libcrypto.so.3` needed
+  zlib and zstd. Nothing in the services uses the system OpenSSL or CA store
+  configuration.
+- Enforcement: `scripts/verify-node-runtime-base.mjs` holds the three
+  `node-runtime` lines exactly (both digests, the removed-package list
+  `libssl3t64 libzstd1 zlib1g`, the read-only mount, no network) and refuses any
+  other stage, any other registry image, any other `--mount`, any instruction after
+  the strip step in `node-runtime` (only blank and comment lines may come before the
+  next `FROM`, and no instruction may continue into the reviewed lines), any
+  `COPY --from` other than the `build` and `production-dependencies` stages in any
+  stage, any `RUN`, `ADD` or `SHELL` in the runtime and migration stages, and a
+  runtime or migration stage whose last `USER` is not `65532:65532`;
+  `verify-container-platform.mjs` and `verify-platform-graph.mjs` use it, and
+  `scripts/tests/node-runtime-base.test.mjs` checks that each such change is refused.
+  Since the 4 Dec security review it also reads each Dockerfile as BuildKit does.
+  It refuses any Dockerfile outside a subset in which every instruction starts at
+  column 0:
+  - printable ASCII and plain newlines only, with no trailing spaces;
+  - no parser directive (`# syntax=`, `# escape=`, `# check=`, or the `//` form);
+  - no heredoc;
+  - comments and blank lines are never inside a continuation;
+  - only `RUN`, `ENV` and `HEALTHCHECK` continue, with ` \` and an indented next
+    line.
+
+  BuildKit joins `USER\` and ` 0` into `USER 0`, so without this rule physical
+  lines could hide instructions. It then checks the joined instructions. The
+  runtime and migration stages may hold only these instructions:
+  - `ENV` with the service's exact `NAME=value` pairs;
+  - `WORKDIR` under `/app`;
+  - `COPY` with `--chown=65532:65532`, `--chmod` and `--from` the build stages,
+    where a `--from` source must be a built file under `/app/` and every
+    destination is under `/app` (identity-api's token directory is the one
+    exception for both); a `./` destination counts from the stage's own
+    `WORKDIR`, so it is refused before the stage sets one;
+  - `USER 65532:65532` only;
+  - `EXPOSE`, `STOPSIGNAL`, `HEALTHCHECK` and `CMD`;
+  - identity-api's one `VOLUME`.
+
+  `USER`, `CMD`, `HEALTHCHECK`, `STOPSIGNAL` and `VOLUME` may appear at most once
+  per stage.
+
+  The build stages start `FROM` the pinned Node build image (see 5 December
+  below) and may hold only `WORKDIR`, `ENV`, `COPY` (from the context or the
+  other build stage) and `RUN` with no flags, so no `ADD`, and no `--mount`,
+  `--network`, `--security` or `--device`.
+
+  `verify-container-platform` and `verify-platform-graph` compare the runtime's
+  `CMD`, `STOPSIGNAL` and `HEALTHCHECK` (and the EHR migration's `CMD`) as
+  instructions, so a comment that contains the expected text does not count.
+
+  These checks read paths as text. A symlink that a build stage puts under
+  `/app` could still point a `COPY` source or destination elsewhere when
+  BuildKit resolves it. Since 5 Dec the image check reads the built image and
+  refuses what such a symlink or a planted file leaves outside `/app` or in the
+  token directory, and any config the text checks miss (see 5 December below).
+
+  `production-backend-images.yml` and `staging-backend-images.yml` run the test,
+  and `scripts/tests/check-node-image.test.mjs`, in their select steps. Their
+  build jobs run the image check after each Node image build.
+- Assessment: `security/production-runtime-assessment.json` drops the nine
+  libssl3t64 entries (package removed) and CVE-2026-5435 and CVE-2026-19499 (fixed
+  in deb13u5; OSV Debian 13 and the Debian changelog). CVE-2026-84243 now names
+  libc6 2.41-12+deb13u5, which does not fix it (OSV has no fixed trixie version),
+  and CVE-2026-95619 and CVE-2026-102010 keep GCC 14.2.0-19 (no fixed trixie gcc-14
+  in OSV); each rationale carries the dated 2026-12-03 recheck. `elf_inventory` has
+  277 base ELFs for every component (283 less the six ELFs of the removed packages;
+  `libc.so.6`, `ld-linux-aarch64.so.1`, `libresolv.so.2` and the EUC-JISX0213 and
+  SHIFT_JISX0213 gconv modules changed with libc6) plus the unchanged eight Argon2
+  prebuilds of identity-api, ehr-api and database-migration. `assessed_at` and
+  `expires_at` stay 2026-12-03 and 2027-01-02 (Q303 A). Details and hashes are in
+  `security/libc6-deb13u5-runtime-evidence.json`.
+- Re-check done here: all layers of both platforms were fetched from gcr.io by
+  digest and checked; the `node-runtime` stage was built with BuildKit for
+  linux/arm64 (QEMU) and linux/amd64; its `docker export` equals the pinned layers
+  less the 29 deleted paths, with every kept path's type, mode, owner and content
+  unchanged; no ELF in the reconstructed identity-api filesystem needs a removed
+  library; `scripts/assess-production-runtime.py`, run on a hand-written raw scan
+  (no Syft or Grype run was possible here), admitted the stripped arm64 image
+  with argon2 against the three remaining findings and refused a libssl3t64
+  finding, a deb13u4 libc6 finding and the same base without the strip
+  (inventory changed). Node 22.23.5 in the stripped image, as uid 65532 with no
+  network and a read-only root, completed TLS 1.3 with a pinned CA (and refused
+  without it), AES-256-GCM and Argon2id on arm64 and amd64, with no libssl,
+  libcrypto, libz or libzstd mapped.
+- Re-check still needed before release: no Syft or Grype scan could run here and
+  the full service images were not built. The CI run of this change is the
+  image-level re-check: it builds and scans all twelve Node images and the gate
+  refuses any changed ELF or any High row the three entries do not cover. Once it
+  merges, live images still on `af2e7dd3...` no longer match the assessment, so the
+  daily rescan reports them until the release deploys the new images.
+  **Rollback after this release:** the assessment no longer covers release K's
+  `af2e7dd3...` images (277 base ELFs against 283, and no libssl3t64 entries). A
+  rollback to K's images still passes, because it re-checks only the receipts'
+  hashes, and the daily rescan then reports them. The recovery is to restore #393's
+  `security/production-runtime-assessment.json` (its findings and `elf_inventory`,
+  valid under Q303 A until 2027-01-02) in the same change as the rollback.
+  A staging
+  deploy must also pass the ECS health checks and a migration `RunTask` with the
+  new images (the production task definitions are in `infra/terraform` on `dev`,
+  not in this tree).
+- Scanners that read every layer: the deleted packages' files and dpkg records are
+  still inside base layers 15 to 17 (numbered from 1 as in the evidence file), so
+  ECR scan-on-push or any scanner set to scan all layers rather than the squashed
+  filesystem may still list libssl3t64, zlib1g and libzstd1. Those rows are
+  not in the image filesystem and nothing loads them at run time; the release gate's
+  Syft and Grype scan the squashed filesystem.
+
+**4 December 2026: Debian fixed the libssl3t64 findings (DSA-6682-1).** DSA-6682-1
+ships openssl 3.5.10-1~deb13u1 for trixie and fixes all nine libssl3t64 CVEs (checked
+on the Debian security tracker by Rahman, 4 Dec). No Distroless `nodejs22-debian13`
+digest carries 3.5.10 yet: the digest above still has 3.5.9-1~deb13u1. This changes
+nothing in the images, because Q304 A removes libssl3t64 from them. It does end Q303 A's
+monthly renewal ("until a permanent fix ships"): the libssl3t64 entries are not renewed
+after this change is released, or after a repin to a Distroless digest with 3.5.10,
+whichever comes first. Until then the entries renewed to 2027-01-02 stand for release
+K's `af2e7dd3...` images.
+
+**5 December 2026: build stages pinned by digest, and an image-level check (Q304 A
+follow-up).** This takes items 1 and 2 of the 4 Dec review's larger items (and
+minors 3, 5 and 6 of its security review).
+- Build image: every `build` and `production-dependencies` stage (21 `FROM` lines
+  in the 11 service Dockerfiles) now starts
+  `FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  That is the multi-arch index of the tag as resolved from Docker Hub on
+  2026-12-05 (pushed 2026-11-24). Its linux/arm64 manifest is `dbfc182a...` and
+  its linux/amd64 manifest is `d20a7b8b...`. Both configs carry
+  `NODE_VERSION=22.23.5`, the same Node major as the Distroless runtime.
+- No build input changes: the 4 Dec CI run of #394 already built from this
+  digest (the `build (ehr-api)` log names `node:22-bookworm-slim@sha256:be979e55...`).
+- Enforcement: `nodeBuildImage` in `scripts/verify-node-runtime-base.mjs` holds the
+  digest. The stage allowlist is built from it, so the bare tag, another digest, the
+  digest without the tag, `docker.io/library/...`, another Node major and a
+  `FROM --platform=...` flag are all refused, and the build-stage rules apply to
+  the pinned stages. `verify-container-platform` and `verify-platform-graph` check
+  the parsed `FROM` instruction, and `node-runtime-base.test.mjs` checks each
+  refusal.
+- Repin rule: take the index digest of `node:22-bookworm-slim` again (not a
+  platform manifest), check that the arm64 and amd64 configs carry Node 22, then
+  update `nodeBuildImage`, the 21 `FROM` lines, the comment at the top of each
+  Dockerfile and this note, and have it re-reviewed. The tag is rebuilt often for
+  Debian updates, but build-stage Debian packages do not ship, so repin with Node
+  security releases or Distroless repins, by hand.
+- Image check: `scripts/check-node-image.mjs <component> <image>` runs in the build
+  job of both image workflows right after the image is built, for every Node image
+  (the 11 runtimes and the EHR migration target; the gateway has its own check).
+  So every pull request's `build (<component>)` job runs it on the real image.
+  - What it compares against: `node-runtime`, built from the same Dockerfile with
+    `docker buildx build --target node-runtime`, a build-cache hit. Both images are
+    saved with `docker save`. Each archive is bound to its image ID (the config
+    digest in the classic image store, or a manifest or index in the archive that
+    names exactly that config and those layers in the containerd store). Every
+    blob must hash to its name and every layer must hash to its diff_id. The
+    image's diff_ids must start with node-runtime's, so it was built on it.
+  - What it reads: the config and every layer, with whiteouts applied as the OCI
+    layer spec says. A layer may not write under a symlink or a missing directory,
+    nor place a whiteout under a symlink or a file (containerd would follow the
+    link), nor hold a path twice. A whiteout under a missing directory does
+    nothing. Each tar header checksum is verified.
+  - Config: `User` is `65532:65532`. `Entrypoint` is `["/nodejs/bin/node"]` and
+    node-runtime's. `Env` is node-runtime's `PATH` and `SSL_CERT_FILE`, unchanged
+    and first, then exactly the service's pairs from `finalStageEnv`, each name
+    once. `Volumes` is `finalStageVolumes` (identity-api's token directory only).
+    `Cmd`, `WorkingDir`, `ExposedPorts`, `StopSignal` and `Healthcheck` are what
+    the stage's parsed instructions give, and `ArgsEscaped` is BuildKit's `true`.
+    `Labels` are node-runtime's plus exactly the source URL and the revision (the
+    image tag when that is a commit). Every other key, and the architecture, OS
+    and variant, must equal node-runtime's.
+  - Files outside `/app`: every path must exist in both, with the same type, mode
+    (setuid, setgid and sticky included), owner, size, link target, content
+    digest, device numbers and xattrs. So an added, removed or changed file, a
+    whiteout of a base file, or a file capability fails. mtime is not compared.
+  - Token directory (identity-api only): `/var/run/hid` is absent in node-runtime
+    and holds only `workload-tokens`; both are directories 0755 65532:65532 with
+    no xattrs, and `workload-tokens` is empty. Any other image with them fails.
+  - Under `/app`: `/app` is a directory. Nothing is setuid or setgid, a device, a
+    fifo or carries `security.capability`. A hardlink stays inside `/app`, and
+    each symlink must resolve inside `/app` the way the kernel resolves it, link
+    by link through the final filesystem, so `deep/s/..` with `deep/s -> /app`
+    is refused. A dangling link inside `/app` passes.
+  - Result: exit 0 when the image matches, 1 when it breaks the contract, 2 on a
+    usage or input error (an unreadable archive, a docker failure, or a
+    Dockerfile outside the node-runtime contract). It writes
+    `build-evidence/<component>/node-image-check.json` either way; a failed job
+    keeps it in its diagnostics artifact.
+  - Binding: `pack` saves a Node image only when that report has passed for the
+    same tag and image ID, and `build.json` records the report's sha256 as
+    `node_image_check_sha256` (null for the gateway). `publish` re-hashes the
+    report and checks it again against the loaded image before it pushes. The
+    report is kept with the 30-day digest evidence.
+  - Tests: `scripts/tests/check-node-image.test.mjs` builds image archives in
+    memory (ustar, GNU and PAX headers, gzip layers, whiteouts and symlinks) and
+    checks each refusal. A local run on three of #394's CI images (identity-api,
+    event-dispatcher and database-migration), with node-runtime taken as their
+    first 23 layers, matched: 1726 paths outside `/app` in each.
+- What the check closes: a `COPY` destination redirected outside `/app`, a
+  symlink left under `/app` that leads out, files planted in the token
+  directory, setuid, setgid and device files, and `ENV`, `ENTRYPOINT`, `USER`,
+  `CMD`, `VOLUME`, `EXPOSE`, `HEALTHCHECK`, `STOPSIGNAL`, `ONBUILD`, `SHELL` and
+  `LABEL` drift, which were only text-checked before.
+- What it does not cover: bytes under `/app` are not compared with anything,
+  since the build output is what the image is for. A build step that copies
+  registry-image files into `/app`, or a symlinked `COPY` source, still yields
+  ordinary files there. ELF files there are refused by the `elf_inventory` gate
+  only when the raw scan has a High row, since only then does the workflow run
+  the runtime assessment that holds the inventory. Every Node image has such
+  rows today. With a clean scan nothing inventories them, so ELF files under
+  `/app` then rest on review, like the other files there, and npm packages rest
+  on Grype.
+- Token directory mode: the built identity-api image has
+  `/var/run/hid/workload-tokens` at 0755, not 0700. BuildKit creates the `COPY`
+  destination itself with 0755 and the `--chown` owner, and `--chmod=0700`
+  applies only to copied contents, of which there are none. The check holds
+  today's 0755 exactly, so any change is caught. Making it 0700 is a separate
+  change (copy the parent from `production-dependencies`), after which the check
+  expects 0700.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node

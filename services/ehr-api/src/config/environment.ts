@@ -131,6 +131,24 @@ const environmentSchema = z
     // production until the clinical lead's checklist (the triage scale first) and the owner's go-live; on only for
     // local development and tests.
     ED_BOARD_ENABLED: booleanString,
+    // A lab request by its test name only (0166): off by default, off is exactly as before. Stays off until 0165's
+    // sensitive-test list build is live. The first switch-on in production is recorded (hid-system#258); after it
+    // lab-api stays at or above 0166's image.
+    LAB_REQUEST_NAME_ONLY_ENABLED: booleanString,
+    // A diagnosis by its name only, and codeStatus on a diagnosis create (0166): off by default, off is exactly as before.
+    // Stays off until 0165's sensitive-test list build is live, as the lab request setting does. The first switch-on in
+    // production is recorded (hid-system#258); after it lab-api stays at or above 0166's image.
+    DIAGNOSIS_NAME_ONLY_ENABLED: booleanString,
+    // Notices to the ordering doctor (ORD-11, needs 0168): off by default. Off, the four routes answer 503
+    // ORDER_NOTICES_UNAVAILABLE without reading the database, and the sweep does not run.
+    ORDER_NOTICES_ENABLED: booleanString,
+    // Several tests in one lab request (ORD-6, 0169): off by default. It stops new groups only: while off POST
+    // .../lab-request-groups refuses a new group (503 LAB_REQUEST_GROUPS_UNAVAILABLE) and answers a same-key retry of
+    // a stored one, the catalogue status's labRequestGroups is false, and createInTransaction writes a null group
+    // (option (b), so an order set's tests are saved as separate requests). Groups already written are always
+    // answered (requestGroupId, the list's ?requestGroupId=). This image selects the column whatever the setting, so
+    // it needs 0169 applied.
+    LAB_REQUEST_GROUPS_ENABLED: booleanString,
   })
   .superRefine((environment, context) => {
     if (environment.AI_ENABLED) {
