@@ -54,7 +54,9 @@ export const STAFF_LAB_QUERY = `select r.id, r.current_version::text||':'||rel.i
  * string, and it and ehr-api's patient-evidence.query.spec.ts pin the same
  * sha256. Like ehr-api's, the fragments use only syntax that means the same
  * in PostgreSQL and JavaScript, {m,n} and one look-ahead, (?!ydophila),
- * included.
+ * included, and only ASCII but the accented letters and combining marks of
+ * kanjamau and kogboogun (anyAccents), written in both cases so PostgreSQL
+ * reads them as JavaScript does under any collation.
  */
 export const SENSITIVE_TEST_INITIALISMS=[
   'hiv','aids','rvs','rvst','cd4','vl','hbv','hcv','hsv','hpv','vdrl','rpr','tpha','sti','std','hcg','bhcg','upt',
@@ -68,6 +70,41 @@ export const dottedInitialism=(letters:string):string=>[...letters].join('[^a-z0
  * on Rahman's review of #347).
  */
 export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}${/[0-9]$/.test(letters)?'':'[0-9]*'}`;
+/**
+ * ehr-api's oneLetterTypos, letter for letter (Ola's calls for round 2 of her list of 7 Dec 2026, #258, 7496653943):
+ * every spelling one letter away from a word, as a whole word (a letter left out, changed or added, or two different
+ * letters side by side swapped: "Epatitis", "Hepaitis", "Gentotype", "Genotpe").
+ */
+export const oneLetterTypos=(word:string):string=>{
+  const forms:string[]=[];
+  for(let i=0;i<=word.length;i++){
+    forms.push(`${word.slice(0,i)}[a-z]${word.slice(i)}`);
+    if(i<word.length)forms.push(`${word.slice(0,i)}[a-z]?${word.slice(i+1)}`);
+    if(i<word.length-1&&word[i]!==word[i+1])forms.push(`${word.slice(0,i)}${word[i+1]}${word[i]}${word.slice(i+2)}`);
+  }
+  return `(?:${forms.join('|')})`;
+};
+/*
+ * ehr-api's table of accented letters, letter for letter: each character from U+0080 to U+FFFF whose canonical
+ * decomposition (NFD) is the letter, in either case, then accents or tone marks only, both cases written out so
+ * PostgreSQL reads them alike under any collation.
+ */
+const ACCENTED_FORMS:Readonly<Record<string,string>>={
+  a:'\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
+  b:'\u1e02-\u1e07',
+  g:'\u011c-\u0123\u01e6\u01e7\u01f4\u01f5\u1e20\u1e21',
+  j:'\u0134\u0135\u01f0',
+  k:'\u0136\u0137\u01e8\u01e9\u1e30-\u1e35',
+  m:'\u1e3e-\u1e43',
+  n:'\u00d1\u00f1\u0143-\u0148\u01f8\u01f9\u1e44-\u1e4b',
+  o:'\u00d2-\u00d6\u00f2-\u00f6\u014c-\u0151\u01a0\u01a1\u01d1\u01d2\u01ea-\u01ed\u020c-\u020f\u022a-\u0231\u1e4c-\u1e53\u1ecc-\u1ee3',
+  u:'\u00d9-\u00dc\u00f9-\u00fc\u0168-\u0173\u01af\u01b0\u01d3-\u01dc\u0214-\u0217\u1e72-\u1e7b\u1ee4-\u1ef1',
+};
+/**
+ * ehr-api's anyAccents: each letter or an accented form of it, then any run of combining marks (U+0300 to U+036F but
+ * U+0345, which JavaScript reads as a capital iota when case is ignored and PostgreSQL under a C collation does not).
+ */
+export const anyAccents=(word:string):string=>[...word].map(letter=>`[${letter}${ACCENTED_FORMS[letter]??''}][\u0300-\u0344\u0346-\u036f]*`).join('');
 /**
  * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI,
  * HBsAg and HTC in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag", "H.T.C"), at the end of the pattern as in
@@ -211,7 +248,7 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // initialism above); the tie-breaker; HAART labs, the ART or HAART clinic, and ARV clinic, labs, monitoring or
   // baseline; viral load misspelt ("Viral lode", "Viraload", "Viral ld", "Virol load") and viral suppression; p24
   // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing; kanjamau (Hausa) and
-  // kogboogun (Yoruba).
+  // kogboogun (Yoruba), with or without tone marks or other accents on any letter ("Kògbóògùn"; anyAccents, above).
   'retro','r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
   'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
   'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
@@ -221,7 +258,7 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'vir[ao]?l?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
   'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
-  'kanjamau','kogbo{1,2}gun',
+  anyAccents('kanjamau'),`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // Hepatitis B misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"). Pregnancy: QhCG, Gravindex, "Urine
   // for PT" ("PT" alone stays shown).
   'ha?patit[a-z]*',
@@ -237,6 +274,18 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // test or blood alcohol, Rohypnol, methamphetamine.
   'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
   'cotinine','alcohol[^a-z0-9]*test[a-z]*','blood[^a-z0-9]*alcohol','rohypnol','methamphetamines?',
+  // Ola's calls for round 2 (#258, 7496653943), as in ehr-api (whose comments say what each hides and which near names
+  // stay shown): hepatitis and genotype one letter out; PT before urine; electrophoresis before Hb; HbS as a level,
+  // percentage or fraction, and Hb with marks between its letters before a genotype ("H.b SS"); ethanol as a test; the
+  // infant HIV PCR named by the baby or its age ("Baby PCR", "6-week PCR").
+  oneLetterTypos('hepatitis'),`${oneLetterTypos('genotype')}s?`,
+  'p[^a-z0-9]*t[^a-z0-9]*urine',
+  'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)',
+  'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+  'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  'ethanol[^a-z0-9]*(?:levels?|tests?|assays?|screen[a-z]*|concentrations?)','(?:serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  'baby[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?baby',
+  '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ].join('|')+')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN,
-  SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, dottedInitialism, initialismForm } from './patient-results.service';
+  SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, anyAccents, dottedInitialism, initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
@@ -17,7 +17,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('f8b8ddf2530afed166acece8cca335ff2b872ec67c0bf789c5fc8f49f6303816');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('c4d5a2189bd8a04fb21e3a62ef2593c8570ea761a5bc94596ef999e2b0d5a587');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -217,7 +217,9 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
       expect([fragment, `|${SENSITIVE_TEST_SQL_PATTERN.slice('(^|[^a-z0-9])(?:'.length)}`.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     // No narrow separator class is left but TP-PA's (narrowed on purpose since: see the next block), and nothing hides
     // every word that ends in "hiv" ("Archive").
-    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[/);
+    // Since Ola's calls for round 2, the one-letter typos of hepatitis put one bounded letter after "hepat" ('[a-z]' or
+    // '[a-z]?'), never an open run of letters that would hide "Hepatic".
+    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
     expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
@@ -660,5 +662,50 @@ describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 01
     expect(STAFF_LAB_QUERY).not.toContain('is not null');
     // The pair is both or neither (0166's work_item_requested_tests_code_pair_ck), so t.code alone tells the name-only row.
     expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/t\.code_system is not null/);
+  });
+});
+
+// Ola's calls for round 2 of her list of 7 Dec 2026 (#258, 7496653943), as in ehr-api's policy spec: the one-letter
+// typos of hepatitis and genotype and the accented forms of kanjamau and kogboogun are made by ehr-api's two helpers,
+// letter for letter, and every such form is left out.
+describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api makes them (S4)", () => {
+  const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const ehr: { oneLetterTypos: (word: string) => string; anyAccents: (word: string) => string } = jest.requireActual(
+    join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'));
+  const typos = (word: string) => {
+    const out = new Set<string>();
+    for (let i = 0; i <= word.length; i++) for (const c of 'abcdefghijklmnopqrstuvwxyz') {
+      out.add(word.slice(0, i) + c + word.slice(i));
+      if (i < word.length) out.add(word.slice(0, i) + c + word.slice(i + 1));
+    }
+    for (let i = 0; i < word.length; i++) out.add(word.slice(0, i) + word.slice(i + 1));
+    for (let i = 0; i < word.length - 1; i++) out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+    return [...out];
+  };
+  const BMP = Array.from({ length: 0xff7f }, (_, i) => String.fromCharCode(0x80 + i)).filter(c => c < '\ud800' || c > '\udfff');
+  const accented = (letter: string) => BMP.filter(c => {
+    const d = c.normalize('NFD');
+    return d.length > 1 && d[0]!.toLowerCase() === letter && /^[\u0300-\u036f]+$/.test(d.slice(1));
+  });
+
+  it('makes the same forms as ehr-api, from the same table', () => {
+    for (const word of ['ab', 'hepatitis', 'genotype']) expect(oneLetterTypos(word)).toBe(ehr.oneLetterTypos(word));
+    for (const word of ['kanjamau', 'kogboogun', 'kogb', 'o', 'gun']) expect(anyAccents(word)).toBe(ehr.anyAccents(word));
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${oneLetterTypos('hepatitis')}|${oneLetterTypos('genotype')}s?|`);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${anyAccents('kanjamau')}|`);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('\u0345');
+  });
+
+  it('leaves out every one-letter typo of hepatitis and genotype', () => {
+    const names = [...typos('hepatitis'), ...typos('genotype'), ...typos('genotype').map(name => `${name}s`)];
+    expect(names.flatMap(name => [name, `${name} B`]).filter(name => !re.test(name))).toEqual([]);
+  });
+
+  it('leaves out kanjamau and kogboogun with any accent or tone mark on any letter, precomposed or typed apart', () => {
+    const names = ['kanjamau', 'kogboogun', 'kogbogun'].flatMap(word => [...word].flatMap((letter, i) =>
+      [...accented(letter), letter.toUpperCase(), `${letter}\u0300`, `${letter}\u0301\u0323`]
+        .map(form => word.slice(0, i) + form + word.slice(i + 1))));
+    expect(names.length).toBeGreaterThan(900);
+    expect(names.flatMap(name => [name, name.normalize('NFD')]).filter(name => !re.test(name))).toEqual([]);
   });
 });

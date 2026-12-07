@@ -59,7 +59,11 @@ const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version'
  * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], [^], ?, *, +,
  * {m,n}, |, (?:), and one look-ahead, (?!ydophila)), so the SQL filter and
  * this policy agree. The condition and medicine lists, read only here, keep
- * to the same syntax. They never contain a quote or a backslash.
+ * to the same syntax. They never contain a quote or a backslash. Every
+ * character is ASCII but the accented letters and combining marks of
+ * kanjamau and kogboogun (anyAccents, Ola's calls for round 2), written in
+ * both cases so a PostgreSQL database reads them as JavaScript does under any
+ * collation (shown on PostgreSQL 16 under C, C.UTF-8 and ICU).
  */
 /*
  * The initialisms of the test list. Each is also matched however its letters
@@ -91,6 +95,49 @@ export const dottedInitialism = (letters: string): string => [...letters].join('
  */
 export const initialismForm = (letters: string): string =>
   `${dottedInitialism(letters)}${/[0-9]$/.test(letters) ? '' : '[0-9]*'}`;
+/**
+ * Every spelling one letter away from a word, as a whole word: one letter left out or changed ('[a-z]?' in its place),
+ * one letter added ('[a-z]' before or after any letter), or two different letters side by side swapped. 'genotype'
+ * gives "Gentotype", "Genotpe", "Genotyep" and "Genetype" among others. Ola's calls for round 2 of her list of 7 Dec
+ * 2026 (#258, 7496653943), for hepatitis and genotype, no ordinary word being one letter from either. lab-api's copy
+ * makes the same forms the same way.
+ */
+export const oneLetterTypos = (word: string): string => {
+  const forms: string[] = [];
+  for (let i = 0; i <= word.length; i++) {
+    forms.push(`${word.slice(0, i)}[a-z]${word.slice(i)}`);
+    if (i < word.length) forms.push(`${word.slice(0, i)}[a-z]?${word.slice(i + 1)}`);
+    if (i < word.length - 1 && word[i] !== word[i + 1]) forms.push(`${word.slice(0, i)}${word[i + 1]}${word[i]}${word.slice(i + 2)}`);
+  }
+  return `(?:${forms.join('|')})`;
+};
+/*
+ * The accented forms of the letters of kanjamau and kogboogun, in both cases: each character from U+0080 to U+FFFF
+ * whose canonical decomposition (NFD) is the letter, in either case, then accents or tone marks only (Unicode's own
+ * table; "ò", "Ó", "ọ", "ộ", "ù", "Ǹ"). Both cases are written out, so PostgreSQL reads them alike whatever the
+ * database's collation (C, libc or ICU), as JavaScript does; the rest of the pattern is ASCII, read without case.
+ */
+const ACCENTED_FORMS: Readonly<Record<string, string>> = {
+  a: '\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
+  b: '\u1e02-\u1e07',
+  g: '\u011c-\u0123\u01e6\u01e7\u01f4\u01f5\u1e20\u1e21',
+  j: '\u0134\u0135\u01f0',
+  k: '\u0136\u0137\u01e8\u01e9\u1e30-\u1e35',
+  m: '\u1e3e-\u1e43',
+  n: '\u00d1\u00f1\u0143-\u0148\u01f8\u01f9\u1e44-\u1e4b',
+  o: '\u00d2-\u00d6\u00f2-\u00f6\u014c-\u0151\u01a0\u01a1\u01d1\u01d2\u01ea-\u01ed\u020c-\u020f\u022a-\u0231\u1e4c-\u1e53\u1ecc-\u1ee3',
+  u: '\u00d9-\u00dc\u00f9-\u00fc\u0168-\u0173\u01af\u01b0\u01d3-\u01dc\u0214-\u0217\u1e72-\u1e7b\u1ee4-\u1ef1',
+};
+/**
+ * A word with any accent or tone mark on any of its letters: each letter, or one of its accented forms, then any run
+ * of combining marks, as a word typed with its marks apart (NFD) carries them. "Kògbóògùn", "kogbóogun" and the same
+ * typed as "o" then U+0300 are all kogboogun. The marks are U+0300 to U+036F but U+0345 (the Greek ypogegrammeni),
+ * the block's only character with a case: read without case, JavaScript takes it for a capital iota and PostgreSQL
+ * under a C collation does not. The marks are literal characters in the pattern, never a backslash. lab-api's copy
+ * makes the same forms from the same table.
+ */
+export const anyAccents = (word: string): string =>
+  [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join('');
 /*
  * The test list. It is also read in a diagnosis's name (SENSITIVE_CONDITION
  * below). Where a name has two or more parts, any run of marks that are not
@@ -344,8 +391,9 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Index testing (of an HIV-positive person's contacts; "Index case testing", "Index client testing"), couple and
   // partner testing or tests.
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing', '(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
-  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), without the tone marks.
-  'kanjamau', 'kogbo{1,2}gun',
+  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), with or without tone marks or other accents on
+  // any letter ("Kògbóògùn", "kogbóogun", "Kànjàmáù"), precomposed or typed apart (anyAccents, above; round 2).
+  anyAccents('kanjamau'), `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // Hepatitis B: hepatitis misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"); HBsAg set apart is an
   // initialism above.
   'ha?patit[a-z]*',
@@ -367,6 +415,28 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // methamphetamine. A prescription of tramadol or codeine is judged by the medicine list, which does not name them.
   'drugs?[^a-z0-9]*test[a-z]*', 'tramadol', 'codeine', 'opioids?', 'mari[jh]uana', 'indian[^a-z0-9]*hemp', 'toxicolog[a-z]*',
   'cotinine', 'alcohol[^a-z0-9]*test[a-z]*', 'blood[^a-z0-9]*alcohol', 'rohypnol', 'methamphetamines?',
+  // Ola's calls for round 2 (#258, 7496653943): the names the review of the list above left out. Hepatitis and genotype
+  // one letter out ("Epatitis B", "Hepaitis B", "Gentotype", "Genotpe"; oneLetterTypos, above): no ordinary word is one
+  // letter from either, so "Hepatic", "Heparin", "Phenotype" and "Gentamicin level" are shown ("Genetic counselling"
+  // was hidden already, by 'genetic[a-z]*').
+  oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`,
+  // PT before urine ("PT (urine)", "PT urine", "PT, urine"), the urine pregnancy test; "PT" alone, "PT/INR" and "PTH"
+  // are shown (prothrombin time, parathyroid hormone).
+  'p[^a-z0-9]*t[^a-z0-9]*urine',
+  // Electrophoresis before Hb ("Electrophoresis (Hb)", "Electrophoresis Hb"); protein electrophoresis is shown.
+  'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)',
+  // HbS as a level, percentage or fraction ("HbS level", "Hb S %"), which reads HBs (hepatitis B surface antigen) too;
+  // "HbS" alone and "Hb level" are shown. Hb with marks between its two letters before a genotype ("H.b SS", "H.b AS",
+  // "H b SC"), beside the genotypes above.
+  'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+  'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  // Ethanol as a test: an ethanol level, test, assay, screen or concentration, and serum, plasma, blood, urine or breath
+  // ethanol ("Ethanol level", "Serum ethanol"). "Methanol level" is shown.
+  'ethanol[^a-z0-9]*(?:levels?|tests?|assays?|screen[a-z]*|concentrations?)', '(?:serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  // The infant HIV PCR named by the baby or its age: "Baby PCR", "PCR for baby", "6-week PCR", "6 weeks PCR", "six-week
+  // PCR", "6 wk PCR", "PCR at 6 weeks". "Baby FBC", "PCR" alone and "6-week check" are shown.
+  'baby[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?baby',
+  '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
   // The initialisms above in every form.
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ] as const;

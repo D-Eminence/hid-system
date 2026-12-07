@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CONDITION_FRAGMENTS, SENSITIVE_CONDITION_INITIALISMS,
-  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_TEST_INITIALISMS,
-  SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, dottedInitialism, icdRevision, initialismForm,
-  isSensitiveDiagnosisCode, isSensitiveTest, patientEvidence, redactIdentifiers, type PatientProfileInput } from './patient-evidence.policy';
+  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_TEST_FRAGMENTS, SENSITIVE_TEST_INITIALISMS,
+  SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, anyAccents, dottedInitialism, icdRevision,
+  initialismForm, isSensitiveDiagnosisCode, isSensitiveTest, oneLetterTypos, patientEvidence, redactIdentifiers,
+  type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 
 // Fictional patient and records only.
@@ -807,7 +808,9 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
       expect([fragment, `|${SENSITIVE_TEST_SQL_PATTERN.slice('(^|[^a-z0-9])(?:'.length)}`.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     // No narrow separator class is left but TP-PA's (narrowed on purpose since: see the next block), and nothing hides
     // every word that ends in "hiv" ("Archive").
-    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[/);
+    // Since Ola's calls for round 2, the one-letter typos of hepatitis put one bounded letter after "hepat" ('[a-z]' or
+    // '[a-z]?'), never an open run of letters that would hide "Hepatic".
+    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -1724,8 +1727,10 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect(SENSITIVE_TEST_SQL_PATTERN.endsWith('|r[^a-z0-9]*v[^a-z0-9]*d[0-9]*|r[^a-z0-9]*v[^a-z0-9]*t[0-9]*'
       + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*|h[^a-z0-9]*t[^a-z0-9]*c[0-9]*)($|[^a-z0-9])'))
       .toBe(true);
-    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', 'kanjamau', 'kogbo{1,2}gun',
-      'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?', 'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
+    // kanjamau and kogboogun are read with any accents since Ola's calls for round 2 (anyAccents; that block, below).
+    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', anyAccents('kanjamau'),
+      `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`, 'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?',
+      'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
       'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
@@ -1862,5 +1867,80 @@ describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 01
     expect(clean([diagnosis('Essential hypertension'), diagnosis('HIV disease')]).map(r => r.title)).toEqual(['Essential hypertension']);
     expect(clean([record('prescription', { ...completed, medication: 'Amlodipine 5 mg tablets', status: 'active' },
       { title: 'Amlodipine 5 mg tablets' })])).toHaveLength(1);
+  });
+});
+
+// Ola's calls for round 2 of her list of 7 Dec 2026 (#258, 7496653943): the names the review of that list left out,
+// as test words only, so a diagnosis is judged as before. The fixture's rows (the block on her list, above) hold her
+// examples; these check the two rules that make the typed and accented forms, every form of each. lab-api builds the
+// same pattern string from the same helpers.
+describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, and kanjamau and kogboogun with accents (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const missed = (names: string[]) => names.filter(name => !isSensitiveTest(name) || !sql.test(name));
+  // Every spelling one letter from a word (left out, changed, added, or two side by side swapped), made here letter by
+  // letter rather than by oneLetterTypos.
+  const typos = (word: string) => {
+    const out = new Set<string>();
+    for (let i = 0; i <= word.length; i++) for (const c of 'abcdefghijklmnopqrstuvwxyz') {
+      out.add(word.slice(0, i) + c + word.slice(i));
+      if (i < word.length) out.add(word.slice(0, i) + c + word.slice(i + 1));
+    }
+    for (let i = 0; i < word.length; i++) out.add(word.slice(0, i) + word.slice(i + 1));
+    for (let i = 0; i < word.length - 1; i++) out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+    return [...out];
+  };
+  // Every character from U+0080 to U+FFFF whose canonical decomposition (NFD) is the letter, in either case, then marks.
+  const BMP = Array.from({ length: 0xff7f }, (_, i) => String.fromCharCode(0x80 + i)).filter(c => c < '\ud800' || c > '\udfff');
+  const accented = (letter: string) => BMP.filter(c => {
+    const d = c.normalize('NFD');
+    return d.length > 1 && d[0]!.toLowerCase() === letter && /^[\u0300-\u036f]+$/.test(d.slice(1));
+  });
+  // Each word with each letter in turn written as each of its accented forms, in capitals, or followed by tone marks
+  // typed apart (grave, acute, dot below), and each of those decomposed (NFD).
+  const withAccents = (word: string) => [...word].flatMap((letter, i) => [...accented(letter), letter.toUpperCase(),
+    `${letter}\u0300`, `${letter}\u0301\u0323`].map(form => word.slice(0, i) + form + word.slice(i + 1)))
+    .flatMap(name => [name, name.normalize('NFD'), `Arun ${name} test`]);
+
+  it('makes the typed forms by one rule: a letter left out, changed or added, or two swapped, as a whole word', () => {
+    expect(oneLetterTypos('ab')).toBe('(?:[a-z]ab|[a-z]?b|ba|a[a-z]b|a[a-z]?|ab[a-z])');
+    for (const fragment of [oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`, 'p[^a-z0-9]*t[^a-z0-9]*urine',
+      'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)', 'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+      'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)', 'baby[^a-z0-9]*pcr',
+      '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr'])
+      expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
+    // Test words only: none is in the shared list that a diagnosis's name is read with.
+    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'baby[^a-z0-9]*pcr', anyAccents('kanjamau')])
+      expect(SENSITIVE_TEST_FRAGMENTS).not.toContain(fragment);
+  });
+
+  it('hides every one-letter typo of hepatitis and genotype, alone and in a name', () => {
+    const names = [...typos('hepatitis'), ...typos('genotype'), ...typos('genotype').map(name => `${name}s`)];
+    expect(names.length).toBeGreaterThan(900);
+    expect(missed(names.flatMap(name => [name, `${name[0]!.toUpperCase()}${name.slice(1)} B`, `Serum ${name} screen`]))).toEqual([]);
+  });
+
+  it('makes the accented forms from Unicode itself: each letter, every accented form in both cases, then marks', () => {
+    expect(anyAccents('b')).toBe('[b\u1e02-\u1e07][\u0300-\u0344\u0346-\u036f]*');
+    for (const letter of new Set('kanjamaukogboogun')) {
+      const re = new RegExp(`^(?:${anyAccents(letter)})$`, 'i');
+      expect([letter, BMP.filter(c => re.test(c))]).toEqual([letter, accented(letter)]);
+    }
+    // U+0345 is left out of the marks: read without case, JavaScript takes it for a capital iota (PostgreSQL under a C
+    // collation does not), so the two would disagree on a name with a Greek iota in it.
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('\u0345');
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  it.each(['kanjamau', 'kogboogun', 'kogbogun'])('hides %j with any accent or tone mark on any letter, precomposed or apart',
+    (word) => {
+      const names = withAccents(word);
+      expect(names.length).toBeGreaterThan(300);
+      expect(missed(names)).toEqual([]);
+    });
+
+  it('still shows the near names: a letter more or less than a word is not enough when the word is another', () => {
+    for (const name of ['Hepatic', 'Hepatics', 'Heparin', 'Hepatology', 'Gentamicin level', 'Phenotype', 'Genome', 'PT', 'PT/INR', 'PTH',
+      'Electrophoresis', 'Protein electrophoresis', 'Hb level', 'HbS', 'Methanol level', 'Baby FBC', '6-week check', 'Kogbo', 'Kanja', `kogbo\u0345ogun`])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
   });
 });
