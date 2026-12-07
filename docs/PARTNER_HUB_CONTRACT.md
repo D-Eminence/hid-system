@@ -17,8 +17,8 @@ paragraph introduces), or only the part it names where it names one (for example
 ..."). A marker on a heading, or on the line that introduces a table or code block, covers everything under it up to
 the next heading of the same or a higher level. The database and release reviewer's questions Q-R1 to Q-R7 are
 answered (Rahman, comment 7332181513; section 2), and their markers are gone. One line rests on the owner instead:
-**PENDING the owner's texts** (5.3, the services' descriptions) is built with empty texts until the owner supplies
-them.
+**PENDING the owner's three edits** (5.2, agreement v1.0: the legal entity name placeholder, the notice period in 12.1,
+"Draft for Legal Review" on the version line): the text and its sha256 are provisional until they land.
 
 Contents:
 1. Scope
@@ -102,7 +102,7 @@ the recommended options. Q010: earn@ & earn2@". "Q010" is read as Q-O10.
 | Q-O5 | A: append-only payment reversal with a reason of at least 10 characters, under `platform.partner.ledger` | decided (owner) |
 | Q-O6 | A: agreement v1.0 seeded inactive; activated through the admin route after legal sign-off | decided (owner) |
 | Q-O7 | A: the ops mailbox is a healthidentitydirectory.com role address, `partners@healthidentitydirectory.com` (the design's example) unless the owner names another; it is configuration only (`PARTNER_OPS_EMAIL`) | decided (owner) |
-| Q-O8 | B: import the Supabase data (section 15). The Step 0 counts are still run first; going to A (start fresh) needs counts that show no real data and a new owner answer | decided (owner) |
+| Q-O8 | A: start fresh, no import. The old hub is retired: backup and deletion under Q-D4 (section 15). Nothing is imported | decided (owner, 7 Dec 2026; #258 comments 7480712086 and 7480860940) |
 | Q-O9 | A: the override goes to the master at the transaction date (`member_parent_history`); second part yes: a master who was the parent then but is now inactive still earns it; only the direct member must be active at recording | decided (owner) |
 | Q-O10 | Sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field) | decided (owner; not the design's suggestion) |
 | Q-O11 | A: a hospital staff member who is also a partner uses the same HID login, linked through the signed-in accept route | decided (owner) |
@@ -134,7 +134,8 @@ must-fixes (Q-R2 and Q-R6). The same comment settled four contract points, which
 2. `grant usage on schema partner` stands, with its reason corrected (without it the probe raises 42501) and any probe
    error read as absent (section 3, 5.1).
 3. The import exception for agents under an inactive master stands, narrowed to "parent active" and keyed on an
-   immutable `source` column; 15.1 step 6 is enforced in the database (5.2, 6.2, 6.3, 6.4).
+   immutable `source` column; 15.1 step 6 is enforced in the database (5.2, 6.2, 6.3, 6.4). Dropped on 7 Dec 2026
+   with the import (Q-O8 A); the refusals of 5.2 for an agent whose master is inactive stay.
 4. The `workforceSql` partner term stands, with `partner.account_is_partner` checking no actor and a fallback that
    re-runs the lookup without the term (4.5).
 
@@ -444,7 +445,7 @@ A patient login never fails because the partner schema is missing.
   50,000-row table). No FK on any `*_by_account_id` column: those values come only from the resolved caller, never
   from request JSON. The locks they take are in section 16.
 - Locks: advisory `pg_advisory_xact_lock(hashtextextended('hid-partner-ledger', 0))` for the ledger and configuration
-  (rules, services, member parent and status, transactions, adjustments, payments, reversals, import) and
+  (rules, services, member parent and status, transactions, adjustments, payments, reversals) and
   `hashtextextended('hid-partner-leads', 0)` for leads.
 
 ### 5.2 Directory and agreement tables
@@ -481,8 +482,8 @@ Seeded with its one row.
 | `status` | text | not null, default 'active', `in ('active','inactive')` |
 | `joined_on` | date | not null, default Lagos today |
 | `is_qa` | boolean | not null, default false, immutable |
-| `source` | text | not null, default 'manual', `in ('manual','import','qa_seed')`, immutable: `import` only from `admin_import`, `qa_seed` only from E5's QA step |
-| `created_by_account_id` | uuid | null (null for imports and the QA seed) |
+| `source` | text | not null, default 'manual', `in ('manual','qa_seed')`, immutable: `qa_seed` only from E5's QA step |
+| `created_by_account_id` | uuid | null (null for the QA seed) |
 | `row_version` | bigint | not null, default 1 |
 | `created_at`, `updated_at` | timestamptz | not null |
 
@@ -496,15 +497,9 @@ Seeded with its one row.
   admin correction of a mistyped invitation address, section 6.4 `admin_member_update`).
 - Trigger `partner.members_hierarchy()` (pinned), fired only when `parent_member_id`, `member_type` or `status`
   changes (insert included):
-  - a non-null parent must be a master with the same `is_qa`, else HP422 `PARENT_NOT_ACTIVE_MASTER`, always, an
-    import included;
+  - a non-null parent must be a master with the same `is_qa`, else HP422 `PARENT_NOT_ACTIVE_MASTER`, always;
   - the parent must also be active when the row is inserted, when its parent changes, or when the row is set
     `active` (HP422 `PARENT_NOT_ACTIVE_MASTER`). Setting an agent `inactive` does not check its parent's status;
-  - the exception relaxes only "parent active", never the master type or the same `is_qa`: an insert with
-    `source = 'import'` (only `admin_import` writes one) admits an inactive master as the parent. The hub let a master
-    go inactive while it kept agents (its `check_hierarchy` checks only the agent's own row), so its data can hold them
-    (15.2, step 4). The exception is keyed on the immutable `source`, not on `created_by_account_id` being null, so no
-    later write can reach it;
   - setting a master inactive while it has active agents is refused (HP409 `MASTER_HAS_AGENTS`) unless the same
     command has already moved them (section 6.4, `agentDisposition`).
 - Index on `parent_member_id`.
@@ -512,10 +507,9 @@ Seeded with its one row.
   checks); `members.email` stays the invitation address.
 - An `is_qa` member's `email` must pass `identity.sealed_qa_recipient(text)` (HP422 `QA_ADDRESS_REQUIRED`;
   `members_qa_address_ck`).
-- 15.1 step 6 is enforced here, not only by the admins: an agent whose master is inactive cannot be invited, have its
-  invitation resent, or accept one. `member_invite`, `invitation_resend`, `admin_member_create`,
-  `admin_invitation_resend` and `invitation_accept` refuse HP422 `PARENT_NOT_ACTIVE_MASTER` for it, before anything
-  is written.
+- An agent whose master is inactive cannot be invited, have its invitation resent, or accept one. `member_invite`,
+  `invitation_resend`, `admin_member_create`, `admin_invitation_resend` and `invitation_accept` refuse HP422
+  `PARENT_NOT_ACTIVE_MASTER` for it, before anything is written.
 
 **`partner.member_parent_history`** (append-only)
 
@@ -593,7 +587,13 @@ primary key `(member_type, code)`. The 17 rows of 4.3.
 - The guard allows one change only: `is_active` from false to true, and only when `sequence` is greater than every
   active version's (HP409 `AGREEMENT_SEQUENCE`). An active version is never deactivated.
 - Seed: version `1.0`, sequence 1, title "Aggregator Participation Agreement", `effective_on` the file's Lagos day,
-  the hub's text with its placeholders, `requires_reacceptance = true`, `is_active = false` (Q-O6 A).
+  `requires_reacceptance = true`, `is_active = false` (Q-O6 A). The body is the hub's text: the body of the insert in
+  D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql` (main, read at `ed526fb`), between its two
+  `$AGREEMENT$` delimiters, its placeholders included. The hub's text is 12,261 bytes, sha256
+  `5acabaa37c0c09971f31817cf546484a665532e38105b6e412e0d6e0e0229aa5`. It is stored without its final line break,
+  nothing else changed: 12,260 bytes, sha256 `a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899`, the
+  seeded `body_sha256`. **PENDING the owner's three edits** (the legal entity name placeholder, the notice period in
+  12.1, "Draft for Legal Review" on the version line): each changes E2's seed and its sha256.
 
 **`partner.agreement_acceptances`** (append-only)
 
@@ -624,7 +624,7 @@ Unique `(member_id, version)`. No IP address or user agent. PENDING Q-D7 (recomm
 | `entity_type` | text | not null |
 | `entity_id` | uuid | null |
 | `details` | jsonb | not null, default '{}' |
-| `correlation_id` | text | null: `platform.current_correlation_id()` as `partner.record_event` writes it, the same value as the `correlation_id` of the request's `audit.events` rows (null for imported events). A write without a correlation id is refused (6.1), so the two never differ |
+| `correlation_id` | text | null: `platform.current_correlation_id()` as `partner.record_event` writes it, the same value as the `correlation_id` of the request's `audit.events` rows. A write without a correlation id is refused (6.1), so the two never differ |
 | `created_at` | timestamptz | not null |
 
 `correlation_id` lets an investigator go from a partner event to its audit rows: `audit.list_platform_events` filters on
@@ -671,13 +671,13 @@ Healthcare Organization, Other Eligible Customer.
 CHECK `services_rate_ck`: `(commission_type is null and default_commission_value is null) or (commission_type is not
 null and default_commission_value is not null and default_commission_value >= 0 and (commission_type <> 'percentage' or
 default_commission_value <= 10000))` (without `is not null` a type with a null value would pass, as null is not false).
-Seeded with no rates: Health ID Patient Identity (null), Hospital EMR (`ehr`), Laboratory Management (`laboratory`),
-Pharmacy Management (`pharmacy`), Medical Outreach (`outreach`), HID Migrate (`migrate`), Health ID API Integration
-(`api`), Other Services (null), each with the hub's description: **PENDING the owner's texts** (they are not in the
-repository). E3 is built with `description` '' for all eight. The owner's eight texts go into E3's seed list before
-E3 is signed, and its sha256 and its seed post-check change with them. If they arrive after E3 is live, a platform
-admin writes each one through PATCH `/services/:serviceId` (section 10). The import never brings them: a match takes
-only the status and the rate (15.2 step 2).
+Seeded with no rates, each with the hub's description, as written in D-Eminence/hid-earn
+`supabase/migrations/202610230003_seed.sql` (lines 4-8): Health ID Patient Identity (null) "Connected patient
+identification"; Hospital EMR (`ehr`) "Electronic medical records for hospitals"; Laboratory Management (`laboratory`)
+"Laboratory workflows and results"; Pharmacy Management (`pharmacy`) "Pharmacy operations"; Medical Outreach
+(`outreach`) "Community health outreach"; HID Migrate (`migrate`) "Migration into the Health ID ecosystem"; Health ID
+API Integration (`api`) "Integrations with Health ID"; Other Services (null) "Other eligible Health ID services". The
+names are the hub's spelling. A platform admin sets the rates (section 10).
 
 **`partner.leads`** (the hub's facilities; no delete)
 
@@ -685,7 +685,7 @@ only the status and the rate (15.2 step 2).
 |---|---|---|
 | `id` | uuid | pk |
 | `name` | text | not null, not blank, ≤ 200 |
-| `name_key` | text | generated `lower(regexp_replace(name, '[^[:alnum:]]', '', 'g'))` stored |
+| `name_key` | text | generated `lower(regexp_replace(name, '[^[:alnum:]]', '', 'g'))` stored, computed under the C character type: E3 refuses a database whose `LC_CTYPE` is not C or whose locale provider is not libc, so only ASCII letters and digits are kept |
 | `category_id` | uuid | not null, FK `partner.categories(id)` |
 | `contact_person` | text | not null, default '', ≤ 200 |
 | `contact_email` | text | null, lower(btrim), 0046 regex |
@@ -702,7 +702,7 @@ only the status and the rate (15.2 step 2).
 | `organization_application_id` | uuid | null, FK `identity.organization_applications(id)` |
 | `linked_at` | timestamptz | null |
 | `linked_by_account_id` | uuid | null |
-| `created_by_account_id` | uuid | null (null for imports) |
+| `created_by_account_id` | uuid | null |
 | `row_version` | bigint | not null, default 1 |
 | `created_at`, `updated_at` | timestamptz | not null |
 
@@ -928,7 +928,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `partner.body_sha256(body text)` | text | IMMUTABLE: `encode(sha256(convert_to(body, 'UTF8')), 'hex')`, the expression of the generated column `agreement_versions.body_sha256` (5.2) |
 | `partner.member_json(member uuid, admin_view boolean)` | jsonb | MemberRow (section 9), or AdminMemberRow when `admin_view` (section 10), built in one place |
 | `partner.event_json(event_row partner.events, admin_view boolean)` | jsonb | Event (section 9), with `actorAccountId`, `scopeMemberId` and `correlationId` when `admin_view` |
-| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6). A name whose `name_key` is empty (only punctuation, or under the C ctype only letters outside ASCII) matches nothing |
+| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6). A name whose `name_key` is empty (only punctuation, or only letters outside ASCII, which the C ctype drops) matches nothing |
 | `partner.identity_name_match(name text)` | boolean | the normalised name equals a normalised `identity.facilities.name`, over every facility (sealed QA and demo ones included); an empty `name_key` matches nothing (an admin hint only) |
 | `partner.lead_json(lead uuid, admin_view boolean)` | jsonb | LeadRow (section 9), or AdminLeadRow when `admin_view` (section 10), built in one place |
 | `partner.lead_commissions(lead uuid, member uuid)` | jsonb | the lead's commissions as EarningRow (section 9), only `member`'s when it is not null, newest transaction first. E3 makes it as a stand-in answering `[]` (no commission table yet); E4 replaces it once, through `earning_json`, so neither `lead_get` and `admin_lead_get` nor this function is replaced again (E5 replaces `commission_balance`) |
@@ -1132,7 +1132,7 @@ Rules beyond the route tables:
   code HMAC is over the body's `email`, normalised.
 - `admin_invitation_resend`: HP404 `MEMBER_NOT_FOUND`; HP409 `ALREADY_ACCEPTED` when the member has an account;
   `requested_email` must equal the member's invitation address (HP412 `VERSION_CONFLICT`, field `email`); HP422
-  `PARENT_NOT_ACTIVE_MASTER` for a field member whose master is inactive (move it first, 15.1 step 6). identity-api
+  `PARENT_NOT_ACTIVE_MASTER` for a field member whose master is inactive (move it first). identity-api
   reads that address first with `partner.admin_member_get` (5.2).
 - `admin_member_create`, `admin_invitation_resend` and `admin_record_payment` return the internal envelope of section
   6 ("Returns"; `admin_record_payment`'s: PENDING Q-D6 (recommended option assumed)).
@@ -1404,7 +1404,9 @@ behind the guard it needs `@FacilityOptional()`, or the guard answers 400 `FACIL
 **Caps** (0115 F, enforced by `invitation_issue`): at most 3 invitation emails per address in 24 h; per inviter
 (account, or member when a master invites) at most 50 pending invitations and 30 sent in 24 h; an inviter's sending
 pauses after 10 undeliverable results (the sum of `undeliverable_count` over its invitations of the last 30 days).
-Over any cap: 429 `INVITE_LIMIT`.
+Over any cap: 429 `INVITE_LIMIT`. The 50 pending does not bind while invitations expire in 24 hours: an invitation
+that has not expired was issued in the last 24 hours, so an inviter never holds more pending invitations than the 30
+it may send in 24 hours. It stays as a backstop.
 
 **Send.** After the command commits, identity-api calls notification-api `partner-invitation` (section 11) with the
 function's `notify` (section 6, "Returns": `recipient`, `memberType`, `invitationId`, `expiresAt`) plus the plaintext
@@ -1454,9 +1456,10 @@ type PaymentRow = { id: string; paymentDate: Day; amountKobo: Kobo; paymentMetho
   serviceName: string; earningKind: 'direct' | 'override'; amountKobo: Kobo }[] };
 ```
 `email` is the linked account's email once linked. `invitationStatus` `locked` is a pending invitation with 5 failed
-attempts; `none` is a member never invited (an import). A master sees its agents' `MemberRow` with `email`, `phone`
-and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail` and `contactPhone` (PENDING Q-D5
-(recommended option assumed)); payments, allocations and commission rows of others never are.
+attempts; `none` is a member never invited (the two sealed QA logins, section 14). A master sees its agents'
+`MemberRow` with `email`, `phone` and `earnedKobo`, and its agents' `LeadRow` with `contactPerson`, `contactEmail`
+and `contactPhone` (PENDING Q-D5 (recommended option assumed)); payments, allocations and commission rows of others
+never are.
 
 | Method and path | Code | Request | 2xx response | Function |
 |---|---|---|---|---|
@@ -1701,9 +1704,6 @@ design's `…rule.save` is `admin.partner.rule.create` / `admin.partner.rule.upd
 | `transaction.recorded` | team (no amount; `details.leadId` is the lead, so the event is in the lead's activity, 6.3) | the lead's member |
 | `commission.created`, `adjustment.recorded` | finance | the beneficiary |
 | `payment.recorded`, `allocation.recorded`, `payment.reversed` | finance | the payee |
-| `import.loaded` | finance | null (admin only) |
-
-Imported hub activity becomes events with `actor_kind 'system'` and `details.imported = true`, scoped by these rules.
 
 ## 13. The agreement gate
 
@@ -1907,7 +1907,8 @@ No agreement acceptances and no invitations are imported.
     duplicate_reviews; the three lead link FKs inline, under SHARE ROW EXCLUSIVE NOWAIT on `identity.organizations`,
     `identity.facilities` and `identity.organization_applications`, and on `partner.members` in the same attempt (the
     CREATE TABLE of `leads` takes that lock for its FK to members, so without it first E3 would queue behind a member
-    write; measured). E3 does not read `auth.permissions`: E1 and E2 are found by their objects.
+    write; measured). E3 does not read `auth.permissions`: E1 and E2 are found by their objects. It refuses
+    (`earn1c:`) a database whose `LC_CTYPE` is not C (libc), so `name_key` is the same in every environment.
   - E4 `0213_partner_commission_ledger.sql`: commission_rules, commission_rule_revisions, transactions, commissions,
     commission_adjustments; every foreign key inside schema partner, so no shared table is locked: SHARE ROW EXCLUSIVE
     NOWAIT on `partner.members`, `partner.services` and `partner.leads` in one attempt (the CREATE TABLEs take that
@@ -1995,3 +1996,5 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
 | 5 Dec 2026 | Settled while building E3 (no owner decision changed). (1) Three internal functions with no grant: `partner.lead_json` (LeadRow and AdminLeadRow in one place), `partner.lead_commissions` (a stand-in answering `[]` until E4 or E5 builds EarningRow, so no lead entry point is replaced) and the trigger `partner.lead_services_guard()` (5.3, 6.1). (2) `services_rate_ck` requires the value when a type is set (5.3). (3) A partner naming a member outside its scope gets 404 `MEMBER_NOT_FOUND`; `lead_update` refuses a lead whose member is inactive; unknown categories and services are 422 like inactive ones, and on an update only a changed category and added services are checked (6.3). (4) The admin's `POTENTIAL_DUPLICATE` carries `matchedLeadIds`; reason rules (6.4). (5) `admin_lead_link`'s order, a facility's side and the application's facility, field details on `LINK_MISMATCH`, relink in place, unlink of five columns and of an unlinked lead, empty link event details (6.4). (6) E3 also locks `partner.members` NOWAIT (16). After review of E3 (no owner decision changed): (7) the admin leads list's own filters, with no `status`, and what `memberId` means on each admin list: the member and its direct agents on the members list, the attributed member only on the leads list (6.4, 10); (8) the services' descriptions are PENDING the owner's texts: E3 seeds '' until the owner supplies them, and the import never brings them (5.3); (9) an empty `name_key` matches nothing in `duplicate_matches` and `identity_name_match`, which reads every facility (6.1); (10) a list filter that names an id outside the scope answers an empty page (4.4, 6.3); (11) a lead's activity is the events whose entity is the lead or whose `details.leadId` names it, and `transaction.recorded` carries `leadId` (6.3, 6.4, 12.3); (12) a partner's lead replays answer 404 once the lead has left its scope, and a replay whose resource no longer exists (only after an undo) answers that resource's 404 (6, "Replays"). |
 | 5 Dec 2026 | Settled while building E4 (no owner decision changed). (1) Three internal helpers with no grant build the ledger's answers in one place: `partner.rule_json` (RuleRow; a revision's `before` and `after` are its five keys), `partner.transaction_json` (TransactionRow and AdminTransactionRow) and `partner.earning_json` (EarningRow, with the beneficiary for GET `/commissions`); E4 also makes `partner.commission_balance` as a stand-in (allocated 0, exact while no payment table exists), so EarningRow, `lead_commissions` (replaced once, here) and GET `/commissions` are E4's and E5 replaces only `commission_balance` and `member_totals` (6.1). (2) `validate_rates()` counts percentages only, checks members of any status, is read as date ranges with the same violations as the literal reading, and names the first violation in its detail `{memberId, serviceId, onDay}` (6.1). (3) `resolve_rate` skips an inactive rule (the active one before it applies again) and answers no row for a null argument (6.1). (4) The percentage formula is computed in `numeric` with the same results; amounts and rate values of 2^53 or more are HP400; a 100% split can round above the amount and is refused as written (5.1). (5) The preview's refusal order and field details; a preview writes no audit row; the record holds the lead `FOR SHARE`, takes the expected hash as lowercase hex only (else HP400 `expectedPreviewSha256`), and its events' and audit row's details (6.4). (6) A transaction's `reference` is btrimmed, at most 200, blank stored as null, unique as stored (5.4). (7) HP404 `TRANSACTION_NOT_FOUND` for a replay whose transaction no longer exists, and `RULE_NOT_FOUND` for a rule's (7; 6, "Replays"). (8) The admin rules, transactions and commissions lists' filters, the commissions list's days on the transaction day (6.4, 10). (9) Rule saves: past and future days, inactive members and services allowed; the PATCH's keys and the merged percentage; `rule.saved`'s and the audit row's details (6.4). (10) `initialRule`'s errors and the audit row's `ruleId` (6.4). (11) E4's lock on `partner.members`, `partner.services` and `partner.leads`, and no shared table (16). After review of E4 (no owner decision changed): (12) E4 also replaces `member_invite` (E2's body, pinned, with one line added): it ends with `validate_rates()` under the ledger lock it already takes, after the new agent's first history row, so a master's invite that would put a rate total above 100% is refused (HP422 `RATE_TOTAL_EXCEEDS_100`, nothing written; the detail names the agent it would have made, which is not kept). Every parent change now runs the check, as 7 says. Without it the violation would stay, and every later admin rate, service, member create and parent or status save, for any member, would be refused until a rule changed; moving or deactivating the agent would not clear it. E2's note (2) above, that no member function but `admin_member_create` is replaced, no longer holds (6.1, 6.3). |
+| 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E2. (1) Q-O8 A: nothing is imported, and the old hub is retired (section 15 is rewritten with E5's lines). `members.source` is `manual` or `qa_seed`; the insert exception for an inactive parent is gone, so every insert needs an active parent; `import.loaded` leaves the event actions and `admin.partner.import.load` leaves the actions `audit_refusal` takes; the refusals for an agent whose master is inactive stay (2, 5.1, 5.2, 6.4, 9, 12.3). (2) Agreement v1.0 is the hub's text, the body of the insert in D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql`, placeholders included, stored without its final line break and nothing else changed; both sha256s are given (`5acabaa3…` as written, `a6881a5e…` as stored). PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional (intro, 5.2). (3) Invitation caps: the 50 pending does not bind while invitations expire in 24 hours; it stays as a backstop (8.4). |
+| 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E3. (1) The eight services' descriptions are the hub's, word for word from D-Eminence/hid-earn `supabase/migrations/202610230003_seed.sql` (lines 4-8); the names were already the hub's spelling. PENDING the owner's texts is cleared (intro, 5.3). (2) Q-O8 A: the import notes on the services and on `leads.created_by_account_id` go (5.3). (3) `name_key` is computed under the C character type: E3 refuses (`earn1c:`) a database whose `LC_CTYPE` is not C or whose locale provider is not libc. C with libc is what this repository's databases are made with (`initdb --no-locale`); the RDS setup in `infra/` names no locale, so the live value is not known from the repository (5.3, 6.1, 16). |

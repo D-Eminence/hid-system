@@ -15,8 +15,9 @@
 --
 -- Decisions this file builds, verbatim from the contract: the owner's Q-O2 A
 -- (Health ID staff manage the catalogue, the leads and their customer links in
--- the admin console) and Q-O8 B (the eight categories and eight services are
--- seeded here, with no rates, as the targets the import matches by name);
+-- the admin console) and Q-O8 A (7 Dec 2026: nothing is imported; the eight
+-- categories and the eight services are seeded here with the hub's
+-- descriptions and no rates, and a platform admin sets the rates);
 -- Rahman's Q-R2 A (one owner-relative policy per table, scope inside the
 -- functions), Q-R5 A (grants at the end of runtime-grants.sql, unguarded), Q-R6
 -- (a lead and everything it touches stay on one side: its member, a
@@ -58,9 +59,9 @@
 --    the member's leads. E2's member functions call it and are not replaced.
 -- Seeds: the eight categories of 5.3 and the eight services of 5.3 with their
 --    product codes, all active, with no rates. The services' descriptions are
---    empty until the owner supplies the hub's texts (contract 5.3: PENDING the
---    owner's texts); the seed list below holds them, so the texts and the
---    post-check change together. The import never brings them.
+--    the hub's, word for word (D-Eminence/hid-earn
+--    supabase/migrations/202610230003_seed.sql, lines 4-8; contract 5.3). The
+--    seed list below holds them, and the post-check compares against it.
 -- No audit row and no partner event: this file changes no existing row.
 --
 -- Which file creates each function of contract section 6. Signatures never
@@ -76,20 +77,19 @@
 --       duplicate_matches, identity_name_match, lead_json, lead_commissions,
 --       lead_services_guard; #17-#22, #36-#39, #43-#48. Replaces member_totals
 --       (facilities, onboarded).
---   E4: resolve_rate, compute_commissions, commission_rules_guard; #24,
---       #40-#42, #49-#51; #52 when E4 has a commission_balance stand-in, else
---       E5. Replaces member_totals (earned), validate_rates (the real check),
---       admin_member_create (initialRule), and lead_commissions when E4
---       builds EarningRow.
---   E5: commission_balance (unless E4 makes it); #11, #23, #25, #26, #29,
---       #30, #53-#57, #65, #66; the sealed QA step. Replaces member_totals
---       (paid, outstanding) and lead_commissions (allocated, paymentStatus).
+--   E4: resolve_rate, compute_commissions, commission_balance,
+--       commission_rules_guard, rule_json, transaction_json, earning_json;
+--       #24, #40-#42, #49-#52. Replaces member_totals (earned),
+--       validate_rates (the real check), admin_member_create (initialRule),
+--       member_invite and lead_commissions (EarningRow).
+--   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65 (#66 is removed); the
+--       sealed QA step. Replaces commission_balance (allocated, outstanding,
+--       payment status) and member_totals (paid, outstanding).
 -- Left to E4 and E5, and why: every other function of 6.3 and 6.4 reads or
 -- writes a table of theirs (rules, transactions, commissions, adjustments,
--- payments); #11 and #30 read leads but also the ledger, #29 and #65 read the
--- ledger, and #66 writes every table of E3-E5. No entry point made here is
--- ever replaced: what a later file adds to a lead's answer comes through
--- lead_commissions.
+-- payments); #11 and #30 read leads but also the ledger, and #29 and #65 read
+-- the ledger. No entry point made here is ever replaced: what a later file
+-- adds to a lead's answer comes through lead_commissions.
 -- The stand-ins are exact at this stop point: member_totals answers the
 -- member's leads and onboarded leads, and zeros for the ledger figures (no
 -- commission or payment table exists yet); lead_commissions answers an empty
@@ -140,11 +140,11 @@
 -- E2 as reviewed (read only while this file is absent, so no later file can
 -- have replaced anything): its 52 functions at E2's md5s (member_totals
 -- 9693c2a083a9cecc34ff5c2543f2fa18 among them), the constraints of its nine
--- tables (dfd684d99fa8e0aa7456fdb18307b0e6), their indexes
+-- tables (9ad201d3a8e21824abc3125848bdae50), their indexes
 -- (c8d55e4d3348a3e1cd80a30f0d12f75e), its 23 triggers and its nine policies.
--- name_key follows the database's LC_CTYPE: under ctype C (the measured copy)
--- a letter outside ASCII is dropped from the key, under a UTF-8 ctype it is
--- kept. The duplicate check compares keys made the same way in one database.
+-- name_key follows the database's LC_CTYPE, which step 1f holds to C (libc):
+-- a letter outside ASCII is dropped from the key, the same in every
+-- environment. The duplicate check compares keys made the same way.
 --
 -- Locks, taken first, NOWAIT, in one attempt made up to 50 times 100 ms apart
 -- (about 5 seconds), then 55P03 "earn1c: ... stayed busy for 5 seconds;
@@ -237,7 +237,11 @@
 --    e. the applier owns identity.sealed_qa_members (contract 6.2: the file
 --       that creates admin_lead_link), may read and reference the three
 --       identity tables, may execute identity.sealed_qa_ids(text) and may
---       insert into audit.events.
+--       insert into audit.events;
+--    f. the database's LC_CTYPE is C and its locale provider libc (contract
+--       5.3), so name_key is computed under a known character type. C with
+--       libc is what this repository's databases are made with (initdb
+--       --no-locale); the RDS setup names no locale.
 -- 2. T1-T6, F1, the replacement, F2, the seeds and the grants.
 -- 3. Post-checks: schema partner holds exactly the fifteen tables of E2 and
 --    this file (their row and array types and their indexes) and the 75
@@ -298,7 +302,7 @@ declare
     'partner.member_json(uuid,boolean)=s=43714a648ed4eafa2ca31cee9d732e04',
     'partner.event_json(partner.events,boolean)=s=67e136a12fa40c098981d6093a1b5b70',
     'partner.members_guard()=v=c5fbe2da2efeaefda3e715dafd7f357c',
-    'partner.members_hierarchy()=v=f35f4c6d2601d433f424d8a84db645be',
+    'partner.members_hierarchy()=v=1234f8de54acd85f60974ddf13c7f54a',
     'partner.invitations_guard()=v=6446782c564ad6f75c6a65af7866bf1d',
     'partner.agreement_versions_guard()=v=19bc4b8aacb5d92a5440739d943b5553',
     'partner.acceptances_guard()=v=5cdce7dab224de510bd6f68c9a393f45',
@@ -308,7 +312,7 @@ declare
     'partner.invitation_open(uuid,text,text,text,text,boolean)=v=d5876bc473926f238ab6a8ea9ce076fd',
     'partner.invitation_accept(uuid,uuid,text,boolean)=v=bb2ae87cd98d9e4a5d8e088d3ea2ee2a',
     'partner.invitation_send_result(uuid,boolean)=v=81c61ab76c2edfff1b8484eb5f7991db',
-    'partner.audit_refusal(text,text,uuid)=v=13866b6abdeda85032919400ec10b00c',
+    'partner.audit_refusal(text,text,uuid)=v=6ffb7048a95ddd606406f4913798a376',
     'partner.me()=s=1f4eea92a9ac6fc141b32cc72d5a9881',
     'partner.agreement_current()=s=23820ff08e105ca1555a0cdb7b61d4aa',
     'partner.agreement_accept(text,text,text,text)=v=f749251ead0004126a50e914a0f1c5e0',
@@ -369,14 +373,18 @@ declare
   -- The 16 of them identity-api calls (the last 16 above).
   entry_points constant text[] := e3_functions[8:23];
   -- The seeds of contract 5.3: the categories, and the services with their product codes ('' for none) and
-  -- descriptions (empty until the owner supplies the hub's texts; then the texts here change, and with them what
-  -- the post-check compares).
+  -- descriptions (the hub's descriptions, word for word).
   category_seed constant text[] := array['Hospital', 'Clinic', 'Laboratory', 'Pharmacy', 'Diagnostic Centre',
     'Medical Outreach Organization', 'Other Healthcare Organization', 'Other Eligible Customer'];
   service_seed constant text[] := array[
-    ['Health ID Patient Identity', '', ''], ['Hospital EMR', 'ehr', ''], ['Laboratory Management', 'laboratory', ''],
-    ['Pharmacy Management', 'pharmacy', ''], ['Medical Outreach', 'outreach', ''], ['HID Migrate', 'migrate', ''],
-    ['Health ID API Integration', 'api', ''], ['Other Services', '', '']];
+    ['Health ID Patient Identity', '', 'Connected patient identification'],
+    ['Hospital EMR', 'ehr', 'Electronic medical records for hospitals'],
+    ['Laboratory Management', 'laboratory', 'Laboratory workflows and results'],
+    ['Pharmacy Management', 'pharmacy', 'Pharmacy operations'],
+    ['Medical Outreach', 'outreach', 'Community health outreach'],
+    ['HID Migrate', 'migrate', 'Migration into the Health ID ecosystem'],
+    ['Health ID API Integration', 'api', 'Integrations with Health ID'],
+    ['Other Services', '', 'Other eligible Health ID services']];
   usage_roles constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
   granted_to text[] := array[]::text[];
   runtime_role text;
@@ -503,7 +511,7 @@ begin
                             order by constraint_row.conrelid::regclass::text collate "C",
                                      constraint_row.conname collate "C"))
         from pg_constraint constraint_row
-       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6'
+       where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from '9ad201d3a8e21824abc3125848bdae50'
      or exists (select 1 from pg_constraint constraint_row
                  where constraint_row.conrelid::regclass::text = any (e2_tables) and not constraint_row.convalidated) then
     raise exception using errcode = '55000',
@@ -750,6 +758,19 @@ begin
       message = format('earn1c: %s may not read or reference identity.organizations, identity.facilities or '
         || 'identity.organization_applications, execute identity.sealed_qa_ids or insert into audit.events; '
         || 'nothing applied', current_user);
+  end if;
+
+  -- f. The character type name_key is computed under (contract 5.3): C, with the libc provider. Under another
+  -- LC_CTYPE, or under ICU, [[:alnum:]] keeps letters outside ASCII, so the same name would get another key.
+  if (select database_row.datctype || ' ' || database_row.datlocprovider::text from pg_database database_row
+       where database_row.datname = current_database()) is distinct from 'C c' then
+    raise exception using errcode = '55000',
+      message = format('earn1c: the database''s LC_CTYPE is %s (locale provider %s), not C (libc), so name_key would '
+        || 'be computed under another character type; nothing applied',
+        (select database_row.datctype from pg_database database_row where database_row.datname = current_database()),
+        (select case database_row.datlocprovider when 'c' then 'libc' when 'i' then 'icu'
+                  else database_row.datlocprovider::text end
+           from pg_database database_row where database_row.datname = current_database()));
   end if;
 
   -- What step 3 compares: schema partner as it was, this transaction's own row counters (inserted, updated,
@@ -2727,7 +2748,7 @@ begin
                                order by constraint_row.conrelid::regclass::text collate "C",
                                         constraint_row.conname collate "C"))
            from pg_constraint constraint_row
-          where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from 'dfd684d99fa8e0aa7456fdb18307b0e6' then
+          where constraint_row.conrelid::regclass::text = any (e2_tables)) is distinct from '9ad201d3a8e21824abc3125848bdae50' then
     raise exception using errcode = '55000', message = 'earn1c: post-check failed: the constraints';
   end if;
   -- The indexes of the six tables exactly as made (one md5 of their names and definitions), each valid: the partial
