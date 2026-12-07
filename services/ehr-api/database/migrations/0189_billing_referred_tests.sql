@@ -79,8 +79,8 @@
 --    pg_temp, owned by that owner, EXECUTE for no role but its owner.
 -- R2 commercial.work_item_bill_new(requested_facility uuid, source_value
 --    text, patient_input jsonb, first_line jsonb, member_value uuid,
---    key_value text, sha_value text) returns uuid, bill_create's basis
---    {"labWorkItemId": ...} (R4): on a lab bill only (else HB400
+--    key_value text, sha_value text, out bill_id uuid, out merged boolean),
+--    bill_create's basis {"labWorkItemId": ...} (R4): on a lab bill only (else HB400
 --    VALIDATION_FAILED, field source), that one key and a uuid (else field
 --    patient); the first line a lab test of the price list (else field
 --    lines). Then, under an advisory lock on the work item (one bill per
@@ -89,13 +89,20 @@
 --    identity.own_work_patients, one row per own work item, read as its
 --    owner; else HB404 PATIENT_NOT_FOUND, as for an entry that is not this
 --    facility's), with no live line yet (else HB409 WORK_ITEM_ALREADY_BILLED:
---    the hook's, or a bill made this way before). A new lab bill for the work
---    item's patient (0159's bill_new, so its audit row and event), its first
---    line the request's first, origin lab, naming the work item (0159's
---    bill_line_put); and for a referred test marked other than routine, the
---    deferral (0159's bill_defer_put: emergency, by the system). plpgsql,
---    VOLATILE, not SECURITY DEFINER, search_path pg_catalog, pg_temp, owned
---    by that owner, EXECUTE for no role but its owner.
+--    the hook's, or a bill made this way before). The bill is the one the
+--    hook would choose (0159's bill_for_work, written out here so the bill is
+--    the member's, with the request's key): the bill of the patient's
+--    waiting-list entry at this facility, open or closed today (Lagos), under
+--    bill_for_work's advisory lock, so the visit's triage deferral covers the
+--    test as it covers the hook's own tests (merged true when that bill was
+--    there; the visit's bill made now, by 0159's bill_new, when it has none);
+--    else a new lab bill of its own for the work item's patient (bill_new, so
+--    its audit row and event). Its line is the request's first, origin lab,
+--    naming the work item (0159's bill_line_put); and for a referred test
+--    marked other than routine, the deferral (0159's bill_defer_put:
+--    emergency, by the system). plpgsql, VOLATILE, not SECURITY DEFINER,
+--    search_path pg_catalog, pg_temp, owned by that owner, EXECUTE for no role
+--    but its owner.
 -- R3 commercial.bill_json(uuid) (0188's body) answers "referral" (R1's, null
 --    for a bill with no referred test) before "handedOverAt"; and while R1
 --    says patientWithheld: "displayName" "Referred patient", "patient"
@@ -105,10 +112,13 @@
 --    counter sale and the receipt (0160's commercial.receipt answers "bill":
 --    bill_json), so each follows the rule with no change of its own.
 -- R4 commercial.bill_create(jsonb, text, text) (0188's body) takes "patient":
---    {"labWorkItemId": ...} as its basis: R2 makes the bill with its first
---    line, and the request's other lines follow as manual lines; the payer
---    (0188's P5) applies as to any new bill, so a referred test's bill can
---    name the referring facility at once. merged is false.
+--    {"labWorkItemId": ...} as its basis: R2 chooses or makes the bill and
+--    puts the first line on it, and the request's other lines follow as manual
+--    lines; merged is R2's (true when the test joined a visit's open bill, as
+--    for {"visitQueueEntryId"}), and the payer (0188's P5) applies with it: a
+--    new bill takes the payer, so a referred test's own bill can name the
+--    referring facility at once, and a visit's open bill keeps its own
+--    (another is refused PAYER_DIFFERS, nothing added).
 -- R5 commercial.bill_list(...) (0159's body): a bill that withholds its
 --    patient is not found by the patient's name (q); by its bill or receipt
 --    number as before.
@@ -267,8 +277,9 @@
 --         $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
 --     -- first line, which bills the test; the request's other lines follow.
 --     if patient_input ? 'labWorkItemId' then
---       bill_id := commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
---         actor.membership_id, requested_key, requested_sha256);
+--       select made.bill_id, made.merged into bill_id, merged
+--         from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
+--                actor.membership_id, requested_key, requested_sha256) made;
 --       requested := jsonb_set(requested, '{lines}', (requested->'lines') - 0);
 --     elsif patient_input ? 'visitQueueEntryId' then$now$, '1'],
 --       -- R5 bill_list: a bill that withholds its patient is not found by the patient's name.
@@ -463,11 +474,12 @@
 --       ef8cc7adf8f88bcecef4f4119885896f and hmo_receivables
 --       c9f81bf8b21dd0ac3e4ab3d5f0732ae3; 0162's hook_lab_work_item
 --       903edbb2d3a10fc4a91610cec007349a and pay_before_refusal
---       221e77c9fa06bab796189469f4e38c99), and the twelve the referred tests'
---       billing relies on, each as 0159, 0160, 0162 and 0188 made it:
+--       221e77c9fa06bab796189469f4e38c99), and the thirteen the referred tests'
+--       billing relies on, each as 0158, 0159, 0160, 0162 and 0188 made it:
 --       commercial.work_item_line and bill_for_work (the hook's line and
---       bill), bill_new, bill_line_put and bill_defer_put (the basis's bill,
---       line and deferral), hook_facility and hook_specimen_collected (the
+--       bill, whose choice the basis writes out), bill_new, bill_line_put,
+--       bill_defer_put and lagos_day (the basis's bill, line, deferral and the
+--       visit closed today), hook_facility and hook_specimen_collected (the
 --       hook's facility, and the collection gate that asks R9),
 --       bill_payer_put (0188: the referring facility from the route),
 --       patient_card, bill_get and receipt (the read and the receipt answer
@@ -580,9 +592,9 @@ begin
   select string_agg(expected.signature, ', ' order by expected.signature) into mismatch
     from (values
       ('commercial.bill_referral(uuid)', '8f63b5f82ef8e2e056f95a9057256645', 'sql', 's', false),
-      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', '347b080bff238a539f340943723d030f', 'plpgsql', 'v', false),
+      ('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)', 'b54409a2e94622771987fda6c227335a', 'plpgsql', 'v', false),
       ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1', 'sql', 's', false),
-      ('commercial.bill_create(jsonb,text,text)', '5e72b0b7fe5dc215315adef036adce08', 'plpgsql', 'v', true),
+      ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564', 'plpgsql', 'v', true),
       ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e', 'plpgsql', 'v', true),
       ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35', 'plpgsql', 'v', true),
       ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66', 'plpgsql', 'v', true),
@@ -606,9 +618,12 @@ begin
                     and proc.proargnames = array['requested_bill'])
      or not exists (select 1 from pg_proc proc
                      where proc.oid = to_regprocedure('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)')
-                       and proc.prorettype = 'uuid'::regtype and not proc.proretset and proc.prokind = 'f'
+                       and proc.prorettype = 'record'::regtype and not proc.proretset and proc.prokind = 'f'
                        and proc.proargnames = array['requested_facility', 'source_value', 'patient_input', 'first_line',
-                                                    'member_value', 'key_value', 'sha_value']) then
+                                                    'member_value', 'key_value', 'sha_value', 'bill_id', 'merged']
+                       and proc.proargmodes = array['i', 'i', 'i', 'i', 'i', 'i', 'i', 'o', 'o']::"char"[]
+                       and proc.proallargtypes = array['uuid', 'text', 'jsonb', 'jsonb', 'uuid', 'text', 'text', 'uuid',
+                                                       'bool']::regtype[]::oid[]) then
     differs := differs || 'the new functions'' signatures'::text;
   end if;
   -- B3. The grants: the two new functions, bill_json, the lab hook and the pay-before gate executed by their owner
@@ -739,7 +754,7 @@ begin
      or to_regprocedure('commercial.work_item_bill_new(uuid,text,jsonb,jsonb,uuid,text,text)') is not null
      or exists (select 1 from (values
                   ('commercial.bill_json(uuid)', '9a4e6ec4f8fcc2f5d059e3848ecdd3d1'),
-                  ('commercial.bill_create(jsonb,text,text)', '5e72b0b7fe5dc215315adef036adce08'),
+                  ('commercial.bill_create(jsonb,text,text)', '8a02e8032b0f903003820cd9ac315564'),
                   ('commercial.bill_list(text,text,text,date,integer)', '4728f72f486ccf24e4816991dfdf181e'),
                   ('commercial.outstanding(integer,integer)', '30d904c63273717d6770ec0223216e35'),
                   ('commercial.hmo_receivables(uuid,integer)', '248fd35993391c41787cba6e6aaafb66'),
@@ -773,6 +788,7 @@ begin
        '3bd0607d682ebe97f3921303ed5bd8fc'),
       ('commercial.bill_defer_put(uuid,text,text,text,uuid)', '78022498b23e3b609c5518b87b72b77f'),
       ('commercial.hook_facility(uuid)', '4efd0ae0c3c4ad8ce694a74b223cafa5'),
+      ('commercial.lagos_day(timestamp with time zone)', '08620d6c3114df8123f496d76238763f'),
       ('commercial.hook_specimen_collected()', '2a1a70525c2c308fbc6017243a0c8529'),
       ('commercial.bill_payer_put(uuid,jsonb,uuid,boolean)', 'e994add972caf5283a5fb0d206b2307b'),
       ('commercial.patient_card(uuid)', 'b51e6a898739b4219696ccedca1877ec'),
@@ -930,8 +946,8 @@ $$
 $create$;
   execute $create$
 create function commercial.work_item_bill_new(requested_facility uuid, source_value text, patient_input jsonb,
-  first_line jsonb, member_value uuid, key_value text, sha_value text)
-returns uuid
+  first_line jsonb, member_value uuid, key_value text, sha_value text, out bill_id uuid, out merged boolean)
+returns record
 language plpgsql
 set search_path = pg_catalog, pg_temp
 as $$
@@ -943,7 +959,7 @@ declare
   route_open boolean;
   patient_value uuid;
   item_kind text;
-  bill_value uuid;
+  entry_value uuid;
 begin
   -- The basis as the request names it: {"labWorkItemId": ...} on a lab bill, nothing else.
   if source_value is distinct from 'lab' then
@@ -990,17 +1006,37 @@ begin
               where line.work_item_kind = 'lab' and line.work_item_id = work_value and not line.cancelled) then
     raise exception using errcode = 'HB409', message = 'WORK_ITEM_ALREADY_BILLED';
   end if;
-  bill_value := commercial.bill_new(requested_facility, 'lab', patient_value, null, null, false, member_value, key_value,
-    sha_value);
-  perform commercial.bill_line_put(bill_value, (first_line->>'catalogueItemId')::uuid,
+  -- The bill the hook would put the test on (0159's bill_for_work): the bill of the patient's waiting-list entry here,
+  -- open or closed today (Lagos), which the test joins as an own test does, so the visit's triage deferral covers it
+  -- (merged: the visit's bill was there); the visit's bill made now if it has none (deferred by triage, as bill_new
+  -- defers it); else the test's own lab bill, one per test.
+  select entry.id into entry_value from ehr.visit_queue entry
+   where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is null;
+  if entry_value is null then
+    select entry.id into entry_value from ehr.visit_queue entry
+     where entry.facility_id = requested_facility and entry.patient_id = patient_value and entry.closed_at is not null
+       and commercial.lagos_day(entry.closed_at) = commercial.lagos_day(clock_timestamp())
+     order by entry.closed_at desc, entry.id desc limit 1;
+  end if;
+  merged := false;
+  if entry_value is not null then
+    perform pg_advisory_xact_lock(hashtextextended('commercial-visit-bill:' || entry_value::text, 0));
+    select bill.id into bill_id from commercial.bills bill
+     where bill.visit_queue_entry_id = entry_value and bill.status <> 'void' for update;
+    merged := bill_id is not null;
+  end if;
+  if bill_id is null then
+    bill_id := commercial.bill_new(requested_facility, case when entry_value is null then 'lab' else 'visit' end,
+      patient_value, entry_value, null, false, member_value, key_value, sha_value);
+  end if;
+  perform commercial.bill_line_put(bill_id, (first_line->>'catalogueItemId')::uuid,
     (first_line->>'quantity')::numeric::integer, 'lab', 'lab', work_value, false, null, member_value, key_value,
     sha_value);
   -- A referred test the referrer marked other than routine (urgent, asap or stat) never waits for payment: its bill is
   -- deferred, as triage defers a visit's.
   if route_id is not null and route_priority is distinct from 'routine' then
-    perform commercial.bill_defer_put(bill_value, 'emergency', 'system', 'Referred test marked ' || route_priority, null);
+    perform commercial.bill_defer_put(bill_id, 'emergency', 'system', 'Referred test marked ' || route_priority, null);
   end if;
-  return bill_value;
 end
 $$
 $create$;
@@ -1009,7 +1045,7 @@ $create$;
   execute $comment$comment on function commercial.bill_referral(uuid) is
   '0189 (billing 2c, referred tests; owner answer 6 of 4 December 2026): a bill''s referral, null when no lab line of it bills a test referred here; else {open, patientWithheld}: open while a referral of its tests lets the lab read the patient (accepted, completed or cancelled, before access_ends_at); patientWithheld once none is open, for a bill with a patient that is not a visit''s. Owner only.'$comment$;
   execute $comment$comment on function commercial.work_item_bill_new(uuid, text, jsonb, jsonb, uuid, text, text) is
-  '0189 (billing 2c, referred tests): POST /commercial/bills with {"labWorkItemId"} as its basis: this facility''s own lab work item, or one referred here while its referral is open (else REFERRAL_CLOSED); the work item''s own lab bill (one bill per test), whose first line, a lab test, bills it; a referred test marked other than routine is deferred emergency by the system. Owner only.'$comment$;
+  '0189 (billing 2c, referred tests): POST /commercial/bills with {"labWorkItemId"} as its basis: this facility''s own lab work item, or one referred here while its referral is open (else REFERRAL_CLOSED); the bill the billing hook would choose (the patient''s visit bill here, open or closed today, merged when it was there; else the test''s own lab bill, one per test), whose first line, a lab test, bills it; a referred test marked other than routine is deferred emergency by the system. Answers the bill and merged. Owner only.'$comment$;
 end
 $r1$;
 
@@ -1052,8 +1088,9 @@ declare
       $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
   -- first line, which bills the test; the request's other lines follow.
   if patient_input ? 'labWorkItemId' then
-    bill_id := commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
-      actor.membership_id, requested_key, requested_sha256);
+    select made.bill_id, made.merged into bill_id, merged
+      from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
+             actor.membership_id, requested_key, requested_sha256) made;
     requested := jsonb_set(requested, '{lines}', (requested->'lines') - 0);
   elsif patient_input ? 'visitQueueEntryId' then$now$, '1'],
     -- R5 bill_list: a bill that withholds its patient is not found by the patient's name.

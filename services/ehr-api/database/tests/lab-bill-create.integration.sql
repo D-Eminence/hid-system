@@ -160,8 +160,9 @@ declare
       $now$  -- A lab work item of this facility as the basis: the work item's own lab bill (one bill per test), made with its
   -- first line, which bills the test; the request's other lines follow.
   if patient_input ? 'labWorkItemId' then
-    bill_id := commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
-      actor.membership_id, requested_key, requested_sha256);
+    select made.bill_id, made.merged into bill_id, merged
+      from commercial.work_item_bill_new(actor.facility_id, source_value, patient_input, requested->'lines'->0,
+             actor.membership_id, requested_key, requested_sha256) made;
     requested := jsonb_set(requested, '{lines}', (requested->'lines') - 0);
   elsif patient_input ? 'visitQueueEntryId' then$now$, '1'],
     -- R5 bill_list: a bill that withholds its patient is not found by the patient's name.

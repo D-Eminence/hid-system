@@ -14316,11 +14316,15 @@ names the patient only while the referral is open.
   name: the patient was checked in here. The work list's bill badge (lab-api, #403) names no patient and is unchanged.
 - **A lab work item as a manual bill's basis.** `POST /commercial/bills` with `"source": "lab"` and `"patient": {
   "labWorkItemId": "…" }` (`billing.bill.create`: lab staff after 0187, the front desk, cashiers, billing officers):
-  this facility's own lab work item, or one referred here while its referral is open. It makes the test's own lab bill
-  for the work item's patient; the request's first line bills the test (a lab test of the price list; its line names
-  the work item, origin `lab`, so the work list shows its badge) and the other lines follow as manual lines; a referred
-  test marked other than routine is deferred, as above; `payer` may be given as for any new bill (so the referring
-  facility can pay at once); `merged` is `false`. Refusals: 400 `VALIDATION_FAILED` with `field` `source` (not a lab
+  this facility's own lab work item, or one referred here while its referral is open. The test goes on the bill the
+  billing hook would have put it on: the work item's patient's visit bill here when the patient has a visit open here
+  (or closed here today), so a visit's triage deferral covers the test as it covers the hook's own tests (`merged` is
+  `true` when that bill was there, as for `visitQueueEntryId`); else the test's own lab bill, one per test (`merged`
+  `false`). The request's first line bills the test (a lab test of the price list; its line names the work item, origin
+  `lab`, so the work list shows its badge) and the other lines follow as manual lines; a referred test marked other
+  than routine is deferred, as above; `payer` may be given as for any bill: a new bill takes it (so the referring
+  facility can pay at once), and a visit's open bill keeps its own (another is 409 `PAYER_DIFFERS`, nothing added).
+  Refusals: 400 `VALIDATION_FAILED` with `field` `source` (not a lab
   bill), `patient` (another key beside `labWorkItemId`, or not a uuid) or `lines` (the first line is not a lab test);
   404 `PATIENT_NOT_FOUND` (not this facility's work item; "This was not found at this facility."); 409
   `REFERRAL_CLOSED` ("The referral for this test has closed, so it cannot be billed here now."); 409
@@ -14338,7 +14342,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (70 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (73 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.
