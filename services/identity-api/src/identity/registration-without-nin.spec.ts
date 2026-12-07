@@ -2,14 +2,14 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import * as environment from '../config/environment';
 import { DomainProblem } from '../common/problem';
-import type { DataAccessContext } from '../common/request-context';
+import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { TEST_FIELD_KEY_B64 } from '../../test/collected-fields.fixtures';
 import { createContactLookupHmac } from './contact-lookup';
 import { RegisterWithoutNinDto } from './dto/register-without-nin.dto';
 import { NinRegistrationController } from './nin-registration.controller';
 import { NinRegistrationService } from './nin-registration.service';
 import {
-  NO_NIN_FACILITY_DAILY_ALERT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES,
+  NO_NIN_FACILITY_DAILY_ALERT, RegistrationWithoutNinService, WITHOUT_NIN_MESSAGES, WITHOUT_NIN_SEALED_SQL,
 } from './registration-without-nin.service';
 
 // 0130 (ID-2, owner Q106 of 18 November 2026). Fictional people and identifiers only.
@@ -258,6 +258,62 @@ describe('registration without a NIN (0130, ID-2)', () => {
         purpose: 'healthcare-operations' } as never, 'no-nin-route-key-0003', request(['identity.registration.approve']));
       expect(registrations.approveNew).toHaveBeenCalled();
       expect(withoutNin.review).not.toHaveBeenCalled();
+    });
+  });
+
+  // 0145 refuses a sealed demo or QA facility's desk (NO_NIN_REGISTRATION_SEALED_FACILITY), so the desk is not offered it there.
+  describe('registration-capabilities: withoutNin.enabled', () => {
+    const offered = (enabled: boolean) => ({ enabled, phoneRequiredUnlessChild: true,
+      reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] });
+
+    /** The capabilities at this desk; `answer`: the seal read's row (none when undefined) or the error it raises. */
+    function capabilities(answer: Record<string, unknown> | Error | undefined) {
+      const query = jest.fn(async (_sql: string, _values: unknown[]) => {
+        if (answer instanceof Error) throw answer;
+        return { rows: answer ? [answer] : [], rowCount: answer ? 1 : 0 };
+      });
+      const service = new RegistrationWithoutNinService({ query } as never, {} as never, {} as never);
+      const routes = new NinRegistrationController({} as never, undefined, service);
+      return { query, answer: routes.capabilities({ facilityId, actor: context().actor } as HidRequest) };
+    }
+
+    it('is off at a facility whose desk the database refuses (a sealed demo or QA facility)', async () => {
+      const { query, answer } = capabilities({ sealed: true });
+      expect((await answer).withoutNin).toEqual(offered(false));
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
+    });
+
+    it('is on at a real facility', async () => {
+      expect((await capabilities({ sealed: false }).answer).withoutNin).toEqual(offered(true));
+    });
+
+    it.each([
+      ['the read fails', new Error('connection reset')],
+      ['the read answers no row', undefined],
+      ['the read answers no boolean', { sealed: null }],
+    ])('stays on when %s: the database still decides, and the rest of the answer is unchanged', async (_case, answer) => {
+      const capabilitiesAnswer = await capabilities(answer).answer;
+      expect(capabilitiesAnswer.withoutNin).toEqual(offered(true));
+      expect(capabilitiesAnswer.newPatientRegistrationRequiresNin).toBe(false);
+    });
+
+    it('stays on without the service, whose routes answer 503 themselves', async () => {
+      const routes = new NinRegistrationController({} as never);
+      expect((await routes.capabilities({ facilityId } as HidRequest)).withoutNin).toEqual(offered(true));
+    });
+
+    it('reads both seals the database refuses, by the facility only', () => {
+      expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_demo_facility($1::uuid)');
+      expect(WITHOUT_NIN_SEALED_SQL).toContain('identity.sealed_qa_facility($1::uuid)');
+      expect(WITHOUT_NIN_SEALED_SQL).not.toContain('$2');
+    });
+
+    it('tells a desk the database refuses in plain words', async () => {
+      const { service } = setup([databaseError('42501', 'NO_NIN_REGISTRATION_SEALED_FACILITY')]);
+      const failure = await service.register(body(), 'no-nin-spec-key-0008', context()).catch((error: unknown) => error);
+      expect((failure as DomainProblem).getResponse()).toBe("This facility can't register patients without a NIN.");
+      expect(WITHOUT_NIN_MESSAGES.sealed).toBe("This facility can't register patients without a NIN.");
     });
   });
 

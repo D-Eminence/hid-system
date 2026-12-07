@@ -115,6 +115,28 @@ describe('AdminService governed commands', () => {
     }));
   });
 
+  // 0123 G3q: the trigger on auth.account_roles refuses a platform role for a QA test login.
+  it('answers a platform role for a QA test login as 409 in plain words, with no role change audited', async () => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('SEALED_QA_PLATFORM_ROLE_REFUSED'), { code: '42501' }));
+    const error = await problem(service.changePlatformRole(context, '20000000-0000-4000-8000-000000000002', 4,
+      { roleCode: 'support_admin', action: 'grant', reason: 'Governed role grant test' }, 'admin-role-grant-command-0002'));
+    expect([error.getStatus(), error.code, error.message])
+      .toEqual([409, 'SEALED_QA_PLATFORM_ROLE_REFUSED', "A QA test login can't hold a platform role"]);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining('auth.admin_change_platform_role'),
+      expect.arrayContaining(['support_admin', 'grant']));
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
+  it('still answers a role command failure it does not know as 503', async () => {
+    const { service, client, audit } = harness({});
+    client.query.mockRejectedValue(Object.assign(new Error('connection terminated unexpectedly'), { code: '57P01' }));
+    const error = await problem(service.changePlatformRole(context, '20000000-0000-4000-8000-000000000002', 4,
+      { roleCode: 'support_admin', action: 'grant', reason: 'Governed role grant test' }, 'admin-role-grant-command-0003'));
+    expect([error.getStatus(), error.code]).toEqual([503, 'ADMIN_COMMAND_UNAVAILABLE']);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+  });
+
 
   it('exports principals with audited writable transaction semantics and CSV escaping', async () => {
     const client = { query: jest.fn().mockResolvedValue({
