@@ -667,6 +667,100 @@ facility that saved its settings since keeps them. The ledger row stays unless 0
 **CI on the branch.** The release contract refuses the gap before 0186 (`missing migration prefix`, 0166-0185 not on
 the branch), as for 0178 and 0179; it clears when the files before it are merged, and the branch takes no exception.
 
+## Before 0187: Lab staff create bills (the pre-sign count, the hold, the acceptance, the undo)
+
+0187 (Billing 2b; owner answer 5 of 4 December 2026, "Yes", hid-system#258 7425928204; Ola's sizing 7416009646 and
+7426134847) gives the lab role `billing.bill.create`: one role row and its audit row, nothing else. Its number is
+provisional (coordinator, 7 December 2026, 7480712086): it ships after 0186 (the counter default), in the same release
+or the next, and takes the next free number then. The number is in its messages, its audit row and its count's
+setting, so it is fixed before the owner signs (the header's RENUMBERING list). The release contract refuses the gap
+before it (0166-0186 not on this branch) until integration closes it up; that refusal in CI is expected.
+
+**What lab staff can do from the next request.** Make a bill at their own facility (`POST /commercial/bills`: a
+waiting-list entry of that facility, or an anonymous walk-in) and add a line of any active priced item to any bill of
+their facility that is not void (`POST .../bills/:billId/lines`), exactly as the front desk can. The clinical owner's
+call: hospital lab scientists hold the same lab role, which is acceptable clinically; adding any priced item was the
+owner's financial call, answered yes. Unchanged: they cannot put a bill on a Health ID (that also needs
+`pharmacy.walk-in.create` or `identity.registration.write`), cancel a line, void a bill, waive, defer or run a till
+day beyond their own (`billing.shift.own`, which they already hold). Every service image since release I reads the
+code at those routes; no image changes, and identity-api admits every lab membership on exactly the sites it did.
+
+**Before signing (the owner's pre-sign count).** On production, before 0187 is applied (after it every lab member
+holds the code, and the count is 0), as the migration login (the owner of the eight tables it reads and of the two
+sealed-tenant helpers it calls, `identity.sealed_demo_facility` and `identity.sealed_qa_facility`, which only their
+owner and two runtime roles may execute; none of the eight has row-level security), run this read-only count, the same
+query as 0187's own count. Record the time and the four numbers in the schema declaration's evidence; 0187 prints
+the same numbers at apply ("0187 count: ..."). It counts by 0136's "active" rule (`identity.has_active_membership`'s and `auth.membership_has_permission`'s), so it is
+exactly the memberships whose permission check for the code turns from no to yes: the membership active and not held
+by the cutover, its login active and not disabled, its staff record active and verified, its facility and
+organisation active, an unrevoked lab role, and no other active role that grants the code already. A login that
+cannot sign in today (locked, disabled, or a QA login before its first password reset) is not counted; it holds the
+code once it is active. The sealed QA tenant counts as a real facility (the owner's rule of 2 December 2026); the
+sealed demo tenant is counted on its own.
+
+```sql
+set session characteristics as transaction read only;
+with live_membership as (
+  select membership.id, membership.account_id, membership.facility_id
+    from identity.staff_facility_memberships membership
+    join auth.accounts account_row on account_row.id = membership.account_id
+    join identity.staff staff_row on staff_row.id = membership.staff_id
+    join identity.facilities facility on facility.id = membership.facility_id
+    join identity.organizations organization_row on organization_row.id = membership.organization_id
+   where membership.active and membership.migration_hold_reason is null
+     and account_row.status = 'active'
+     and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp)
+     and staff_row.active and lower(staff_row.verification_status) in ('verified', 'approved', 'active')
+     and facility.active and facility.organization_id = membership.organization_id and organization_row.active
+),
+live_role as (
+  select live.id as membership_id, role_row.code as role_code
+    from live_membership live
+    join auth.account_roles assignment
+      on assignment.membership_id = live.id and assignment.account_id = live.account_id
+     and assignment.facility_id = live.facility_id and assignment.scope_type = 'facility'
+     and assignment.revoked_at is null
+    join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
+),
+gaining as (
+  select live.id, live.account_id, live.facility_id
+    from live_membership live
+   where exists (select 1 from live_role where live_role.membership_id = live.id and live_role.role_code = 'lab')
+     and not exists (select 1 from live_role
+                       join auth.role_permissions grant_row on grant_row.role_code = live_role.role_code
+                        and grant_row.permission_code = 'billing.bill.create'
+                      where live_role.membership_id = live.id))
+select count(*) filter (where not identity.sealed_demo_facility(gaining.facility_id)) as real_memberships,
+       count(distinct gaining.account_id) filter (where not identity.sealed_demo_facility(gaining.facility_id))
+         as real_staff_logins,
+       count(*) filter (where identity.sealed_qa_facility(gaining.facility_id)) as of_them_at_the_qa_tenant,
+       count(*) filter (where identity.sealed_demo_facility(gaining.facility_id)) as sealed_demo_memberships
+  from gaining;
+```
+
+**Grants.** None change: `runtime-grants.sql` is unchanged and no role bootstrap is part of the release.
+
+**The hold.** From its lock step to commit 0187 holds `auth.role_permissions` at SHARE ROW EXCLUSIVE (other writers of
+role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE, the tables its rows' keys check at
+ROW SHARE (`auth.roles`, `auth.permissions`, `auth.accounts`, `identity.staff_facility_memberships`,
+`identity.organizations`, `identity.facilities`, `identity.patients`) and the tables its count reads at ACCESS SHARE
+(`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`, `identity.staff`). Only role-row
+writes and DDL on those tables wait. Measured on 0001-0165, five runs each: 27.3-32.1 ms with a superuser applier
+and 25.8-29.6 ms with a NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and
+then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release
+again.
+
+**Acceptance at QA Laboratory** (the QA tenant is a real facility). With the QA logins after their first password
+reset: `lab@` makes an anonymous walk-in lab bill at QA Laboratory with one priced item and adds a second line; the
+bill shows in Payments; `lab@` is refused (403 `BILLING_NOT_ALLOWED`) when putting it on a Health ID, cancelling a line
+or voiding it. QA Laboratory needs a price list first (`admin@`, Payment setup). `lab-bill-create.integration.sql`
+(section C) proves the same at the database, through ehr-api's runtime role.
+
+**The undo** (owner-signed, one transaction, not in the ledger; 0187's header gives it): under the same locks, take the
+one row (lab, `billing.bill.create`) out of `auth.role_permissions` again, with one audit row as the system actor
+(`auth.role-permission.remove`, correlation `undo-0187-lab-bill-create`). Lab members lose the code from their next
+request; bills and lines they made stay. The ledger row and 0187's audit row stay.
+
 ## Before 0188: who pays a bill (pre-sign count, release, undo)
 
 0188 (Billing 2c, the payer; the owner's answer 1 of 4 December 2026, hid-system#258 7425928204, on Ola's re-sizing

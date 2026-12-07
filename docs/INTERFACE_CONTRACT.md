@@ -14165,6 +14165,28 @@ tables those bodies open when made. Its suite is `services/ehr-api/database/test
 and leaves nothing outside the session's `pg_temp`, with or without `ON_ERROR_STOP`, and then applies with
 `--single-transaction`. The runbook's "Before 0186" has the pre-sign count.
 
+**0187: lab staff create bills (Billing 2b; owner answer 5 of 4 December 2026,
+"Yes", #258 7425928204; number provisional, not live until signed).** The lab
+role gains `billing.bill.create`: one role row and its audit row, nothing else.
+Lab members then make bills (`POST /commercial/bills`: a waiting-list entry of
+their facility, or an anonymous walk-in) and add a line of any active priced
+item to any bill of their facility that is not void (`POST
+.../bills/:billId/lines`), as the front desk does. The hospital lab scientist
+holds the same role (the clinical owner's call, 7416009646: acceptable
+clinically; any priced item was the owner's financial call, answered yes).
+Another facility's bill answers 404 `BILL_NOT_FOUND`, as for anyone. `POST
+.../bills/:billId/patient` still answers 403 `BILLING_NOT_ALLOWED` to lab staff
+(it also needs `pharmacy.walk-in.create` or `identity.registration.write`), and
+so do line cancel, void, waivers, deferral and the till manager's routes. No
+route, shape or error changes, and no service image: ehr-api checks the code at
+these routes since release I, and identity-api's product gate reads no
+`billing.bill.create`, so a lab membership stays a lab job on `lab.` only, never
+a billing membership; no SX-1 area level changes (the role-matrix fixture's lab
+list gains the code). The runbook's "Before 0187" has the pre-sign count of the
+lab memberships that gain it. Tests:
+`services/ehr-api/database/tests/lab-bill-create.integration.sql` (80 cases),
+identity-api `src/auth/product-gate.spec.ts` ("0187") and the role-matrix spec.
+
 **0188: who pays a bill (Billing 2c, the payer; owner answer 1 of 4 December
 2026, #258 7425928204, on Ola's re-sizing 7426134847, item 4; number
 provisional, not live until signed).** A bill names its payer: the patient (every
