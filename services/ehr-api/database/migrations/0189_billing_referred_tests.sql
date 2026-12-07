@@ -93,8 +93,19 @@
 --     payment methods include it, from its HMO list, with the HMO's approval
 --     code and an amount on a line of the bill; audited, listed in HMO
 --     receivables for the claim, and cancelled only by another member with
---     billing.payment.void. A cover of another HMO than the payer does not
---     count. The member reference that naming an HMO payer types (0188,
+--     billing.payment.void. Where payment is taken at the cashier (wherePaid
+--     cashier: a saved setting, or with none the default for a facility that
+--     is not a standalone pharmacy or laboratory, 0186), a member whose only
+--     roles there are pharmacist or lab is refused PAYMENT_AT_CASHIER_ONLY
+--     (0160's payment_record) and records no cover. Where it is taken at the
+--     counter (a standalone laboratory's default), the lab scientist alone
+--     can name the HMO payer and record its cover, with any approval code and
+--     any amount from 1 kobo, and so lift pay-before for that test; the cover
+--     is then the trail. Whether a cover must also come from another member
+--     than the one who named the payer, or leave nothing of the line for the
+--     patient to pay, is left for Ola's sign-off (the suite pins today's
+--     answer). A cover of another HMO than the payer does not count. The
+--     member reference that naming an HMO payer types (0188,
 --     billing.bill.create) never lifts it.
 --   - Any other payer (the patient), and every pharmacy work item: as 0162's
 --     gate holds them. The gate is shared: 0162's dispensing hook asks it for

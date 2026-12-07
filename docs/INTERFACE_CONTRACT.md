@@ -14327,7 +14327,12 @@ names the patient only while the referral is open.
     `billing.bill.defer`. A cover is `POST .../payments` with `method` `hmo` (`billing.payment.record`, the right that
     takes money; the lab and the front desk hold it too), at a facility whose payment methods include `hmo`, from its
     HMO list, with the HMO's approval code and an amount on a line of the bill: audited, listed in HMO receivables for
-    the claim, and cancelled only by another member with `billing.payment.void`.
+    the claim, and cancelled only by another member with `billing.payment.void`. Where payment is taken at the cashier
+    (`wherePaid` `cashier`), an account whose only roles there are pharmacist or lab is refused 403
+    `PAYMENT_AT_CASHIER_ONLY` and records no cover. Where it is taken at the counter (a standalone laboratory's
+    default, 0186), the lab scientist alone can name the HMO payer and record its cover (any approval code, any amount
+    from 1 kobo), and so release the specimen; the cover is the trail. Whether a cover must come from another member
+    than the one who named the payer, or leave nothing of the test's line for the patient, is open for Ola's sign-off.
   - **The patient:** held as before, until paid or deferred.
   - **A medicine** (pharmacy's dispensing asks the same gate) is held as before, whoever pays: Ola's call is about lab
     tests. Its way out is unchanged: a deferral by clinical staff (`billing.bill.defer`).
@@ -14381,7 +14386,7 @@ names the patient only while the referral is open.
   (a few tens of milliseconds; only DDL on them waits) and refuses busy after 5 seconds, nothing applied. It ships after
   0186, 0187 and 0188; 0188's and 0187's suites take it out first (with its own edits) before they run their files as
   written. The runbook's "Before 0189" has the pre-sign count and the release.
-Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (94 cases),
+Tests: `services/ehr-api/database/tests/billing-referred-tests.integration.sql` (95 cases),
 `services/ehr-api/scripts/dry-run-attempts.test.mjs` (its busy refusals and header undo, and that the 0187 and 0188
 suites take it out with its own edits), `services/ehr-api/scripts/billing-referred-tests-one-transaction.test.mjs`
 (plain `psql -f` leaves nothing; against a disposable server) and ehr-api `src/commercial/commercial-referred.spec.ts`.

@@ -938,6 +938,41 @@ select pg_temp.check_case('C7 the medicine on that HMO-paid bill, with the payer
 select pg_temp.check_case('C7 the patient pays and an HMO''s cover is on the test''s line: held (only an HMO payer''s own '
   || 'cover lifts it)',
   'patient | ok | 1 cover on its line | PAYMENT_REQUIRED', :'b189_c7_patient_cover');
+-- Who can record the cover that lifts it (billing.payment.record). Where payment is taken at the cashier (L's wherePaid),
+-- the lab scientist, whose only role here is lab, is refused PAYMENT_AT_CASHIER_ONLY, so she cannot lift pay-before
+-- alone: R's routine test for P1 stays held after she names the HMO payer with the reference "ANY". Where it is taken
+-- at the counter (a standalone laboratory's default, 0186), she can record a cover herself, with any approval code and
+-- 1 kobo, and the test goes ahead: the way round the review left for Ola's call, pinned here so whatever she decides
+-- shows as a changed case. In a savepoint rolled back at once.
+savepoint lab_cover;
+select pg_temp.work(37, 1, 'referrer', 'lab', 'LAB-RFA', 'Referred haemoglobin', 'routine') as b189_w37 \gset
+select pg_temp.ehr('c7:w37:payer', 14, format('select commercial.bill_payer_set(%L, %L, null, %L, %L)',
+         pg_temp.bill_of(37), format('{"kind": "hmo", "hmoId": "%s", "reference": "ANY"}', :'b189_hmo'),
+         pg_temp.k('c7:w37:payer'), pg_temp.h('c7:w37:payer')))
+       || ' ' || (pg_temp.v('c7:w37:payer')->'payer'->>'kind') as b189_c7_w37 \gset
+select :'b189_w37' || ' | ' || :'b189_c7_w37' || ' | ' || pg_temp.gate(37)
+       || ' | ' || pg_temp.ehr('c7:w37:cover', 14, format($s$select commercial.payment_record(%L, '{"method":"hmo","amountKobo":1,"hmoId":"%s","reference":"ANY","billLineId":"%s"}', null, %L, %L)$s$,
+         pg_temp.bill_of(37), :'b189_hmo',
+         (select line.id from commercial.bill_lines line where line.work_item_kind = 'lab'
+             and line.work_item_id = pg_temp.work_id(37) and not line.cancelled),
+         pg_temp.k('c7:w37:cover'), pg_temp.h('c7:w37:cover')))
+       || ' | ' || pg_temp.gate(37) as b189_c7_w37 \gset
+select pg_temp.ehr('settings:counter', 11, format($s$select commercial.settings_put('{"wherePaid":"counter","methods":["cash","pos","transfer","hmo"],"payBefore":{"pharmacy":true,"lab":true},"allowDeferredFor":["emergency"],"transferAccount":null,"hmos":[{"id":"%s","name":"Fictional Referral HMO"},{"id":"%s","name":"Fictional Second HMO"}],"tills":[],"dayCloseBy":"facility","receiptFooter":null,"checkInChargeItemId":null}', %s, true, false, %L, %L)$s$,
+    :'b189_hmo', :'b189_hmo2', pg_temp.v('settings:pay-before')->>'version', pg_temp.k('settings:counter'),
+    pg_temp.h('settings:counter'))) as b189_c7_counter \gset
+select :'b189_c7_w37' || ' | ' || :'b189_c7_counter'
+       || ' | ' || pg_temp.ehr('c7:w37:cover2', 14, format($s$select commercial.payment_record(%L, '{"method":"hmo","amountKobo":1,"hmoId":"%s","reference":"ANY","billLineId":"%s"}', null, %L, %L)$s$,
+         pg_temp.bill_of(37), :'b189_hmo',
+         (select line.id from commercial.bill_lines line where line.work_item_kind = 'lab'
+             and line.work_item_id = pg_temp.work_id(37) and not line.cancelled),
+         pg_temp.k('c7:w37:cover2'), pg_temp.h('c7:w37:cover2')))
+       || ' | ' || pg_temp.gate(37) as b189_c7_w37 \gset
+rollback to savepoint lab_cover;
+select pg_temp.check_case('C7 the lab scientist names an HMO payer and records its cover herself: refused where payment '
+  || 'is taken at the cashier (still held); where it is taken at the counter her 1-kobo cover is recorded and the test '
+  || 'goes ahead (the way round left for Ola''s call)',
+  'ok | ok hmo | PAYMENT_REQUIRED | HB403 PAYMENT_AT_CASHIER_ONLY | PAYMENT_REQUIRED | ok | ok | goes ahead',
+  :'b189_c7_w37');
 select pg_temp.check_case('C8 billing a referred test writes no order notice (0168)', :'b189_notices_before',
   (select count(*) from ehr.order_notices)::text);
 
