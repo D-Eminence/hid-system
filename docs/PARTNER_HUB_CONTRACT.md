@@ -16,10 +16,9 @@ marker change. A marker in a bullet, a table row or a paragraph covers that bull
 paragraph introduces), or only the part it names where it names one (for example "`email` and `phone`: PENDING Q-D5
 ..."). A marker on a heading, or on the line that introduces a table or code block, covers everything under it up to
 the next heading of the same or a higher level. The database and release reviewer's questions Q-R1 to Q-R7 are
-answered (Rahman, comment 7332181513; section 2), and their markers are gone. Two lines rest on the owner instead:
-**PENDING the owner's texts** (5.3, the services' descriptions) is built with empty texts until the owner supplies
-them. **PENDING the owner's three edits** (5.2, agreement v1.0: the legal entity name placeholder, the notice period in
-12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional until they land.
+answered (Rahman, comment 7332181513; section 2), and their markers are gone. One line rests on the owner instead:
+**PENDING the owner's three edits** (5.2, agreement v1.0: the legal entity name placeholder, the notice period in 12.1,
+"Draft for Legal Review" on the version line): the text and its sha256 are provisional until they land.
 
 Contents:
 1. Scope
@@ -667,13 +666,13 @@ Healthcare Organization, Other Eligible Customer.
 CHECK `services_rate_ck`: `(commission_type is null and default_commission_value is null) or (commission_type is not
 null and default_commission_value is not null and default_commission_value >= 0 and (commission_type <> 'percentage' or
 default_commission_value <= 10000))` (without `is not null` a type with a null value would pass, as null is not false).
-Seeded with no rates: Health ID Patient Identity (null), Hospital EMR (`ehr`), Laboratory Management (`laboratory`),
-Pharmacy Management (`pharmacy`), Medical Outreach (`outreach`), HID Migrate (`migrate`), Health ID API Integration
-(`api`), Other Services (null), each with the hub's description: **PENDING the owner's texts** (they are not in the
-repository). E3 is built with `description` '' for all eight. The owner's eight texts go into E3's seed list before
-E3 is signed, and its sha256 and its seed post-check change with them. If they arrive after E3 is live, a platform
-admin writes each one through PATCH `/services/:serviceId` (section 10). The import never brings them: a match takes
-only the status and the rate (15.2 step 2).
+Seeded with no rates, each with the hub's description, as written in D-Eminence/hid-earn
+`supabase/migrations/202610230003_seed.sql` (lines 4-8): Health ID Patient Identity (null) "Connected patient
+identification"; Hospital EMR (`ehr`) "Electronic medical records for hospitals"; Laboratory Management (`laboratory`)
+"Laboratory workflows and results"; Pharmacy Management (`pharmacy`) "Pharmacy operations"; Medical Outreach
+(`outreach`) "Community health outreach"; HID Migrate (`migrate`) "Migration into the Health ID ecosystem"; Health ID
+API Integration (`api`) "Integrations with Health ID"; Other Services (null) "Other eligible Health ID services". The
+names are the hub's spelling. A platform admin sets the rates (section 10).
 
 **`partner.leads`** (the hub's facilities; no delete)
 
@@ -681,7 +680,7 @@ only the status and the rate (15.2 step 2).
 |---|---|---|
 | `id` | uuid | pk |
 | `name` | text | not null, not blank, ≤ 200 |
-| `name_key` | text | generated `lower(regexp_replace(name, '[^[:alnum:]]', '', 'g'))` stored |
+| `name_key` | text | generated `lower(regexp_replace(name, '[^[:alnum:]]', '', 'g'))` stored, computed under the C character type: E3 refuses a database whose `LC_CTYPE` is not C or whose locale provider is not libc, so only ASCII letters and digits are kept |
 | `category_id` | uuid | not null, FK `partner.categories(id)` |
 | `contact_person` | text | not null, default '', ≤ 200 |
 | `contact_email` | text | null, lower(btrim), 0046 regex |
@@ -698,7 +697,7 @@ only the status and the rate (15.2 step 2).
 | `organization_application_id` | uuid | null, FK `identity.organization_applications(id)` |
 | `linked_at` | timestamptz | null |
 | `linked_by_account_id` | uuid | null |
-| `created_by_account_id` | uuid | null (null for imports) |
+| `created_by_account_id` | uuid | null |
 | `row_version` | bigint | not null, default 1 |
 | `created_at`, `updated_at` | timestamptz | not null |
 
@@ -919,7 +918,7 @@ completes `body` where stated, and answers `body`; `notify` never reaches a clie
 | `partner.body_sha256(body text)` | text | IMMUTABLE: `encode(sha256(convert_to(body, 'UTF8')), 'hex')`, the expression of the generated column `agreement_versions.body_sha256` (5.2) |
 | `partner.member_json(member uuid, admin_view boolean)` | jsonb | MemberRow (section 9), or AdminMemberRow when `admin_view` (section 10), built in one place |
 | `partner.event_json(event_row partner.events, admin_view boolean)` | jsonb | Event (section 9), with `actorAccountId`, `scopeMemberId` and `correlationId` when `admin_view` |
-| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6). A name whose `name_key` is empty (only punctuation, or under the C ctype only letters outside ASCII) matches nothing |
+| `partner.duplicate_matches(name text, phone text, email text, except_lead uuid, qa_side boolean)` | setof uuid | same `name_key` AND (same non-empty `phone_digits` OR same non-empty email), across every network on the same side: only leads whose member's `is_qa` equals `qa_side` (the attributed member's), so QA smoke leads never raise `POTENTIAL_DUPLICATE` on real partners or the reverse (Q-R6). A name whose `name_key` is empty (only punctuation, or only letters outside ASCII, which the C ctype drops) matches nothing |
 | `partner.identity_name_match(name text)` | boolean | the normalised name equals a normalised `identity.facilities.name`, over every facility (sealed QA and demo ones included); an empty `name_key` matches nothing (an admin hint only) |
 | `partner.lead_json(lead uuid, admin_view boolean)` | jsonb | LeadRow (section 9), or AdminLeadRow when `admin_view` (section 10), built in one place |
 | `partner.lead_commissions(lead uuid, member uuid)` | jsonb | the lead's commissions as EarningRow (section 9), only `member`'s when it is not null. E3 makes it as a stand-in answering `[]` (no commission table yet); whichever of E4 and E5 builds EarningRow replaces it, so `lead_get` and `admin_lead_get` are never replaced |
@@ -1870,7 +1869,8 @@ No agreement acceptances and no invitations are imported.
     duplicate_reviews; the three lead link FKs inline, under SHARE ROW EXCLUSIVE NOWAIT on `identity.organizations`,
     `identity.facilities` and `identity.organization_applications`, and on `partner.members` in the same attempt (the
     CREATE TABLE of `leads` takes that lock for its FK to members, so without it first E3 would queue behind a member
-    write; measured). E3 does not read `auth.permissions`: E1 and E2 are found by their objects.
+    write; measured). E3 does not read `auth.permissions`: E1 and E2 are found by their objects. It refuses
+    (`earn1c:`) a database whose `LC_CTYPE` is not C (libc), so `name_key` is the same in every environment.
   - E4 `0213_partner_commission_ledger.sql`: commission_rules, commission_rule_revisions, transactions, commissions,
     commission_adjustments.
   - E5 `0214_partner_payments_and_reports.sql`: payments, payment_allocations, payment_reversals; the sealed QA step
@@ -1955,3 +1955,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
 | 5 Dec 2026 | Settled while building E3 (no owner decision changed). (1) Three internal functions with no grant: `partner.lead_json` (LeadRow and AdminLeadRow in one place), `partner.lead_commissions` (a stand-in answering `[]` until E4 or E5 builds EarningRow, so no lead entry point is replaced) and the trigger `partner.lead_services_guard()` (5.3, 6.1). (2) `services_rate_ck` requires the value when a type is set (5.3). (3) A partner naming a member outside its scope gets 404 `MEMBER_NOT_FOUND`; `lead_update` refuses a lead whose member is inactive; unknown categories and services are 422 like inactive ones, and on an update only a changed category and added services are checked (6.3). (4) The admin's `POTENTIAL_DUPLICATE` carries `matchedLeadIds`; reason rules (6.4). (5) `admin_lead_link`'s order, a facility's side and the application's facility, field details on `LINK_MISMATCH`, relink in place, unlink of five columns and of an unlinked lead, empty link event details (6.4). (6) E3 also locks `partner.members` NOWAIT (16). After review of E3 (no owner decision changed): (7) the admin leads list's own filters, with no `status`, and what `memberId` means on each admin list: the member and its direct agents on the members list, the attributed member only on the leads list (6.4, 10); (8) the services' descriptions are PENDING the owner's texts: E3 seeds '' until the owner supplies them, and the import never brings them (5.3); (9) an empty `name_key` matches nothing in `duplicate_matches` and `identity_name_match`, which reads every facility (6.1); (10) a list filter that names an id outside the scope answers an empty page (4.4, 6.3); (11) a lead's activity is the events whose entity is the lead or whose `details.leadId` names it, and `transaction.recorded` carries `leadId` (6.3, 6.4, 12.3); (12) a partner's lead replays answer 404 once the lead has left its scope, and a replay whose resource no longer exists (only after an undo) answers that resource's 404 (6, "Replays"). |
 | 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E2. (1) Q-O8 A: nothing is imported, and the old hub is retired (section 15 is rewritten with E5's lines). `members.source` is `manual` or `qa_seed`; the insert exception for an inactive parent is gone, so every insert needs an active parent; `import.loaded` leaves the event actions and `admin.partner.import.load` leaves the actions `audit_refusal` takes; the refusals for an agent whose master is inactive stay (2, 5.1, 5.2, 6.4, 9, 12.3). (2) Agreement v1.0 is the hub's text, the body of the insert in D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql`, placeholders included, stored without its final line break and nothing else changed; both sha256s are given (`5acabaa3…` as written, `a6881a5e…` as stored). PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional (intro, 5.2). (3) Invitation caps: the 50 pending does not bind while invitations expire in 24 hours; it stays as a backstop (8.4). |
+| 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E3. (1) The eight services' descriptions are the hub's, word for word from D-Eminence/hid-earn `supabase/migrations/202610230003_seed.sql` (lines 4-8); the names were already the hub's spelling. PENDING the owner's texts is cleared (intro, 5.3). (2) Q-O8 A: the import notes on the services and on `leads.created_by_account_id` go (5.3). (3) `name_key` is computed under the C character type: E3 refuses (`earn1c:`) a database whose `LC_CTYPE` is not C or whose locale provider is not libc. C with libc is what this repository's databases are made with (`initdb --no-locale`); the RDS setup in `infra/` names no locale, so the live value is not known from the repository (5.3, 6.1, 16). |
