@@ -103,6 +103,7 @@
       "Q beta hCG",
       "Gravindex",
       "Urine for PT",
+      "Urine PT",
       "Urine for pt",
       "Urine for P.T."
     ],
@@ -131,7 +132,9 @@
       "Hb phenotype",
       "Chromosome analysis",
       "Chromosomal analysis",
-      "Chromosome studies"
+      "Chromosome studies",
+      "Karyotype",
+      "Karyotyping"
     ],
     "drugs": [
       "Drug test",
