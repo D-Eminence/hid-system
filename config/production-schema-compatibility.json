@@ -1,11 +1,10 @@
 {
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
-  "reviewed_by": "D-Eminence",
-  "review_reference": "SIGNED: owner D-Eminence, verbatim in the coordinator's chat on 2026-12-07: \"I sign 0165 ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622\" and \"I sign runtime-grants.sql 6a05ef69482cad301cafb59a71d3114a3a205ba8148cd325b092f1886fa2a9af\". Backend release J-1: ORD-7 0165 (catalog facility items, #347 merged as cb5470c8) alone, after release Q304 (backend-47490330913-1-8ae0c79f43e4512d, 2a4b3229, 0001-0164 applied). Production's pending set is exactly 0165. runtime-grants.sql is release I's file (16160f89...) followed by 0165's block (17 lines: hid_ehr_runtime select, insert, update on ehr.catalog_facility_items; execute on ehr.facility_item_write_allowed() and ehr.search_catalog_facility_items(text, text, integer), the latter also for hid_schema_test_runtime; public revoked on those functions, ehr.catalog_facility_item_guard() and the table). Release J's later files (0166 alone, then 0167-0169) each come with their own declaration and signature.",
-  "evidence": "Rahman's backend review of 0165 (lane D, #258) and his release J integration check: npm run check:db with release K's live tree (ed7cbf7b), release K then 0165-0169, 0170 and 0171-0174, evidence 1a558d7d: the upgrade 0028-0174 passed with the dry run unchanged, all 19 extra schema suites passed (0165's among them), and nine runtime verifiers passed (#258, 5 Dec 00:23). #347 at da3a7584 (staging with Q304 merged): CI green, 23 checks including the synthetic migration rehearsal, release contracts and all 13 image builds; 0165 sha256 unchanged. Q304 changed no database file. Release attempt 47810614336 (7 Dec) built and published all 13 images from cb5470c8 and stopped at candidate with EXACT_SCHEMA_CHANGE_DECLARATION_REQUIRED before any migration ran; nothing was applied.",
+  "reviewed_by": "",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0209_platform_role_no_self_change.sql at 385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378 and this declaration. The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec; #258 7480860940), provisional 0209: the function refuses a grant or revoke whose target is the caller's own account. The body is 0064's plus one check; owner, ACL, SECURITY DEFINER and search_path are unchanged. No table is locked or written. runtime-grants.sql does not change.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) against release K's live tree (ed7cbf7b) passed at dbf42aa9 (13m 50s, evidence 60c26e21); this commit adds only this declaration.",
   "files": {
-    "services/ehr-api/database/migrations/0165_catalog_facility_items.sql": "ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622",
-    "services/ehr-api/database/runtime-grants.sql": "6a05ef69482cad301cafb59a71d3114a3a205ba8148cd325b092f1886fa2a9af"
+    "services/ehr-api/database/migrations/0209_platform_role_no_self_change.sql": "385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378"
   }
 }
