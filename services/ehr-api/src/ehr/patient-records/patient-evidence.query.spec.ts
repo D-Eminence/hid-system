@@ -129,3 +129,16 @@ describe('EHR-C8b: readings entered in error leave the record evidence (0142)', 
     expect(branch(STAFF_EVIDENCE_QUERY, 'vital')).toContain("'current_correction_no','status','status_changed_at'])");
   });
 });
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in lab-api's patient query and in the policy: a request
+// with no code (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's mark is live.
+describe("Ola's decision of 7 Dec 2026: a request with no code is kept out until 0179 (S4)", () => {
+  it('leaves out a request whose test code is null, in the patient query only', () => {
+    const l = branch(PATIENT_EVIDENCE_QUERY, 'investigation');
+    expect(l).toContain(`in (${SENSITIVE_LOINC_SQL_LIST})) and l.test_code is not null\n`);
+    expect(branch(STAFF_EVIDENCE_QUERY, 'investigation')).not.toContain('is not null');
+    // Every other kind is read as before.
+    for (const kind of ['note', 'encounter', 'diagnosis', 'prescription', 'vital', 'import', 'import_version', 'health_profile'])
+      expect([kind, branch(PATIENT_EVIDENCE_QUERY, kind).includes('test_code is not null')]).toEqual([kind, false]);
+  });
+});

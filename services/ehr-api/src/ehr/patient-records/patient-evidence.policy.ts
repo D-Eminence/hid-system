@@ -672,8 +672,21 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
     || icd11Stems(code).some(stem => SENSITIVE_ICD11_GROUPS.some(group => inGroup(stem, group)));
 }
 
+/**
+ * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
+ * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient
+ * chat until 0179's "Discussed with the patient" mark is live, since no name list can foresee every typo, local term
+ * or vague name ("Rapid test", "Serology"); 0179 is where this rule is to be relaxed. The two patient queries leave
+ * the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not null; lab-api: t.code is not null). Nothing else
+ * gives a request or a requested test a null or blank code (both were NOT NULL before 0166, the API refuses a blank
+ * code, and lab-api copies the request's pair), so nothing a patient sees today is hidden by it. A blank or missing
+ * code counts as none, the safe side.
+ */
+const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
+
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
+  if ((record.kind === 'lab_result' || record.kind === 'investigation') && withoutCode(f)) return true;
   switch (record.kind) {
     // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
     // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a

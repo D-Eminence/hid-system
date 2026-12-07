@@ -1806,3 +1806,45 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text and specimen (S4
       { title: 'Rapid test' })])).toHaveLength(1);
   });
 });
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943): a lab request or result with no code, 0166's name-only path (code
+// and code system both null), is kept out of the patient chat whatever its name until 0179's "discussed" mark is live.
+// The patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY, lab-api's PATIENT_SELF_LAB_QUERY).
+describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 0179 (S4)", () => {
+  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  const lab = (test: string, codeSystem: string | null = null, code: string | null = null) => record('lab_result', { test, codeSystem, code,
+    specimen: 'Whole blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const request = (test: string, codeSystem: string | null = null, code: string | null = null) => record('investigation',
+    { ...completed, test, codeSystem, code, status: 'completed' }, { title: test });
+  const NAMES = ['Retroviral screening', 'R.V.S.', ...Object.values(checks.hidden).flat(), 'Rapid test', 'Screening test', 'Serology',
+    'First Response', 'HCT', ...checks.shown];
+
+  it('keeps out every test with null codes, sensitive or not: the S1 names, the new names, the vague and the ordinary ones', () => {
+    expect(NAMES.length).toBeGreaterThanOrEqual(250);
+    expect(clean(NAMES.flatMap(name => [lab(name), request(name)]))).toEqual([]);
+  });
+
+  it('keeps out a test whose code is missing or blank, the safe side', () => {
+    const missing = (kind: 'lab_result' | 'investigation') => record(kind, { ...completed, test: 'Full blood count', status: 'completed' },
+      { title: 'Full blood count' });
+    expect(clean([missing('lab_result'), missing('investigation'), lab('Full blood count', 'HID-LAB', ' '),
+      request('Full blood count', 'HID-LAB', '')])).toEqual([]);
+  });
+
+  it('shows the same ordinary tests once they carry a code, as before', () => {
+    expect(clean(checks.shown.flatMap(name => [lab(name, 'HID-LAB', 'SYN-1'), request(name, 'HID-LAB', 'SYN-1')])))
+      .toHaveLength(checks.shown.length * 2);
+    expect(clean([lab('Full blood count', 'http://loinc.org', '57021-8'), request('Malaria parasite', 'HID-LAB', 'MP-SMEAR'),
+      lab('Synthetic facility test', 'HID-FACILITY', '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01')])).toHaveLength(3);
+  });
+
+  it('judges any other kind as before: a name-only diagnosis by its name, a note or prescription without a code', () => {
+    const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: null, code: null, condition,
+      clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+    expect(clean([diagnosis('Essential hypertension'), diagnosis('HIV disease')]).map(r => r.title)).toEqual(['Essential hypertension']);
+    expect(clean([record('prescription', { ...completed, medication: 'Amlodipine 5 mg tablets', status: 'active' },
+      { title: 'Amlodipine 5 mg tablets' })])).toHaveLength(1);
+  });
+});

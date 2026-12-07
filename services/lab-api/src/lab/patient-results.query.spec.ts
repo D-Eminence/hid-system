@@ -616,7 +616,8 @@ describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)"
   });
 
   it('leaves a result out when its specimen type matches', () => {
-    expect(PATIENT_SELF_LAB_QUERY).toContain(` and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'\n order by r.id::text limit 201`);
+    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
+    expect(where).toContain(` and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(STAFF_LAB_QUERY).not.toContain('coalesce(s.specimen_type');
   });
 
@@ -638,5 +639,17 @@ describe("Ola's decision of 7 Dec 2026: the result's own text and specimen (S4)"
 
   it.each(checks.specimen.shown)('a specimen %j keeps an ordinary result', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, false]);
+  });
+});
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in ehr-api's evidence query and policy: a test with no code
+// (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's "discussed" mark is live.
+describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 0179 (S4)", () => {
+  it('leaves out a result whose requested test has no code, in the where clause of the patient query only', () => {
+    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
+    expect(where).toContain('\n and t.code is not null\n order by r.id::text limit 201');
+    expect(STAFF_LAB_QUERY).not.toContain('is not null');
+    // The pair is both or neither (0166's work_item_requested_tests_code_pair_ck), so t.code alone tells the name-only row.
+    expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/t\.code_system is not null/);
   });
 });

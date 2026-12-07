@@ -260,6 +260,16 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * words in a free-text value leave a result out too ("could not be
  * determined" reads as the Determine kit): the safe side. ehr-api's policy
  * reads the same two fields again.
+ *
+ * A result of a test with no code is left out too (Ola's decision of the same
+ * day): a test ordered by name only (0166; both codes null) is kept out of the
+ * patient's reads until 0179's "Discussed with the patient" mark is live, since
+ * no list can foresee every typo, local term or vague name. 0179 is where this
+ * rule is to be relaxed. Only that path gives a requested test a null code:
+ * before 0166 code and code_system were NOT NULL (0018), and both writers copy
+ * the EHR request's pair (accept-ehr-order, and 0086's acceptance of a routed
+ * order). Lab imports, whose code may be null, are kept in other tables that
+ * no patient read touches. So nothing a patient sees today is hidden by it.
  */
 export const PATIENT_SELF_LAB_QUERY = `select r.id,
  case when rel.result_version=r.current_version then r.current_version::text||':'||rel.id::text
@@ -292,6 +302,7 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version
  and x.patient_id=r.patient_id and x.facility_id=r.facility_id and coalesce(x.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}')
  and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ and t.code is not null
  order by r.id::text limit 201`;
 
 @Injectable()
