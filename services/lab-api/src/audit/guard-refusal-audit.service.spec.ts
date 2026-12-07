@@ -262,4 +262,32 @@ describe('GuardRefusalAuditService', () => {
     expect(written).toHaveLength(2);
     jest.useRealTimers();
   });
+
+  it('writes a window\'s count when the windows\' clock reaches its end, though the timer fires a little early (review F5)', async () => {
+    jest.useFakeTimers({ now: 0 });
+    // The count rows are written off the timer's turn; a real setImmediate lets them land without ending another window.
+    const settled = () => new Promise<void>((resolve) => { jest.requireActual<typeof import('node:timers')>('node:timers').setImmediate(resolve); });
+    let lag = 0;
+    const service = new GuardRefusalAuditService(audit as unknown as AuditService, { perCaller: 1, perWindow: 10, windowMs: 1_000 },
+      () => Date.now() - lag);
+    service.onModuleInit();
+    lag = 1; // From here the timers run 1 ms ahead of the clock the windows are kept on.
+    for (let n = 0; n < 3; n += 1) {
+      await service.record(incoming(), () => 'lab.work-item.accept.request', new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'x'));
+    }
+    await jest.advanceTimersByTimeAsync(1_001);
+    await settled();
+    expect(written.map((event) => [event.action, event.details?.suppressed]))
+      .toEqual([['auth.refusal.lab.work-item.accept.request', undefined], ['auth.refusal.suppressed', 2]]);
+    // A refusal that ends a window starts the next one then; the timer is set for that window's end.
+    await jest.advanceTimersByTimeAsync(1_499);
+    for (let n = 0; n < 2; n += 1) {
+      await service.record(incoming(), () => 'lab.work-item.accept.request', new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'x'));
+    }
+    await jest.advanceTimersByTimeAsync(1_001);
+    await settled();
+    expect(written.map((event) => event.details?.suppressed)).toEqual([undefined, 2, undefined, 1]);
+    await service.onModuleDestroy();
+    jest.useRealTimers();
+  });
 });

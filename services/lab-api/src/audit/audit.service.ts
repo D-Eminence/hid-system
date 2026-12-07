@@ -63,7 +63,8 @@ export class AuditService {
   /**
    * As record, for a row whose patientId is the id a request named, which may
    * be no patient (the backend review of #404, S2; for every lab-api route,
-   * #258 7432011384): the audit interceptor writes every row through it.
+   * #258 7432011384): the audit interceptor writes each row that names the
+   * path's patient through it, and IdentityService each of its rows.
    * When audit.events refuses that id (23503 on events_patient_id_fkey: no
    * such patient), the row is written again with no patientId and the id in
    * details.requestedPatientId, so the request's own answer (a 403, a 404, a

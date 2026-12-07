@@ -170,6 +170,11 @@ export class RefusalRateLimiter {
     return false;
   }
 
+  /** When the current window ends, by the windows' clock. */
+  endsAt(): number {
+    return this.windowStartedAt + this.limits.windowMs;
+  }
+
   /** Ends the window when its time is up (or now, with `force`), returning what it counted. */
   roll(force = false): SuppressedRefusals[] {
     const now = this.now();
@@ -238,7 +243,10 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GuardRefusalAuditService.name);
   private readonly limits: RefusalAuditLimits;
   private readonly limiter: RefusalRateLimiter;
-  private timer?: ReturnType<typeof setInterval>;
+  private readonly now: () => number;
+  /** Set for the current window's end while the service runs (between onModuleInit and onModuleDestroy). */
+  private timer?: ReturnType<typeof setTimeout>;
+  private running = false;
   /** The rows of ended windows' counts, written one after another off the request path. */
   private counting: Promise<void> = Promise.resolve();
   /** Refusal rows still being written after their refusal was answered. */
@@ -250,18 +258,20 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(REFUSAL_AUDIT_CLOCK) now?: () => number,
   ) {
     this.limits = limits ?? DEFAULT_REFUSAL_AUDIT_LIMITS;
-    this.limiter = new RefusalRateLimiter(this.limits, now ?? Date.now);
+    this.now = now ?? Date.now;
+    this.limiter = new RefusalRateLimiter(this.limits, this.now);
   }
 
   /** Writes each window's counts when it ends, though no refusal follows. */
   onModuleInit(): void {
-    this.timer = setInterval(() => { void this.flush(); }, this.limits.windowMs);
-    this.timer.unref();
+    this.running = true;
+    this.schedule();
   }
 
   /** Waits for the refusal rows still being written, and writes the current window's counts, before the database pool closes. */
   async onModuleDestroy(): Promise<void> {
-    if (this.timer) clearInterval(this.timer);
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
     await Promise.all([...this.pending]);
     await this.flush(true);
   }
@@ -301,7 +311,9 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
    * wait for it.
    */
   flush(force = false): Promise<void> {
+    const endsAt = this.limiter.endsAt();
     const ended = this.limiter.roll(force);
+    if (this.limiter.endsAt() !== endsAt) this.schedule();
     if (ended.length > 0) {
       this.counting = this.counting.then(async () => {
         for (const count of ended) {
@@ -312,6 +324,22 @@ export class GuardRefusalAuditService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return this.counting;
+  }
+
+  /**
+   * Sets the timer for the current window's end, by the windows' own clock
+   * (a refusal can end a window, and so start the next, at any time), so a
+   * window's counts are written when it ends though no refusal follows. A
+   * timer that fires before the clock reaches the end only sets itself again.
+   */
+  private schedule(): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      void this.flush();
+      this.schedule();
+    }, Math.max(1, this.limiter.endsAt() - this.now()));
+    this.timer.unref();
   }
 
   /** Whether `work` (which never rejects) settles within `ms`. */
