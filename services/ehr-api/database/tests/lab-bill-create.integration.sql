@@ -31,8 +31,10 @@
 --       another function or a policy naming the code, the lab role holding
 --       either of the attach step's second codes, and the half states (the
 --       row alone, the audit row alone, the audit row written otherwise, two
---       audit rows); the post-check refuses another role row written beside
---       0187's (a trigger);
+--       audit rows, the audit row written as a staff member's, as a
+--       service's or at a facility); the post-check refuses, each by a trigger beside 0187's
+--       row, another role row of the code, a row of another code, and a role
+--       or a code changed;
 --    5. the busy refusal while this transaction holds an earlier file's
 --       locks (dblink holds auth.role_permissions as a writer would): at
 --       once, in one attempt, "... so it does not wait ...", the runner's
@@ -769,6 +771,67 @@ select pg_temp.check_case('B4s half state: two audit rows are refused, nothing a
   || '(its audit row); not in the reviewed state; nothing applied | row 1 audit 2',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
 
+-- Half states whose audit row is not the system actor's or names a place: written as a staff member's (with the
+-- subject and facility audit.events then requires), as a service's (only the actor type changed), or as the system
+-- actor at a facility.
+savepoint tamper;
+set local session_replication_role = replica;
+update audit.events set actor_type = 'staff', actor_subject = 'synthetic:q187-desk',
+       facility_id = 'b1870000-0000-4000-8000-000000000011'
+ where correlation_id = '0187-lab-bill-create';
+set local session_replication_role = origin;
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4t half state: the audit row written as a staff member''s is refused, nothing applied',
+  '55000 0187: the row lab / billing.bill.create or an audit row of 0187 exists, with other content than 0187 leaves '
+  || '(its audit row); not in the reviewed state; nothing applied | row 1 audit 1',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+set local session_replication_role = replica;
+update audit.events set actor_type = 'workload' where correlation_id = '0187-lab-bill-create';
+set local session_replication_role = origin;
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4u half state: the audit row written as a service''s (actor workload, nothing else changed) is '
+  || 'refused, nothing applied',
+  '55000 0187: the row lab / billing.bill.create or an audit row of 0187 exists, with other content than 0187 leaves '
+  || '(its audit row); not in the reviewed state; nothing applied | row 1 audit 1',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+set local session_replication_role = replica;
+update audit.events set facility_id = 'b1870000-0000-4000-8000-000000000011'
+ where correlation_id = '0187-lab-bill-create';
+set local session_replication_role = origin;
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4v half state: the audit row written at a facility is refused, nothing applied',
+  '55000 0187: the row lab / billing.bill.create or an audit row of 0187 exists, with other content than 0187 leaves '
+  || '(its audit row); not in the reviewed state; nothing applied | row 1 audit 1',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
 -- The post-check: a trigger that writes another role row beside 0187's (nurse / billing.bill.create).
 savepoint tamper;
 select pg_temp.before_0187();
@@ -791,7 +854,83 @@ set local role :"q187_owner";
 rollback to savepoint run;
 select pg_temp.made() as q187_made \gset
 rollback to savepoint tamper;
-select pg_temp.check_case('B4t the post-check refuses another role row written beside 0187''s, nothing applied',
+select pg_temp.check_case('B4w the post-check refuses another role row written beside 0187''s, nothing applied',
+  '55000 0187: post-check failed: the role table | row 0 audit 0',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+-- The post-check, row by row: a trigger that writes a row of another code beside 0187's (nurse / billing.bill.read),
+-- which the holders of billing.bill.create do not show.
+savepoint tamper;
+select pg_temp.before_0187();
+create function auth.q187_other_code() returns trigger language plpgsql as $f$
+begin
+  if new.role_code = 'lab' then
+    insert into auth.role_permissions (role_code, permission_code) values ('nurse', 'billing.bill.read');
+  end if;
+  return null;
+end
+$f$;
+create trigger q187_other_code after insert on auth.role_permissions for each row execute function auth.q187_other_code();
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() || ' | nurse/billing.bill.read ' || (select count(*) from auth.role_permissions
+  where role_code = 'nurse' and permission_code = 'billing.bill.read') as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4x the post-check refuses a row of another code written beside 0187''s, nothing applied',
+  '55000 0187: post-check failed: the role table | row 0 audit 0 | nurse/billing.bill.read 0',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+-- The post-check, roles and codes: a trigger that changes a role's or a code's description beside 0187's row.
+savepoint tamper;
+select pg_temp.before_0187();
+create function auth.q187_role_text() returns trigger language plpgsql as $f$
+begin
+  if new.role_code = 'lab' then
+    update auth.roles set description = description || ' (changed)' where code = 'nurse';
+  end if;
+  return null;
+end
+$f$;
+create trigger q187_role_text after insert on auth.role_permissions for each row execute function auth.q187_role_text();
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4y the post-check refuses a role changed beside 0187''s row, nothing applied',
+  '55000 0187: post-check failed: the role table | row 0 audit 0',
+  pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
+
+savepoint tamper;
+select pg_temp.before_0187();
+create function auth.q187_code_text() returns trigger language plpgsql as $f$
+begin
+  if new.role_code = 'lab' then
+    update auth.permissions set description = description || ' (changed)' where code = 'billing.bill.read';
+  end if;
+  return null;
+end
+$f$;
+create trigger q187_code_text after insert on auth.role_permissions for each row execute function auth.q187_code_text();
+savepoint run;
+set local role :"q187_owner";
+\set ON_ERROR_STOP off
+:run0187
+\set ON_ERROR_STOP on
+\set QUIET off
+rollback to savepoint run;
+select pg_temp.made() as q187_made \gset
+rollback to savepoint tamper;
+select pg_temp.check_case('B4z the post-check refuses a code changed beside 0187''s row, nothing applied',
   '55000 0187: post-check failed: the role table | row 0 audit 0',
   pg_temp.run_outcome(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'q187_made');
 
