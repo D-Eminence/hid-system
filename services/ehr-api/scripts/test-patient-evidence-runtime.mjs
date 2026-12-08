@@ -565,7 +565,7 @@ try {
         facility:{id:fixtureFacility,membershipId:'40000000-0000-4000-8000-000000000001',organizationId:'10000000-0000-4000-8000-000000000001'},
         authenticationMethod:'local'},
       header:name=>({'x-purpose-of-use':'direct-care',cookie:'synthetic-own-text-cookie'})[name.toLowerCase()]};
-    const listedIf=async change=>{await admin.query('begin');
+    const listedIf=async(change,withVersion=false)=>{await admin.query('begin');
       try {await admin.query("set local session_replication_role=replica");await admin.query(change);
         const list=new ResultDiscussionsService({withTransaction:async(context,work)=>{
           await admin.query('set local role lab_evidence_test');
@@ -575,7 +575,7 @@ try {
           return work(admin);}},{recordWithClient:async()=>undefined,record:async()=>undefined,recordRequestedPatient:async()=>undefined});
         const page=await list.list(fixtureClinician,labPatient,{});
         assert.equal((await admin.query('select current_user u')).rows[0].u,'lab_evidence_test','The list was read as the restricted Lab login');
-        return page.results.filter(r=>r.resultId===labResult).map(r=>r.gate);}
+        return page.results.filter(r=>r.resultId===labResult).map(r=>withVersion?{version:r.resultVersion,...r.gate}:r.gate);}
       finally {await admin.query('rollback');}};
     for(const [change,heldBack,why] of [
       ['select 1',false,'an ordinary coded result'],
@@ -607,6 +607,32 @@ try {
     }
     assert.deepEqual(await listedIf(`update lab.result_revisions set abnormal_flag='critical_candidate',unit='HIV-1 RNA copies/mL' where ${labRevision}`),
       [{sensitive:true,critical:true}],'A critical result whose unit names the test is listed as both');
+    // The review of d5f1d19f (F3): the list reads the version it lists, as the patient's page gates the last released
+    // version, so a version that is not the listed one changes nothing. The fixture's result has version 1 and its
+    // correction, version 2, which is the one released. In the last two cases version 1 is the one released (its
+    // release and verification are moved to it) and version 2 is a correction still waiting, so the list shows version 1.
+    const labRevision1="result_id='f2000000-0000-4000-8000-000000000002' and version=1";
+    const releasedVersion1=`update lab.result_verifications set result_version=1 where result_id='${labResult}';
+      update lab.result_releases set result_version=1 where result_id='${labResult}';`;
+    const testValue="result_type='text',numeric_value=null,unit=null,text_value='HIV-1/2 antibodies: REACTIVE'";
+    const ordinaryValue="result_type='text',numeric_value=null,unit=null,text_value='Malaria parasite seen (++)'";
+    for(const [change,version,heldBack,why] of [
+      [`update lab.result_revisions set ${testValue} where ${labRevision1}`,2,false,
+        'an earlier version whose value names the test, when the released version is ordinary'],
+      [`update lab.result_revisions set ${testValue} where ${labRevision};update lab.result_revisions set ${ordinaryValue} where ${labRevision1}`,
+        2,true,'a released version whose value names the test, when the earlier version is ordinary'],
+      [`${releasedVersion1}update lab.result_revisions set ${testValue} where ${labRevision1};
+        update lab.result_revisions set ${ordinaryValue} where ${labRevision}`,1,true,
+        'a released version whose value names the test, while an ordinary correction waits'],
+      [`${releasedVersion1}update lab.result_revisions set ${ordinaryValue} where ${labRevision1};
+        update lab.result_revisions set ${testValue} where ${labRevision}`,1,false,
+        'a correction whose value names the test that is not released yet, when the released version is ordinary'],
+    ]) {
+      const withheld=await withheldIf(change),listed=await listedIf(change,true);
+      assert.equal(withheld,heldBack,`The patient's page ${heldBack?'holds back':'shows'} ${why}`);
+      assert.deepEqual(listed,heldBack?[{version,sensitive:true,critical:false}]:[],
+        `The clinician's list ${heldBack?`offers version ${version} of`:'leaves out'} ${why}, as the patient's page ${heldBack?'holds it back':'shows it'}`);
+    }
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -718,7 +744,8 @@ try {
       'Lab results withheld by value text, specimen, unit, reference range, name and no code until marked discussed',
       'a result #426 holds back released once marked discussed','reference ranges read without the pregnancy words',
       'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld',
-      'the clinician\'s list offers a result held back only by its own text, exactly when the patient\'s page holds it back'],
+      'the clinician\'s list offers a result held back only by its own text, exactly when the patient\'s page holds it back',
+      'the clinician\'s list reads the version it lists, released or not the latest'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});
