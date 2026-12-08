@@ -2212,6 +2212,24 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(clean([lab('Verified by H. BSc'), lab('Normocytic normochromic. Checked: Bello H. B.Sc MLS')])).toHaveLength(2);
   });
 
+  // Call 5: what round 2 hid and named nowhere (the final check of round 2, findings B and C), pinned on the safe side
+  // rather than narrowed: "ethanol" then any marks then "levels" or "conc..." is the ethanol test ("Ethanol, levels",
+  // "Ethanol concentration"), and p24 before " h" could only be told from "P/24 h" by a second look-ahead, which the list
+  // may not have. A diagnosis with "determined - r" reads as "Determined R", the kit and R for reactive.
+  it('call 5: pins the fixative values, the unit "P/24 h" and "determined - r" in a diagnosis as safe-side hides', () => {
+    const checks: { resultText: { hiddenOnTheSafeSide: string[] }; unit: { hiddenOnTheSafeSide: string[] };
+      diagnosis: { hiddenOnTheSafeSide: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(checks.resultText.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Fixed in 95% ethanol, levels of cellularity adequate',
+      'Ethanol concentration of fixative: 95%']));
+    expect(checks.unit.hiddenOnTheSafeSide).toContain('P/24 h');
+    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(['Cause not yet determined - r/o malaria']);
+    expect(clean([lab('Fixed in 95% ethanol, levels of cellularity adequate'), lab('Ethanol concentration of fixative: 95%'),
+      lab(null, 'P/24 h'), ...checks.diagnosis.hiddenOnTheSafeSide.map(diagnosis)])).toEqual([]);
+    // Without the "- r": shown, as call 3 of round 2 asked.
+    expect(clean([diagnosis('Cause not yet determined, malaria to be excluded'), lab('Fixed in 95% ethanol'), lab(null, 'g/24 h')])).toHaveLength(3);
+  });
+
   it('call 4: keeps kanjamau with the Hausa hooked k and with k\'', () => {
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
     expect(['\u0199anjamau', 'Cutar \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", "Gwajin k'anjamau"]
