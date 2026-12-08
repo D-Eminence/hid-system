@@ -21,9 +21,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('11c974b00133e71650e3bd78166437a0397711089c9afa947ab7119764796245');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('ba852c2c8b9c91a52c3e515ecec7f63d1aed03124a38ca64344a8aefe27462de');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('e91d63515ef31afd755909ec87baae9b01be2e8e55b504f0d8c76bb78ccbeea8');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('5236779d34d1dcf3b3d77f549e32a6c203e9283002295afdb4c0e158b685394d');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -680,16 +680,20 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
   });
 
   it('builds the range\'s pattern as ehr-api does: the test list in its order, less each pregnancy word, once', () => {
+    // Since the review of round 3 the antenatal booking visit is the group's only antenatal word: the antenatal panel
+    // (it includes the HIV, hepatitis B and syphilis tests) is read in a range.
     expect(SENSITIVE_PREGNANCY_FRAGMENTS).toEqual([
-      '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-        + '(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)', 'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*']);
+      '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?booking', 'preg', 'pregnan[a-z]*',
+      'pr[ae]g?n?[ae]n?cy[a-z]*']);
     let rest = SENSITIVE_TEST_SQL_PATTERN;
     for (const fragment of SENSITIVE_PREGNANCY_FRAGMENTS) {
       expect([fragment, rest.split(`|${fragment}|`).length]).toEqual([fragment, 2]);
       rest = rest.replace(`|${fragment}|`, '|');
     }
     expect(SENSITIVE_RANGE_SQL_PATTERN).toBe(rest);
-    for (const name of ['HIV-1/2', 'HBsAg', 'Beta hCG', 'UPT', 'Gravindex', 'Urine PT', 'Retro', 'Genotype AA']) expect([name, range.test(name)]).toEqual([name, true]);
+    for (const name of ['HIV-1/2', 'HBsAg', 'Beta hCG', 'UPT', 'Gravindex', 'Urine PT', 'Retro', 'Genotype AA', 'Antenatal screen', 'Booking bloods',
+      'ANC profile']) expect([name, range.test(name)]).toEqual([name, true]);
+    for (const name of ['Antenatal booking', 'ANC booking']) expect([name, range.test(name), re.test(name)]).toEqual([name, false, true]);
   });
 
   it('leaves a result out when its specimen type matches', () => {

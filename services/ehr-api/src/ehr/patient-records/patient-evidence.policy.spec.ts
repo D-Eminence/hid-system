@@ -2143,6 +2143,27 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(SENSITIVE_RANGE_SQL_PATTERN).not.toMatch(/['\\]/);
   });
 
+  // The review of round 3: the antenatal panel includes the HIV, hepatitis B and syphilis tests, so it is not a
+  // pregnancy word. Round 2's one antenatal fragment is now two side by side in the shared list, the panel and the
+  // booking visit, which together read what it read; only the booking visit is in the group.
+  it('call 2: reads the antenatal panel in a range, and only the booking visit is a pregnancy word', () => {
+    const booking = SENSITIVE_PREGNANCY_FRAGMENTS[0];
+    expect(booking.endsWith(')?booking')).toBe(true);
+    const panel = `${booking.slice(0, -'booking'.length)}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`;
+    expect(SENSITIVE_TEST_FRAGMENTS).toEqual(expect.arrayContaining([panel, booking]));
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${panel}|${booking}|`);
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toContain(`|${panel}|`);
+    const ranges = ['Antenatal screen: non-reactive', 'ANC profile: all non-reactive', 'Booking bloods: negative', 'Antenatal panel: negative',
+      'Antenatal profile: NR', 'Prenatal screen: non-reactive', 'Antenatal screening: negative', 'Obstetric panel: non-reactive'];
+    expect(clean(ranges.map(range => lab(null, 'g/dL', range)))).toEqual([]);
+    expect(clean(['Antenatal booking: 11.0 or more', 'ANC booking: Hb 11.0 or more', 'Antenatal booking visit: Hb 11.0 g/dL or more']
+      .map(range => lab(null, 'g/dL', range)))).toHaveLength(3);
+    // As a test's name and a diagnosis, the two read what the one fragment read.
+    const old = new RegExp(`(?<![a-z0-9])${booking.slice(0, -'booking'.length)}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)(?![a-z0-9])`, 'i');
+    for (const name of [...ranges, 'Antenatal booking', 'ANC booking bloods', 'Bookingbloods', 'Antenatal care panel', 'Antenatal clinic', 'Booking'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, old.test(name), old.test(name)]);
+  });
+
   it('call 2: shows an Hb, TSH or prolactin result whose range has a pregnancy row, and hides one whose range has another word', () => {
     const shown = ['Women (non-pregnant): 12-16 g/dL', 'Adult: 12-16; pregnancy: > 11', 'Pregnancy, first trimester: 0.1-2.5 mIU/L',
       'Non-pregnant: < 25 ng/mL', 'Antenatal booking: 11.0 or more'];

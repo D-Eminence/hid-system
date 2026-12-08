@@ -142,23 +142,28 @@ const ACCENTED_FORMS: Readonly<Record<string, string>> = {
 export const anyAccents = (word: string, between = ''): string =>
   [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join(between);
 /*
- * The pregnancy words of the test list: pregnancy itself and its antenatal care, as a test's name says them ("Preg
- * test", "Pregnancy test", "Pregancy", "Antenatal booking", "ANC booking bloods", "Obstetric panel"). Each stays in its
- * place in the lists below (the antenatal panel in the shared list, the other three among the test words), so the test
- * and condition patterns read them as before. A lab result's reference range is read with the test list without them
+ * An antenatal, prenatal, ANC, booking or obstetric visit, then up to three words before the last word, each set apart
+ * by marks, or none between ("ANC booking profile", "Antenatal care panel", "Bookingbloods"). With a panel's word last
+ * (profile, panel, screen..., test, investigations, labs, bloods) it is the antenatal panel, which includes the HIV,
+ * hepatitis B and syphilis tests; with "booking" last it is the booking visit ("Antenatal booking", "ANC booking").
+ */
+const ANTENATAL = '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?';
+/*
+ * The pregnancy words of the test list: pregnancy itself and the antenatal booking visit, as a test's name says them
+ * ("Preg test", "Pregnancy test", "Pregancy", "Antenatal booking", "ANC booking"). Each stays in its place in the lists
+ * below (the booking visit in the shared list, the other three among the test words), so the test and condition
+ * patterns read them as before. A lab result's reference range is read with the test list without them
  * (SENSITIVE_RANGE_SQL_PATTERN, below; Ola's call 2 for round 3, #258, 8 Dec 2026): a pregnancy row in a facility's
  * Hb, TSH or prolactin range ("Women (non-pregnant): 12-16 g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L",
  * "Antenatal booking: 11.0 or more") no longer hides the whole result, while HIV, hepatitis and the list's other words
- * in a range still do. The names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, the triple and
- * quadruple tests, PAPP-A) are not in this group: a range that names the test still hides the result, and no Hb, TSH
- * or prolactin range names one. lab-api's copy has the same group, letter for letter.
+ * in a range still do. The antenatal panel is not in this group (the review of round 3): it includes the HIV, hepatitis
+ * B and syphilis tests, so a range that names it ("Antenatal screen: non-reactive", "Booking bloods: negative") still
+ * hides the result. Nor are the names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, the triple and
+ * quadruple tests, PAPP-A).
+ * lab-api's copy has the same group, letter for letter.
  */
-export const SENSITIVE_PREGNANCY_FRAGMENTS = [
-  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-    + '(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
-  'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*',
-] as const;
-const [ANTENATAL_PANEL, ...PREGNANCY_TEST_WORDS] = SENSITIVE_PREGNANCY_FRAGMENTS;
+export const SENSITIVE_PREGNANCY_FRAGMENTS = [`${ANTENATAL}booking`, 'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
+const [ANTENATAL_BOOKING, ...PREGNANCY_TEST_WORDS] = SENSITIVE_PREGNANCY_FRAGMENTS;
 /*
  * The test list. It is also read in a diagnosis's name (SENSITIVE_CONDITION
  * below). Where a name has two or more parts, any run of marks that are not
@@ -235,12 +240,12 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   'alpha[^a-z0-9]*fo?e?to[^a-z0-9]*proteins?', 'ca[^a-z0-9]*72[^a-z0-9]*4',
   // HIV programme tests: early infant diagnosis (EID), recency testing, and the Double Check Gold and INSTI kits:
   'eids?', 'recency', 'double[^a-z0-9]*check[^a-z0-9]*gold', 'insti',
-  // Panels that include these tests, drug screens and paternity tests. An antenatal, prenatal, ANC, booking or
-  // obstetric panel may have up to three words between its first and last words ("ANC booking profile", "Antenatal
-  // care panel"), each set apart by marks; with none between, the two may run together ("Bookingbloods"). The
-  // antenatal panel is a pregnancy word (SENSITIVE_PREGNANCY_FRAGMENTS, above), not read in a reference range.
+  // Panels that include these tests, drug screens and paternity tests. The antenatal panel (ANTENATAL, above: "ANC
+  // booking profile", "Antenatal screen", "Booking bloods", "Obstetric panel") is read in a reference range too; the
+  // antenatal booking visit beside it ("Antenatal booking") is a pregnancy word (SENSITIVE_PREGNANCY_FRAGMENTS, above),
+  // not read in a range. The two together are the one antenatal fragment of round 2.
   'pre[^a-z0-9]*marital',
-  ANTENATAL_PANEL,
+  `${ANTENATAL}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`, ANTENATAL_BOOKING,
   'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)', 'urine[^a-z0-9]*drug[a-z]*', 'paternity',
   // Ola's second list (#258, 27 Nov 2026). First, every name of a national lab test that the list already hid by
   // another of its names: bone marrow aspirate (BMA), "Cervical smear" (and cervical screening) and the LOINC name

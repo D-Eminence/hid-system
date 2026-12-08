@@ -113,19 +113,18 @@ export const anyAccents=(word:string,between=''):string=>[...word].map(letter=>`
  * ehr-api.
  */
 export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag','htc'] as const;
+/** ehr-api's antenatal visit, letter for letter: before a panel's word, the antenatal panel; before "booking", the booking visit. */
+const ANTENATAL='(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?';
 /**
- * ehr-api's pregnancy words, letter for letter (Ola's call 2 for round 3, #258, 8 Dec 2026): the antenatal panel and
- * "preg", pregnan... and its misspellings. They stay in their places in the list below, so the test pattern reads them
- * as before; a reference range is read without them (SENSITIVE_RANGE_SQL_PATTERN), so a pregnancy row in an Hb, TSH or
- * prolactin range no longer leaves the result out, while HIV, hepatitis and the list's other words in a range still do.
- * The names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are not in the group.
+ * ehr-api's pregnancy words, letter for letter (Ola's call 2 for round 3, #258, 8 Dec 2026): the antenatal booking
+ * visit and "preg", pregnan... and its misspellings. They stay in their places in the list below, so the test pattern
+ * reads them as before; a reference range is read without them (SENSITIVE_RANGE_SQL_PATTERN), so a pregnancy row in an
+ * Hb, TSH or prolactin range no longer leaves the result out, while HIV, hepatitis and the list's other words in a range
+ * still do. The antenatal panel (it includes the HIV, hepatitis B and syphilis tests; the review of round 3) and the
+ * names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are not in the group.
  */
-export const SENSITIVE_PREGNANCY_FRAGMENTS=[
-  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-    +'(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
-  'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*',
-] as const;
-const [ANTENATAL_PANEL,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
+export const SENSITIVE_PREGNANCY_FRAGMENTS=[`${ANTENATAL}booking`,'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
+const [ANTENATAL_BOOKING,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
 const SENSITIVE_TEST_LIST:readonly string[]=[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
@@ -176,9 +175,9 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   'alpha[^a-z0-9]*fo?e?to[^a-z0-9]*proteins?','ca[^a-z0-9]*72[^a-z0-9]*4',
   'eids?','recency','double[^a-z0-9]*check[^a-z0-9]*gold','insti',
   // An antenatal, prenatal, ANC, booking or obstetric panel, with up to three words between its first and last words
-  // (a pregnancy word, above).
+  // (read in a reference range too), and the antenatal booking visit beside it (a pregnancy word, above).
   'pre[^a-z0-9]*marital',
-  ANTENATAL_PANEL,
+  `${ANTENATAL}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`,ANTENATAL_BOOKING,
   'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)','urine[^a-z0-9]*drug[a-z]*','paternity',
   // Ola's second list (#258, 27 Nov 2026), as in ehr-api: every name of a national lab test the list already hid by
   // another name (bone marrow aspirate, cervical smear, "Cyto stain", TORCH, T helper cells); hepatitis misspelt, A, D
