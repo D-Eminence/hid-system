@@ -109,9 +109,12 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
   // lab-api's patient-results.query.spec.ts holds its sensitive-test pattern equal to ehr-api's policy and walks
-  // the national sensitive lab tests fixture.
+  // the national sensitive lab tests fixture, the national tests that are not sensitive, and the names of Ola's
+  // list of 7 Dec 2026 (#258).
   ['services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',['lab-api']],
   ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['lab-api']],
+  ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['lab-api']],
+  ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['lab-api']],
   // 0179 (Ola's call S1): lab-api's discussion-suite-fixtures.spec.ts holds the suite's sensitive fixtures to
   // ehr-api's isSensitiveTest (the policy and the types file it imports) and to lab-api's gate.
   ['services/ehr-api/database/tests/lab-result-discussions.integration.sql',['lab-api']],

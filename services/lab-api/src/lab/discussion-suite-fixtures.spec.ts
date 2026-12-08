@@ -7,10 +7,16 @@ import { isGatedLabResult, LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SEN
  * Ola's call S1 (0179): every fixture 0179's suite labels sensitive is gated by
  * lab-api (isGatedLabResult, which the clinician's list uses, and the patient
  * query's SQL pattern) and by ehr-api's isSensitiveTest; every other fixture of
- * the suite is ordinary to all three. 0165's list (#347, which releases
- * before 0179) is in this tree, so "Retroviral screening", the undotted "RVS"
- * and the dotted "R.V.S." are all gated by name; LAB_REQUEST_NAME_ONLY_ENABLED
- * stays off until that list's build is live.
+ * the suite is ordinary to all three by its name and code. 0165's list (#347,
+ * which releases before 0179) is in this tree, so "Retroviral screening", the
+ * undotted "RVS" and the dotted "R.V.S." are all gated by name;
+ * LAB_REQUEST_NAME_ONLY_ENABLED stays off until that list's build is live.
+ * Since #426 a test with no code (0166's name-only path) is gated whatever its
+ * name, and Ola's call of 8 Dec 2026 (#258) lets a mark release it: so the
+ * suite's name-only "Full blood count" (34), ordinary by name, is gated by
+ * lab-api by its missing code (isGatedLabResult, and t.code is null in the
+ * patient query), and ehr-api holds back its result the same way (its policy's
+ * withoutCode, in gatedLabResult; isSensitiveTest reads names and codes only).
  */
 // ehr-api's policy itself (it imports only its own types file), loaded by its path so lab-api's compile never takes it in.
 const POLICY = join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts');
@@ -29,10 +35,14 @@ const chains: Chain[] = [...SUITE.matchAll(/^select pg_temp\.lrd_chain\(([^;)]*)
 const sqlPattern = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
 const loincSystem = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
 const loincCodes = new Set<string>(SENSITIVE_LOINC_CODES);
-/** The patient query's gate, in JavaScript: the name against the pattern, or a listed code under LOINC, or critical. */
+/**
+ * The patient query's gate on the test, in JavaScript: the name against the pattern, or a listed code under LOINC, or
+ * no code (#426), or critical. (The result's own text, #426's other rules, is not the test's: the suite's values are
+ * ordinary.)
+ */
 const sqlGated = (name: string | null, code: string | null, system: string | null, flag: string | null) =>
   sqlPattern.test(name ?? '') || (loincSystem.test((system ?? '').trim()) && loincCodes.has((code ?? '').trim()))
-  || flag === 'critical_candidate';
+  || code === null || flag === 'critical_candidate';
 
 describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and ehr-api alike (Ola\'s call S1)', () => {
   // lrd_chain writes the requested test with LOINC 718-7, or both codes null for a name-only test (0166);
@@ -57,6 +67,9 @@ describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and eh
       expect([name, isGatedLabResult(name, code, system, chain!.flag)]).toEqual([name, { sensitive: true, critical: false }]);
       expect([name, sqlPattern.test(name), sqlGated(name, code, system, chain!.flag)]).toEqual([name, true, true]);
       expect([name, isSensitiveTest(name, code, system)]).toEqual([name, true]);
+      // By the name itself, whatever the code.
+      expect([name, isGatedLabResult(name, '718-7', 'http://loinc.org', 'normal').sensitive, isSensitiveTest(name, '718-7', 'http://loinc.org')])
+        .toEqual([name, true, true]);
     }
   });
 
@@ -76,24 +89,33 @@ describe('0179\'s suite fixtures: the sensitive ones are gated by lab-api and eh
     const ordinary = chains.filter((chain) => !sensitive.has(chain.name));
     expect(new Set(ordinary.map((chain) => chain.name))).toEqual(new Set(['Haemoglobin', 'Routed Test 7', 'Routed Test 8',
       'Routed Test 13', 'Routed Test 15', 'Potassium', 'Full blood count']));
-    for (const chain of ordinary) {
+    for (const chain of ordinary.filter((candidate) => !candidate.nameOnly)) {
       const { system, code } = codes(chain);
       expect([chain.n, isGatedLabResult(chain.name, code, system, 'normal')]).toEqual([chain.n, { sensitive: false, critical: false }]);
       expect([chain.n, sqlGated(chain.name, code, system, 'normal'), isSensitiveTest(chain.name, code, system)]).toEqual([chain.n, false, false]);
     }
+    // The name-only "Full blood count" (34): ordinary by its name, gated by its missing code (#426; a mark releases it,
+    // Ola's call of 8 Dec 2026).
+    const nameOnly = ordinary.filter((candidate) => candidate.nameOnly);
+    expect(nameOnly.map((chain) => [chain.n, chain.name])).toEqual([['34', 'Full blood count']]);
+    expect([isGatedLabResult('Full blood count', null, null, 'normal'), sqlGated('Full blood count', null, null, 'normal'),
+      isSensitiveTest('Full blood count', null, null)]).toEqual([{ sensitive: true, critical: false }, true, false]);
+    expect([isGatedLabResult('Full blood count', '718-7', 'http://loinc.org', 'normal').sensitive,
+      sqlGated('Full blood count', '718-7', 'http://loinc.org', 'normal')]).toEqual([false, false]);
     for (const n of ['7', '8', '13', '15'])
       expect(isSensitiveTest(`Routed Test ${n}`, '718-7', 'http://loinc.org') || isGatedLabResult(`Routed Test ${n}`, '718-7',
         'http://loinc.org', 'normal').sensitive).toBe(false);
   });
 
   it('gates "RVS", "Retroviral screening" and, with 0165\'s list in this tree, "R.V.S." by name', () => {
+    // An ordinary code, so the name alone decides (with no code #426's rule would gate any name).
     for (const name of ['RVS', 'Retroviral screening']) {
-      expect([name, isGatedLabResult(name, null, null, 'normal').sensitive, sqlPattern.test(name), isSensitiveTest(name, null, null)])
-        .toEqual([name, true, true, true]);
+      expect([name, isGatedLabResult(name, '718-7', 'http://loinc.org', 'normal').sensitive, sqlPattern.test(name),
+        isSensitiveTest(name, '718-7', 'http://loinc.org')]).toEqual([name, true, true, true]);
     }
     // 0165's list (#347, merged; it releases before 0179) gates the dotted form too.
-    expect([isGatedLabResult('R.V.S.', null, null, 'normal').sensitive, sqlPattern.test('R.V.S.'), isSensitiveTest('R.V.S.', null, null)])
-      .toEqual([true, true, true]);
+    expect([isGatedLabResult('R.V.S.', '718-7', 'http://loinc.org', 'normal').sensitive, sqlPattern.test('R.V.S.'),
+      isSensitiveTest('R.V.S.', '718-7', 'http://loinc.org')]).toEqual([true, true, true]);
   });
 });
 
@@ -102,9 +124,13 @@ describe('ehr-api and lab-api read a test\'s code alike now that #347 (0165) is 
   const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
 
   it('agrees on names, LOINC codes and local codes read against the names', () => {
-    for (const [name, code, system] of [['HIV 1/2 rapid test', null, null], ['Screen', '75622-1', 'http://loinc.org'],
-      ['Screen', 'HIV-AB', 'LOCAL'], ['Haemoglobin', '718-7', 'http://loinc.org'], ['Full blood count', null, null]] as const)
+    for (const [name, code, system] of [['HIV 1/2 rapid test', 'X1', 'LOCAL'], ['Screen', '75622-1', 'http://loinc.org'],
+      ['Screen', 'HIV-AB', 'LOCAL'], ['Haemoglobin', '718-7', 'http://loinc.org'], ['Full blood count', 'FBC', 'LOCAL']] as const)
       expect([name, code, isGatedLabResult(name, code, system, 'normal').sensitive]).toEqual([name, code, isSensitiveTest(name, code, system)]);
+    // With no code, lab-api gates any name (#426's rule); ehr-api's policy holds the result back by the same rule
+    // (withoutCode, in gatedLabResult), not through isSensitiveTest, which reads names and codes.
+    expect([isGatedLabResult('Full blood count', null, null, 'normal').sensitive, isSensitiveTest('Full blood count', null, null)])
+      .toEqual([true, false]);
   });
 
   it('agrees on a facility test\'s UUID code too: with 0165 in this tree neither service reads it as a name', () => {

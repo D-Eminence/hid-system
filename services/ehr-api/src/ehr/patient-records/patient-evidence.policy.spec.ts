@@ -1,11 +1,20 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CONDITION_FRAGMENTS, SENSITIVE_CONDITION_INITIALISMS,
-  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_TEST_INITIALISMS,
-  SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, dottedInitialism, icdRevision, initialismForm,
-  isSensitiveDiagnosisCode, isSensitiveTest, patientEvidence, redactIdentifiers, type PatientProfileInput } from './patient-evidence.policy';
+  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
+  SENSITIVE_TEST_FRAGMENTS, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, anyAccents, dottedInitialism, icdRevision,
+  initialismForm, isSensitiveDiagnosisCode, isSensitiveTest, oneLetterTypos, patientEvidence, redactIdentifiers,
+  type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 import { RESULT_LINE, sourceView } from './patient-chat-safety';
+
+// The kanjamau fragment since the review of round 2: its k with the accented forms of k (Unicode's table, as in the
+// policy), Hausa's hooked k in both cases (U+0198, U+0199), then any marks or none, then anjamau with any accents.
+const KANJAMAU = `[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`;
+// The kogboogun fragment since Ola's call 4 for round 3: its letters with any accents, and any run of spaces and hyphens
+// between any two of them (the word split as Yoruba is written: "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"), and up to
+// three o's, as the three words are written whole ("Kò gbó oògùn").
+const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
 
 // Fictional patient and records only.
 const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor',
@@ -734,8 +743,12 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
     expect(SENSITIVE_TEST_INITIALISMS).toContain('brca');
     expect(SENSITIVE_TEST_INITIALISMS).not.toContain('gad');
     for (const letters of SENSITIVE_TEST_INITIALISMS) expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${initialismForm(letters)}`);
-    for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]', 'determine[a-z0-9]*', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k',
-      'ora[^a-z0-9]*quick']) expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
+    // Since Ola's call 3 for round 2 and its review the kit is a whole word, or run on into anything but the everyday
+    // "determined", "determinedly" and "determines" (ehr-api's block on call 3, below).
+    for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
+      'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
+      expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -808,7 +821,13 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
       expect([fragment, `|${SENSITIVE_TEST_SQL_PATTERN.slice('(^|[^a-z0-9])(?:'.length)}`.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     // No narrow separator class is left but TP-PA's (narrowed on purpose since: see the next block), and nothing hides
     // every word that ends in "hiv" ("Archive").
-    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[/);
+    // Since Ola's calls for round 2, the one-letter typos of hepatitis put one bounded letter after "hepat" ('[a-z]' or
+    // '[a-z]?'), never an open run of letters that would hide "Hepatic".
+    // Kogboogun takes spaces and hyphens between its letters, by Ola's call 4 for round 3 (split by a space or hyphen);
+    // '[^a-z0-9]*' there would also match its accented letters and marks, so a run of them could be read many ways.
+    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|').replace(`|${KOGBOOGUN}|`, '|'))
+      .not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -837,7 +856,8 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
   it('keeps the genotype tests out of the condition list: a diagnosis of sickle cell disease is shown, as it was before', () => {
     // Before this change no fragment matched "Sickle cell disease" either. The sickle cell test names are test names only.
     expect(clean([diagnosis('Sickle cell disease'), diagnosis('Sickle cell anaemia'), diagnosis('Sickle cell screening')])).toHaveLength(3);
-    expect([isSensitiveTest('Sickle cell screening'), isSensitiveTest('Sickle cell disease')]).toEqual([true, false]);
+    // As a test name, "Sickle cell" with or without a test word is hidden since Ola's list of 7 Dec 2026 (the last block).
+    expect([isSensitiveTest('Sickle cell screening'), isSensitiveTest('Sickle cell disease')]).toEqual([true, true]);
     // The pregnancy test names are for tests only; the condition list still hides a pregnancy by 'pregnan[a-z]*'.
     expect(clean([diagnosis('Pregnancy'), diagnosis('Ectopic pregnancy')])).toEqual([]);
   });
@@ -1071,8 +1091,8 @@ describe('0165: no routine tests hidden, the remaining clear misses (S4)', () =>
     // Near the new words, and untouched names.
     'Lyme serology', 'Beta-2 microglobulin', 'Beta 2 microglobulin', 'TB LAMP', 'TB-LAMP', 'Malaria LAMP', 'Lamotrigine level',
     'Cryptosporidium antigen', 'Cryptosporidium', 'Hepcidin', 'Heparin level', 'Hepatic function panel', 'Bone marrow', 'BMI', 'Bowel prep',
-    'Arterial blood gas', 'Lithium heparin', 'Forensic toxicology', 'Free T4', 'Chromium', 'Papain', 'Ribavirin level',
-    'Isoniazid level'];
+    'Arterial blood gas', 'Lithium heparin', 'Free T4', 'Chromium', 'Papain', 'Ribavirin level', 'Isoniazid level'];
+  // "Forensic toxicology" was in SHOWN until Ola's list of 7 Dec 2026, which hides toxicology alone (the last block).
   // "Serum lithium" was in SHOWN until Ola's fourth list (27 Nov 2026), which hides a serum lithium level (the next block).
   const hidden = (name: string) => isSensitiveTest(name) && sql.test(name);
 
@@ -1735,10 +1755,47 @@ describe('"Discussed with the patient": the mark on Lab results (0179)', () => {
       lab('Haemoglobin', { recordedFlag: 'normal', _discussed: true })])).toHaveLength(3);
   });
 
-  it('gates a name-only test (0166, both codes null) by its name', () => {
-    expect(clean([lab('Retroviral screening', {}, null, null)])).toEqual([]);
+  it('holds back a name-only test (0166, both codes null) until discussed, whatever its name (#426; Ola\'s call of 8 Dec 2026)', () => {
+    expect(clean([lab('Retroviral screening', {}, null, null), lab('Full blood count', {}, null, null)])).toEqual([]);
+    for (const mark of [false, 'true', 1, null])
+      expect([mark, clean([lab('Full blood count', { _discussed: mark }, null, null)])]).toEqual([mark, []]);
     expect(one(lab('Retroviral screening', { _discussed: true }, null, null)).fields).toMatchObject({ codeSystem: null, code: null });
-    expect(clean([lab('Full blood count', {}, null, null)])).toHaveLength(1);
+    const kept = one(lab('Full blood count', { _discussed: true }, null, null));
+    expect(kept.fields).toMatchObject({ test: 'Full blood count', codeSystem: null, code: null, textValue: 'Synthetic value' });
+    expect('_discussed' in kept.fields).toBe(false);
+    expect(sourceView(kept).notices).toEqual([RESULT_LINE]);
+  });
+
+  // Ola's call when #426 met 0179 (#258, 8 Dec 2026): a result #426 holds back by its own text (its value's text,
+  // specimen, unit or reference range) is released once a clinician marks it discussed, as a sensitive name is; until
+  // then it stays out exactly as #426 holds it. The name and code below are ordinary.
+  it('releases a result held back by its value, specimen, unit or range once discussed, and only then', () => {
+    const OWN_TEXT: Record<string, unknown>[] = [{ textValue: 'HIV-1/2 antibodies: REACTIVE' }, { specimen: 'DBS' },
+      { specimen: 'Dried blood spot' }, { resultType: 'numeric', textValue: undefined, numericValue: '5.2', unit: 'HIV-1 RNA copies/mL' },
+      { referenceRange: 'Non-reactive (HIV-1/2)' }, { referenceRange: 'Pregnancy test: negative' }, { textValue: 'Determined positive' }];
+    for (const more of OWN_TEXT) {
+      for (const mark of [undefined, false, 'true', 1, null, {}]) {
+        const fields = mark === undefined ? more : { ...more, _discussed: mark };
+        expect([more, mark, clean([lab('Rapid test', fields), lab('Full blood count', fields, 'http://loinc.org', '57021-8')])])
+          .toEqual([more, mark, []]);
+      }
+      const kept = one(lab('Rapid test', { ...more, _discussed: true }));
+      expect([more, '_discussed' in kept.fields, sourceView(kept).notices]).toEqual([more, false, [RESULT_LINE]]);
+      expect(kept.fields).toMatchObject(Object.fromEntries(Object.entries(more).filter(([, value]) => value !== undefined)));
+    }
+    // What #426 shows stays shown, marked or not: an ordinary value, and a range whose only words of the list are
+    // pregnancy words (call 2 for round 3).
+    for (const more of [{}, { textValue: 'Malaria parasite seen (++)' }, { referenceRange: 'Women (non-pregnant): 12-16 g/dL' },
+      { unit: 'x10^9/L', referenceRange: 'Male 13-17, female 12-15' }])
+      expect([more, clean([lab('Rapid test', more), lab('Rapid test', { ...more, _discussed: false }),
+        lab('Rapid test', { ...more, _discussed: true })]).length]).toEqual([more, 3]);
+  });
+
+  it('still drops a request with no code, even if a mark were sent with it: a mark is on a result version only', () => {
+    expect(clean([record('investigation', { ...completed, test: 'Full blood count', codeSystem: null, code: null, status: 'completed',
+      _discussed: true }, { title: 'Full blood count' })])).toEqual([]);
+    expect(clean([record('investigation', { ...completed, test: 'Full blood count', codeSystem: 'HID-LAB', code: 'FBC',
+      status: 'completed', _discussed: true }, { title: 'Full blood count' })])).toHaveLength(1);
   });
 
   it('keeps a discussed sensitive result whose correction is pending as the placeholder only', () => {
@@ -1758,8 +1815,602 @@ describe('"Discussed with the patient": the mark on Lab results (0179)', () => {
     ])).toEqual([]);
   });
 
-  it('gates the same results as before the mark: isSensitiveTest is unchanged', () => {
+  it('gates the same results as without the mark: isSensitiveTest is unchanged by it', () => {
     for (const name of ['HIV 1/2 antibody', 'Beta hCG', 'VDRL', 'CD4 count']) expect([name, isSensitiveTest(name)]).toEqual([name, true]);
     for (const name of ['Haemoglobin', 'Potassium', 'Full blood count']) expect([name, isSensitiveTest(name)]).toEqual([name, false]);
+  });
+});
+
+// Ola's list of 7 Dec 2026 as clinical owner (#258, 7496653943): typed names of HIV, hepatitis B, pregnancy, genotype
+// and drug tests that every copy of the list missed (the three-copy check of 310 names). They are test words only, so
+// a diagnosis is judged exactly as before. lab-api builds the same pattern string and reads the same two fixtures.
+describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const lab = (test: string) => record('lab_result', { test, codeSystem: 'HID-FACILITY', code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01',
+    specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const request = (test: string) => record('investigation', { ...completed, test, codeSystem: 'HID-FACILITY',
+    code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01', status: 'completed' }, { title: test });
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[]; namesShownAsOlaAccepted: string[] } =
+    JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
+  const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/national-ordinary-lab-tests.json'), 'utf8'));
+  const HIDDEN = Object.entries(checks.hidden).flatMap(([kind, names]) => names.map(name => [kind, name] as const));
+
+  it('builds the pattern as decided: test words and test-only initialisms at its end, one look-ahead, no quote', () => {
+    expect(SENSITIVE_TEST_ONLY_INITIALISMS).toEqual(['rvd', 'rvt', 'hei', 'hbsag', 'htc']);
+    expect(SENSITIVE_TEST_SQL_PATTERN.endsWith('|r[^a-z0-9]*v[^a-z0-9]*d[0-9]*|r[^a-z0-9]*v[^a-z0-9]*t[0-9]*'
+      + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*|h[^a-z0-9]*t[^a-z0-9]*c[0-9]*)($|[^a-z0-9])'))
+      .toBe(true);
+    // kanjamau and kogboogun are read with any accents since Ola's calls for round 2 (anyAccents; that block, below), and
+    // kanjamau with Hausa's hooked k or a k set apart since the review of round 2 (KANJAMAU, below).
+    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', KANJAMAU,
+      KOGBOOGUN, 'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?',
+      'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
+      'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)'])
+      expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
+    expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('[a-z]*retro');
+  });
+
+  it.each(HIDDEN)('%s: %j is hidden by the policy and the SQL pattern, as a result and as a request', (_kind, name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+    expect(clean([lab(name), request(name)])).toEqual([]);
+  });
+
+  it.each(checks.shown)('%j is shown by the policy and the SQL pattern, as a result and as a request', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+    expect(clean([lab(name), request(name)])).toHaveLength(2);
+  });
+
+  // Ordinary names the new words hide too, accepted as the safe side: "retro" is a whole word, so a retro- term written
+  // apart is hidden ("Retroperitoneal ultrasound", one word, is shown); DNA PCR, sickle cell and toxicology are hidden
+  // whatever they are for; "P 24" reads as p24 ("P 24 h urine protein"; "P 24h urine protein" is shown).
+  it.each(checks.namesHiddenOnTheSafeSide)('%j is hidden too, on the safe side', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+  });
+
+  // Names a narrowing shows that Ola accepted: "H.b" holds no space since her call 4 for round 3, so "H b SS" is shown.
+  it.each(checks.namesShownAsOlaAccepted)('%j is shown, as Ola accepted', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+  });
+
+  it('shows every name of every national test that is not sensitive', () => {
+    expect(ordinary.items).toHaveLength(125);
+    const hidden = ordinary.items.flatMap(item => item.names.filter(name => isSensitiveTest(name) || sql.test(name))
+      .map(name => `${item.id} ${name}`));
+    expect(hidden).toEqual([]);
+    const names = ordinary.items.flatMap(item => item.names);
+    expect(names.length).toBeGreaterThanOrEqual(570);
+    expect(clean(names.flatMap(name => [lab(name), request(name)]))).toHaveLength(names.length * 2);
+  });
+
+  it('reads none of them in a diagnosis: the condition pattern is as it was', () => {
+    for (const condition of ['Retro-orbital cellulitis', 'Sickle cell disease', 'Sickle cell anaemia (HbSS)', 'Renal vein thrombosis (RVT)',
+      'Opioid-induced constipation', 'Codeine allergy', 'Chromosome 22q11 deletion', 'Partner violence screening declined',
+      'Haemoglobin SC disease', 'Sickle cell disease (Hb S/C)', 'Hypothyroidism on newborn dried blood spot screen'])
+      expect([condition, clean([diagnosis(condition)]).length]).toEqual([condition, 1]);
+    // RVD and HEI were in the condition list already, and still are.
+    expect(clean([diagnosis('RVD'), diagnosis('HEI on prophylaxis')])).toEqual([]);
+  });
+});
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the second layer of lab-api's patient query: a Lab result is also
+// hidden when its value's text or its specimen type matches the test list, whatever its name and code, and since her
+// call 2 for round 2 when its unit or its reference range does.
+describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit and reference range (S4)", () => {
+  const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    unit: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[]; hcgCutOffShownForOla: string[] } } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  // A coded, ordinary name: only the value, the specimen, the unit or the reference range can hide it.
+  const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test', unit: string | null = null,
+    referenceRange: string | null = null) => record('lab_result', { test,
+    codeSystem: 'HID-LAB', code: 'RDT-1', specimen, resultType: textValue === null ? 'numeric' : 'text',
+    numericValue: textValue === null ? '5.4' : null, textValue, unit, referenceRange, recordedFlag: 'unknown',
+    revisionKind: 'original', collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const numeric = (unit: string | null, referenceRange: string | null) => lab(null, 'Whole blood', 'Full blood count', unit, referenceRange);
+  const pending = (specimen: string, test = 'PCR test') => record('lab_result', { test, codeSystem: 'HID-LAB', code: 'PCR-1', specimen,
+    collectedAt: '2026-10-01T08:00:00.000Z', correctionPending: true, status: LAB_CORRECTING }, { title: test });
+
+  // The unit and the reference range reach the patient too and are free text (up to 80 and 240 characters, 0020); Ola's
+  // call 2 for round 2 reads them like the value's text.
+  it("reads a Lab result's value text, specimen, unit and reference range", () => {
+    expect(PATIENT_FIELDS.lab_result).toEqual(expect.arrayContaining(['textValue', 'specimen', 'unit', 'referenceRange']));
+    expect(clean([lab('HIV-1/2 antibodies: REACTIVE'), lab('HIV 1 DNA detected', 'DBS', 'PCR test')])).toEqual([]);
+    expect(clean([numeric('HIV-1 RNA copies/mL', '< 20'), numeric('cells/uL', 'CD4 above 500 cells/uL'),
+      lab('Reactive', 'Serum', 'Rapid test', null, 'Non-reactive (HIV-1/2)')])).toEqual([]);
+    expect(clean([lab('Reactive'), lab(null), numeric('x10^9/L', '4.0-11.0'), numeric('g/dL', 'Male 13-17, female 12-15')])).toHaveLength(4);
+  });
+
+  it.each(checks.unit.hidden)('hides a result whose unit reads %j', (unit) => {
+    expect([unit, isSensitiveTest(unit), clean([numeric(unit, null)]).length]).toEqual([unit, true, 0]);
+  });
+
+  it.each(checks.unit.shown)('shows a result whose unit reads %j', (unit) => {
+    expect([unit, clean([numeric(unit, null)]).length]).toEqual([unit, 1]);
+  });
+
+  it.each(checks.referenceRange.hidden)('hides a result whose reference range reads %j', (range) => {
+    expect([range, isSensitiveTest(range), clean([numeric(null, range)]).length]).toEqual([range, true, 0]);
+  });
+
+  it.each(checks.referenceRange.shown)('shows a result whose reference range reads %j', (range) => {
+    expect([range, clean([numeric(null, range)]).length]).toEqual([range, 1]);
+  });
+
+  // Ola's call 2 for round 3: the range is read without the pregnancy words, so a TSH, prolactin or Hb result whose
+  // range has a pregnancy row ("Women (non-pregnant): 12-16 g/dL") is shown, though the whole list reads the row; the
+  // review of round 2 found such a range hid a whole full blood count.
+  it.each(checks.referenceRange.pregnancyWordsOnlyShown)('shows a result whose reference range reads %j: its only words are pregnancy words',
+    (range) => {
+      expect([range, isSensitiveTest(range), clean([numeric('g/dL', range)]).length]).toEqual([range, true, 1]);
+    });
+
+  // The review of round 3: hCG's own cut-off written with pregnancy words alone is shown too, as a prolactin row is, since
+  // no word tells the two apart. Pinned shown, Ola's call of 8 Dec 2026 (#258); a range that names the test is hidden (referenceRange.hidden).
+  it.each(checks.referenceRange.hcgCutOffShownForOla)('shows a result whose reference range reads %j, hCG\'s own cut-off: shown by Ola\'s call',
+    (range) => {
+      expect([range, isSensitiveTest(range), clean([numeric('mIU/mL', range)]).length]).toEqual([range, true, 1]);
+    });
+
+  it('reads the whole list in a unit, so a pregnancy word there still hides the result: the safe side', () => {
+    expect(clean(checks.unit.hiddenOnTheSafeSide.map(unit => numeric(unit, null)))).toEqual([]);
+  });
+
+  it.each(checks.resultText.hidden)('hides a result whose value reads %j', (value) => {
+    expect([value, isSensitiveTest(value), clean([lab(value)]).length]).toEqual([value, true, 0]);
+  });
+
+  it.each(checks.resultText.shown)('shows a result whose value reads %j', (value) => {
+    expect([value, clean([lab(value)]).length]).toEqual([value, 1]);
+  });
+
+  it('reads the whole list, so a few ordinary words hide a result too: the safe side', () => {
+    expect(clean(checks.resultText.hiddenOnTheSafeSide.map(value => lab(value)))).toEqual([]);
+  });
+
+  it.each(checks.specimen.hidden)('hides a result on a %j specimen, and its pending-correction placeholder', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toEqual([]);
+  });
+
+  it.each(checks.specimen.shown)('shows a result on a %j specimen', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toHaveLength(2);
+  });
+
+  it.each(checks.specimen.hiddenOnTheSafeSide)('hides a result on a %j specimen too, on the safe side', (specimen) => {
+    expect(clean([lab('Detected', specimen), pending(specimen)])).toEqual([]);
+  });
+
+  it('leaves a request as it was: it carries no value or specimen', () => {
+    expect(clean([record('investigation', { ...completed, test: 'Rapid test', codeSystem: 'HID-LAB', code: 'RDT-1', status: 'completed' },
+      { title: 'Rapid test' })])).toHaveLength(1);
+  });
+});
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943): a lab request or result with no code, 0166's name-only path (code
+// and code system both null), is kept out of the patient chat whatever its name until 0179's "discussed" mark is live.
+// The patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY; lab-api's PATIENT_SELF_LAB_QUERY gates them).
+// With 0179 (Ola's call of 8 Dec 2026, #258), a result with no code is released by a mark, and a request never is: the
+// block on the mark, above. Here, with no mark, each stays out as before.
+describe("Ola's decision of 7 Dec 2026: a test with no code is kept out unless its result is marked discussed (S4)", () => {
+  const checks: { hidden: Record<string, string[]>; shown: string[] } = JSON.parse(
+    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  const lab = (test: string, codeSystem: string | null = null, code: string | null = null) => record('lab_result', { test, codeSystem, code,
+    specimen: 'Whole blood', resultType: 'text', textValue: 'Synthetic value', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+  const request = (test: string, codeSystem: string | null = null, code: string | null = null) => record('investigation',
+    { ...completed, test, codeSystem, code, status: 'completed' }, { title: test });
+  const NAMES = ['Retroviral screening', 'R.V.S.', ...Object.values(checks.hidden).flat(), 'Rapid test', 'Screening test', 'Serology',
+    'First Response', 'HCT', ...checks.shown];
+
+  it('keeps out every test with null codes, sensitive or not: the S1 names, the new names, the vague and the ordinary ones', () => {
+    expect(NAMES.length).toBeGreaterThanOrEqual(250);
+    expect(clean(NAMES.flatMap(name => [lab(name), request(name)]))).toEqual([]);
+  });
+
+  it('keeps out a test whose code is missing or blank, the safe side', () => {
+    const missing = (kind: 'lab_result' | 'investigation') => record(kind, { ...completed, test: 'Full blood count', status: 'completed' },
+      { title: 'Full blood count' });
+    expect(clean([missing('lab_result'), missing('investigation'), lab('Full blood count', 'HID-LAB', ' '),
+      request('Full blood count', 'HID-LAB', '')])).toEqual([]);
+  });
+
+  it('shows the same ordinary tests once they carry a code, as before', () => {
+    expect(clean(checks.shown.flatMap(name => [lab(name, 'HID-LAB', 'SYN-1'), request(name, 'HID-LAB', 'SYN-1')])))
+      .toHaveLength(checks.shown.length * 2);
+    expect(clean([lab('Full blood count', 'http://loinc.org', '57021-8'), request('Malaria parasite', 'HID-LAB', 'MP-SMEAR'),
+      lab('Synthetic facility test', 'HID-FACILITY', '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01')])).toHaveLength(3);
+  });
+
+  it('judges any other kind as before: a name-only diagnosis by its name, a note or prescription without a code', () => {
+    const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: null, code: null, condition,
+      clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+    expect(clean([diagnosis('Essential hypertension'), diagnosis('HIV disease')]).map(r => r.title)).toEqual(['Essential hypertension']);
+    expect(clean([record('prescription', { ...completed, medication: 'Amlodipine 5 mg tablets', status: 'active' },
+      { title: 'Amlodipine 5 mg tablets' })])).toHaveLength(1);
+  });
+});
+
+// Ola's calls for round 2 of her list of 7 Dec 2026 (#258, 7496653943): the names the review of that list left out,
+// as test words only, so a diagnosis is judged as before. The fixture's rows (the block on her list, above) hold her
+// examples; these check the two rules that make the typed and accented forms, every form of each. lab-api builds the
+// same pattern string from the same helpers.
+describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, and kanjamau and kogboogun with accents (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const missed = (names: string[]) => names.filter(name => !isSensitiveTest(name) || !sql.test(name));
+  // Every spelling one letter from a word (left out, changed, added, or two side by side swapped), made here letter by
+  // letter rather than by oneLetterTypos.
+  const typos = (word: string) => {
+    const out = new Set<string>();
+    for (let i = 0; i <= word.length; i++) for (const c of 'abcdefghijklmnopqrstuvwxyz') {
+      out.add(word.slice(0, i) + c + word.slice(i));
+      if (i < word.length) out.add(word.slice(0, i) + c + word.slice(i + 1));
+    }
+    for (let i = 0; i < word.length; i++) out.add(word.slice(0, i) + word.slice(i + 1));
+    for (let i = 0; i < word.length - 1; i++) out.add(word.slice(0, i) + word[i + 1] + word[i] + word.slice(i + 2));
+    return [...out];
+  };
+  // Every character from U+0080 to U+FFFF whose canonical decomposition (NFD) is the letter, in either case, then marks.
+  const BMP = Array.from({ length: 0xff7f }, (_, i) => String.fromCharCode(0x80 + i)).filter(c => c < '\ud800' || c > '\udfff');
+  const accented = (letter: string) => BMP.filter(c => {
+    const d = c.normalize('NFD');
+    return d.length > 1 && d[0]!.toLowerCase() === letter && /^[\u0300-\u036f]+$/.test(d.slice(1));
+  });
+  // Each word with each letter in turn written as each of its accented forms, in capitals, or followed by tone marks
+  // typed apart (grave, acute, dot below), and each of those decomposed (NFD).
+  const withAccents = (word: string) => [...word].flatMap((letter, i) => [...accented(letter), letter.toUpperCase(),
+    `${letter}\u0300`, `${letter}\u0301\u0323`].map(form => word.slice(0, i) + form + word.slice(i + 1)))
+    .flatMap(name => [name, name.normalize('NFD'), `Arun ${name} test`]);
+
+  it('makes the typed forms by one rule: a letter left out, changed or added, or two swapped, as a whole word', () => {
+    expect(oneLetterTypos('ab')).toBe('(?:[a-z]ab|[a-z]?b|ba|a[a-z]b|a[a-z]?|ab[a-z])');
+    // With the review of round 2's wider forms: electrophoresis of or for Hb and Hb by or on it; ethanol with its specimen
+    // after it and "S." before it; babies, the possessive, the sixth week and the week first for the infant PCR.
+    for (const fragment of [oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`, 'p[^a-z0-9]*t[^a-z0-9]*urine',
+      'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)',
+      'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis', 'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+      'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+      '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
+      'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr'])
+      expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
+    // Test words only: none is in the shared list that a diagnosis's name is read with. (Kanjamau and kogboogun are in
+    // it since Ola's call 3 for round 3: the block on round 3, below.)
+    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr'])
+      expect(SENSITIVE_TEST_FRAGMENTS).not.toContain(fragment);
+  });
+
+  it('hides every one-letter typo of hepatitis and genotype, alone and in a name', () => {
+    const names = [...typos('hepatitis'), ...typos('genotype'), ...typos('genotype').map(name => `${name}s`)];
+    expect(names.length).toBeGreaterThan(900);
+    expect(missed(names.flatMap(name => [name, `${name[0]!.toUpperCase()}${name.slice(1)} B`, `Serum ${name} screen`]))).toEqual([]);
+  });
+
+  it('makes the accented forms from Unicode itself: each letter, every accented form in both cases, then marks', () => {
+    expect(anyAccents('b')).toBe('[b\u1e02-\u1e07][\u0300-\u0344\u0346-\u036f]*');
+    for (const letter of new Set('kanjamaukogboogun')) {
+      const re = new RegExp(`^(?:${anyAccents(letter)})$`, 'i');
+      expect([letter, BMP.filter(c => re.test(c))]).toEqual([letter, accented(letter)]);
+      // Read with case, too: every form is written out in both cases, as PostgreSQL under a C collation folds no case
+      // beyond ASCII (the review of round 2), so a class that left out a capital would fail here.
+      const exact = new RegExp(`^(?:${anyAccents(letter)})$`);
+      expect([letter, BMP.filter(c => exact.test(c))]).toEqual([letter, accented(letter)]);
+    }
+    // U+0345 is left out of the marks: read without case, JavaScript takes it for a capital iota (PostgreSQL under a C
+    // collation does not), so the two would disagree on a name with a Greek iota in it.
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('\u0345');
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  // The review of round 2: Hausa spells the word with its hooked k (U+0199, capital U+0198), a letter of its own that
+  // has no decomposition, and types k' for it without a Hausa keyboard. Both cases are written out, read with case here.
+  it('hides kanjamau with Hausa\'s hooked k in either case, or with its k set apart by any marks', () => {
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
+    const exact = new RegExp(SENSITIVE_TEST_SQL_PATTERN);
+    expect(['\u0199anjamau', '\u0198anjamau', `\u0198${'\u00e0nj\u00e0m\u00e1\u00f9'.normalize('NFD')}`].map(name => exact.test(name)))
+      .toEqual([true, true, true]);
+    expect(missed(['\u0199anjamau', 'Cutar \u0199anjamau', 'Gwajin \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", 'K\u2019anjamau', 'K-anjamau',
+      'K anjamau', "Gwajin k'anjamau", ...withAccents('anjamau').filter(rest => !rest.startsWith('Arun ')).map(rest => `\u0199${rest}`)])).toEqual([]);
+    for (const name of ['Kanja', '\u0199anja', "K'anja", 'Anjamau', 'Kan jamau'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+  });
+
+  it.each(['kanjamau', 'kogboogun', 'kogbogun'])('hides %j with any accent or tone mark on any letter, precomposed or apart',
+    (word) => {
+      const names = withAccents(word);
+      expect(names.length).toBeGreaterThan(300);
+      expect(missed(names)).toEqual([]);
+    });
+
+  it('still shows the near names: a letter more or less than a word is not enough when the word is another', () => {
+    for (const name of ['Hepatic', 'Hepatics', 'Heparin', 'Hepatology', 'Gentamicin level', 'Phenotype', 'Genome', 'PT', 'PT/INR', 'PTH',
+      'Electrophoresis', 'Protein electrophoresis', 'Hb level', 'HbS', 'Methanol level', 'Baby FBC', '6-week check', 'Kogbo', 'Kanja', `kogbo\u0345ogun`])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+  });
+});
+
+// Ola's call 3 for round 2 (#258, 7496653943): the everyday "determined" is shown. Since the review of round 2 the
+// Determine kit is a whole word, or run on into anything but the everyday "determined", "determinedly" and
+// "determines" ("DetermineHBsAg", "DetermineHepB", "DetermineR"), and "Determined" before a result is the kit written
+// with a d ("Determined reactive"). The fragments are in the shared list, so a diagnosis's name changes too, as Ola
+// wanted ("Cause not determined"). The fixture's rows hold the names and the values; lab-api's spec reads the same rows.
+describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"determined\" is shown (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  const lab = (textValue: string, test = 'Blood group') => record('lab_result', { test, codeSystem: 'HID-LAB', code: 'BG-1',
+    specimen: 'Blood (EDTA)', resultType: 'text', textValue, unit: null, referenceRange: null, recordedFlag: 'unknown',
+    revisionKind: 'original', collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
+  { title: test });
+
+  it('reads the kit as a whole word or glued to anything, in the shared list', () => {
+    for (const fragment of [
+      'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*',
+      // Ola's call 1 for round 3: the kit's other results and test words after "Determined" (the block on round 3, below).
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?'
+        + '(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+        + '|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)'])
+      expect(SENSITIVE_TEST_FRAGMENTS).toContain(fragment);
+    expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('determine[a-z');
+    for (const name of ['Determine', 'Determine HIV', 'Determine HBsAg', 'Determine 1/2', 'Determine1/2', 'DetermineHBsAg', 'DetermineHCV',
+      'DetermineSyphilis', 'DetermineTP', 'DetermineSyphilisTP', 'DetermineHIV', 'Rapid test (Determine)', 'DetermineHepB', 'DetermineTBLAM',
+      'DetermineR', 'Determiner', 'Determinedreactive'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+  });
+
+  // "determine" then any one or two letters or digits, and a few longer endings: hidden unless the word is "determined",
+  // "determinedly" or "determines", so a glued kit name the list does not foresee is hidden too (the review of round 2).
+  it('hides "determine" run on into any letters or digits but the three everyday words', () => {
+    const chars = [...'abcdefghijklmnopqrstuvwxyz0123456789'];
+    const endings = [...chars, ...chars.flatMap(a => chars.map(b => a + b)), 'dly', 'dlyx', 'dness', 'dnesses', 'rs', 'reactive', 'syph', 'hepb'];
+    const wrong = endings.filter(ending => sql.test(`Determine${ending}`) === ['d', 'dly', 's'].includes(ending)
+      || isSensitiveTest(`Determine${ending}`) !== sql.test(`Determine${ending}`));
+    expect(endings.length).toBeGreaterThan(1300);
+    expect(wrong).toEqual([]);
+  });
+
+  it('shows "determined", "determinedly" and "determines", as a test, a value and a diagnosis', () => {
+    for (const text of ['Determined', 'Determinedly', 'Determines', 'Not determined', 'Blood group could not be determined', 'Determined by HPLC',
+      'Not determined; repeat', 'Determined on repeat sample'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    expect(clean([lab('Blood group could not be determined'), lab('Not determined'), lab('Rh D type not determined, please repeat')]))
+      .toHaveLength(3);
+    expect(clean([diagnosis('Cause not determined'), diagnosis('Pyrexia, cause not yet determined'), diagnosis('Determined to stop smoking')])
+      .map(r => r.title)).toEqual(['Cause not determined', 'Pyrexia, cause not yet determined', 'Determined to stop smoking']);
+  });
+
+  it('still hides the kit and the verb "determine" (the safe side), and every other sensitive word beside "determined"', () => {
+    expect(clean([lab('Determine reactive'), lab('Unable to determine, please repeat'), lab('HIV status not determined')])).toEqual([]);
+    expect(clean([diagnosis('Determine reactive'), diagnosis('HIV status not determined'), diagnosis('Retroviral status not determined')]))
+      .toEqual([]);
+  });
+
+  // The review of round 2: "Determined" before a result is the kit written with a d, as a value and as a diagnosis's
+  // name, and so is a glued kit name in a diagnosis; "Determined" before anything else is the everyday word.
+  it('hides "Determined" before a result, and a glued kit name, as a value and as a diagnosis', () => {
+    const kit = ['Determined reactive', 'Determined: Reactive', 'Determined - R', 'Determined +ve', 'Determined -ve', 'Determined NR',
+      'Determined non-reactive', 'Determined Non Reactive'];
+    expect(clean(kit.map(text => lab(text)))).toEqual([]);
+    expect(clean([...kit, 'DetermineHepB positive', 'DetermineHBV'].map(diagnosis))).toEqual([]);
+    expect(clean([lab('Determined by HPLC'), lab('Not determined; repeat'), diagnosis('Determined to stop smoking')])).toHaveLength(3);
+  });
+});
+
+// Ola's calls for round 3 (#258, 8 Dec 2026), on the final check of round 2. The fixture's rows hold her examples as
+// names, values, units, ranges and diagnoses; these check each call's rule as a whole, and what it leaves shown.
+describe("Ola's calls for round 3: \"Determined\" results, ranges without the pregnancy words, local words as diagnoses (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  const lab = (textValue: string | null, unit: string | null = null, referenceRange: string | null = null, test = 'Full blood count') =>
+    record('lab_result', { test, codeSystem: 'HID-LAB', code: 'FBC-1', specimen: 'Blood (EDTA)', resultType: textValue === null ? 'numeric' : 'text',
+      numericValue: textValue === null ? '11.8' : null, textValue, unit, referenceRange, recordedFlag: 'unknown', revisionKind: 'original',
+      collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' }, { title: test });
+
+  // Call 1: "Determined" before any of the kit's results or a test word is the kit, as round 1 read it; the fragments are
+  // in the shared list, so a diagnosis's name is read the same way. The everyday "determined" before anything else is
+  // still shown, as her call 3 for round 2 asked.
+  it('call 1: hides "Determined" before a result or a test word, as a value, a name and a diagnosis', () => {
+    const results = ['Determined positive', 'Determined: Positive', 'Determined pos', 'Determined (positive)', 'Determined negative',
+      'Determined neg', 'Determined: weakly reactive', 'Determined - weak reactive', 'Determined strongly reactive', 'Determined: P',
+      'Determined: N', 'Determined: indeterminate', 'Determined invalid'];
+    const names = ['Determined 1/2', 'Determined 1&2', 'Determined I/II', 'Determined test', 'Determined rapid test', 'Determined kit',
+      'Determined screening', 'Determined (rapid)', 'Determined RDT'];
+    expect([...results, ...names].filter(text => !isSensitiveTest(text) || !sql.test(text))).toEqual([]);
+    expect(clean([...results.map(text => lab(text)), ...names.map(name => lab('Normal', null, null, name))])).toEqual([]);
+    expect(clean([...results, ...names].map(diagnosis))).toEqual([]);
+    for (const text of ['Determined', 'Determined by HPLC', 'Not determined; repeat', 'Blood group determined: O positive',
+      'Value determined, result to follow', 'Cause not determined', 'Fever, cause determined: malaria', 'Determined to stop smoking'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    expect(clean([diagnosis('Cause not determined'), diagnosis('Fever, cause determined: malaria'), lab('Blood group determined: O positive')]))
+      .toHaveLength(3);
+  });
+
+  // The review of round 3: the kit's other words, which round 1 and production hide, after "Determined": "result(s)" or
+  // the first test or line between it and the result, "+" and the kit's lines as results, and Ag/Ab, Combo, TP, Early
+  // Detect, finger prick, strip, cassette and 4th gen as test words.
+  it('call 1 (review): hides "Determined" before the kit\'s other words, as a value, a name and a diagnosis', () => {
+    const results = ['Determined result: positive', 'Determined results: negative', 'Determined result: R', 'Determined result: NR',
+      'Determined result negative', 'Determined (1st line): negative', 'Determined - 1st test: neg', 'Determined first line: reactive', 'Determined: +',
+      'Determined (+)', 'Determined: faint line', 'Determined: 1 line', 'Determined: two lines'];
+    const names = ['Determined Ag/Ab Combo', 'Determined Early Detect', 'Determined Combo', 'Determined AgAb', 'Determined Ag Ab', 'Determined TP',
+      'Determined finger prick', 'Determined strip', 'Determined cassette', 'Determined 4th gen', 'Determined fourth generation'];
+    expect([...results, ...names].filter(text => !isSensitiveTest(text) || !sql.test(text))).toEqual([]);
+    expect(clean([...results.map(text => lab(text)), ...names.map(name => lab('Normal', null, null, name))])).toEqual([]);
+    expect(clean([...results, ...names].map(diagnosis))).toEqual([]);
+    // "Result" or the first test with no result after it, and everyday words, stay shown.
+    for (const text of ['Value determined, result to follow', 'Not determined, results pending', 'Not determined; first test not done',
+      'Determined on repeat sample', 'Determined result', 'Determined 1st test', 'Determined by strip method'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    // An everyday "determined" before one of these words is hidden too: the safe side.
+    expect(clean([lab('Glucose not determined, strips out of stock'), lab('Rh determined: +')])).toEqual([]);
+  });
+
+  it('call 1: hides the everyday "determined" before one of those words too, on the safe side', () => {
+    const safeSide = ['Not determined; test repeated', 'Rh D determined: negative', 'Rhesus determined: positive', 'Titre not determined, kit expired'];
+    expect(clean(safeSide.map(text => lab(text)))).toEqual([]);
+  });
+
+  // Call 2: a reference range is read with the test list less its pregnancy words, a named group that stays in its
+  // places in the lists, so the test and diagnosis patterns are as they were; the range's string is built from the same
+  // fragments (lab-api builds the same one, and both query specs pin it).
+  it('call 2: builds the range\'s pattern from the test list less the pregnancy words, each in the list once', () => {
+    expect(SENSITIVE_PREGNANCY_FRAGMENTS.slice(1)).toEqual(['preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*']);
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(SENSITIVE_PREGNANCY_FRAGMENTS[0]);
+    let rest = SENSITIVE_TEST_SQL_PATTERN;
+    for (const fragment of SENSITIVE_PREGNANCY_FRAGMENTS) {
+      expect([fragment, rest.split(`|${fragment}|`).length]).toEqual([fragment, 2]);
+      rest = rest.replace(`|${fragment}|`, '|');
+    }
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toBe(rest);
+    expect(SENSITIVE_RANGE_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
+    expect(SENSITIVE_RANGE_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  // The review of round 3: the antenatal panel includes the HIV, hepatitis B and syphilis tests, so it is not a
+  // pregnancy word. Round 2's one antenatal fragment is now two side by side in the shared list, the panel and the
+  // booking visit, which together read what it read; only the booking visit is in the group.
+  it('call 2: reads the antenatal panel in a range, and only the booking visit is a pregnancy word', () => {
+    const booking = SENSITIVE_PREGNANCY_FRAGMENTS[0];
+    expect(booking.endsWith(')?booking')).toBe(true);
+    const panel = `${booking.slice(0, -'booking'.length)}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`;
+    expect(SENSITIVE_TEST_FRAGMENTS).toEqual(expect.arrayContaining([panel, booking]));
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${panel}|${booking}|`);
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toContain(`|${panel}|`);
+    const ranges = ['Antenatal screen: non-reactive', 'ANC profile: all non-reactive', 'Booking bloods: negative', 'Antenatal panel: negative',
+      'Antenatal profile: NR', 'Prenatal screen: non-reactive', 'Antenatal screening: negative', 'Obstetric panel: non-reactive'];
+    expect(clean(ranges.map(range => lab(null, 'g/dL', range)))).toEqual([]);
+    expect(clean(['Antenatal booking: 11.0 or more', 'ANC booking: Hb 11.0 or more', 'Antenatal booking visit: Hb 11.0 g/dL or more']
+      .map(range => lab(null, 'g/dL', range)))).toHaveLength(3);
+    // A range that names the pregnancy test hides the result: "pregnancy test" is a test word, not a pregnancy word.
+    expect(clean(['Pregnancy test: negative', 'Urine pregnancy test: negative', 'Preg test: neg', 'Pregtest: negative']
+      .map(range => lab(null, 'mIU/mL', range)))).toEqual([]);
+    expect(['Pregtest', 'PregTest (urine)', 'Pregnancy-test'].filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+    // As a test's name and a diagnosis, the two read what the one fragment read.
+    const old = new RegExp(`(?<![a-z0-9])${booking.slice(0, -'booking'.length)}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)(?![a-z0-9])`, 'i');
+    for (const name of [...ranges, 'Antenatal booking', 'ANC booking bloods', 'Bookingbloods', 'Antenatal care panel', 'Antenatal clinic', 'Booking'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, old.test(name), old.test(name)]);
+  });
+
+  it('call 2: shows an Hb, TSH or prolactin result whose range has a pregnancy row, and hides one whose range has another word', () => {
+    const shown = ['Women (non-pregnant): 12-16 g/dL', 'Adult: 12-16; pregnancy: > 11', 'Pregnancy, first trimester: 0.1-2.5 mIU/L',
+      'Non-pregnant: < 25 ng/mL', 'Antenatal booking: 11.0 or more'];
+    expect(clean(shown.map(range => lab(null, 'g/dL', range)))).toHaveLength(shown.length);
+    expect(clean(['HIV negative (antenatal booking)', 'HBsAg: negative; pregnancy: repeat in third trimester',
+      'Non-pregnant: < 5 mIU/mL (beta-hCG)', 'Non-reactive (HIV-1/2)', 'Retro: negative'].map(range => lab(null, 'g/dL', range)))).toEqual([]);
+    // The value, the unit and the specimen keep the whole list, pregnancy words too.
+    expect(clean([lab('Women (non-pregnant): 12-16 g/dL'), lab(null, 'mIU/L (pregnancy)'), lab('Pregnancy test positive')])).toEqual([]);
+    // A diagnosis and a request are read as before: an antenatal panel or a pregnancy is still hidden there.
+    expect(clean([diagnosis('Pregnancy, 12 weeks'), diagnosis('Antenatal booking bloods'),
+      record('investigation', { ...completed, test: 'Antenatal booking bloods', codeSystem: 'HID-LAB', code: 'ANC-1', status: 'completed' },
+        { title: 'Antenatal booking bloods' })])).toEqual([]);
+  });
+
+  // Call 3: kanjamau and kogboogun, HIV in Hausa and Yoruba, are in the shared list, so a diagnosis's name is read with
+  // them as a test's is: every accent form, the hooked k and k' (as built for tests in round 2 and its review).
+  it('call 3: reads kanjamau and kogboogun in a diagnosis\'s name, with every accent form and the hooked k', () => {
+    const checks: { diagnosis: { hidden: string[]; shown: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(KANJAMAU);
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(KOGBOOGUN);
+    expect(checks.diagnosis.hidden.length).toBeGreaterThanOrEqual(15);
+    expect(clean(checks.diagnosis.hidden.map(diagnosis))).toEqual([]);
+    expect(clean(checks.diagnosis.shown.map(diagnosis)).map(r => r.title)).toEqual(checks.diagnosis.shown);
+    // Every accented form of each letter (Unicode's own table), as the test-name block for round 2 makes them.
+    const BMP = Array.from({ length: 0xff7f }, (_, i) => String.fromCharCode(0x80 + i)).filter(c => c < '\ud800' || c > '\udfff');
+    const accented = (letter: string) => BMP.filter(c => {
+      const d = c.normalize('NFD');
+      return d.length > 1 && d[0]!.toLowerCase() === letter && /^[\u0300-\u036f]+$/.test(d.slice(1));
+    });
+    const forms = ['kanjamau', 'kogboogun', 'kogbogun'].flatMap(word => [...word].flatMap((letter, i) =>
+      [...accented(letter), letter.toUpperCase(), `${letter}\u0300`].map(form => word.slice(0, i) + form + word.slice(i + 1))))
+      .flatMap(name => [name, name.normalize('NFD'), `Cutar ${name}`]);
+    expect(forms.length).toBeGreaterThan(2000);
+    expect(clean([...forms, '\u0199anjamau', 'Cutar \u0198ANJAMAU', "Gwajin k'anjamau"].map(diagnosis))).toEqual([]);
+  });
+
+  // Call 4: the items round 2 left. Kogboogun split by spaces or hyphens between any two letters (the three forms she
+  // named split it in three places), as a test and, since call 3, as a diagnosis; EtOH read as ethanol; an alcohol level
+  // and serum alcohol; "H.b" with no space between the H and the b; the Hausa k and k' kept.
+  it('call 4: hides kogboogun split by spaces or hyphens anywhere, as a test and a diagnosis, with any accents', () => {
+    const split = ['kog boogun', 'k\u00f2-gb\u00f3\u00f2g\u00f9n', 'arun kogbo ogun', 'Ko gboogun', 'K\u00f2 gb\u00f3\u00f2g\u00f9n', 'Arun ko gbo ogun',
+      'Kogbo-ogun', 'KO GBOOGUN', 'Ko gbo o gun', 'Kogbo  -  ogun', 'Kogb ogun', 'K\u00f2 gb\u00f3 o\u00f2g\u00f9n', 'Arun ko gbo oogun', 'Kogbo oogun'];
+    const names = split.flatMap(name => [name, name.normalize('NFD'), `${name} test`]);
+    expect(names.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+    expect(clean(split.map(diagnosis))).toEqual([]);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
+    // Spaces and hyphens only: another mark does not split it, and kanjamau is never split.
+    for (const name of ['Kog_boogun', 'Kog.boogun', 'Kan jamau', 'Kanja mau', 'Kogbo', 'Kog', 'Kogi', 'Ogun', 'Kogboooogun'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+  });
+
+  it('call 4: reads EtOH as ethanol, an alcohol level and serum alcohol; "EtOH" and "Alcohol" alone stay shown', () => {
+    const hidden = ['EtOH level', 'Serum EtOH', 'S. EtOH', 'EtOH (serum)', 'Blood EtOH', 'EtOH lvl', 'EtOH test', 'Alcohol level', 'Alcohol levels',
+      'Serum alcohol', 'Plasma alcohol', 'Urine alcohol', 'Breath alcohol', 'Alcohol lvl', 'Ethyl alcohol level',
+      // The review of round 3: an alcohol assay, screen or concentration, as ethanol's test words.
+      'Alcohol screen', 'Alcohol screening', 'Alcohol assay', 'Alcohol concentration', 'Alcohol conc.', 'Blood alcohol concentration'];
+    expect(hidden.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+    for (const name of ['EtOH', 'Alcohol', 'Alcohol swab', 'Isopropyl alcohol', 'Fixed in 95% EtOH', 'Specimen in 70% EtOH', 'Methanol level',
+      'Skin cleaned with alcohol; blood drawn', 'Alcohol-based hand rub', 'Alcohol (serum)'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+    // Test words only: a diagnosis is judged as before.
+    expect(clean([diagnosis('Alcohol level raised on admission'), diagnosis('Serum alcohol 80 mg/dL, not intoxicated')])).toHaveLength(2);
+  });
+
+  it('call 4: reads "H.b" only with no space between the H and the b, so a verifier\'s initial is not Hb', () => {
+    for (const name of ['H.b SS', 'H.b AS', 'H-b SC', 'H.B. AS', 'H/b CC', 'Hb SS', 'Hb S level', 'H.b S level'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+    for (const text of ['Verified by H. BSc', 'Verified by A.H. BSc, AMLSCN', 'Checked: Bello H. B.Sc MLS', 'H b SS', 'H. b AS'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    expect(clean([lab('Verified by H. BSc'), lab('Normocytic normochromic. Checked: Bello H. B.Sc MLS')])).toHaveLength(2);
+  });
+
+  // Call 5: what round 2 hid and named nowhere (the final check of round 2, findings B and C), pinned on the safe side
+  // rather than narrowed: "ethanol" then any marks then "levels" or "conc..." is the ethanol test ("Ethanol, levels",
+  // "Ethanol concentration"), and p24 before " h" could only be told from "P/24 h" by a second look-ahead, which the list
+  // may not have. A diagnosis with "determined - r" reads as "Determined R", the kit and R for reactive.
+  it('call 5: pins the fixative values, the unit "P/24 h" and "determined - r" in a diagnosis as safe-side hides', () => {
+    const checks: { resultText: { hiddenOnTheSafeSide: string[] }; unit: { hiddenOnTheSafeSide: string[] };
+      diagnosis: { hiddenOnTheSafeSide: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(checks.resultText.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Fixed in 95% ethanol, levels of cellularity adequate',
+      'Ethanol concentration of fixative: 95%']));
+    expect(checks.unit.hiddenOnTheSafeSide).toContain('P/24 h');
+    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Cause not yet determined - r/o malaria']));
+    expect(clean([lab('Fixed in 95% ethanol, levels of cellularity adequate'), lab('Ethanol concentration of fixative: 95%'),
+      lab(null, 'P/24 h'), ...checks.diagnosis.hiddenOnTheSafeSide.map(diagnosis)])).toEqual([]);
+    // Without the "- r": shown, as call 3 of round 2 asked.
+    expect(clean([diagnosis('Cause not yet determined, malaria to be excluded'), lab('Fixed in 95% ethanol'), lab(null, 'g/24 h')])).toHaveLength(3);
+  });
+
+  // The review of round 3 (R3-6, R3-7): the safe-side costs Ola will meet most often, pinned so she sees them. Call 1's
+  // "N" reads "N/A" after an everyday "determined", and its test words read a diagnosis that names tests; kogboogun split
+  // into its three words is also the ordinary Yoruba phrase "kò gbọ́ oògùn" ("does not respond to medicine").
+  it('calls 1 and 4: pins "Not determined (N/A)", a diagnosis naming tests and the Yoruba phrase as safe-side hides', () => {
+    const checks: { resultText: { hiddenOnTheSafeSide: string[] }; diagnosis: { hiddenOnTheSafeSide: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(checks.resultText.hiddenOnTheSafeSide).toContain('Not determined (N/A)');
+    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Pyrexia, cause not determined; tests pending',
+      'Iba ti ko gbo oogun']));
+    expect(clean([lab('Not determined (N/A)'), diagnosis('Pyrexia, cause not determined; tests pending'), diagnosis('Iba ti ko gbo oogun'),
+      diagnosis('Ib\u00e0 t\u00ed k\u00f2 gb\u1ecd\u0301 o\u00f2g\u00f9n')])).toEqual([]);
+    // Near texts stay shown: no "N" after "determined", no test word, and the Yoruba words without "oogun".
+    expect(clean([lab('Not determined'), diagnosis('Pyrexia, cause not determined'), diagnosis('Eti ko gbo'), diagnosis('Ko gbo oro'),
+      diagnosis('Ogun')])).toHaveLength(5);
+  });
+
+  it('call 4: keeps kanjamau with the Hausa hooked k and with k\'', () => {
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
+    expect(['\u0199anjamau', 'Cutar \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", "Gwajin k'anjamau"]
+      .filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
   });
 });

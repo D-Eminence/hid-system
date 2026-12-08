@@ -284,7 +284,9 @@ describe('Listing the results a clinician may mark', () => {
     expect(results).toEqual([expect.objectContaining({ discussion: null, visibleToPatient: false })]);
   });
 
-  it('lists a name-only test (0166) by its name, with both codes null, and never a facility test by its UUID code', async () => {
+  // A name-only test (0166, both codes null) is gated whatever its name: #426 holds back a result with no code, and
+  // Ola's call of 8 Dec 2026 (#258) lets a mark release it, so the clinician lists it to mark it.
+  it('lists a name-only test (0166) whatever its name, with both codes null, and never a facility test by its UUID code', async () => {
     const facilityCode = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
     const s = setup([
       { ...base, result_id: 'r-rvs', test_code_system: null, test_code: null, test_name: 'Retroviral screening', abnormal_flag: 'normal' },
@@ -293,9 +295,10 @@ describe('Listing the results a clinician may mark', () => {
       { ...base, result_id: 'r-own-cd4', test_code_system: 'HID-FACILITY', test_code: facilityCode, test_name: 'CD4 count', abnormal_flag: null },
     ]);
     const { results } = await s.service.list(staffRequest(), PATIENT);
-    expect(results.map(r => [r.resultId, r.test])).toEqual([
-      ['r-rvs', { codeSystem: null, code: null, name: 'Retroviral screening' }],
-      ['r-own-cd4', { codeSystem: 'HID-FACILITY', code: facilityCode, name: 'CD4 count' }],
+    expect(results.map(r => [r.resultId, r.test, r.gate])).toEqual([
+      ['r-rvs', { codeSystem: null, code: null, name: 'Retroviral screening' }, { sensitive: true, critical: false }],
+      ['r-fbc', { codeSystem: null, code: null, name: 'Full blood count' }, { sensitive: true, critical: false }],
+      ['r-own-cd4', { codeSystem: 'HID-FACILITY', code: facilityCode, name: 'CD4 count' }, { sensitive: true, critical: false }],
     ]);
   });
 

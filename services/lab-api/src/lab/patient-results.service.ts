@@ -55,7 +55,9 @@ export const STAFF_LAB_QUERY = `select r.id, r.current_version::text||':'||rel.i
  * string, and it and ehr-api's patient-evidence.query.spec.ts pin the same
  * sha256. Like ehr-api's, the fragments use only syntax that means the same
  * in PostgreSQL and JavaScript, {m,n} and one look-ahead, (?!ydophila),
- * included.
+ * included, and only ASCII but the accented letters and combining marks of
+ * kanjamau and kogboogun (anyAccents), written in both cases so PostgreSQL
+ * reads them as JavaScript does under any collation.
  */
 export const SENSITIVE_TEST_INITIALISMS=[
   'hiv','aids','rvs','rvst','cd4','vl','hbv','hcv','hsv','hpv','vdrl','rpr','tpha','sti','std','hcg','bhcg','upt',
@@ -69,7 +71,66 @@ export const dottedInitialism=(letters:string):string=>[...letters].join('[^a-z0
  * on Rahman's review of #347).
  */
 export const initialismForm=(letters:string):string=>`${dottedInitialism(letters)}${/[0-9]$/.test(letters)?'':'[0-9]*'}`;
-export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
+/**
+ * ehr-api's oneLetterTypos, letter for letter (Ola's calls for round 2 of her list of 7 Dec 2026, #258, 7496653943):
+ * every spelling one letter away from a word, as a whole word (a letter left out, changed or added, or two different
+ * letters side by side swapped: "Epatitis", "Hepaitis", "Gentotype", "Genotpe").
+ */
+export const oneLetterTypos=(word:string):string=>{
+  const forms:string[]=[];
+  for(let i=0;i<=word.length;i++){
+    forms.push(`${word.slice(0,i)}[a-z]${word.slice(i)}`);
+    if(i<word.length)forms.push(`${word.slice(0,i)}[a-z]?${word.slice(i+1)}`);
+    if(i<word.length-1&&word[i]!==word[i+1])forms.push(`${word.slice(0,i)}${word[i+1]}${word[i]}${word.slice(i+2)}`);
+  }
+  return `(?:${forms.join('|')})`;
+};
+/*
+ * ehr-api's table of accented letters, letter for letter: each character from U+0080 to U+FFFF whose canonical
+ * decomposition (NFD) is the letter, in either case, then at least one accent or tone mark and nothing else (so not
+ * the Kelvin sign, a plain "K" in NFD; the Hausa hooked k, a letter of its own, is read in kanjamau only, below), both
+ * cases written out so PostgreSQL reads them alike under any collation.
+ */
+const ACCENTED_FORMS:Readonly<Record<string,string>>={
+  a:'\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
+  b:'\u1e02-\u1e07',
+  g:'\u011c-\u0123\u01e6\u01e7\u01f4\u01f5\u1e20\u1e21',
+  j:'\u0134\u0135\u01f0',
+  k:'\u0136\u0137\u01e8\u01e9\u1e30-\u1e35',
+  m:'\u1e3e-\u1e43',
+  n:'\u00d1\u00f1\u0143-\u0148\u01f8\u01f9\u1e44-\u1e4b',
+  o:'\u00d2-\u00d6\u00f2-\u00f6\u014c-\u0151\u01a0\u01a1\u01d1\u01d2\u01ea-\u01ed\u020c-\u020f\u022a-\u0231\u1e4c-\u1e53\u1ecc-\u1ee3',
+  u:'\u00d9-\u00dc\u00f9-\u00fc\u0168-\u0173\u01af\u01b0\u01d3-\u01dc\u0214-\u0217\u1e72-\u1e7b\u1ee4-\u1ef1',
+};
+/**
+ * ehr-api's anyAccents: each letter or an accented form of it, then any run of combining marks (U+0300 to U+036F but
+ * U+0345, which JavaScript reads as a capital iota when case is ignored and PostgreSQL under a C collation does not),
+ * with `between`, if given, between the letters (kogboogun split by spaces or hyphens; Ola's call 4 for round 3).
+ */
+export const anyAccents=(word:string,between=''):string=>[...word].map(letter=>`[${letter}${ACCENTED_FORMS[letter]??''}][\u0300-\u0344\u0346-\u036f]*`).join(between);
+/**
+ * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI,
+ * HBsAg and HTC in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag", "H.T.C"), at the end of the pattern as in
+ * ehr-api.
+ */
+export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag','htc'] as const;
+/** ehr-api's antenatal visit, letter for letter: before a panel's word, the antenatal panel; before "booking", the booking visit. */
+const ANTENATAL='(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?';
+/**
+ * ehr-api's pregnancy words, letter for letter (Ola's call 2 for round 3, #258, 8 Dec 2026): the antenatal booking
+ * visit and "preg", pregnan... and its misspellings. They stay in their places in the list below, so the test pattern
+ * reads them as before; a reference range is read without them (SENSITIVE_RANGE_SQL_PATTERN), so a pregnancy row in an
+ * Hb, TSH or prolactin range no longer leaves the result out, while HIV, hepatitis and the list's other words in a range
+ * still do. The antenatal panel (it includes the HIV, hepatitis B and syphilis tests; the review of round 3) and the
+ * names of the pregnancy tests ("pregnancy test" itself, below; hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are
+ * not in the group, so a range that names one still leaves the result out. hCG's own cut-off written with pregnancy
+ * words alone ("Not pregnant: < 5 mIU/mL") is shown, as a prolactin row is: Ola is to decide on it.
+ */
+export const SENSITIVE_PREGNANCY_FRAGMENTS=[`${ANTENATAL}booking`,'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
+const [ANTENATAL_BOOKING,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
+/** ehr-api's "Determined" before a kit's result, letter for letter: "result(s)" or the first test or line may come between. */
+const DETERMINED_RESULT='determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?';
+const SENSITIVE_TEST_LIST:readonly string[]=[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
   // CD4 with letters after it ("CD4count"), never a digit ("CD45" is another marker).
@@ -95,9 +156,25 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'hep[^a-z0-9]*[abcde](?:[^a-z0-9]*[sec])?(?:[^a-z0-9]*a[gb])?',
   'hbs[^a-z0-9]*ag',
   // HIV rapid-test kits named alone (Determine, Uni-Gold and Stat-Pak: Nigeria's serial HIV algorithm; OraQuick:
-  // self-testing). A facility's own test (0165) is hidden by its name only. "Determine" may run on into letters or
-  // digits ("DetermineHIV"); the parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
-  'determine[a-z0-9]*','uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
+  // self-testing). A facility's own test (0165) is hidden by its name only. "Determine" is the kit as a whole word, or
+  // run on into anything else ("Determine1/2", "DetermineHBsAg", "DetermineHepB", "DetermineTBLAM", "DetermineR"), but
+  // for the everyday "determined", "determinedly" and "determines" (Ola's call 3 for round 2, #258, 7496653943, and the
+  // review of round 2; "Determiner" reads as "DetermineR", the safe side); and "Determined" before a result (reactive,
+  // non-reactive, NR, R, +ve or -ve) is the kit written with a d. Ola's call 1 for round 3 (#258) adds the kit's other
+  // results and test words after "Determined" (positive, neg, P, N, weakly reactive, invalid, indeterminate; 1/2, 1&2,
+  // I/II, test, kit, RDT, rapid, screening), as round 1 hid them. The review of round 3 added "result(s)" or the first
+  // test or line between "Determined" and the result, "+" and the kit's lines as results, and Ag/Ab, Combo, TP, Early
+  // Detect, finger prick, strip, cassette and 4th gen as test words ("Determined result: positive", "Determined: +",
+  // "Determined Ag/Ab Combo"). An everyday "determined" before one of those words is hidden too ("Not determined; test
+  // repeated", "Not determined (N/A)"), the safe side Ola accepts. ehr-api's comment says how each part reads. The
+  // parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
+  'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+  `${DETERMINED_RESULT}(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)`,
+  `${DETERMINED_RESULT}(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]`
+    +'|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+    +'|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)',
+  'uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026): hepatitis B markers; syphilis, CT/NG and HPV; cancer pathology
   // and tumour markers written out; HIV programme tests; panels, drug screens and paternity tests.
   'hbs[^a-z0-9]*ab','anti[^a-z0-9]*hbs','hbe[^a-z0-9]*ab','anti[^a-z0-9]*hbe','hbc[^a-z0-9]*igm','hbc[^a-z0-9]*ag',
@@ -107,10 +184,10 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'fnac?s?','ihcs?','er[^a-z0-9]*pr','her[^a-z0-9]*2(?:[^a-z0-9]*neu)?','frozen[^a-z0-9]*sections?',
   'alpha[^a-z0-9]*fo?e?to[^a-z0-9]*proteins?','ca[^a-z0-9]*72[^a-z0-9]*4',
   'eids?','recency','double[^a-z0-9]*check[^a-z0-9]*gold','insti',
-  // An antenatal, prenatal, ANC, booking or obstetric panel, with up to three words between its first and last words.
+  // An antenatal, prenatal, ANC, booking or obstetric panel, with up to three words between its first and last words
+  // (read in a reference range too), and the antenatal booking visit beside it (a pregnancy word, above).
   'pre[^a-z0-9]*marital',
-  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-    +'(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
+  `${ANTENATAL}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`,ANTENATAL_BOOKING,
   'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)','urine[^a-z0-9]*drug[a-z]*','paternity',
   // Ola's second list (#258, 27 Nov 2026), as in ehr-api: every name of a national lab test the list already hid by
   // another name (bone marrow aspirate, cervical smear, "Cyto stain", TORCH, T helper cells); hepatitis misspelt, A, D
@@ -177,26 +254,98 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'sexually[^a-z0-9]*(?:assaulted|abused)','assaults?[^a-z0-9]*sexual','indecent[^a-z0-9]*assaults?','defile[a-z]*','sodom[a-z]*',
   'unlawful[^a-z0-9]*carnal[^a-z0-9]*knowledge','incest(?:uous)?','molest[a-z]*','gender[^a-z0-9]*based[^a-z0-9]*violence',
   'intimate[^a-z0-9]*partner[^a-z0-9]*violence','domestic[^a-z0-9]*violence','semen[^a-z0-9]*detection','dsh','mdd',
+  // Kanjamau (Hausa) and kogboogun (Yoruba), HIV, with or without tone marks or other accents on any letter
+  // ("Kògbóògùn"; anyAccents, above), and kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks
+  // ("ƙanjamau", "K'anjamau"; the review of round 2). In this shared part since Ola's call 3 for round 3, as ehr-api
+  // reads them in a diagnosis's name too ("Cutar kanjamau"); kogboogun split by spaces or hyphens between any two
+  // letters ("Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"; her call 4), with up to three o's ("Kò gbó oògùn").
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
+  `${anyAccents('kogb','[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun','[ -]*')}`,
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
-  // prothrombin time to every clinician); "LAM" alone (urine TB LAM) and "Paps" alone; the genotype tests; DBS; mental
+  // prothrombin time to every clinician); "LAM" alone (urine TB LAM) and "Paps" alone; the genotype tests; DBS, and a
+  // dried blood spot written out (the national list's specimen of the infant HIV test, LAB-0045); mental
   // health and drug tests by their test names; lithium only with a test word after it (level, assay, concentration,
   // moles, serum or plasma), a lithium carbonate level, "Li level" and "Serum Li" (Ola's fifth list: "Plasma (lithium
   // heparin)", a tube, is shown, and so are "Serum lithium" and "Lithium" alone, misses Ola accepts); and clozapine levels.
-  'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*','(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  ...PREGNANCY_TEST_WORDS,'(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  // The pregnancy test by name ("Pregnancy test", "Preg test", "Pregtest"): not a pregnancy word, so a reference range
+  // that names the test leaves the result out (the review of round 3).
+  '(?:preg(?:nan[a-z]*)?|pr[ae]g?n?[ae]n?cy[a-z]*)[^a-z0-9]*tests?',
   'lam','paps',
   'sickl(?:ing|edex)(?:[^a-z0-9]*(?:preps?|tests?))?','sickl[a-z]*[^a-z0-9]*(?:cell[^a-z0-9]*)?(?:tests?|screen[a-z]*|status)',
   '(?:sickl[a-z]*|h(?:a?emoglobin|gb|b)[^a-z0-9]*s)(?:[^a-z0-9]+[a-z]+){0,5}[^a-z0-9]*solubility',
   'hgb[^a-z0-9]*electrophoresis','hb[^a-z0-9]*typing','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:variants?|hplc|pattern)',
   'ha?emoglobinopath[a-z]*[^a-z0-9]*(?:screen[a-z]*|tests?)',
-  'dbs(?:[^a-z0-9]*pcr)?',
+  'dbs(?:[^a-z0-9]*pcr)?','dried[^a-z0-9]*blood[^a-z0-9]*spots?',
   '(?:depression|anxiety)[^a-z0-9]*screen[a-z]*','epds','hads','mental[^a-z0-9]*status','tox(?:icology)?[^a-z0-9]*screen[a-z]*',
   'urine[^a-z0-9]*tox(?:icology)?','uds','doas?',
   '(?:cannabis|thc|opiates?|cocaine|amphetamines?|benzodiazepines?)[^a-z0-9]*(?:screen[a-z]*|tests?)',
   'lithium[^a-z0-9]*(?:serum|plasma|levels?|assay|concentrations?|moles)','lithium[^a-z0-9]*carbonate[^a-z0-9]*levels?',
   'li[^a-z0-9]*levels?','serum[^a-z0-9]*li','clozapine(?:[^a-z0-9]*levels?)?',
-].join('|')+')($|[^a-z0-9])';
+  // Ola's list of 7 Dec 2026 (#258, 7496653943), test words only, as in ehr-api (whose comments say what each one
+  // hides and which near names stay shown: "Review", "Retrograde pyelogram", "Artery", "Serology", "Index finger X-ray").
+  // HIV: "Retro" alone; retroviral misspelt ("Rertroviral", "Retroviarl", "Retrovial", "Retoviral", "Retrovral",
+  // "Retrvoiral", "Reteroviral", "Retriviral", "Rtroviral"; "Retrieval", "Revival" and "Rotaviral" are shown) and retro
+  // VS; RV scr..., test or status; sero status and seroconversion; early infant diagnosis (or Dx), infant PCR and DNA
+  // PCR (almost always the infant HIV test here, so hidden whatever it is for: the safe side); PICT (HTC is an
+  // initialism above); the tie-breaker; HAART labs, the ART or HAART clinic, and ARV clinic, labs, monitoring or
+  // baseline; viral load misspelt ("Viral lode", "Viraload", "Viral ld", "Virol load") and viral suppression; p24
+  // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing. Kanjamau and kogboogun
+  // are in the shared part above since Ola's call 3 for round 3.
+  'retro','r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
+  'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
+  'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
+  'pict','tie[^a-z0-9]*breakers?',
+  'haart[^a-z0-9]*labs?','(?:haart|art)[^a-z0-9]*clinic(?:[^a-z0-9]*labs?)?',
+  'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)',
+  'vir[ao]?l?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
+  'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
+  'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
+  // Hepatitis B misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"). Pregnancy: QhCG, Gravindex, "Urine
+  // for PT" ("PT" alone stays shown).
+  'ha?patit[a-z]*',
+  'q[^a-z0-9]*(?:b|beta)?[^a-z0-9]*hcgs?','gravindex','urine[^a-z0-9]*for[^a-z0-9]*p[^a-z0-9]*t',
+  // Genotype: geno type set apart, Hb gen, Hb type, Hb electro or E/P, the Hb genotypes AS, AC, SS, SC and CC (run
+  // together or set apart) and the pairs AS/SS, AS/SC and SS/SC, sickle cell, haemoglobin phenotype, chromosome analysis
+  // ("Hb A1c", "Hb A2", "Hb E" and "Electrophoresis" alone are shown: serum protein electrophoresis is not genetic).
+  'geno[^a-z0-9]*typ[a-z]*','h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?','h(?:a?emoglobin|gb|b)[^a-z0-9]*types?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)','(?:as|ss)[^a-z0-9]*(?:ss|sc)','sickle?[^a-z0-9]*cells?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*','chromosom[a-z]*',
+  // Drug screens: a drug test, tramadol, codeine, opioid(s), marijuana, Indian hemp, toxicology, cotinine, an alcohol
+  // test or blood alcohol, Rohypnol, methamphetamine.
+  'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
+  'cotinine','alcohol[^a-z0-9]*test[a-z]*','blood[^a-z0-9]*alcohol','rohypnol','methamphetamines?',
+  // An alcohol level, and serum, plasma, urine or breath alcohol (Ola's call 4 for round 3), and since the review of round
+  // 3 an alcohol assay, screen or concentration; "Alcohol" alone and alcohol before a specimen ("Alcohol (serum)") are shown.
+  'alcohol[^a-z0-9]*(?:levels?|lvls?|assays?|screen[a-z]*|conc(?:entrations?)?)','(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
+  // Ola's calls for round 2 (#258, 7496653943), as in ehr-api (whose comments say what each hides and which near names
+  // stay shown): hepatitis and genotype one letter out; PT before urine; electrophoresis before Hb; HbS as a level,
+  // percentage or fraction, and Hb with marks between its letters before a genotype ("H.b SS"); ethanol as a test; the
+  // infant HIV PCR named by the baby or its age ("Baby PCR", "6-week PCR"). The review of round 2 added: electrophoresis
+  // of or for Hb and Hb by or on electrophoresis; ethanol with "lvl", "conc." or its specimen after it, and "S. ethanol";
+  // babies and the possessive ("Baby's PCR", "Infant's PCR"), the sixth week and the week first ("Week 6 PCR").
+  oneLetterTypos('hepatitis'),`${oneLetterTypos('genotype')}s?`,
+  'p[^a-z0-9]*t[^a-z0-9]*urine',
+  'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
+  'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+  // Ola's call 4 for round 3: "H.b" with no space between the H and the b ("Verified by H. BSc" is shown), and EtOH
+  // read as ethanol ("EtOH level", "Serum EtOH"; "EtOH" alone is shown, as "Ethanol" alone is).
+  'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)',
+  'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
+  'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
+  'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
+];
+export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+SENSITIVE_TEST_LIST.join('|')+')($|[^a-z0-9])';
+const PREGNANCY_WORDS=new Set<string>(SENSITIVE_PREGNANCY_FRAGMENTS);
+/** The same list without its pregnancy words, in the same order, for the reference range: ehr-api's string (both specs pin it). */
+export const SENSITIVE_RANGE_SQL_PATTERN = '(^|[^a-z0-9])(?:'+SENSITIVE_TEST_LIST.filter(fragment=>!PREGNANCY_WORDS.has(fragment)).join('|')
+  +')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[
   '75622-1','56888-1','7917-8','68961-2','20447-9','24467-3','5196-1','5195-3','16128-1','13955-0',
   '2106-3','21198-7','2119-6','2857-1','35741-8','1834-1','19176-1','2039-6','10334-1',
@@ -220,14 +369,53 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * mark is active on that version. Only results from a finished visit are read
  * (D-F: a completed encounter that is not an Imported paper records visit, a
  * request that is active, on hold or completed, and a route that did not end
- * wrong_patient or entered_in_error). A gated result (a sensitive test by the
- * list above, by name or LOINC code, or a critical result, both judged on the
- * last released version `v`) is read only while that version is marked
- * discussed; a mark changes only whether a gated result is read, never which
- * results are gated. `_discussed` tells ehr-api's policy so, which strips it.
- * Before 0179 is applied the gate function does not exist and this query
- * fails, so the patient chat treats Lab as unavailable (0179's release order).
- * The staff query is unchanged and keeps full access.
+ * wrong_patient or entered_in_error). A gated result is read only while that
+ * version is marked discussed; a mark changes only whether a gated result is
+ * read, never which results are gated. `_discussed` tells ehr-api's policy so,
+ * which strips it. Before 0179 is applied the gate function does not exist and
+ * this query fails, so the patient chat treats Lab as unavailable (0179's
+ * release order). The staff query is unchanged and keeps full access.
+ *
+ * A result is gated, judged on its last released version `v`, when it is a
+ * critical result (critical_candidate) or a sensitive test. A test is
+ * sensitive by its name, by a listed LOINC code, or (Ola's decision of 7 Dec
+ * 2026, #258, 7496653943; #426) by the result's own text: the text of its
+ * value for the released version, or its specimen type, matches the test
+ * list. So a vague or missed name cannot carry a result that names the
+ * disease ("Rapid test" with the value "HIV-1/2 antibodies: REACTIVE",
+ * "Infant PCR" on a DBS specimen). Since Ola's call 2 for round 2, the unit and
+ * the reference range of that value are read the same way: they reach the
+ * patient too and are free text (up to 80 and 240 characters, 0020), so a
+ * range that reads "Non-reactive (HIV-1/2)" gates the result. A version has
+ * one value (unique (result_id, version), 0020), so `v` is the row #426's
+ * `not exists` over the version's values read; a numeric value has no text,
+ * but may have a unit and a range. The whole test list is read in the value,
+ * the unit and the specimen, so a few ordinary words gate a result too ("P
+ * 24%" in a differential reads as p24, "Hb as expected" as Hb AS): the safe
+ * side, which Ola kept. Since Ola's call 2 for round 3 the range is read
+ * without the pregnancy words (SENSITIVE_RANGE_SQL_PATTERN), so an Hb, TSH or
+ * prolactin range with a pregnancy row ("Women (non-pregnant): 12-16 g/dL")
+ * does not gate the result; a range with HIV, hepatitis or any other word of
+ * the list still does. "Could not be determined" is shown since Ola's call 3
+ * for round 2. ehr-api's policy reads the same four fields again.
+ *
+ * A result of a test with no code is gated too (Ola's decision of the same
+ * day): a test ordered by name only (0166; both codes null), since no list can
+ * foresee every typo, local term or vague name. #426 kept it out of the
+ * patient's record chat until 0179's "Discussed with the patient" mark is
+ * live, and named 0179 as where the rule is relaxed. Only that path gives a
+ * requested test a null code: before 0166 code and code_system were NOT NULL
+ * (0018), and both writers copy the EHR request's pair (accept-ehr-order, and
+ * 0086's acceptance of a routed order). Lab imports, whose code may be null,
+ * are kept in other tables that no patient read touches.
+ *
+ * Ola's call when #426 met 0179 (#258, 8 Dec 2026): a result #426 holds back
+ * (by its name, its value's text, specimen, unit or range, or because it has
+ * no code) is released once a clinician marks it "Discussed with the
+ * patient", as a result with a sensitive name is. So each of #426's rules is a
+ * part of `gated`, not a filter of its own: a result that is not marked stays
+ * out for every one of them, exactly as #426 leaves it out, and a marked one
+ * is read with its fields whole. The critical-result gate is unchanged.
  *
  * The page is bounded (Ola's call S2): the gate runs for the page's
  * candidates only, never for every result of the patient. One statement takes
@@ -256,6 +444,10 @@ export const PATIENT_SELF_LAB_QUERY = `with page as materialized (select r.id,
  r.sort_key,rel.result_version released_version,
  (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
  or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
+ or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'
+ or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or t.code is null
  or v.abnormal_flag='critical_candidate') gated
  from (select r.id,r.current_version,r.execution_id,r.patient_id,r.facility_id,r.id::text sort_key from lab.results r
  where r.patient_id=$1 and r.id::text>$2 order by r.id::text) r
@@ -299,20 +491,18 @@ const FACILITY_ITEM_CODE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
  * clinician marks it "Discussed with the patient" (0179, D-B): a sensitive
  * test or a critical result (abnormal flag critical_candidate), judged on the
  * last released version. The test is read as ehr-api's isSensitiveTest reads
- * it under 0165's rule (#347, which releases before 0179; until it is merged
- * this tree's ehr-api also reads a facility test's UUID code against the
- * names, so it holds back a superset, the safe direction), so every result
- * either service holds back can be marked:
- * the name, then the code against the same names (a name-only test, 0166, has
- * both codes null, read as '', so its name alone decides), except a facility
- * test's UUID code under HID-FACILITY, which is never read as a name ("cd4a"
- * in a UUID is not CD4), and a listed LOINC code under LOINC. The list is the
- * patient query's, unchanged; the patient query itself reads the name and the
- * LOINC code only, and ehr-api's policy reads the code again.
+ * it under 0165's rule (#347, in this tree since release J), so the two
+ * services agree on names and codes: the name, then the code against the same
+ * names, except a facility test's UUID code under HID-FACILITY, which is never
+ * read as a name ("cd4a" in a UUID is not CD4), and a listed LOINC code under
+ * LOINC. A test with no code (0166's name-only path; a blank code counts as
+ * none, as ehr-api counts it) is sensitive too: #426 holds it back, and Ola's
+ * call of 8 Dec 2026 (#258) releases it with a mark, as a sensitive name is
+ * released. The list is the patient query's, unchanged.
  */
 export function isGatedLabResult(name:unknown,code:unknown,codeSystem:unknown,abnormalFlag:unknown):{sensitive:boolean;critical:boolean} {
   const facilityItemCode=text(codeSystem).trim().toUpperCase()==='HID-FACILITY'&&FACILITY_ITEM_CODE.test(text(code).trim());
-  const sensitive=SENSITIVE_TEST.test(text(name))||(!facilityItemCode&&SENSITIVE_TEST.test(text(code)))
+  const sensitive=text(code).trim()===''||SENSITIVE_TEST.test(text(name))||(!facilityItemCode&&SENSITIVE_TEST.test(text(code)))
     ||(LOINC_SYSTEM.test(text(codeSystem).trim())&&LOINC_CODES.has(text(code).trim()));
   return {sensitive,critical:abnormalFlag==='critical_candidate'};
 }
