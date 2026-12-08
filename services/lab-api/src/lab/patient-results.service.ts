@@ -317,8 +317,9 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // test or blood alcohol, Rohypnol, methamphetamine.
   'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
   'cotinine','alcohol[^a-z0-9]*test[a-z]*','blood[^a-z0-9]*alcohol','rohypnol','methamphetamines?',
-  // An alcohol level, and serum, plasma, urine or breath alcohol (Ola's call 4 for round 3; "Alcohol" alone is shown).
-  'alcohol[^a-z0-9]*(?:levels?|lvls?)','(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
+  // An alcohol level, and serum, plasma, urine or breath alcohol (Ola's call 4 for round 3), and since the review of round
+  // 3 an alcohol assay, screen or concentration; "Alcohol" alone and alcohol before a specimen ("Alcohol (serum)") are shown.
+  'alcohol[^a-z0-9]*(?:levels?|lvls?|assays?|screen[a-z]*|conc(?:entrations?)?)','(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
   // Ola's calls for round 2 (#258, 7496653943), as in ehr-api (whose comments say what each hides and which near names
   // stay shown): hepatitis and genotype one letter out; PT before urine; electrophoresis before Hb; HbS as a level,
   // percentage or fraction, and Hb with marks between its letters before a genotype ("H.b SS"); ethanol as a test; the

@@ -2251,9 +2251,12 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
 
   it('call 4: reads EtOH as ethanol, an alcohol level and serum alcohol; "EtOH" and "Alcohol" alone stay shown', () => {
     const hidden = ['EtOH level', 'Serum EtOH', 'S. EtOH', 'EtOH (serum)', 'Blood EtOH', 'EtOH lvl', 'EtOH test', 'Alcohol level', 'Alcohol levels',
-      'Serum alcohol', 'Plasma alcohol', 'Urine alcohol', 'Breath alcohol', 'Alcohol lvl', 'Ethyl alcohol level'];
+      'Serum alcohol', 'Plasma alcohol', 'Urine alcohol', 'Breath alcohol', 'Alcohol lvl', 'Ethyl alcohol level',
+      // The review of round 3: an alcohol assay, screen or concentration, as ethanol's test words.
+      'Alcohol screen', 'Alcohol screening', 'Alcohol assay', 'Alcohol concentration', 'Alcohol conc.', 'Blood alcohol concentration'];
     expect(hidden.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
-    for (const name of ['EtOH', 'Alcohol', 'Alcohol swab', 'Isopropyl alcohol', 'Fixed in 95% EtOH', 'Specimen in 70% EtOH', 'Methanol level'])
+    for (const name of ['EtOH', 'Alcohol', 'Alcohol swab', 'Isopropyl alcohol', 'Fixed in 95% EtOH', 'Specimen in 70% EtOH', 'Methanol level',
+      'Skin cleaned with alcohol; blood drawn', 'Alcohol-based hand rub', 'Alcohol (serum)'])
       expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
     // Test words only: a diagnosis is judged as before.
     expect(clean([diagnosis('Alcohol level raised on admission'), diagnosis('Serum alcohol 80 mg/dL, not intoxicated')])).toHaveLength(2);

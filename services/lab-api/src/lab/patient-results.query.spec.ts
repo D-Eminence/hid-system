@@ -21,9 +21,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('b1fb4c52e40497e266198802aec1efd2ed720b8c3fe61aa787dd47e7c8cb7e55');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('d70e785d42c198936f65adad798b67d7039f461d7c033ab9f1327cbdc41b3571');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0');
   });
 
   it('never gives the patient the correction reason', () => {

@@ -496,8 +496,11 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   'drugs?[^a-z0-9]*test[a-z]*', 'tramadol', 'codeine', 'opioids?', 'mari[jh]uana', 'indian[^a-z0-9]*hemp', 'toxicolog[a-z]*',
   'cotinine', 'alcohol[^a-z0-9]*test[a-z]*', 'blood[^a-z0-9]*alcohol', 'rohypnol', 'methamphetamines?',
   // An alcohol level (or "lvl"), and serum, plasma, urine or breath alcohol ("Alcohol level", "Serum alcohol", "Ethyl
-  // alcohol level"; Ola's call 4 for round 3). "Alcohol" alone and "Alcohol swab" are shown.
-  'alcohol[^a-z0-9]*(?:levels?|lvls?)', '(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
+  // alcohol level"; Ola's call 4 for round 3); since the review of round 3, an alcohol assay, screen or concentration
+  // (or "conc.") too, as ethanol's test words. "Alcohol" alone, "Alcohol swab" and "Isopropyl alcohol" are shown, and so
+  // is alcohol with a specimen after it ("Alcohol (serum)", "Alcohol, blood"): read so, "Skin cleaned with alcohol;
+  // blood drawn" would hide a result, a value too common to pay for a name nobody reported.
+  'alcohol[^a-z0-9]*(?:levels?|lvls?|assays?|screen[a-z]*|conc(?:entrations?)?)', '(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
   // Ola's calls for round 2 (#258, 7496653943): the names the review of the list above left out. Hepatitis and genotype
   // one letter out ("Epatitis B", "Hepaitis B", "Gentotype", "Genotpe"; oneLetterTypos, above): no ordinary word is one
   // letter from either, so "Hepatic", "Heparin", "Phenotype" and "Gentamicin level" are shown ("Genetic counselling"
