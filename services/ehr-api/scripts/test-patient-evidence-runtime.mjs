@@ -282,6 +282,23 @@ try {
       'A glued Determine kit name is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
       text_value='Determined reactive' where ${labResult}`),true,'"Determined" before a result is withheld');
+    // Ola's calls for round 3 (#258): the reference range is read without the pregnancy words (its own pattern), so an Hb
+    // range with a pregnancy row is shown, while a range with HIV in it, pregnancy row or not, is still withheld; the
+    // value keeps the whole list. "Determined" before any of the kit's results is the kit again (call 1); kogboogun split
+    // by a hyphen and an EtOH level are withheld (call 4).
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),
+      false,'A reference range with a pregnancy row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Adult: 12-16; pregnancy: > 11' where ${labResult}`),
+      false,'A reference range with a pregnancy row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='HIV negative (antenatal booking)' where ${labResult}`),
+      true,'A reference range with HIV in it is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),true,'A value with a pregnancy row is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined positive' where ${labResult}`),true,'"Determined positive" in a value is withheld');
+    for(const name of ['K\u00f2-gb\u00f3\u00f2g\u00f9n test','Arun kogbo ogun','EtOH level'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A split kogboogun or an EtOH level is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -310,6 +327,9 @@ try {
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     insert into ehr.diagnoses(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,code_system,code,display,clinical_status,verification_status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-condition','Synthetic condition','active','confirmed'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.diagnoses(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,code_system,code,display,clinical_status,verification_status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Cutar kanjamau','active','confirmed'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     insert into ehr.vitals(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,recorded_at,pulse_bpm)
     select id,patient_id,facility_id,created_by,created_by_membership_id,clock_timestamp(),80
@@ -340,6 +360,13 @@ try {
   assert.deepEqual(investigations,['Synthetic investigation'],'A sensitive name and a name-only test are left out by the patient query');
   snapshot=await evidence.snapshot(request);
   assert.deepEqual(snapshot.records.filter(r=>r.kind==='investigation').map(r=>r.title),['Synthetic investigation']);
+  // Ola's call 3 for round 3: a diagnosis typed "Cutar kanjamau" (HIV in Hausa) reaches the policy from the patient query
+  // and is withheld there, as the condition list now reads kanjamau.
+  const diagnoses=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-diagnosis',client=>
+    client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='diagnosis').map(r=>r.title);
+  assert.ok(diagnoses.includes('Cutar kanjamau'),'The patient query reads the kanjamau diagnosis');
+  assert.deepEqual(snapshot.records.filter(r=>r.kind==='diagnosis').map(r=>r.title).filter(t=>/kanjamau/i.test(t)),[],
+    'A kanjamau diagnosis is withheld');
   for(const kind of ['prescription','diagnosis','vital','investigation'])assert.ok(snapshot.records.some(r=>r.kind===kind),kind+' adapter available to restricted patient context');
   const denied=await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-forbidden-clinical-write',client=>
     client.query("update ehr.prescriptions set status='cancelled' where patient_id=$1",[a]));
@@ -377,7 +404,7 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});
