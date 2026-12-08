@@ -10,7 +10,7 @@ import { DatabaseService } from '../database/database.service';
 import { RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX, WITHDRAWAL_REASON_CODES, WITHDRAWAL_REASON_MAX,
   WITHDRAWAL_REASON_MIN, type ListResultDiscussionsQueryDto, type RecordResultDiscussionDto,
   type WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { isGatedLabResult } from './patient-results.service';
+import { isGatedLabResult, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
 
 /**
  * "Discussed with the patient" (patient chat part 2, migration 0179, owner
@@ -64,6 +64,40 @@ export type ResultDiscussionItem = LabResultDiscussionItem;
  * a patient with thousands of results (Ola's call S2; measured in 0179's header).
  */
 export const RESULT_DISCUSSION_PAGE_READ = 200;
+
+/**
+ * A result held back only by its own text is offered too (Ola's call 1 on the
+ * review of the merge with #426, (a); #258, 8 Dec 2026). For the page's rows
+ * that the test does not already make sensitive, one statement reads, in the
+ * list's own transaction and under the session's own read grant (row-level
+ * security: lab.context_allows, this facility and a direct-care read_records
+ * grant, the grant lab.list_result_discussions has just checked), the row's
+ * version's value text, unit and reference range and the result's specimen
+ * type, and answers for each row only whether #426's rules gate it: the
+ * value's text, unit and specimen against the test list, and the range against
+ * the list without its pregnancy words. Each part is written exactly as the
+ * patient query (PATIENT_SELF_LAB_QUERY's gated) writes it, on the same rows
+ * (the revision at the last released version, and the specimen of its
+ * execution, which 0020's key makes the result's own), so the list and the
+ * patient's gate agree; the text itself never leaves the database. Each step
+ * is a lookup by its key (limit 1). A local row is always found. A routed row's
+ * result is the performing facility's (a route joins two facilities, 0086's
+ * order_routes_distinct_facilities_ck), which the session cannot read, so it is
+ * not found and keeps the test-and-flag gate: such a result is offered for its
+ * own text at the performing facility, where it is a local row (Ola's call:
+ * what stays).
+ */
+export const RESULT_DISCUSSION_OWN_TEXT_QUERY = `select page.result_id,page.result_version,
+ (coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
+ or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'
+ or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}') own_text
+ from unnest($2::uuid[],$3::bigint[]) page(result_id,result_version)
+ join lateral(select v.execution_id,v.patient_id,v.facility_id,v.text_value,v.unit,v.reference_range from lab.result_revisions v
+ where v.result_id=page.result_id and v.version=page.result_version and v.patient_id=$1 limit 1) v on true
+ join lateral(select e.specimen_id from lab.test_executions e where e.id=v.execution_id
+ and e.patient_id=v.patient_id and e.facility_id=v.facility_id limit 1) e on true
+ join lateral(select s.specimen_type from lab.specimens s where s.id=e.specimen_id
+ and s.patient_id=v.patient_id and s.facility_id=v.facility_id limit 1) s on true`;
 
 const iso = (value: Date | string) => (value instanceof Date ? value : new Date(value)).toISOString();
 const unavailable = (cause?: unknown) => new DomainProblem(503, 'LAB_SERVICE_UNAVAILABLE',
@@ -121,7 +155,11 @@ export class ResultDiscussionsService {
    * page reads at most RESULT_DISCUSSION_PAGE_READ of the patient's results
    * after the cursor and keeps the gated ones; nextCursor is the last gated
    * row's release when more gated ones followed within what it read, else the
-   * last row read's release when the list goes on, else null.
+   * last row read's release when the list goes on, else null. A row is gated
+   * by its test or flag (isGatedLabResult), or, for a local row, by its own
+   * text (RESULT_DISCUSSION_OWN_TEXT_QUERY: one more statement for the page's
+   * rows its test does not already make sensitive), and then its gate says
+   * sensitive.
    */
   async list(request: HidRequest, patientId: string, query: ListResultDiscussionsQueryDto = {}): Promise<LabResultDiscussionList> {
     const context = this.context(request);
@@ -132,10 +170,12 @@ export class ResultDiscussionsService {
       const rows = (await client.query<ListRow>('select * from lab.list_result_discussions($1,$2,$3)',
         [patientId, cursor, RESULT_DISCUSSION_PAGE_READ + 1])).rows;
       const read = rows.slice(0, RESULT_DISCUSSION_PAGE_READ);
+      const named = read.map(row => isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag));
+      const ownText = await ownTextGated(client, patientId, read.filter((_row, i) => !named[i]!.sensitive));
       const results: LabResultDiscussionItem[] = [];
       let nextCursor: string | null = null, lastReturned: string | null = null;
-      for (const row of read) {
-        const gate = isGatedLabResult(row.test_name, row.test_code, row.test_code_system, row.abnormal_flag);
+      for (const [i, row] of read.entries()) {
+        const gate = ownText.has(versionKey(row)) ? { ...named[i]!, sensitive: true } : named[i]!;
         if (!gate.sensitive && !gate.critical) continue;
         if (results.length === limit) { nextCursor = lastReturned; break; }
         results.push(listItem(row, gate));
@@ -258,6 +298,21 @@ function discussionOf(row: ListRow): LabResultDiscussionEvent | null {
     return { state, eventNo, at, actorKind: 'system', byMembershipId: null, bySystem: row.discussion_by_system, reasonCode };
   }
   return null;
+}
+
+/** A row's result and version, the key RESULT_DISCUSSION_OWN_TEXT_QUERY answers on. */
+const versionKey = (row: { result_id: string; result_version: number | string }) => `${row.result_id}:${Number(row.result_version)}`;
+
+/**
+ * The rows #426's rules gate by their own text (RESULT_DISCUSSION_OWN_TEXT_QUERY),
+ * by versionKey, in one statement for the page's rows; none when there is no row
+ * to read.
+ */
+async function ownTextGated(client: PoolClient, patientId: string, rows: readonly ListRow[]): Promise<Set<string>> {
+  if (rows.length === 0) return new Set();
+  const found = (await client.query<{ result_id: string; result_version: number | string; own_text: boolean }>(
+    RESULT_DISCUSSION_OWN_TEXT_QUERY, [patientId, rows.map(row => row.result_id), rows.map(row => String(row.result_version))])).rows;
+  return new Set(found.filter(row => row.own_text === true).map(versionKey));
 }
 
 function listItem(row: ListRow, gate: { sensitive: boolean; critical: boolean }): LabResultDiscussionItem {

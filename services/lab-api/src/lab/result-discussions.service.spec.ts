@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { join } from 'node:path';
 import { LAB_RESULT_DISCUSSION_REASON_CODES } from '@hid/api-client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -6,7 +7,9 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import { ListResultDiscussionsQueryDto, RecordResultDiscussionDto, RESULT_DISCUSSION_PAGE_DEFAULT, RESULT_DISCUSSION_PAGE_MAX,
   WITHDRAWAL_REASON_CODES, WithdrawResultDiscussionDto } from './dto/result-discussion.dto';
-import { RESULT_DISCUSSION_PAGE_READ, ResultDiscussionsService, resultDiscussionProblem } from './result-discussions.service';
+import { isGatedLabResult, PATIENT_SELF_LAB_QUERY, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN } from './patient-results.service';
+import { RESULT_DISCUSSION_OWN_TEXT_QUERY, RESULT_DISCUSSION_PAGE_READ, ResultDiscussionsService,
+  resultDiscussionProblem } from './result-discussions.service';
 
 // Synthetic identifiers only.
 const PATIENT = '5a000000-0000-4000-8000-000000000001';
@@ -23,9 +26,16 @@ function staffRequest(headers: Record<string, string | undefined> = {}, actor: R
     header: (name: string) => all[name.toLowerCase()] } as never;
 }
 
-function setup(rows: unknown[] = [], error?: unknown) {
-  const query = jest.fn(async (sql: string) => {
+/** The own-text lookup's answer (RESULT_DISCUSSION_OWN_TEXT_QUERY): each row asked for, gated by its own text when its id is in ownText. */
+const ownTextAnswer = (values: unknown[] | undefined, ownText: readonly string[]) => {
+  const [, ids, versions] = values as [string, string[], string[]];
+  return ids.map((id, i) => ({ result_id: id, result_version: versions[i], own_text: ownText.includes(id) }));
+};
+
+function setup(rows: unknown[] = [], error?: unknown, ownText: readonly string[] = []) {
+  const query = jest.fn(async (sql: string, values?: unknown[]) => {
     if (error) throw error;
+    if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: ownTextAnswer(values, ownText) };
     return { rows: sql.includes('insert into audit') ? [] : rows };
   });
   const client = { query };
@@ -228,6 +238,7 @@ describe('Listing the results a clinician may mark', () => {
       // The database's paging: the rows after the cursor (null: from the start), at most the limit.
       const query = jest.fn(async (sql: string, values: unknown[]) => {
         if (sql.includes('insert into audit')) return { rows: [] };
+        if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: ownTextAnswer(values, []) };
         const [, cursor, limit] = values as [string, string | null, number];
         const from = cursor === null ? 0 : all.findIndex(row => row.release_id === cursor) + 1;
         return { rows: all.slice(from, from + limit) };
@@ -254,6 +265,7 @@ describe('Listing the results a clinician may mark', () => {
           .sort((a, b) => b.at - a.at || a.result_id.localeCompare(b.result_id));
         const query = jest.fn(async (sql: string, values: unknown[]) => {
           if (sql.includes('insert into audit')) return { rows: [] };
+          if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows: ownTextAnswer(values, []) };
           const [, cursor, limit] = values as [string, string | null, number];
           const key = releases.find(r => r.release_id === cursor);
           const after = cursor === null ? listed() : key ? listed().filter(r => r.at < key.at || (r.at === key.at && r.result_id > key.result_id)) : [];
@@ -300,6 +312,163 @@ describe('Listing the results a clinician may mark', () => {
       ['r-fbc', { codeSystem: null, code: null, name: 'Full blood count' }, { sensitive: true, critical: false }],
       ['r-own-cd4', { codeSystem: 'HID-FACILITY', code: facilityCode, name: 'CD4 count' }, { sensitive: true, critical: false }],
     ]);
+  });
+
+  // Ola's call 1 on the review of the merge with #426 (#258, 8 Dec 2026), (a): a result with an ordinary name whose value,
+  // unit, range or specimen names a sensitive test is held back from the patient until marked, so the list offers it.
+  describe('a result held back only by its own text (Ola\'s call 1 on the review of the merge, (a))', () => {
+    // The own-text parts of a statement as written: each `coalesce(<column>,'') ~* '<pattern>'` (no pattern has a quote).
+    const PART = /coalesce\((v\.text_value|v\.unit|v\.reference_range|s\.specimen_type),''\) ~\* '([^']*)'/g;
+    const parts = (sql: string) => [...sql.matchAll(PART)].map(([written, column, pattern]) => ({ written: written!, column: column!, pattern: pattern! }));
+    type Text = { text_value?: string | null; unit?: string | null; reference_range?: string | null; specimen_type?: string | null };
+    const FIELD: Record<string, keyof Text> = { 'v.text_value': 'text_value', 'v.unit': 'unit', 'v.reference_range': 'reference_range',
+      's.specimen_type': 'specimen_type' };
+    /** What a statement's own-text parts answer for a result's text, read as PostgreSQL's ~* reads them (the patterns mean the same in both). */
+    const ownTextOf = (sql: string, text: Text) => parts(sql).some(({ column, pattern }) => new RegExp(pattern, 'i').test(text[FIELD[column]!] ?? ''));
+    // ehr-api's policy itself, as discussion-suite-fixtures.spec.ts loads it: its gatedLabResult reads the same four fields.
+    const ehr = jest.requireActual(join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts')) as {
+      isSensitiveTest: (name: unknown) => boolean; SENSITIVE_RANGE_SQL_PATTERN: string };
+    const ehrRange = new RegExp(ehr.SENSITIVE_RANGE_SQL_PATTERN, 'i');
+    const ehrOwnText = (text: Text) => ehr.isSensitiveTest(text.text_value) || ehr.isSensitiveTest(text.specimen_type)
+      || ehr.isSensitiveTest(text.unit) || ehrRange.test(text.reference_range ?? '');
+
+    it('writes each part exactly as the patient query does, the range without the pregnancy words, and runs under the session', () => {
+      const own = parts(RESULT_DISCUSSION_OWN_TEXT_QUERY), patient = parts(PATIENT_SELF_LAB_QUERY);
+      expect(own.map(part => [part.column, part.pattern === SENSITIVE_RANGE_SQL_PATTERN ? 'range' : part.pattern === SENSITIVE_TEST_SQL_PATTERN
+        ? 'test' : 'other'])).toEqual([['v.text_value', 'test'], ['v.unit', 'test'], ['v.reference_range', 'range'], ['s.specimen_type', 'test']]);
+      expect(own.map(part => part.written)).toEqual(patient.map(part => part.written));
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).not.toContain(`coalesce(v.reference_range,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+      // The page's results at their listed versions, in one statement; the revision at that version, and its execution's specimen.
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).toContain(' from unnest($2::uuid[],$3::bigint[]) page(result_id,result_version)\n');
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).toContain(' where v.result_id=page.result_id and v.version=page.result_version and v.patient_id=$1 limit 1) v on true\n');
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).toContain(' from lab.test_executions e where e.id=v.execution_id\n');
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).toContain(' from lab.specimens s where s.id=e.specimen_id\n');
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY.match(/ limit 1\) (?:v|e|s) on true/g)).toHaveLength(3);
+      // Under the session's own read grant: tables only (row-level security), no function that could read past it, and no setting.
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY.match(/\blab\.[a-z_]+/g)).toEqual(['lab.result_revisions', 'lab.test_executions', 'lab.specimens']);
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY).not.toMatch(/\blab\.[a-z_]+\(|set_config|set (?:local )?role|security definer/i);
+      // Only the answer leaves the database, never the text.
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY.startsWith('select page.result_id,page.result_version,\n (')).toBe(true);
+      expect(RESULT_DISCUSSION_OWN_TEXT_QUERY.slice(0, RESULT_DISCUSSION_OWN_TEXT_QUERY.indexOf(') own_text\n'))).not.toMatch(/,v\.|,s\./);
+    });
+
+    // #426's own-text cases (the runtime check's, in PostgreSQL), each with whether the patient's page holds the result back.
+    const CASES: [Text, boolean][] = [
+      [{ text_value: 'HIV-1/2 antibodies: REACTIVE' }, true],
+      [{ text_value: 'Malaria parasite seen (++)' }, false],
+      [{ specimen_type: 'DBS' }, true],
+      [{ specimen_type: 'Dried blood spot' }, true],
+      [{ text_value: 'Hb SC' }, true],
+      [{ unit: 'HIV-1 RNA copies/mL' }, true],
+      [{ reference_range: 'Non-reactive (HIV-1/2)' }, true],
+      [{ unit: 'x10^9/L', reference_range: 'Male 13-17, female 12-15' }, false],
+      [{ text_value: 'Blood group could not be determined' }, false],
+      [{ text_value: 'Determined reactive' }, true],
+      [{ reference_range: 'Women (non-pregnant): 12-16 g/dL' }, false],
+      [{ reference_range: 'Adult: 12-16; pregnancy: > 11' }, false],
+      [{ reference_range: 'HIV negative (antenatal booking)' }, true],
+      [{ text_value: 'Women (non-pregnant): 12-16 g/dL' }, true],
+      [{ text_value: 'Determined positive' }, true],
+      [{ reference_range: 'Antenatal booking: 11.0 or more' }, false],
+      [{ reference_range: 'Antenatal screen: non-reactive' }, true],
+      [{ reference_range: 'Pregnancy test: negative' }, true],
+      [{ text_value: 'Determined result: positive' }, true],
+      [{ text_value: null, unit: 'g/dL', reference_range: null, specimen_type: 'blood' }, false],
+    ];
+
+    it.each(CASES)('agrees with the patient query and ehr-api\'s policy on %j', (text, heldBack) => {
+      expect([ownTextOf(RESULT_DISCUSSION_OWN_TEXT_QUERY, text), ownTextOf(PATIENT_SELF_LAB_QUERY, text), ehrOwnText(text)])
+        .toEqual([heldBack, heldBack, heldBack]);
+    });
+
+    it('lists an ordinary-named result whose value, unit, range or specimen names a sensitive test, and leaves ordinary ones out', async () => {
+      const blood = { text_value: null, unit: 'g/dL', reference_range: 'Male 13-17, female 12-15', specimen_type: 'blood' };
+      // Each local row's text, as the session reads it; a routed row has none here (the Lab runtime cannot read the
+      // performing facility's result), so the lookup does not find it.
+      const local: Record<string, Text> = {
+        'r-hb': blood,
+        'r-value': { ...blood, text_value: 'HIV-1/2 antibodies: REACTIVE', unit: null, reference_range: null },
+        'r-unit': { ...blood, unit: 'HIV-1 RNA copies/mL' },
+        'r-range': { ...blood, reference_range: 'Non-reactive (HIV-1/2)' },
+        'r-specimen': { ...blood, specimen_type: 'DBS' },
+        'r-pregnancy-range': { ...blood, reference_range: 'Women (non-pregnant): 12-16 g/dL' },
+        'r-k': blood,
+        'r-k-text': { ...blood, text_value: 'Determined reactive', unit: null },
+        'r-hiv': { ...blood, text_value: 'Reactive', unit: null },
+      };
+      const row = (result_id: string, test_name: string, abnormal_flag = 'normal', version = '2') => ({ ...base, result_id, result_version: version,
+        release_id: `rel-${result_id}`, test_code: test_name === 'HIV 1+2 Ab/Ag' ? '75622-1' : '718-7', test_name, abnormal_flag });
+      const rows = [row('r-hb', 'Haemoglobin'), row('r-value', 'Rapid test'), row('r-unit', 'Quantitative PCR'), row('r-range', 'Antibody screen'),
+        row('r-specimen', 'PCR'), row('r-pregnancy-range', 'Haemoglobin'), row('r-k', 'Potassium', 'critical_candidate', '1'),
+        row('r-k-text', 'Rapid test', 'critical_candidate'), row('r-routed', 'Routed Test 7'), row('r-hiv', 'HIV 1+2 Ab/Ag')];
+      // Every name is ordinary to the list's test-and-flag gate but the last.
+      expect(rows.map(r => isGatedLabResult(r.test_name, r.test_code, r.test_code_system, 'normal').sensitive))
+        .toEqual([...Array(rows.length - 1).fill(false), true]);
+      const query = jest.fn(async (sql: string, values: unknown[]) => {
+        if (sql.includes('insert into audit')) return { rows: [] };
+        if (sql !== RESULT_DISCUSSION_OWN_TEXT_QUERY) return { rows };
+        // The database's answer: the statement's own parts, as written, over each row it can read at the version asked.
+        const [patient, ids, versions] = values as [string, string[], string[]];
+        expect(patient).toBe(PATIENT);
+        return { rows: ids.flatMap((id, i) => local[id] ? [{ result_id: id, result_version: versions[i], own_text: ownTextOf(sql, local[id]!) }] : []) };
+      });
+      const audit = { recordWithClient: jest.fn(async () => undefined), record: jest.fn(async () => undefined),
+        recordRequestedPatient: jest.fn(async () => undefined) };
+      const service = new ResultDiscussionsService({ withTransaction: async (_c: unknown, work: (c: unknown) => unknown) => work({ query }) } as never,
+        audit as never);
+      const { results, nextCursor } = await service.list(staffRequest(), PATIENT);
+      expect(results.map(r => [r.resultId, r.gate])).toEqual([
+        ['r-value', { sensitive: true, critical: false }],
+        ['r-unit', { sensitive: true, critical: false }],
+        ['r-range', { sensitive: true, critical: false }],
+        ['r-specimen', { sensitive: true, critical: false }],
+        ['r-k', { sensitive: false, critical: true }],
+        ['r-k-text', { sensitive: true, critical: true }],
+        ['r-hiv', { sensitive: true, critical: false }],
+      ]);
+      expect(nextCursor).toBeNull();
+      // Two statements in the list's transaction: the page, then one lookup of every row its test does not make sensitive
+      // (not r-hiv), at the version the page shows.
+      const statements = query.mock.calls.filter(([sql]) => !sql.includes('insert into audit'));
+      expect(statements.map(([sql]) => sql === RESULT_DISCUSSION_OWN_TEXT_QUERY)).toEqual([false, true]);
+      expect(statements[1]![1]).toEqual([PATIENT, rows.slice(0, -1).map(r => r.result_id), rows.slice(0, -1).map(r => r.result_version)]);
+      // The list item carries the test and the gate, never the text that gated it.
+      expect(JSON.stringify(results)).not.toMatch(/REACTIVE|copies|Non-reactive|DBS|Women/);
+      expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        details: { recordCount: 7, readCount: 10, limit: RESULT_DISCUSSION_PAGE_DEFAULT, nextPage: false } }));
+    });
+
+    it('keys the answer on the result and the version the page shows, and asks nothing when every row is already sensitive', async () => {
+      // The answer for another version of the result gates nothing.
+      const s = setup([{ ...base, result_id: 'r-1', release_id: 'rel-1', result_version: '3', test_code: '718-7', test_name: 'Rapid test',
+        abnormal_flag: 'normal' }]);
+      s.query.mockImplementation(async (sql: string) => ({ rows: sql === RESULT_DISCUSSION_OWN_TEXT_QUERY
+        ? [{ result_id: 'r-1', result_version: '2', own_text: true }] : sql.includes('insert into audit') ? [] : [
+          { ...base, result_id: 'r-1', release_id: 'rel-1', result_version: '3', test_code: '718-7', test_name: 'Rapid test', abnormal_flag: 'normal' }] }));
+      expect((await s.service.list(staffRequest(), PATIENT)).results).toEqual([]);
+      const t = setup([{ ...base, result_id: 'r-1', release_id: 'rel-1', result_version: 3, test_code: '718-7', test_name: 'Rapid test',
+        abnormal_flag: 'normal' }], undefined, ['r-1']);
+      expect((await t.service.list(staffRequest(), PATIENT)).results.map(r => [r.resultId, r.resultVersion, r.gate]))
+        .toEqual([['r-1', 3, { sensitive: true, critical: false }]]);
+      const u = setup([{ ...base, result_id: 'r-hiv', release_id: 'rel-hiv', test_code: '75622-1', test_name: 'HIV 1+2 Ab/Ag', abnormal_flag: 'normal' }]);
+      await u.service.list(staffRequest(), PATIENT);
+      expect(u.query.mock.calls.some(([sql]) => sql === RESULT_DISCUSSION_OWN_TEXT_QUERY)).toBe(false);
+      const empty = setup([]);
+      await expect(empty.service.list(staffRequest(), PATIENT)).resolves.toEqual({ results: [], nextCursor: null });
+      expect(empty.query.mock.calls.some(([sql]) => sql === RESULT_DISCUSSION_OWN_TEXT_QUERY)).toBe(false);
+    });
+
+    it('answers a lookup the session cannot make as the list\'s refusal, audited after the rollback', async () => {
+      const s = setup([{ ...base, result_id: 'r-1', release_id: 'rel-1', test_code: '718-7', test_name: 'Rapid test', abnormal_flag: 'normal' }]);
+      s.query.mockImplementation(async (sql: string) => {
+        if (sql === RESULT_DISCUSSION_OWN_TEXT_QUERY) throw Object.assign(new Error('permission denied for table specimens'), { code: '42501' });
+        return { rows: sql.includes('insert into audit') ? [] : [{ ...base, result_id: 'r-1', release_id: 'rel-1', test_code: '718-7',
+          test_name: 'Rapid test', abnormal_flag: 'normal' }] };
+      });
+      await expect(s.service.list(staffRequest(), PATIENT)).rejects.toMatchObject({ status: 503, code: 'LAB_SERVICE_UNAVAILABLE' });
+      expect(s.audit.recordWithClient).not.toHaveBeenCalled();
+      expect(s.audit.recordRequestedPatient).toHaveBeenCalledWith(expect.objectContaining({ action: 'lab.result.discussion.list', outcome: 'failure' }));
+    });
   });
 
   describe('who wrote the latest event (0179\'s actor_kind)', () => {

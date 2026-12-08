@@ -14649,11 +14649,18 @@ call S2):
   item's UUID) is gated by its name only; its UUID is never read as a test
   name.
 - The list's gate reads the test (name and codes) and the flag that
-  `lab.list_result_discussions` returns. A result held back from the
-  patient only by its own text (#426: its value's text, unit, reference
-  range or specimen) is not offered here, though a mark on it, sent by its
-  id and version, releases it like any other (the open question in
-  #404's body, "Questions for Ola").
+  `lab.list_result_discussions` returns and, for the facility's own
+  results, the result's own text as the patient's gate reads it (#426;
+  Ola's call 1 on the review of #404's merge with #426, 8 Dec 2026): a
+  result whose value's text, unit or specimen names a sensitive test, or
+  whose reference range does (read without the pregnancy words), is listed
+  with `gate.sensitive` `true` whatever its test's name. lab-api reads this
+  in one more statement for the page, under the clinician's own read grant,
+  and the answer carries the gate only, never the text. A routed result's
+  own text is the performing facility's, which the ordering facility's
+  session cannot read: there it is listed by its test and flag only, it is
+  offered for its text at the performing facility, and a mark on it, sent
+  by its id and version, releases it like any other.
 - `discussion`: the latest event on that version, or `null` when there is
   none. A clinician's (`actorKind` `staff`) names the member who wrote it in
   `byMembershipId`. One written by 0179's owner-signed undo (`actorKind`

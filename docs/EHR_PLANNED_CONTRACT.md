@@ -5120,7 +5120,7 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 
 - 0166 (#346, names only): a name-only test has no code, so its result is held back whatever its name (#426) until marked.
 - 0165 (#347): its sensitive-test list, widened by #426, is the one the mark lets through; 0179 changes no list. It is in this tree since release J, so the two services read a test's code alike and "R.V.S." and other dotted initialisms are gated by name. `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until Ola's conditions on #258 are met.
-- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list's gate reads only the test and the flag `lab.list_result_discussions` returns, so a result held back only by its own text is not offered for a mark in the list (#404's "Questions for Ola").
+- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list reads each of the facility's own results' text as the patient's gate does, so a result held back only by its own text is offered for a mark (Ola's call 1 on the review of #404's merge with #426, 8 Dec 2026); a routed result's own text is offered at the performing facility, whose result it is.
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4); should the patient chat stay off in production until 0179 ships (6).
 

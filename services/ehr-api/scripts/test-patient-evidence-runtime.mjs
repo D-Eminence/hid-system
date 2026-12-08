@@ -553,6 +553,60 @@ try {
       assert.equal(await withheldIf(change),true,`Unmarked, ${why} is withheld`);
       assert.equal(await releasedOnceMarked(change),true,`Marked discussed, ${why} reaches the patient (Ola's call of 8 Dec 2026)`);
     }
+    // Ola's call 1 on the review of the merge (#258, 8 Dec 2026), (a): the clinician's list offers a result held back only
+    // by its own text. lab-api's own list (ResultDiscussionsService) is read by the fixture's clinician at the result's
+    // facility, in the same rolled-back transaction as the change, as the restricted Lab login (set as its role, so its
+    // grants and row-level security apply) with the settings lab-api's DatabaseService sets. On each case the list offers
+    // the result, gated sensitive, exactly when the patient's page (readPatientLabPage, above) holds it back.
+    const fixtureFacility='10000000-0000-4000-8000-000000000002';
+    const fixtureClinician={correlationId:'synthetic-own-text-list',facilityId:fixtureFacility,method:'GET',
+      actor:{kind:'staff',id:'30000000-0000-4000-8000-000000000001',subject:'staff:test-clinician',accountId:'20000000-0000-4000-8000-000000000001',
+        sessionId:randomUUID(),roles:['doctor'],permissions:['lab.result.released.read'],facilityIds:[fixtureFacility],facilities:[],
+        facility:{id:fixtureFacility,membershipId:'40000000-0000-4000-8000-000000000001',organizationId:'10000000-0000-4000-8000-000000000001'},
+        authenticationMethod:'local'},
+      header:name=>({'x-purpose-of-use':'direct-care',cookie:'synthetic-own-text-cookie'})[name.toLowerCase()]};
+    const listedIf=async change=>{await admin.query('begin');
+      try {await admin.query("set local session_replication_role=replica");await admin.query(change);
+        const list=new ResultDiscussionsService({withTransaction:async(context,work)=>{
+          await admin.query('set local role lab_evidence_test');
+          await admin.query(`select set_config('app.actor_subject',$1,true),set_config('app.facility_id',$2,true),set_config('app.correlation_id',$3,true),
+            set_config('app.membership_id',$4,true),set_config('app.purpose_of_use',$5,true),set_config('app.own_facility_work','0133',true)`,
+            [context.actor.subject,context.facilityId,context.correlationId,context.membershipId,context.purposeOfUse]);
+          return work(admin);}},{recordWithClient:async()=>undefined,record:async()=>undefined,recordRequestedPatient:async()=>undefined});
+        const page=await list.list(fixtureClinician,labPatient,{});
+        assert.equal((await admin.query('select current_user u')).rows[0].u,'lab_evidence_test','The list was read as the restricted Lab login');
+        return page.results.filter(r=>r.resultId===labResult).map(r=>r.gate);}
+      finally {await admin.query('rollback');}};
+    for(const [change,heldBack,why] of [
+      ['select 1',false,'an ordinary coded result'],
+      [`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,text_value='HIV-1/2 antibodies: REACTIVE' where ${labRevision}`,
+        true,'a value that names the test'],
+      [`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,text_value='Malaria parasite seen (++)' where ${labRevision}`,
+        false,'an ordinary text value'],
+      ["update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'",true,'a dried blood spot specimen'],
+      ["update lab.specimens set specimen_type='Dried blood spot' where id='f1000000-0000-4000-8000-000000000005'",true,'a dried blood spot written out'],
+      [`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labRevision}`,true,'a unit that names the test'],
+      [`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labRevision}`,true,'a range that names the test'],
+      [`update lab.result_revisions set unit='x10^9/L',reference_range='Male 13-17, female 12-15' where ${labRevision}`,false,
+        'an ordinary unit and range'],
+      [`update lab.result_revisions set reference_range='Women (non-pregnant): 12-16 g/dL' where ${labRevision}`,false,'a range with a pregnancy row'],
+      [`update lab.result_revisions set reference_range='Adult: 12-16; pregnancy: > 11' where ${labRevision}`,false,'a range with a pregnancy row'],
+      [`update lab.result_revisions set reference_range='Antenatal booking: 11.0 or more' where ${labRevision}`,false,'a range with a booking row'],
+      [`update lab.result_revisions set reference_range='Antenatal screen: non-reactive' where ${labRevision}`,true,'a range naming the antenatal panel'],
+      [`update lab.result_revisions set reference_range='Pregnancy test: negative' where ${labRevision}`,true,'a range naming the pregnancy test'],
+      [`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,text_value='Women (non-pregnant): 12-16 g/dL' where ${labRevision}`,
+        true,'a value with a pregnancy row'],
+      [`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,text_value='Determined result: positive' where ${labRevision}`,
+        true,'"Determined result: positive" in a value'],
+      [`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`,true,'a sensitive name (the list read it before)'],
+    ]) {
+      const withheld=await withheldIf(change),listed=await listedIf(change);
+      assert.equal(withheld,heldBack,`The patient's page ${heldBack?'holds back':'shows'} ${why}`);
+      assert.deepEqual(listed,heldBack?[{sensitive:true,critical:false}]:[],
+        `The clinician's list ${heldBack?'offers':'leaves out'} ${why}, as the patient's page ${heldBack?'holds it back':'shows it'}`);
+    }
+    assert.deepEqual(await listedIf(`update lab.result_revisions set abnormal_flag='critical_candidate',unit='HIV-1 RNA copies/mL' where ${labRevision}`),
+      [{sensitive:true,critical:true}],'A critical result whose unit names the test is listed as both');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -663,7 +717,8 @@ try {
       'staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld',
       'Lab results withheld by value text, specimen, unit, reference range, name and no code until marked discussed',
       'a result #426 holds back released once marked discussed','reference ranges read without the pregnancy words',
-      'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
+      'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld',
+      'the clinician\'s list offers a result held back only by its own text, exactly when the patient\'s page holds it back'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});

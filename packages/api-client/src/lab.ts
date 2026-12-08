@@ -137,7 +137,8 @@ export type LabResultDiscussionEvent =
 
 /**
  * One sensitive or critical result the clinician may mark, at its last released version. `gate.sensitive` is true for a
- * sensitive test by name or code, and for a test with no code (0166's name-only path; #426).
+ * sensitive test by name or code, for a test with no code (0166's name-only path; #426), and for the facility's own result
+ * whose value's text, unit, reference range or specimen names a sensitive test (#426; Ola's call of 8 Dec 2026, (a)).
  */
 export interface LabResultDiscussionItem {
   resultId: string;
