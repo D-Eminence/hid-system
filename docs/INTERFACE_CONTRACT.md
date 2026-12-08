@@ -7995,7 +7995,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
   the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:686,741-780,831-835,869-870`).
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:719,774-813,864-868,902-903`).
   Both code checks below run for every code system containing "ICD",
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
@@ -8135,7 +8135,7 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:84-508,690-716`),
+  the code text against its word list (`patient-evidence.policy.ts:84-541,723-749`),
   and the database filter checks the name only
   (`patient-evidence.query.ts:126-130`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
@@ -8150,10 +8150,15 @@ note names three of them (malaria smear, Widal, genotype).
   "Kò-gbóògùn" split, "EtOH level", "Alcohol level" and "Serum alcohol";
   `EHR_PLANNED_CONTRACT.md`, 0165, "Privacy gate"). The Determine kit is
   read as a whole word or run on into anything but "determined",
-  "determinedly" and "determines", and "Determined" before any of its
-  results or a test word is the kit ("Determined positive", "Determined
-  1/2"), so "Not determined" is shown and "DetermineHepB" and "Determined
-  reactive" are not. A diagnosis typed "Kanjamau" or "Kògbóògùn" is left
+  "determinedly" and "determines", and "Determined" before one of its
+  results (positive, negative, reactive, invalid, indeterminate, P, N, R,
+  NR, "+", its lines; "result" or the first test or line may come
+  between) or one of its test words (1/2, I/II, test, kit, RDT, rapid,
+  screening, Ag/Ab, Combo, TP, Early Detect, finger prick, strip,
+  cassette, 4th gen) is the kit ("Determined positive", "Determined
+  result: R", "Determined 1/2", "Determined Ag/Ab Combo"), so "Not
+  determined" is shown and "DetermineHepB" and "Determined reactive" are
+  not. A diagnosis typed "Kanjamau" or "Kògbóògùn" is left
   out of the record chat too. A released result is also left out when its
   value's text, its unit, its reference range or its specimen type matches
   the list (lab-api's patient query and the chat's second layer), so a
@@ -8161,7 +8166,10 @@ note names three of them (malaria smear, Widal, genotype).
   REACTIVE", or with the reference range "Non-reactive (HIV-1/2)", is not
   shown. The reference range is read without the list's pregnancy words
   (Ola's call 2 for round 3), so an Hb, TSH or prolactin result whose
-  range has a pregnancy row ("Women (non-pregnant): 12-16 g/dL") is shown.
+  range has a pregnancy row ("Women (non-pregnant): 12-16 g/dL",
+  "Antenatal booking: 11.0 or more") is shown; a range that names the
+  antenatal panel or the pregnancy test ("Antenatal screen:
+  non-reactive", "Pregnancy test: negative") is not.
   And a request or
   result with no code (0166's name-only path)
   is kept out of the patient's record chat, whatever its name, until
@@ -8246,8 +8254,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:509-529,712-716`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:686,741-780,831-835,869-870`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:542-562,745-749`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
