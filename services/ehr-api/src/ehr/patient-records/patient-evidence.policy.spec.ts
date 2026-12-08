@@ -1804,7 +1804,7 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
     specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
     unit: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[] } } = JSON.parse(
+    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[]; hcgCutOffShownForOla: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // A coded, ordinary name: only the value, the specimen, the unit or the reference range can hide it.
   const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test', unit: string | null = null,
@@ -1849,6 +1849,13 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
   it.each(checks.referenceRange.pregnancyWordsOnlyShown)('shows a result whose reference range reads %j: its only words are pregnancy words',
     (range) => {
       expect([range, isSensitiveTest(range), clean([numeric('g/dL', range)]).length]).toEqual([range, true, 1]);
+    });
+
+  // The review of round 3: hCG's own cut-off written with pregnancy words alone is shown too, as a prolactin row is, since
+  // no word tells the two apart. Pinned so, for Ola to decide; a range that names the test is hidden (referenceRange.hidden).
+  it.each(checks.referenceRange.hcgCutOffShownForOla)('shows a result whose reference range reads %j, hCG\'s own cut-off: for Ola to decide',
+    (range) => {
+      expect([range, isSensitiveTest(range), clean([numeric('mIU/mL', range)]).length]).toEqual([range, true, 1]);
     });
 
   it('reads the whole list in a unit, so a pregnancy word there still hides the result: the safe side', () => {
@@ -2158,6 +2165,10 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(clean(ranges.map(range => lab(null, 'g/dL', range)))).toEqual([]);
     expect(clean(['Antenatal booking: 11.0 or more', 'ANC booking: Hb 11.0 or more', 'Antenatal booking visit: Hb 11.0 g/dL or more']
       .map(range => lab(null, 'g/dL', range)))).toHaveLength(3);
+    // A range that names the pregnancy test hides the result: "pregnancy test" is a test word, not a pregnancy word.
+    expect(clean(['Pregnancy test: negative', 'Urine pregnancy test: negative', 'Preg test: neg', 'Pregtest: negative']
+      .map(range => lab(null, 'mIU/mL', range)))).toEqual([]);
+    expect(['Pregtest', 'PregTest (urine)', 'Pregnancy-test'].filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
     // As a test's name and a diagnosis, the two read what the one fragment read.
     const old = new RegExp(`(?<![a-z0-9])${booking.slice(0, -'booking'.length)}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)(?![a-z0-9])`, 'i');
     for (const name of [...ranges, 'Antenatal booking', 'ANC booking bloods', 'Bookingbloods', 'Antenatal care panel', 'Antenatal clinic', 'Booking'])

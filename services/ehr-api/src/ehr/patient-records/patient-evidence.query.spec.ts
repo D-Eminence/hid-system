@@ -36,9 +36,9 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
   });
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('ba852c2c8b9c91a52c3e515ecec7f63d1aed03124a38ca64344a8aefe27462de');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('644ebbd906c7bea78fbd7b55fa2e2d967b670a2576e38983a79a7a47d6f2fac1');
     // The same list without its pregnancy words, for a lab result's reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('5236779d34d1dcf3b3d77f549e32a6c203e9283002295afdb4c0e158b685394d');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('9aab0db1de33c8cfff5d85917a3dd2396950a9ea4eb0f6ed021905aa4ac407f9');
   });
 
   it('refuses an unknown audience', () => {

@@ -121,7 +121,9 @@ const ANTENATAL='(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[
  * reads them as before; a reference range is read without them (SENSITIVE_RANGE_SQL_PATTERN), so a pregnancy row in an
  * Hb, TSH or prolactin range no longer leaves the result out, while HIV, hepatitis and the list's other words in a range
  * still do. The antenatal panel (it includes the HIV, hepatitis B and syphilis tests; the review of round 3) and the
- * names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are not in the group.
+ * names of the pregnancy tests ("pregnancy test" itself, below; hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are
+ * not in the group, so a range that names one still leaves the result out. hCG's own cut-off written with pregnancy
+ * words alone ("Not pregnant: < 5 mIU/mL") is shown, as a prolactin row is: Ola is to decide on it.
  */
 export const SENSITIVE_PREGNANCY_FRAGMENTS=[`${ANTENATAL}booking`,'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
 const [ANTENATAL_BOOKING,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
@@ -260,6 +262,9 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // moles, serum or plasma), a lithium carbonate level, "Li level" and "Serum Li" (Ola's fifth list: "Plasma (lithium
   // heparin)", a tube, is shown, and so are "Serum lithium" and "Lithium" alone, misses Ola accepts); and clozapine levels.
   ...PREGNANCY_TEST_WORDS,'(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  // The pregnancy test by name ("Pregnancy test", "Preg test", "Pregtest"): not a pregnancy word, so a reference range
+  // that names the test leaves the result out (the review of round 3).
+  '(?:preg(?:nan[a-z]*)?|pr[ae]g?n?[ae]n?cy[a-z]*)[^a-z0-9]*tests?',
   'lam','paps',
   'sickl(?:ing|edex)(?:[^a-z0-9]*(?:preps?|tests?))?','sickl[a-z]*[^a-z0-9]*(?:cell[^a-z0-9]*)?(?:tests?|screen[a-z]*|status)',
   '(?:sickl[a-z]*|h(?:a?emoglobin|gb|b)[^a-z0-9]*s)(?:[^a-z0-9]+[a-z]+){0,5}[^a-z0-9]*solubility',

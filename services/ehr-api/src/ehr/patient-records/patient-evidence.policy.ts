@@ -156,11 +156,14 @@ const ANTENATAL = '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?
  * (SENSITIVE_RANGE_SQL_PATTERN, below; Ola's call 2 for round 3, #258, 8 Dec 2026): a pregnancy row in a facility's
  * Hb, TSH or prolactin range ("Women (non-pregnant): 12-16 g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L",
  * "Antenatal booking: 11.0 or more") no longer hides the whole result, while HIV, hepatitis and the list's other words
- * in a range still do. The antenatal panel is not in this group (the review of round 3): it includes the HIV, hepatitis
- * B and syphilis tests, so a range that names it ("Antenatal screen: non-reactive", "Booking bloods: negative") still
- * hides the result. Nor are the names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, the triple and
- * quadruple tests, PAPP-A).
- * lab-api's copy has the same group, letter for letter.
+ * in a range still do. The review of round 3 found what the group must leave out. The antenatal panel includes the HIV,
+ * hepatitis B and syphilis tests, so a range that names it ("Antenatal screen: non-reactive", "Booking bloods:
+ * negative") still hides the result. A range that names the pregnancy test hides it too: "pregnancy test" ("Pregnancy
+ * test: negative", "Urine pregnancy test: negative", "Preg test: neg"; the test-only list below), hCG, UPT, QhCG,
+ * Gravindex, urine PT, NIPT, the triple and quadruple tests and PAPP-A are not in the group. hCG's own cut-off written
+ * with pregnancy words alone ("Not pregnant: < 5 mIU/mL", "Negative (not pregnant)") is shown, as a prolactin row
+ * ("Non-pregnant: < 25 ng/mL") is: no word tells the two apart, and Ola is to decide on it. lab-api's copy has the same
+ * group, letter for letter.
  */
 export const SENSITIVE_PREGNANCY_FRAGMENTS = [`${ANTENATAL}booking`, 'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
 const [ANTENATAL_BOOKING, ...PREGNANCY_TEST_WORDS] = SENSITIVE_PREGNANCY_FRAGMENTS;
@@ -379,6 +382,11 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // "preg", pregnan... and the misspellings are pregnancy words (SENSITIVE_PREGNANCY_FRAGMENTS, above), not read in a
   // reference range.
   ...PREGNANCY_TEST_WORDS, '(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  // The pregnancy test by name: "preg", pregnan... or a misspelling, then test ("Pregnancy test", "Preg test", "Urine
+  // pregnancy test", "Pregtest"). It is not a pregnancy word, so a reference range that names the test hides the result
+  // ("Pregnancy test: negative"; the review of round 3). The test pattern read these names already, but for "preg" run
+  // on into "test" ("Pregtest"), now hidden too.
+  '(?:preg(?:nan[a-z]*)?|pr[ae]g?n?[ae]n?cy[a-z]*)[^a-z0-9]*tests?',
   // LAM alone, as a test name, is the urine TB LAM test of advanced HIV disease. In a diagnosis it means other things
   // (the lactational amenorrhoea method of family planning), so it is a test word only. So is "Paps" alone ("PAPs"): in
   // a diagnosis it can be primary antiphospholipid syndrome or the pulmonary artery pressures. "Pap" alone is in the

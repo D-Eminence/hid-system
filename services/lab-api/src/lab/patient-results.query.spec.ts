@@ -21,9 +21,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('ba852c2c8b9c91a52c3e515ecec7f63d1aed03124a38ca64344a8aefe27462de');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('644ebbd906c7bea78fbd7b55fa2e2d967b670a2576e38983a79a7a47d6f2fac1');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('5236779d34d1dcf3b3d77f549e32a6c203e9283002295afdb4c0e158b685394d');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('9aab0db1de33c8cfff5d85917a3dd2396950a9ea4eb0f6ed021905aa4ac407f9');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -637,7 +637,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
     specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
     unit: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[] } } = JSON.parse(
+    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[]; hcgCutOffShownForOla: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
   it('leaves a result out when any value of its released version has text, a unit or a range that matches, whatever its name', () => {
@@ -675,6 +675,12 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
   });
 
+  // The review of round 3: hCG's own cut-off written with pregnancy words alone keeps the result too, as a prolactin row
+  // does; pinned so, for Ola to decide. A range that names the pregnancy test leaves it out (referenceRange.hidden).
+  it.each(checks.referenceRange.hcgCutOffShownForOla)('a reference range reading %j, hCG\'s own cut-off, keeps the result: for Ola to decide', (text) => {
+    expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
+  });
+
   it('reads the whole list in a unit, so a pregnancy word in a unit still leaves the result out: the safe side', () => {
     expect(checks.unit.hiddenOnTheSafeSide.filter(unit => !re.test(unit))).toEqual([]);
   });
@@ -694,6 +700,9 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     for (const name of ['HIV-1/2', 'HBsAg', 'Beta hCG', 'UPT', 'Gravindex', 'Urine PT', 'Retro', 'Genotype AA', 'Antenatal screen', 'Booking bloods',
       'ANC profile']) expect([name, range.test(name)]).toEqual([name, true]);
     for (const name of ['Antenatal booking', 'ANC booking']) expect([name, range.test(name), re.test(name)]).toEqual([name, false, true]);
+    // "Pregnancy test" names the test, and is read in a range (the review of round 3); "Pregnancy" alone is not.
+    for (const name of ['Pregnancy test', 'Preg test', 'Pregtest', 'Urine pregnancy test', 'Pregancy test']) expect([name, range.test(name)]).toEqual([name, true]);
+    for (const name of ['Pregnancy', 'Pregnant women', 'Non-pregnant']) expect([name, range.test(name), re.test(name)]).toEqual([name, false, true]);
   });
 
   it('leaves a result out when its specimen type matches', () => {
