@@ -1852,8 +1852,8 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
     });
 
   // The review of round 3: hCG's own cut-off written with pregnancy words alone is shown too, as a prolactin row is, since
-  // no word tells the two apart. Pinned so, for Ola to decide; a range that names the test is hidden (referenceRange.hidden).
-  it.each(checks.referenceRange.hcgCutOffShownForOla)('shows a result whose reference range reads %j, hCG\'s own cut-off: for Ola to decide',
+  // no word tells the two apart. Pinned shown, Ola's call of 8 Dec 2026 (#258); a range that names the test is hidden (referenceRange.hidden).
+  it.each(checks.referenceRange.hcgCutOffShownForOla)('shows a result whose reference range reads %j, hCG\'s own cut-off: shown by Ola\'s call',
     (range) => {
       expect([range, isSensitiveTest(range), clean([numeric('mIU/mL', range)]).length]).toEqual([range, true, 1]);
     });

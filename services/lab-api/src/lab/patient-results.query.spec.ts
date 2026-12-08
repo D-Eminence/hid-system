@@ -680,8 +680,8 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
   });
 
   // The review of round 3: hCG's own cut-off written with pregnancy words alone keeps the result too, as a prolactin row
-  // does; pinned so, for Ola to decide. A range that names the pregnancy test leaves it out (referenceRange.hidden).
-  it.each(checks.referenceRange.hcgCutOffShownForOla)('a reference range reading %j, hCG\'s own cut-off, keeps the result: for Ola to decide', (text) => {
+  // does; pinned shown, Ola's call of 8 Dec 2026 (#258). A range that names the pregnancy test leaves it out (referenceRange.hidden).
+  it.each(checks.referenceRange.hcgCutOffShownForOla)('a reference range reading %j, hCG\'s own cut-off, keeps the result: shown by Ola\'s call', (text) => {
     expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
   });
 

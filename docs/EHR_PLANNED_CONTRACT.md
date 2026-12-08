@@ -2238,7 +2238,11 @@ and diagnoses by name only are 0166, a later file released alone.
       named ("Pregnancy test: negative", "Preg test: neg"). hCG's own
       cut-off written with pregnancy words alone ("Not pregnant: < 5
       mIU/mL", "Negative (not pregnant)") is shown, as a prolactin row is,
-      since no word tells the two apart: for Ola to decide. The review
+      since no word tells the two apart. Ola's call of 8 Dec (#258):
+      shown, since production reads no range at all, a pregnancy test
+      sent with no code is still hidden (rule 3), and hiding these would
+      hide prolactin and other results whose ranges carry a non-pregnant
+      row. The review
       of round 2 pinned more, for Ola to see: "Pt urine" (the patient's
       urine) and "PT, urine" in a value, "H.b as above", "Hb's level" and
       "6 weeks" beside "PCR". "Not determined" is shown since call 3 of
