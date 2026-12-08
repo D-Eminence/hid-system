@@ -2281,11 +2281,27 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(checks.resultText.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Fixed in 95% ethanol, levels of cellularity adequate',
       'Ethanol concentration of fixative: 95%']));
     expect(checks.unit.hiddenOnTheSafeSide).toContain('P/24 h');
-    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(['Cause not yet determined - r/o malaria']);
+    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Cause not yet determined - r/o malaria']));
     expect(clean([lab('Fixed in 95% ethanol, levels of cellularity adequate'), lab('Ethanol concentration of fixative: 95%'),
       lab(null, 'P/24 h'), ...checks.diagnosis.hiddenOnTheSafeSide.map(diagnosis)])).toEqual([]);
     // Without the "- r": shown, as call 3 of round 2 asked.
     expect(clean([diagnosis('Cause not yet determined, malaria to be excluded'), lab('Fixed in 95% ethanol'), lab(null, 'g/24 h')])).toHaveLength(3);
+  });
+
+  // The review of round 3 (R3-6, R3-7): the safe-side costs Ola will meet most often, pinned so she sees them. Call 1's
+  // "N" reads "N/A" after an everyday "determined", and its test words read a diagnosis that names tests; kogboogun split
+  // into its three words is also the ordinary Yoruba phrase "kò gbọ́ oògùn" ("does not respond to medicine").
+  it('calls 1 and 4: pins "Not determined (N/A)", a diagnosis naming tests and the Yoruba phrase as safe-side hides', () => {
+    const checks: { resultText: { hiddenOnTheSafeSide: string[] }; diagnosis: { hiddenOnTheSafeSide: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(checks.resultText.hiddenOnTheSafeSide).toContain('Not determined (N/A)');
+    expect(checks.diagnosis.hiddenOnTheSafeSide).toEqual(expect.arrayContaining(['Pyrexia, cause not determined; tests pending',
+      'Iba ti ko gbo oogun']));
+    expect(clean([lab('Not determined (N/A)'), diagnosis('Pyrexia, cause not determined; tests pending'), diagnosis('Iba ti ko gbo oogun'),
+      diagnosis('Ib\u00e0 t\u00ed k\u00f2 gb\u1ecd\u0301 o\u00f2g\u00f9n')])).toEqual([]);
+    // Near texts stay shown: no "N" after "determined", no test word, and the Yoruba words without "oogun".
+    expect(clean([lab('Not determined'), diagnosis('Pyrexia, cause not determined'), diagnosis('Eti ko gbo'), diagnosis('Ko gbo oro'),
+      diagnosis('Ogun')])).toHaveLength(5);
   });
 
   it('call 4: keeps kanjamau with the Hausa hooked k and with k\'', () => {

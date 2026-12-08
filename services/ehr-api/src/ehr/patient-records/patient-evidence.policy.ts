@@ -435,7 +435,9 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   'lithium[^a-z0-9]*(?:serum|plasma|levels?|assay|concentrations?|moles)', 'lithium[^a-z0-9]*carbonate[^a-z0-9]*levels?',
   'li[^a-z0-9]*levels?', 'serum[^a-z0-9]*li', 'clozapine(?:[^a-z0-9]*levels?)?',
   // Ola's list of 7 Dec 2026 (#258, 7496653943): names clinicians type for these tests that the list missed. They are
-  // test words only, so the diagnosis pattern (SENSITIVE_CONDITION) is exactly as it was. Each is a whole word, or
+  // test words only, so the diagnosis pattern (SENSITIVE_CONDITION) does not read them. (Since Ola's calls for round 3,
+  // kanjamau and kogboogun, with its split forms, and "Determined" before the kit's results and test words are in the
+  // shared list above, so a diagnosis reads those.) Each is a whole word, or
   // words set apart by any marks or none, as above; none is a '[a-z]*' prefix, so "Review", "Archive", "Artery",
   // "Arterial blood gas", "Retrograde pyelogram", "Serology", "Index finger X-ray" and "Partner's name" are shown.
   // HIV. "Retro" alone ("Retro", "Retro status", "Retro (rapid)", "Retro +ve"); "Retrograde" is one word and is shown.
