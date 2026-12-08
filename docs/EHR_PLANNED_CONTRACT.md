@@ -1446,12 +1446,12 @@ reads no setting for it: it needs only 0166's image, whose
   only requests with a code (`l.test_code is not null`,
   `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
   only results of a requested test with a code (`t.code is not null`,
-  `patient-results.service.ts:383`), and the record chat's second layer
+  `patient-results.service.ts:418`), and the record chat's second layer
   leaves out a lab result or request whose code is null or blank
-  (`patient-evidence.policy.ts:801-805`). Only the name-only path writes
+  (`patient-evidence.policy.ts:850-854`). Only the name-only path writes
   a null code (both columns were `NOT NULL` before 0166), so nothing a
   patient sees today is hidden by it. A coded test is still judged by its
-  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:663-667`).
+  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:712-716`).
   One read is not covered, as Ola accepted on #258: a request routed to
   another facility's lab still shows its test name and clinical
   information on the patient's Sent orders card
@@ -2112,8 +2112,9 @@ and diagnoses by name only are 0166, a later file released alone.
       the ART clinic and ARV clinic, labs, monitoring or baseline, viral
       load misspelt and viral suppression, p24, T-cell counts, index
       (case or client), couple and partner testing, kanjamau and
-      kogboogun; "Hpatitis" and "Hapatitis"; QhCG, Gravindex and urine for
-      PT ("PT" alone stays shown); geno type set apart, Hb gen, Hb type,
+      kogboogun (in a diagnosis too since Ola's call 3 for round 3);
+      "Hpatitis" and "Hapatitis"; QhCG, Gravindex and urine for PT ("PT"
+      alone stays shown); geno type set apart, Hb gen, Hb type,
       Hb electro and E/P, the Hb genotypes AS, AC, SS, SC and CC and the
       pairs AS/SS, AS/SC and SS/SC, sickle cell, haemoglobin phenotype and
       chromosome analysis ("Electrophoresis", "Hb A1c" and "Hb E" stay
@@ -2164,36 +2165,65 @@ and diagnoses by name only are 0166, a later file released alone.
       ("Determined reactive", "Determined - R") is the kit. These
       fragments are in the shared list, so a diagnosis such as "Cause not
       determined" is shown too, as she wanted, and "Determined reactive"
-      is hidden as a diagnosis. The string is still one in both services,
-      now sha256
-      `a67a89cd7f4665f19188955ad55101c03dd7ad8a2115e6df879406a9af80089b`
-      (10,861 characters), pinned in both query specs.
+      is hidden as a diagnosis.
+    - **Ola's calls for round 3** (8 Dec 2026, #258), on the final check
+      of round 2. Call 1: "Determined" before any of the kit's results or
+      a test word is the kit again, as round 1 read it ("Determined
+      positive", "Determined: N", "Determined: weakly reactive",
+      "Determined invalid", "Determined 1/2", "Determined test",
+      "Determined RDT"); an everyday "determined" before one of those
+      words is hidden too, on the safe side ("Not determined; test
+      repeated", "Rh D determined: negative"). Call 3: kanjamau and
+      kogboogun, with every accent form, the hooked k and k', are in the
+      shared list, so a diagnosis typed "Kanjamau", "Cutar kanjamau" or
+      "Kògbóògùn" is hidden too. Call 4: kogboogun split by spaces or
+      hyphens between any two letters ("Kò-gbóògùn", "Kog boogun", "Arun
+      kogbo ogun"); EtOH read as ethanol ("EtOH level", "Serum EtOH";
+      "EtOH" alone stays shown, as "Ethanol" alone does); an alcohol level
+      and serum, plasma, urine or breath alcohol; and "H.b" before a
+      genotype only with no space between the H and the b, so a
+      verifier's "H. BSc" is shown, and "H b SS" with it, as she accepted.
+      Call 5 pins what round 2 hid without naming it ("Fixed in 95%
+      ethanol, levels of cellularity adequate", the unit "P/24 h", the
+      diagnosis "Cause not yet determined - r/o malaria"). The string is
+      still one in both services, now sha256
+      `d68b13b5acf9b9c3f0b4da4339d74a89d7ecea6a71817d153da2f9af187bc77b`
+      (11,235 characters), pinned in both query specs. One look-ahead, no
+      quote or backslash; only the accented letters and the hooked k are
+      beyond ASCII.
     - **The result's own text.** lab-api's `PATIENT_SELF_LAB_QUERY` also
       leaves a released result out when the text, the unit or the
       reference range of a value of its released version (`not exists`
       over `lab.result_revisions`; the unit and the range since Ola's call
       2 for round 2) or its specimen type matches the test list
-      (`patient-results.service.ts:379-382`), and the record chat's second
+      (`patient-results.service.ts:414-417`), and the record chat's second
       layer reads a lab result's `textValue`, `specimen`, `unit` and
-      `referenceRange` with the same list
-      (`patient-evidence.policy.ts:806-816`). So "Rapid test" with the
+      `referenceRange` the same way
+      (`patient-evidence.policy.ts:855-866`). So "Rapid test" with the
       value "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS
       specimen, or a result whose range reads "Non-reactive (HIV-1/2)", is
-      hidden. The whole list is read, so a few ordinary words in a
-      free-text value or range hide a result too ("P 24%" in a full blood
-      count's differential reads as p24, "Hb as expected for age" as Hb
-      AS, a range with a pregnancy row as a pregnancy test): the safe
-      side, pinned in the specs for Ola to see, who kept these as they are
-      (round 2, call 4). A range with a pregnancy row hides a TSH or
-      prolactin result, and an Hb or full blood count too when the
-      facility's range template prints the pregnancy cut-off ("Women
-      (non-pregnant): 12-16 g/dL"), for every patient of that facility:
-      that one is for Ola to accept. The review of round 2 pinned more,
-      for Ola to see: "Pt urine" (the patient's urine) and "PT, urine" in
-      a value, "H.b as above", "Hb's level", "6 weeks" beside "PCR", and
-      "H. BSc" in a verifier's name. "Not determined" is shown since call
-      3. "copies/mL", "cells/uL" and "S/CO" alone are
-      units of other tests too and are shown.
+      hidden. The whole list is read in the value, the unit and the
+      specimen, so a few ordinary words hide a result too ("P 24%" in a
+      full blood count's differential reads as p24, "Hb as expected for
+      age" as Hb AS): the safe side, pinned in the specs for Ola to see,
+      who kept these as they are (round 2, call 4). Since Ola's call 2 for
+      round 3 the reference range is read with the list less its
+      pregnancy words (`SENSITIVE_PREGNANCY_FRAGMENTS`: the antenatal
+      panel, "preg", pregnan... and its misspellings, each in its place in
+      the list), as `SENSITIVE_RANGE_SQL_PATTERN`, one string in both
+      services, sha256
+      `bdb2d78c9f7d762093b26df6fabc4774011ae0d3511e9d9a145806b6fe91f970`
+      (11,009 characters), pinned in both query specs. So an Hb, TSH or
+      prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
+      g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L") no longer hides
+      the result, while a range with HIV, hepatitis, hCG or any other word
+      of the list still does; a range whose only word of the list is a
+      pregnancy word ("Pregnancy test negative") is shown too. The review
+      of round 2 pinned more, for Ola to see: "Pt urine" (the patient's
+      urine) and "PT, urine" in a value, "H.b as above", "Hb's level" and
+      "6 weeks" beside "PCR". "Not determined" is shown since call 3 of
+      round 2. "copies/mL", "cells/uL" and "S/CO" alone are units of other
+      tests too and are shown.
     - **No code, no record chat.** A lab request or result with no code
       (0166's name-only path) is kept out of the patient's record chat
       until 0179's "Discussed with the patient" mark is live, whatever its
@@ -2496,7 +2526,7 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:646,692-731,782-786,819-820`; the ranges are listed in
+  (`patient-evidence.policy.ts:686,741-780,831-835,869-870`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
   - The ICD-10 pattern runs exactly as before for every code system
     containing "ICD", so nothing hidden before is shown.
