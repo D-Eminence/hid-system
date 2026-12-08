@@ -7995,7 +7995,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
   the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:719,774-813,864-868,902-903`).
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:725,780-819,870-874,902-903`).
   Both code checks below run for every code system containing "ICD",
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
@@ -8099,8 +8099,11 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
   with `testCodeSystem` and `testCode` both left out
   (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests by name only"). Such a
   request and its result are kept out of the patient's record chat until
-  0179's "Discussed with the patient" mark is live; a routed one still
-  shows its test name on the patient's Sent orders card, as Ola accepted.
+  0179's "Discussed with the patient" mark is live (with 0179, its result
+  is read while a clinician's mark is active on its last released
+  version, and the request stays out: section "0179.", Ola's call of 8 Dec
+  2026); a routed one still shows its test name on the patient's Sent
+  orders card, as Ola accepted.
   Off, everything above holds.
 - **Answer for tests with no LOINC code: use the local code system
   `HID-LAB`.** Send `testCodeSystem: "HID-LAB"`, the code from the table as
@@ -8135,7 +8138,7 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:84-541,723-749`),
+  the code text against its word list (`patient-evidence.policy.ts:90-547,729-755`),
   and the database filter checks the name only
   (`patient-evidence.query.ts:126-130`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
@@ -8175,7 +8178,11 @@ note names three of them (malaria smear, Widal, genotype).
   is kept out of the patient's record chat, whatever its name, until
   0179's "Discussed with the patient" mark is live; a routed one still
   shows its test name on the patient's Sent orders card, as Ola accepted.
-  A coded request is judged as above.
+  A coded request is judged as above. With 0179 (Ola's call of 8 Dec 2026,
+  #258), each result this fix holds back, by its name, its own text or no
+  code, is read while a clinician's mark is active on its last released
+  version, as a result with a sensitive name is, and a request with no
+  code stays out (section "0179.").
 - **Planned (ORD-7, Release B):** a lab test catalogue with LOINC codes, into
   which the HID-LAB codes move, and a lab request saved with a name and no
   code.
@@ -8254,8 +8261,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:542-562,745-749`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:548-568,751-755`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:725,780-819,870-874,902-903`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
@@ -14517,37 +14524,41 @@ query reads as before.
   open, cancelled or wrong-patient visit stays out. The staff chat keeps
   every released result, as today.
 - A gated result only while a clinician's mark is active on its last
-  released version. Gated means a sensitive test (the services' list, by
-  name or by a listed LOINC code; ehr-api also reads the code against the
-  names) or a critical result (`recordedFlag` `critical_candidate`), both
-  judged on that version. A new released version needs a new mark. A mark
-  changes only whether a gated result is read, never which results are
-  gated: the lists are unchanged.
-- A test ordered by its name only (0166) is gated by its name. 0179's
-  suite uses "Retroviral screening" as its gated name-only result.
-  lab-api's `discussion-suite-fixtures.spec.ts` checks every fixture the
-  suite calls sensitive against three gates: lab-api's
-  `isGatedLabResult`, the patient query's SQL pattern and ehr-api's
-  `isSensitiveTest`. It also checks that every other fixture is ordinary
-  by name and code (Ola's call S1). "R.V.S." and other dotted initialisms
-  are gated by name only once 0165's list is live (#347, which releases
-  before 0179); this tree's list does not gate them.
-  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then, so no name-only
-  test reaches the patient before it.
-- The two services read a test's code alike once #347 (0165) is merged,
-  which releases first (Ola's call S3). lab-api already follows 0165's
-  rule and never reads a facility test's UUID code (`HID-FACILITY`) as a
-  test name. Until then this tree's ehr-api reads every code, that UUID
-  included, against the names, so it holds back a superset of what lab-api
-  gates. That is the safe direction: such a result stays out of the
-  patient chat, and the list does not offer it for a mark, until 0165's
-  ehr-api is live. The same spec holds the two services to this.
+  released version. Gated means a sensitive test or a critical result
+  (`recordedFlag` `critical_candidate`), both judged on that version. A
+  test is sensitive by the services' list, by name or by a listed LOINC
+  code (ehr-api also reads the code against the names), and, since #426
+  (staging `0e506f02`), by the result's own text (the value's text, the
+  unit, the reference range read without the pregnancy words, or the
+  specimen type matching the list) or by having no code. Ola's call of 8
+  December 2026 (#258): a result #426 holds back is released by a mark,
+  the same as a result with a sensitive name, and by nothing else; while
+  it is not marked it stays out exactly as #426 leaves it out. A new
+  released version needs a new mark. A mark changes only whether a gated
+  result is read, never which results are gated: the lists are unchanged.
+- A test ordered by its name only (0166) is gated whatever its name: it
+  has no code (#426). 0179's suite uses "Retroviral screening" as its
+  gated name-only result. lab-api's `discussion-suite-fixtures.spec.ts`
+  checks every fixture the suite calls sensitive against three gates:
+  lab-api's `isGatedLabResult`, the patient query's SQL pattern and
+  ehr-api's `isSensitiveTest`. It also checks that every other fixture is
+  ordinary by name and code (Ola's call S1), and that the suite's
+  name-only "Full blood count", ordinary by name, is gated by its missing
+  code. 0165's list (#347) is in this tree since release J, so "R.V.S."
+  and other dotted initialisms are gated by name.
+  `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until Ola's conditions on #258
+  are met.
+- The two services read a test's code alike since #347 (0165) is in this
+  tree (Ola's call S3): neither reads a facility test's UUID code
+  (`HID-FACILITY`) as a test name. The same spec holds the two services to
+  this.
 - The answer that cites a result ends with "Talk to your doctor about what
   this result means." (the server adds it, once). A later records answer in
   the same conversation keeps the lines that earlier answers carried or
   that their cited sources owe, each once, in the fixed order.
-- Sensitive test requests, diagnoses and medicines stay out of the patient
-  chat outright: a mark is on a Lab result version only.
+- Sensitive test requests, test requests with no code (#426), diagnoses
+  and medicines stay out of the patient chat outright: a mark is on a Lab
+  result version only.
 - lab-api tells ehr-api whether the result is marked in an internal field,
   `_discussed`; ehr-api lets a gated result through only when it is `true`
   and strips the field before the model, the search index, saved history or
@@ -14633,9 +14644,16 @@ call S2):
 ```
 
 - `test`: a test ordered by its name only (0166) has both codes `null`, and
-  is gated by its name. A facility's own test (0165: code system
-  `HID-FACILITY` and the item's UUID) is gated by its name only; its UUID is
-  never read as a test name.
+  is gated whatever its name (`gate.sensitive` `true`: it has no code,
+  #426). A facility's own test (0165: code system `HID-FACILITY` and the
+  item's UUID) is gated by its name only; its UUID is never read as a test
+  name.
+- The list's gate reads the test (name and codes) and the flag that
+  `lab.list_result_discussions` returns. A result held back from the
+  patient only by its own text (#426: its value's text, unit, reference
+  range or specimen) is not offered here, though a mark on it, sent by its
+  id and version, releases it like any other (the open question in
+  #404's body, "Questions for Ola").
 - `discussion`: the latest event on that version, or `null` when there is
   none. A clinician's (`actorKind` `staff`) names the member who wrote it in
   `byMembershipId`. One written by 0179's owner-signed undo (`actorKind`

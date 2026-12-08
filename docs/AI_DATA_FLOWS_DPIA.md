@@ -88,18 +88,18 @@ Three related places are outside this inventory:
   - a dated question also adds the earliest and latest records of the kinds it asks about (`patient-chat.service.ts:183-184`);
   - the hard cap is 60 sources and 90,000 characters (`claude-ai.service.ts:133`).
 - **`content`** is the canonical JSON of the record's title, dates, provenance, quality and fields (`patient-evidence.types.ts:88-89`).
-- **Which records:** they come from the patient variant of the evidence query (`patient-evidence.query.ts:15-58,99-125`), the Lab service (up to 10 pages, `patient-evidence.service.ts:77-85`) and documents (`patient-evidence.service.ts:93`). They are then filtered by `patientEvidence()` (`patient-evidence.policy.ts:432-456`):
-  - **Notes:** from completed visits only (`patient-evidence.policy.ts:410`).
-  - **Encounters:** completed ones only (`patient-evidence.policy.ts:411`).
-  - **Diagnoses:** confirmed only (`patient-evidence.policy.ts:407`), with no clinician notes (`patient-evidence.query.ts:111-112`).
-  - **Prescriptions:** an allowed status and a completed visit only (`patient-evidence.policy.ts:408-409`). Free-text instructions are not read (`patient-evidence.query.ts:115-116`).
-  - **Test requests:** read without the clinical reason or priority, and with no sensitive test (`patient-evidence.query.ts:119-122`).
-  - **Vitals:** an explicit list of measures (`patient-evidence.query.ts:124`).
-  - **Lab results:** an allow-list of fields that leaves out `correctionReason` (`patient-evidence.policy.ts:30-40`). Only results from finished visits are read, and sensitive and critical results are held back unless marked discussed (section G).
-  - **Imported records, prior import versions and the imported health profile:** fields are not allow-listed. Only `_`-prefixed keys are removed (`patient-evidence.policy.ts:401`).
-  - **Profile:** only `ageYears` and `sex` (`patient-evidence.policy.ts:428-430`).
-  - **Documents and attachments:** the extracted text (from path E). The title is replaced by "Clinical document" or "Imported document" (`patient-evidence.policy.ts:445-446`).
-  - **Sensitive items:** test requests, conditions and medicines on the sensitive lists are dropped (`patient-evidence.policy.ts:66-139,150-153,274-285,404-420`). A released Lab result of a sensitive test is dropped too, unless a clinician's "Discussed with the patient" mark is active on it (0179; section G).
+- **Which records:** they come from the patient variant of the evidence query (`patient-evidence.query.ts:15-58,99-133`), the Lab service (up to 10 pages, `patient-evidence.service.ts:77-85`) and documents (`patient-evidence.service.ts:93`). They are then filtered by `patientEvidence()` (`patient-evidence.policy.ts:1071-1095`):
+  - **Notes:** from completed visits only (`patient-evidence.policy.ts:1032`).
+  - **Encounters:** completed ones only (`patient-evidence.policy.ts:1033`).
+  - **Diagnoses:** confirmed only (`patient-evidence.policy.ts:1029`), with no clinician notes (`patient-evidence.query.ts:111-112`).
+  - **Prescriptions:** an allowed status and a completed visit only (`patient-evidence.policy.ts:1030-1031`). Free-text instructions are not read (`patient-evidence.query.ts:115-116`).
+  - **Test requests:** read without the clinical reason or priority, and with no sensitive test and no test without a code (`patient-evidence.query.ts:125-130`; a request with no code stays out marked or not, Ola's call of 8 Dec 2026).
+  - **Vitals:** an explicit list of measures (`patient-evidence.query.ts:132`).
+  - **Lab results:** an allow-list of fields that leaves out `correctionReason` (`patient-evidence.policy.ts:30-40`). Only results from finished visits are read, and sensitive and critical results are held back unless marked discussed (section G). Since #426 a result is also held back by its own value text, unit, reference range or specimen, or when its test has no code, and a mark releases it as it releases a sensitive name (Ola's call of 8 Dec 2026; section G).
+  - **Imported records, prior import versions and the imported health profile:** fields are not allow-listed. Only `_`-prefixed keys are removed (`patient-evidence.policy.ts:1023`).
+  - **Profile:** only `ageYears` and `sex` (`patient-evidence.policy.ts:1067-1069`).
+  - **Documents and attachments:** the extracted text (from path E). The title is replaced by "Clinical document" or "Imported document" (`patient-evidence.policy.ts:1084-1085`).
+  - **Sensitive items:** test requests, conditions and medicines on the sensitive lists are dropped, and so is a test request with no code (`patient-evidence.policy.ts:189-725,751-755,876-907,1026-1064`). A released Lab result of a sensitive test is dropped too, unless a clinician's "Discussed with the patient" mark is active on it (0179; section G); since #426 that holds as well for a result whose own value text, unit, reference range or specimen names a sensitive test, and for a result of a test with no code (Ola's call of 8 Dec 2026).
 
 **Which patient**
 - Only the signed-in patient. Row-level security limits rows to that patient, and a row for any other patient stops the request (`patient-evidence.service.ts:30-43`, refusal at `:35`).
@@ -107,7 +107,7 @@ Three related places are outside this inventory:
 - Other people's data can still go out inside free text: clinicians' or relatives' names in notes, imported records and extracted document text.
 
 **Identifiers and redaction**
-- The function is `redactIdentifiers()` (`patient-evidence.policy.ts:349-392`). It removes:
+- The function is `redactIdentifiers()` (`patient-evidence.policy.ts:971-1014`). It removes:
   - emails (`:359`);
   - any `HID-…` Health ID or `HID xxxx` code (`:360-364`);
   - MRN, hospital, folder, card or file numbers after a keyword (`:365-366`);
@@ -118,13 +118,13 @@ Three related places are outside this inventory:
   - the patient's own full, first and last names (`:374-386`).
 - It is applied to:
   - the question and the replayed history (`patient-chat.service.ts:91-94,132-138`);
-  - free-text record fields: note `text`, document and attachment `text`, import `record`, `notes`, `structuredData` and `transcriptionText`, and health profile `medical_notes` or `medicalNotes` (`patient-evidence.policy.ts:46-51,447-448`);
+  - free-text record fields: note `text`, document and attachment `text`, import `record`, `notes`, `structuredData` and `transcriptionText`, and health profile `medical_notes` or `medicalNotes` (`patient-evidence.policy.ts:46-51,1086-1087`);
   - the titles of notes and imports (`patient-evidence.policy.ts:52`).
 - Name and date of birth are fetched only to drive this redaction (`patient-evidence.service.ts:44-61`).
 
 **Free text that can still carry identifiers**
 - Other people's names. Only the patient's own name is removed.
-- The patient's name in forms the patterns do not build (`patient-evidence.policy.ts:315-316`). Names that are also common words are skipped when they appear alone (`COMMON_WORD_NAMES`, `:313`). Which exact forms are missed was not re-tested here: **unverified**.
+- The patient's name in forms the patterns do not build (`patient-evidence.policy.ts:937-938`). Names that are also common words are skipped when they appear alone (`COMMON_WORD_NAMES`, `:313`). Which exact forms are missed was not re-tested here: **unverified**.
 - Addresses. There is no address pattern.
 - Record numbers without a keyword, and phone formats that are neither Nigerian nor start with `+`.
 - Fields outside the redaction list:
@@ -379,12 +379,13 @@ Three related places are outside this inventory:
 - So, before 0179, critical results and results from unfinished visits were sent to Anthropic (path A) and embedded by Bedrock (path C) like any other lab result. This tree's contracts say the same of a lab-api rollback: it "returns to today's exposure" (`docs/INTERFACE_CONTRACT.md`, the 0179 section).
 
 **With 0179:**
-- lab-api's patient query reads such a result only while a clinician's "Discussed with the patient" mark is active on its last released version, and only when its visit is finished (`services/lab-api/src/lab/patient-results.service.ts:75-88,139-146`).
-- It says so in `_discussed`. ehr-api's policy holds back every gated result without `_discussed: true` (`patient-evidence.policy.ts:412-416,422-425`), and then strips the field (`patient-evidence.policy.ts:401`).
+- lab-api's patient query reads such a result only while a clinician's "Discussed with the patient" mark is active on its last released version, and only when its visit is finished (`services/lab-api/src/lab/patient-results.service.ts:366-418,444-451,473-480`).
+- It says so in `_discussed`. ehr-api's policy holds back every gated result without `_discussed: true` (`patient-evidence.policy.ts:1034-1039,1044-1064`), and then strips the field (`patient-evidence.policy.ts:1023`).
 - **The widening: a marked sensitive result can therefore be sent to Anthropic (path A) and embedded by Bedrock (path C).** It goes with the same cleaning and limits as any other lab result, without `correctionReason`.
-- **The narrowing:** a critical result is sent only while a mark on its last released version is active (before 0179 it was sent unmarked), and a result from an unfinished visit (an encounter not completed, an Imported paper records visit, a request cancelled or entered in error, or a route that ended wrong patient or entered in error) is not sent at all, marked or not (`0179_lab_result_discussions.sql:1409-1427`, `lab.result_visit_finished`; lab-api's query keeps only rows whose visit is finished, `services/lab-api/src/lab/patient-results.service.ts:146`).
+- **Since #426 (staging `0e506f02`, merged into this branch on 8 Dec 2026), the widening covers more results.** #426 holds back a released result whose own value text, unit, reference range (read without the pregnancy words) or specimen type names a sensitive test, and a result of a test with no code (0166's name-only path). Ola's call (#258, 8 Dec 2026): each of these is gated as a sensitive name is, and released only while a clinician's mark is active on its last released version (`services/lab-api/src/lab/patient-results.service.ts:444-451`, `patient-evidence.policy.ts:1044-1064`). So a marked result of that kind can be sent to Anthropic (path A) and embedded by Bedrock (path C), as a marked sensitive result can; unmarked, it is sent nowhere, as #426 leaves it. A test request with no code is never sent, marked or not.
+- **The narrowing:** a critical result is sent only while a mark on its last released version is active (before 0179 it was sent unmarked), and a result from an unfinished visit (an encounter not completed, an Imported paper records visit, a request cancelled or entered in error, or a route that ended wrong patient or entered in error) is not sent at all, marked or not (`0179_lab_result_discussions.sql:1409-1427`, `lab.result_visit_finished`; lab-api's query keeps only rows whose visit is finished, `services/lab-api/src/lab/patient-results.service.ts:480`).
 - The server, not the model, adds "Talk to your doctor about what this result means." to an answer that cites it, and to a later reply in the same conversation (`patient-chat-safety.ts:8,55-76`, `patient-chat.service.ts:99-103,205-210`).
-- Staff chat (paths B and D) is unchanged. Staff already read every released result (`services/lab-api/src/lab/patient-results.service.ts:12,88`).
+- Staff chat (paths B and D) is unchanged. Staff already read every released result (`services/lab-api/src/lab/patient-results.service.ts:12,377`).
 
 **Who marks:** a clinician with `lab.result.discuss` and care access to the patient, through `POST lab/patients/:patientId/results/:resultId/discussion`. The mark is withdrawn through `.../discussion/withdrawal`. Clinicians with `lab.result.released.read` list the marks through `GET lab/patients/:patientId/result-discussions` (`services/lab-api/src/lab/result-discussions.controller.ts:22-49`).
 
@@ -408,7 +409,7 @@ Three related places are outside this inventory:
 
 | Path | Provider and call | Region setting (where set) | Model (config key and default) | Data sent | Redaction | Images | Stored in HID | Retention |
 |---|---|---|---|---|---|---|---|---|
-| A. Patient chat | Anthropic `api.anthropic.com/v1/messages` (`claude-ai.service.ts:197`) | `inference_geo:'us'`, hard-coded (`:202`); gate `ANTHROPIC_PROCESSING_APPROVED` | `AI_GENERATION_MODEL_ID`, `claude-sonnet-4-6` | Fixed prompt, question, up to 4 past exchanges, up to 12 filtered records (plus dated ones), age and sex; since 0179, lab results from finished visits only, and sensitive or critical ones only while marked discussed (before 0179, critical results and results from unfinished visits were sent unmarked) | `redactIdentifiers` on question, history and free text (`patient-evidence.policy.ts:349`); others' names and some fields not covered | No | `ehr.patient_chat_messages` | 30 days or last 10, pruned on next use; clear deletes; no job |
+| A. Patient chat | Anthropic `api.anthropic.com/v1/messages` (`claude-ai.service.ts:197`) | `inference_geo:'us'`, hard-coded (`:202`); gate `ANTHROPIC_PROCESSING_APPROVED` | `AI_GENERATION_MODEL_ID`, `claude-sonnet-4-6` | Fixed prompt, question, up to 4 past exchanges, up to 12 filtered records (plus dated ones), age and sex; since 0179, lab results from finished visits only, and sensitive or critical ones only while marked discussed (before 0179, critical results and results from unfinished visits were sent unmarked) | `redactIdentifiers` on question, history and free text (`patient-evidence.policy.ts:971`); others' names and some fields not covered | No | `ehr.patient_chat_messages` | 30 days or last 10, pruned on next use; clear deletes; no job |
 | B. Staff chat | As A | As A | As A | Question as typed, history, up to 12 full records including name, date of birth, clinician notes, file names, every released lab result | None | No | `ehr.staff_chat_messages` | As A, per staff user's scope |
 | C. Patient embeddings | Bedrock `InvokeModel` (`bedrock-ai.service.ts:13`) | Not in code: AWS SDK default chain | `AI_EMBEDDING_MODEL_ID`, `amazon.titan-embed-text-v2:0` | Up to 4 chunks (2800 characters) of cleaned records, plus question; no profile; since 0179, marked results | As A | No | `ehr.patient_evidence_chunks` (vectors only) | Purged when stale or withheld; otherwise until patient deleted |
 | D. Staff embeddings | As C | As C | As C | Up to 4 unredacted chunks including profile (name, date of birth), plus question | None | No | `ehr.staff_evidence_chunks` (vectors only) | Old versions deleted; otherwise until patient deleted |

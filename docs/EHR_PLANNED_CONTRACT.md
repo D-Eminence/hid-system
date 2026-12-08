@@ -1446,13 +1446,17 @@ reads no setting for it: it needs only 0166's image, whose
   this rule is to be relaxed): ehr-api's `PATIENT_EVIDENCE_QUERY` reads
   only requests with a code (`l.test_code is not null`,
   `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
-  only results of a requested test with a code (`t.code is not null`,
-  `patient-results.service.ts:430`), and the record chat's second layer
-  leaves out a lab result or request whose code is null or blank
-  (`patient-evidence.policy.ts:883-887`). Only the name-only path writes
-  a null code (both columns were `NOT NULL` before 0166), so nothing a
-  patient sees today is hidden by it. A coded test is still judged by its
-  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:745-749`).
+  gates a result of a requested test with no code (`t.code is null` in
+  0179's gate, `patient-results.service.ts:450`), and the record chat's
+  second layer leaves out a request whose code is null or blank, and holds
+  back such a result (`patient-evidence.policy.ts:876-907,1044-1064`).
+  With 0179 (Ola's call of 8 Dec 2026, #258) the result is read while a
+  clinician's "Discussed with the patient" mark is active on its last
+  released version, and the request stays out, marked or not. Only the
+  name-only path writes a null code (both columns were `NOT NULL` before
+  0166), so nothing a patient sees today is hidden by it. A coded test is
+  still judged by its name and code (`isSensitiveTest`,
+  `patient-evidence.policy.ts:751-755`).
   One read is not covered, as Ola accepted on #258: a request routed to
   another facility's lab still shows its test name and clinical
   information on the patient's Sent orders card
@@ -2211,10 +2215,14 @@ and diagnoses by name only are 0166, a later file released alone.
       reference range of a value of its released version (`not exists`
       over `lab.result_revisions`; the unit and the range since Ola's call
       2 for round 2) or its specimen type matches the test list
-      (`patient-results.service.ts:426-429`), and the record chat's second
-      layer reads a lab result's `textValue`, `specimen`, `unit` and
+      (with 0179, these are parts of its gate, read from the released
+      version: `patient-results.service.ts:447-449`), and the record chat's
+      second layer reads a lab result's `textValue`, `specimen`, `unit` and
       `referenceRange` the same way
-      (`patient-evidence.policy.ts:888-899`). So "Rapid test" with the
+      (`patient-evidence.policy.ts:1044-1064`). With 0179 (Ola's call of 8
+      Dec 2026, #258) such a result is read while a clinician's
+      "Discussed with the patient" mark is active on its last released
+      version, as a result with a sensitive name is. So "Rapid test" with the
       value "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS
       specimen, or a result whose range reads "Non-reactive (HIV-1/2)", is
       hidden. The whole list is read in the value, the unit and the
@@ -2551,7 +2559,7 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`; the ranges are listed in
+  (`patient-evidence.policy.ts:725,780-819,870-874,902-903`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
   - The ICD-10 pattern runs exactly as before for every code system
     containing "ICD", so nothing hidden before is shown.
@@ -5046,10 +5054,10 @@ Akos items:
 
 Status: planned, not live. Owner decisions Q24 (4 Nov 2026, "yes"), Q28 ("keep") and Q31 (TB stays visible); the clinical owner's design note on hid-system#258 (27 Nov 2026) and its addendum (1 Dec 2026). Migration 0179 (a booking), in a release of its own after release J's files (0165-0174), following ID-8b's 0173, whose consent gate it depends on (a merged record's results can be listed on the kept record's grant but not marked or withdrawn; 0179's header, D-C). The live contract's section "0179. "Discussed with the patient"" holds the full shapes, refusals and audit; this section is what the screen needs.
 
-Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. With 0179:
+Today the patient chat leaves every sensitive Lab result out outright, and shows critical results and results from open visits. Since #426 (staging `0e506f02`) it also leaves out a result whose own value text, unit, reference range or specimen names a sensitive test, and a result or request of a test with no code. With 0179:
 - the patient chat reads a Lab result only from a finished visit (a completed visit that is not an Imported paper records visit, a live request, a route not ended wrong-patient or entered-in-error);
-- a sensitive test or a critical result (`critical_candidate`) reaches the patient chat only while a clinician's mark is active on its last released version; the answer then ends with "Talk to your doctor about what this result means.";
-- a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, diagnoses and medicines stay out, mark or not. The staff chat is unchanged;
+- a sensitive test or a critical result (`critical_candidate`) reaches the patient chat only while a clinician's mark is active on its last released version; the answer then ends with "Talk to your doctor about what this result means.". A result #426 leaves out (by its name, its own text or no code) is such a result: a mark releases it the same way, and nothing else does (Ola's call of 8 Dec 2026, #258);
+- a mark changes only whether such a result is read, never which results are held back. Sensitive test requests, test requests with no code, diagnoses and medicines stay out, mark or not. The staff chat is unchanged;
 - the patient's Lab page is slower (Ola's call S2, 4 December 2026: shipped as built; 0179's header has the numbers). For a patient with about 2,000 released results, nine in ten of them unmarked sensitive ones, it takes longer than ehr-api's 10 s Lab call allows, and ehr-api treats Lab as unavailable. That fails safe, but the effect is wider than no Lab result: if any of the patient's last 10 exchanges of the past 30 days is bound to a Lab result, every chat question and the history view answer 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE` until those exchanges age out or the patient clears the chat; without such history, each turn waits up to 10 s on each Lab read and answers without Lab results. The screen should say so on that 503 (try again later, or clear the chat). A precomputed visibility marker per result, and an ehr-api change that hides Lab-bound exchanges while Lab is unavailable, are lane D follow-ups.
 
 ### Routes
@@ -5110,8 +5118,9 @@ The words are given exactly as sent, with no added full stop where lab-api sends
 
 ### Depends on
 
-- 0166 (#346, names only): a name-only test is held back by its name.
-- 0165 (#347): its sensitive-test list is the one the mark lets through; 0179 changes no list. It releases before 0179, and once it is merged the two services read a test's code alike. Until then ehr-api holds back a superset (a facility test whose UUID code reads as a sensitive name), the safe direction: such a result is not offered for a mark. "R.V.S." and other dotted initialisms are gated by name only once 0165's list is live, and `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until then.
+- 0166 (#346, names only): a name-only test has no code, so its result is held back whatever its name (#426) until marked.
+- 0165 (#347): its sensitive-test list, widened by #426, is the one the mark lets through; 0179 changes no list. It is in this tree since release J, so the two services read a test's code alike and "R.V.S." and other dotted initialisms are gated by name. `LAB_REQUEST_NAME_ONLY_ENABLED` stays off until Ola's conditions on #258 are met.
+- #426 (staging `0e506f02`): the result's own text and the no-code rule are parts of the gate. The list's gate reads only the test and the flag `lab.list_result_discussions` returns, so a result held back only by its own text is not offered for a mark in the list (#404's "Questions for Ola").
 - ID-8b: `lab.result_discussion_events` is on the "kept" list (ID-8 above).
 - Owner questions still open: should nurses mark results (3); is a write grant needed to withdraw (4); should the patient chat stay off in production until 0179 ships (6).
 

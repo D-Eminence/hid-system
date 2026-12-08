@@ -135,7 +135,10 @@ export type LabResultDiscussionEvent =
   | { state: 'withdrawn'; eventNo: number; at: string; actorKind: 'system'; byMembershipId: null; bySystem: string;
     reasonCode: 'other' };
 
-/** One sensitive or critical result the clinician may mark, at its last released version. */
+/**
+ * One sensitive or critical result the clinician may mark, at its last released version. `gate.sensitive` is true for a
+ * sensitive test by name or code, and for a test with no code (0166's name-only path; #426).
+ */
 export interface LabResultDiscussionItem {
   resultId: string;
   resultVersion: number;
