@@ -1446,12 +1446,12 @@ reads no setting for it: it needs only 0166's image, whose
   only requests with a code (`l.test_code is not null`,
   `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
   only results of a requested test with a code (`t.code is not null`,
-  `patient-results.service.ts:372`), and the record chat's second layer
+  `patient-results.service.ts:383`), and the record chat's second layer
   leaves out a lab result or request whose code is null or blank
-  (`patient-evidence.policy.ts:781-785`). Only the name-only path writes
+  (`patient-evidence.policy.ts:801-805`). Only the name-only path writes
   a null code (both columns were `NOT NULL` before 0166), so nothing a
   patient sees today is hidden by it. A coded test is still judged by its
-  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:643-647`).
+  name and code (`isSensitiveTest`, `patient-evidence.policy.ts:663-667`).
   One read is not covered, as Ola accepted on #258: a request routed to
   another facility's lab still shows its test name and clinical
   information on the patient's Sent orders card
@@ -2143,38 +2143,56 @@ and diagnoses by name only are 0166, a later file released alone.
       the infant PCR named by the baby or its age ("Baby PCR", "6-week
       PCR", "PCR at 6 weeks"); and kanjamau and kogboogun with tone marks
       or any other accent on any letter, precomposed or typed apart
-      ("Kògbóògùn", "kogbóogun"). Those two words are the only part of the
-      pattern beyond ASCII: each letter's accented forms are listed from
-      Unicode's decomposition table in both cases, then any run of
-      combining marks but U+0345, and PostgreSQL 16 (UTF8) reads them as
-      JavaScript does under the C, C.UTF-8 and ICU collations. Ola's call
-      3 narrowed the Determine kit to a whole word, digits after it or
-      not, or run on into the test it is sold for ("DetermineHIV",
-      "DetermineHBsAg", "DetermineHCV", "DetermineSyphilis",
-      "DetermineTP"), so the everyday "determined" is shown; this
-      fragment is in the shared list, so a diagnosis such as "Cause not
-      determined" is shown too, as she wanted. The string is still one in
-      both services, now sha256
-      `cb4f5cbd8d9e9967fdf5cfd27f187039b036b790366cc8d4d36d5d86124e7b92`
-      (10,489 characters), pinned in both query specs.
+      ("Kògbóògùn", "kogbóogun"). The review of round 2 added the forms
+      those names still missed: kanjamau with Hausa's hooked k ("Cutar
+      ƙanjamau", a letter of its own outside the accent table) or with
+      k' ("K'anjamau"); the infant PCR by babies, the possessive and the
+      week ("Baby's PCR", "6th week PCR", "Week 6 PCR"); ethanol with its
+      specimen after it or "S." ("Ethanol (serum)", "S. ethanol"); and Hb
+      electrophoresis with a word between ("Electrophoresis of
+      haemoglobin", "Hb by electrophoresis"). Those two words are the only
+      part of the pattern beyond ASCII: each letter's accented forms are
+      listed from Unicode's decomposition table in both cases, then any
+      run of combining marks but U+0345, the hooked k is written in both
+      cases too, and PostgreSQL 16 (UTF8) reads them as JavaScript does
+      under the C, C.UTF-8 and ICU collations. Ola's call 3 shows the
+      everyday "determined": since the review of round 2 the Determine kit
+      is read as a whole word, or run on into anything but "determined",
+      "determinedly" and "determines" ("DetermineHIV", "DetermineHBsAg",
+      "DetermineHepB", "DetermineTBLAM", "DetermineR"; "Determiner" reads
+      as "DetermineR", the safe side), and "Determined" before a result
+      ("Determined reactive", "Determined - R") is the kit. These
+      fragments are in the shared list, so a diagnosis such as "Cause not
+      determined" is shown too, as she wanted, and "Determined reactive"
+      is hidden as a diagnosis. The string is still one in both services,
+      now sha256
+      `a67a89cd7f4665f19188955ad55101c03dd7ad8a2115e6df879406a9af80089b`
+      (10,861 characters), pinned in both query specs.
     - **The result's own text.** lab-api's `PATIENT_SELF_LAB_QUERY` also
       leaves a released result out when the text, the unit or the
       reference range of a value of its released version (`not exists`
       over `lab.result_revisions`; the unit and the range since Ola's call
       2 for round 2) or its specimen type matches the test list
-      (`patient-results.service.ts:368-371`), and the record chat's second
+      (`patient-results.service.ts:379-382`), and the record chat's second
       layer reads a lab result's `textValue`, `specimen`, `unit` and
       `referenceRange` with the same list
-      (`patient-evidence.policy.ts:786-795`). So "Rapid test" with the
+      (`patient-evidence.policy.ts:806-816`). So "Rapid test" with the
       value "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS
       specimen, or a result whose range reads "Non-reactive (HIV-1/2)", is
       hidden. The whole list is read, so a few ordinary words in a
       free-text value or range hide a result too ("P 24%" in a full blood
       count's differential reads as p24, "Hb as expected for age" as Hb
-      AS, a range with a pregnancy row, as for TSH or prolactin, as a
-      pregnancy test): the safe side, pinned in the specs for Ola to see,
-      who kept these as they are (round 2, call 4). "Not determined" is
-      shown since call 3. "copies/mL", "cells/uL" and "S/CO" alone are
+      AS, a range with a pregnancy row as a pregnancy test): the safe
+      side, pinned in the specs for Ola to see, who kept these as they are
+      (round 2, call 4). A range with a pregnancy row hides a TSH or
+      prolactin result, and an Hb or full blood count too when the
+      facility's range template prints the pregnancy cut-off ("Women
+      (non-pregnant): 12-16 g/dL"), for every patient of that facility:
+      that one is for Ola to accept. The review of round 2 pinned more,
+      for Ola to see: "Pt urine" (the patient's urine) and "PT, urine" in
+      a value, "H.b as above", "Hb's level", "6 weeks" beside "PCR", and
+      "H. BSc" in a verifier's name. "Not determined" is shown since call
+      3. "copies/mL", "cells/uL" and "S/CO" alone are
       units of other tests too and are shown.
     - **No code, no record chat.** A lab request or result with no code
       (0166's name-only path) is kept out of the patient's record chat
@@ -2478,7 +2496,7 @@ facility, newest first. `limit` is 1-50, default 20.
   null`.
 - The patient record chat's sensitive-diagnosis check is split already. It
   needs no migration and does not depend on `DIAGNOSIS_NAME_ONLY_ENABLED`
-  (`patient-evidence.policy.ts:626,672-711,762-766,798-799`; the ranges are listed in
+  (`patient-evidence.policy.ts:646,692-731,782-786,819-820`; the ranges are listed in
   Wave 0 R-1 of `INTERFACE_CONTRACT.md`):
   - The ICD-10 pattern runs exactly as before for every code system
     containing "ICD", so nothing hidden before is shown.
