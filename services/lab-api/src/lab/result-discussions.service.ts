@@ -81,11 +81,11 @@ export const RESULT_DISCUSSION_PAGE_READ = 200;
  * execution, which 0020's key makes the result's own), so the list and the
  * patient's gate agree; the text itself never leaves the database. Each step
  * is a lookup by its key (limit 1). A local row is always found. A routed row's
- * result is the performing facility's (a route joins two facilities, 0086's
- * order_routes_distinct_facilities_ck), which the session cannot read, so it is
- * not found and keeps the test-and-flag gate: such a result is offered for its
- * own text at the performing facility, where it is a local row (Ola's call:
- * what stays).
+ * result is the performing facility's (0086's order_routes_distinct_facilities_ck),
+ * which this session cannot read: it is looked up, not found, and keeps the
+ * test-and-flag gate (Ola's call: what stays). At the performing facility it is
+ * a local row, offered for its text only to a member holding this list's grant
+ * (direct-care read_records; route access alone does not open the list).
  */
 export const RESULT_DISCUSSION_OWN_TEXT_QUERY = `select page.result_id,page.result_version,
  (coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'

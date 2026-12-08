@@ -14658,9 +14658,16 @@ call S2):
   in one more statement for the page, under the clinician's own read grant,
   and the answer carries the gate only, never the text. A routed result's
   own text is the performing facility's, which the ordering facility's
-  session cannot read: there it is listed by its test and flag only, it is
-  offered for its text at the performing facility, and a mark on it, sent
-  by its id and version, releases it like any other.
+  session cannot read: there it is listed by its test and flag only. At the
+  performing facility it is a local result, offered for its text only to a
+  member there who holds `lab.result.released.read` and an active
+  direct-care `read_records` grant for the patient. Route access alone does
+  not open the list (`lab.list_result_discussions` admits a caller only
+  with that grant, and refuses one who reaches the patient through the
+  route alone with 403 `PATIENT_ACCESS_DENIED`), so where nobody there
+  holds such a grant the result is offered to nobody. A mark on it, sent
+  from the ordering facility by its id and version, still releases it like
+  any other.
 - `discussion`: the latest event on that version, or `null` when there is
   none. A clinician's (`actorKind` `staff`) names the member who wrote it in
   `byMembershipId`. One written by 0179's owner-signed undo (`actorKind`
