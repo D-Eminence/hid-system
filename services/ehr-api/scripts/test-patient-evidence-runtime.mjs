@@ -299,6 +299,21 @@ try {
     for(const name of ['K\u00f2-gb\u00f3\u00f2g\u00f9n test','Arun kogbo ogun','EtOH level'])
       assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
         'A split kogboogun or an EtOH level is withheld');
+    // The review of round 3: only the antenatal booking visit is a pregnancy word, so a range that names the antenatal
+    // panel or the pregnancy test is withheld while an Hb range's booking row is shown; "Determined" before the kit's
+    // other words is the kit; an alcohol screen is a test.
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal booking: 11.0 or more' where ${labResult}`),
+      false,'A reference range with an antenatal booking row is shown');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal screen: non-reactive' where ${labResult}`),
+      true,'A reference range naming the antenatal panel is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Pregnancy test: negative' where ${labResult}`),
+      true,'A reference range naming the pregnancy test is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined result: positive' where ${labResult}`),true,'"Determined result: positive" in a value is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Determined Ag/Ab Combo' where ${labTest}`),true,
+      '"Determined Ag/Ab Combo" as a name is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Alcohol screen' where ${labTest}`),true,
+      'An alcohol screen is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -404,7 +419,7 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});
