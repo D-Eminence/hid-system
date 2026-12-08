@@ -11,8 +11,9 @@ import { evidence, type Evidence, type SourceKind } from './patient-evidence.typ
 // policy), Hausa's hooked k in both cases (U+0198, U+0199), then any marks or none, then anjamau with any accents.
 const KANJAMAU = `[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`;
 // The kogboogun fragment since Ola's call 4 for round 3: its letters with any accents, and any run of spaces and hyphens
-// between any two of them (the word split as Yoruba is written: "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun").
-const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`;
+// between any two of them (the word split as Yoruba is written: "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"), and up to
+// three o's, as the three words are written whole ("Kò gbó oògùn").
+const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
 
 // Fictional patient and records only.
 const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor',
@@ -2184,13 +2185,13 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
   // and serum alcohol; "H.b" with no space between the H and the b; the Hausa k and k' kept.
   it('call 4: hides kogboogun split by spaces or hyphens anywhere, as a test and a diagnosis, with any accents', () => {
     const split = ['kog boogun', 'k\u00f2-gb\u00f3\u00f2g\u00f9n', 'arun kogbo ogun', 'Ko gboogun', 'K\u00f2 gb\u00f3\u00f2g\u00f9n', 'Arun ko gbo ogun',
-      'Kogbo-ogun', 'KO GBOOGUN', 'Ko gbo o gun', 'Kogbo  -  ogun', 'Kogb ogun'];
+      'Kogbo-ogun', 'KO GBOOGUN', 'Ko gbo o gun', 'Kogbo  -  ogun', 'Kogb ogun', 'K\u00f2 gb\u00f3 o\u00f2g\u00f9n', 'Arun ko gbo oogun', 'Kogbo oogun'];
     const names = split.flatMap(name => [name, name.normalize('NFD'), `${name} test`]);
     expect(names.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
     expect(clean(split.map(diagnosis))).toEqual([]);
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
     // Spaces and hyphens only: another mark does not split it, and kanjamau is never split.
-    for (const name of ['Kog_boogun', 'Kog.boogun', 'Kan jamau', 'Kanja mau', 'Kogbo', 'Kog', 'Kogi', 'Ogun'])
+    for (const name of ['Kog_boogun', 'Kog.boogun', 'Kan jamau', 'Kanja mau', 'Kogbo', 'Kog', 'Kogi', 'Ogun', 'Kogboooogun'])
       expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
   });
 

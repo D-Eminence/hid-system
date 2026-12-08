@@ -6,8 +6,9 @@ import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_L
   initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
-// The kogboogun fragment since Ola's call 4 for round 3: any accents, and spaces or hyphens between any two letters.
-const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`;
+// The kogboogun fragment since Ola's call 4 for round 3: any accents, spaces or hyphens between any two letters, up to
+// three o's ("Kò gbó oògùn").
+const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
 const STAFF_LAB_QUERY_SHA256 = 'b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039';
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
@@ -20,9 +21,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('d68b13b5acf9b9c3f0b4da4339d74a89d7ecea6a71817d153da2f9af187bc77b');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('11c974b00133e71650e3bd78166437a0397711089c9afa947ab7119764796245');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('bdb2d78c9f7d762093b26df6fabc4774011ae0d3511e9d9a145806b6fe91f970');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('e91d63515ef31afd755909ec87baae9b01be2e8e55b504f0d8c76bb78ccbeea8');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -762,7 +763,7 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
     for (const word of ['kanjamau', 'kogboogun', 'kogb', 'o', 'gun']) expect(anyAccents(word)).toBe(ehr.anyAccents(word));
     // Kogboogun split by spaces or hyphens between its letters, since Ola's call 4 for round 3.
     for (const word of ['kogb', 'gun']) expect(anyAccents(word, '[ -]*')).toBe(ehr.anyAccents(word, '[ -]*'));
-    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}|`);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${oneLetterTypos('hepatitis')}|${oneLetterTypos('genotype')}s?|`);
     // Kanjamau's k with Hausa's hooked k (U+0198, U+0199) or set apart by any marks, since the review of round 2.
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}|`);

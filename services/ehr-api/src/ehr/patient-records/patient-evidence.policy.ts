@@ -337,9 +337,10 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // from the rest by any marks, as k' is typed for it without a Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the
   // review of round 2). Kogboogun may be split by spaces or hyphens between any two letters, as Yoruba is written in
   // words ("Kò gbóògùn", "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun", "Arun ko gbo ogun"; Ola's call 4 for round 3):
-  // the three she named split it in three places. Kanjamau is not split ("Kan jamau" is shown).
+  // the three she named split it in three places. Its o's may be three, as the words are written whole ("Kò gbó oògùn",
+  // "does not hear medicine": gbó, then oògùn). Kanjamau is not split ("Kan jamau" is shown).
   `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
-  `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`,
+  `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`,
   // The initialisms above in every form ("H.I.V", "C.D.4", "H-I-V1", "V D R L"): initialismForm.
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
 ] as const;

@@ -2178,7 +2178,7 @@ and diagnoses by name only are 0166, a later file released alone.
       shared list, so a diagnosis typed "Kanjamau", "Cutar kanjamau" or
       "Kògbóògùn" is hidden too. Call 4: kogboogun split by spaces or
       hyphens between any two letters ("Kò-gbóògùn", "Kog boogun", "Arun
-      kogbo ogun"); EtOH read as ethanol ("EtOH level", "Serum EtOH";
+      kogbo ogun", and "Kò gbó oògùn", its three words whole); EtOH read as ethanol ("EtOH level", "Serum EtOH";
       "EtOH" alone stays shown, as "Ethanol" alone does); an alcohol level
       and serum, plasma, urine or breath alcohol; and "H.b" before a
       genotype only with no space between the H and the b, so a
@@ -2187,7 +2187,7 @@ and diagnoses by name only are 0166, a later file released alone.
       ethanol, levels of cellularity adequate", the unit "P/24 h", the
       diagnosis "Cause not yet determined - r/o malaria"). The string is
       still one in both services, now sha256
-      `d68b13b5acf9b9c3f0b4da4339d74a89d7ecea6a71817d153da2f9af187bc77b`
+      `11c974b00133e71650e3bd78166437a0397711089c9afa947ab7119764796245`
       (11,235 characters), pinned in both query specs. One look-ahead, no
       quote or backslash; only the accented letters and the hooked k are
       beyond ASCII.
@@ -2212,7 +2212,7 @@ and diagnoses by name only are 0166, a later file released alone.
       panel, "preg", pregnan... and its misspellings, each in its place in
       the list), as `SENSITIVE_RANGE_SQL_PATTERN`, one string in both
       services, sha256
-      `bdb2d78c9f7d762093b26df6fabc4774011ae0d3511e9d9a145806b6fe91f970`
+      `e91d63515ef31afd755909ec87baae9b01be2e8e55b504f0d8c76bb78ccbeea8`
       (11,009 characters), pinned in both query specs. So an Hb, TSH or
       prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
       g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L") no longer hides

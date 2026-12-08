@@ -249,9 +249,9 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // ("Kògbóògùn"; anyAccents, above), and kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks
   // ("ƙanjamau", "K'anjamau"; the review of round 2). In this shared part since Ola's call 3 for round 3, as ehr-api
   // reads them in a diagnosis's name too ("Cutar kanjamau"); kogboogun split by spaces or hyphens between any two
-  // letters ("Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"; her call 4).
+  // letters ("Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"; her call 4), with up to three o's ("Kò gbó oògùn").
   `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
-  `${anyAccents('kogb','[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun','[ -]*')}`,
+  `${anyAccents('kogb','[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun','[ -]*')}`,
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
