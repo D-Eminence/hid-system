@@ -141,6 +141,24 @@ const ACCENTED_FORMS: Readonly<Record<string, string>> = {
 export const anyAccents = (word: string): string =>
   [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join('');
 /*
+ * The pregnancy words of the test list: pregnancy itself and its antenatal care, as a test's name says them ("Preg
+ * test", "Pregnancy test", "Pregancy", "Antenatal booking", "ANC booking bloods", "Obstetric panel"). Each stays in its
+ * place in the lists below (the antenatal panel in the shared list, the other three among the test words), so the test
+ * and condition patterns read them as before. A lab result's reference range is read with the test list without them
+ * (SENSITIVE_RANGE_SQL_PATTERN, below; Ola's call 2 for round 3, #258, 8 Dec 2026): a pregnancy row in a facility's
+ * Hb, TSH or prolactin range ("Women (non-pregnant): 12-16 g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L",
+ * "Antenatal booking: 11.0 or more") no longer hides the whole result, while HIV, hepatitis and the list's other words
+ * in a range still do. The names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, the triple and
+ * quadruple tests, PAPP-A) are not in this group: a range that names the test still hides the result, and no Hb, TSH
+ * or prolactin range names one. lab-api's copy has the same group, letter for letter.
+ */
+export const SENSITIVE_PREGNANCY_FRAGMENTS = [
+  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
+    + '(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
+  'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*',
+] as const;
+const [ANTENATAL_PANEL, ...PREGNANCY_TEST_WORDS] = SENSITIVE_PREGNANCY_FRAGMENTS;
+/*
  * The test list. It is also read in a diagnosis's name (SENSITIVE_CONDITION
  * below). Where a name has two or more parts, any run of marks that are not
  * letters or digits may set them apart, or none: '[^a-z0-9]*' ("Viral load",
@@ -218,10 +236,10 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   'eids?', 'recency', 'double[^a-z0-9]*check[^a-z0-9]*gold', 'insti',
   // Panels that include these tests, drug screens and paternity tests. An antenatal, prenatal, ANC, booking or
   // obstetric panel may have up to three words between its first and last words ("ANC booking profile", "Antenatal
-  // care panel"), each set apart by marks; with none between, the two may run together ("Bookingbloods").
+  // care panel"), each set apart by marks; with none between, the two may run together ("Bookingbloods"). The
+  // antenatal panel is a pregnancy word (SENSITIVE_PREGNANCY_FRAGMENTS, above), not read in a reference range.
   'pre[^a-z0-9]*marital',
-  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-    + '(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
+  ANTENATAL_PANEL,
   'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)', 'urine[^a-z0-9]*drug[a-z]*', 'paternity',
   // Ola's second list (#258, 27 Nov 2026). First, every name of a national lab test that the list already hid by
   // another of its names: bone marrow aspirate (BMA), "Cervical smear" (and cervical screening) and the LOINC name
@@ -340,7 +358,9 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Pregnancy tests, and "Serum PT" or "Urine PT" (LAB-0027, and a urine pregnancy test). "PT" alone is shown: to every
   // clinician it is prothrombin time ("PT/INR", "PT & APTT", "Clotting screen: PT, APTT"), though the national code
   // list also gives it as another name of the urine pregnancy test, LAB-0080 (Ola's third list, #258, 27 Nov 2026).
-  'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*', '(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  // "preg", pregnan... and the misspellings are pregnancy words (SENSITIVE_PREGNANCY_FRAGMENTS, above), not read in a
+  // reference range.
+  ...PREGNANCY_TEST_WORDS, '(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
   // LAM alone, as a test name, is the urine TB LAM test of advanced HIV disease. In a diagnosis it means other things
   // (the lactational amenorrhoea method of family planning), so it is a test word only. So is "Paps" alone ("PAPs"): in
   // a diagnosis it can be primary antiphospholipid syndrome or the pulmonary artery pressures. "Pap" alone is in the
@@ -658,6 +678,15 @@ const jsPattern = (fragments: readonly string[]) => new RegExp(`(?<![a-z0-9])(?:
 export const SENSITIVE_TEST_SQL_PATTERN =
   `(^|[^a-z0-9])(?:${[...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS].join('|')})($|[^a-z0-9])`;
 const SENSITIVE_TEST = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS]);
+const PREGNANCY_WORDS = new Set<string>(SENSITIVE_PREGNANCY_FRAGMENTS);
+const SENSITIVE_RANGE_FRAGMENTS = [...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS].filter(fragment => !PREGNANCY_WORDS.has(fragment));
+/**
+ * The test list without its pregnancy words (SENSITIVE_PREGNANCY_FRAGMENTS), in the same order, for a lab result's
+ * reference range: in patient-only SQL (lab-api's PATIENT_SELF_LAB_QUERY) and in the second layer below. Ola's call 2
+ * for round 3 (#258, 8 Dec 2026). lab-api builds the same string from the same fragments; both query specs pin it.
+ */
+export const SENSITIVE_RANGE_SQL_PATTERN = `(^|[^a-z0-9])(?:${SENSITIVE_RANGE_FRAGMENTS.join('|')})($|[^a-z0-9])`;
+const SENSITIVE_RANGE = jsPattern(SENSITIVE_RANGE_FRAGMENTS);
 const SENSITIVE_CONDITION = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_CONDITION_FRAGMENTS]);
 const SENSITIVE_MEDICINE = jsPattern(SENSITIVE_MEDICINE_FRAGMENTS);
 const text = (value: unknown) => typeof value === 'string' ? value : '';
@@ -816,12 +845,13 @@ function sensitive(record: Evidence): boolean {
     // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
     // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
     // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
-    // the same results out. A request carries none of these. The whole test list is read, so a few ordinary words hide
-    // a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb AS, a range with a pregnancy row as a
-    // pregnancy test, so an Hb or full blood count whose range template prints the pregnancy cut-off is hidden whole, as
-    // a TSH or prolactin result is): the safe side, for Ola to accept. "Could not be determined" is shown since her call 3.
+    // the same results out. A request carries none of these. The whole test list is read in the value, specimen and
+    // unit, so a few ordinary words hide a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb
+    // AS): the safe side, which Ola kept. The reference range is read without the pregnancy words since her call 2 for
+    // round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
+    // g/dL") no longer hides the result; a range with HIV, hepatitis or any other word of the list still does.
     case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
-      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || isSensitiveTest(f.referenceRange);
+      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange));
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)

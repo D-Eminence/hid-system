@@ -112,7 +112,20 @@ export const anyAccents=(word:string):string=>[...word].map(letter=>`[${letter}$
  * ehr-api.
  */
 export const SENSITIVE_TEST_ONLY_INITIALISMS=['rvd','rvt','hei','hbsag','htc'] as const;
-export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
+/**
+ * ehr-api's pregnancy words, letter for letter (Ola's call 2 for round 3, #258, 8 Dec 2026): the antenatal panel and
+ * "preg", pregnan... and its misspellings. They stay in their places in the list below, so the test pattern reads them
+ * as before; a reference range is read without them (SENSITIVE_RANGE_SQL_PATTERN), so a pregnancy row in an Hb, TSH or
+ * prolactin range no longer leaves the result out, while HIV, hepatitis and the list's other words in a range still do.
+ * The names of the pregnancy tests (hCG, UPT, QhCG, Gravindex, urine PT, NIPT, PAPP-A) are not in the group.
+ */
+export const SENSITIVE_PREGNANCY_FRAGMENTS=[
+  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
+    +'(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
+  'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*',
+] as const;
+const [ANTENATAL_PANEL,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
+const SENSITIVE_TEST_LIST:readonly string[]=[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
   // CD4 with letters after it ("CD4count"), never a digit ("CD45" is another marker).
@@ -161,10 +174,10 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'fnac?s?','ihcs?','er[^a-z0-9]*pr','her[^a-z0-9]*2(?:[^a-z0-9]*neu)?','frozen[^a-z0-9]*sections?',
   'alpha[^a-z0-9]*fo?e?to[^a-z0-9]*proteins?','ca[^a-z0-9]*72[^a-z0-9]*4',
   'eids?','recency','double[^a-z0-9]*check[^a-z0-9]*gold','insti',
-  // An antenatal, prenatal, ANC, booking or obstetric panel, with up to three words between its first and last words.
+  // An antenatal, prenatal, ANC, booking or obstetric panel, with up to three words between its first and last words
+  // (a pregnancy word, above).
   'pre[^a-z0-9]*marital',
-  '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
-    +'(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)',
+  ANTENATAL_PANEL,
   'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)','urine[^a-z0-9]*drug[a-z]*','paternity',
   // Ola's second list (#258, 27 Nov 2026), as in ehr-api: every name of a national lab test the list already hid by
   // another name (bone marrow aspirate, cervical smear, "Cyto stain", TORCH, T helper cells); hepatitis misspelt, A, D
@@ -239,7 +252,7 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // health and drug tests by their test names; lithium only with a test word after it (level, assay, concentration,
   // moles, serum or plasma), a lithium carbonate level, "Li level" and "Serum Li" (Ola's fifth list: "Plasma (lithium
   // heparin)", a tube, is shown, and so are "Serum lithium" and "Lithium" alone, misses Ola accepts); and clozapine levels.
-  'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*','(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  ...PREGNANCY_TEST_WORDS,'(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
   'lam','paps',
   'sickl(?:ing|edex)(?:[^a-z0-9]*(?:preps?|tests?))?','sickl[a-z]*[^a-z0-9]*(?:cell[^a-z0-9]*)?(?:tests?|screen[a-z]*|status)',
   '(?:sickl[a-z]*|h(?:a?emoglobin|gb|b)[^a-z0-9]*s)(?:[^a-z0-9]+[a-z]+){0,5}[^a-z0-9]*solubility',
@@ -305,7 +318,12 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
   'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
-].join('|')+')($|[^a-z0-9])';
+];
+export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+SENSITIVE_TEST_LIST.join('|')+')($|[^a-z0-9])';
+const PREGNANCY_WORDS=new Set<string>(SENSITIVE_PREGNANCY_FRAGMENTS);
+/** The same list without its pregnancy words, in the same order, for the reference range: ehr-api's string (both specs pin it). */
+export const SENSITIVE_RANGE_SQL_PATTERN = '(^|[^a-z0-9])(?:'+SENSITIVE_TEST_LIST.filter(fragment=>!PREGNANCY_WORDS.has(fragment)).join('|')
+  +')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[
   '75622-1','56888-1','7917-8','68961-2','20447-9','24467-3','5196-1','5195-3','16128-1','13955-0',
   '2106-3','21198-7','2119-6','2857-1','35741-8','1834-1','19176-1','2039-6','10334-1',
@@ -335,13 +353,15 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * characters, 0020), so a range that reads "Non-reactive (HIV-1/2)" leaves the
  * result out. One matching value leaves the whole result out (not exists over
  * the version's values); a numeric value has no text, but may have a unit and
- * a range. The whole test list is read, so a few ordinary words in a free-text
- * value or range leave a result out too ("P 24%" in a differential reads as
- * p24, "Hb as expected" as Hb AS, a range with a pregnancy row as a pregnancy
- * test, so an Hb or full blood count whose range template prints the pregnancy
- * cut-off is left out whole, as a TSH or prolactin result is): the safe side,
- * for Ola to accept. "Could not be determined" is shown since Ola's call 3.
- * ehr-api's policy reads the same four fields again.
+ * a range. The whole test list is read in the value, the unit and the
+ * specimen, so a few ordinary words leave a result out too ("P 24%" in a
+ * differential reads as p24, "Hb as expected" as Hb AS): the safe side, which
+ * Ola kept. Since Ola's call 2 for round 3 the range is read without the
+ * pregnancy words (SENSITIVE_RANGE_SQL_PATTERN), so an Hb, TSH or prolactin
+ * range with a pregnancy row ("Women (non-pregnant): 12-16 g/dL") no longer
+ * leaves the result out; a range with HIV, hepatitis or any other word of the
+ * list still does. "Could not be determined" is shown since Ola's call 3 for
+ * round 2. ehr-api's policy reads the same four fields again.
  *
  * A result of a test with no code is left out too (Ola's decision of the same
  * day): a test ordered by name only (0166; both codes null) is kept out of the
@@ -384,7 +404,7 @@ export const PATIENT_SELF_LAB_QUERY = `select r.id,
  and not (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))
  and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version
  and x.patient_id=r.patient_id and x.facility_id=r.facility_id and (coalesce(x.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'
- or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'))
+ or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'))
  and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'
  and t.code is not null
  order by r.id::text limit 201`;

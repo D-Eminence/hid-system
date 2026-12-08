@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CONDITION_FRAGMENTS, SENSITIVE_CONDITION_INITIALISMS,
-  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_TEST_FRAGMENTS, SENSITIVE_TEST_INITIALISMS,
-  SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, anyAccents, dottedInitialism, icdRevision,
+  SENSITIVE_ICD11_GROUPS, SENSITIVE_LOINC_CODES, SENSITIVE_MEDICINE_FRAGMENTS, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
+  SENSITIVE_TEST_FRAGMENTS, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_ONLY_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, VITAL_FIELDS, ageYears, anyAccents, dottedInitialism, icdRevision,
   initialismForm, isSensitiveDiagnosisCode, isSensitiveTest, oneLetterTypos, patientEvidence, redactIdentifiers,
   type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
@@ -1789,8 +1789,9 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 // call 2 for round 2 when its unit or its reference range does.
 describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit and reference range (S4)", () => {
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] }; unit: { hidden: string[]; shown: string[] };
-    referenceRange: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    unit: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // A coded, ordinary name: only the value, the specimen, the unit or the reference range can hide it.
   const lab = (textValue: string | null, specimen = 'Whole blood', test = 'Rapid test', unit: string | null = null,
@@ -1829,11 +1830,16 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
     expect([range, clean([numeric(null, range)]).length]).toEqual([range, 1]);
   });
 
-  // A range with a pregnancy row reads as a pregnancy test, so a TSH, prolactin or Hb result with one is hidden too: an
-  // Hb or full blood count whose range template prints the pregnancy cut-off ("Women (non-pregnant): 12-16 g/dL") is
-  // hidden whole, for Ola to accept (the review of round 2).
-  it('reads the whole list in a reference range too, so a few ordinary ones hide a result: the safe side', () => {
-    expect(clean(checks.referenceRange.hiddenOnTheSafeSide.map(range => numeric('mIU/L', range)))).toEqual([]);
+  // Ola's call 2 for round 3: the range is read without the pregnancy words, so a TSH, prolactin or Hb result whose
+  // range has a pregnancy row ("Women (non-pregnant): 12-16 g/dL") is shown, though the whole list reads the row; the
+  // review of round 2 found such a range hid a whole full blood count.
+  it.each(checks.referenceRange.pregnancyWordsOnlyShown)('shows a result whose reference range reads %j: its only words are pregnancy words',
+    (range) => {
+      expect([range, isSensitiveTest(range), clean([numeric('g/dL', range)]).length]).toEqual([range, true, 1]);
+    });
+
+  it('reads the whole list in a unit, so a pregnancy word there still hides the result: the safe side', () => {
+    expect(clean(checks.unit.hiddenOnTheSafeSide.map(unit => numeric(unit, null)))).toEqual([]);
   });
 
   it.each(checks.resultText.hidden)('hides a result whose value reads %j', (value) => {
@@ -2106,5 +2112,35 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
   it('call 1: hides the everyday "determined" before one of those words too, on the safe side', () => {
     const safeSide = ['Not determined; test repeated', 'Rh D determined: negative', 'Rhesus determined: positive', 'Titre not determined, kit expired'];
     expect(clean(safeSide.map(text => lab(text)))).toEqual([]);
+  });
+
+  // Call 2: a reference range is read with the test list less its pregnancy words, a named group that stays in its
+  // places in the lists, so the test and diagnosis patterns are as they were; the range's string is built from the same
+  // fragments (lab-api builds the same one, and both query specs pin it).
+  it('call 2: builds the range\'s pattern from the test list less the pregnancy words, each in the list once', () => {
+    expect(SENSITIVE_PREGNANCY_FRAGMENTS.slice(1)).toEqual(['preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*']);
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(SENSITIVE_PREGNANCY_FRAGMENTS[0]);
+    let rest = SENSITIVE_TEST_SQL_PATTERN;
+    for (const fragment of SENSITIVE_PREGNANCY_FRAGMENTS) {
+      expect([fragment, rest.split(`|${fragment}|`).length]).toEqual([fragment, 2]);
+      rest = rest.replace(`|${fragment}|`, '|');
+    }
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toBe(rest);
+    expect(SENSITIVE_RANGE_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
+    expect(SENSITIVE_RANGE_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  it('call 2: shows an Hb, TSH or prolactin result whose range has a pregnancy row, and hides one whose range has another word', () => {
+    const shown = ['Women (non-pregnant): 12-16 g/dL', 'Adult: 12-16; pregnancy: > 11', 'Pregnancy, first trimester: 0.1-2.5 mIU/L',
+      'Non-pregnant: < 25 ng/mL', 'Antenatal booking: 11.0 or more'];
+    expect(clean(shown.map(range => lab(null, 'g/dL', range)))).toHaveLength(shown.length);
+    expect(clean(['HIV negative (antenatal booking)', 'HBsAg: negative; pregnancy: repeat in third trimester',
+      'Non-pregnant: < 5 mIU/mL (beta-hCG)', 'Non-reactive (HIV-1/2)', 'Retro: negative'].map(range => lab(null, 'g/dL', range)))).toEqual([]);
+    // The value, the unit and the specimen keep the whole list, pregnancy words too.
+    expect(clean([lab('Women (non-pregnant): 12-16 g/dL'), lab(null, 'mIU/L (pregnancy)'), lab('Pregnancy test positive')])).toEqual([]);
+    // A diagnosis and a request are read as before: an antenatal panel or a pregnancy is still hidden there.
+    expect(clean([diagnosis('Pregnancy, 12 weeks'), diagnosis('Antenatal booking bloods'),
+      record('investigation', { ...completed, test: 'Antenatal booking bloods', codeSystem: 'HID-LAB', code: 'ANC-1', status: 'completed' },
+        { title: 'Antenatal booking bloods' })])).toEqual([]);
   });
 });

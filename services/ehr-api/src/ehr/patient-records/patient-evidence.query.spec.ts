@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { PATIENT_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
-import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_SQL_PATTERN } from './patient-evidence.policy';
+import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN }
+  from './patient-evidence.policy';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The staff chat's two queries as they were at 34d69557 (staff-evidence.service.ts:15-18, :26-29).
@@ -36,6 +37,8 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
     expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('6562a46e512e9f1288cbcf6d865c607949dbb463d72b85264662a2c5df2d4d0f');
+    // The same list without its pregnancy words, for a lab result's reference range (Ola's call 2 for round 3).
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('584f19a845109dfee5dec6cb692d321424dd00f100dc441d51fa9c3dc9667df4');
   });
 
   it('refuses an unknown audience', () => {

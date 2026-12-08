@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN,
-  SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, anyAccents, dottedInitialism, initialismForm, oneLetterTypos } from './patient-results.service';
+import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
+  SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, anyAccents, dottedInitialism,
+  initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
@@ -18,6 +19,8 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
     expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('6562a46e512e9f1288cbcf6d865c607949dbb463d72b85264662a2c5df2d4d0f');
+    // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('584f19a845109dfee5dec6cb692d321424dd00f100dc441d51fa9c3dc9667df4');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -168,9 +171,12 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
 
   it('is the very same pattern string as ehr-api builds', () => {
     // ehr-api's policy needs nothing but node:crypto, so it can be loaded here as it is.
-    const ehr: { SENSITIVE_TEST_SQL_PATTERN: string } = jest.requireActual(
-      join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'));
+    const ehr: { SENSITIVE_TEST_SQL_PATTERN: string; SENSITIVE_RANGE_SQL_PATTERN: string; SENSITIVE_PREGNANCY_FRAGMENTS: readonly string[] } =
+      jest.requireActual(join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'));
     expect(SENSITIVE_TEST_SQL_PATTERN).toBe(ehr.SENSITIVE_TEST_SQL_PATTERN);
+    // And the reference range's string, from the same group of pregnancy words (Ola's call 2 for round 3).
+    expect(SENSITIVE_PREGNANCY_FRAGMENTS).toEqual(ehr.SENSITIVE_PREGNANCY_FRAGMENTS);
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toBe(ehr.SENSITIVE_RANGE_SQL_PATTERN);
   });
 
   it.each(HIDDEN)('leaves out %j', (name) => {
@@ -615,16 +621,18 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
 // reference range of such a value does.
 describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit and reference range (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const range = new RegExp(SENSITIVE_RANGE_SQL_PATTERN, 'i');
   const checks: { resultText: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
-    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] }; unit: { hidden: string[]; shown: string[] };
-    referenceRange: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] } } = JSON.parse(
+    specimen: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    unit: { hidden: string[]; shown: string[]; hiddenOnTheSafeSide: string[] };
+    referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
   it('leaves a result out when any value of its released version has text, a unit or a range that matches, whatever its name', () => {
     const rule = " and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version\n"
       + " and x.patient_id=r.patient_id and x.facility_id=r.facility_id and (coalesce(x.text_value,'') ~* "
       + `'${SENSITIVE_TEST_SQL_PATTERN}'\n or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* `
-      + `'${SENSITIVE_TEST_SQL_PATTERN}'))`;
+      + `'${SENSITIVE_RANGE_SQL_PATTERN}'))`;
     expect(PATIENT_SELF_LAB_QUERY).toContain(rule);
     // In the where clause, after the name and LOINC rules, so the placeholder of a pending correction is judged too.
     const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
@@ -633,16 +641,43 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     for (const column of ['x.text_value', 'x.unit', 'x.reference_range']) expect(STAFF_LAB_QUERY).not.toContain(column);
   });
 
-  it.each([...checks.unit.hidden, ...checks.referenceRange.hidden])('a unit or reference range reading %j leaves the result out', (text) => {
+  it.each(checks.unit.hidden)('a unit reading %j leaves the result out', (text) => {
     expect([text, re.test(text)]).toEqual([text, true]);
   });
 
-  it.each([...checks.unit.shown, ...checks.referenceRange.shown])('a unit or reference range reading %j keeps an ordinary result', (text) => {
+  it.each(checks.unit.shown)('a unit reading %j keeps an ordinary result', (text) => {
     expect([text, re.test(text)]).toEqual([text, false]);
   });
 
-  it('reads the whole list in a reference range too, so a few ordinary ones leave a result out: the safe side', () => {
-    expect(checks.referenceRange.hiddenOnTheSafeSide.filter(range => !re.test(range))).toEqual([]);
+  it.each(checks.referenceRange.hidden)('a reference range reading %j leaves the result out', (text) => {
+    expect([text, range.test(text)]).toEqual([text, true]);
+  });
+
+  it.each(checks.referenceRange.shown)('a reference range reading %j keeps an ordinary result', (text) => {
+    expect([text, range.test(text), re.test(text)]).toEqual([text, false, false]);
+  });
+
+  // Ola's call 2 for round 3: a range is read without the pregnancy words, so a range whose only words of the list are
+  // pregnancy words (an Hb, TSH or prolactin range with a pregnancy row) keeps the result, though the whole list reads it.
+  it.each(checks.referenceRange.pregnancyWordsOnlyShown)('a reference range reading %j keeps the result: its only words are pregnancy words', (text) => {
+    expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
+  });
+
+  it('reads the whole list in a unit, so a pregnancy word in a unit still leaves the result out: the safe side', () => {
+    expect(checks.unit.hiddenOnTheSafeSide.filter(unit => !re.test(unit))).toEqual([]);
+  });
+
+  it('builds the range\'s pattern as ehr-api does: the test list in its order, less each pregnancy word, once', () => {
+    expect(SENSITIVE_PREGNANCY_FRAGMENTS).toEqual([
+      '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?'
+        + '(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?|booking)', 'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*']);
+    let rest = SENSITIVE_TEST_SQL_PATTERN;
+    for (const fragment of SENSITIVE_PREGNANCY_FRAGMENTS) {
+      expect([fragment, rest.split(`|${fragment}|`).length]).toEqual([fragment, 2]);
+      rest = rest.replace(`|${fragment}|`, '|');
+    }
+    expect(SENSITIVE_RANGE_SQL_PATTERN).toBe(rest);
+    for (const name of ['HIV-1/2', 'HBsAg', 'Beta hCG', 'UPT', 'Gravindex', 'Urine PT', 'Retro', 'Genotype AA']) expect([name, range.test(name)]).toEqual([name, true]);
   });
 
   it('leaves a result out when its specimen type matches', () => {
