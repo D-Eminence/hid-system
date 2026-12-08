@@ -328,6 +328,15 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   'sexually[^a-z0-9]*(?:assaulted|abused)', 'assaults?[^a-z0-9]*sexual', 'indecent[^a-z0-9]*assaults?', 'defile[a-z]*', 'sodom[a-z]*',
   'unlawful[^a-z0-9]*carnal[^a-z0-9]*knowledge', 'incest(?:uous)?', 'molest[a-z]*', 'gender[^a-z0-9]*based[^a-z0-9]*violence',
   'intimate[^a-z0-9]*partner[^a-z0-9]*violence', 'domestic[^a-z0-9]*violence', 'semen[^a-z0-9]*detection', 'dsh', 'mdd',
+  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), in a test's name (Ola's list of 7 Dec 2026) and,
+  // since her call 3 for round 3 (#258, 8 Dec 2026), in a diagnosis's name too ("Kanjamau", "Cutar kanjamau",
+  // "Kògbóògùn"). With or without tone marks or other accents on any letter ("Kògbóògùn", "kogbóogun", "Kànjàmáù"),
+  // precomposed or typed apart (anyAccents, above; round 2). Kanjamau's k may also be Hausa's own hooked k, as Hausa
+  // spells the word ("ƙanjamau", "Cutar ƙanjamau"; U+0199 and its capital U+0198, both written out), or be set apart
+  // from the rest by any marks, as k' is typed for it without a Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the
+  // review of round 2).
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
+  `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // The initialisms above in every form ("H.I.V", "C.D.4", "H-I-V1", "V D R L"): initialismForm.
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
 ] as const;
@@ -433,13 +442,7 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // Index testing (of an HIV-positive person's contacts; "Index case testing", "Index client testing"), couple and
   // partner testing or tests.
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing', '(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
-  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), with or without tone marks or other accents on
-  // any letter ("Kògbóògùn", "kogbóogun", "Kànjàmáù"), precomposed or typed apart (anyAccents, above; round 2).
-  // Kanjamau's k may also be Hausa's own hooked k, as Hausa spells the word ("ƙanjamau", "Cutar ƙanjamau"; U+0199 and
-  // its capital U+0198, both written out), or be set apart from the rest by any marks, as k' is typed for it without a
-  // Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the review of round 2).
-  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
-  `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
+  // Kanjamau and kogboogun, HIV in Hausa and Yoruba, are in the shared list above since Ola's call 3 for round 3.
   // Hepatitis B: hepatitis misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"); HBsAg set apart is an
   // initialism above.
   'ha?patit[a-z]*',

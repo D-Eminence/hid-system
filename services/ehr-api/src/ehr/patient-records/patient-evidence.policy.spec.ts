@@ -1957,9 +1957,9 @@ describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, a
       '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
       'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
-    // Test words only: none is in the shared list that a diagnosis's name is read with.
-    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
-      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol', KANJAMAU])
+    // Test words only: none is in the shared list that a diagnosis's name is read with. (Kanjamau and kogboogun are in
+    // it since Ola's call 3 for round 3: the block on round 3, below.)
+    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr'])
       expect(SENSITIVE_TEST_FRAGMENTS).not.toContain(fragment);
   });
 
@@ -2142,5 +2142,28 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     expect(clean([diagnosis('Pregnancy, 12 weeks'), diagnosis('Antenatal booking bloods'),
       record('investigation', { ...completed, test: 'Antenatal booking bloods', codeSystem: 'HID-LAB', code: 'ANC-1', status: 'completed' },
         { title: 'Antenatal booking bloods' })])).toEqual([]);
+  });
+
+  // Call 3: kanjamau and kogboogun, HIV in Hausa and Yoruba, are in the shared list, so a diagnosis's name is read with
+  // them as a test's is: every accent form, the hooked k and k' (as built for tests in round 2 and its review).
+  it('call 3: reads kanjamau and kogboogun in a diagnosis\'s name, with every accent form and the hooked k', () => {
+    const checks: { diagnosis: { hidden: string[]; shown: string[] } } = JSON.parse(
+      readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(KANJAMAU);
+    expect(SENSITIVE_TEST_FRAGMENTS.filter(fragment => fragment.startsWith(anyAccents('kogb')))).toHaveLength(1);
+    expect(checks.diagnosis.hidden.length).toBeGreaterThanOrEqual(15);
+    expect(clean(checks.diagnosis.hidden.map(diagnosis))).toEqual([]);
+    expect(clean(checks.diagnosis.shown.map(diagnosis)).map(r => r.title)).toEqual(checks.diagnosis.shown);
+    // Every accented form of each letter (Unicode's own table), as the test-name block for round 2 makes them.
+    const BMP = Array.from({ length: 0xff7f }, (_, i) => String.fromCharCode(0x80 + i)).filter(c => c < '\ud800' || c > '\udfff');
+    const accented = (letter: string) => BMP.filter(c => {
+      const d = c.normalize('NFD');
+      return d.length > 1 && d[0]!.toLowerCase() === letter && /^[\u0300-\u036f]+$/.test(d.slice(1));
+    });
+    const forms = ['kanjamau', 'kogboogun', 'kogbogun'].flatMap(word => [...word].flatMap((letter, i) =>
+      [...accented(letter), letter.toUpperCase(), `${letter}\u0300`].map(form => word.slice(0, i) + form + word.slice(i + 1))))
+      .flatMap(name => [name, name.normalize('NFD'), `Cutar ${name}`]);
+    expect(forms.length).toBeGreaterThan(2000);
+    expect(clean([...forms, '\u0199anjamau', 'Cutar \u0198ANJAMAU', "Gwajin k'anjamau"].map(diagnosis))).toEqual([]);
   });
 });

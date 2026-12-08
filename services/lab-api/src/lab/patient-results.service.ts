@@ -244,6 +244,11 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   'sexually[^a-z0-9]*(?:assaulted|abused)','assaults?[^a-z0-9]*sexual','indecent[^a-z0-9]*assaults?','defile[a-z]*','sodom[a-z]*',
   'unlawful[^a-z0-9]*carnal[^a-z0-9]*knowledge','incest(?:uous)?','molest[a-z]*','gender[^a-z0-9]*based[^a-z0-9]*violence',
   'intimate[^a-z0-9]*partner[^a-z0-9]*violence','domestic[^a-z0-9]*violence','semen[^a-z0-9]*detection','dsh','mdd',
+  // Kanjamau (Hausa) and kogboogun (Yoruba), HIV, with or without tone marks or other accents on any letter
+  // ("Kògbóògùn"; anyAccents, above), and kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks
+  // ("ƙanjamau", "K'anjamau"; the review of round 2). In this shared part since Ola's call 3 for round 3, as ehr-api
+  // reads them in a diagnosis's name too ("Cutar kanjamau").
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
@@ -272,10 +277,8 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // PCR (almost always the infant HIV test here, so hidden whatever it is for: the safe side); PICT (HTC is an
   // initialism above); the tie-breaker; HAART labs, the ART or HAART clinic, and ARV clinic, labs, monitoring or
   // baseline; viral load misspelt ("Viral lode", "Viraload", "Viral ld", "Virol load") and viral suppression; p24
-  // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing; kanjamau (Hausa) and
-  // kogboogun (Yoruba), with or without tone marks or other accents on any letter ("Kògbóògùn"; anyAccents, above), and
-  // kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks ("ƙanjamau", "K'anjamau"; the review
-  // of round 2).
+  // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing. Kanjamau and kogboogun
+  // are in the shared part above since Ola's call 3 for round 3.
   'retro','r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
   'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
   'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
@@ -285,7 +288,6 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   'vir[ao]?l?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
   'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
-  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // Hepatitis B misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"). Pregnancy: QhCG, Gravindex, "Urine
   // for PT" ("PT" alone stays shown).
   'ha?patit[a-z]*',
