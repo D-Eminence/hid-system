@@ -1746,6 +1746,19 @@ describe('"Discussed with the patient": the mark on Lab results (0179)', () => {
     }
   });
 
+  // lab-api sends the test's name as both the title and `test`; the policy reads each, so a sensitive title alone holds
+  // the result back, with an ordinary test, code and text (the review of 7291bc0b, F5).
+  it('holds back a result whose title is sensitive though its test field is ordinary, until discussed', () => {
+    const titled = (more: Record<string, unknown>) => record('lab_result', { test: 'Full blood count', codeSystem: 'LOCAL', code: 'X1',
+      specimen: 'Blood', resultType: 'text', textValue: 'Synthetic value', recordedFlag: 'normal', releasedAt: '2026-10-01T10:00:00.000Z',
+      verification: 'released', ...more }, { title: 'HIV 1/2 antibody' });
+    for (const mark of [undefined, false, 'true', 1, null, {}])
+      expect([mark, clean([titled(mark === undefined ? {} : { _discussed: mark })])]).toEqual([mark, []]);
+    const kept = one(titled({ _discussed: true }));
+    expect([kept.title, '_discussed' in kept.fields, sourceView(kept).notices]).toEqual(['HIV 1/2 antibody', false, [RESULT_LINE]]);
+    expect(clean([lab('Full blood count'), lab('Full blood count', { _discussed: false })])).toHaveLength(2);
+  });
+
   it('holds back a critical result until discussed, and keeps an ordinary one either way', () => {
     expect(clean([lab('Potassium', { recordedFlag: 'critical_candidate' })])).toEqual([]);
     expect(clean([lab('Potassium', { recordedFlag: 'critical_candidate', _discussed: false })])).toEqual([]);
