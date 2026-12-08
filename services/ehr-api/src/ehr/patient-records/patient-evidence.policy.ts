@@ -179,15 +179,21 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // HIV rapid-test kits named alone: Determine, Uni-Gold and Stat-Pak are the three tests of Nigeria's serial HIV
   // algorithm, and OraQuick is sold for self-testing. A facility's own test is ordered by its name only (0165), so
   // its name is all that can hide it. A false match hides a test the patient could have seen: the safe side.
-  // "Determine" is the kit as a whole word ("Determine", "Determine HIV", "Determine HBsAg", "Determine 1/2"), digits
-  // after it or not ("Determine1/2"), or run on into the name of a test it is sold for ("DetermineHIV" above,
-  // "DetermineHBsAg", "DetermineHCV", "DetermineSyphilis", "DetermineTP"). Ola's call 3 for round 2 (#258, 7496653943):
-  // it no longer takes any letters after it, so the everyday "determined" is shown, in a result's text ("Blood group
-  // could not be determined") and in a diagnosis's name ("Cause not determined"), as this list is read in both. The
-  // verb "determine" is still read as the kit ("Unable to determine"): the safe side. The two parts of the other names
-  // may be set apart by any marks or none ("Uni.Gold", "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a
-  // common misspelling.
-  'determine[0-9]*', 'determine(?:hbsag|hcv|syphilis|tp)[a-z0-9]*', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
+  // "Determine" is the kit as a whole word ("Determine", "Determine HIV", "Determine HBsAg", "Determine 1/2"), or run on
+  // into anything else, letters or digits ("Determine1/2", "DetermineHIV" above, "DetermineHBsAg", "DetermineHBV",
+  // "DetermineHepB", "DetermineSyph", "DetermineTBLAM", "DetermineAgAb", "DetermineCombo", "DetermineReactive",
+  // "DetermineR"), but for the three everyday words "determined", "determinedly" and "determines". Ola's call 3 for
+  // round 2 (#258, 7496653943) shows the everyday "determined", in a result's text ("Blood group could not be
+  // determined") and in a diagnosis's name ("Cause not determined"), as this list is read in both; the review of round
+  // 2 found the kit's glued names that a narrower form showed. The first fragment hides "determine" then anything that
+  // does not begin with d, r or s; r then anything ("Determiner" reads as "DetermineR", the kit and R for reactive: the
+  // safe side); s then one or more; and d then anything but nothing or "ly". "Determined" before a result is the kit
+  // written with a d, and is hidden: reactive, non-reactive, NR, R, +ve or -ve, set apart by any marks ("Determined
+  // reactive", "Determined: NR", "Determined - R", "Determined +ve"). The verb "determine" is read as the kit ("Unable
+  // to determine"): the safe side. The two parts of the other names may be set apart by any marks or none ("Uni.Gold",
+  // "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
+  'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026). Hepatitis B markers:
   'hbs[^a-z0-9]*ab', 'anti[^a-z0-9]*hbs', 'hbe[^a-z0-9]*ab', 'anti[^a-z0-9]*hbe', 'hbc[^a-z0-9]*igm', 'hbc[^a-z0-9]*ag',
   // Syphilis (TPPA, T. pallidum, FTA-ABS), chlamydia and gonorrhoea together (CT/NG, NG/CT, CT/GC, GC/CT), and HPV.

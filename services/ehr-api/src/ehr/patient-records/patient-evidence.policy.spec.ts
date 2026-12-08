@@ -734,9 +734,12 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
     expect(SENSITIVE_TEST_INITIALISMS).toContain('brca');
     expect(SENSITIVE_TEST_INITIALISMS).not.toContain('gad');
     for (const letters of SENSITIVE_TEST_INITIALISMS) expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${initialismForm(letters)}`);
-    // Since Ola's call 3 for round 2 the kit is a whole word, or run on into a test it is sold for (that block, below).
-    for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]', 'determine[0-9]*', 'determine(?:hbsag|hcv|syphilis|tp)[a-z0-9]*',
-      'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick']) expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
+    // Since Ola's call 3 for round 2 and its review the kit is a whole word, or run on into anything but the everyday
+    // "determined", "determinedly" and "determines" (ehr-api's block on call 3, below).
+    for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
+      'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
+      expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -1973,10 +1976,11 @@ describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, a
   });
 });
 
-// Ola's call 3 for round 2 (#258, 7496653943): the Determine kit is a whole word (digits after it or not), or run on
-// into the test it is sold for ("DetermineHBsAg"); it no longer takes any other letters, so the everyday "determined"
-// is shown. The fragment is in the shared list, so a diagnosis's name changes too, as Ola wanted ("Cause not
-// determined"). The fixture's rows (the result-text block, above) hold the values; lab-api's spec reads the same rows.
+// Ola's call 3 for round 2 (#258, 7496653943): the everyday "determined" is shown. Since the review of round 2 the
+// Determine kit is a whole word, or run on into anything but the everyday "determined", "determinedly" and
+// "determines" ("DetermineHBsAg", "DetermineHepB", "DetermineR"), and "Determined" before a result is the kit written
+// with a d ("Determined reactive"). The fragments are in the shared list, so a diagnosis's name changes too, as Ola
+// wanted ("Cause not determined"). The fixture's rows hold the names and the values; lab-api's spec reads the same rows.
 describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"determined\" is shown (S4)", () => {
   const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
@@ -1986,17 +1990,32 @@ describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"dete
     revisionKind: 'original', collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' },
   { title: test });
 
-  it('reads the kit as a whole word or glued to its test, in the shared list', () => {
-    for (const fragment of ['determine[0-9]*', 'determine(?:hbsag|hcv|syphilis|tp)[a-z0-9]*', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*'])
+  it('reads the kit as a whole word or glued to anything, in the shared list', () => {
+    for (const fragment of [
+      'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*'])
       expect(SENSITIVE_TEST_FRAGMENTS).toContain(fragment);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('determine[a-z');
     for (const name of ['Determine', 'Determine HIV', 'Determine HBsAg', 'Determine 1/2', 'Determine1/2', 'DetermineHBsAg', 'DetermineHCV',
-      'DetermineSyphilis', 'DetermineTP', 'DetermineSyphilisTP', 'DetermineHIV', 'Rapid test (Determine)'])
+      'DetermineSyphilis', 'DetermineTP', 'DetermineSyphilisTP', 'DetermineHIV', 'Rapid test (Determine)', 'DetermineHepB', 'DetermineTBLAM',
+      'DetermineR', 'Determiner', 'Determinedreactive'])
       expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
   });
 
-  it('shows "determined" and the other words that only begin with the kit\'s name, as a test, a value and a diagnosis', () => {
-    for (const text of ['Determined', 'Determines', 'Determiner', 'Not determined', 'Blood group could not be determined'])
+  // "determine" then any one or two letters or digits, and a few longer endings: hidden unless the word is "determined",
+  // "determinedly" or "determines", so a glued kit name the list does not foresee is hidden too (the review of round 2).
+  it('hides "determine" run on into any letters or digits but the three everyday words', () => {
+    const chars = [...'abcdefghijklmnopqrstuvwxyz0123456789'];
+    const endings = [...chars, ...chars.flatMap(a => chars.map(b => a + b)), 'dly', 'dlyx', 'dness', 'dnesses', 'rs', 'reactive', 'syph', 'hepb'];
+    const wrong = endings.filter(ending => sql.test(`Determine${ending}`) === ['d', 'dly', 's'].includes(ending)
+      || isSensitiveTest(`Determine${ending}`) !== sql.test(`Determine${ending}`));
+    expect(endings.length).toBeGreaterThan(1300);
+    expect(wrong).toEqual([]);
+  });
+
+  it('shows "determined", "determinedly" and "determines", as a test, a value and a diagnosis', () => {
+    for (const text of ['Determined', 'Determinedly', 'Determines', 'Not determined', 'Blood group could not be determined', 'Determined by HPLC',
+      'Not determined; repeat', 'Determined on repeat sample'])
       expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
     expect(clean([lab('Blood group could not be determined'), lab('Not determined'), lab('Rh D type not determined, please repeat')]))
       .toHaveLength(3);
@@ -2008,5 +2027,15 @@ describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"dete
     expect(clean([lab('Determine reactive'), lab('Unable to determine, please repeat'), lab('HIV status not determined')])).toEqual([]);
     expect(clean([diagnosis('Determine reactive'), diagnosis('HIV status not determined'), diagnosis('Retroviral status not determined')]))
       .toEqual([]);
+  });
+
+  // The review of round 2: "Determined" before a result is the kit written with a d, as a value and as a diagnosis's
+  // name, and so is a glued kit name in a diagnosis; "Determined" before anything else is the everyday word.
+  it('hides "Determined" before a result, and a glued kit name, as a value and as a diagnosis', () => {
+    const kit = ['Determined reactive', 'Determined: Reactive', 'Determined - R', 'Determined +ve', 'Determined -ve', 'Determined NR',
+      'Determined non-reactive', 'Determined Non Reactive'];
+    expect(clean(kit.map(text => lab(text)))).toEqual([]);
+    expect(clean([...kit, 'DetermineHepB positive', 'DetermineHBV'].map(diagnosis))).toEqual([]);
+    expect(clean([lab('Determined by HPLC'), lab('Not determined; repeat'), diagnosis('Determined to stop smoking')])).toHaveLength(3);
   });
 });
