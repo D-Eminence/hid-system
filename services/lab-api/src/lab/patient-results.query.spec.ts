@@ -17,7 +17,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('fe84fd69a72676bd05601a82337c45f442fb1f3976880584858c14d9c8198217');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('a67a89cd7f4665f19188955ad55101c03dd7ad8a2115e6df879406a9af80089b');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -711,8 +711,20 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
     for (const word of ['ab', 'hepatitis', 'genotype']) expect(oneLetterTypos(word)).toBe(ehr.oneLetterTypos(word));
     for (const word of ['kanjamau', 'kogboogun', 'kogb', 'o', 'gun']) expect(anyAccents(word)).toBe(ehr.anyAccents(word));
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${oneLetterTypos('hepatitis')}|${oneLetterTypos('genotype')}s?|`);
-    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${anyAccents('kanjamau')}|`);
+    // Kanjamau's k with Hausa's hooked k (U+0198, U+0199) or set apart by any marks, since the review of round 2.
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('\u0345');
+  });
+
+  // PostgreSQL under a C collation folds no case beyond ASCII, so each accented form is written out in both cases: read
+  // with case, each letter's class matches exactly its forms (the review of round 2), and so does the hooked k.
+  it('writes every accented form and the hooked k out in both cases', () => {
+    for (const letter of new Set('kanjamaukogboogun')) {
+      const exact = new RegExp(`^(?:${anyAccents(letter)})$`);
+      expect([letter, BMP.filter(c => exact.test(c))]).toEqual([letter, accented(letter)]);
+    }
+    const exact = new RegExp(SENSITIVE_TEST_SQL_PATTERN);
+    expect(['\u0199anjamau', '\u0198anjamau', 'Cutar \u0199anjamau', "k'anjamau"].filter(name => !exact.test(name) || !re.test(name))).toEqual([]);
   });
 
   it('leaves out every one-letter typo of hepatitis and genotype', () => {

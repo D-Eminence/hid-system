@@ -113,9 +113,11 @@ export const oneLetterTypos = (word: string): string => {
 };
 /*
  * The accented forms of the letters of kanjamau and kogboogun, in both cases: each character from U+0080 to U+FFFF
- * whose canonical decomposition (NFD) is the letter, in either case, then accents or tone marks only (Unicode's own
- * table; "ò", "Ó", "ọ", "ộ", "ù", "Ǹ"). Both cases are written out, so PostgreSQL reads them alike whatever the
- * database's collation (C, libc or ICU), as JavaScript does; the rest of the pattern is ASCII, read without case.
+ * whose canonical decomposition (NFD) is the letter, in either case, then at least one accent or tone mark and nothing
+ * else (Unicode's own table; "ò", "Ó", "ọ", "ộ", "ù", "Ǹ"). So the Kelvin sign (U+212A), whose NFD is a plain "K" with
+ * no mark, is not one; the Hausa hooked k (ƙ) is a letter of its own, with no decomposition, and is read in kanjamau
+ * only (below). Both cases are written out, so PostgreSQL reads them alike whatever the database's collation (C, libc
+ * or ICU), as JavaScript does; the rest of the pattern is ASCII, read without case.
  */
 const ACCENTED_FORMS: Readonly<Record<string, string>> = {
   a: '\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
@@ -405,7 +407,11 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing', '(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
   // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), with or without tone marks or other accents on
   // any letter ("Kògbóògùn", "kogbóogun", "Kànjàmáù"), precomposed or typed apart (anyAccents, above; round 2).
-  anyAccents('kanjamau'), `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
+  // Kanjamau's k may also be Hausa's own hooked k, as Hausa spells the word ("ƙanjamau", "Cutar ƙanjamau"; U+0199 and
+  // its capital U+0198, both written out), or be set apart from the rest by any marks, as k' is typed for it without a
+  // Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the review of round 2).
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
+  `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // Hepatitis B: hepatitis misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"); HBsAg set apart is an
   // initialism above.
   'ha?patit[a-z]*',
@@ -435,20 +441,28 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // PT before urine ("PT (urine)", "PT urine", "PT, urine"), the urine pregnancy test; "PT" alone, "PT/INR" and "PTH"
   // are shown (prothrombin time, parathyroid hormone).
   'p[^a-z0-9]*t[^a-z0-9]*urine',
-  // Electrophoresis before Hb ("Electrophoresis (Hb)", "Electrophoresis Hb"); protein electrophoresis is shown.
-  'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)',
+  // Electrophoresis before Hb ("Electrophoresis (Hb)", "Electrophoresis Hb"), of or for it ("Electrophoresis of
+  // haemoglobin", "Electrophoresis for Hb"), and Hb by or on electrophoresis ("Hb by electrophoresis"); protein
+  // electrophoresis and "HbA1c by electrophoresis" are shown.
+  'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
   // HbS as a level, percentage or fraction ("HbS level", "Hb S %"), which reads HBs (hepatitis B surface antigen) too;
   // "HbS" alone and "Hb level" are shown. Hb with marks between its two letters before a genotype ("H.b SS", "H.b AS",
   // "H b SC"), beside the genotypes above.
   'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
   'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
-  // Ethanol as a test: an ethanol level, test, assay, screen or concentration, and serum, plasma, blood, urine or breath
-  // ethanol ("Ethanol level", "Serum ethanol"). "Methanol level" is shown.
-  'ethanol[^a-z0-9]*(?:levels?|tests?|assays?|screen[a-z]*|concentrations?)', '(?:serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  // Ethanol as a test: an ethanol level (or "lvl"), test, assay, screen or concentration (or "conc."), and serum, plasma,
+  // blood, urine or breath ethanol, the specimen before it or after it, and "S." for serum ("Ethanol level", "Serum
+  // ethanol", "Ethanol (serum)", "Ethanol, blood", "S. ethanol"; the review of round 2). "Methanol level", "Ethanol
+  // gelation test" and "Specimen in 70% ethanol" are shown.
+  'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
   // The infant HIV PCR named by the baby or its age: "Baby PCR", "PCR for baby", "6-week PCR", "6 weeks PCR", "six-week
-  // PCR", "6 wk PCR", "PCR at 6 weeks". "Baby FBC", "PCR" alone and "6-week check" are shown.
-  'baby[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?baby',
-  '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  // PCR", "6 wk PCR", "PCR at 6 weeks"; and, from the review of round 2, babies and the possessive ("Baby's PCR", "Babys
+  // PCR", "PCR for babies", "Infant's PCR", "Infants PCR"), the sixth week ("6th week PCR") and the week first ("Week 6
+  // PCR"). "Baby FBC", "Baby's blood group", "PCR" alone, "6-week check" and "Week 6 FBC" are shown.
+  'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', 'pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
+  'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
+  'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
   // The initialisms above in every form.
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ] as const;
@@ -795,8 +809,9 @@ function sensitive(record: Evidence): boolean {
     // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
     // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
     // the same results out. A request carries none of these. The whole test list is read, so a few ordinary words hide
-    // a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb AS, a range for pregnancy as a
-    // pregnancy test): the safe side. "Could not be determined" is shown since her call 3.
+    // a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb AS, a range with a pregnancy row as a
+    // pregnancy test, so an Hb or full blood count whose range template prints the pregnancy cut-off is hidden whole, as
+    // a TSH or prolactin result is): the safe side, for Ola to accept. "Could not be determined" is shown since her call 3.
     case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
       || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || isSensitiveTest(f.referenceRange);
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);

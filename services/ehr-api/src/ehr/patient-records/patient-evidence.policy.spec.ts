@@ -7,6 +7,10 @@ import { LAB_CORRECTING, PATIENT_FIELDS, LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_CON
   type PatientProfileInput } from './patient-evidence.policy';
 import { evidence, type Evidence, type SourceKind } from './patient-evidence.types';
 
+// The kanjamau fragment since the review of round 2: its k with the accented forms of k (Unicode's table, as in the
+// policy), Hausa's hooked k in both cases (U+0198, U+0199), then any marks or none, then anjamau with any accents.
+const KANJAMAU = `[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`;
+
 // Fictional patient and records only.
 const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor',
   dateOfBirth: '1994-03-12', gender: 'female' };
@@ -1731,8 +1735,9 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     expect(SENSITIVE_TEST_SQL_PATTERN.endsWith('|r[^a-z0-9]*v[^a-z0-9]*d[0-9]*|r[^a-z0-9]*v[^a-z0-9]*t[0-9]*'
       + '|h[^a-z0-9]*e[^a-z0-9]*i[0-9]*|h[^a-z0-9]*b[^a-z0-9]*s[^a-z0-9]*a[^a-z0-9]*g[0-9]*|h[^a-z0-9]*t[^a-z0-9]*c[0-9]*)($|[^a-z0-9])'))
       .toBe(true);
-    // kanjamau and kogboogun are read with any accents since Ola's calls for round 2 (anyAccents; that block, below).
-    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', anyAccents('kanjamau'),
+    // kanjamau and kogboogun are read with any accents since Ola's calls for round 2 (anyAccents; that block, below), and
+    // kanjamau with Hausa's hooked k or a k set apart since the review of round 2 (KANJAMAU, below).
+    for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', KANJAMAU,
       `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`, 'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?',
       'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
       'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)'])
@@ -1824,7 +1829,9 @@ describe("Ola's decision of 7 Dec 2026: a Lab result's own text, specimen, unit 
     expect([range, clean([numeric(null, range)]).length]).toEqual([range, 1]);
   });
 
-  // A range written for pregnancy reads as a pregnancy test, so a TSH, prolactin or Hb result with one is hidden too.
+  // A range with a pregnancy row reads as a pregnancy test, so a TSH, prolactin or Hb result with one is hidden too: an
+  // Hb or full blood count whose range template prints the pregnancy cut-off ("Women (non-pregnant): 12-16 g/dL") is
+  // hidden whole, for Ola to accept (the review of round 2).
   it('reads the whole list in a reference range too, so a few ordinary ones hide a result: the safe side', () => {
     expect(clean(checks.referenceRange.hiddenOnTheSafeSide.map(range => numeric('mIU/L', range)))).toEqual([]);
   });
@@ -1934,13 +1941,19 @@ describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, a
 
   it('makes the typed forms by one rule: a letter left out, changed or added, or two swapped, as a whole word', () => {
     expect(oneLetterTypos('ab')).toBe('(?:[a-z]ab|[a-z]?b|ba|a[a-z]b|a[a-z]?|ab[a-z])');
+    // With the review of round 2's wider forms: electrophoresis of or for Hb and Hb by or on it; ethanol with its specimen
+    // after it and "S." before it; babies, the possessive, the sixth week and the week first for the infant PCR.
     for (const fragment of [oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`, 'p[^a-z0-9]*t[^a-z0-9]*urine',
-      'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)', 'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
-      'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)', 'baby[^a-z0-9]*pcr',
-      '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr'])
+      'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)',
+      'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis', 'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+      'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+      'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
+      'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     // Test words only: none is in the shared list that a diagnosis's name is read with.
-    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'baby[^a-z0-9]*pcr', anyAccents('kanjamau')])
+    for (const fragment of [oneLetterTypos('hepatitis'), 'p[^a-z0-9]*t[^a-z0-9]*urine', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
+      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol', KANJAMAU])
       expect(SENSITIVE_TEST_FRAGMENTS).not.toContain(fragment);
   });
 
@@ -1955,11 +1968,28 @@ describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, a
     for (const letter of new Set('kanjamaukogboogun')) {
       const re = new RegExp(`^(?:${anyAccents(letter)})$`, 'i');
       expect([letter, BMP.filter(c => re.test(c))]).toEqual([letter, accented(letter)]);
+      // Read with case, too: every form is written out in both cases, as PostgreSQL under a C collation folds no case
+      // beyond ASCII (the review of round 2), so a class that left out a capital would fail here.
+      const exact = new RegExp(`^(?:${anyAccents(letter)})$`);
+      expect([letter, BMP.filter(c => exact.test(c))]).toEqual([letter, accented(letter)]);
     }
     // U+0345 is left out of the marks: read without case, JavaScript takes it for a capital iota (PostgreSQL under a C
     // collation does not), so the two would disagree on a name with a Greek iota in it.
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('\u0345');
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toMatch(/['\\]/);
+  });
+
+  // The review of round 2: Hausa spells the word with its hooked k (U+0199, capital U+0198), a letter of its own that
+  // has no decomposition, and types k' for it without a Hausa keyboard. Both cases are written out, read with case here.
+  it('hides kanjamau with Hausa\'s hooked k in either case, or with its k set apart by any marks', () => {
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
+    const exact = new RegExp(SENSITIVE_TEST_SQL_PATTERN);
+    expect(['\u0199anjamau', '\u0198anjamau', `\u0198${'\u00e0nj\u00e0m\u00e1\u00f9'.normalize('NFD')}`].map(name => exact.test(name)))
+      .toEqual([true, true, true]);
+    expect(missed(['\u0199anjamau', 'Cutar \u0199anjamau', 'Gwajin \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", 'K\u2019anjamau', 'K-anjamau',
+      'K anjamau', "Gwajin k'anjamau", ...withAccents('anjamau').filter(rest => !rest.startsWith('Arun ')).map(rest => `\u0199${rest}`)])).toEqual([]);
+    for (const name of ['Kanja', '\u0199anja', "K'anja", 'Anjamau', 'Kan jamau'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
   });
 
   it.each(['kanjamau', 'kogboogun', 'kogbogun'])('hides %j with any accent or tone mark on any letter, precomposed or apart',

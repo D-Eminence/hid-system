@@ -86,8 +86,9 @@ export const oneLetterTypos=(word:string):string=>{
 };
 /*
  * ehr-api's table of accented letters, letter for letter: each character from U+0080 to U+FFFF whose canonical
- * decomposition (NFD) is the letter, in either case, then accents or tone marks only, both cases written out so
- * PostgreSQL reads them alike under any collation.
+ * decomposition (NFD) is the letter, in either case, then at least one accent or tone mark and nothing else (so not
+ * the Kelvin sign, a plain "K" in NFD; the Hausa hooked k, a letter of its own, is read in kanjamau only, below), both
+ * cases written out so PostgreSQL reads them alike under any collation.
  */
 const ACCENTED_FORMS:Readonly<Record<string,string>>={
   a:'\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
@@ -253,7 +254,9 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // initialism above); the tie-breaker; HAART labs, the ART or HAART clinic, and ARV clinic, labs, monitoring or
   // baseline; viral load misspelt ("Viral lode", "Viraload", "Viral ld", "Virol load") and viral suppression; p24
   // alone; T cell and T-lymphocyte counts; index (case or client), couple and partner testing; kanjamau (Hausa) and
-  // kogboogun (Yoruba), with or without tone marks or other accents on any letter ("Kògbóògùn"; anyAccents, above).
+  // kogboogun (Yoruba), with or without tone marks or other accents on any letter ("Kògbóògùn"; anyAccents, above), and
+  // kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks ("ƙanjamau", "K'anjamau"; the review
+  // of round 2).
   'retro','r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l','retro[^a-z0-9]*v[^a-z0-9]*s','r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
   'sero[^a-z0-9]*status','sero[^a-z0-9]*conver[a-z]*',
   'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)','infant[^a-z0-9]*pcr','dna[^a-z0-9]*pcr',
@@ -263,7 +266,7 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   'vir[ao]?l?[^a-z0-9]*lo?a?de?s?','viral[^a-z0-9]*suppress[a-z]*',
   'p[^a-z0-9]*24','t[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
   'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing','(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
-  anyAccents('kanjamau'),`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
   // Hepatitis B misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"). Pregnancy: QhCG, Gravindex, "Urine
   // for PT" ("PT" alone stays shown).
   'ha?patit[a-z]*',
@@ -282,15 +285,19 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // Ola's calls for round 2 (#258, 7496653943), as in ehr-api (whose comments say what each hides and which near names
   // stay shown): hepatitis and genotype one letter out; PT before urine; electrophoresis before Hb; HbS as a level,
   // percentage or fraction, and Hb with marks between its letters before a genotype ("H.b SS"); ethanol as a test; the
-  // infant HIV PCR named by the baby or its age ("Baby PCR", "6-week PCR").
+  // infant HIV PCR named by the baby or its age ("Baby PCR", "6-week PCR"). The review of round 2 added: electrophoresis
+  // of or for Hb and Hb by or on electrophoresis; ethanol with "lvl", "conc." or its specimen after it, and "S. ethanol";
+  // babies and the possessive ("Baby's PCR", "Infant's PCR"), the sixth week and the week first ("Week 6 PCR").
   oneLetterTypos('hepatitis'),`${oneLetterTypos('genotype')}s?`,
   'p[^a-z0-9]*t[^a-z0-9]*urine',
-  'electrophoresis[^a-z0-9]*h(?:a?emoglobin|gb|b)',
+  'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
   'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
   'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
-  'ethanol[^a-z0-9]*(?:levels?|tests?|assays?|screen[a-z]*|concentrations?)','(?:serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
-  'baby[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?baby',
-  '(?:6|six)[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
+  'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
+  'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
   ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ].join('|')+')($|[^a-z0-9])';
 export const SENSITIVE_LOINC_CODES=[
@@ -324,8 +331,10 @@ export const SENSITIVE_LOINC_SQL_LIST=SENSITIVE_LOINC_CODES.map(code=>`'${code}'
  * the version's values); a numeric value has no text, but may have a unit and
  * a range. The whole test list is read, so a few ordinary words in a free-text
  * value or range leave a result out too ("P 24%" in a differential reads as
- * p24, "Hb as expected" as Hb AS, a range for pregnancy as a pregnancy test):
- * the safe side. "Could not be determined" is shown since Ola's call 3.
+ * p24, "Hb as expected" as Hb AS, a range with a pregnancy row as a pregnancy
+ * test, so an Hb or full blood count whose range template prints the pregnancy
+ * cut-off is left out whole, as a TSH or prolactin result is): the safe side,
+ * for Ola to accept. "Could not be determined" is shown since Ola's call 3.
  * ehr-api's policy reads the same four fields again.
  *
  * A result of a test with no code is left out too (Ola's decision of the same
