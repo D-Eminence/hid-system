@@ -746,7 +746,7 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
     // "determined", "determinedly" and "determines" (ehr-api's block on call 3, below).
     for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
       'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
       expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
@@ -2049,10 +2049,12 @@ describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"dete
   it('reads the kit as a whole word or glued to anything, in the shared list', () => {
     for (const fragment of [
       'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*',
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*',
       // Ola's call 1 for round 3: the kit's other results and test words after "Determined" (the block on round 3, below).
-      'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
-      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)'])
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?'
+        + '(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+        + '|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)'])
       expect(SENSITIVE_TEST_FRAGMENTS).toContain(fragment);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('determine[a-z');
     for (const name of ['Determine', 'Determine HIV', 'Determine HBsAg', 'Determine 1/2', 'Determine1/2', 'DetermineHBsAg', 'DetermineHCV',
@@ -2127,6 +2129,26 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
       expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
     expect(clean([diagnosis('Cause not determined'), diagnosis('Fever, cause determined: malaria'), lab('Blood group determined: O positive')]))
       .toHaveLength(3);
+  });
+
+  // The review of round 3: the kit's other words, which round 1 and production hide, after "Determined": "result(s)" or
+  // the first test or line between it and the result, "+" and the kit's lines as results, and Ag/Ab, Combo, TP, Early
+  // Detect, finger prick, strip, cassette and 4th gen as test words.
+  it('call 1 (review): hides "Determined" before the kit\'s other words, as a value, a name and a diagnosis', () => {
+    const results = ['Determined result: positive', 'Determined results: negative', 'Determined result: R', 'Determined result: NR',
+      'Determined result negative', 'Determined (1st line): negative', 'Determined - 1st test: neg', 'Determined first line: reactive', 'Determined: +',
+      'Determined (+)', 'Determined: faint line', 'Determined: 1 line', 'Determined: two lines'];
+    const names = ['Determined Ag/Ab Combo', 'Determined Early Detect', 'Determined Combo', 'Determined AgAb', 'Determined Ag Ab', 'Determined TP',
+      'Determined finger prick', 'Determined strip', 'Determined cassette', 'Determined 4th gen', 'Determined fourth generation'];
+    expect([...results, ...names].filter(text => !isSensitiveTest(text) || !sql.test(text))).toEqual([]);
+    expect(clean([...results.map(text => lab(text)), ...names.map(name => lab('Normal', null, null, name))])).toEqual([]);
+    expect(clean([...results, ...names].map(diagnosis))).toEqual([]);
+    // "Result" or the first test with no result after it, and everyday words, stay shown.
+    for (const text of ['Value determined, result to follow', 'Not determined, results pending', 'Not determined; first test not done',
+      'Determined on repeat sample', 'Determined result', 'Determined 1st test', 'Determined by strip method'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    // An everyday "determined" before one of these words is hidden too: the safe side.
+    expect(clean([lab('Glucose not determined, strips out of stock'), lab('Rh determined: +')])).toEqual([]);
   });
 
   it('call 1: hides the everyday "determined" before one of those words too, on the safe side', () => {

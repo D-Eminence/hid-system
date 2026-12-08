@@ -127,6 +127,8 @@ const ANTENATAL='(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[
  */
 export const SENSITIVE_PREGNANCY_FRAGMENTS=[`${ANTENATAL}booking`,'preg','pregnan[a-z]*','pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
 const [ANTENATAL_BOOKING,...PREGNANCY_TEST_WORDS]=SENSITIVE_PREGNANCY_FRAGMENTS;
+/** ehr-api's "Determined" before a kit's result, letter for letter: "result(s)" or the first test or line may come between. */
+const DETERMINED_RESULT='determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?';
 const SENSITIVE_TEST_LIST:readonly string[]=[
   // "Anti" or "rapid" glued to HIV or HCV, and a kit's name glued to HIV, each by name: never '[a-z]*hiv' ("Archive").
   '(?:anti|rapid)?hiv[a-z0-9]*','(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*','aids','rvs','retro[^a-z0-9]*vir[a-z]*',
@@ -159,13 +161,18 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // review of round 2; "Determiner" reads as "DetermineR", the safe side); and "Determined" before a result (reactive,
   // non-reactive, NR, R, +ve or -ve) is the kit written with a d. Ola's call 1 for round 3 (#258) adds the kit's other
   // results and test words after "Determined" (positive, neg, P, N, weakly reactive, invalid, indeterminate; 1/2, 1&2,
-  // I/II, test, kit, RDT, rapid, screening), as round 1 hid them; an everyday "determined" before one of those words is
-  // hidden too ("Not determined; test repeated"), the safe side Ola accepts. ehr-api's comment says how each part
-  // reads. The parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
+  // I/II, test, kit, RDT, rapid, screening), as round 1 hid them. The review of round 3 added "result(s)" or the first
+  // test or line between "Determined" and the result, "+" and the kit's lines as results, and Ag/Ab, Combo, TP, Early
+  // Detect, finger prick, strip, cassette and 4th gen as test words ("Determined result: positive", "Determined: +",
+  // "Determined Ag/Ab Combo"). An everyday "determined" before one of those words is hidden too ("Not determined; test
+  // repeated", "Not determined (N/A)"), the safe side Ola accepts. ehr-api's comment says how each part reads. The
+  // parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
   'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
-  'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
-  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)',
+  `${DETERMINED_RESULT}(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)`,
+  `${DETERMINED_RESULT}(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]`
+    +'|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+    +'|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)',
   'uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026): hepatitis B markers; syphilis, CT/NG and HPV; cancer pathology
   // and tumour markers written out; HIV programme tests; panels, drug screens and paternity tests.

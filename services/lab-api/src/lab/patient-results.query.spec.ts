@@ -21,9 +21,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('644ebbd906c7bea78fbd7b55fa2e2d967b670a2576e38983a79a7a47d6f2fac1');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('b1fb4c52e40497e266198802aec1efd2ed720b8c3fe61aa787dd47e7c8cb7e55');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('9aab0db1de33c8cfff5d85917a3dd2396950a9ea4eb0f6ed021905aa4ac407f9');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('d70e785d42c198936f65adad798b67d7039f461d7c033ab9f1327cbdc41b3571');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -162,12 +162,16 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
     expect(SENSITIVE_TEST_INITIALISMS).not.toContain('gad');
     // Since Ola's call 3 for round 2 and its review the kit is a whole word, or run on into anything but the everyday
     // "determined", "determinedly" and "determines" (ehr-api's policy spec, its block on call 3); since her call 1 for
-    // round 3, "Determined" before any of the kit's results or a test word is the kit too.
+    // round 3, "Determined" before one of the kit's results or test words is the kit too, and since the review of round
+    // 3 "result(s)" or the first test or line may come between, and "+", the kit's lines, Ag/Ab, Combo, TP, Early Detect,
+    // finger prick, strip, cassette and 4th gen count.
     for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
       'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
-      'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
-      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)',
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
+      'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?'
+        + '(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+        + '|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)',
       'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
       expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
   });
