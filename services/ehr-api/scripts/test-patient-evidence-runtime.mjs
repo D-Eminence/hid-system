@@ -272,6 +272,16 @@ try {
         'A name with tone marks is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
       text_value='Blood group could not be determined' where ${labResult}`),false,'An everyday "determined" in a value is shown');
+    // The review of round 2: kanjamau with Hausa's hooked k, small and capital (written out in both cases, as PostgreSQL
+    // under a C collation folds no case beyond ASCII); the Determine kit glued to another test; "Determined" before a
+    // result, the kit written with a d.
+    for(const name of ['Cutar \u0199anjamau','\u0198ANJAMAU'])
+      assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
+        'A name with the Hausa hooked k is withheld');
+    assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='DetermineHepB' where ${labTest}`),true,
+      'A glued Determine kit name is withheld');
+    assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
+      text_value='Determined reactive' where ${labResult}`),true,'"Determined" before a result is withheld');
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -316,10 +326,14 @@ try {
     insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kogboogun','Àrùn kògbóògùn test','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
+    insert into ehr.lab_requests(encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,status)
+    select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Gwajin \u0199anjamau','active'
+    from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
   // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
   // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark,
-  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test".
+  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test", and (its review) one with the Hausa hooked k,
+  // "Gwajin ƙanjamau".
   const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
   const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
     client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
