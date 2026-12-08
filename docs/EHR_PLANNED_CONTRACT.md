@@ -1440,10 +1440,10 @@ reads no setting for it: it needs only 0166's image, whose
   ORD-2) and to another facility's lab (order routes) carries the nulls. The
   route mapping already types the test code as nullable
   (`order-route.mapping.ts:89`).
-- A request or result with no code is kept out of the patient's record
-  chat until 0179's "Discussed with the patient" mark is live, whatever
-  its name (Ola's decision of 7 Dec 2026, #258, 7496653943; 0179 is where
-  this rule is to be relaxed): ehr-api's `PATIENT_EVIDENCE_QUERY` reads
+- A result with no code is kept out of the patient's record chat until
+  it is marked "Discussed with the patient" (0179), and a request never,
+  whatever its name (Ola's decision of 7 Dec 2026, #258, 7496653943, and
+  her call of 8 Dec 2026 when #426 met 0179): ehr-api's `PATIENT_EVIDENCE_QUERY` reads
   only requests with a code (`l.test_code is not null`,
   `patient-evidence.query.ts:130`), lab-api's `PATIENT_SELF_LAB_QUERY`
   gates a result of a requested test with no code (`t.code is null` in
@@ -2258,9 +2258,9 @@ and diagnoses by name only are 0166, a later file released alone.
       round 2. "copies/mL", "cells/uL" and "S/CO" alone are units of other
       tests too and are shown.
     - **No code, no record chat.** A lab request or result with no code
-      (0166's name-only path) is kept out of the patient's record chat
-      until 0179's "Discussed with the patient" mark is live, whatever its
-      name (ORD-7, "Lab requests by name only", above). A routed order
+      (0166's name-only path) is kept out of the patient's record chat,
+      a result until marked "Discussed with the patient" (0179), a request
+      never, whatever its name (ORD-7, "Lab requests by name only", above). A routed order
       still shows its test name on the patient's Sent orders card, which
       Ola accepted.
   A false match hides a name the patient could have seen until a clinician
@@ -2364,8 +2364,8 @@ release, the "one way once used" rule and its undo are in ORD-9's
   `feature/sensitive-test-names` (0165's "Privacy gate" above), adds those
   names, reads a result's own text, specimen, unit and reference range,
   and keeps a test with no code out of the patient's record chat, whatever
-  its name, until 0179's
-  "Discussed with the patient" mark is live (a routed order's test name
+  its name: its result until marked "Discussed with the patient" (0179),
+  its request never (a routed order's test name
   still shows on the patient's Sent orders card, as Ola accepted). Before the setting is
   switched on: that fix released, the website's "Use as written" flow past
   her review, a dev Terraform input for ehr-api only (held false in
@@ -3164,8 +3164,8 @@ above is the lab request's part.
     `LAB_REQUEST_NAME_ONLY_ENABLED` does.
   - On 7 Dec 2026 (#258, 7496653943) Ola asked to keep both off. A lab
     request or result with no code is now kept out of the patient's record
-    chat, whatever its name, until 0179's "Discussed with the patient" mark
-    is live (ORD-7, "Lab requests by name only"). A diagnosis by name only is
+    chat, whatever its name: a result until marked "Discussed with the
+    patient" (0179), a request never (ORD-7, "Lab requests by name only"). A diagnosis by name only is
     still judged by its name alone: the diagnosis setting is a separate
     decision with its own name check.
   - The catalogue status's `diagnosisNameOnly` and `labTestNameOnly` are the

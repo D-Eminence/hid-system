@@ -740,10 +740,10 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
   });
 });
 
-// Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also left out
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also held back
 // when the text of a value of its released version, or its specimen type, matches the test list, so a vague or missed
 // test name cannot carry a result that names the disease; and, since her call 2 for round 2, when the unit or the
-// reference range of such a value does.
+// reference range of such a value does: until marked discussed (Ola's call of 8 Dec 2026, below).
 describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit and reference range (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const range = new RegExp(SENSITIVE_RANGE_SQL_PATTERN, 'i');
@@ -768,7 +768,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     for (const column of ['coalesce(v.text_value', 'coalesce(v.unit', 'coalesce(v.reference_range']) expect(STAFF_LAB_QUERY).not.toContain(column);
   });
 
-  it.each(checks.unit.hidden)('a unit reading %j leaves the result out', (text) => {
+  it.each(checks.unit.hidden)('a unit reading %j holds the result back until marked discussed', (text) => {
     expect([text, re.test(text)]).toEqual([text, true]);
   });
 
@@ -776,7 +776,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect([text, re.test(text)]).toEqual([text, false]);
   });
 
-  it.each(checks.referenceRange.hidden)('a reference range reading %j leaves the result out', (text) => {
+  it.each(checks.referenceRange.hidden)('a reference range reading %j holds the result back until marked discussed', (text) => {
     expect([text, range.test(text)]).toEqual([text, true]);
   });
 
@@ -791,12 +791,12 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
   });
 
   // The review of round 3: hCG's own cut-off written with pregnancy words alone keeps the result too, as a prolactin row
-  // does; pinned shown, Ola's call of 8 Dec 2026 (#258). A range that names the pregnancy test leaves it out (referenceRange.hidden).
+  // does; pinned shown, Ola's call of 8 Dec 2026 (#258). A range that names the pregnancy test holds it back until marked (referenceRange.hidden).
   it.each(checks.referenceRange.hcgCutOffShownForOla)('a reference range reading %j, hCG\'s own cut-off, keeps the result: shown by Ola\'s call', (text) => {
     expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
   });
 
-  it('reads the whole list in a unit, so a pregnancy word in a unit still leaves the result out: the safe side', () => {
+  it('reads the whole list in a unit, so a pregnancy word in a unit still holds the result back until marked: the safe side', () => {
     expect(checks.unit.hiddenOnTheSafeSide.filter(unit => !re.test(unit))).toEqual([]);
   });
 
@@ -826,7 +826,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect(STAFF_LAB_QUERY).not.toContain('coalesce(s.specimen_type');
   });
 
-  it.each(checks.resultText.hidden)('a value reading %j leaves the result out', (value) => {
+  it.each(checks.resultText.hidden)('a value reading %j holds the result back until marked discussed', (value) => {
     expect([value, re.test(value)]).toEqual([value, true]);
   });
 
@@ -838,7 +838,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect(checks.resultText.hiddenOnTheSafeSide.filter(value => !re.test(value))).toEqual([]);
   });
 
-  it.each(checks.specimen.hidden)('a specimen %j leaves the result out', (specimen) => {
+  it.each(checks.specimen.hidden)('a specimen %j holds the result back until marked discussed', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
   });
 
@@ -846,14 +846,14 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect([specimen, re.test(specimen)]).toEqual([specimen, false]);
   });
 
-  it.each(checks.specimen.hiddenOnTheSafeSide)('a specimen %j leaves the result out too, on the safe side', (specimen) => {
+  it.each(checks.specimen.hiddenOnTheSafeSide)('a specimen %j holds the result back too, until marked, on the safe side', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
   });
 });
 
-// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in ehr-api's evidence query and policy: a test with no code
-// (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's "discussed" mark is live.
-// With 0179 (Ola's call of 8 Dec 2026, #258) its result is gated: read only while its last released version is marked.
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), with Ola's call of 8 Dec 2026 (#258): a result of a test with no
+// code (0166's name-only path, both codes null) is gated, read only while its last released version is marked
+// discussed; a request with no code never is (ehr-api's evidence query and policy keep it out, marked or not).
 describe("Ola's decision of 7 Dec 2026: a test with no code is kept out unless its result is marked discussed (S4)", () => {
   it('gates a result whose requested test has no code, in the patient query only', () => {
     expect(GATED).toContain('\n or t.code is null\n');

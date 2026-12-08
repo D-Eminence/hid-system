@@ -604,10 +604,10 @@ try {
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Gwajin \u0199anjamau','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
-  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
-  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark,
-  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test", and (its review) one with the Hausa hooked k,
-  // "Gwajin ƙanjamau".
+  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" request is
+  // left out by the patient query itself, and so is a test ordered by name only (both codes null), marked or not (a mark
+  // releases a result, a request never: Ola's call of 8 Dec 2026), and (round 2) a coded name with tone marks, "Àrùn
+  // kògbóògùn test", and (its review) one with the Hausa hooked k, "Gwajin ƙanjamau".
   const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
   const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
     client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
