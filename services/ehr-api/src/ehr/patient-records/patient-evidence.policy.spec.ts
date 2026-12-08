@@ -2023,7 +2023,10 @@ describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"dete
   it('reads the kit as a whole word or glued to anything, in the shared list', () => {
     for (const fragment of [
       'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*'])
+      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*',
+      // Ola's call 1 for round 3: the kit's other results and test words after "Determined" (the block on round 3, below).
+      'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
+      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)'])
       expect(SENSITIVE_TEST_FRAGMENTS).toContain(fragment);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain('determine[a-z');
     for (const name of ['Determine', 'Determine HIV', 'Determine HBsAg', 'Determine 1/2', 'Determine1/2', 'DetermineHBsAg', 'DetermineHCV',
@@ -2067,5 +2070,41 @@ describe("Ola's call 3 for round 2: the Determine kit as a whole word, so \"dete
     expect(clean(kit.map(text => lab(text)))).toEqual([]);
     expect(clean([...kit, 'DetermineHepB positive', 'DetermineHBV'].map(diagnosis))).toEqual([]);
     expect(clean([lab('Determined by HPLC'), lab('Not determined; repeat'), diagnosis('Determined to stop smoking')])).toHaveLength(3);
+  });
+});
+
+// Ola's calls for round 3 (#258, 8 Dec 2026), on the final check of round 2. The fixture's rows hold her examples as
+// names, values, units, ranges and diagnoses; these check each call's rule as a whole, and what it leaves shown.
+describe("Ola's calls for round 3: \"Determined\" results, ranges without the pregnancy words, local words as diagnoses (S4)", () => {
+  const sql = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
+  const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
+    clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
+  const lab = (textValue: string | null, unit: string | null = null, referenceRange: string | null = null, test = 'Full blood count') =>
+    record('lab_result', { test, codeSystem: 'HID-LAB', code: 'FBC-1', specimen: 'Blood (EDTA)', resultType: textValue === null ? 'numeric' : 'text',
+      numericValue: textValue === null ? '11.8' : null, textValue, unit, referenceRange, recordedFlag: 'unknown', revisionKind: 'original',
+      collectedAt: '2026-10-01T08:00:00.000Z', releasedAt: '2026-10-01T10:00:00.000Z', verification: 'released' }, { title: test });
+
+  // Call 1: "Determined" before any of the kit's results or a test word is the kit, as round 1 read it; the fragments are
+  // in the shared list, so a diagnosis's name is read the same way. The everyday "determined" before anything else is
+  // still shown, as her call 3 for round 2 asked.
+  it('call 1: hides "Determined" before a result or a test word, as a value, a name and a diagnosis', () => {
+    const results = ['Determined positive', 'Determined: Positive', 'Determined pos', 'Determined (positive)', 'Determined negative',
+      'Determined neg', 'Determined: weakly reactive', 'Determined - weak reactive', 'Determined strongly reactive', 'Determined: P',
+      'Determined: N', 'Determined: indeterminate', 'Determined invalid'];
+    const names = ['Determined 1/2', 'Determined 1&2', 'Determined I/II', 'Determined test', 'Determined rapid test', 'Determined kit',
+      'Determined screening', 'Determined (rapid)', 'Determined RDT'];
+    expect([...results, ...names].filter(text => !isSensitiveTest(text) || !sql.test(text))).toEqual([]);
+    expect(clean([...results.map(text => lab(text)), ...names.map(name => lab('Normal', null, null, name))])).toEqual([]);
+    expect(clean([...results, ...names].map(diagnosis))).toEqual([]);
+    for (const text of ['Determined', 'Determined by HPLC', 'Not determined; repeat', 'Blood group determined: O positive',
+      'Value determined, result to follow', 'Cause not determined', 'Fever, cause determined: malaria', 'Determined to stop smoking'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    expect(clean([diagnosis('Cause not determined'), diagnosis('Fever, cause determined: malaria'), lab('Blood group determined: O positive')]))
+      .toHaveLength(3);
+  });
+
+  it('call 1: hides the everyday "determined" before one of those words too, on the safe side', () => {
+    const safeSide = ['Not determined; test repeated', 'Rh D determined: negative', 'Rhesus determined: positive', 'Titre not determined, kit expired'];
+    expect(clean(safeSide.map(text => lab(text)))).toEqual([]);
   });
 });

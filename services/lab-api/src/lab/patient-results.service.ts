@@ -142,10 +142,16 @@ export const SENSITIVE_TEST_SQL_PATTERN = '(^|[^a-z0-9])(?:'+[
   // run on into anything else ("Determine1/2", "DetermineHBsAg", "DetermineHepB", "DetermineTBLAM", "DetermineR"), but
   // for the everyday "determined", "determinedly" and "determines" (Ola's call 3 for round 2, #258, 7496653943, and the
   // review of round 2; "Determiner" reads as "DetermineR", the safe side); and "Determined" before a result (reactive,
-  // non-reactive, NR, R, +ve or -ve) is the kit written with a d. ehr-api's comment says how each part reads. The parts
-  // of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
+  // non-reactive, NR, R, +ve or -ve) is the kit written with a d. Ola's call 1 for round 3 (#258) adds the kit's other
+  // results and test words after "Determined" (positive, neg, P, N, weakly reactive, invalid, indeterminate; 1/2, 1&2,
+  // I/II, test, kit, RDT, rapid, screening), as round 1 hid them; an everyday "determined" before one of those words is
+  // hidden too ("Not determined; test repeated"), the safe side Ola accepts. ehr-api's comment says how each part
+  // reads. The parts of the others may be set apart by any marks or none ("Uni.Gold", "Stat Pack").
   'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)','uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
+  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
+  'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
+  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)',
+  'uni[^a-z0-9]*gold','stat[^a-z0-9]*pac?k','ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026): hepatitis B markers; syphilis, CT/NG and HPV; cancer pathology
   // and tumour markers written out; HIV programme tests; panels, drug screens and paternity tests.
   'hbs[^a-z0-9]*ab','anti[^a-z0-9]*hbs','hbe[^a-z0-9]*ab','anti[^a-z0-9]*hbe','hbc[^a-z0-9]*igm','hbc[^a-z0-9]*ag',

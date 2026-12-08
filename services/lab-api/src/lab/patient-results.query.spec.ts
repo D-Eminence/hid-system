@@ -17,7 +17,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('a67a89cd7f4665f19188955ad55101c03dd7ad8a2115e6df879406a9af80089b');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('6562a46e512e9f1288cbcf6d865c607949dbb463d72b85264662a2c5df2d4d0f');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -155,10 +155,14 @@ describe('0165: any marks between the letters of an initialism, BRCA, numbered G
     expect(SENSITIVE_TEST_INITIALISMS).toContain('brca');
     expect(SENSITIVE_TEST_INITIALISMS).not.toContain('gad');
     // Since Ola's call 3 for round 2 and its review the kit is a whole word, or run on into anything but the everyday
-    // "determined", "determinedly" and "determines" (ehr-api's policy spec, its block on call 3).
+    // "determined", "determinedly" and "determines" (ehr-api's policy spec, its block on call 3); since her call 1 for
+    // round 3, "Determined" before any of the kit's results or a test word is the kit too.
     for (const fragment of ['g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
       'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
+      'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
+      'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
+      'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)',
+      'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick'])
       expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${fragment}|`);
   });
 

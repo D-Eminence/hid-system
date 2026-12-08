@@ -191,11 +191,19 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // does not begin with d, r or s; r then anything ("Determiner" reads as "DetermineR", the kit and R for reactive: the
   // safe side); s then one or more; and d then anything but nothing or "ly". "Determined" before a result is the kit
   // written with a d, and is hidden: reactive, non-reactive, NR, R, +ve or -ve, set apart by any marks ("Determined
-  // reactive", "Determined: NR", "Determined - R", "Determined +ve"). The verb "determine" is read as the kit ("Unable
-  // to determine"): the safe side. The two parts of the other names may be set apart by any marks or none ("Uni.Gold",
-  // "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
+  // reactive", "Determined: NR", "Determined - R", "Determined +ve"). Ola's call 1 for round 3 (#258) hides the kit's
+  // other results and test words after "Determined" again, as round 1 did: positive or negative (or pos, neg, P, N),
+  // weakly or strongly reactive, invalid or indeterminate ("Determined positive", "Determined: N", "Determined: weakly
+  // reactive", "Determined invalid"); 1/2, 1&2 or I/II, test, kit, RDT, rapid or screening ("Determined 1/2",
+  // "Determined test", "Determined RDT"). An everyday "determined" before one of those words is hidden too ("Not
+  // determined; test repeated", "Rh D determined: negative"): the safe side, which Ola accepts. The verb "determine" is
+  // read as the kit ("Unable to determine"): the safe side. The two parts of the other names may be set apart by any
+  // marks or none ("Uni.Gold", "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
   'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
-  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)', 'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
+  'determined[^a-z0-9]*(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)',
+  'determined[^a-z0-9]*(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate)',
+  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*)',
+  'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
   // Names that were missed (Ola, #258, 27 Nov 2026). Hepatitis B markers:
   'hbs[^a-z0-9]*ab', 'anti[^a-z0-9]*hbs', 'hbe[^a-z0-9]*ab', 'anti[^a-z0-9]*hbe', 'hbc[^a-z0-9]*igm', 'hbc[^a-z0-9]*ag',
   // Syphilis (TPPA, T. pallidum, FTA-ABS), chlamydia and gonorrhoea together (CT/NG, NG/CT, CT/GC, GC/CT), and HPV.

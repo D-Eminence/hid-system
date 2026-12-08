@@ -35,7 +35,7 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
   });
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('a67a89cd7f4665f19188955ad55101c03dd7ad8a2115e6df879406a9af80089b');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('6562a46e512e9f1288cbcf6d865c607949dbb463d72b85264662a2c5df2d4d0f');
   });
 
   it('refuses an unknown audience', () => {
