@@ -10,6 +10,9 @@ import { evidence, type Evidence, type SourceKind } from './patient-evidence.typ
 // The kanjamau fragment since the review of round 2: its k with the accented forms of k (Unicode's table, as in the
 // policy), Hausa's hooked k in both cases (U+0198, U+0199), then any marks or none, then anjamau with any accents.
 const KANJAMAU = `[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`;
+// The kogboogun fragment since Ola's call 4 for round 3: its letters with any accents, and any run of spaces and hyphens
+// between any two of them (the word split as Yoruba is written: "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun").
+const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`;
 
 // Fictional patient and records only.
 const profile: PatientProfileInput = { firstName: 'Adaeze', lastName: 'Okafor', fullName: 'Adaeze Okafor',
@@ -818,7 +821,11 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
     // every word that ends in "hiv" ("Archive").
     // Since Ola's calls for round 2, the one-letter typos of hepatitis put one bounded letter after "hepat" ('[a-z]' or
     // '[a-z]?'), never an open run of letters that would hide "Hepatic".
-    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
+    // Kogboogun takes spaces and hyphens between its letters, by Ola's call 4 for round 3 (split by a space or hyphen);
+    // '[^a-z0-9]*' there would also match its accented letters and marks, so a run of them could be read many ways.
+    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|').replace(`|${KOGBOOGUN}|`, '|'))
+      .not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -1723,8 +1730,8 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     code: '7d1c3a52-5f0e-4c1b-9a63-2b8e4f6a9c01', status: 'completed' }, { title: test });
   const diagnosis = (condition: string) => record('diagnosis', { _encounterId: encounterId, codeSystem: 'LOCAL', code: 'X1', condition,
     clinicalStatus: 'active', verificationStatus: 'confirmed', onsetAt: null, abatementAt: null }, { title: condition });
-  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[] } = JSON.parse(
-    readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[]; namesShownAsOlaAccepted: string[] } =
+    JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
   const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
     readFileSync(join(__dirname, '../../../test/fixtures/national-ordinary-lab-tests.json'), 'utf8'));
@@ -1738,7 +1745,7 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
     // kanjamau and kogboogun are read with any accents since Ola's calls for round 2 (anyAccents; that block, below), and
     // kanjamau with Hausa's hooked k or a k set apart since the review of round 2 (KANJAMAU, below).
     for (const fragment of ['retro', 'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'dna[^a-z0-9]*pcr', 'pict', KANJAMAU,
-      `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`, 'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?',
+      KOGBOOGUN, 'ha?patit[a-z]*', 'gravindex', 'sickle?[^a-z0-9]*cells?',
       'chromosom[a-z]*', 'tramadol', 'rohypnol', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
       'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
@@ -1762,6 +1769,11 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
   // whatever they are for; "P 24" reads as p24 ("P 24 h urine protein"; "P 24h urine protein" is shown).
   it.each(checks.namesHiddenOnTheSafeSide)('%j is hidden too, on the safe side', (name) => {
     expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+  });
+
+  // Names a narrowing shows that Ola accepted: "H.b" holds no space since her call 4 for round 3, so "H b SS" is shown.
+  it.each(checks.namesShownAsOlaAccepted)('%j is shown, as Ola accepted', (name) => {
+    expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
   });
 
   it('shows every name of every national test that is not sensitive', () => {
@@ -1951,10 +1963,10 @@ describe("Ola's calls for round 2: one-letter typos of hepatitis and genotype, a
     // after it and "S." before it; babies, the possessive, the sixth week and the week first for the infant PCR.
     for (const fragment of [oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`, 'p[^a-z0-9]*t[^a-z0-9]*urine',
       'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)',
-      'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis', 'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+      'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis', 'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
       'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
-      'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
-      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
+      '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+      '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)', 'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr',
       'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr', 'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr'])
       expect([fragment, SENSITIVE_TEST_SQL_PATTERN.includes(`|${fragment}|`)]).toEqual([fragment, true]);
     // Test words only: none is in the shared list that a diagnosis's name is read with. (Kanjamau and kogboogun are in
@@ -2150,7 +2162,7 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
     const checks: { diagnosis: { hidden: string[]; shown: string[] } } = JSON.parse(
       readFileSync(join(__dirname, '../../../test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
     expect(SENSITIVE_TEST_FRAGMENTS).toContain(KANJAMAU);
-    expect(SENSITIVE_TEST_FRAGMENTS.filter(fragment => fragment.startsWith(anyAccents('kogb')))).toHaveLength(1);
+    expect(SENSITIVE_TEST_FRAGMENTS).toContain(KOGBOOGUN);
     expect(checks.diagnosis.hidden.length).toBeGreaterThanOrEqual(15);
     expect(clean(checks.diagnosis.hidden.map(diagnosis))).toEqual([]);
     expect(clean(checks.diagnosis.shown.map(diagnosis)).map(r => r.title)).toEqual(checks.diagnosis.shown);
@@ -2165,5 +2177,44 @@ describe("Ola's calls for round 3: \"Determined\" results, ranges without the pr
       .flatMap(name => [name, name.normalize('NFD'), `Cutar ${name}`]);
     expect(forms.length).toBeGreaterThan(2000);
     expect(clean([...forms, '\u0199anjamau', 'Cutar \u0198ANJAMAU', "Gwajin k'anjamau"].map(diagnosis))).toEqual([]);
+  });
+
+  // Call 4: the items round 2 left. Kogboogun split by spaces or hyphens between any two letters (the three forms she
+  // named split it in three places), as a test and, since call 3, as a diagnosis; EtOH read as ethanol; an alcohol level
+  // and serum alcohol; "H.b" with no space between the H and the b; the Hausa k and k' kept.
+  it('call 4: hides kogboogun split by spaces or hyphens anywhere, as a test and a diagnosis, with any accents', () => {
+    const split = ['kog boogun', 'k\u00f2-gb\u00f3\u00f2g\u00f9n', 'arun kogbo ogun', 'Ko gboogun', 'K\u00f2 gb\u00f3\u00f2g\u00f9n', 'Arun ko gbo ogun',
+      'Kogbo-ogun', 'KO GBOOGUN', 'Ko gbo o gun', 'Kogbo  -  ogun', 'Kogb ogun'];
+    const names = split.flatMap(name => [name, name.normalize('NFD'), `${name} test`]);
+    expect(names.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+    expect(clean(split.map(diagnosis))).toEqual([]);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
+    // Spaces and hyphens only: another mark does not split it, and kanjamau is never split.
+    for (const name of ['Kog_boogun', 'Kog.boogun', 'Kan jamau', 'Kanja mau', 'Kogbo', 'Kog', 'Kogi', 'Ogun'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+  });
+
+  it('call 4: reads EtOH as ethanol, an alcohol level and serum alcohol; "EtOH" and "Alcohol" alone stay shown', () => {
+    const hidden = ['EtOH level', 'Serum EtOH', 'S. EtOH', 'EtOH (serum)', 'Blood EtOH', 'EtOH lvl', 'EtOH test', 'Alcohol level', 'Alcohol levels',
+      'Serum alcohol', 'Plasma alcohol', 'Urine alcohol', 'Breath alcohol', 'Alcohol lvl', 'Ethyl alcohol level'];
+    expect(hidden.filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
+    for (const name of ['EtOH', 'Alcohol', 'Alcohol swab', 'Isopropyl alcohol', 'Fixed in 95% EtOH', 'Specimen in 70% EtOH', 'Methanol level'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, false, false]);
+    // Test words only: a diagnosis is judged as before.
+    expect(clean([diagnosis('Alcohol level raised on admission'), diagnosis('Serum alcohol 80 mg/dL, not intoxicated')])).toHaveLength(2);
+  });
+
+  it('call 4: reads "H.b" only with no space between the H and the b, so a verifier\'s initial is not Hb', () => {
+    for (const name of ['H.b SS', 'H.b AS', 'H-b SC', 'H.B. AS', 'H/b CC', 'Hb SS', 'Hb S level', 'H.b S level'])
+      expect([name, isSensitiveTest(name), sql.test(name)]).toEqual([name, true, true]);
+    for (const text of ['Verified by H. BSc', 'Verified by A.H. BSc, AMLSCN', 'Checked: Bello H. B.Sc MLS', 'H b SS', 'H. b AS'])
+      expect([text, isSensitiveTest(text), sql.test(text)]).toEqual([text, false, false]);
+    expect(clean([lab('Verified by H. BSc'), lab('Normocytic normochromic. Checked: Bello H. B.Sc MLS')])).toHaveLength(2);
+  });
+
+  it('call 4: keeps kanjamau with the Hausa hooked k and with k\'', () => {
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KANJAMAU}|`);
+    expect(['\u0199anjamau', 'Cutar \u0199anjamau', '\u0198ANJAMAU', "K'anjamau", "Gwajin k'anjamau"]
+      .filter(name => !isSensitiveTest(name) || !sql.test(name))).toEqual([]);
   });
 });

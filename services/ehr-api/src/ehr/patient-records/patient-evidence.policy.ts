@@ -135,11 +135,12 @@ const ACCENTED_FORMS: Readonly<Record<string, string>> = {
  * of combining marks, as a word typed with its marks apart (NFD) carries them. "Kògbóògùn", "kogbóogun" and the same
  * typed as "o" then U+0300 are all kogboogun. The marks are U+0300 to U+036F but U+0345 (the Greek ypogegrammeni),
  * the block's only character with a case: read without case, JavaScript takes it for a capital iota and PostgreSQL
- * under a C collation does not. The marks are literal characters in the pattern, never a backslash. lab-api's copy
- * makes the same forms from the same table.
+ * under a C collation does not. The marks are literal characters in the pattern, never a backslash. `between`, if
+ * given, may come between the letters: kogboogun takes any run of spaces and hyphens there (Ola's call 4 for round 3),
+ * which no letter or mark is, so a long run stays fast. lab-api's copy makes the same forms from the same table.
  */
-export const anyAccents = (word: string): string =>
-  [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join('');
+export const anyAccents = (word: string, between = ''): string =>
+  [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join(between);
 /*
  * The pregnancy words of the test list: pregnancy itself and its antenatal care, as a test's name says them ("Preg
  * test", "Pregnancy test", "Pregancy", "Antenatal booking", "ANC booking bloods", "Obstetric panel"). Each stays in its
@@ -334,9 +335,11 @@ export const SENSITIVE_TEST_FRAGMENTS = [
   // precomposed or typed apart (anyAccents, above; round 2). Kanjamau's k may also be Hausa's own hooked k, as Hausa
   // spells the word ("ƙanjamau", "Cutar ƙanjamau"; U+0199 and its capital U+0198, both written out), or be set apart
   // from the rest by any marks, as k' is typed for it without a Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the
-  // review of round 2).
+  // review of round 2). Kogboogun may be split by spaces or hyphens between any two letters, as Yoruba is written in
+  // words ("Kò gbóògùn", "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun", "Arun ko gbo ogun"; Ola's call 4 for round 3):
+  // the three she named split it in three places. Kanjamau is not split ("Kan jamau" is shown).
   `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
-  `${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
+  `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`,
   // The initialisms above in every form ("H.I.V", "C.D.4", "H-I-V1", "V D R L"): initialismForm.
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
 ] as const;
@@ -464,6 +467,9 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   // methamphetamine. A prescription of tramadol or codeine is judged by the medicine list, which does not name them.
   'drugs?[^a-z0-9]*test[a-z]*', 'tramadol', 'codeine', 'opioids?', 'mari[jh]uana', 'indian[^a-z0-9]*hemp', 'toxicolog[a-z]*',
   'cotinine', 'alcohol[^a-z0-9]*test[a-z]*', 'blood[^a-z0-9]*alcohol', 'rohypnol', 'methamphetamines?',
+  // An alcohol level (or "lvl"), and serum, plasma, urine or breath alcohol ("Alcohol level", "Serum alcohol", "Ethyl
+  // alcohol level"; Ola's call 4 for round 3). "Alcohol" alone and "Alcohol swab" are shown.
+  'alcohol[^a-z0-9]*(?:levels?|lvls?)', '(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
   // Ola's calls for round 2 (#258, 7496653943): the names the review of the list above left out. Hepatitis and genotype
   // one letter out ("Epatitis B", "Hepaitis B", "Gentotype", "Genotpe"; oneLetterTypos, above): no ordinary word is one
   // letter from either, so "Hepatic", "Heparin", "Phenotype" and "Gentamicin level" are shown ("Genetic counselling"
@@ -478,15 +484,18 @@ const SENSITIVE_TEST_ONLY_FRAGMENTS = [
   'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
   // HbS as a level, percentage or fraction ("HbS level", "Hb S %"), which reads HBs (hepatitis B surface antigen) too;
   // "HbS" alone and "Hb level" are shown. Hb with marks between its two letters before a genotype ("H.b SS", "H.b AS",
-  // "H b SC"), beside the genotypes above.
+  // "H-b SC"), beside the genotypes above; since Ola's call 4 for round 3 the marks hold no space, so a verifier's
+  // initial before a degree ("Verified by H. BSc", "A.H. BSc") is not read as Hb SC, and "H b SS" is shown, as she
+  // accepted.
   'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
-  'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
   // Ethanol as a test: an ethanol level (or "lvl"), test, assay, screen or concentration (or "conc."), and serum, plasma,
   // blood, urine or breath ethanol, the specimen before it or after it, and "S." for serum ("Ethanol level", "Serum
-  // ethanol", "Ethanol (serum)", "Ethanol, blood", "S. ethanol"; the review of round 2). "Methanol level", "Ethanol
-  // gelation test" and "Specimen in 70% ethanol" are shown.
-  'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
-  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  // ethanol", "Ethanol (serum)", "Ethanol, blood", "S. ethanol"; the review of round 2). EtOH is read the same way
+  // ("EtOH level", "Serum EtOH"; Ola's call 4 for round 3). "Methanol level", "Ethanol gelation test" and "Specimen in
+  // 70% ethanol" are shown, and so are "Ethanol" and "EtOH" alone, words of a fixative too ("Fixed in 95% EtOH").
+  '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)',
   // The infant HIV PCR named by the baby or its age: "Baby PCR", "PCR for baby", "6-week PCR", "6 weeks PCR", "six-week
   // PCR", "6 wk PCR", "PCR at 6 weeks"; and, from the review of round 2, babies and the possessive ("Baby's PCR", "Babys
   // PCR", "PCR for babies", "Infant's PCR", "Infants PCR"), the sixth week ("6th week PCR") and the week first ("Week 6

@@ -1,5 +1,5 @@
 {
-  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (until round 2's call 3, \"determined\" read as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24, in a name or in an FBC differential written in a value (\"P 24%, L 70%\"), and \"Hb as\" as Hb AS: kept as the safe side, for Ola to see (review of 7 Dec 2026). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts. Round 2 (Ola's calls of 7 Dec 2026 on the review's misses): hepatitis and genotype one letter out, PT before urine, electrophoresis before Hb, HbS as a level and Hb with marks between its letters, ethanol as a test, the infant PCR named by the baby or its age, and kanjamau and kogboogun with tone marks or any other accent, precomposed or typed apart (NFD, written here as \\u escapes); and the near names they must still show. \"PT, urine M/C/S\" (a prothrombin time and a urine culture written on one line) is hidden too, on the safe side. Ola's call 3 for round 2: the everyday \"determined\" is shown: the two values hidden on the safe side before (\"Blood group could not be determined\", \"Not determined\") move to resultText.shown; the verb \"determine\" is still read as the kit (\"Unable to determine\"), on the safe side. Ola's call 4 keeps the other safe-side rows as they are (\"Hb as expected for age\" is pinned too). Ola's call 2 for round 2: a released result's unit and reference range are read like its value text; unit and referenceRange hold the ones the list must hide, ordinary ones it must show, and ordinary ranges it hid on the safe side until round 3 (a range written for pregnancy read as a pregnancy test). \"copies/mL\", \"cells/uL\" and \"S/CO\" alone are units of other tests too, and are shown. The review of round 2: the Determine kit is read as a whole word or run on into anything but the everyday \"determined\", \"determinedly\" and \"determines\" (kits: \"DetermineHepB\", \"DetermineTBLAM\", \"DetermineR\"), and \"Determined\" before a result is the kit written with a d (resultText.hidden: \"Determined reactive\", \"Determined - R\"); \"Determiner\" reads as \"DetermineR\" and is hidden on the safe side, and so is \"Not determined (R/O ...)\". Kanjamau with Hausa's hooked k or with k' (\"ƙanjamau\", \"K'anjamau\"); the infant PCR by babies, the possessive and the week (\"Baby's PCR\", \"6th week PCR\", \"Week 6 PCR\"); ethanol with its specimen after it or \"S.\" (\"Ethanol (serum)\", \"S. ethanol\"); Hb electrophoresis with a word between (\"Electrophoresis of haemoglobin\", \"Hb by electrophoresis\"). And the ordinary texts round 2's words hide on the safe side, for Ola to see: \"Pt\" (patient) before urine, \"PT, urine\" in a value, \"H.b as\", \"Hb's level\", \"6 weeks\" next to \"PCR\", \"H. BSc\" in a verifier's name and \"ethanol, blood\" in a value; and an Hb range with a pregnancy row (\"Women (non-pregnant): 12-16 g/dL\"), which hid a whole full blood count until round 3. Round 3 (Ola's calls of 8 Dec 2026, #258): call 1 hides the Determine kit's other results and test words after \"Determined\" again, as round 1 did (resultText.hidden: \"Determined positive\", \"Determined: N\", \"Determined: weakly reactive\", \"Determined invalid\"; kits: \"Determined 1/2\", \"Determined test\", \"Determined RDT\"), and pins the everyday texts it hides with them on the safe side (\"Not determined; test repeated\", \"Rh D determined: negative\"); \"Blood group determined: O positive\" stays shown. Call 2 reads a reference range with the test list without its pregnancy words (the antenatal panel, \"preg\", pregnan... and its misspellings): referenceRange.pregnancyWordsOnlyShown holds ranges whose only words of the list are pregnancy words, shown since round 3 though the whole list would hide them (the Hb, TSH and prolactin ranges with a pregnancy row, and \"Pregnancy test negative\"); a range with a pregnancy row and HIV, hepatitis, hCG or another word of the list is still hidden (referenceRange.hidden); a value, unit or specimen keeps the whole list (\"Women (non-pregnant): 12-16 g/dL\" as a value, \"mIU/L (pregnancy)\" as a unit, on the safe side). Call 3 reads kanjamau and kogboogun (every accent form, the hooked k, k') in a diagnosis's name too: diagnosis.hidden holds such diagnoses (\"Kanjamau\", \"Cutar kanjamau\", \"Kògbóògùn\") and diagnosis.shown the near ones that stay shown (read by ehr-api's policy spec; lab-api reads no diagnosis).",
+  "about": "Ola's list of 7 Dec 2026 (hid-system#258, comment 7496653943): the typed test names both copies of the sensitive test list must hide (ehr-api's patient-evidence.policy.ts and lab-api's patient-results.service.ts), by kind, and the ordinary names they must still show, from the three-copy check of 310 names and the names near each new word. Then a released result's own text (Ola's decision of the same day): value texts and specimen types the test list must hide, ordinary ones it must show (every specimen of the national code list but \"Cervical smear\" and \"Dried blood spot\", the specimen of its infant HIV test, LAB-0045), and ordinary words it hides on the safe side (until round 2's call 3, \"determined\" read as the Determine kit). namesHiddenOnTheSafeSide and specimen.hiddenOnTheSafeSide are ordinary names the new words hide too, accepted as the safe side: \"retro\" is a whole word, so a retro- term written apart is hidden (the one-word spellings stay shown); DNA PCR, sickle cell and toxicology are hidden whatever they are for; \"P 24\" reads as p24, in a name or in an FBC differential written in a value (\"P 24%, L 70%\"), and \"Hb as\" as Hb AS: kept as the safe side, for Ola to see (review of 7 Dec 2026). Fictional names and values only; read by patient-evidence.policy.spec.ts and lab-api's patient-results.query.spec.ts. Round 2 (Ola's calls of 7 Dec 2026 on the review's misses): hepatitis and genotype one letter out, PT before urine, electrophoresis before Hb, HbS as a level and Hb with marks between its letters, ethanol as a test, the infant PCR named by the baby or its age, and kanjamau and kogboogun with tone marks or any other accent, precomposed or typed apart (NFD, written here as \\u escapes); and the near names they must still show. \"PT, urine M/C/S\" (a prothrombin time and a urine culture written on one line) is hidden too, on the safe side. Ola's call 3 for round 2: the everyday \"determined\" is shown: the two values hidden on the safe side before (\"Blood group could not be determined\", \"Not determined\") move to resultText.shown; the verb \"determine\" is still read as the kit (\"Unable to determine\"), on the safe side. Ola's call 4 keeps the other safe-side rows as they are (\"Hb as expected for age\" is pinned too). Ola's call 2 for round 2: a released result's unit and reference range are read like its value text; unit and referenceRange hold the ones the list must hide, ordinary ones it must show, and ordinary ranges it hid on the safe side until round 3 (a range written for pregnancy read as a pregnancy test). \"copies/mL\", \"cells/uL\" and \"S/CO\" alone are units of other tests too, and are shown. The review of round 2: the Determine kit is read as a whole word or run on into anything but the everyday \"determined\", \"determinedly\" and \"determines\" (kits: \"DetermineHepB\", \"DetermineTBLAM\", \"DetermineR\"), and \"Determined\" before a result is the kit written with a d (resultText.hidden: \"Determined reactive\", \"Determined - R\"); \"Determiner\" reads as \"DetermineR\" and is hidden on the safe side, and so is \"Not determined (R/O ...)\". Kanjamau with Hausa's hooked k or with k' (\"ƙanjamau\", \"K'anjamau\"); the infant PCR by babies, the possessive and the week (\"Baby's PCR\", \"6th week PCR\", \"Week 6 PCR\"); ethanol with its specimen after it or \"S.\" (\"Ethanol (serum)\", \"S. ethanol\"); Hb electrophoresis with a word between (\"Electrophoresis of haemoglobin\", \"Hb by electrophoresis\"). And the ordinary texts round 2's words hide on the safe side, for Ola to see: \"Pt\" (patient) before urine, \"PT, urine\" in a value, \"H.b as\", \"Hb's level\", \"6 weeks\" next to \"PCR\", \"H. BSc\" in a verifier's name (until round 3) and \"ethanol, blood\" in a value; and an Hb range with a pregnancy row (\"Women (non-pregnant): 12-16 g/dL\"), which hid a whole full blood count until round 3. Round 3 (Ola's calls of 8 Dec 2026, #258): call 1 hides the Determine kit's other results and test words after \"Determined\" again, as round 1 did (resultText.hidden: \"Determined positive\", \"Determined: N\", \"Determined: weakly reactive\", \"Determined invalid\"; kits: \"Determined 1/2\", \"Determined test\", \"Determined RDT\"), and pins the everyday texts it hides with them on the safe side (\"Not determined; test repeated\", \"Rh D determined: negative\"); \"Blood group determined: O positive\" stays shown. Call 2 reads a reference range with the test list without its pregnancy words (the antenatal panel, \"preg\", pregnan... and its misspellings): referenceRange.pregnancyWordsOnlyShown holds ranges whose only words of the list are pregnancy words, shown since round 3 though the whole list would hide them (the Hb, TSH and prolactin ranges with a pregnancy row, and \"Pregnancy test negative\"); a range with a pregnancy row and HIV, hepatitis, hCG or another word of the list is still hidden (referenceRange.hidden); a value, unit or specimen keeps the whole list (\"Women (non-pregnant): 12-16 g/dL\" as a value, \"mIU/L (pregnancy)\" as a unit, on the safe side). Call 3 reads kanjamau and kogboogun (every accent form, the hooked k, k') in a diagnosis's name too: diagnosis.hidden holds such diagnoses (\"Kanjamau\", \"Cutar kanjamau\", \"Kògbóògùn\") and diagnosis.shown the near ones that stay shown (read by ehr-api's policy spec; lab-api reads no diagnosis). Call 4: kogboogun split by spaces or hyphens between any two letters (\"Kò-gbóògùn\", \"Kog boogun\", \"Arun kogbo ogun\"); EtOH read as ethanol (\"EtOH level\", \"Serum EtOH\"; \"EtOH\" alone is shown, as \"Ethanol\" alone is); an alcohol level and serum, plasma, urine or breath alcohol (\"Alcohol level\", \"Serum alcohol\"); and \"H.b\" with no space between the H and the b, so the verifiers' names (\"Verified by H. BSc\") move to resultText.shown, and \"H b SS\" and \"H. b AS\" are shown too, as Ola accepted (namesShownAsOlaAccepted). Kanjamau with the Hausa k and k' is kept.",
   "hidden": {
     "hiv": [
       "Retro",
@@ -149,7 +149,18 @@
       "6th wk PCR",
       "Sixth week PCR",
       "Week 6 PCR",
-      "Wk 6 PCR"
+      "Wk 6 PCR",
+      "Kog boogun",
+      "kò-gbóògùn",
+      "Arun kogbo ogun",
+      "Ko gboogun",
+      "Kò-gbóògùn",
+      "Arun ko gbo ogun",
+      "Kogbo ogun",
+      "KÒ GBÓÒGÙN",
+      "Kò gbóògùn test",
+      "Ko\u0300-gbo\u0301o\u0300gu\u0300n",
+      "Ko gbo o gun"
     ],
     "hepatitisB": [
       "H.B.s.Ag",
@@ -261,7 +272,6 @@
       "H.b SS",
       "H.b AS",
       "H.b SC",
-      "H b SS",
       "H.B. AS",
       "H-b SC",
       "Electrophoresis for Hb",
@@ -318,7 +328,22 @@
       "Ethanol, blood",
       "Ethanol (urine)",
       "Ethanol conc.",
-      "Ethanol lvl"
+      "Ethanol lvl",
+      "EtOH level",
+      "Serum EtOH",
+      "S. EtOH",
+      "EtOH (serum)",
+      "Blood EtOH",
+      "EtOH lvl",
+      "EtOH test",
+      "Alcohol level",
+      "Alcohol levels",
+      "Serum alcohol",
+      "Plasma alcohol",
+      "Urine alcohol",
+      "Breath alcohol",
+      "Alcohol lvl",
+      "Ethyl alcohol level"
     ],
     "kits": [
       "Determine",
@@ -526,7 +551,13 @@
     "Infant FBC",
     "Ethanol gelation test",
     "HbA1c by electrophoresis",
-    "Electrophoresis of serum proteins"
+    "Electrophoresis of serum proteins",
+    "Alcohol swab",
+    "Isopropyl alcohol",
+    "Kog",
+    "Kogi",
+    "Ogun",
+    "Kog.boogun"
   ],
   "namesHiddenOnTheSafeSide": [
     "Retro-orbital ultrasound",
@@ -583,7 +614,10 @@
       "Determined: P",
       "Determined: N",
       "Determined: indeterminate",
-      "Determined invalid"
+      "Determined invalid",
+      "EtOH level: 80 mg/dL",
+      "Alcohol level: 0.08%",
+      "Kò-gbóògùn: reactive"
     ],
     "shown": [
       "Reactive",
@@ -658,7 +692,13 @@
       "Specimen in 70% ethanol",
       "Blood group determined: O positive",
       "Not determined; repeat",
-      "Value determined, result to follow"
+      "Value determined, result to follow",
+      "Verified by A.H. BSc, AMLSCN",
+      "Checked: Bello H. B.Sc MLS",
+      "Verified by H. BSc",
+      "Fixed in 95% EtOH",
+      "Specimen in 70% EtOH",
+      "Alcohol swab used"
     ],
     "hiddenOnTheSafeSide": [
       "Hb as expected",
@@ -682,8 +722,6 @@
       "Hb's level dropped from 12 to 9",
       "COVID PCR 6 weeks ago: negative",
       "Repeat in 6 weeks; PCR pending",
-      "Verified by A.H. BSc, AMLSCN",
-      "Checked: Bello H. B.Sc MLS",
       "Fixed in ethanol, blood film normal",
       "Not determined; test repeated",
       "Rh D determined: negative",
@@ -975,5 +1013,9 @@
       "Cause not determined",
       "Fever, cause determined: malaria"
     ]
-  }
+  },
+  "namesShownAsOlaAccepted": [
+    "H b SS",
+    "H. b AS"
+  ]
 }

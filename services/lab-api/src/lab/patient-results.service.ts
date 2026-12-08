@@ -103,9 +103,10 @@ const ACCENTED_FORMS:Readonly<Record<string,string>>={
 };
 /**
  * ehr-api's anyAccents: each letter or an accented form of it, then any run of combining marks (U+0300 to U+036F but
- * U+0345, which JavaScript reads as a capital iota when case is ignored and PostgreSQL under a C collation does not).
+ * U+0345, which JavaScript reads as a capital iota when case is ignored and PostgreSQL under a C collation does not),
+ * with `between`, if given, between the letters (kogboogun split by spaces or hyphens; Ola's call 4 for round 3).
  */
-export const anyAccents=(word:string):string=>[...word].map(letter=>`[${letter}${ACCENTED_FORMS[letter]??''}][\u0300-\u0344\u0346-\u036f]*`).join('');
+export const anyAccents=(word:string,between=''):string=>[...word].map(letter=>`[${letter}${ACCENTED_FORMS[letter]??''}][\u0300-\u0344\u0346-\u036f]*`).join(between);
 /**
  * ehr-api's test-only initialisms, letter for letter (Ola's list of 7 Dec 2026, #258, 7496653943): RVD, RVT, HEI,
  * HBsAg and HTC in every form ("R.V.D.", "H.E.I.", "H.B.s.Ag", "H B S Ag", "H.T.C"), at the end of the pattern as in
@@ -247,8 +248,10 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // Kanjamau (Hausa) and kogboogun (Yoruba), HIV, with or without tone marks or other accents on any letter
   // ("Kògbóògùn"; anyAccents, above), and kanjamau with Hausa's hooked k (U+0199, U+0198) or a k set apart by any marks
   // ("ƙanjamau", "K'anjamau"; the review of round 2). In this shared part since Ola's call 3 for round 3, as ehr-api
-  // reads them in a diagnosis's name too ("Cutar kanjamau").
-  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,`${anyAccents('kogb')}(?:${anyAccents('o')}){1,2}${anyAccents('gun')}`,
+  // reads them in a diagnosis's name too ("Cutar kanjamau"); kogboogun split by spaces or hyphens between any two
+  // letters ("Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun"; her call 4).
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
+  `${anyAccents('kogb','[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun','[ -]*')}`,
   ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
   // Test wording only (ehr-api does not read these in a diagnosis's name): pregnancy tests ("preg" as a word,
   // pregnan..., misspellings, "Serum PT" and "Urine PT"; "Pregnenolone" is shown, and so is "PT" alone, which is
@@ -303,6 +306,8 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   // test or blood alcohol, Rohypnol, methamphetamine.
   'drugs?[^a-z0-9]*test[a-z]*','tramadol','codeine','opioids?','mari[jh]uana','indian[^a-z0-9]*hemp','toxicolog[a-z]*',
   'cotinine','alcohol[^a-z0-9]*test[a-z]*','blood[^a-z0-9]*alcohol','rohypnol','methamphetamines?',
+  // An alcohol level, and serum, plasma, urine or breath alcohol (Ola's call 4 for round 3; "Alcohol" alone is shown).
+  'alcohol[^a-z0-9]*(?:levels?|lvls?)','(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
   // Ola's calls for round 2 (#258, 7496653943), as in ehr-api (whose comments say what each hides and which near names
   // stay shown): hepatitis and genotype one letter out; PT before urine; electrophoresis before Hb; HbS as a level,
   // percentage or fraction, and Hb with marks between its letters before a genotype ("H.b SS"); ethanol as a test; the
@@ -313,9 +318,11 @@ const SENSITIVE_TEST_LIST:readonly string[]=[
   'p[^a-z0-9]*t[^a-z0-9]*urine',
   'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)','h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
   'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
-  'h[^a-z0-9]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
-  'ethanol[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
-  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*ethanol',
+  // Ola's call 4 for round 3: "H.b" with no space between the H and the b ("Verified by H. BSc" is shown), and EtOH
+  // read as ethanol ("EtOH level", "Serum EtOH"; "EtOH" alone is shown, as "Ethanol" alone is).
+  'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)',
   'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
   'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr','(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
   'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr','pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',

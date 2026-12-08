@@ -6,6 +6,8 @@ import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_L
   initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
+// The kogboogun fragment since Ola's call 4 for round 3: any accents, and spaces or hyphens between any two letters.
+const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}`;
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
 const STAFF_LAB_QUERY_SHA256 = 'b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039';
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
@@ -18,9 +20,9 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
   });
 
   it('uses the same sensitive test list as ehr-api (patient-evidence.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('25489e388886f5f9f4c1043922e87b84465e01a3280cf6473fe73eb468ad12e3');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('d68b13b5acf9b9c3f0b4da4339d74a89d7ecea6a71817d153da2f9af187bc77b');
     // The same list without its pregnancy words, for the reference range (Ola's call 2 for round 3).
-    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('400cbfbf5ea964b7add62beb3caf757ff14e64c27c1a2e101689cc4f3383b427');
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('bdb2d78c9f7d762093b26df6fabc4774011ae0d3511e9d9a145806b6fe91f970');
   });
 
   it('never gives the patient the correction reason', () => {
@@ -233,7 +235,11 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
     // every word that ends in "hiv" ("Archive").
     // Since Ola's calls for round 2, the one-letter typos of hepatitis put one bounded letter after "hepat" ('[a-z]' or
     // '[a-z]?'), never an open run of letters that would hide "Hepatic".
-    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|')).not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
+    // Kogboogun takes spaces and hyphens between its letters, by Ola's call 4 for round 3 (split by a space or hyphen);
+    // '[^a-z0-9]*' there would also match its accented letters and marks, so a run of them could be read many ways.
+    expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|').replace(`|${KOGBOOGUN}|`, '|'))
+      .not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
     expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
@@ -580,8 +586,8 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
 // pattern. Both services read the same two fixtures, kept in ehr-api.
 describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
-  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[] } = JSON.parse(
-    readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
+  const checks: { hidden: Record<string, string[]>; shown: string[]; namesHiddenOnTheSafeSide: string[]; namesShownAsOlaAccepted: string[] } =
+    JSON.parse(readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
   // The 125 national tests that are not sensitive, each with all its names (code list c68ef594).
   const ordinary: { items: { id: string; names: string[] }[] } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/national-ordinary-lab-tests.json'), 'utf8'));
@@ -607,6 +613,11 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
   // Ordinary names the new words hide too, accepted as the safe side (ehr-api's policy spec says why for each).
   it.each(checks.namesHiddenOnTheSafeSide)('leaves out %j too, on the safe side', (name) => {
     expect([name, re.test(name)]).toEqual([name, true]);
+  });
+
+  // "H.b" with no space between the H and the b (Ola's call 4 for round 3) shows these, as she accepted.
+  it.each(checks.namesShownAsOlaAccepted)('shows %j, as Ola accepted', (name) => {
+    expect([name, re.test(name)]).toEqual([name, false]);
   });
 
   it('shows every name of every national test that is not sensitive', () => {
@@ -728,7 +739,7 @@ describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 01
 // letter for letter, and every such form is left out.
 describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api makes them (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
-  const ehr: { oneLetterTypos: (word: string) => string; anyAccents: (word: string) => string } = jest.requireActual(
+  const ehr: { oneLetterTypos: (word: string) => string; anyAccents: (word: string, between?: string) => string } = jest.requireActual(
     join(__dirname, '../../../ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'));
   const typos = (word: string) => {
     const out = new Set<string>();
@@ -749,6 +760,9 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
   it('makes the same forms as ehr-api, from the same table', () => {
     for (const word of ['ab', 'hepatitis', 'genotype']) expect(oneLetterTypos(word)).toBe(ehr.oneLetterTypos(word));
     for (const word of ['kanjamau', 'kogboogun', 'kogb', 'o', 'gun']) expect(anyAccents(word)).toBe(ehr.anyAccents(word));
+    // Kogboogun split by spaces or hyphens between its letters, since Ola's call 4 for round 3.
+    for (const word of ['kogb', 'gun']) expect(anyAccents(word, '[ -]*')).toBe(ehr.anyAccents(word, '[ -]*'));
+    expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,2}[ -]*${anyAccents('gun', '[ -]*')}|`);
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${oneLetterTypos('hepatitis')}|${oneLetterTypos('genotype')}s?|`);
     // Kanjamau's k with Hausa's hooked k (U+0198, U+0199) or set apart by any marks, since the review of round 2.
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|[k\u0136\u0137\u01e8\u01e9\u1e30-\u1e35\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}|`);
