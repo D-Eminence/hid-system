@@ -112,9 +112,11 @@
 -- Old services on this schema: today's identity-api still refuses a QA
 -- desk's NIN check itself, so N4 and N6 never fire at QA; real desks and the
 -- sign-up declare nothing, which N5 and N6 read as the real side; a QA
--- login's own check is refused at the quota (QOREID_QUOTA_SIDE_MISMATCH,
--- 403) before QoreID is called; the QA administrator's CAC check works (a CAC
--- has no side). This branch's identity-api on a schema without this file
+-- login's own NIN check is still refused by its eligibility (a seeded QA
+-- login is not a sign-up patient), and any QA account's patient_nin row
+-- declared on the real side is refused at the quota
+-- (QOREID_QUOTA_SIDE_MISMATCH, 403), before QoreID is called; the QA
+-- administrator's CAC check works (a CAC has no side). This branch's identity-api on a schema without this file
 -- reads the three triggers before it opens the QA desk, and finds them
 -- missing. So either deploy order is safe; the house order is this file
 -- first.
