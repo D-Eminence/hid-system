@@ -78,8 +78,8 @@
 --       lead_services_guard; #17-#22, #36-#39, #43-#48. Replaces member_totals
 --       (facilities, onboarded).
 --   E4: resolve_rate, compute_commissions, commission_balance,
---       commission_rules_guard, rule_json, transaction_json, earning_json;
---       #24, #40-#42, #49-#52. Replaces member_totals (earned),
+--       commission_rules_guard, rule_json, lead_moved, transaction_json,
+--       earning_json; #24, #40-#42, #49-#52. Replaces member_totals (earned),
 --       validate_rates (the real check), admin_member_create (initialRule),
 --       member_invite and lead_commissions (EarningRow).
 --   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65 (#66 is removed); the
