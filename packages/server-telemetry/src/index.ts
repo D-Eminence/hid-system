@@ -1,4 +1,4 @@
-export { scrubEvent, relativeFilename, ALLOWED_TAGS } from './scrub';
+export { scrubEvent, relativeFilename, ALLOWED_TAGS, stackAfterMessage, isTrustedFrameFile, type StackParser } from './scrub';
 export { CODE_PATTERN, SQLSTATE_PATTERN, ROUTE_PATTERN, isRouteTemplate, sqlStateOf } from './tags';
 export type { ReportTags } from './tags';
 export {
