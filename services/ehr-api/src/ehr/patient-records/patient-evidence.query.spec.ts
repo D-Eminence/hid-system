@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { PATIENT_EVIDENCE_QUERY, STAFF_EVIDENCE_QUERY, evidenceQuery } from './patient-evidence.query';
 import { attachmentTextQuery } from './patient-attachment-text.service';
-import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_SQL_PATTERN } from './patient-evidence.policy';
+import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_CODES, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_SQL_PATTERN }
+  from './patient-evidence.policy';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The staff chat's two queries as they were at 34d69557 (staff-evidence.service.ts:15-18, :26-29).
@@ -35,7 +36,9 @@ describe('Staff chat queries stay exactly as they were (golden)', () => {
   });
 
   it('uses the same sensitive test list as lab-api (patient-results.query.spec.ts pins the same hash)', () => {
-    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('0e07e613e8795ce595dd3d87c514f260be7f09cc5d2042b261a8d8a00e9cc34d');
+    expect(sha(SENSITIVE_TEST_SQL_PATTERN)).toBe('462002fa10ebb74694dae554046f709f05af809b83c538d63a08abfaabb72987');
+    // The same list without its pregnancy words, for a lab result's reference range (Ola's call 2 for round 3).
+    expect(sha(SENSITIVE_RANGE_SQL_PATTERN)).toBe('803cc245d7ed6f21f45e7622fecc8367953c5d4845f2beaf2c34aab3fa85b6e0');
   });
 
   it('refuses an unknown audience', () => {
@@ -127,5 +130,18 @@ describe('EHR-C8b: readings entered in error leave the record evidence (0142)', 
 
   it('staff fields never carry the status columns', () => {
     expect(branch(STAFF_EVIDENCE_QUERY, 'vital')).toContain("'current_correction_no','status','status_changed_at'])");
+  });
+});
+
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in lab-api's patient query and in the policy: a request
+// with no code (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's mark is live.
+describe("Ola's decision of 7 Dec 2026: a request with no code is kept out until 0179 (S4)", () => {
+  it('leaves out a request whose test code is null, in the patient query only', () => {
+    const l = branch(PATIENT_EVIDENCE_QUERY, 'investigation');
+    expect(l).toContain(`in (${SENSITIVE_LOINC_SQL_LIST})) and l.test_code is not null\n`);
+    expect(branch(STAFF_EVIDENCE_QUERY, 'investigation')).not.toContain('is not null');
+    // Every other kind is read as before.
+    for (const kind of ['note', 'encounter', 'diagnosis', 'prescription', 'vital', 'import', 'import_version', 'health_profile'])
+      expect([kind, branch(PATIENT_EVIDENCE_QUERY, kind).includes('test_code is not null')]).toEqual([kind, false]);
   });
 });
