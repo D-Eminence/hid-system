@@ -28,8 +28,7 @@
 -- auth.accounts, under the lock below). PENDING, built at the recommended
 -- option: Q-D5 (a master sees its agents' contact fields), Q-D7 (no IP address
 -- or user agent on an acceptance), Q-D9 (a patient-only account cannot accept
--- an invitation signed in). PENDING the owner's three edits to agreement v1.0
--- (the seeds, below).
+-- an invitation signed in).
 --
 -- WHAT IT DOES (nothing else)
 -- T1-T9 the nine tables of contract 5.2 in schema partner, owned by the
@@ -62,17 +61,11 @@
 -- Seeds: the 17 role_grants rows of 4.3; the settings row with every default;
 --    agreement version 1.0 (sequence 1, "Aggregator Participation
 --    Agreement", effective the Lagos day the file runs, requires
---    re-acceptance, inactive, published by nobody). Its body is the hub's
---    text, as contract 5.2 says: the body of the insert in D-Eminence/hid-earn
---    supabase/migrations/202610230006_agreement.sql, between its two
---    $AGREEMENT$ delimiters, placeholders included (12,261 bytes, sha256
---    5acabaa37c0c09971f31817cf546484a665532e38105b6e412e0d6e0e0229aa5). It is
---    stored without its final line break, nothing else changed (12,260 bytes,
---    sha256 a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899,
---    pinned below as agreement_sha). PENDING the owner's three edits (the
---    legal entity name placeholder, the notice period in 12.1, "Draft for
---    Legal Review" on the version line): the text and agreement_sha are
---    provisional and change together.
+--    re-acceptance, inactive, published by nobody). Its body is the old
+--    Partner Hub's text with its blanks filled under the owner's delegation of
+--    7 Dec, as the seed's comment below says (11,928 bytes, no final line
+--    break). Its sha256 is pinned below as agreement_sha, so the text and the
+--    pin change together.
 -- No audit row and no partner event: this file changes no existing row.
 --
 -- Which file creates each function of contract section 6. Signatures never
@@ -260,17 +253,18 @@ declare
     || 'master partner.agreement.accept,master partner.earnings.read,master partner.lead.read,'
     || 'master partner.lead.write,master partner.report.read,master partner.self.read,master partner.self.write,'
     || 'master partner.team.invite,master partner.team.read,master partner.team.write';
-  -- Agreement v1.0 (Q-O6 A): the hub's text as contract 5.2 says, placeholders included, without its final line break.
-  -- PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal
-  -- Review" on the version line): the text below and agreement_sha are provisional and change together. Its first and
-  -- last characters are not spaces (the body CHECK). The text holds no dollar sign, so its quote tag cannot occur in it.
-  agreement_body constant text := $agreement$# HEALTH ID AGGREGATOR PARTICIPATION AGREEMENT
+  -- Agreement v1.0 (Q-O6 A): the old Partner Hub's text (owner, 4 Dec: "use the old Hub text"), with its blanks
+  -- filled under the owner's delegation of 7 Dec: the operator's name as the public site's footer gives it, a
+  -- thirty-day notice in 12.1, no draft label, and without the old acceptance form fields (the acceptance record
+  -- holds them). The text and agreement_sha change together. Its first and last characters are not spaces (the
+  -- body CHECK).
+  agreement_body constant text := $body$# HEALTH ID AGGREGATOR PARTICIPATION AGREEMENT
 
-**Version:** 1.0 — Draft for Legal Review
+**Version:** 1.0
 **Effective Date:** Date of electronic acceptance
 **Platform:** Health ID Partner Hub
 
-This Aggregator Participation Agreement ("Agreement") is entered into between **[Full Registered Legal Name of Health ID Operating Entity]**, referred to as "Health ID," and the individual or organization accepting this Agreement, referred to as the "Aggregator."
+This Aggregator Participation Agreement ("Agreement") is entered into between **Health Identity Directory Technologies Ltd**, referred to as "Health ID," and the individual or organization accepting this Agreement, referred to as the "Aggregator."
 
 By accepting this Agreement, the Aggregator agrees to participate in the Health ID partner network subject to the terms below.
 
@@ -432,7 +426,7 @@ Material violations may result in suspension or termination, subject to applicab
 
 ### 12. Suspension and Termination
 
-12.1. Either party may terminate participation by providing written notice of **[notice period to be approved]**, unless immediate termination is justified by a material breach or applicable law.
+12.1. Either party may terminate participation by providing written notice of **thirty (30) days**, unless immediate termination is justified by a material breach or applicable law.
 
 12.2. Health ID may suspend participation while investigating suspected fraud, serious misconduct, or unauthorized data access.
 
@@ -482,20 +476,8 @@ By selecting **"I Agree and Continue,"** the Aggregator confirms that they:
 - Understand that commission eligibility is governed by the applicable commission schedule.
 - Agree to participate in the Health ID aggregator network under these terms.
 
-The platform will record the agreement version, accepting user, date, and time of acceptance.
-
-**Aggregator Name:** [Automatically populated]
-
-**Aggregator Role:** [Automatically populated]
-
-**Invited By:** [Health ID or Master Aggregator]
-
-**Agreement Version:** [Version]
-
-**Acceptance Date:** [Automatically recorded]
-
-**Acceptance Status:** Accepted / Not Accepted$agreement$;
-  agreement_sha constant text := 'a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899';
+The platform will record the agreement version, accepting user, date, and time of acceptance.$body$;
+  agreement_sha constant text := 'a539ccd6903902b48ab44052abeef3b73d69094b69a5751d14bfdc4657c5b183';
   agreement_title constant text := 'Aggregator Participation Agreement';
   usage_roles constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
   granted_to text[] := array[]::text[];
