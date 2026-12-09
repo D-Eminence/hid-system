@@ -23,7 +23,9 @@
 --   2. without the QA tenant (every database but Amazon RDS): the migration
 --      wrote nothing (no fixed id, no member, no audit row), and running it
 --      again writes nothing either; the locks it takes are exactly the ones
---      its Locks paragraph declares, and it holds the install lock;
+--      its Locks paragraph declares, and it holds the install lock; QA
+--      Hospital's organisation and facility rows without the tenant's member
+--      rows are not the tenant, and nothing is written there either;
 --   3. with the QA tenant (0123's install, as the 0123 and 0151 suites call
 --      it): the six logins, each a QA account and a QA patient, pending_reset
 --      without a password, the email verified, subject patient:<id>; one
@@ -40,11 +42,14 @@
 --   4. a second run answers "0217: already applied" (55000) and changes
 --      nothing;
 --   5. refusals, nothing written: an address held (an account in another
---      case, a locked account, a staff record, an open organization
---      application, a pending staff invitation; a deleted account, a rejected
---      application and an expired invitation do not hold one); a fixed id
---      held (an account, a patient, an identifier, a QA member, one login
---      written by hand); a Health ID held by another patient or identifier;
+--      case, a locked account, a staff record, also in another case, an open
+--      organization application, a pending staff invitation; a deleted
+--      account, a rejected application and an expired invitation do not hold
+--      one); a fixed id held (an account, a patient, an identifier, a QA
+--      patient or account member, one login written by hand with or without
+--      six audit rows, and all six logins as written without their audit
+--      rows; none of these is "already applied"); a Health ID held by
+--      another patient or identifier;
 --      the preconditions (0123 missing, each pinned function changed, the
 --      demo-overlap trigger disabled, a column type, the Health ID check, the
 --      unique index on lower(email), the members table's policy and
@@ -298,6 +303,19 @@ select pg_temp.expect('2c run again: nothing written, the locks exactly the decl
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | '
   || (select string_agg(table_name || ' ' || mode, ', ' order by table_name) from pg_temp.added_locks()) || ' | '
   || pg_temp.install_lock_held());
+rollback to savepoint s2;
+-- QA Hospital's organisation and facility rows without the QA tenant (no member row): the tenant is not installed,
+-- so nothing is written.
+insert into identity.organizations (id, name, slug)
+values ('c0a00001-0000-4000-8000-000000000001', 'QA Hospital', 'qa4-suite-unsealed-qa-hospital');
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+values ('c0a00002-0000-4000-8000-000000000001', 'c0a00001-0000-4000-8000-000000000001', 'QA Hospital',
+  'QA4-SUITE-UNSEALED', 'Africa/Lagos', true, 'verified');
+:run0217
+select pg_temp.expect('2d QA Hospital''s rows present but not sealed: not the QA tenant, nothing written',
+  'applied | false | 0 rows, 0 audit rows',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+  || identity.sealed_qa_facility('c0a00002-0000-4000-8000-000000000001')::text || ' | ' || pg_temp.made());
 rollback to savepoint s2;
 
 -- 3. With the QA tenant. Fixtures first (fictional): a real organisation, facility and front desk (an account, staff
@@ -582,6 +600,15 @@ insert into identity.staff (id, account_id, full_name, email, verification_statu
 :run0217
 \set case_name '5c patient5@ held by a staff record'
 :taken_case
+insert into auth.accounts (id, subject, email, display_name, status) values
+  ('e2170003-0000-4000-8000-000000000002', 'staff:e2170003-0000-4000-8000-000000000002', 'other@example.invalid',
+   'Someone Else', 'active');
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active) values
+  ('e2170004-0000-4000-8000-000000000002', 'e2170003-0000-4000-8000-000000000002', 'Someone Else',
+   'Patient5@HealthIdentityDirectory.com', 'verified', 'nurse', true);
+:run0217
+\set case_name '5c2 patient5@ held by a staff record, in another case'
+:taken_case
 insert into identity.organization_applications (id, product_code, organization_name, organization_type,
   cac_registration_number, administrator_name, administrator_email, status)
 values ('e2170007-0000-4000-8000-000000000001', 'ehr', 'Applicant Clinic Ltd', 'hospital', 'RC2170001', 'Applicant Admin',
@@ -643,6 +670,12 @@ select pg_temp.expect('5l a fixed patient id already a QA member: refused, nothi
   :'expected' || ' | 1 rows, 0 audit rows',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 rollback to savepoint taken;
+insert into identity.sealed_qa_members (member_kind, member_id) values ('account', 'c0a00008-0000-4000-8000-000000000004');
+:run0217
+select pg_temp.expect('5l2 a fixed account id already a QA member: refused, nothing written',
+  :'expected' || ' | 1 rows, 0 audit rows',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint taken;
 -- One login written by hand exactly as 0217 writes it, without its audit row: not "already applied".
 insert into identity.sealed_qa_members (member_kind, member_id) values
   ('account', 'c0a00008-0000-4000-8000-000000000003'), ('patient', 'c0a00009-0000-4000-8000-000000000003');
@@ -659,10 +692,34 @@ insert into identity.patient_identifiers (id, patient_id, identifier_type, publi
 insert into identity.patient_assurance_states (patient_id, account_id, state, source_system, contact_verified_at) values
   ('c0a00009-0000-4000-8000-000000000003', 'c0a00008-0000-4000-8000-000000000003', 'CONTACT_VERIFIED', 'hid-sealed-qa',
    clock_timestamp());
+savepoint one_login;
 :run0217
 select pg_temp.expect('5m one login of the six written by hand, without its audit row: refused, nothing more written',
   :'expected' || ' | 6 rows, 0 audit rows',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint one_login;
+-- The same login with six audit rows of 0217's: still not "already applied".
+insert into audit.events (correlation_id, actor_type, action, outcome, provenance, source_system, details)
+select 'qa-patient-logins', 'system', 'identity.sealed-qa.patient-login-add', 'success', 'migration', 'hid-sealed-qa',
+       '{}'
+  from generate_series(1, 6);
+:run0217
+select pg_temp.expect('5m2 one login written by hand and six audit rows: refused, not already applied, nothing more written',
+  :'expected' || ' | 6 rows, 6 audit rows',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint taken;
+-- All six logins exactly as 0217 writes them, without their audit rows (taken away with the audit guard off, in this
+-- transaction only): not "already applied".
+:run0217
+alter table audit.events disable trigger audit_events_no_mutation;
+delete from audit.events where correlation_id = 'qa-patient-logins';
+alter table audit.events enable trigger audit_events_no_mutation;
+select pg_temp.made() as six_without_audit \gset
+:run0217
+select pg_temp.expect('5m3 all six logins as written, without their audit rows: refused, not already applied, nothing more written',
+  '36 rows, 0 audit rows | ' || :'expected' || ' | 36 rows, 0 audit rows',
+  :'six_without_audit' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
+  || pg_temp.made());
 rollback to savepoint taken;
 
 \set expected '55000 0217: SEALED_QA_KEY_TAKEN'
@@ -845,7 +902,7 @@ do $$
 declare
   superuser_run boolean := (select rolsuper from pg_roles where rolname = current_user);
   dblink_run boolean := superuser_run and exists (select 1 from pg_extension where extname = 'dblink');
-  wanted integer := 47 + case when dblink_run then 8 else 0 end + case when superuser_run then 3 else 0 end;
+  wanted integer := 52 + case when dblink_run then 8 else 0 end + case when superuser_run then 3 else 0 end;
 begin
   if currval('pg_temp.qp_passed') is distinct from wanted::bigint then
     raise exception 'qa patient logins migration suite failed: % cases ran, % expected',
