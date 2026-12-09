@@ -116,10 +116,10 @@
 -- login is not a sign-up patient), and any QA account's patient_nin row
 -- declared on the real side is refused at the quota
 -- (QOREID_QUOTA_SIDE_MISMATCH, 403), before QoreID is called; the QA
--- administrator's CAC check works (a CAC has no side). This branch's identity-api on a schema without this file
--- reads the three triggers before it opens the QA desk, and finds them
--- missing. So either deploy order is safe; the house order is this file
--- first.
+-- administrator's CAC check works (a CAC has no side). This branch's
+-- identity-api on a schema without this file reads the three triggers before
+-- it opens the QA desk, and finds them missing. So either deploy order is
+-- safe; the house order is this file first.
 --
 -- Undo (not in the ledger; by hand, only if the owner signs it): put the two
 -- bodies back from their definitions with the replacements reversed (the

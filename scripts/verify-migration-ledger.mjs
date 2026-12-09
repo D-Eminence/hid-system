@@ -191,7 +191,7 @@ const acceptedMigrations = new Map([
   // QA desk registration without a NIN (QA item 1), provisional 0215 (#258), unsigned.
   ['0215_qa_desk_registration_without_nin.sql', 'd9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b'],
   // QA item B1, NIN at QA through QoreID (QA class B), provisional 0219 (#258), unsigned.
-  ['0219_qa_nin_through_qoreid.sql', 'b4c300d6637fd73de902a7b5182e70a0c4e76fef18fc578e2790e5f8fceefca2'],
+  ['0219_qa_nin_through_qoreid.sql', '99be45469c768b4e7379bf8a40f4564bfe9f0c2684e1ed9df1eceeb62737b30f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
