@@ -529,17 +529,19 @@ select pg_temp.expect('4g agreement 1.0 seeded inactive, effective the Lagos day
   (select concat_ws(' ', version, sequence, title, to_char(effective_on, 'YYYY-MM-DD'), requires_reacceptance, is_active,
                     coalesce(published_by_account_id::text, 'null'), body_sha256) from partner.agreement_versions))
   from partner.agreement_versions;
-select pg_temp.expect('4g v1.0''s body is the hub''s text (contract 5.2), its placeholders and the three marks the owner '
-  || 'is still to edit included, stored without its final line break: 12,260 bytes and their sha256',
-  '12260 a6881a5e94cdef20f9a94f43701b046cde27d761eaab4c0382df13399d3e4899 t t t t t f',
+select pg_temp.expect('4g v1.0''s body is the old hub''s text with its blanks filled (contract 5.2): the operator named, '
+  || 'a thirty-day notice in 12.1, no draft label, no acceptance form fields, no final line break: 11,928 bytes and '
+  || 'their sha256',
+  '11928 a539ccd6903902b48ab44052abeef3b73d69094b69a5751d14bfdc4657c5b183 t t f t t f f f',
   (select concat_ws(' ', octet_length(body_markdown), body_sha256,
                     starts_with(body_markdown, '# HEALTH ID AGGREGATOR PARTICIPATION AGREEMENT' || chr(10)),
-                    position('**Version:** 1.0 ' || chr(8212) || ' Draft for Legal Review' in body_markdown) > 0,
-                    position('**[Full Registered Legal Name of Health ID Operating Entity]**' in body_markdown) > 0,
+                    position(chr(10) || '**Version:** 1.0' || chr(10) in body_markdown) > 0,
+                    position('Draft for Legal Review' in body_markdown) > 0,
+                    position('**Health Identity Directory Technologies Ltd**' in body_markdown) > 0,
                     position('12.1. Either party may terminate participation by providing written notice of '
-                             || '**[notice period to be approved]**' in body_markdown) > 0,
-                    right(body_markdown, length('**Acceptance Status:** Accepted / Not Accepted'))
-                      = '**Acceptance Status:** Accepted / Not Accepted',
+                             || '**thirty (30) days**' in body_markdown) > 0,
+                    position('[' in body_markdown) > 0,
+                    position('**Acceptance Status:**' in body_markdown) > 0,
                     right(body_markdown, 1) = chr(10))
      from partner.agreement_versions where version = '1.0'));
 select pg_temp.expect('4h the six other tables are empty', '0 0 0 0 0 0',
