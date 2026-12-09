@@ -3,7 +3,7 @@ import { Type } from 'class-transformer';
 import { IsIn } from 'class-validator';
 import { AuditAction, FacilityOptional, RequirePermissions } from '../../common/decorators';
 import type { HidRequest } from '../../common/request-context';
-import { IsOptionalButNotNull } from '../../common/validation';
+import { IsOptionalButNotNull, NoQueryParametersPipe } from '../../common/validation';
 import { requireAdminContext } from '../admin-context';
 import { ACTIVITY_PERIODS, AdminActivityService, type ActivityPeriod } from './activity.service';
 import { SecurityFindingsService } from './security-findings.service';
@@ -33,19 +33,20 @@ export class AdminDashboardController {
   @Get('operations/health')
   @RequirePermissions(DASHBOARD_PERMISSION)
   @AuditAction('admin.operations.health.read.request')
-  systemHealth(@Req() request: HidRequest) {
+  systemHealth(@Req() request: HidRequest, @Query(NoQueryParametersPipe) _query?: unknown) {
     return this.health.health(requireAdminContext(request));
   }
 
   /**
    * The daily image rescan's latest findings, one row each (OPS-2): the only admin route that answers per-finding rows.
-   * Never cached by a browser or proxy.
+   * Never cached by a browser or proxy. Takes no query string: any query parameter is refused (400 VALIDATION_FAILED),
+   * as overview/activity refuses one its DTO does not declare.
    */
   @Get('operations/security-findings')
   @RequirePermissions(DASHBOARD_PERMISSION)
   @AuditAction('admin.operations.security-findings.read.request')
   @Header('Cache-Control', 'no-store')
-  securityScanFindings(@Req() request: HidRequest) {
+  securityScanFindings(@Req() request: HidRequest, @Query(NoQueryParametersPipe) _query?: unknown) {
     requireAdminContext(request);
     return this.securityFindings.findings();
   }
