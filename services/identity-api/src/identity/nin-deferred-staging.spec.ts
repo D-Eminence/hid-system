@@ -169,15 +169,11 @@ describe('explicitly deferred staging NIN', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
-  /** The desk's facility is real: the read of the seals the no-NIN desk is refused at answers false. */
-  function realFacilitySealRead() {
-    database.query.mockImplementation(async (sql: string) => ({
-      rows: [sql === WITHOUT_NIN_SEALED_SQL ? { sealed: false } : { enabled: true }] }));
-  }
-
   it('reports the deferred capability without a NIN call', async () => {
     await startModule();
-    realFacilitySealRead();
+    // QA item 1 (0215): the desk is not the sealed demo facility's.
+    database.query.mockImplementation(async (sql: string) =>
+      ({ rows: [sql === WITHOUT_NIN_SEALED_SQL ? { sealed: false } : { enabled: true }] }));
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities');
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
@@ -281,7 +277,9 @@ describe('explicitly deferred staging NIN', () => {
       actor: { ...actor, facilities: [actor.facility!] }, claims: {},
     }) };
     await startModule(tokens);
-    realFacilitySealRead();
+    // QA item 1 (0215): the desk is not the sealed demo facility's.
+    database.query.mockImplementation(async (sql: string) =>
+      ({ rows: [sql === WITHOUT_NIN_SEALED_SQL ? { sealed: false } : { enabled: true }] }));
     const response = await request(app!.getHttpServer()).get('/api/v1/identity/registration-capabilities')
       .set('authorization', 'Bearer synthetic-token').set('x-facility-id', facilityId);
     expect(response.status).toBe(200);
@@ -289,6 +287,7 @@ describe('explicitly deferred staging NIN', () => {
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
       newPatientRegistrationRequiresNin: false });
+    expect(database.query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
     expect(tokens.verify).toHaveBeenCalledWith('synthetic-token');
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
