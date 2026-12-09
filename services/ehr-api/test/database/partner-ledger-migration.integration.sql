@@ -48,9 +48,11 @@
 --  13. the partner caller matrix: transactions_list, the finance scope of the
 --      lead answers and the activity; a lead that has left the caller's view
 --      (its agent moved to another master, moved twice in a day or made
---      independent, the lead reassigned in 11e) shown as moved, with no lead
---      id or name, in transaction_json and earning_json, judged on the day of
---      reading;
+--      independent; in 11e the lead reassigned, its recording agent moved
+--      away and back, and the lead reassigned back) shown as moved, with no
+--      lead id or name and a transaction with no description or reference,
+--      in transaction_json and earning_json, through lead_moved, keyed on the
+--      lead's member and judged on the day of reading;
 --  14. commission_balance, member_totals, lead_commissions,
 --      admin_commissions_list, admin_member_create's initialRule and E2's
 --      rules in the two E2 functions E4 replaces;
@@ -116,7 +118,7 @@ create function pg_temp.made() returns text language sql as $$
             and relname in ('commission_rules', 'commission_rule_revisions', 'transactions', 'commissions',
                             'commission_adjustments')) || ' tables, '
     || (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace
-          and proname = any (array['resolve_rate', 'commission_balance', 'rule_json', 'transaction_json',
+          and proname = any (array['resolve_rate', 'commission_balance', 'rule_json', 'lead_moved', 'transaction_json',
                                    'earning_json', 'compute_commissions', 'commission_rules_guard',
                                    'transactions_list', 'admin_rules_list', 'admin_rules_save', 'admin_rule_revisions',
                                    'admin_preview', 'admin_transactions_list', 'admin_record_transaction',
@@ -130,7 +132,7 @@ create function pg_temp.e23_state() returns text language sql as $$
                             'services', 'leads', 'lead_services', 'lead_status_history', 'duplicate_reviews'))
     || ' tables, '
     || (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace
-          and proname <> all (array['resolve_rate', 'commission_balance', 'rule_json', 'transaction_json',
+          and proname <> all (array['resolve_rate', 'commission_balance', 'rule_json', 'lead_moved', 'transaction_json',
                                     'earning_json', 'compute_commissions', 'commission_rules_guard',
                                     'transactions_list', 'admin_rules_list', 'admin_rules_save', 'admin_rule_revisions',
                                     'admin_preview', 'admin_transactions_list', 'admin_record_transaction',
@@ -161,7 +163,7 @@ begin
   end loop;
 end
 $$;
--- E4 alone taken away: its five tables, its 15 functions, and the five bodies it replaces put back (their
+-- E4 alone taken away: its five tables, its 16 functions, and the five bodies it replaces put back (their
 -- definitions as E2 and E3 left them, read in 3).
 create function pg_temp.take_e4_away(definitions text[]) returns void language plpgsql as $$
 declare
@@ -171,7 +173,7 @@ begin
     partner.commission_rule_revisions, partner.commission_rules;
   for item in select oid::regprocedure::text from pg_proc
                where pronamespace = 'partner'::regnamespace
-                 and proname = any (array['resolve_rate', 'commission_balance', 'rule_json', 'transaction_json',
+                 and proname = any (array['resolve_rate', 'commission_balance', 'rule_json', 'lead_moved', 'transaction_json',
                                           'earning_json', 'compute_commissions', 'commission_rules_guard',
                                           'transactions_list', 'admin_rules_list', 'admin_rules_save',
                                           'admin_rule_revisions', 'admin_preview', 'admin_transactions_list',
@@ -227,7 +229,7 @@ begin
   return answer;
 end
 $$;
-\set made_all '5 tables, 15 functions'
+\set made_all '5 tables, 16 functions'
 \set made_none '0 tables, 0 functions'
 \set e23_reviewed '15 tables, 75 functions, validate_rates b100756ba6861f6cccbb57d0b4f3ffa9, admin_member_create 01f33f75ca79b5a088ef6a87bd45ce56, member_totals a92ad8ab86bc55eb0bb25ca96b2370ad, lead_commissions 61d155eee61fcf1f80d379f61116f616, member_invite c2e42096c62fb5b3509e30c5634cd7c5'
 \set already '55000 earn1d: already applied'
@@ -896,7 +898,7 @@ select pg_temp.expect('4i the 11 triggers, commission_rules_guard before insert 
                   and constraint_row.conrelid::regclass::text in ('partner.commission_rules', 'partner.commission_rule_revisions',
                                                                   'partner.transactions', 'partner.commissions',
                                                                   'partner.commission_adjustments')));
-select pg_temp.expect('4j every function the owner''s, SECURITY DEFINER, the fixed search_path, a plain function', '90',
+select pg_temp.expect('4j every function the owner''s, SECURITY DEFINER, the fixed search_path, a plain function', '91',
   (select count(*)::text from pg_proc where pronamespace = 'partner'::regnamespace and prosecdef and prokind = 'f'
       and proowner = :'e4_owner'::regrole and proconfig = array['search_path=pg_catalog, pg_temp']));
 select pg_temp.expect('4j the five replaced: E4''s bodies, their volatility, results and argument names as before, their grants as before',
@@ -926,15 +928,16 @@ select pg_temp.expect('4j EXECUTE: the 53 entry points to exactly the two runtim
              from pg_proc proc, aclexplode(proc.proacl) acl
             where proc.pronamespace = 'partner'::regnamespace and acl.grantee <> proc.proowner and not acl.is_grantable
             group by acl.grantee) granted));
-select pg_temp.expect('4j E4''s 8 entry points granted, its 7 helpers and validate_rates, member_totals and lead_commissions to nobody; admin_member_create and member_invite still granted',
+select pg_temp.expect('4j E4''s 8 entry points granted, its 8 helpers and validate_rates, member_totals and lead_commissions to nobody; admin_member_create and member_invite still granted',
   'admin_commissions_list 2, admin_member_create 2, admin_preview 2, admin_record_transaction 2, admin_rule_revisions 2, '
   || 'admin_rules_list 2, admin_rules_save 2, admin_transactions_list 2, commission_balance 0, commission_rules_guard 0, '
-  || 'compute_commissions 0, earning_json 0, lead_commissions 0, member_invite 2, member_totals 0, resolve_rate 0, rule_json 0, '
+  || 'compute_commissions 0, earning_json 0, lead_commissions 0, lead_moved 0, member_invite 2, member_totals 0, resolve_rate 0, '
+  || 'rule_json 0, '
   || 'transaction_json 0, transactions_list 2, validate_rates 0',
   (select string_agg(proname || ' ' || (select count(*) from aclexplode(proacl) acl where acl.grantee <> proowner), ', '
                      order by proname)
      from pg_proc where pronamespace = 'partner'::regnamespace
-      and proname in ('resolve_rate', 'commission_balance', 'rule_json', 'transaction_json', 'earning_json',
+      and proname in ('resolve_rate', 'commission_balance', 'rule_json', 'lead_moved', 'transaction_json', 'earning_json',
                       'compute_commissions', 'commission_rules_guard', 'transactions_list', 'admin_rules_list',
                       'admin_rules_save', 'admin_rule_revisions', 'admin_preview', 'admin_transactions_list',
                       'admin_record_transaction', 'admin_commissions_list', 'validate_rates', 'member_totals',
@@ -1264,6 +1267,7 @@ select pg_temp.expect('5a identity-api executes no helper of E4 and none it repl
   '42501 permission denied for function resolve_rate | 42501 permission denied for function compute_commissions | '
   || '42501 permission denied for function commission_balance | 42501 permission denied for function validate_rates | '
   || '42501 permission denied for function earning_json | 42501 permission denied for function lead_commissions | '
+  || '42501 permission denied for function lead_moved | '
   || '42501 permission denied for table transactions | 42501 permission denied for table commission_rules',
   concat_ws(' | ',
     pg_temp.go('5a', 'system:auth', 'select to_jsonb(count(*)) from partner.resolve_rate(null, null, null, null)'),
@@ -1272,6 +1276,7 @@ select pg_temp.expect('5a identity-api executes no helper of E4 and none it repl
     pg_temp.go('5a', 'system:auth', 'select to_jsonb(partner.validate_rates()::text)'),
     pg_temp.go('5a', 'system:auth', 'select partner.earning_json(null, true)'),
     pg_temp.go('5a', 'system:auth', 'select partner.lead_commissions(null, null)'),
+    pg_temp.go('5a', 'system:auth', 'select to_jsonb(partner.lead_moved(null, null))'),
     pg_temp.go('5a', 'system:auth', 'select to_jsonb(count(*)) from partner.transactions'),
     pg_temp.go('5a', 'system:auth', 'select to_jsonb(count(*)) from partner.commission_rules')));
 create function pg_temp.as_role(runtime text, statement text) returns text language plpgsql as $$
@@ -2363,6 +2368,63 @@ select pg_temp.expect('11e the row helpers read the lead''s member, not the tran
                                         partner.earning_json(:'reassigned_direct', false, :'m2'),
                                         partner.earning_json(:'reassigned_direct', false, :'a2'))))
           answer(position, viewed)));
+-- A TransactionRow's free text as the viewer gets it: "null null" when description and reference are both null,
+-- "kept" when they are the transaction's own, "other" else.
+create function pg_temp.free_text(answer jsonb, transaction uuid) returns text language sql as $$
+  select case when answer->'description' = 'null'::jsonb and answer->'reference' = 'null'::jsonb then 'null null'
+              when answer->>'description' = transaction_row.description
+                   and answer->>'reference' is not distinct from transaction_row.reference then 'kept'
+              else 'other' end
+    from partner.transactions transaction_row where transaction_row.id = transaction
+$$;
+select pg_temp.expect('11e a moved TransactionRow also has no description or reference (an admin types them): null for M1 and A1, kept for M2, A2 and the admin',
+  'null null | null null | kept | kept | kept',
+  concat_ws(' | ', pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'m1'), :'reassigned_sale'),
+            pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'a1'), :'reassigned_sale'),
+            pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'m2'), :'reassigned_sale'),
+            pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'a2'), :'reassigned_sale'),
+            pg_temp.free_text(partner.transaction_json(:'reassigned_sale', true), :'reassigned_sale')));
+-- The agent who recorded the sale (A1) moves to M2 and back to M1 the same day, while the lead stays A2's. Keyed on
+-- the lead's member, M1 and A1 still read the rows as moved; keyed on the transaction's member (A1, under M1 again)
+-- they would read the name.
+select pg_temp.update_member('11e a1 to m2', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2')) || ' '
+       || pg_temp.update_member('11e a1 back', 'super', :'a1', jsonb_build_object('parentMemberId', :'m1'))
+       as reassigned_agent_back \gset
+select pg_temp.expect('11e the agent who recorded the sale moved to M2 and back to M1, the lead still A2''s: M1 and A1 read the sale and M1''s override as moved, M2 and A2 the name',
+  'ok ok | null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false || '
+  || 'null null true | null null true | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false',
+  :'reassigned_agent_back' || ' | '
+  || concat_ws(' | ', pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'m1')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'a1')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'m2')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'a2')))
+  || ' || ' || concat_ws(' | ', pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'m1')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'a1')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'m2')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'a2'))));
+-- The lead reassigned back to A1: it is in M1's and A1's view again, and out of M2's and A2's.
+select pg_temp.go('11e back', pg_temp.s('padmin'), format('select partner.admin_lead_update(%L, %L::jsonb, null, null, %s, %L, %L)',
+    :'lead_a1', jsonb_build_object('memberId', :'a1'), (select row_version from partner.leads where id = :'lead_a1'),
+    pg_temp.k('11e back'), pg_temp.h('11e back'))) as reassigned_back \gset
+select pg_temp.expect('11e the lead reassigned back to A1: M1 and A1 read the name and the free text again; M2 and A2 read the rows as moved',
+  'ok | id Ikeja Suite Clinic false | id Ikeja Suite Clinic false | null null true | null null true || '
+  || 'id Ikeja Suite Clinic false | id Ikeja Suite Clinic false | null null true | null null true || kept | null null',
+  :'reassigned_back' || ' | '
+  || concat_ws(' | ', pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'m1')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'a1')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'m2')),
+               pg_temp.lead_view(partner.transaction_json(:'reassigned_sale', false, :'a2')))
+  || ' || ' || concat_ws(' | ', pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'m1')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_direct', false, :'a1')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_override', false, :'m2')),
+               pg_temp.lead_view(partner.earning_json(:'reassigned_direct', false, :'a2')))
+  || ' || ' || pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'m1'), :'reassigned_sale')
+  || ' | ' || pg_temp.free_text(partner.transaction_json(:'reassigned_sale', false, :'m2'), :'reassigned_sale'));
+select pg_temp.expect('11e lead_moved itself: false with no viewer and for an unknown lead; for the lead back with A1, false for M1 and A1, true for M2 and A2',
+  'false false | false false true true',
+  concat_ws(' ', partner.lead_moved(:'lead_a1', null)::text, partner.lead_moved(pg_temp.id(999), :'m1')::text)
+  || ' | ' || concat_ws(' ', partner.lead_moved(:'lead_a1', :'m1')::text, partner.lead_moved(:'lead_a1', :'a1')::text,
+                        partner.lead_moved(:'lead_a1', :'m2')::text, partner.lead_moved(:'lead_a1', :'a2')::text));
 rollback to savepoint reassign;
 select pg_temp.expect('11f the ledger code: the partner admin (no ledger) and the review admin are refused preview and record; the super admin and the finance admin preview',
   'HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | HP403 PERMISSION_DENIED | ok | ok',
@@ -2616,15 +2678,18 @@ select pg_temp.expect('13a A1 moved to M2 today: M1 still lists A1''s transactio
   'ok | 3: Ike Agent 2000000 moved null null, Ada Okafor 1000000 Surulere Suite Hospital, Ike Agent 1000000 moved null null',
   pg_temp.update_member('13a move', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2'))
   || ' | ' || pg_temp.tx_leads('13a m1 after', 'm1'));
-select pg_temp.expect('13a a moved row keeps the rest of TransactionRow: the id, day, service, member, description, amount and reference',
+select pg_temp.expect('13a a moved row keeps the rest of TransactionRow (the id, day, service, member and amount) but not its description or reference, which an admin types; the admin''s row keeps them',
   'amountKobo description id leadId leadName memberId moved reference serviceId serviceName transactionDate | true | '
-  || 'Clinic subscription INV-001 Hospital EMR ' || pg_temp.today(-1) || ' 2000000',
+  || 'null null Hospital EMR ' || pg_temp.today(-1) || ' 2000000 | Clinic subscription INV-001',
   (select string_agg(key, ' ' order by key) from jsonb_object_keys(pg_temp.v('13a m1 after')->'items'->0) key)
-  || ' | ' || ((pg_temp.v('13a m1 after')->'items'->0) - 'leadId' - 'leadName' - 'moved'
-               = partner.transaction_json(:'sale_a1', false) - 'leadId' - 'leadName' - 'moved')::text
-  || ' | ' || concat_ws(' ', pg_temp.v('13a m1 after')->'items'->0->>'description',
-                        pg_temp.v('13a m1 after')->'items'->0->>'reference', pg_temp.v('13a m1 after')->'items'->0->>'serviceName',
-                        pg_temp.v('13a m1 after')->'items'->0->>'transactionDate', pg_temp.v('13a m1 after')->'items'->0->>'amountKobo'));
+  || ' | ' || ((pg_temp.v('13a m1 after')->'items'->0) - 'leadId' - 'leadName' - 'moved' - 'description' - 'reference'
+               = partner.transaction_json(:'sale_a1', false) - 'leadId' - 'leadName' - 'moved' - 'description' - 'reference')::text
+  || ' | ' || concat_ws(' ', coalesce(pg_temp.v('13a m1 after')->'items'->0->>'description', 'null'),
+                        coalesce(pg_temp.v('13a m1 after')->'items'->0->>'reference', 'null'),
+                        pg_temp.v('13a m1 after')->'items'->0->>'serviceName',
+                        pg_temp.v('13a m1 after')->'items'->0->>'transactionDate', pg_temp.v('13a m1 after')->'items'->0->>'amountKobo')
+  || ' | ' || concat_ws(' ', partner.transaction_json(:'sale_a1', true)->>'description',
+                        partner.transaction_json(:'sale_a1', true)->>'reference'));
 select pg_temp.expect('13a after the move M2 and A1 read the lead''s name (their own network), so does the admin; M1''s lead_get of it is 404 as before',
   '3: Ike Agent 2000000 Ikeja Suite Clinic, Chidi Eze 500000 Lekki Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic | '
   || '2: Ike Agent 2000000 Ikeja Suite Clinic, Ike Agent 1000000 Ikeja Suite Clinic | '
@@ -3137,7 +3202,7 @@ select pg_temp.expect('15d the lock clauses: the record holds the lead FOR SHARE
               where oid = 'partner.admin_rules_save(uuid,jsonb,bigint,text,text)'::regprocedure)
   || ' | ' || (select count(*) from pg_proc
                 where pronamespace = 'partner'::regnamespace and prosrc ~* '\mfor update\M'
-                  and proname in ('resolve_rate', 'commission_balance', 'rule_json', 'transaction_json', 'earning_json',
+                  and proname in ('resolve_rate', 'commission_balance', 'rule_json', 'lead_moved', 'transaction_json', 'earning_json',
                                   'compute_commissions', 'commission_rules_guard', 'transactions_list', 'admin_rules_list',
                                   'admin_rules_save', 'admin_rule_revisions', 'admin_preview', 'admin_transactions_list',
                                   'admin_record_transaction', 'admin_commissions_list', 'validate_rates', 'member_totals',

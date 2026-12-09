@@ -22,8 +22,10 @@
 -- from the parent history; an inactive historical master still earns it;
 -- only the direct member must be active); the owner's 7 Dec rule for a lead
 -- that has left a partner's view (contract 4.4: the partner keeps its rows
--- and totals, and the lead shows as moved, with no id or name; judged from
--- the parent history on the Lagos day of reading); Rahman's
+-- and totals, and the lead shows as moved, with no id or name, and a
+-- transaction with no description or reference either; keyed on the lead's
+-- current member and judged from the parent history on the Lagos day of
+-- reading); Rahman's
 -- Q-R2 A (one owner-relative policy per table, scope inside the functions),
 -- Q-R5 A (grants at the end of runtime-grants.sql, unguarded) and Q-R7 A (no
 -- foreign key to a shared table, and none on a *_by_account_id column).
@@ -50,11 +52,13 @@
 --    922,337,203,685,477 kobo at 10000 bp), with the same results.
 -- F1 helpers, no grant: the four of contract 6.1 whose tables are here
 --    (resolve_rate, compute_commissions, commission_balance, and the trigger
---    function commission_rules_guard) and three internal ones that build the
---    answers in one place: rule_json (RuleRow), transaction_json
---    (TransactionRow and AdminTransactionRow) and earning_json (EarningRow).
---    The last two take a viewer (default null): given one, a partner's read,
---    a lead out of the viewer's view shows as moved (contract 4.4).
+--    function commission_rules_guard) and four internal ones: rule_json
+--    (RuleRow), lead_moved (the one moved rule of contract 4.4),
+--    transaction_json (TransactionRow and AdminTransactionRow) and
+--    earning_json (EarningRow), which build the answers in one place. The
+--    last two take a viewer (default null): given one, a partner's read, a
+--    row whose lead lead_moved finds out of the viewer's view shows as moved
+--    (contract 4.4); E5's payment_json uses the same helper.
 -- F2 entry points, EXECUTE for hid_identity_runtime and
 --    hid_schema_test_runtime only, each where the role exists
 --    (runtime-grants.sql gives the same at its end): 6.3 #24 and 6.4 #40-#42
@@ -92,8 +96,9 @@
 --       identity_name_match, lead_json, lead_commissions,
 --       lead_services_guard; #17-#22, #36-#39, #43-#48. Replaces
 --       member_totals (facilities, onboarded).
---   created here (15): resolve_rate, compute_commissions, commission_balance,
---       commission_rules_guard, rule_json, transaction_json, earning_json;
+--   created here (16): resolve_rate, compute_commissions, commission_balance,
+--       commission_rules_guard, rule_json, lead_moved, transaction_json,
+--       earning_json;
 --       #24, #40-#42, #49-#52. Replaces validate_rates (the real check),
 --       member_totals (earned, outstanding), lead_commissions (EarningRow),
 --       admin_member_create (initialRule) and member_invite (validate_rates).
@@ -197,7 +202,7 @@
 -- Undo (not in the ledger; docs/rollback/0213_partner_commission_ledger.md;
 -- by hand, only if the owner signs it, only after E5 is undone, and only after
 -- the five tables are exported: they are the partner ledger, kept 6 years
--- under Q-D3): drop the five tables and the 15 functions and put E2's
+-- under Q-D3): drop the five tables and the 16 functions and put E2's
 -- validate_rates, admin_member_create and member_invite and E3's
 -- member_totals and lead_commissions back, in one transaction. While any of
 -- the five tables holds a row, the undo refuses unless the export's sha256
@@ -228,7 +233,7 @@
 -- 2. T1-T5, the guard and the triggers, row level security, F1, the five
 --    replacements, F2 and the grants.
 -- 3. Post-checks: schema partner holds exactly the twenty tables of E2, E3
---    and this file (their row and array types and their indexes) and the 90
+--    and this file (their row and array types and their indexes) and the 91
 --    functions; each table is a plain table of the applier, row level
 --    security enabled and forced, every ACL entry the owner's, no column
 --    grant, exactly the one policy (permissive, for all, to PUBLIC, USING
@@ -356,14 +361,15 @@ declare
                                          order by pin.position);
   e4_tables constant text[] := array['partner.commission_rules', 'partner.commission_rule_revisions',
     'partner.transactions', 'partner.commissions', 'partner.commission_adjustments'];
-  -- Every function this file makes (its seven helpers, then its eight entry points), with its volatility and the md5
+  -- Every function this file makes (its eight helpers, then its eight entry points), with its volatility and the md5
   -- of its body.
   e4_pins constant text[] := array[
     'partner.resolve_rate(uuid,uuid,date,text)=s=031137eabc7b9fe3aaacb37e91b7dc20',
     'partner.commission_balance(uuid)=s=61f988adddbee5ef3afa6afba8e53b9b',
     'partner.rule_json(uuid)=s=0958f8291ed1dd03c0b3e67efd14a24a',
-    'partner.transaction_json(uuid,boolean,uuid)=s=15588ce2e0cf53590f9903fecc0fde10',
-    'partner.earning_json(uuid,boolean,uuid)=s=e95f0f0df2ff002a2242cf78f4305236',
+    'partner.lead_moved(uuid,uuid)=s=11d54314dd6cc0148a54bf7f59cd4912',
+    'partner.transaction_json(uuid,boolean,uuid)=s=857cd4f2a1b8b2adeba9d2e3baa6817f',
+    'partner.earning_json(uuid,boolean,uuid)=s=41b505fdc29324a15200f06c97f425b6',
     'partner.compute_commissions(uuid,uuid,bigint,date)=s=f3c8e0c0c76251bda110bdb9f493aab2',
     'partner.commission_rules_guard()=v=14113ccb734396c6ac4e634337e80c47',
     'partner.transactions_list(jsonb,integer,integer)=s=607b5be9ea2ca3fe175985a97c8f2a78',
@@ -378,7 +384,7 @@ declare
                                           from unnest(e4_pins) with ordinality pin(item, position)
                                          order by pin.position);
   -- The 8 of them identity-api calls (the last 8 above).
-  entry_points constant text[] := e4_functions[8:15];
+  entry_points constant text[] := e4_functions[9:16];
   -- The five functions this file replaces, as replaced here.
   replaced_pins constant text[] := array[
     'partner.validate_rates()=s=f2de1b7699846bd102672435be44aa00',
@@ -1071,12 +1077,36 @@ begin
   $fn$;
   revoke all on function partner.rule_json(uuid) from public;
 
+  -- lead_moved: whether a lead has left a viewer's view (contract 4.4), the one rule of every row that shows a lead
+  -- (transaction_json and earning_json here, E5's payment_json). True only with a viewer, when the lead's member as it
+  -- is now is not the viewer and its parent on the Lagos day of reading (override_beneficiary, from the parent
+  -- history) is not the viewer either. Keyed on the lead, never on a transaction's or a commission's member: an
+  -- agent's move, an agent made independent and an admin's reassignment of the lead all count, and a move or a
+  -- reassignment back names the lead again. False without a viewer and for an unknown lead.
+  create function partner.lead_moved(lead uuid, viewer uuid)
+  returns boolean
+  language plpgsql
+  stable
+  security definer
+  set search_path = pg_catalog, pg_temp
+  as $fn$
+  begin
+    return $2 is not null
+           and coalesce((select lead_row.member_id <> $2
+                                and partner.override_beneficiary(lead_row.member_id,
+                                      partner.lagos_day(clock_timestamp())) is distinct from $2
+                           from partner.leads lead_row
+                          where lead_row.id = $1), false);
+  end
+  $fn$;
+  revoke all on function partner.lead_moved(uuid, uuid) from public;
+
   -- transaction_json: a transaction as TransactionRow (contract 9), or as AdminTransactionRow for the admin functions
   -- (its notes, source, recorder, preview hash, creation and commissions, direct first). Never the notes, the recorder
   -- or the hash without admin_view (contract 6.3). With a viewer (a partner's read; contract 4.4) the row is moved
-  -- when the lead's member is not the viewer and its parent on the Lagos day of reading (override_beneficiary, from
-  -- the parent history) is not the viewer either: then leadId and leadName are null, and the rest of the row stays.
-  -- Without a viewer (the admin functions) moved is false. Null for an unknown id.
+  -- when lead_moved says so: then leadId, leadName, description and reference are null (an admin types the last two
+  -- and may name the facility there), and the rest of the row stays. Without a viewer (the admin functions) moved is
+  -- false. Null for an unknown id.
   create function partner.transaction_json(transaction uuid, admin_view boolean, viewer uuid default null)
   returns jsonb
   language plpgsql
@@ -1093,8 +1123,9 @@ begin
              'leadName', case when view_row.moved then null else lead_row.name end, 'moved', view_row.moved,
              'serviceId', transaction_row.service_id,
              'serviceName', service_row.name, 'memberId', transaction_row.member_id,
-             'description', transaction_row.description, 'amountKobo', transaction_row.amount_kobo,
-             'reference', transaction_row.reference)
+             'description', case when view_row.moved then null else transaction_row.description end,
+             'amountKobo', transaction_row.amount_kobo,
+             'reference', case when view_row.moved then null else transaction_row.reference end)
            || case when $2 then jsonb_build_object(
                 'notes', transaction_row.notes, 'source', transaction_row.source,
                 'recordedByAccountId', transaction_row.recorded_by_account_id,
@@ -1112,9 +1143,7 @@ begin
       from partner.transactions transaction_row
       join partner.leads lead_row on lead_row.id = transaction_row.lead_id
       join partner.services service_row on service_row.id = transaction_row.service_id
-      cross join lateral (select $3 is not null and lead_row.member_id <> $3
-                                 and partner.override_beneficiary(lead_row.member_id,
-                                       partner.lagos_day(clock_timestamp())) is distinct from $3 as moved) view_row
+      cross join lateral (select partner.lead_moved(lead_row.id, $3) as moved) view_row
      where transaction_row.id = $1;
     return v_transaction;
   end
@@ -1124,7 +1153,7 @@ begin
   -- earning_json: a commission as EarningRow (contract 9), its balance from commission_balance (so E5's replacement
   -- of it reaches every answer), adjustmentsKobo the sum of its adjustments (0 when none); with with_member also its
   -- beneficiary's id and name (the admin list's EarningRow & {memberId, memberName}). With a viewer (a partner's
-  -- read; contract 4.4) the row is moved as in transaction_json: leadId and leadName null, the rest kept. Without a
+  -- read; contract 4.4) the row is moved when lead_moved says so: leadId and leadName null, the rest kept. Without a
   -- viewer (lead_commissions, whose lead is in view, and the admin functions) moved is false. Null for an unknown id.
   create function partner.earning_json(commission uuid, with_member boolean, viewer uuid default null)
   returns jsonb
@@ -1162,9 +1191,7 @@ begin
       join partner.services service_row on service_row.id = transaction_row.service_id
       join partner.members member_row on member_row.id = commission_row.member_id
       cross join lateral partner.commission_balance(commission_row.id) balance
-      cross join lateral (select $3 is not null and lead_row.member_id <> $3
-                                 and partner.override_beneficiary(lead_row.member_id,
-                                       partner.lagos_day(clock_timestamp())) is distinct from $3 as moved) view_row
+      cross join lateral (select partner.lead_moved(lead_row.id, $3) as moved) view_row
      where commission_row.id = $1;
     return v_earning;
   end
@@ -1655,7 +1682,7 @@ begin
   -- master, its direct agents, of any status) and those on which the caller earned a commission (an override a master
   -- keeps seeing after its agent moved away; contract 6.3); filters from and to on the transaction day; newest first.
   -- TransactionRow only: never the notes, the recorder or the preview hash. The caller is the viewer, so a row whose
-  -- lead has left its view shows as moved, with no lead id or name (contract 4.4).
+  -- lead has left its view shows as moved, with no lead id, name, description or reference (contract 4.4).
   create function partner.transactions_list(requested_filters jsonb, requested_page integer,
     requested_page_size integer)
   returns jsonb
@@ -2648,9 +2675,9 @@ begin
     raise exception using errcode = '55000', message = 'earn1d: post-check failed: the triggers ('
       || coalesce(mismatch, 'outside schema partner') || ')';
   end if;
-  -- The 90 functions: each the applier's, a plain function, SECURITY DEFINER, the fixed search_path, its volatility
+  -- The 91 functions: each the applier's, a plain function, SECURITY DEFINER, the fixed search_path, its volatility
   -- and its body (md5 of prosrc): E2's and E3's as they left them, but the five replaced here at this file's bodies,
-  -- and the 15 made here. The replaced ones keep their results and argument names; commission_balance has the
+  -- and the 16 made here. The replaced ones keep their results and argument names; commission_balance has the
   -- columns of contract 6.1.
   select string_agg(coalesce(expected.signature, made.signature), ', '
                     order by coalesce(expected.signature, made.signature))
@@ -2669,7 +2696,7 @@ begin
       or made.body_md5 is distinct from expected.body_md5
       or made.proowner <> applier or not made.prosecdef or made.prokind <> 'f'
       or made.proconfig is distinct from array['search_path=pg_catalog, pg_temp'];
-  if mismatch is not null or cardinality(e2_pins) + cardinality(e3_pins) + cardinality(e4_pins) <> 90
+  if mismatch is not null or cardinality(e2_pins) + cardinality(e3_pins) + cardinality(e4_pins) <> 91
      or (select string_agg(proc.oid::regprocedure::text || ' ' || pg_get_function_result(proc.oid) || ' '
                            || coalesce(array_to_string(proc.proargnames, ','), ''), ' | '
                            order by proc.oid::regprocedure::text)
@@ -2693,7 +2720,7 @@ begin
       message = 'earn1d: post-check failed: these functions are not as made: ' || coalesce(mismatch, 'the list');
   end if;
   -- EXECUTE: on each of the 8 entry points made here exactly the two runtimes that exist, never with grant option;
-  -- on the seven helpers made here and on validate_rates, member_totals and lead_commissions nobody; PUBLIC on none
+  -- on the eight helpers made here and on validate_rates, member_totals and lead_commissions nobody; PUBLIC on none
   -- of them; the five replaced functions' grants as they were (admin_member_create and member_invite keep E2's).
   if exists (select 1 from pg_proc proc,
                     lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
@@ -2740,7 +2767,7 @@ begin
 
   perform set_config('search_path', saved_path, true);
   raise notice 'earn1d: 5 partner tables (row level security forced, one owner policy each), 8 partner functions for '
-    '% and 7 helpers; validate_rates checks the rates, member_totals counts earnings, lead_commissions lists them, '
+    '% and 8 helpers; validate_rates checks the rates, member_totals counts earnings, lead_commissions lists them, '
     'admin_member_create takes an initial rule, member_invite checks the rates.',
     coalesce(nullif(array_to_string(granted_to, ' and '), ''), 'no runtime role yet');
 end

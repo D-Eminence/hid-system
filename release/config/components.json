@@ -768,11 +768,11 @@
       },
       {
         "name": "0212_partner_leads_and_catalogue.sql",
-        "sha256": "cd9365e73e7cf6383849ea216ef1f079bef4840e1c66782922c2d440a1c394bc"
+        "sha256": "7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246"
       },
       {
         "name": "0213_partner_commission_ledger.sql",
-        "sha256": "a04992b279a150220cb6bbc0daa507845acebf0ded4a1b2f4d4944bbcf9e7245"
+        "sha256": "0f36b6cca7e406a601919b4feb0f25ee7faa64b9eb67bb612b22ee80e89eb7e7"
       }
     ]
   },

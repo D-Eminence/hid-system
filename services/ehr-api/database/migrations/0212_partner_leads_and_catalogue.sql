@@ -78,8 +78,8 @@
 --       lead_services_guard; #17-#22, #36-#39, #43-#48. Replaces member_totals
 --       (facilities, onboarded).
 --   E4: resolve_rate, compute_commissions, commission_balance,
---       commission_rules_guard, rule_json, transaction_json, earning_json;
---       #24, #40-#42, #49-#52. Replaces member_totals (earned),
+--       commission_rules_guard, rule_json, lead_moved, transaction_json,
+--       earning_json; #24, #40-#42, #49-#52. Replaces member_totals (earned),
 --       validate_rates (the real check), admin_member_create (initialRule),
 --       member_invite and lead_commissions (EarningRow).
 --   E5: #11, #23, #25, #26, #29, #30, #53-#57, #65 (#66 is removed); the
@@ -142,10 +142,11 @@
 -- 9693c2a083a9cecc34ff5c2543f2fa18 among them), the constraints of its nine
 -- tables (9ad201d3a8e21824abc3125848bdae50), their indexes
 -- (c8d55e4d3348a3e1cd80a30f0d12f75e), its 23 triggers and its nine policies.
--- name_key follows the database's LC_CTYPE, which step 1f holds to C (libc):
--- a letter outside ASCII is dropped from the key on every database this file
--- applies to (step 1f refuses the others). The duplicate check compares keys
--- made the same way.
+-- name_key follows the database's LC_CTYPE, which step 1f holds to a short
+-- list of known libc ctypes: under C and POSIX a letter outside ASCII drops
+-- out of the key; under C.UTF-8, C.utf8, en_US.UTF-8 and en_US.utf8 it is
+-- kept. A database's ctype never changes after it is made, so the key is
+-- stable on it. The duplicate check compares keys made the same way.
 --
 -- Locks, taken first, NOWAIT, in one attempt made up to 50 times 100 ms apart
 -- (about 5 seconds), then 55P03 "earn1c: ... stayed busy for 5 seconds;
@@ -239,16 +240,16 @@
 --       that creates admin_lead_link), may read and reference the three
 --       identity tables, may execute identity.sealed_qa_ids(text) and may
 --       insert into audit.events;
---    f. the database's LC_CTYPE is C and its locale provider libc (contract
---       5.3), so name_key is computed under a known character type. C with
---       libc is what this repository's databases are made with (initdb
---       --no-locale). The live database is probably not: infra/aws makes the
---       RDS database hid with RDS's default locale, which the repository does
---       not name and which is expected to be en_US.UTF-8 (not measured). This
---       step refuses there unless that value is accepted. Before this file is
---       signed, read datctype and datlocprovider of the database on staging
---       (read-only); if they are not C and libc, the lead decides whether to
---       accept them here, in the suite and in the contract (5.3, 16).
+--    f. the database's locale provider is libc and its LC_CTYPE one of C,
+--       POSIX, C.UTF-8, C.utf8, en_US.UTF-8 and en_US.utf8 (contract 5.3,
+--       16), so name_key is computed under a known character type; any other
+--       ctype, and the ICU provider, is refused, naming the ctype found. This
+--       repository's databases are C with libc (initdb --no-locale).
+--       infra/aws makes the RDS database hid with RDS's default locale, which
+--       the repository does not name and which is expected to be en_US.UTF-8
+--       (not measured); the list accepts it. Before this file is signed, the
+--       lead reads datctype and datlocprovider on staging and production
+--       (read-only) and narrows the list to the measured value.
 -- 2. T1-T6, F1, the replacement, F2, the seeds and the grants.
 -- 3. Post-checks: schema partner holds exactly the fifteen tables of E2 and
 --    this file (their row and array types and their indexes) and the 75
@@ -767,13 +768,17 @@ begin
         || 'nothing applied', current_user);
   end if;
 
-  -- f. The character type name_key is computed under (contract 5.3): C, with the libc provider. Under another
-  -- LC_CTYPE, or under ICU, [[:alnum:]] keeps letters outside ASCII, so the same name would get another key.
-  if (select database_row.datctype || ' ' || database_row.datlocprovider::text from pg_database database_row
-       where database_row.datname = current_database()) is distinct from 'C c' then
+  -- f. The character type name_key is computed under (contract 5.3): the libc provider with one of the ctypes below.
+  -- Under C and POSIX, [[:alnum:]] keeps ASCII letters and digits only; under the UTF-8 ctypes it also keeps letters
+  -- outside ASCII. Under ICU the regex classes follow ICU, not the ctype. The lead narrows the list to staging's and
+  -- production's measured value before signing.
+  if (select database_row.datlocprovider = 'c'
+             and database_row.datctype = any (array['C', 'POSIX', 'C.UTF-8', 'C.utf8', 'en_US.UTF-8', 'en_US.utf8'])
+        from pg_database database_row where database_row.datname = current_database()) is not true then
     raise exception using errcode = '55000',
-      message = format('earn1c: the database''s LC_CTYPE is %s (locale provider %s), not C (libc), so name_key would '
-        || 'be computed under another character type; nothing applied',
+      message = format('earn1c: the database''s LC_CTYPE is %s (locale provider %s), not one E3 accepts (C, POSIX, '
+        || 'C.UTF-8, C.utf8, en_US.UTF-8 or en_US.utf8, with libc), so name_key would be computed under an unknown '
+        || 'character type; nothing applied',
         (select database_row.datctype from pg_database database_row where database_row.datname = current_database()),
         (select case database_row.datlocprovider when 'c' then 'libc' when 'i' then 'icu'
                   else database_row.datlocprovider::text end
