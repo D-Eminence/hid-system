@@ -304,7 +304,8 @@ select pg_temp.expect('4d what E1 made', '3 codes, 2 roles, 9 rows, 14 audit row
 select pg_temp.expect('4d the body it found with the two roles added and nothing else; the no-self-grant rule kept, '
   || 'once, right after the permission check', 'true 1',
   (select (proc.prosrc = replace(:'body_found', '''security_auditor'', ''support_admin'')',
-             '''security_auditor'', ''support_admin'',' || chr(10) || '      ''partner_admin'', ''partner_finance_admin'')'))::text
+             '''security_auditor'', ''support_admin'',' || chr(10)
+             || '      ''partner_admin'', ''partner_finance_admin'')'))::text
           || ' ' || ((length(proc.prosrc) - length(replace(proc.prosrc, rule.text, ''))) / length(rule.text))::text
      from pg_proc proc,
           (select E'    raise exception using errcode = ''42501'', message = ''ADMIN_PERMISSION_DENIED'';\n'

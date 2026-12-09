@@ -1826,9 +1826,9 @@ No agreement acceptances and no invitations are imported.
     tables, or expect the busy refusal (55P03).
   - E2's and E3's headers name the writers that wait, as listed here.
 - The shared-object footprint, posted on #258 with the booking: 3 permissions, 2 roles, 9 role rows;
-  `auth.admin_change_platform_role` replaced, pinned at `63b56ecb…` (after 0209); the shared-table locks above (`auth.accounts` in
-  E2; `identity.organizations`, `identity.facilities`, `identity.organization_applications` in E3); E5's fixed QA ids
-  (section 14).
+  `auth.admin_change_platform_role` replaced, pinned at `63b56ecb…` (after 0209); the shared-table locks above
+  (`auth.accounts` in E2; `identity.organizations`, `identity.facilities`, `identity.organization_applications` in
+  E3); E5's fixed QA ids (section 14).
 - Which file creates each function of section 6 is L1's choice, recorded in each file's header. A function is created
   in the file that holds the tables it needs, or replaced (md5-pinned, CREATE OR REPLACE with the same signature;
   section 6) in a later file when it gains a dependency (for example `admin_member_create`'s `initialRule` and
