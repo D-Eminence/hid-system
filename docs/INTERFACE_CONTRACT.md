@@ -5417,6 +5417,21 @@ writes the demo's shares, with the migration's own audit row,
 Patient Two has no share, so the owner tests the real share flow with it.
 Identity's Health ID generator never issues a code starting `ZQA` or `ZDEM`.
 
+QA item 4 (provisional migration 0217; coordinator, 5 December 2026): six more
+patient logins, seeded as `patient1@` and `patient2@` were:
+`patient3@healthidentitydirectory.com` to `patient8@healthidentitydirectory.com`
+(QA Patient Three to QA Patient Eight, `HID-ZQAAAAA4` to `HID-ZQAAAAA9`). Each
+is a sealed QA account and a sealed QA patient, `pending_reset` with no
+password, its email verified, with one Health ID and no share; the owner sets
+each password with Forgot password. Written only where 0123 installed the QA
+tenant. Refused (55000, nothing written, the release stops) when an address is
+held (`0217: SEALED_QA_ADDRESS_TAKEN`, 0123's rule), a Health ID is held
+(`0217: SEALED_QA_KEY_TAKEN`) or a fixed id is held
+(`0217: SEALED_QA_ID_TAKEN`); a second run answers `0217: already applied`. One
+audit row per login (`identity.sealed-qa.patient-login-add`, the system actor,
+the patient only, correlation id `qa-patient-logins`). Sign-ups in the app
+still create real patients.
+
 QA Outreach: an outreach group (0115) must hold its organiser's
 contact phone encrypted with Identity's key, which a migration cannot write
 truthfully. The owner starts it with the organiser login through "Start an
