@@ -1,7 +1,9 @@
 -- EARN-1 E1 (Partner Hub, provisional 0210): the partner codes and roles, the
 -- schema partner, and the platform role command that can give the two roles.
 -- Written on feature/earn1-partner-codes at staging-novu-ci-20261005 f1c068f9
--- (0001-0164 applied). The number is provisional: EARN-1 holds the block
+-- (0001-0164 applied); since 9 Dec it also holds staging 9cff1f1a (0165) and
+-- the no-self-grant rule's provisional 0209, which it applies after. The
+-- number is provisional: EARN-1 holds the block
 -- 0210-0214 for E1-E5 on #258 and is renumbered at integration, in release
 -- order (docs/PARTNER_HUB_CONTRACT.md, section 16, Q-R3). No number appears
 -- in this file's DO tag, refusals, correlation id, source system, audit
@@ -32,8 +34,8 @@
 --                               services, categories, commission rules, leads
 --                               and customer links, agreements and settings
 --      platform.partner.ledger  Preview and record partner transactions,
---                               adjustments, payments and reversals, and load
---                               the one-time import
+--                               adjustments, payments and reversals (nothing
+--                               is imported: Q-O8 A, 7 Dec)
 -- P3 auth.roles: partner_admin ("Partner administrator: manages the partner
 --    network and its configuration; records no money") and
 --    partner_finance_admin ("Partner finance administrator: records partner
@@ -48,14 +50,19 @@
 --    and no other role's row changes. platform_admin gets no partner code
 --    (Q-O4 A names platform_super_admin only). No account is given either
 --    role.
--- P5 auth.admin_change_platform_role (0064) can give and take the two roles:
---    its allowed list ('platform_super_admin', 'platform_operations_admin',
+-- P5 auth.admin_change_platform_role (0064, with the no-self-grant rule of
+--    the provisional 0209) can give and take the two roles: its allowed list
+--    ('platform_super_admin', 'platform_operations_admin',
 --    'identity_review_admin', 'facility_review_admin', 'security_auditor',
 --    'support_admin') gains 'partner_admin' and 'partner_finance_admin' at its
---    end, on a new line, and nothing else changes. platform_admin stays
---    refused (22023 ADMIN_INVALID_ROLE_COMMAND). The live body is pinned
---    before (md5 of pg_proc.prosrc 887c26b3905bb2224f70b96d9dd5cef4, measured
---    on live e822557e) and after (bef6e3c6acc4bb0bb23f2f993e6319d6), and the
+--    end, on a new line, and nothing else changes. The no-self-grant rule
+--    stays exactly as 0209 left it, its three lines right after the
+--    permission check, so a change to the caller's own platform roles, these
+--    two included, is still refused (42501 ADMIN_SELF_ROLE_CHANGE_REFUSED).
+--    platform_admin stays refused (22023 ADMIN_INVALID_ROLE_COMMAND). The
+--    live body is pinned before (md5 of pg_proc.prosrc
+--    63b56ecb4ddef601eaa535e986c3e0ef, 0064's body with the rule, as 0209
+--    leaves it) and after (a693c58d8234a3cc801cb84df7048b42), and the
 --    command is the live definition (pg_get_functiondef) with exactly that
 --    one insertion, run as CREATE OR REPLACE with the same signature, so its
 --    owner, ACL, SECURITY DEFINER, volatility and search_path (auth, platform,
@@ -120,9 +127,10 @@
 --       when schema partner, a code, a role, a row of either new role or an
 --       audit row of this file's correlation exists otherwise (so a re-apply
 --       after the undo note, which keeps the 14 audit rows, refuses here);
---    b. auth.admin_change_platform_role exactly as 0064 made it: the body's
---       md5, SECURITY DEFINER, volatile, search_path, the role list once in
---       it, and no EXECUTE for PUBLIC or for any role but
+--    b. auth.admin_change_platform_role exactly as the no-self-grant rule
+--       left it (0064's function with that rule): the body's md5, SECURITY
+--       DEFINER, volatile, search_path (0064's), the role list once in it,
+--       and no EXECUTE for PUBLIC or for any role but
 --       hid_identity_runtime and hid_schema_test_runtime. Which of those two
 --       hold it is not pinned: migrations never grant on this function, and
 --       runtime-grants.sql gives both after the migrations run, so a new
@@ -157,8 +165,8 @@ declare
   decision constant text := 'Q-O4 A (owner, EARN-1: "I approve Q-O1–Q-O13 at the recommended options")';
   reason_text constant text := 'EARN-1 Partner Hub, owner decision Q-O4 A: the partner codes and roles';
   command constant text := 'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)';
-  body_before_md5 constant text := '887c26b3905bb2224f70b96d9dd5cef4';
-  body_after_md5 constant text := 'bef6e3c6acc4bb0bb23f2f993e6319d6';
+  body_before_md5 constant text := '63b56ecb4ddef601eaa535e986c3e0ef';
+  body_after_md5 constant text := 'a693c58d8234a3cc801cb84df7048b42';
   list_before constant text := '''security_auditor'', ''support_admin'')';
   list_after constant text := '''security_auditor'', ''support_admin'',' || chr(10)
     || '      ''partner_admin'', ''partner_finance_admin'')';
@@ -168,7 +176,7 @@ declare
   new_codes constant jsonb := '[
     ["platform.partner.read", "Read every partner network, ledger, acceptance and report"],
     ["platform.partner.manage", "Manage partner members, invitations, services, categories, commission rules, leads and customer links, agreements and settings"],
-    ["platform.partner.ledger", "Preview and record partner transactions, adjustments, payments and reversals, and load the one-time import"]
+    ["platform.partner.ledger", "Preview and record partner transactions, adjustments, payments and reversals"]
   ]';
   new_roles constant jsonb := '[
     ["partner_admin", "Partner administrator: manages the partner network and its configuration; records no money"],
@@ -245,11 +253,12 @@ begin
         || 'row of one, or an audit row of this file, exists with other content than this file leaves); nothing applied';
   end if;
 
-  -- b. The platform role command as 0064 made it.
+  -- b. The platform role command as the no-self-grant rule left it.
   if command_oid is null
      or (select md5(proc.prosrc) from pg_proc proc where proc.oid = command_oid) is distinct from body_before_md5 then
     raise exception using errcode = '55000',
-      message = 'earn1a: auth.admin_change_platform_role is missing or not as 0064 made it; nothing applied';
+      message = 'earn1a: auth.admin_change_platform_role is missing or not as the no-self-grant rule left it; '
+        || 'nothing applied';
   end if;
   select proc.prosecdef::text || '|' || proc.provolatile::text || '|'
          || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' || pg_get_userbyid(proc.proowner) || '|'
