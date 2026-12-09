@@ -31,8 +31,8 @@ describe('EhrApiClient catalogue calls (ORD-7, 0165)', () => {
   it('reads the status as the staff member at this facility: no purpose of use, no internal-caller headers', async () => {
     const status = { medicines: { available: true, version: null, approvedAt: null, fileSha256: null },
       labTests: { available: false, version: null, approvedAt: null, fileSha256: null },
-      diagnoses: { available: false, release: null, fileSha256: null }, labTestNameOnly: false, diagnosisNameOnly: false,
-      classDuplicateCheck: false, attribution: [] };
+      diagnoses: { available: false, release: null, fileSha256: null }, labTestNameOnly: false, labRequestGroups: false,
+      diagnosisNameOnly: false, classDuplicateCheck: false, attribution: [] };
     const fetchMock = jest.fn().mockResolvedValue(answer(200, status));
     global.fetch = fetchMock;
     await expect(client().getCatalogStatus(context)).resolves.toEqual(status);
