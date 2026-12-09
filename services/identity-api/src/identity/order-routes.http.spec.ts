@@ -969,6 +969,20 @@ describe('order-route routes in Identity over HTTP', () => {
         expect(database.withPlatformTransaction).toHaveBeenCalledTimes(1);
       });
 
+    it('marks a route qa: true when either facility on it is a QA one, ordering or receiving', async () => {
+      // 0123's R4 refuses a route across the seal, so these two rows cannot be stored; they pin the rule as written.
+      admin(all);
+      handlers['identity.admin_find_order_routes'] = () => ({ rows: [
+        route('7000000a-0000-4000-8000-000000000002', qaHospital, laboratoryId),
+        route('7000000a-0000-4000-8000-000000000003', facilityId, qaLaboratory)] });
+      handlers[QA_FACILITY_IDS_SQL] = () => ({ rows: [{ ids: [qaHospital, qaLaboratory] }] });
+      const found = await request(server()).post('/api/v1/admin/order-routes/search')
+        .set('Authorization', 'Bearer synthetic').send({ healthId: 'HID-ABC234' });
+      expect(found.status).toBe(200);
+      expect(found.body.items.map((item: Record<string, unknown>) => [item.routeId, item.qa])).toEqual([
+        ['7000000a-0000-4000-8000-000000000002', true], ['7000000a-0000-4000-8000-000000000003', true]]);
+    });
+
     it('marks a wrong-patient report of the QA tenant qa: true, keeping C26\'s order; nothing is QA when the read '
       + 'answers no ids', async () => {
       admin(all);

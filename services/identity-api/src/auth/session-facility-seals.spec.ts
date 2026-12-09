@@ -88,15 +88,21 @@ describe('QA item 17: the session facility\'s seal', () => {
   });
 
   function controllerWith(seals?: SessionFacilitySealsService, auth: Partial<AuthService> = {},
-    workloadAuth: Partial<WorkloadAuthService> = {}) {
+    workloadAuth: Partial<WorkloadAuthService> = {}, tokens: Partial<TokenService> = {},
+    google: Partial<GoogleAuthenticationService> = {}) {
     const audit = { record: jest.fn().mockResolvedValue(undefined) };
-    const controller = new AuthController(auth as AuthService, {} as TokenService,
+    const controller = new AuthController(auth as AuthService, tokens as TokenService,
       { record: jest.fn(), recordLoginFailure: jest.fn() } as unknown as AuthSessionAuditService,
       audit as unknown as AuditService, workloadAuth as WorkloadAuthService,
       { verifyLogin: jest.fn().mockResolvedValue(undefined) } as unknown as TurnstileService,
-      {} as GoogleAuthenticationService, undefined, undefined, seals);
+      google as GoogleAuthenticationService, undefined, undefined, seals);
     return { controller, audit };
   }
+
+  /** A signed-in session for `actor`, as AuthService and GoogleAuthenticationService resolve one. */
+  const issuedFor = (actor: ActorContext) => ({ actor, accessToken: 'access-token', refreshToken: 'refresh-token',
+    csrfToken: 'csrf-token', expiresAt: new Date('2030-01-01T00:00:00.000Z'),
+    refreshExpiresAt: new Date('2030-01-08T00:00:00.000Z') });
 
   it('runs, in the database suite, the seals read word for word', () => {
     const suite = readFileSync(SUITE, 'utf8');
@@ -196,15 +202,67 @@ describe('QA item 17: the session facility\'s seal', () => {
     expect(answer.actor.facilities.map((each) => (each as { sealed?: unknown }).sealed)).toEqual([null, 'qa']);
   });
 
+  it('POST /auth/facility, with the choice kept for the sign-in (keep mode), answers it selected with its seal',
+    async () => {
+      process.env.STAFF_FACILITY_SELECTION_MODE = 'keep';
+      resetEnvironmentForTests();
+      const { service, query } = sealsService();
+      const recordFacilitySelection = jest.fn().mockResolvedValue('selected');
+      const { controller } = controllerWith(service, {}, {}, { recordFacilitySelection } as Partial<TokenService>);
+      const actor = staffActor([REAL, QA]);
+      const answer = await controller.selectFacility({ facilityId: QA }, requestFor(actor), responseFor());
+      expect(recordFacilitySelection).toHaveBeenCalledWith(expect.objectContaining({ facilityId: QA }),
+        expect.any(Object), expect.any(Function));
+      expect(answer.facilitySelection).toBe('selected');
+      expect((answer.actor.facility as { sealed?: unknown }).sealed).toBe('qa');
+      expect(answer.actor.facilities.map((each) => (each as { sealed?: unknown }).sealed)).toEqual([null, 'qa']);
+      expect(query).toHaveBeenCalledTimes(1);
+    });
+
   it('a sign-in answer (POST /auth/login) carries the seal', async () => {
     const { service } = sealsService();
-    const issued = { actor: staffActor([DEMO]), accessToken: 'access-token', refreshToken: 'refresh-token',
-      csrfToken: 'csrf-token', expiresAt: new Date('2030-01-01T00:00:00.000Z'),
-      refreshExpiresAt: new Date('2030-01-08T00:00:00.000Z') };
+    const issued = issuedFor(staffActor([DEMO]));
     const { controller } = controllerWith(service, { login: jest.fn().mockResolvedValue(issued) } as Partial<AuthService>);
     const answer = await controller.login({ email: 'nurse@example.test', password: 'a-strong-test-password',
       turnstileAction: 'staff-login', turnstileToken: 'proof' } as never, requestFor(issued.actor), responseFor());
     expect((answer.actor.facility as { sealed?: unknown }).sealed).toBe('demo');
+  });
+
+  it('a renewed session (POST /auth/refresh) carries the seal', async () => {
+    const { service, query } = sealsService();
+    const refresh = jest.fn().mockResolvedValue(issuedFor(staffActor([QA, REAL])));
+    const verifyRefreshCsrf = jest.fn().mockReturnValue(true);
+    const { controller } = controllerWith(service, { refresh } as Partial<AuthService>, {},
+      { verifyRefreshCsrf } as Partial<TokenService>);
+    const request = { ...requestFor(staffActor([QA, REAL])), actor: undefined,
+      cookies: { hid_access_refresh: 'refresh-token', hid_access_csrf: 'csrf-token' },
+      header: jest.fn((name: string) => ({ origin, 'x-csrf-token': 'csrf-token' } as Record<string, string>)[name]),
+    } as unknown as HidRequest;
+    const answer = await controller.refresh(request, responseFor());
+    expect(verifyRefreshCsrf).toHaveBeenCalledWith('refresh-token', 'csrf-token', 'csrf-token');
+    expect(refresh).toHaveBeenCalledWith('refresh-token', expect.any(Object));
+    expect((answer.actor.facility as { sealed?: unknown }).sealed).toBe('qa');
+    expect(answer.actor.facilities.map((each) => (each as { sealed?: unknown }).sealed)).toEqual(['qa', null]);
+    expect(answer.expiresAt).toBe('2030-01-01T00:00:00.000Z');
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it('a Google sign-in answer (POST /auth/oidc/exchange) carries the seal', async () => {
+    const { service, query } = sealsService();
+    const login = jest.fn().mockResolvedValue(issuedFor(staffActor([DEMO])));
+    const { controller } = controllerWith(service, {}, {}, {}, { login } as Partial<GoogleAuthenticationService>);
+    const nonceResponse = responseFor();
+    const { nonce } = controller.googleNonce(requestFor(staffActor([DEMO])), nonceResponse);
+    const nonceCookie = (nonceResponse.cookie as jest.Mock).mock.calls[0]?.[1] as string;
+    const request = { ...requestFor(staffActor([DEMO])), actor: undefined,
+      cookies: { hid_access_google_nonce: nonceCookie } } as unknown as HidRequest;
+    const answer = await controller.exchangeGoogleIdToken({ idToken: 'g'.repeat(64), turnstileToken: 'proof',
+      turnstileAction: 'staff-login' } as never, request, responseFor());
+    expect(login).toHaveBeenCalledWith('g'.repeat(64), nonce, 'staff', expect.any(Object));
+    const session = answer as { actor: ActorContext };
+    expect((session.actor.facility as { sealed?: unknown }).sealed).toBe('demo');
+    expect(session.actor.facilities.map((each) => (each as { sealed?: unknown }).sealed)).toEqual(['demo']);
+    expect(query).toHaveBeenCalledTimes(1);
   });
 
   it('the service-session answer is unchanged: no sealed and no read', async () => {
