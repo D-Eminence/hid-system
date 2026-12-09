@@ -7550,15 +7550,28 @@ record names who accepted an order route, who reported or recorded a wrong
 patient or reviewed the report, who vouched for a licence and who sent an
 invitation (0171's B8: the lab and pharmacy correction lookups, support's
 wrong-patient reports, the facility staff list's vouched-by, support's
-facility staff list, the licences lists and the invitations list), and who
-started a registration case (`createdByName`), it shows the registered name,
-or "<display name> (registered as <registered name>)" when the two differ
-(each trimmed, compared in NFC); a login with no staff record (a platform
-administrator) by its display name as before. SX-9 answers the registered
-name beside the name (`registeredName`), so a screen naming a signer or
-starter by membership shows it the same way. Order routes copy the
-registered name when sent, and the patient's access log, share search and
-the outreach team read it. Email, licence and roles are not editable here.
+facility staff list, the licences lists, the invitations list, and the
+invitation's own pages: `inviterName` on the page the invitee opens and on a
+signed-in staff member's preview), and who started a registration case
+(`createdByName`), it shows the registered name, or "<display name>
+(registered as <registered name>)" when the two differ (each trimmed,
+compared in NFC); a login with no staff record (a platform administrator) by
+its display name as before. The invitation pages send `inviterName` as null
+("the facility administrator") when either name in it does not read as a
+person's name. SX-9 answers the registered name beside the name
+(`registeredName`), so a screen naming a signer or starter by membership
+shows it the same way. Order routes copy the registered name when sent, and
+the patient's access log, share search and the outreach team read it. Email,
+licence and roles are not editable here.
+
+A licence attestation still stores the member's name as it was when the
+licence was vouched (`attested_person_name`: the display name, else the
+registered name; 0086 and 0139, unchanged by 0171). So a licence vouched
+after a self-rename stores the chosen name. Support's facility staff list
+sets `nameMismatch` by comparing that stored name with the current display
+name, not with the registered name: it is not set for a member who renamed
+before the licence was vouched, and every rename after it sets it. Storing
+and comparing the registered name instead is left to a later migration.
 
 ### Errors
 
@@ -7598,10 +7611,11 @@ words and 2 to 80 characters (not "2 to 80 letters");
 `STAFF_REAUTHENTICATION_LOCKED` and `PASSWORD_TOO_SHORT` are new codes;
 `PASSWORD_CHANGED_MEANWHILE`, `STAFF_NAME_UNCHANGED`,
 `STAFF_PROFILE_CHANGE_NOT_ALLOWED` and `COOKIE_SESSION_REQUIRED` are added; a
-password replay answers `200` without cookies; and records already written
-keep the registered name, as the planned contract says, with the display
-name before it when the two differ (rename B, the owner's decision of
-7 December 2026). The email route is `notification-otp.client.ts` lines
+password replay answers `200` without cookies; and where the planned
+contract says records keep the name they were written with, a record shows
+the registered name, or "<display name> (registered as <registered name>)"
+when the two differ, read when it is shown (rename B, the owner's decision
+of 7 December 2026). The email route is `notification-otp.client.ts` lines
 251-265.
 
 ### Audit
@@ -7632,8 +7646,10 @@ B; the sign-in and refresh checks and SX-9's list as Identity sends them) and
 `own-password-and-name-migration.integration.sql` (the file itself: busy
 refusals, already applied, half states, pinned bodies and readers, its
 locks); rename B also in `order-routes-wrong-patient.integration.sql`,
-`order-routes-late-correction.integration.sql` and
-`registration-case-list.integration.sql`; `runtime-roles.integration.sql`
+`order-routes-late-correction.integration.sql`,
+`registration-case-list.integration.sql` and
+`staff-invitation-acceptance.integration.sql` (the invitation pages and the
+invitations list); `runtime-roles.integration.sql`
 fails a role bootstrap whose grants file lacks 0171's block;
 `services/identity-api/src/staff-profile/staff-profile-changes.http.spec.ts`
 (supertest through the real module, guard, middlewares, pipe and filter),
@@ -7643,7 +7659,8 @@ verbatim; 0171's name rule has JavaScript's marks and reserved words),
 `staff-profile.spec.ts`, `src/auth/token-renewal.spec.ts`,
 `src/auth/own-password-local-auth.spec.ts`, `src/auth/token.service.spec.ts`
 and `src/auth/local-auth.provider.spec.ts` (the sign-in and refresh races),
-`src/identity/staff-invitation.dto.spec.ts` (the chosen-name rule) and
+`src/identity/staff-invitation.dto.spec.ts` (the chosen-name rule and the
+inviter's name), `src/identity/staff-invitations.service.spec.ts` and
 `src/staff-profile/facility-staff-names.spec.ts` (`registeredName`).
 
 ## SX-9. Saved lists: this facility's OCR jobs and staff names (no migration)

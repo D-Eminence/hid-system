@@ -393,6 +393,13 @@ describe('StaffInvitationsService', () => {
       expect(values[4]).toMatch(/^[0-9a-f]{64}$/);
     });
 
+    it('names an inviter whose display name differs from the registered one by both, as 0171 gives them', async () => {
+      const { service } = harness({ 'identity.open_staff_invitation': () => ({ rows: [{ ...openRow,
+        inviter_name: 'Ada Shown (registered as Ada Obi)' }] }) });
+      const opened = await service.open({ invitationId, token, turnstileAction: 'staff-invitation' }, httpRequest);
+      expect(opened.body).toMatchObject({ inviterName: 'Ada Shown (registered as Ada Obi)' });
+    });
+
     it.each([
       ['invalid', 401, 'STAFF_INVITATION_CODE_INVALID'], ['locked', 429, 'STAFF_INVITATION_LOCKED'],
       ['superseded', 410, 'STAFF_INVITATION_SUPERSEDED'], ['expired', 410, 'STAFF_INVITATION_EXPIRED'],
@@ -523,6 +530,19 @@ describe('StaffInvitationsService', () => {
         hmac('email-code', 'admin@example.test', '048213')]);
       expect(database.withTransaction.mock.calls.every(([used]) => used === context)).toBe(true);
     });
+
+    it('names the inviter on a preview by both names when they differ (rename B), and not at all when one is no name',
+      async () => {
+        const rows = [{ result: 'ready', invitation_id: invitationId, facility_id: facilityId,
+          facility_name: 'Synthetic Clinic Ltd', role_code: 'lab', inviter_name: 'Ada Shown (registered as Ada Obi)',
+          expires_at: '2026-11-01T13:35:00Z' }];
+        const { service } = harness({ 'preview_staff_invitation_for_account': () => ({ rows }) });
+        await expect(service.previewForAccount(signedIn(), { invitationId, token })).resolves.toMatchObject({
+          inviterName: 'Ada Shown (registered as Ada Obi)' });
+        rows[0] = { ...rows[0]!, inviter_name: 'hid-payroll.com (registered as Ada Obi)' };
+        await expect(service.previewForAccount(signedIn(), { invitationId, token })).resolves.toMatchObject({
+          inviterName: null });
+      });
 
     it.each([
       ['email_mismatch', 409, 'STAFF_INVITATION_EMAIL_MISMATCH'], ['already_member', 409, 'STAFF_INVITATION_ALREADY_MEMBER'],

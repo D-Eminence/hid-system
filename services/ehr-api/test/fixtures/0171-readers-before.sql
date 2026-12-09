@@ -1,4 +1,4 @@
--- The six readers 0171 replaces (its B8), as release K leaves them and as
+-- The eight readers 0171 replaces (its B8), as release K leaves them and as
 -- 0165-0170 keep them: pg_get_functiondef of each on a release J build
 -- without 0171's B8. own-password-and-name-migration.integration.sql puts
 -- them back with this file (CREATE OR REPLACE keeps each one's owner, grants
@@ -353,6 +353,194 @@ begin
     where invitation.facility_id = actor.facility_id
       and (invitation.status = 'pending' or invitation.updated_at > observed - interval '30 days')
     order by invitation.created_at desc, invitation.id desc;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION identity.open_staff_invitation(requested_invitation_id uuid, requested_link_token_hmac character, requested_email text, requested_email_code_hmac character, requested_session_hmac character)
+ RETURNS TABLE(result text, invitation_id uuid, facility_name text, role_code text, inviter_name text, invitee_name text, invitee_email text, expires_at timestamp with time zone, account_case text, link_required boolean, session_expires_at timestamp with time zone)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'identity', 'auth', 'audit', 'platform', 'pg_temp'
+AS $function$
+declare
+  link_mode boolean := requested_invitation_id is not null or requested_link_token_hmac is not null;
+  typed_mode boolean := requested_email is not null or requested_email_code_hmac is not null;
+  matched record;
+  current_row identity.staff_invitations%rowtype;
+  validity text;
+  case_row record;
+  name_of_facility text;
+  name_of_inviter text;
+  opened_until timestamptz;
+begin
+  if platform.current_actor_subject() is distinct from 'system:auth'
+     or platform.current_correlation_id() is null then
+    raise exception using errcode = '42501', message = 'Staff invitation context is required';
+  end if;
+  perform platform.require_control_enabled('staff_invitations_enabled');
+  if link_mode = typed_mode
+     or (link_mode and (requested_invitation_id is null or requested_link_token_hmac is null
+       or requested_link_token_hmac !~ '^[0-9a-f]{64}$'))
+     or (typed_mode and (requested_email is null or length(btrim(requested_email)) not between 3 and 254
+       or requested_email_code_hmac is null or requested_email_code_hmac !~ '^[0-9a-f]{64}$'))
+     or requested_session_hmac is null or requested_session_hmac !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode = '22023', message = 'STAFF_INVITATION_INVALID';
+  end if;
+
+  select * into matched from identity.match_staff_invitation(
+    case when link_mode then requested_invitation_id end, requested_link_token_hmac,
+    requested_email, requested_email_code_hmac);
+  if matched.matched_invitation_id is not null then
+    select invitation.* into current_row from identity.staff_invitations invitation
+     where invitation.id = matched.matched_invitation_id;
+    select facility.name into name_of_facility from identity.facilities facility
+     where facility.id = current_row.facility_id;
+  end if;
+  if matched.outcome <> 'matched' then
+    return query select matched.outcome, current_row.id, name_of_facility, null::text, null::text, null::text,
+      null::text, null::timestamptz, null::text, null::boolean, null::timestamptz;
+    return;
+  end if;
+
+  validity := identity.staff_invitation_still_valid(current_row);
+  if validity is not null then
+    if validity = 'expired' then
+      perform identity.end_staff_invitation_session(current_row.id, true);
+    end if;
+    return query select validity, current_row.id, name_of_facility, current_row.role_code, null::text,
+      null::text, null::text, current_row.expires_at, null::text, null::boolean, null::timestamptz;
+    return;
+  end if;
+
+  perform identity.lock_staff_invitation_acceptance(current_row);
+  select * into case_row from identity.staff_invitation_account_case(current_row.invitee_email, current_row.facility_id);
+  if case_row.account_case = 'new' or (case_row.account_case = 'dormant_staff' and link_mode) then
+    opened_until := clock_timestamp() + interval '1 hour';
+    update identity.staff_invitations invitation
+       set session_hmac = requested_session_hmac, session_expires_at = opened_until,
+           session_account_case = case_row.account_case,
+           session_account_id = case when case_row.account_case = 'new' then null else case_row.account_id end,
+           session_account_row_version = case when case_row.account_case = 'new' then null
+             else case_row.account_row_version end,
+           session_account_token_version = case when case_row.account_case = 'new' then null
+             else case_row.account_token_version end,
+           accept_attempts = 0, updated_at = clock_timestamp()
+     where invitation.id = current_row.id;
+  end if;
+  select account.display_name into name_of_inviter from auth.accounts account
+   where account.id = current_row.invited_by_account_id;
+  insert into audit.events (
+    correlation_id, actor_type, organization_id, facility_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    platform.current_correlation_id(), 'system', current_row.organization_id, current_row.facility_id,
+    'identity.staff-invitation.open', 'success', 'staff-invitation', current_row.id::text,
+    'healthcare-operations', 'application', 'identity-api',
+    jsonb_build_object('invitationId', current_row.id)
+  );
+  return query select 'ready'::text, current_row.id, name_of_facility, current_row.role_code, name_of_inviter,
+    current_row.invitee_name, current_row.invitee_email, current_row.expires_at, case_row.account_case,
+    (case_row.account_case = 'dormant_staff' and not link_mode), opened_until;
+end;
+$function$
+;
+CREATE OR REPLACE FUNCTION identity.signed_in_staff_invitation(actor_account_id uuid, actor_email text, requested_invitation_id uuid, requested_link_token_hmac character, requested_email_code_hmac character, accept boolean)
+ RETURNS TABLE(result text, invitation_id uuid, membership_id uuid, facility_id uuid, facility_name text, role_code text, inviter_name text, expires_at timestamp with time zone)
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'identity', 'auth', 'audit', 'platform', 'pg_temp'
+AS $function$
+declare
+  link_mode boolean := requested_invitation_id is not null or requested_link_token_hmac is not null;
+  typed_mode boolean := requested_email_code_hmac is not null;
+  matched record;
+  current_row identity.staff_invitations%rowtype;
+  validity text;
+  case_row record;
+  name_of_facility text;
+  name_of_inviter text;
+  attached uuid;
+  observed timestamptz;
+begin
+  if link_mode = typed_mode
+     or (link_mode and (requested_invitation_id is null or requested_link_token_hmac is null
+       or requested_link_token_hmac !~ '^[0-9a-f]{64}$'))
+     or (typed_mode and requested_email_code_hmac !~ '^[0-9a-f]{64}$') then
+    raise exception using errcode = '22023', message = 'STAFF_INVITATION_INVALID';
+  end if;
+  select * into matched from identity.match_staff_invitation(
+    case when link_mode then requested_invitation_id end, requested_link_token_hmac,
+    actor_email, requested_email_code_hmac);
+  if matched.matched_invitation_id is not null then
+    select invitation.* into current_row from identity.staff_invitations invitation
+     where invitation.id = matched.matched_invitation_id;
+    select facility.name into name_of_facility from identity.facilities facility
+     where facility.id = current_row.facility_id;
+  end if;
+  if matched.outcome <> 'matched' then
+    return query select matched.outcome, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      null::text, null::text, null::timestamptz;
+    return;
+  end if;
+  if current_row.invitee_email is distinct from actor_email then
+    return query select 'email_mismatch'::text, current_row.id, null::uuid, null::uuid, null::text,
+      null::text, null::text, null::timestamptz;
+    return;
+  end if;
+  validity := identity.staff_invitation_still_valid(current_row);
+  if validity is not null then
+    if validity = 'expired' then
+      perform identity.end_staff_invitation_session(current_row.id, true);
+    end if;
+    return query select validity, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  perform identity.lock_staff_invitation_acceptance(current_row);
+  select * into case_row from identity.staff_invitation_account_case(current_row.invitee_email,
+    current_row.facility_id);
+  if case_row.account_case = 'already_member' then
+    return query select 'already_member'::text, current_row.id, null::uuid, current_row.facility_id,
+      name_of_facility, current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  if case_row.account_case is distinct from 'existing_staff' or case_row.account_id is distinct from actor_account_id then
+    return query select 'unavailable'::text, current_row.id, null::uuid, current_row.facility_id,
+      name_of_facility, current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  select account.display_name into name_of_inviter from auth.accounts account
+   where account.id = current_row.invited_by_account_id;
+  if not accept then
+    return query select 'ready'::text, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      current_row.role_code, name_of_inviter, current_row.expires_at;
+    return;
+  end if;
+
+  observed := clock_timestamp();
+  attached := identity.attach_invited_member(current_row, actor_account_id, case_row.staff_id,
+    not exists (select 1 from identity.staff_facility_memberships membership
+                 where membership.account_id = actor_account_id and membership.active));
+  update identity.staff_invitations invitation
+     set status = 'accepted', accepted_at = observed, accepted_account_id = actor_account_id,
+         accepted_membership_id = attached, accepted_account_case = 'existing_staff',
+         session_hmac = null, session_expires_at = null, session_account_case = null,
+         session_account_id = null, session_account_row_version = null, session_account_token_version = null,
+         updated_at = observed, row_version = invitation.row_version + 1
+   where invitation.id = current_row.id;
+  insert into audit.events (
+    correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    platform.current_correlation_id(), 'staff', platform.current_actor_subject(), actor_account_id, attached,
+    current_row.organization_id, current_row.facility_id,
+    'identity.staff-invitation.accept', 'success', 'staff-invitation', current_row.id::text,
+    'healthcare-operations', 'application', 'identity-api',
+    jsonb_build_object('invitationId', current_row.id, 'roleCode', current_row.role_code,
+      'licenceBody', current_row.licence_body)
+  );
+  return query select 'ready'::text, current_row.id, attached, current_row.facility_id, name_of_facility,
+    current_row.role_code, name_of_inviter, current_row.expires_at;
 end;
 $function$
 ;

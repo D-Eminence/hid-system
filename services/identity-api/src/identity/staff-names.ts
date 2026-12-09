@@ -154,3 +154,23 @@ export function shownInviterName(name: string | null | undefined): string | null
   const trimmed = name.trim();
   return acceptableStaffPersonName(trimmed) ? trimmed : null;
 }
+
+/** 0171's identity.staff_record_name when the display name differs from the registered one. */
+const REGISTERED_AS = /^(.+) \(registered as (.+)\)$/u;
+
+/**
+ * The inviter of a staff invitation as its pages may show it (the page the
+ * invitee opens and a signed-in preview), or null ("The facility
+ * administrator"). Since 0171 the database names the inviter as records do
+ * (rename B, the owner's decision of 7 December 2026): the registered name,
+ * or "<display name> (registered as <registered name>)" when the two differ.
+ * Either is shown when each name in it reads as a person's name, by
+ * shownInviterName's rule.
+ */
+export function shownStaffInviterName(name: string | null | undefined): string | null {
+  const shown = shownInviterName(name);
+  if (shown !== null || typeof name !== 'string') return shown;
+  const trimmed = name.trim();
+  const both = REGISTERED_AS.exec(trimmed);
+  return both && shownInviterName(both[1]) === both[1] && shownInviterName(both[2]) === both[2] ? trimmed : null;
+}

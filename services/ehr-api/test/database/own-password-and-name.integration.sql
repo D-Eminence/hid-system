@@ -69,8 +69,11 @@
 --      facility staff list (members and an invitation) name who vouched or
 --      invited by "<display name> (registered as <full name>)", by the
 --      registered name alone when the two match, and a login with no staff
---      record by its display name, else its email; each of the six readers
---      sends every name it gives for a record through B7;
+--      record by its display name, else its email; each of the eight
+--      readers sends every name it gives for a record through B7 (the
+--      invitation readers' answers are held in
+--      staff-invitation-acceptance.integration.sql, and the wrong-patient
+--      report's in order-routes-wrong-patient.integration.sql);
 --   6. Identity's own statements (staff-profile-changes.ts, token.service.ts
 --      and SX-9's facility-staff-names.service.ts), verbatim, as the Identity
 --      API runtime with EXECUTE ... USING (the start-up check, the account
@@ -905,10 +908,13 @@ reset role;
 -- in the two staff lists (its name, and the name the support list compares with the licence's).
 -- Per reader: its B7 calls, those that pass an account's display name and then a staff record's full name, and the
 -- display names it reads outside B7.
-select pg_temp.check_case('5r the six readers: B7 calls, well formed, and display names read outside them',
+select pg_temp.check_case('5r the eight readers: B7 calls, well formed, and display names read outside them',
   'ehr.find_correctable_order_routes(text,text) 1 1 0|identity.admin_list_facility_staff(uuid) 2 2 2|'
   || 'identity.admin_list_wrong_patient_reports(text,uuid) 4 4 0|identity.list_facility_staff() 1 1 1|'
-  || 'identity.list_facility_staff_invitations() 1 1 0|identity.staff_role_licences(uuid) 1 1 0',
+  || 'identity.list_facility_staff_invitations() 1 1 0|'
+  || 'identity.open_staff_invitation(uuid,character,text,character,character) 1 1 0|'
+  || 'identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean) 1 1 0|'
+  || 'identity.staff_role_licences(uuid) 1 1 0',
   (select string_agg(format('%s %s %s %s', proc.oid::regprocedure,
        regexp_count(proc.prosrc, 'identity\.staff_record_name\('),
        regexp_count(proc.prosrc, 'identity\.staff_record_name\(\w+\.display_name,\s*(\(select )?\w*staff\.full_name'),
@@ -920,7 +926,9 @@ select pg_temp.check_case('5r the six readers: B7 calls, well formed, and displa
                        'identity.list_facility_staff()'::regprocedure,
                        'identity.admin_list_facility_staff(uuid)'::regprocedure,
                        'identity.staff_role_licences(uuid)'::regprocedure,
-                       'identity.list_facility_staff_invitations()'::regprocedure)));
+                       'identity.list_facility_staff_invitations()'::regprocedure,
+                       'identity.open_staff_invitation(uuid,character,text,character,character)'::regprocedure,
+                       'identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)'::regprocedure)));
 
 -- 6. Identity's own statements, verbatim (staff-profile-changes.ts; staff-profile-changes-sql.spec.ts holds each to
 -- its text, in this order). Each helper runs one statement with EXECUTE ... USING, so its $n are the API's

@@ -147,7 +147,7 @@
 --    display name or the two are equal in NFC; "<display name> (registered
 --    as <registered name>)" when they differ; the display name as stored
 --    when there is no staff record or its full_name is blank.
--- B8 The six readers that name a staff member on a record, replaced (CREATE
+-- B8 The eight readers that name a staff member on a record, replaced (CREATE
 --    OR REPLACE keeps each one's oid, owner, grants, comment and every
 --    attribute; the post-check compares them) so that each name goes through
 --    B7 with the staff record's full_name; only those name expressions and
@@ -167,7 +167,12 @@
 --        invitation); name and name_mismatch are unchanged;
 --      identity.staff_role_licences(uuid) (0139): vouched_by_name of each
 --        role's licence (SX-4's licences list, facility and support);
---      identity.list_facility_staff_invitations() (0086): invited_by_name.
+--      identity.list_facility_staff_invitations() (0086): invited_by_name;
+--      identity.open_staff_invitation(...) (0086): inviter_name, on the page
+--        the invitee opens from the invitation;
+--      identity.signed_in_staff_invitation(...) (0086): inviter_name, on a
+--        signed-in staff member's preview (the preview and accept commands
+--        call it).
 --    A login with no staff record (a platform administrator) is named as
 --    before: its display name, else its email where the reader fell back to
 --    it.
@@ -187,12 +192,15 @@
 -- auth.account_roles, identity.staff, identity.staff_facility_memberships and
 -- identity.staff_licence_attestations, which B8's one SQL reader
 -- (identity.staff_role_licences) names: CREATE checks a SQL body and takes
--- that lock on each table it names; it conflicts only with ACCESS EXCLUSIVE,
--- and taking it first, NOWAIT, means a table held that way fails the attempt
--- instead of queuing. Those are every existing table this file locks. The
--- functions write auth.sessions, auth.session_events, audit.events and the
--- two new tables only when called; plpgsql does not open a table at CREATE
--- (no %ROWTYPE is declared), B6's SQL body names only B1, which this file
+-- that lock on each table it names. And ACCESS SHARE on
+-- identity.staff_invitations, whose row type the two invitation readers
+-- declare: compiling a plpgsql body opens the table of a declared row type
+-- for a moment. That lock conflicts only with ACCESS EXCLUSIVE, and taking it
+-- first, NOWAIT, means a table held that way fails the attempt instead of
+-- queuing. Those are every existing table this file locks. The functions
+-- write auth.sessions, auth.session_events, audit.events and the two new
+-- tables only when called; plpgsql opens no other table at CREATE (no other
+-- row type is declared), B6's SQL body names only B1, which this file
 -- creates, and B3's and B7's name none; so no other table is locked here.
 -- The preconditions and post-checks read the catalog only. A busy table
 -- fails the attempt at once, and its subtransaction releases what it took.
@@ -205,8 +213,11 @@
 -- quieter time", so the runner's dry run rolls back and tries again (#306).
 --
 -- Old images on this schema: nothing calls the new functions. B8 changes
--- only the names the six readers answer, in the same columns and types, so
--- every image reads them as before. identity-api of this branch calls the
+-- only the names the eight readers answer, in the same columns and types, so
+-- every image reads them as before. An older identity-api shows an
+-- inviter's "<display name> (registered as <registered name>)" on the
+-- invitation pages as no name ("the facility administrator"), since its
+-- name check refuses brackets. identity-api of this branch calls the
 -- new functions only with STAFF_PASSWORD_CHANGE_ENABLED or
 -- STAFF_NAME_CHANGE_ENABLED set to true, and refuses to start with either
 -- setting on while a function or its EXECUTE is missing.
@@ -216,7 +227,7 @@
 -- Identity loses EXECUTE on B4-B6.
 --
 -- Undo (not in the ledger; a migration only if the owner signs it): put back
--- B8's six readers as release K left them, then drop B4, B5, B6, B7 and B3,
+-- B8's eight readers as release K left them, then drop B4, B5, B6, B7 and B3,
 -- and the two tables (their rows are history only; the audit rows stay).
 -- Names already changed stay as they are.
 --
@@ -231,10 +242,10 @@
 --    platform.current_actor_subject, platform.current_correlation_id and
 --    platform.reject_mutation; 0008's auth.account_id_for_subject; 0096's
 --    auth.protect_deleted_account; 0098's identity.sealed_demo_account; 0123's
---    identity.sealed_qa_account); B8's six readers md5-pinned as release K
+--    identity.sealed_qa_account); B8's eight readers md5-pinned as release K
 --    leaves them, and this login allowed to replace each (42501 otherwise, as
 --    0147); "0171: already applied" when every object of this file is there
---    with its reviewed body and the six readers have theirs; "0171: the
+--    with its reviewed body and the eight readers have theirs; "0171: the
 --    schema is not in the reviewed state" for any other state with one of
 --    them (a reader already replaced counts).
 -- 2. B1-B8, owners and grants.
@@ -245,8 +256,8 @@
 --    role, their triggers by tgtype, tgqual, tgattr, tgnargs, tgfoid and
 --    tgenabled; the five functions the owner's, B4-B6 SECURITY DEFINER and B3
 --    and B7 not, each with the fixed search_path, its exact EXECUTE list and
---    its reviewed body; the six readers with their new bodies and every other
---    attribute as found.
+--    its reviewed body; the eight readers with their new bodies and every
+--    other attribute as found.
 
 do $sx6own0171$
 declare
@@ -272,7 +283,7 @@ declare
   c_display_name_md5 constant text := '376fb4e39fde2fbf59b54eaa215e38ba';
   c_profile_version_md5 constant text := '4aa0e33297c2830e8fe8d00299c4c75b';
   c_record_name_md5 constant text := 'ee0a9e188b103bb997443aee51ac1d29';
-  -- B8's six readers: each one's body as release K leaves it, and as this file replaces it.
+  -- B8's eight readers: each one's body as release K leaves it, and as this file replaces it.
   c_readers constant text[] := array[
     'ehr.find_correctable_order_routes(text,text)',
       'aa35b18326fb942d83d647385b3efa83', 'a9fc02bd70fbfebdcacf2cb95fcb1a82',
@@ -285,7 +296,11 @@ declare
     'identity.staff_role_licences(uuid)',
       'db424ae3ee04d1e79de376071ac6276d', 'f9ed32032a55606df2c5247dba97564b',
     'identity.list_facility_staff_invitations()',
-      '56dffd237115fb47e899b0ea560f6c11', '7ec91f0d84181ff53a98e394dcde1bbb'];
+      '56dffd237115fb47e899b0ea560f6c11', '7ec91f0d84181ff53a98e394dcde1bbb',
+    'identity.open_staff_invitation(uuid,character,text,character,character)',
+      '8a39a4a40ad3bd81a5a4b74c348df04f', '9f6dbc514110914a7366d3f5310e7da8',
+    'identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)',
+      '39df85ee6659f2bc08cf5733ff060fa2', 'ff158664d28d58bd8fdef520e713b54d'];
 begin
   -- 0. The lock, NOWAIT.
   loop
@@ -293,7 +308,7 @@ begin
   begin
   lock table auth.accounts in share row exclusive mode nowait;
   lock table auth.account_roles, identity.staff, identity.staff_facility_memberships,
-             identity.staff_licence_attestations
+             identity.staff_licence_attestations, identity.staff_invitations
     in access share mode nowait;
   exit;
   exception when lock_not_available then
@@ -392,7 +407,7 @@ begin
                               to_regprocedure('identity.staff_record_name(text, text)')))
          = c_display_name_md5 || ',' || c_password_md5 || ',' || c_profile_version_md5 || ',' || c_name_rule_md5
            || ',' || c_record_name_md5
-     and not exists (select 1 from generate_series(1, 18, 3) reader(position)
+     and not exists (select 1 from generate_series(1, 24, 3) reader(position)
                       where (select md5(proc.prosrc) from pg_proc proc
                               where proc.oid = to_regprocedure(c_readers[reader.position]))
                             is distinct from c_readers[reader.position + 2]) then
@@ -404,7 +419,7 @@ begin
                         and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
                                              'change_own_display_name', 'own_profile_version'))
                     or (proc.pronamespace = 'identity'::regnamespace and proc.proname = 'staff_record_name'))
-     or exists (select 1 from generate_series(1, 18, 3) reader(position)
+     or exists (select 1 from generate_series(1, 24, 3) reader(position)
                  where (select md5(proc.prosrc) from pg_proc proc
                          where proc.oid = to_regprocedure(c_readers[reader.position]))
                        = c_readers[reader.position + 2]) then
@@ -429,10 +444,10 @@ begin
     raise exception using errcode = '55000', message = '0171: these bodies are not as 0001-0153 left them: ' || v_mismatch;
   end if;
 
-  -- B8's six readers as release K leaves them, and this login allowed to replace each (CREATE OR REPLACE keeps the
+  -- B8's eight readers as release K leaves them, and this login allowed to replace each (CREATE OR REPLACE keeps the
   -- owner, and only a member of the owner's role may replace a function).
   select string_agg(c_readers[reader.position], ', ' order by reader.position) into v_mismatch
-    from generate_series(1, 18, 3) reader(position)
+    from generate_series(1, 24, 3) reader(position)
    where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(c_readers[reader.position]))
          is distinct from c_readers[reader.position + 1];
   if v_mismatch is not null then
@@ -440,7 +455,7 @@ begin
   end if;
   select string_agg(format('%s (owner %s)', c_readers[reader.position], pg_get_userbyid(proc.proowner)), ', '
                     order by reader.position) into v_mismatch
-    from generate_series(1, 18, 3) reader(position)
+    from generate_series(1, 24, 3) reader(position)
     join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
    where not pg_has_role(current_user, proc.proowner, 'USAGE');
   if v_mismatch is not null then
@@ -454,7 +469,7 @@ begin
            proc.proconfig, proc.proacl, pg_get_function_result(proc.oid) || ' ' || coalesce(proc.proargnames::text, ''),
            obj_description(proc.oid, 'pg_proc')), ';' order by reader.position)
     into v_readers_before
-    from generate_series(1, 18, 3) reader(position)
+    from generate_series(1, 24, 3) reader(position)
     join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
     join pg_language language_row on language_row.oid = proc.prolang;
 
@@ -592,7 +607,7 @@ begin
   $fn$;
   revoke all on function auth.staff_person_name_acceptable(text) from public;
   comment on function auth.staff_person_name_acceptable(text) is
-    '0171 (SX-6): identity-api''s acceptableStaffPersonName in SQL, less its one-script rule (2-6 words, each a letter then letters and combining marks, joined by one space, apostrophe or hyphen; NFC; no default-ignorable code point; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
+    '0171 (SX-6): identity-api''s staffNameShapeAcceptable in SQL (acceptableChosenStaffName less its one-script rule: 2-6 words, each a letter then letters and combining marks, joined by one space, apostrophe or hyphen; NFC; no default-ignorable code point; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
 
   -- B4. Change the password while signed in.
   create function auth.change_own_password(
@@ -923,7 +938,7 @@ begin
   comment on function identity.staff_record_name(text, text) is
     '0171 (SX-6, rename B): the name a record shows for a staff member, each name trimmed: the registered name (identity.staff.full_name) when there is no display name or the two are equal in NFC, "<display name> (registered as <registered name>)" when they differ, the display name as stored when there is no staff record. Run only by the readers 0171 replaces, as their owner.';
 
-  -- B8. The six readers, each name through B7 with the staff record's full_name; nothing else changes.
+  -- B8. The eight readers, each name through B7 with the staff record's full_name; nothing else changes.
   -- accepted_by_name: who at the receiving facility accepted the route.
   create or replace function ehr.find_correctable_order_routes(requested_kind text, requested_reference text)
   returns table (route_id uuid, reference text, kind text, row_version bigint, effective_state text,
@@ -1317,6 +1332,231 @@ begin
 end;
 $fn$;
 
+  -- inviter_name, on the page the invitee opens.
+  create or replace function identity.open_staff_invitation(
+    requested_invitation_id uuid,
+    requested_link_token_hmac char(64),
+    requested_email text,
+    requested_email_code_hmac char(64),
+    requested_session_hmac char(64)
+  ) returns table (
+    result text,
+    invitation_id uuid,
+    facility_name text,
+    role_code text,
+    inviter_name text,
+    invitee_name text,
+    invitee_email text,
+    expires_at timestamptz,
+    account_case text,
+    link_required boolean,
+    session_expires_at timestamptz
+  )
+  language plpgsql security definer
+  set search_path = pg_catalog, identity, auth, audit, platform, pg_temp
+  as $fn$
+declare
+  link_mode boolean := requested_invitation_id is not null or requested_link_token_hmac is not null;
+  typed_mode boolean := requested_email is not null or requested_email_code_hmac is not null;
+  matched record;
+  current_row identity.staff_invitations%rowtype;
+  validity text;
+  case_row record;
+  name_of_facility text;
+  name_of_inviter text;
+  opened_until timestamptz;
+begin
+  if platform.current_actor_subject() is distinct from 'system:auth'
+     or platform.current_correlation_id() is null then
+    raise exception using errcode = '42501', message = 'Staff invitation context is required';
+  end if;
+  perform platform.require_control_enabled('staff_invitations_enabled');
+  if link_mode = typed_mode
+     or (link_mode and (requested_invitation_id is null or requested_link_token_hmac is null
+       or requested_link_token_hmac !~ '^[0-9a-f]{64}$'))
+     or (typed_mode and (requested_email is null or length(btrim(requested_email)) not between 3 and 254
+       or requested_email_code_hmac is null or requested_email_code_hmac !~ '^[0-9a-f]{64}$'))
+     or requested_session_hmac is null or requested_session_hmac !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode = '22023', message = 'STAFF_INVITATION_INVALID';
+  end if;
+
+  select * into matched from identity.match_staff_invitation(
+    case when link_mode then requested_invitation_id end, requested_link_token_hmac,
+    requested_email, requested_email_code_hmac);
+  if matched.matched_invitation_id is not null then
+    select invitation.* into current_row from identity.staff_invitations invitation
+     where invitation.id = matched.matched_invitation_id;
+    select facility.name into name_of_facility from identity.facilities facility
+     where facility.id = current_row.facility_id;
+  end if;
+  if matched.outcome <> 'matched' then
+    return query select matched.outcome, current_row.id, name_of_facility, null::text, null::text, null::text,
+      null::text, null::timestamptz, null::text, null::boolean, null::timestamptz;
+    return;
+  end if;
+
+  validity := identity.staff_invitation_still_valid(current_row);
+  if validity is not null then
+    if validity = 'expired' then
+      perform identity.end_staff_invitation_session(current_row.id, true);
+    end if;
+    return query select validity, current_row.id, name_of_facility, current_row.role_code, null::text,
+      null::text, null::text, current_row.expires_at, null::text, null::boolean, null::timestamptz;
+    return;
+  end if;
+
+  perform identity.lock_staff_invitation_acceptance(current_row);
+  select * into case_row from identity.staff_invitation_account_case(current_row.invitee_email, current_row.facility_id);
+  if case_row.account_case = 'new' or (case_row.account_case = 'dormant_staff' and link_mode) then
+    opened_until := clock_timestamp() + interval '1 hour';
+    update identity.staff_invitations invitation
+       set session_hmac = requested_session_hmac, session_expires_at = opened_until,
+           session_account_case = case_row.account_case,
+           session_account_id = case when case_row.account_case = 'new' then null else case_row.account_id end,
+           session_account_row_version = case when case_row.account_case = 'new' then null
+             else case_row.account_row_version end,
+           session_account_token_version = case when case_row.account_case = 'new' then null
+             else case_row.account_token_version end,
+           accept_attempts = 0, updated_at = clock_timestamp()
+     where invitation.id = current_row.id;
+  end if;
+  select identity.staff_record_name(account.display_name, staff.full_name) into name_of_inviter
+    from auth.accounts account
+    left join identity.staff staff on staff.account_id = account.id
+   where account.id = current_row.invited_by_account_id;
+  insert into audit.events (
+    correlation_id, actor_type, organization_id, facility_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    platform.current_correlation_id(), 'system', current_row.organization_id, current_row.facility_id,
+    'identity.staff-invitation.open', 'success', 'staff-invitation', current_row.id::text,
+    'healthcare-operations', 'application', 'identity-api',
+    jsonb_build_object('invitationId', current_row.id)
+  );
+  return query select 'ready'::text, current_row.id, name_of_facility, current_row.role_code, name_of_inviter,
+    current_row.invitee_name, current_row.invitee_email, current_row.expires_at, case_row.account_case,
+    (case_row.account_case = 'dormant_staff' and not link_mode), opened_until;
+end;
+$fn$;
+
+  -- inviter_name, on a signed-in staff member's preview (the preview and accept commands call it).
+  create or replace function identity.signed_in_staff_invitation(
+    actor_account_id uuid,
+    actor_email text,
+    requested_invitation_id uuid,
+    requested_link_token_hmac char(64),
+    requested_email_code_hmac char(64),
+    accept boolean
+  ) returns table (
+    result text,
+    invitation_id uuid,
+    membership_id uuid,
+    facility_id uuid,
+    facility_name text,
+    role_code text,
+    inviter_name text,
+    expires_at timestamptz
+  )
+  language plpgsql volatile
+  set search_path = pg_catalog, identity, auth, audit, platform, pg_temp
+  as $fn$
+declare
+  link_mode boolean := requested_invitation_id is not null or requested_link_token_hmac is not null;
+  typed_mode boolean := requested_email_code_hmac is not null;
+  matched record;
+  current_row identity.staff_invitations%rowtype;
+  validity text;
+  case_row record;
+  name_of_facility text;
+  name_of_inviter text;
+  attached uuid;
+  observed timestamptz;
+begin
+  if link_mode = typed_mode
+     or (link_mode and (requested_invitation_id is null or requested_link_token_hmac is null
+       or requested_link_token_hmac !~ '^[0-9a-f]{64}$'))
+     or (typed_mode and requested_email_code_hmac !~ '^[0-9a-f]{64}$') then
+    raise exception using errcode = '22023', message = 'STAFF_INVITATION_INVALID';
+  end if;
+  select * into matched from identity.match_staff_invitation(
+    case when link_mode then requested_invitation_id end, requested_link_token_hmac,
+    actor_email, requested_email_code_hmac);
+  if matched.matched_invitation_id is not null then
+    select invitation.* into current_row from identity.staff_invitations invitation
+     where invitation.id = matched.matched_invitation_id;
+    select facility.name into name_of_facility from identity.facilities facility
+     where facility.id = current_row.facility_id;
+  end if;
+  if matched.outcome <> 'matched' then
+    return query select matched.outcome, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      null::text, null::text, null::timestamptz;
+    return;
+  end if;
+  if current_row.invitee_email is distinct from actor_email then
+    return query select 'email_mismatch'::text, current_row.id, null::uuid, null::uuid, null::text,
+      null::text, null::text, null::timestamptz;
+    return;
+  end if;
+  validity := identity.staff_invitation_still_valid(current_row);
+  if validity is not null then
+    if validity = 'expired' then
+      perform identity.end_staff_invitation_session(current_row.id, true);
+    end if;
+    return query select validity, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  perform identity.lock_staff_invitation_acceptance(current_row);
+  select * into case_row from identity.staff_invitation_account_case(current_row.invitee_email,
+    current_row.facility_id);
+  if case_row.account_case = 'already_member' then
+    return query select 'already_member'::text, current_row.id, null::uuid, current_row.facility_id,
+      name_of_facility, current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  if case_row.account_case is distinct from 'existing_staff' or case_row.account_id is distinct from actor_account_id then
+    return query select 'unavailable'::text, current_row.id, null::uuid, current_row.facility_id,
+      name_of_facility, current_row.role_code, null::text, current_row.expires_at;
+    return;
+  end if;
+  select identity.staff_record_name(account.display_name, staff.full_name) into name_of_inviter
+    from auth.accounts account
+    left join identity.staff staff on staff.account_id = account.id
+   where account.id = current_row.invited_by_account_id;
+  if not accept then
+    return query select 'ready'::text, current_row.id, null::uuid, current_row.facility_id, name_of_facility,
+      current_row.role_code, name_of_inviter, current_row.expires_at;
+    return;
+  end if;
+
+  observed := clock_timestamp();
+  attached := identity.attach_invited_member(current_row, actor_account_id, case_row.staff_id,
+    not exists (select 1 from identity.staff_facility_memberships membership
+                 where membership.account_id = actor_account_id and membership.active));
+  update identity.staff_invitations invitation
+     set status = 'accepted', accepted_at = observed, accepted_account_id = actor_account_id,
+         accepted_membership_id = attached, accepted_account_case = 'existing_staff',
+         session_hmac = null, session_expires_at = null, session_account_case = null,
+         session_account_id = null, session_account_row_version = null, session_account_token_version = null,
+         updated_at = observed, row_version = invitation.row_version + 1
+   where invitation.id = current_row.id;
+  insert into audit.events (
+    correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    platform.current_correlation_id(), 'staff', platform.current_actor_subject(), actor_account_id, attached,
+    current_row.organization_id, current_row.facility_id,
+    'identity.staff-invitation.accept', 'success', 'staff-invitation', current_row.id::text,
+    'healthcare-operations', 'application', 'identity-api',
+    jsonb_build_object('invitationId', current_row.id, 'roleCode', current_row.role_code,
+      'licenceBody', current_row.licence_body)
+  );
+  return query select 'ready'::text, current_row.id, attached, current_row.facility_id, name_of_facility,
+    current_row.role_code, name_of_inviter, current_row.expires_at;
+end;
+$fn$;
+
   -- Owners and EXECUTE (here and in runtime-grants.sql).
   if v_owner <> current_user then
     execute format('alter table auth.staff_name_changes owner to %I', v_owner);
@@ -1426,9 +1666,10 @@ $fn$;
                  and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE')) <> 3) then
     raise exception using errcode = '55000', message = '0171: post-check failed (the functions'' security, owner, body or grants)';
   end if;
-  -- B8's six readers: their new bodies, and everything else as found; B7 runs as the owner of each reader and of each
-  -- SECURITY DEFINER function that calls the two that are not (the lab and pharmacy wrappers, SX-4's licence lists).
-  if exists (select 1 from generate_series(1, 18, 3) reader(position)
+  -- B8's eight readers: their new bodies, and everything else as found; B7 runs as the owner of each reader and of
+  -- each SECURITY DEFINER function that calls the three that are not (the lab and pharmacy wrappers, SX-4's licence
+  -- lists, the signed-in invitation preview and accept).
+  if exists (select 1 from generate_series(1, 24, 3) reader(position)
               where (select md5(proc.prosrc) from pg_proc proc
                       where proc.oid = to_regprocedure(c_readers[reader.position]))
                     is distinct from c_readers[reader.position + 2])
@@ -1438,7 +1679,7 @@ $fn$;
                   proc.proparallel, proc.procost, proc.prorows, proc.proconfig, proc.proacl,
                   pg_get_function_result(proc.oid) || ' ' || coalesce(proc.proargnames::text, ''),
                   obj_description(proc.oid, 'pg_proc')), ';' order by reader.position)
-           from generate_series(1, 18, 3) reader(position)
+           from generate_series(1, 24, 3) reader(position)
            join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
            join pg_language language_row on language_row.oid = proc.prolang)
         is distinct from v_readers_before
@@ -1451,12 +1692,18 @@ $fn$;
                                     to_regprocedure('lab.find_correctable_order_routes(text)'),
                                     to_regprocedure('pharmacy.find_correctable_order_routes(text)'),
                                     to_regprocedure('identity.list_facility_staff_licences()'),
-                                    to_regprocedure('identity.admin_list_facility_staff_licences(uuid)'))
+                                    to_regprocedure('identity.admin_list_facility_staff_licences(uuid)'),
+                                    to_regprocedure('identity.open_staff_invitation(uuid,character,text,character,'
+                                                    || 'character)'),
+                                    to_regprocedure('identity.preview_staff_invitation_for_account(uuid,character,'
+                                                    || 'character)'),
+                                    to_regprocedure('identity.accept_staff_invitation_for_account(uuid,character,'
+                                                    || 'character)'))
                    and not has_function_privilege(proc.proowner, 'identity.staff_record_name(text, text)', 'EXECUTE'))
   then
-    raise exception using errcode = '55000', message = '0171: post-check failed (the six readers'' bodies or attributes)';
+    raise exception using errcode = '55000', message = '0171: post-check failed (the eight readers'' bodies or attributes)';
   end if;
 
-  raise notice '0171: own password change and own name edit installed (two tables, five functions), and six readers name staff on records by their registered name; nothing is changed for any account until Identity calls them.';
+  raise notice '0171: own password change and own name edit installed (two tables, five functions), and eight readers name staff on records by their registered name; nothing is changed for any account until Identity calls them.';
 end
 $sx6own0171$;

@@ -13,7 +13,8 @@ import {
 } from './staff-licence';
 import {
   acceptableChosenStaffName, acceptableStaffPersonName, DOMAIN_LIKE, EMAIL_FACILITY_NAME, emailFacilityName,
-  hasReservedWord, normalizeChosenStaffName, shownInviterName, singleScript, staffNameShapeAcceptable,
+  hasReservedWord, normalizeChosenStaffName, shownInviterName, shownStaffInviterName, singleScript,
+  staffNameShapeAcceptable,
 } from './staff-names';
 
 // The production ValidationPipe options (main.ts).
@@ -169,6 +170,19 @@ describe('staff names (S3, SPEC 6.1)', () => {
     expect(shownInviterName('  Dr Ada Obi ')).toBe('Dr Ada Obi');
     for (const name of ['hid-payroll.com', 'Health ID Support', 'Ada', null, undefined, 'Ada Obi 2']) {
       expect(shownInviterName(name)).toBeNull();
+    }
+  });
+
+  it('shows a staff invitation\'s inviter by the registered name, or by both names as 0171 gives them (rename B)', () => {
+    expect(shownStaffInviterName(' Ada Obi ')).toBe('Ada Obi');
+    expect(shownStaffInviterName('Ada Shown (registered as Ada Obi)')).toBe('Ada Shown (registered as Ada Obi)');
+    // The older rule alone refuses the brackets, so the combined name would show as no name.
+    expect(shownInviterName('Ada Shown (registered as Ada Obi)')).toBeNull();
+    for (const name of ['hid-payroll.com (registered as Ada Obi)', 'Ada Shown (registered as Health ID Support)',
+      'Ada Shown (registered as Ada)', 'Ada Shown  (registered as Ada Obi)', 'Ada Shown (registered as  Ada Obi)',
+      '(registered as Ada Obi)', 'Ada Shown (registered as Ada Obi', 'Ada Shown (registered as Ada Obi) x',
+      'Ada Shown (Registered As Ada Obi)', 'A (registered as B (registered as Ada Obi))', null, undefined]) {
+      expect(shownStaffInviterName(name)).toBeNull();
     }
   });
 

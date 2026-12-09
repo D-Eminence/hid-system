@@ -14,10 +14,10 @@
 --      hid-system#306), and nothing is applied;
 --   2. a second run answers "already applied" (55000) and changes nothing;
 --      "already applied" needs the reviewed bodies: with any one of 0171's
---      five functions or six readers changed, the run answers "not in the
+--      five functions or eight readers changed, the run answers "not in the
 --      reviewed state";
 --   3. 0171 taken away for this transaction (its tables and functions
---      dropped, the six readers put back as release K left them, from
+--      dropped, the eight readers put back as release K left them, from
 --      ../fixtures/0171-readers-before.sql, with check_function_bodies off so
 --      that putting them back takes no table lock): a half state (one of its
 --      tables there, one function, the record name alone, or one reader
@@ -29,11 +29,12 @@
 --      identity.sealed_qa_account), a reader neither as release K left it nor
 --      as 0171 makes it, a missing column and staff records no longer one per
 --      account refuse with 55000 and apply nothing; then 0171 applies: two
---      tables, five functions and the six readers replaced, owned by
+--      tables, five functions and the eight readers replaced, owned by
 --      auth.accounts' owner even when run by another role, each reader
 --      keeping its oid, owner, grants and comment; it takes no lock beyond
 --      its header's (SHARE ROW EXCLUSIVE on auth.accounts, ACCESS SHARE on
---      the four tables the one SQL reader names) and holds them; then
+--      the four tables the one SQL reader names and on the table whose row
+--      type the two invitation readers declare) and holds them; then
 --      "already applied" again.
 -- Fictional values only.
 set plpgsql.variable_conflict = error;
@@ -89,14 +90,16 @@ begin
   execute left(definition, -11) || E'-- changed for this case\n$function$';
 end
 $$;
--- B8's six readers.
+-- B8's eight readers.
 create function pg_temp.readers() returns setof oid language sql stable as $$
   select unnest(array['ehr.find_correctable_order_routes(text,text)'::regprocedure,
     'identity.admin_list_wrong_patient_reports(text,uuid)'::regprocedure, 'identity.list_facility_staff()'::regprocedure,
     'identity.admin_list_facility_staff(uuid)'::regprocedure, 'identity.staff_role_licences(uuid)'::regprocedure,
-    'identity.list_facility_staff_invitations()'::regprocedure])::oid;
+    'identity.list_facility_staff_invitations()'::regprocedure,
+    'identity.open_staff_invitation(uuid,character,text,character,character)'::regprocedure,
+    'identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)'::regprocedure])::oid;
 $$;
--- Everything about the six readers but their bodies: oid, owner, grants, comment, kind and settings.
+-- Everything about the eight readers but their bodies: oid, owner, grants, comment, kind and settings.
 create function pg_temp.readers_kept() returns text language sql stable as $$
   select string_agg(format('%s|%s|%s|%s|%s|%s|%s|%s', proc.oid, pg_get_userbyid(proc.proowner), proc.proacl,
            obj_description(proc.oid, 'pg_proc'), proc.prosecdef, proc.provolatile, proc.proconfig,
@@ -165,10 +168,10 @@ select setval('pg_temp.m205_passed', coalesce(nullif(current_setting('m205.passe
   as counted \gset
 
 -- 2. A second run.
-select pg_temp.expect('2a 0171 is applied here', '2 tables, 5 functions, 6 readers', pg_temp.made0171());
+select pg_temp.expect('2a 0171 is applied here', '2 tables, 5 functions, 8 readers', pg_temp.made0171());
 :run0171
 select pg_temp.expect('2b 0171 again: already applied, nothing changed',
-  '55000 0171: already applied | 2 tables, 5 functions, 6 readers',
+  '55000 0171: already applied | 2 tables, 5 functions, 8 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 -- "Already applied" needs the reviewed bodies: with one of the five or a reader changed, the run refuses as a half
 -- state.
@@ -207,6 +210,12 @@ select pg_temp.change_body('identity.list_facility_staff_invitations()');
 :run0171
 rollback to savepoint s205_bodies;
 select pg_temp.expect('2c a reader''s body changed: not already applied, refused',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.change_body('identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)');
+:run0171
+rollback to savepoint s205_bodies;
+select pg_temp.expect('2c an invitation reader''s body changed: not already applied, refused',
   '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 release savepoint s205_bodies;
@@ -347,15 +356,17 @@ delete from locks_seen;
 select pg_temp.record_locks('before');
 :run0171
 select pg_temp.record_locks('after');
-select pg_temp.expect('3g 0171 applies: two tables, five functions, six readers', 'applied | 2 tables, 5 functions, 6 readers',
+select pg_temp.expect('3g 0171 applies: two tables, five functions, eight readers',
+  'applied | 2 tables, 5 functions, 8 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 -- The locks it adds on existing tables: the header's SHARE ROW EXCLUSIVE on auth.accounts and the ACCESS SHARE that
--- reading it takes under it, and ACCESS SHARE on the four tables the one SQL reader (identity.staff_role_licences)
--- names besides auth.accounts.
+-- reading it takes under it, ACCESS SHARE on the four tables the one SQL reader (identity.staff_role_licences)
+-- names besides auth.accounts, and ACCESS SHARE on identity.staff_invitations, whose row type the two invitation
+-- readers declare.
 select pg_temp.expect('3h it locks no existing table beyond its header''s, at SHARE ROW EXCLUSIVE at most',
   'auth.account_roles AccessShareLock, auth.accounts AccessShareLock, auth.accounts ShareRowExclusiveLock, '
   || 'identity.staff AccessShareLock, identity.staff_facility_memberships AccessShareLock, '
-  || 'identity.staff_licence_attestations AccessShareLock',
+  || 'identity.staff_invitations AccessShareLock, identity.staff_licence_attestations AccessShareLock',
   (select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
      from (select after_run.table_name, after_run.mode from locks_seen after_run, existing_tables existing
             where after_run.label = 'after' and after_run.table_name::regclass = any (existing.tables)

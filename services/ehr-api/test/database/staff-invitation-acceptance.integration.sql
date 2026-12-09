@@ -14,7 +14,10 @@
 --   2. every account case, including a held membership and an only
 --      membership at a suspended facility ('unavailable'), ended memberships
 --      only ('dormant_staff', also pending_reset), and a typed-mode dormant
---      case answering link_required with no session;
+--      case answering link_required with no session; rename B (0171): when
+--      the inviter's display name differs from the registered name, the
+--      opened invitation, a signed-in preview and the administrator's
+--      invitations list name the inviter by both;
 --   3. prepare's 5 attempts and its answers;
 --   4. accept 'new': every row, the strict hash, license_number never
 --      written, the session used once; accept 'dormant_staff': password,
@@ -477,6 +480,52 @@ do $$ begin
     raise exception 'An active member is not already_member';
   end if;
 end $$;
+
+-- Rename B (0171, the owner's decision of 7 December 2026): facility 1's administrator, registered as Ada Accept
+-- Admin, takes another display name. The page the invitee opens, a signed-in preview and the administrator's
+-- invitations list then name the inviter "<display name> (registered as <registered name>)". The name is put back
+-- after.
+do $$ begin
+  if (select staff.full_name from identity.staff staff
+       where staff.account_id = current_setting('hid.test.a_account_1')::uuid) is distinct from 'Ada Accept Admin' then
+    raise exception 'Rename B: facility 1''s administrator is not registered as Ada Accept Admin';
+  end if;
+end $$;
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Ada Shown Admin' where id = current_setting('hid.test.a_account_1')::uuid;
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+do $$
+declare
+  opened record;
+  previewed record;
+  listed record;
+begin
+  perform pg_temp.as_public('accept-rename-b-open');
+  select * into opened from identity.open_staff_invitation('d3970000-0000-4000-8000-000000000020',
+    pg_temp.hmac('link-20'), null, null, pg_temp.hmac('session-20-rename-b'));
+  if opened.result <> 'ready' or opened.inviter_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)'
+  then
+    raise exception 'Rename B: the opened invitation names its inviter as %', row_to_json(opened);
+  end if;
+  perform pg_temp.as_person(20, 'accept-rename-b-preview');
+  select * into previewed from identity.preview_staff_invitation_for_account('d3970000-0000-4000-8000-000000000020',
+    pg_temp.hmac('link-20'), null);
+  if previewed.result <> 'ready'
+     or previewed.inviter_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)' then
+    raise exception 'Rename B: the signed-in preview names its inviter as %', row_to_json(previewed);
+  end if;
+  perform pg_temp.as_admin(1, 'accept-rename-b-list');
+  select * into listed from identity.list_facility_staff_invitations() item
+   where item.invitation_id = 'd3970000-0000-4000-8000-000000000020';
+  if listed.invited_by_name is distinct from 'Ada Shown Admin (registered as Ada Accept Admin)' then
+    raise exception 'Rename B: the invitations list names the inviter as %', row_to_json(listed);
+  end if;
+end $$;
+reset role;
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Ada Accept Admin' where id = current_setting('hid.test.a_account_1')::uuid;
+set local session_replication_role = origin;
 
 -- 3. Prepare: 5 attempts, then the session ends.
 set local role hid_identity_api_runtime;
