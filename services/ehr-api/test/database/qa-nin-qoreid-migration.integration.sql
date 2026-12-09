@@ -361,10 +361,12 @@ select pg_temp.expect('1h the members table held by another session: 0219 tries 
 select public.dblink_exec('qn_blocker', 'rollback') as ended \gset
 -- The side Identity declares is transaction-local: a pooled connection never carries it to the next request.
 select public.dblink_exec('qn_blocker', 'begin') as began \gset
-select public.dblink_exec('qn_blocker', 'select set_config(''hid.nin_lookup_side'', ''sealed_qa'', true)') as declared \gset
+select side as declared
+  from public.dblink('qn_blocker', 'select set_config(''hid.nin_lookup_side'', ''sealed_qa'', true)') answer(side text)
+\gset
 select public.dblink_exec('qn_blocker', 'commit') as committed \gset
 select pg_temp.expect('1i after a transaction that declared the QA side commits, the connection declares nothing',
-  'none', (select coalesce(nullif(side, ''), 'none')
+  'sealed_qa | none', :'declared' || ' | ' || (select coalesce(nullif(side, ''), 'none')
              from public.dblink('qn_blocker', 'select current_setting(''hid.nin_lookup_side'', true)') answer(side text)));
 select public.dblink_disconnect('qn_blocker') as disconnected \gset
 \else
@@ -1143,15 +1145,31 @@ select pg_temp.record_locks('before');
 select pg_temp.record_locks('after');
 select pg_temp.expect('4a 0219 applies', 'applied | quota after, enrol after, functions 3, triggers 3',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0219());
-select pg_temp.expect('4b 0219''s locks on tables: SHARE ROW EXCLUSIVE on the three it adds a trigger to, ACCESS SHARE on the four it reads',
+-- The fixtures above already hold some of these tables' weaker locks in this transaction (a lock held twice is one
+-- pg_locks row), so: every lock the header lists is held after the run, and the run added no lock on any other table
+-- or in any other mode.
+create temporary table qn_listed_locks (table_name text, mode text);
+insert into qn_listed_locks values
+  ('identity.patients', 'ShareRowExclusiveLock'), ('identity.patient_identifiers', 'ShareRowExclusiveLock'),
+  ('identity.registration_cases', 'ShareRowExclusiveLock'), ('identity.sealed_qa_members', 'AccessShareLock'),
+  ('identity.patient_nin_links', 'AccessShareLock'), ('identity.verification_evidence', 'AccessShareLock'),
+  ('platform.qoreid_quota_counters', 'AccessShareLock'),
+  -- the step 1d reads of the two tables it also holds in SHARE ROW EXCLUSIVE mode
+  ('identity.patient_identifiers', 'AccessShareLock'), ('identity.registration_cases', 'AccessShareLock');
+select pg_temp.expect('4b 0219''s locks on tables: SHARE ROW EXCLUSIVE on the three it adds a trigger to, ACCESS SHARE on the four it reads, nothing else',
   'identity.patient_identifiers AccessShareLock, identity.patient_identifiers ShareRowExclusiveLock, '
   || 'identity.patient_nin_links AccessShareLock, identity.patients ShareRowExclusiveLock, '
   || 'identity.registration_cases AccessShareLock, identity.registration_cases ShareRowExclusiveLock, '
   || 'identity.sealed_qa_members AccessShareLock, identity.verification_evidence AccessShareLock, '
-  || 'platform.qoreid_quota_counters AccessShareLock',
-  (select coalesce(string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode), '')
+  || 'platform.qoreid_quota_counters AccessShareLock | added nothing else',
+  (select coalesce(string_agg(held.table_name || ' ' || held.mode, ', ' order by held.table_name, held.mode), '')
      from (select table_name, mode from qn_locks where label = 'after'
-           except select table_name, mode from qn_locks where label = 'before') added));
+           intersect select table_name, mode from qn_listed_locks) held)
+  || ' | ' || (select coalesce('added ' || string_agg(added.table_name || ' ' || added.mode, ', '
+                                                      order by added.table_name, added.mode), 'added nothing else')
+                 from (select table_name, mode from qn_locks where label = 'after'
+                       except select table_name, mode from qn_locks where label = 'before'
+                       except select table_name, mode from qn_listed_locks) added));
 select pg_temp.expect('4c the bodies, settings, comments and triggers are exactly what the runner left; the members table unchanged',
   :'bodies_applied' || '|' || :'settings_applied' || '|' || :'comments_applied' || '|' || :'triggers_applied' || '|'
   || :'members_applied',
@@ -1347,11 +1365,16 @@ select pg_temp.expect('5zb ID-6 at a QA desk: with nothing declared (an older Id
   || pg_temp.link_nin(3, 'QN-link', pg_temp.patient_of('QN'), pg_temp.lookup('N', 'sealed_qa'), 'sealed_qa'));
 
 -- 5zc. N5 and N6: a write keyed on the other side is refused, nothing written; an undeclared real write passes.
+-- (Made by the applier, so it reads every patient whatever desk context is set.)
+reset role;
 create function pg_temp.patient_exists(patient uuid) returns text language sql security definer as $$
   select case when exists (select 1 from identity.patients where id = patient) then 'patient' else 'no patient' end
          || ' / members ' || pg_temp.members_of(patient);
 $$;
 grant execute on function pg_temp.patient_exists(uuid) to public;
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
 savepoint sides;
 select pg_temp.expect('5zc a QA desk''s case with nothing declared, or the real side: refused, no case',
   '42501 NIN_LOOKUP_SIDE_MISMATCH | 42501 NIN_LOOKUP_SIDE_MISMATCH | no case | no case',
@@ -1380,11 +1403,11 @@ select pg_temp.expect('5zg ID-6 at a real desk declaring the QA side: refused, n
     pg_temp.lookup('U8', 'real'), 'sealed_qa'));
 reset role;
 -- A Health ID identifier and a registration without a NIN fire neither trigger, at either kind of desk.
+with written as (insert into identity.patient_identifiers (id, patient_id, identifier_type, public_value)
+                 values (gen_random_uuid(), pg_temp.patient_of('QC'), 'hid_code', pg_temp.hid_of('QC'))
+                 returning 1)
 select pg_temp.expect('5zh a QA patient''s Health ID identifier (owner SQL, nothing declared) is written',
-  '1', (with written as (insert into identity.patient_identifiers (id, patient_id, identifier_type, public_value)
-                          values (gen_random_uuid(), pg_temp.patient_of('QC'), 'hid_code', pg_temp.hid_of('QC'))
-                          returning 1)
-        select count(*)::text from written));
+  '1', (select count(*)::text from written));
 \if :qn_as_runtime
 set local role hid_identity_api_runtime;
 \endif
@@ -1394,6 +1417,8 @@ select pg_temp.expect('5zi registrations without a NIN after 0219: QA (0215''s o
   || pg_temp.register_without_nin(1, 'RN2', 'Rasaq', 'Reallinktwo', '1989-09-19'));
 reset role;
 rollback to savepoint sides;
+-- (The savepoint was made as Identity's runtime role: back to the applier.)
+reset role;
 
 -- 5zj. N4: the demo facility, a failed insert, and ON CONFLICT DO NOTHING.
 create function pg_temp.demo_nin_patient() returns text language plpgsql as $$
@@ -1503,11 +1528,11 @@ select $1::uuid = any(identity.sealed_qa_ids('patient')) as qa, $1::uuid = any(i
 $$;
 -- The answers as text: demo / QA facility / QA account / QA ready; QA / demo.
 create function pg_temp.seals_of(facility uuid, account uuid) returns text language sql as $$
-  select concat_ws('/', seal.demo, seal.qa_facility, seal.qa_account, seal.qa_ready)
+  select concat_ws('/', seal.demo::text, seal.qa_facility::text, seal.qa_account::text, seal.qa_ready::text)
     from pg_temp.desk_seals(facility, account) seal;
 $$;
 create function pg_temp.side_read(patient uuid) returns text language sql as $$
-  select concat_ws('/', side.qa, side.demo) from pg_temp.patient_nin_side(patient) side;
+  select concat_ws('/', side.qa::text, side.demo::text) from pg_temp.patient_nin_side(patient) side;
 $$;
 grant execute on all functions in schema pg_temp to public;
 \if :qn_as_runtime
@@ -1539,6 +1564,68 @@ rollback to savepoint ready;
 select pg_temp.expect('5zv QA not ready with N4 disabled, N5 dropped or N6 disabled',
   'false/true/true/false | false/true/true/false | false/true/true/false',
   :'n4_disabled' || ' | ' || :'n5_dropped' || ' | ' || :'n6_disabled');
+
+-- 5zw. The public sign-up (0058's identity.activate_public_patient_enrollment: a new real patient, its NIN identifier
+-- written in the body) declares nothing, which N5 reads as the real side: it binds its NIN as before 0219. The same
+-- activation under a declared QA side is refused (N5), nothing written. Undone after.
+savepoint signup;
+create function pg_temp.signup_nin_profile(n integer) returns text language sql immutable as $$
+  select format('{"nin":"1112223334%s","firstName":"Sani","lastName":"Signupnin","dateOfBirth":"1990-01-0%s",'
+    || '"gender":"female","providerReference":"qanin-signup-ref-%s"}', n, n, n);
+$$;
+-- (The sign-up tables admit only Identity's system context, whoever writes: forced row-level security.)
+select pg_temp.as_system();
+insert into identity.public_patient_enrollments (id, nin_lookup_hmac, nin_last4, nin_ciphertext, profile_ciphertext,
+  profile_sha256, key_version, provider_reference, request_hmac, token_hmac, state, contact_channel, contact_hmac,
+  contact_ciphertext, contact_verified_at, verified_challenge_id, contact_lookup_hmac)
+select pg_temp.uid('e2190900', n), pg_temp.lookup('S' || n, 'real'), '334' || n, decode(repeat('4e', 40), 'hex'),
+       decode(repeat('b1', 32), 'hex'), encode(public.digest(pg_temp.signup_nin_profile(n), 'sha256'), 'hex'), 'k1',
+       'qanin-signup-ref-' || n, repeat('1', 63) || n, repeat('2', 63) || n, 'set_password', 'email',
+       repeat('3', 63) || n, decode(repeat('e1', 32), 'hex'), clock_timestamp(), pg_temp.uid('e2190910', n),
+       repeat('4', 63) || n
+  from generate_series(1, 2) n;
+insert into identity.public_patient_enrollment_otps (id, enrollment_id, recipient_hmac, channel, verifier_hmac,
+  verifier_key_version, expires_at, max_attempts, delivery_outcome, verified_at, consumed_at)
+select pg_temp.uid('e2190910', n), pg_temp.uid('e2190900', n), repeat('3', 63) || n, 'email', repeat('7', 64), 'k1',
+       clock_timestamp() + interval '10 minutes', 5, 'accepted', clock_timestamp(), clock_timestamp()
+  from generate_series(1, 2) n;
+create function pg_temp.signup_nin_rows(n integer) returns text language sql security definer as $$
+  select pg_temp.side_of(enrollment.patient_id) || ' / nin ' || count(identifier.id)::text
+    from identity.public_patient_enrollments enrollment
+    left join identity.patient_identifiers identifier
+      on identifier.patient_id = enrollment.patient_id and identifier.identifier_type = 'nin'
+         and identifier.lookup_hmac = enrollment.nin_lookup_hmac
+   where enrollment.id = pg_temp.uid('e2190900', n) and enrollment.patient_id is not null
+   group by enrollment.patient_id;
+$$;
+create function pg_temp.activate_signup_nin(n integer, side text) returns text language plpgsql as $$
+declare
+  outcome record;
+begin
+  perform pg_temp.as_system();
+  perform pg_temp.declare_side(side);
+  select * into outcome from identity.activate_public_patient_enrollment(pg_temp.uid('e2190900', n),
+    repeat('2', 63) || n, pg_temp.signup_nin_profile(n), 'qanin-signup-' || n || '@example.invalid',
+    'HID-QNSGN' || translate(n::text, '0123456789', 'ABCDEFGHJK') || 'AA',
+    '$argon2id$v=19$m=65536,t=3,p=1$c3ludGhldGljLXNhbHQ$synthetic-password-digest-not-an-operational-secret',
+    repeat('4', 63) || n);
+  perform pg_temp.declare_side('');
+  return 'activated ' || pg_temp.signup_nin_rows(n);
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$$;
+grant execute on all functions in schema pg_temp to public;
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.expect('5zw the public sign-up binds its NIN with nothing declared (a real patient); declaring the QA side it is refused, nothing written',
+  'activated real patient / nin 1 | 42501 NIN_LOOKUP_SIDE_MISMATCH | no patient / nin 0',
+  pg_temp.activate_signup_nin(1, null) || ' | ' || pg_temp.activate_signup_nin(2, 'sealed_qa') || ' | '
+  || coalesce(pg_temp.signup_nin_rows(2), 'no patient / nin 0'));
+reset role;
+rollback to savepoint signup;
+reset role;
 
 -- 6. The callers.
 select pg_temp.expect('6a no role may run the three new functions (they run only as triggers, as their owner)',

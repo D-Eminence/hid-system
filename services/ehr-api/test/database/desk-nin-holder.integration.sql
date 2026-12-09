@@ -164,7 +164,7 @@ begin
     set_config('app.membership_id', 'a5180300-0000-4000-8000-000000000001', true),
     set_config('app.purpose_of_use', 'healthcare-operations', true);
   begin
-    select concat_ws('/', seal.demo, seal.qa_facility, seal.qa_account, seal.qa_ready) into outcome
+    select concat_ws('/', seal.demo::text, seal.qa_facility::text, seal.qa_account::text, seal.qa_ready::text) into outcome
       from pg_temp.desk_seals(facility, account) seal;
   exception when others then
     outcome := sqlstate || ' ' || sqlerrm;
