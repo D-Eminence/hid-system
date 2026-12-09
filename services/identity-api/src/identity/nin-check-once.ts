@@ -7,6 +7,7 @@ import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 import { NinIdentifierProtector } from './nin-identifier-protector';
 import { markQoreIdDelivery, qoreIdDelivery } from './qoreid-delivery';
+import type { NinSide } from './nin.types';
 import type { QoreIdNinBinding, QoreIdNinEnrollmentBinding, QoreIdNinRecord } from './qoreid-verification.types';
 
 /**
@@ -87,6 +88,13 @@ export interface NinCheckAskOptions {
 
 export interface NinCheckRequest<Value> {
   nin: string;
+  /**
+   * QA item B1 (0219): the side the NIN's lookup is keyed on. The stored
+   * answer, its lease and hold, the question HMAC and the answer's associated
+   * data all follow the lookup, so a QA check never reuses a real answer and
+   * the reverse (QA pays again for a NIN the real side checked).
+   */
+  side: NinSide;
   correlationId: string;
   path: NinCheckPath;
   /**
@@ -216,7 +224,7 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
     const environment = getEnvironment();
     // Both NIN keys before anything: an answer QoreID charged for must be keepable.
     this.encryptionKey();
-    const lookup = this.ninProtector.lookup(request.nin);
+    const lookup = this.ninProtector.lookup(request.nin, request.side);
     const question = request.question === undefined ? null : this.questionHmac(lookup, request.question);
     const attempt = randomUUID();
     const timeoutMs = environment.QOREID_TIMEOUT_MS;
@@ -261,8 +269,8 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
    * record of this NIN under the current key (nothing changes). A database
    * error is the caller's to log.
    */
-  async keepRecord(nin: string, correlationId: string): Promise<boolean> {
-    const lookup = this.ninProtector.lookup(nin);
+  async keepRecord(nin: string, side: NinSide, correlationId: string): Promise<boolean> {
+    const lookup = this.ninProtector.lookup(nin, side);
     const result = await this.database.withSystemTransaction(correlationId, (client) =>
       client.query<{ kept: boolean }>('select identity.keep_qoreid_nin_record($1,$2) as kept',
         [lookup, getEnvironment().NIN_KEY_VERSION]));
@@ -434,6 +442,8 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
    * One audit row per attempt: QoreID called (qoreidCalled false when the
    * failure sent nothing), a stored answer reused, or refused; plus one 'late'
    * row when a check answers after its caller stopped waiting. No NIN, no HMAC.
+   * A sealed QA check's row says so (sealedQa: true); a real one keeps exactly
+   * its keys.
    */
   private async record<Value>(request: NinCheckRequest<Value>, source: 'qoreid' | 'stored' | 'none' | 'late',
     result: string, waitedMs: number): Promise<void> {
@@ -444,7 +454,7 @@ export class NinCheckOnce implements BeforeApplicationShutdown {
       resourceType: 'qoreid-nin-check',
       outcome: source === 'none' ? 'denied' : 'success',
       details: { path: request.path, qoreidCalled: source === 'qoreid' && result !== 'not_sent', source, result,
-        waitedMs },
+        waitedMs, ...(request.side === 'sealed_qa' ? { sealedQa: true } : {}) },
       provenance: 'system',
       sourceSystem: 'identity-api',
     });

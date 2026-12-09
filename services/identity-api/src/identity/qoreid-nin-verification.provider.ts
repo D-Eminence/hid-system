@@ -99,7 +99,7 @@ export class QoreIdNinVerificationProvider implements NinVerificationProvider {
     let checked: NinRecordCheck;
     try {
       checked = await this.qoreId.verifyNinRecord(request.nin, {
-        correlationId: request.correlationId, path: 'desk',
+        correlationId: request.correlationId, path: 'desk', side: request.side,
         expects: (record) => sameDetails(record, claimed),
         ...(request.onSettled ? { onQoreIdSettled: request.onSettled } : {}),
       });

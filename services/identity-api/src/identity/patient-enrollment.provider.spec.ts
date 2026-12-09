@@ -97,7 +97,7 @@ describe('QoreID public patient identity provider', () => {
     await expect(f.service.verifyNin(nin)).rejects.toMatchObject({ status: 422, code: 'NIN_NOT_VERIFIED',
       message: 'This NIN could not be verified. Check the number and try again.' });
     f.adapter.verifyNinEnrollment.mockRejectedValueOnce(refused(404));
-    await expect(f.service.verifyNinRecord(nin)).resolves.toEqual({ source: 'qoreid', outcome: 'no_record' });
+    await expect(f.service.verifyNinRecord(nin, { side: 'real' })).resolves.toEqual({ source: 'qoreid', outcome: 'no_record' });
     // An account-level refusal (403) is not about the NIN: unchanged.
     f.adapter.verifyNinEnrollment.mockRejectedValueOnce(refused(403));
     await expect(f.service.verifyNin(nin)).rejects.toMatchObject({ status: 502, code: 'QOREID_PROVIDER_REJECTED' });

@@ -330,7 +330,7 @@ describe('ID-0 NIN service breaker', () => {
         expect(breaker.state()).toBe('closed');
       }
       // The same message as the provider's own, not "try again in a minute".
-      await expect(provider.verify({ nin: input.nin, claimedDemographics: input, correlationId: 'c' }))
+      await expect(provider.verify({ nin: input.nin, side: 'real', claimedDemographics: input, correlationId: 'c' }))
         .rejects.toMatchObject({ code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN verification is not configured' });
       expect(verify).toHaveBeenCalledTimes(1);
       expect(warn).not.toHaveBeenCalled();

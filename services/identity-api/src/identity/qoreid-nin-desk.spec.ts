@@ -103,7 +103,7 @@ function gate(overrides: Partial<Record<keyof PublicPatientIdentityProvider, jes
 }
 
 /** What the desk hands the guard: the request's correlation id, path 'desk' and its own details to expect. */
-const deskCheck = { correlationId: 'correlation-q108', path: 'desk', expects: expect.any(Function) };
+const deskCheck = { correlationId: 'correlation-q108', path: 'desk', side: 'real', expects: expect.any(Function) };
 
 function qoreIdProvider(qoreId = gate()) {
   return new QoreIdNinVerificationProvider(qoreId as never);
@@ -114,7 +114,8 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-const request: NinVerificationRequest = { nin: NIN, claimedDemographics: claimed, correlationId: 'correlation-q108' };
+const request: NinVerificationRequest = { nin: NIN, side: 'real', claimedDemographics: claimed,
+  correlationId: 'correlation-q108' };
 
 describe('Q108 choosing the desk NIN check', () => {
   const providers = {
@@ -152,7 +153,8 @@ describe('Q108 QoreID NIN check for the desk', () => {
     // The request's correlation id and path 'desk' go to the guard (its audit row); nothing else but the NIN.
     expect(qoreId.verifyNinRecord).toHaveBeenCalledTimes(1);
     expect(qoreId.verifyNinRecord).toHaveBeenCalledWith(NIN, deskCheck);
-    expect(Object.keys(qoreId.verifyNinRecord.mock.calls[0][1]).sort()).toEqual(['correlationId', 'expects', 'path']);
+    expect(Object.keys(qoreId.verifyNinRecord.mock.calls[0][1]).sort()).toEqual(['correlationId', 'expects', 'path',
+      'side']);
     expect(qoreId.verifyNin).not.toHaveBeenCalled();
     expect(answer).toEqual({
       verified: true, outcome: 'match', provider: 'qoreid', reference: '700123',

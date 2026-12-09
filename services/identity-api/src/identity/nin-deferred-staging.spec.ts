@@ -145,7 +145,7 @@ describe('explicitly deferred staging NIN', () => {
     const provider = module.get<NinVerificationProvider>(NIN_VERIFICATION_PROVIDER);
     expect(provider).toBeInstanceOf(DeferredNinVerificationProvider);
     expect(provider.name).toBe('deferred');
-    await expect(provider.verify({ nin: '12345678901', correlationId: randomUUID(),
+    await expect(provider.verify({ nin: '12345678901', side: 'real', correlationId: randomUUID(),
       claimedDemographics: { firstName: 'Synthetic', lastName: 'Patient', dateOfBirth: '1990-01-02' } }))
       .rejects.toMatchObject({ code: 'NIN_PROVIDER_DEFERRED', status: 503 });
     expect(globalThis.fetch).not.toHaveBeenCalled();

@@ -199,7 +199,7 @@ function system() {
   const checkAudits = () => db.audits.filter((values) => values[8] === 'identity.qoreid.nin-check')
     .map((values) => { const details = JSON.parse(String(values[16])) as Record<string, unknown>;
       return [details.path, details.source, details.result]; });
-  return { qoreId, db, start, verifyProfile, ninCheck, provider, checkAudits, lookup: protector.lookup(NIN) };
+  return { qoreId, db, start, verifyProfile, ninCheck, provider, checkAudits, lookup: protector.lookup(NIN, 'real') };
 }
 
 describe('the same NIN is sent to QoreID once', () => {
@@ -501,7 +501,7 @@ describe('the same NIN is sent to QoreID once', () => {
       await expect(s.provider.verifyNin(NIN, { correlationId: 'desk-check', path: 'desk' }))
         .rejects.toMatchObject({ code: 'QOREID_PROVIDER_RESPONSE_INVALID' });
       // A NIN-only check that takes any record (the desk's) gets it.
-      await expect(s.ninCheck.check({ nin: NIN, correlationId: 'desk-any-record', path: 'desk',
+      await expect(s.ninCheck.check({ nin: NIN, side: 'real', correlationId: 'desk-any-record', path: 'desk',
         needsCompleteRecord: false, ask: async () => { throw new Error('QoreID must not be asked'); } }))
         .resolves.toMatchObject({ source: 'stored', answer: { outcome: 'record', record: { complete: false } } });
       // The name and date of birth on it serve a profile check.
@@ -521,7 +521,7 @@ describe('the same NIN is sent to QoreID once', () => {
       const s = system();
       // The desk's NIN-only check (any record will do, as #279's desk asks it): one charge, the incomplete record
       // kept 90 days.
-      await expect(s.ninCheck.check({ nin: NIN, correlationId: 'desk-first', path: 'desk', needsCompleteRecord: false,
+      await expect(s.ninCheck.check({ nin: NIN, side: 'real', correlationId: 'desk-first', path: 'desk', needsCompleteRecord: false,
         ask: async () => {
           s.qoreId.state.charged += 1;
           return { answer: { outcome: 'record' as const, providerReference: '7001', record: { complete: false as const,
@@ -558,7 +558,7 @@ describe('the same NIN is sent to QoreID once', () => {
       await expect(s.verifyProfile('1990-03-02')).rejects.toMatchObject({ status: 422, code: 'NIN_NOT_VERIFIED' });
       expect([...s.db.store.rows.values()][0]).toMatchObject({ outcome: 'rejected', question_hmac: null });
       await expect(s.start(KEY_A)).rejects.toMatchObject({ status: 422, code: 'NIN_NOT_VERIFIED' });
-      await expect(s.provider.verifyNinRecord(NIN, { correlationId: 'desk-check', path: 'desk', expects: () => true }))
+      await expect(s.provider.verifyNinRecord(NIN, { correlationId: 'desk-check', path: 'desk', side: 'real', expects: () => true }))
         .resolves.toEqual({ source: 'stored', outcome: 'no_record' });
       expect(s.qoreId.state.charged).toBe(1);
       expect(s.checkAudits()).toEqual([['profile', 'qoreid', 'rejected'], ['enrollment', 'stored', 'rejected'],
@@ -575,14 +575,14 @@ describe('the same NIN is sent to QoreID once', () => {
 
     it('Q115: keepRecord keeps a matched record 30 days from now, never shorter, its answer and source unchanged', async () => {
       const s = system();
-      await expect(s.ninCheck.keepRecord(NIN, 'keep-nothing')).resolves.toBe(false);
+      await expect(s.ninCheck.keepRecord(NIN, 'real', 'keep-nothing')).resolves.toBe(false);
       // A profile check that did not match keeps the record 24 hours.
       await expect(s.verifyProfile('1990-02-03')).rejects.toMatchObject({ code: 'PATIENT_NIN_DETAILS_MISMATCH' });
       const first = { ...[...s.db.store.rows.values()][0]! };
       expect(first).toMatchObject({ outcome: 'record', record_source: 'profile' });
       expect(first.until - Date.now()).toBeLessThanOrEqual(NIN_NO_RECORD_ANSWER_SECONDS * 1000);
       s.db.store.clock.offsetMs = 60 * 60 * 1000;
-      await expect(s.ninCheck.keepRecord(NIN, 'keep-matched')).resolves.toBe(true);
+      await expect(s.ninCheck.keepRecord(NIN, 'real', 'keep-matched')).resolves.toBe(true);
       const kept = { ...[...s.db.store.rows.values()][0]! };
       expect(kept.until - (Date.now() + 60 * 60 * 1000)).toBeGreaterThanOrEqual(NIN_RECORD_USE_KEEP_SECONDS * 1000 - 5_000);
       expect(kept).toMatchObject({ outcome: first.outcome, record_complete: first.record_complete,

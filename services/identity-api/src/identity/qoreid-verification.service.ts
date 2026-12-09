@@ -77,7 +77,7 @@ export class QoreIdVerificationService {
           declaredDateOfBirth);
         const claims = profileClaims.claims;
         declaredProfile = profileClaims.declaredDateOfBirth;
-        const lookupHmac = this.ninProtector.lookup(nin);
+        const lookupHmac = this.ninProtector.lookup(nin, 'real');
         const eligibility = await this.patientNinEligibility(request, actor.subject, actor.sessionId, lookupHmac);
         if (eligibility === 'denied') {
           throw new DomainProblem(409, 'PATIENT_NIN_BINDING_CONFLICT',
@@ -91,7 +91,7 @@ export class QoreIdVerificationService {
         let checked: NinCheckResult<QoreIdVerificationResult>;
         try {
           checked = await this.ninCheck.check({
-            nin, correlationId: request.correlationId, path: 'profile', needsCompleteRecord: false,
+            nin, side: 'real', correlationId: request.correlationId, path: 'profile', needsCompleteRecord: false,
             question: JSON.stringify([normalizedClaimName(claims.firstName), normalizedClaimName(claims.lastName),
               claims.dateOfBirth, nameOrder]),
             ask: async ({ timeoutMs }) => {
@@ -169,7 +169,7 @@ export class QoreIdVerificationService {
     if (!providerReference || !profile || profile.nin !== nin) throw new DomainProblem(502, 'QOREID_PROVIDER_RESPONSE_INVALID',
       'External verification returned an invalid response');
     const evidenceId = randomUUID();
-    const protectedNin = this.ninProtector.protectPatientSelf(nin, evidenceId);
+    const protectedNin = this.ninProtector.protectPatientSelf(nin, evidenceId, 'real');
     const protectedProfile = this.ninProtector.protectPatientSelfProfile({
       firstName: profile.firstName, lastName: profile.lastName, dateOfBirth: profile.dateOfBirth,
     }, evidenceId);

@@ -13,7 +13,7 @@ import { assertSafeNinVerificationResult, implausibleClaimedDemographics, isNinC
   isNinCheckOwnFault, isNinCheckRefusedUnsent, isNinCheckStillRunning, isNinNotConfigured, isStoredNinAnswer,
   ninCheckNotStarted, ninCouldNotBeVerified, ninNotConfigured } from './nin-verification.provider';
 import { NIN_VERIFICATION_PROVIDER, type NinCheckOutcome, type NinCheckSettlement, type NinClaimedDemographics,
-  type NinVerificationProvider, type NinVerificationResult } from './nin.types';
+  type NinSide, type NinVerificationProvider, type NinVerificationResult } from './nin.types';
 import { NinProviderBreaker } from './nin-provider-breaker';
 import { ninStatusOf, patientHasVerifiedNinSql, type NinStatus } from './nin-status';
 import { QOREID_PROVIDER } from './qoreid-verification.types';
@@ -243,7 +243,7 @@ export class NinRegistrationService {
     if (deskFields) this.fieldProtector.assertConfigured();
     let ninLookupHmac: string;
     try {
-      ninLookupHmac = this.protector.lookup(input.nin);
+      ninLookupHmac = this.protector.lookup(input.nin, 'real');
     } catch (error) {
       await this.auditFailure(context, 'identity.nin.protect', error);
       throw error;
@@ -357,7 +357,7 @@ export class NinRegistrationService {
     const caseId = randomUUID();
     let protectedNin: ProtectedNin;
     try {
-      protectedNin = this.protector.protect(input.nin, caseId);
+      protectedNin = this.protector.protect(input.nin, caseId, 'real');
     } catch (error) {
       await this.auditFailure(context, 'identity.nin.protect', error);
       throw error;
@@ -924,7 +924,7 @@ export class NinRegistrationService {
    */
   private async verifyWithProvider(input: ResolveNinDto, claimedDemographics: NinClaimedDemographics,
     context: DataAccessContext): Promise<NinVerificationResult> {
-    const verification = await this.checkWithProvider(input.nin, claimedDemographics, context);
+    const verification = await this.checkWithProvider(input.nin, claimedDemographics, context, 'real');
     if (!verification.verified) {
       const ninCheck = verification.outcome === 'name_mismatch' ? 'name_mismatch' : 'no_match';
       throw await this.ninNotVerified(context, verification.provider, ninCheck,
@@ -959,7 +959,7 @@ export class NinRegistrationService {
    * breaker as D4 says. resolve's and ID-6's (checkNinForLink) checks.
    */
   private async checkWithProvider(nin: string, claimedDemographics: NinClaimedDemographics,
-    context: DataAccessContext): Promise<NinVerificationResult> {
+    context: DataAccessContext, side: NinSide): Promise<NinVerificationResult> {
     let verification: NinVerificationResult;
     try {
       // ID-0: while the NIN service breaker is tripped, no check is sent.
@@ -994,6 +994,7 @@ export class NinRegistrationService {
     try {
       verification = await this.provider.verify({
         nin,
+        side,
         claimedDemographics,
         correlationId: context.correlationId,
         onSettled,
@@ -1116,7 +1117,7 @@ export class NinRegistrationService {
         outcome: onHealthId.verification ? 'match' : 'name_mismatch', providerCalled: false, stored: false,
         healthIdRecord: true, holderPatientId: onHealthId.patientId };
     }
-    const verification = await this.checkWithProvider(nin, claimed, context);
+    const verification = await this.checkWithProvider(nin, claimed, context, 'real');
     return { verified: verification.verified,
       outcome: verification.outcome ?? (verification.verified ? 'match' : 'no_match'),
       providerCalled: !verification.stored, stored: verification.stored === true, healthIdRecord: false,

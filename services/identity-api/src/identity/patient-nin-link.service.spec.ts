@@ -81,7 +81,7 @@ describe('PatientNinLinkService (ID-6, 0138)', () => {
     expect(link.params[7]).toBe(true);
     expect(link.params[8]).toBe(KEY);
     expect(link.params[9]).toBe(patientNinLinkDigest(PATIENT, HMAC));
-    expect(protector.protectLink).toHaveBeenCalledWith(NIN, link.params[1]);
+    expect(protector.protectLink).toHaveBeenCalledWith(NIN, link.params[1], 'real');
     // The link's own audit row is the database's.
   });
 

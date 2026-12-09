@@ -83,7 +83,7 @@ export class PatientNinLinkService {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
     let lookupHmac: string;
     try {
-      lookupHmac = this.protector.lookup(input.nin);
+      lookupHmac = this.protector.lookup(input.nin, 'real');
     } catch (error) {
       await this.auditRow(context, patientId, 'failure', { refusal: 'protection_unavailable', qoreidCalled: false });
       throw error;
@@ -172,7 +172,7 @@ export class PatientNinLinkService {
     const reference = check.reference;
     if (!reference) throw new DomainProblem(502, 'QOREID_PROVIDER_RESPONSE_INVALID', 'External verification returned an invalid response');
     const linkId = randomUUID();
-    const protectedNin = this.protector.protectLink(input.nin, linkId);
+    const protectedNin = this.protector.protectLink(input.nin, linkId, 'real');
     if (protectedNin.lookupHmac !== lookupHmac) {
       throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
     }

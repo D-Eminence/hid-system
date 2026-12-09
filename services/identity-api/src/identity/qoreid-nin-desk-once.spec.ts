@@ -132,9 +132,9 @@ function profileTables(sql: string, values: readonly unknown[]) {
 
 function system() {
   const protector = new NinIdentifierProtector();
-  const lookup = protector.lookup(NIN);
+  const lookup = protector.lookup(NIN, 'real');
   const store = fakeNinCheckStore();
-  const qoreId = fakeQoreId((nin) => store.rows.get(protector.lookup(nin))?.state === 'checking');
+  const qoreId = fakeQoreId((nin) => store.rows.get(protector.lookup(nin, 'real'))?.state === 'checking');
   const audits: unknown[][] = [];
   /** While set, the guard's audit write fails (AuditService then refuses with 503). */
   const auditDown = { on: false };
@@ -558,7 +558,7 @@ describe('Q108 desk NIN check through 0137\'s once-per-NIN guard (path \'desk\')
     it('keeps a record another check kept 24 hours (its details did not match) once the desk uses it', async () => {
       const s = system();
       // Another check of the NIN whose details were not the record's: QoreID's record, kept 24 hours.
-      await s.ninOnly.verifyNinRecord(NIN, { correlationId: 'other-check', path: 'other', expects: () => false });
+      await s.ninOnly.verifyNinRecord(NIN, { correlationId: 'other-check', path: 'other', side: 'real', expects: () => false });
       expect([...s.store.rows.values()][0]!.until).toBeLessThan(Date.now() + NIN_NO_RECORD_ANSWER_SECONDS * 1000 + 5_000);
       s.store.clock.offsetMs = 60 * 60 * 1000;
       await expect(s.resolve('desk-once-key-000507')).resolves.toMatchObject({ caseId });

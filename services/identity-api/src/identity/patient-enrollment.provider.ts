@@ -6,7 +6,7 @@ import { IntegrationRuntimeService } from '../integrations/integration-runtime.s
 import { NIN_NO_RECORD_ANSWER_SECONDS, NinCheckOnce, type NinCheckAnswer, type NinCheckPath, type NinCheckResult,
   recordNames, unusableAnswer } from './nin-check-once';
 import { markNinCheckStillRunning, markStoredNinAnswer, ninCouldNotBeVerified } from './nin-verification.provider';
-import type { NinCheckSettlement } from './nin.types';
+import type { NinCheckSettlement, NinSide } from './nin.types';
 import { qoreIdDelivery } from './qoreid-delivery';
 import { QoreIdVerificationAdapter } from './qoreid-verification.adapter';
 import type { QoreIdNinBinding, QoreIdNinEnrollmentBinding, QoreIdVerificationResult } from './qoreid-verification.types';
@@ -63,7 +63,7 @@ export interface PublicPatientIdentityProvider {
    * guard's 504 (this request's wait ended, the check goes on) is marked
    * isNinCheckStillRunning.
    */
-  verifyNinRecord(nin: string, context?: NinRecordContext): Promise<NinRecordCheck>;
+  verifyNinRecord(nin: string, context: NinRecordContext): Promise<NinRecordCheck>;
 }
 
 /**
@@ -81,6 +81,12 @@ export type NinRecordCheck = {
 } & ({ outcome: 'record'; record: NinRecordNames; providerReference: string } | { outcome: 'no_record' });
 
 export interface NinRecordContext extends NinCheckContext {
+  /**
+   * QA item B1 (0219): the side the NIN's lookup is keyed on (the desk's
+   * seal). Required: a QA desk's check never reuses a real answer, and the
+   * reverse.
+   */
+  side: NinSide;
   /**
    * The record the caller expects (the desk: the name and date of birth it
    * typed). A fresh record that is not it, probably someone else's NIN, is
@@ -135,8 +141,10 @@ export class QoreIdPublicPatientIdentityProvider implements PublicPatientIdentit
     if (!/^\d{11}$/.test(nin)) throw new DomainProblem(400, 'NIN_INVALID', 'An 11-digit NIN is required');
     let checked: NinCheckResult<undefined>;
     try {
+      // 0123 D9: a sign-up makes a real patient, so its NIN is keyed on the real side.
       checked = await this.ninCheck.check({
-        nin, correlationId: context.correlationId ?? `nin-check-${randomUUID()}`, path: context.path ?? 'other',
+        nin, side: 'real', correlationId: context.correlationId ?? `nin-check-${randomUUID()}`,
+        path: context.path ?? 'other',
         needsCompleteRecord: true,
         ask: async ({ timeoutMs }) => ({
           answer: enrollmentAnswer(await this.adapter.verifyNinEnrollment(nin, { timeoutMs }), nin), value: undefined }),
@@ -150,13 +158,14 @@ export class QoreIdPublicPatientIdentityProvider implements PublicPatientIdentit
     return identityFromAnswer(checked.answer, nin);
   }
 
-  async verifyNinRecord(nin: string, context: NinRecordContext = {}): Promise<NinRecordCheck> {
+  async verifyNinRecord(nin: string, context: NinRecordContext): Promise<NinRecordCheck> {
     await this.assertAvailable();
     if (!/^\d{11}$/.test(nin)) throw new DomainProblem(400, 'NIN_INVALID', 'An 11-digit NIN is required');
     let checked: NinCheckResult<undefined>;
     try {
       checked = await this.ninCheck.check({
-        nin, correlationId: context.correlationId ?? `nin-check-${randomUUID()}`, path: context.path ?? 'other',
+        nin, side: context.side, correlationId: context.correlationId ?? `nin-check-${randomUUID()}`,
+        path: context.path ?? 'other',
         needsCompleteRecord: false,
         ask: async ({ timeoutMs }) => {
           let answer: NinCheckAnswer;
