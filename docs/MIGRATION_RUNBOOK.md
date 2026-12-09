@@ -579,3 +579,25 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## 0170: the super admin's dashboard counts (role bootstrap)
+
+0170 (monitoring plan of 3 December 2026) adds `platform.dashboard.read` and three counts-only functions,
+`identity.admin_activity_counts(integer)`, `identity.admin_message_failures(integer)` and
+`identity.admin_activity_summary(integer)`, which only `hid_identity_runtime` (and `hid_schema_test_runtime`) may
+execute.
+
+- **`runtime-grants.sql` is staging's file (`090241c0…`, 157,180 bytes) followed by 0170's block** (`cea8aa4e…`).
+  Any role bootstrap after 0170 uses this release's `runtime-grants.sql`. The bootstrap revokes every runtime grant in
+  schema `identity` before it applies a file, so staging's file, the production image's file or any older one run
+  after 0170 takes `hid_identity_runtime`'s EXECUTE on the three functions away again, and the super admin's dashboard
+  and System health routes then fail with 42501. The runtime-roles suite's 0170 block makes a bootstrap (and
+  `--verify-only`) run from this release's image, or a later one, fail instead of reporting "verified". A bootstrap
+  run from an older image reads that image's own suite, which has no 0170 block, so it still reports "verified" while
+  the grants are gone: after any such run, run this release's `bootstrap-database-roles.mjs --verify-only` (or
+  re-bootstrap with it). The grants file has already committed by then: re-run the bootstrap with this release's
+  `runtime-grants.sql` to restore them.
+- **Finish 0170 before any role bootstrap with this file.** Its block names the three functions, so it fails while
+  0170 is pending (`function identity.admin_activity_counts(integer) does not exist`) and the bootstrap rolls back,
+  leaving the grants as they were. If a bootstrap cannot wait, use staging's file (`090241c0…`, the first 157,180 bytes
+  of this `runtime-grants.sql`); then, once 0170 is applied, run the bootstrap again with this file.
