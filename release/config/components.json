@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0165",
-    "count": 166,
+    "last": "0169",
+    "count": 170,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -761,6 +761,22 @@
       {
         "name": "0165_catalog_facility_items.sql",
         "sha256": "ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622"
+      },
+      {
+        "name": "0166_name_only_lab_tests_and_diagnoses.sql",
+        "sha256": "e3a84bbada1661626e9662a140d2fd0fe24bce0ee8ff35c038fa59e9d0e34f4a"
+      },
+      {
+        "name": "0167_diagnosis_search_ranking.sql",
+        "sha256": "bda4e456320a396e8229b265db68c7055c2d07097ec1ca1f8bac52f1dc2ce22c"
+      },
+      {
+        "name": "0168_order_notices.sql",
+        "sha256": "bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf"
+      },
+      {
+        "name": "0169_lab_request_groups.sql",
+        "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
       }
     ]
   },
