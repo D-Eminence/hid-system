@@ -20,7 +20,7 @@
 --      transaction-local (a committed transaction leaves none behind);
 --   2. a second run answers "0219: already applied" and changes nothing;
 --   3. 0219 taken away for this transaction (the triggers and functions
---      dropped, the two bodies back to their before-md5s by the reverse
+--      dropped, the three bodies back to their before-md5s by the reverse
 --      replacement, the comments back to none): half states and every
 --      precondition (markers, 0215 not applied, each body, each pinned
 --      helper, SECURITY DEFINER, search_path, EXECUTE for PUBLIC or with
@@ -46,7 +46,8 @@
 --      desk; cross-side leakage both ways (open cases, holders, 0137's
 --      stored answers, ID-6's "on another record", the sign-up's bound read,
 --      the patient's own eligibility, the desk's holder read); 0215's desk
---      registration unchanged;
+--      registration unchanged; a seeded QA login's own eligibility and bind on
+--      the QA side, a forged real or demo login still denied (N2);
 --   6. the callers: no role may run the three new functions.
 -- Fictional data only; ids start e219. The NIN lookups of X and Y below are
 -- identity-api's real and QA lookups of two fictional NINs under its test key.
@@ -88,15 +89,17 @@ create function pg_temp.answer(sqlstate text, message text) returns text languag
 $$;
 -- The bodies 0219 replaces (key, signature, md5 before and after), and what it creates.
 create function pg_temp.keys() returns text[] language sql immutable as $$
-  select array['quota', 'enrol'];
+  select array['quota', 'enrol', 'eligibility'];
 $$;
 create function pg_temp.targets() returns text[] language sql immutable as $$
   select array['identity.qoreid_quota_counters_sealed_qa()',
-    'identity.enroll_registered_patient(uuid,bigint,text,text,text,character)'];
+    'identity.enroll_registered_patient(uuid,bigint,text,text,text,character)',
+    'identity.patient_self_nin_eligibility(text,uuid,character)'];
 $$;
 create function pg_temp.pins() returns text[] language sql immutable as $$
   select array[['a7b7ea103bc3228cf932f4c8538c9f17', '7f9e60cbb38cb2d8bc1c7e097e15f4c7'],
-               ['a5e4ad2f5ee81f554eea59c8ba1ee117', '9e7092d1dd87bad18c3349d0310e7971']];
+               ['a5e4ad2f5ee81f554eea59c8ba1ee117', '9e7092d1dd87bad18c3349d0310e7971'],
+               ['2d454e5cf6a0a8dd1305148b24ff446d', '7aa1427e866306913fa7d1c3b68e451f']];
 $$;
 create function pg_temp.new_functions() returns text[] language sql immutable as $$
   select array['identity.patients_sealed_qa_nin_registration()', 'identity.patient_identifiers_nin_lookup_side()',
@@ -204,7 +207,14 @@ create function pg_temp.edits() returns text[] language sql immutable as $$
      || E'  -- Nor for a sealed QA patient at any desk (a case that resolved across the seals is a fault, not a login).\n'
      || E'  if identity.sealed_qa_patient(patient.id) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''PATIENT_ENROLLMENT_SEALED_FACILITY'';\n'
-     || E'  end if;\n']]::text[];
+     || E'  end if;\n'],
+    -- N2 a seeded QA login's eligibility.
+    ['eligibility',
+     E'  if assurance_state = ''CONTACT_VERIFIED'' and assurance_source = ''hid-public-signup''\n',
+     E'  -- A sealed QA login (seeded with ''hid-sealed-qa'') binds a NIN as a sign-up does; a demo login does not.\n'
+     || E'  if assurance_state = ''CONTACT_VERIFIED''\n'
+     || E'    and (assurance_source = ''hid-public-signup''\n'
+     || E'         or (assurance_source = ''hid-sealed-qa'' and identity.sealed_qa_patient(patient_id_value)))\n']]::text[];
 $$;
 -- 0219 taken away: its triggers and functions dropped, each body from its definition with the replacements reversed
 -- (each inserted text found once), and the comments back to none.
@@ -280,7 +290,7 @@ create function pg_temp.elapsed(started double precision) returns text language 
               else round((extract(epoch from clock_timestamp()) - started)::numeric, 1)::text || ' s' end;
 $$;
 select pg_temp.expect('1a 0219 is applied and this transaction holds no lock on a relation outside the catalogs yet',
-  'quota after, enrol after, functions 3, triggers 3 | 0',
+  'quota after, enrol after, eligibility after, functions 3, triggers 3 | 0',
   pg_temp.made0219() || ' | ' || (select count(*)::text from pg_locks held
      join pg_class relation on relation.oid = held.relation
      join pg_namespace namespace on namespace.oid = relation.relnamespace
@@ -310,7 +320,7 @@ select public.dblink_exec('qn_blocker', 'lock table identity.patients in row exc
 select extract(epoch from clock_timestamp()) as started \gset
 :run0219
 select pg_temp.expect('1c identity.patients written by another session: 0219 tries for 5 seconds, then refuses, nothing applied',
-  'busy refusal: stayed busy for 5 seconds | waited | quota after, enrol after, functions 3, triggers 3',
+  'busy refusal: stayed busy for 5 seconds | waited | quota after, enrol after, eligibility after, functions 3, triggers 3',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
   || pg_temp.made0219());
 savepoint holding;
@@ -374,7 +384,7 @@ select public.dblink_disconnect('qn_blocker') as disconnected \gset
 \endif
 
 -- 2. Already applied.
-select pg_temp.expect('2a the migrated database holds 0219', 'quota after, enrol after, functions 3, triggers 3',
+select pg_temp.expect('2a the migrated database holds 0219', 'quota after, enrol after, eligibility after, functions 3, triggers 3',
   pg_temp.made0219());
 select pg_temp.bodies() as bodies_applied \gset
 select pg_temp.settings() as settings_applied \gset
@@ -386,12 +396,12 @@ select pg_temp.triggers() as triggers_applied \gset
 rollback to savepoint s2;
 :run0219
 select pg_temp.expect('2b a second run: already applied, nothing changed',
-  '55000 0219: already applied | quota after, enrol after, functions 3, triggers 3 | true | true | true',
+  '55000 0219: already applied | quota after, enrol after, eligibility after, functions 3, triggers 3 | true | true | true',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0219() || ' | '
   || (pg_temp.bodies() = :'bodies_applied')::text || ' | ' || (pg_temp.settings() = :'settings_applied')::text
   || ' | ' || (pg_temp.comments() = :'comments_applied')::text);
 select pg_temp.expect('2c the comments say what 0219 does',
-  'true|true|true|true|true',
+  'true|true|true|true|true|true',
   (strpos(obj_description((pg_temp.targets())[1]::regprocedure, 'pg_proc'), 'lifted by QA item B1') > 0
    and strpos(obj_description((pg_temp.targets())[1]::regprocedure, 'pg_proc'), 'QOREID_QUOTA_SIDE_MISMATCH') > 0)::text
   || '|' || (strpos(obj_description((pg_temp.targets())[2]::regprocedure, 'pg_proc'),
@@ -401,7 +411,9 @@ select pg_temp.expect('2c the comments say what 0219 does',
   || '|' || (strpos(obj_description((pg_temp.new_functions())[2]::regprocedure, 'pg_proc'),
                     'NIN_LOOKUP_SIDE_MISMATCH') > 0)::text
   || '|' || (strpos(obj_description((pg_temp.new_functions())[3]::regprocedure, 'pg_proc'),
-                    'its facility''s side') > 0)::text);
+                    'its facility''s side') > 0)::text
+  || '|' || (strpos(obj_description((pg_temp.targets())[3]::regprocedure, 'pg_proc'),
+                    'a sealed QA login') > 0)::text);
 select pg_temp.expect('2d the three new functions: owner only, SECURITY DEFINER, volatile, search_path pg_catalog, pg_temp',
   'true',
   ((select count(*) from unnest(pg_temp.new_functions()) made(signature)
@@ -805,6 +817,34 @@ exception when others then
   return sqlstate || ' ' || sqlerrm;
 end
 $$;
+-- A patient login's own NIN bind (identity.bind_my_verified_nin, as qoreid-verification.service.ts calls it, the side
+-- declared first unless null): its NIN identifiers on the lookup after the bind, or the refusal. Undone after.
+create function pg_temp.nin_rows(patient uuid, lookup char(64)) returns text language sql security definer as $$
+  select count(*)::text from identity.patient_identifiers identifier
+   where identifier.patient_id = patient and identifier.identifier_type = 'nin' and identifier.lookup_hmac = lookup;
+$$;
+create function pg_temp.bind_self(label text, lookup char(64), side text) returns text language plpgsql as $$
+declare
+  login_row record;
+  written text;
+  profile bytea := decode(repeat('5a', 40), 'hex');
+begin
+  select * into login_row from pg_temp.qn_logins login where login.label = bind_self.label;
+  begin
+    perform pg_temp.as_login(label);
+    perform pg_temp.declare_side(side);
+    perform identity.bind_my_verified_nin('patient:' || pg_temp.uid('e2190500', login_row.k),
+      pg_temp.uid('e2190600', login_row.k), gen_random_uuid(), lookup, decode(repeat('4e', 40), 'hex'), 'k1', '0001',
+      'qanin-bind-' || login_row.k, profile, encode(public.digest(profile, 'sha256'), 'hex'));
+    written := pg_temp.nin_rows(pg_temp.uid('e2190400', 10 + login_row.k), lookup);
+    raise exception using errcode = 'QN001', message = 'qanin suite: undo';
+  exception when sqlstate 'QN001' then
+    return 'bound ' || written;
+  end;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$$;
 -- A patient login's QoreID quota for its own NIN check, as consumePatientQuota runs it (the side declared first
 -- unless null): the rows written for this account, or the refusal. Undone after.
 create function pg_temp.patient_quota(label text, side text) returns text language plpgsql as $$
@@ -875,8 +915,9 @@ grant execute on all functions in schema pg_temp to public;
 
 -- 3. 0219 taken away for this transaction.
 select pg_temp.drop0219();
-select pg_temp.expect('3a the state before 0219: the two bodies at their before-md5s, no comment, no function or trigger',
-  'quota before, enrol before, functions 0, triggers 0 | ' || md5('') || ',' || md5(''),
+select pg_temp.expect('3a the state before 0219: the three bodies at their before-md5s, no comment, no function or trigger',
+  'quota before, enrol before, eligibility before, functions 0, triggers 0 | ' || md5('') || ',' || md5('') || ','
+  || md5(''),
   pg_temp.made0219() || ' | ' || (select string_agg(md5(coalesce(obj_description(to_regprocedure(signature), 'pg_proc'),
                                                                  '')), ',')
                                      from unnest(pg_temp.targets()) signature));
@@ -925,6 +966,11 @@ select pg_temp.apply_edits('enrol', 1);
 rollback to savepoint s3;
 select pg_temp.expect('3f the enrolment with its first edit only: not in the reviewed state', pg_temp.refused('reviewed'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.apply_edits('eligibility');
+:run0219
+rollback to savepoint s3;
+select pg_temp.expect('3fa the eligibility alone at its after-md5: not in the reviewed state', pg_temp.refused('reviewed'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 create function identity.patients_sealed_qa_nin_registration() returns trigger language plpgsql as
   $fn$ begin return null; end $fn$;
 :run0219
@@ -969,6 +1015,11 @@ select pg_temp.edit_function((pg_temp.targets())[2], '\mbegin\M', 'begin /* chan
 :run0219
 rollback to savepoint s3;
 select pg_temp.expect('3n the enrolment changed: refused', pg_temp.refused('functions', (pg_temp.targets())[2]),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function((pg_temp.targets())[3], '\mbegin\M', 'begin /* changed */');
+:run0219
+rollback to savepoint s3;
+select pg_temp.expect('3na the eligibility changed: refused', pg_temp.refused('functions', (pg_temp.targets())[3]),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 select pg_temp.edit_function('identity.sealed_qa_account(uuid)', '\mselect\M', 'select /* changed */');
 :run0219
@@ -1123,7 +1174,7 @@ select pg_temp.expect('3zi an applier that neither owns nor inherits the owner: 
 \else
 \echo 'qanin suite: not a superuser: 3zg-3zi (another owner, another applier) are skipped'
 \endif
-select pg_temp.expect('3zj nothing of 0219 is left after the refusals', 'quota before, enrol before, functions 0, triggers 0',
+select pg_temp.expect('3zj nothing of 0219 is left after the refusals', 'quota before, enrol before, eligibility before, functions 0, triggers 0',
   pg_temp.made0219());
 
 -- 4. 0219 on the before bodies (a QA patient and a QA registration without a NIN in place), measuring the locks on
@@ -1143,7 +1194,7 @@ $$;
 select pg_temp.record_locks('before');
 :run0219
 select pg_temp.record_locks('after');
-select pg_temp.expect('4a 0219 applies', 'applied | quota after, enrol after, functions 3, triggers 3',
+select pg_temp.expect('4a 0219 applies', 'applied | quota after, enrol after, eligibility after, functions 3, triggers 3',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0219());
 -- The fixtures above already hold some of these tables' weaker locks in this transaction (a lock held twice is one
 -- pg_locks row), so: every lock the header lists is held after the run, and the run added no lock on any other table
@@ -1200,6 +1251,11 @@ comment on function identity.enroll_registered_patient(uuid, bigint, text, text,
 rollback to savepoint s4;
 select pg_temp.expect('4h all of 0219 but the enrolment''s comment: not in the reviewed state', pg_temp.refused('reviewed'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+grant execute on function identity.patient_self_nin_eligibility(text, uuid, char) to hid_ehr_runtime;
+:run0219
+rollback to savepoint s4;
+select pg_temp.expect('4i all of 0219 with the eligibility granted to another runtime: not in the reviewed state',
+  pg_temp.refused('reviewed'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
 -- 5. Behaviour.
 -- 5a. G6q: the QoreID quota.
@@ -1625,6 +1681,32 @@ select pg_temp.expect('5zw the public sign-up binds its NIN with nothing declare
   || coalesce(pg_temp.signup_nin_rows(2), 'no patient / nin 0'));
 reset role;
 rollback to savepoint signup;
+reset role;
+
+-- N2: a seeded QA login's own NIN, on the QA side (each bind undone).
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.expect('5zx eligibility: a seeded QA login binds like a sign-up, and so does a QA patient whose login is not sealed (the quota refuses that one); a real patient with a forged hid-sealed-qa assurance and a demo login stay denied',
+  'legacy_unbound | legacy_unbound | denied | denied',
+  pg_temp.eligibility('QL', pg_temp.lookup('W', 'sealed_qa')) || ' | '
+  || pg_temp.eligibility('QU', pg_temp.lookup('W', 'sealed_qa')) || ' | '
+  || pg_temp.eligibility('RF', pg_temp.lookup('W', 'real')) || ' | '
+  || pg_temp.eligibility('DL', pg_temp.lookup('W', 'real')));
+select pg_temp.expect('5zy a seeded QA login is denied QA(X), which another QA patient holds on the QA side',
+  'denied', pg_temp.eligibility('QL', pg_temp.lookup('X', 'sealed_qa')));
+select pg_temp.expect('5zz the bind: a seeded QA login binds QA(W) with the QA side declared; with nothing or the real side declared it is refused (N5), nothing written',
+  'bound 1 | 42501 NIN_LOOKUP_SIDE_MISMATCH | 42501 NIN_LOOKUP_SIDE_MISMATCH',
+  pg_temp.bind_self('QL', pg_temp.lookup('W', 'sealed_qa'), 'sealed_qa') || ' | '
+  || pg_temp.bind_self('QL', pg_temp.lookup('W', 'sealed_qa'), null) || ' | '
+  || pg_temp.bind_self('QL', pg_temp.lookup('W', 'sealed_qa'), 'real'));
+select pg_temp.expect('5zza the bind: a real login binds real(W) with nothing declared (as today) or the real side, not with the QA side; the forged and demo logins are refused by their eligibility',
+  'bound 1 | bound 1 | 42501 NIN_LOOKUP_SIDE_MISMATCH | 23505 PATIENT_NIN_BINDING_CONFLICT | 23505 PATIENT_NIN_BINDING_CONFLICT',
+  pg_temp.bind_self('RL', pg_temp.lookup('W', 'real'), null) || ' | '
+  || pg_temp.bind_self('RL', pg_temp.lookup('W', 'real'), 'real') || ' | '
+  || pg_temp.bind_self('RL', pg_temp.lookup('W', 'real'), 'sealed_qa') || ' | '
+  || pg_temp.bind_self('RF', pg_temp.lookup('W', 'real'), null) || ' | '
+  || pg_temp.bind_self('DL', pg_temp.lookup('W', 'real'), null));
 reset role;
 
 -- 6. The callers.

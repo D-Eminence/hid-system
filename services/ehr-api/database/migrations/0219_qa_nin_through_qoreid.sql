@@ -43,6 +43,13 @@
 --    QOREID_QUOTA_SIDE_MISMATCH before QoreID is asked. So an Identity that
 --    declares nothing (today's) never reaches QoreID for a QA patient. Its
 --    trigger and its WHEN clause are unchanged; G6 is pinned unchanged.
+-- N2 identity.patient_self_nin_eligibility (0092's body): a sealed QA login
+--    (contact verified, assurance source hid-sealed-qa, a sealed QA patient:
+--    the seeded QA logins) may bind a NIN as a sign-up patient does; a real
+--    patient with that source, and a demo login, stay denied. Its reads by
+--    lookup (the identifiers, the legacy crosswalk) are per side already: a
+--    QA login's lookup is the QA side's. bind_my_verified_nin calls it and is
+--    not replaced.
 -- N3 identity.enroll_registered_patient (0032's body): refused at a sealed QA
 --    facility (right after the permission check) and for a sealed QA patient
 --    at any desk (right after the patient is read), 42501
@@ -71,13 +78,13 @@
 --    identity.registration_cases FOR EACH ROW WHEN (new.nin_lookup_hmac IS NOT
 --    NULL): the same, against the case's facility. A case without a NIN never
 --    fires it; a case's facility and lookup cannot change (0011).
--- The two bodies are CREATE OR REPLACE from their live definitions with text
+-- The three bodies are CREATE OR REPLACE from their live definitions with text
 -- replacements, each anchor found exactly once, so owner, ACL, SECURITY
 -- DEFINER, volatility, language and search_path stay as they are. The three
 -- new functions are plpgsql, volatile, SECURITY DEFINER, search_path
 -- pg_catalog, pg_temp, owned by the owner of identity.sealed_qa_members, with
 -- EXECUTE revoked from PUBLIC and granted to no role (they run only as
--- triggers). Five comments say what changed. No table, column, index, policy,
+-- triggers). Six comments say what changed. No table, column, index, policy,
 -- grant or row changes, and no audit row is written.
 --
 -- Locks: SHARE ROW EXCLUSIVE on identity.patients, identity.patient_identifiers
@@ -96,7 +103,7 @@
 -- refusals the runner's dry run retries. An approval at a desk (its case row
 -- locked, then a patient and an identifier written) cannot deadlock with this
 -- file: one of the two waits for the other's commit, or this file gives up.
--- A concurrent replacement of one of the two bodies is not NOWAIT: the
+-- A concurrent replacement of one of the three bodies is not NOWAIT: the
 -- runner's lock_timeout (5 s) ends it (55P03 lock timeout; nothing applied).
 -- Measured with pg_locks before commit (qa-nin-qoreid-migration.integration.sql).
 --
@@ -112,16 +119,15 @@
 -- Old services on this schema: today's identity-api still refuses a QA
 -- desk's NIN check itself, so N4 and N6 never fire at QA; real desks and the
 -- sign-up declare nothing, which N5 and N6 read as the real side; a QA
--- login's own NIN check is still refused by its eligibility (a seeded QA
--- login is not a sign-up patient), and any QA account's patient_nin row
--- declared on the real side is refused at the quota
--- (QOREID_QUOTA_SIDE_MISMATCH, 403), before QoreID is called; the QA
--- administrator's CAC check works (a CAC has no side). This branch's
--- identity-api on a schema without this file reads the three triggers before
--- it opens the QA desk, and finds them missing. So either deploy order is
--- safe; the house order is this file first.
+-- login's own NIN check passes its eligibility (N2) and, with nothing
+-- declared, is refused at the quota (QOREID_QUOTA_SIDE_MISMATCH, 403)
+-- before QoreID is called; the QA administrator's CAC check works (a CAC
+-- has no side). This branch's identity-api on a schema without this file
+-- reads the three triggers before it opens the QA desk, and finds them
+-- missing. So either deploy order is safe; the house order is this file
+-- first.
 --
--- Undo (not in the ledger; by hand, only if the owner signs it): put the two
+-- Undo (not in the ledger; by hand, only if the owner signs it): put the three
 -- bodies back from their definitions with the replacements reversed (the
 -- post-check's reverse replacement gives exactly the pinned before md5s) and
 -- their comments back as they were (none); DROP TRIGGER
@@ -141,17 +147,18 @@
 --    (identity.sealed_qa_members, G6q), 0137 (identity.qoreid_nin_checks),
 --    0138 (identity.patient_nin_links) and 0215 (identity.register_patient_
 --    without_nin holds qa_desk; not an md5, since a later QA item may
---    replace that body); one owner for the two bodies, the members table and
+--    replace that body); one owner for the three bodies, the members table and
 --    the three tables that get a trigger (42501); then the locks (above).
 -- 1. Preconditions (55000; nothing applied):
---    a. not applied yet: "0219: already applied" when the two bodies are at
+--    a. not applied yet: "0219: already applied" when the three bodies are at
 --       their after-md5s with their settings and comments and the three
 --       functions and triggers are exactly this file's; "0219: the schema is
 --       not in the reviewed state" when any body is at its after-md5 or
 --       holds this file's text (QOREID_QUOTA_SIDE_MISMATCH,
---       PATIENT_ENROLLMENT_SEALED_FACILITY), or any of the three functions or
+--       PATIENT_ENROLLMENT_SEALED_FACILITY, assurance_source =
+--       'hid-sealed-qa'), or any of the three functions or
 --       triggers exists, otherwise;
---    b. the two bodies at their before-md5s, each anchor once, with their
+--    b. the three bodies at their before-md5s, each anchor once, with their
 --       language, volatility, SECURITY DEFINER, search_path and grants; the
 --       eight unchanged functions they call or read at their md5s (the seal
 --       helpers, platform.current_facility_id, G6 and
@@ -173,7 +180,7 @@
 --       resolved NIN case at its facility and a verified NIN identifier on its
 --       patient, which the first two reads rule out at QA. 0137's store has no
 --       side to read, and no QA path has ever reached it.
--- 2. As the owner of identity.sealed_qa_members (set back after): N1 and N3
+-- 2. As the owner of identity.sealed_qa_members (set back after): N1-N3
 --    with their comments; N4-N6, their comments and their triggers.
 -- 3. Post-checks: each body at its after-md5, exactly the old body with the
 --    replacements (forward and reversed), each inserted text once, no number
@@ -198,7 +205,7 @@ declare
   applier oid := (select role_row.oid from pg_roles role_row where role_row.rolname = current_user);
   owner_oid oid;
   saved_role text;
-  -- The two bodies: key, signature, md5 of pg_proc.prosrc before and after this file, their language, volatility,
+  -- The three bodies: key, signature, md5 of pg_proc.prosrc before and after this file, their language, volatility,
   -- SECURITY DEFINER and settings ("language|volatility|definer|settings|"), the roles that hold EXECUTE (granted
   -- by the owner, no grant option; only those that exist: a fresh build creates the runtime roles after the
   -- migrations), and text only this file's body holds.
@@ -209,7 +216,11 @@ declare
     ['enrol', 'identity.enroll_registered_patient(uuid,bigint,text,text,text,character)',
      'a5e4ad2f5ee81f554eea59c8ba1ee117', '9e7092d1dd87bad18c3349d0310e7971',
      'plpgsql|v|true|search_path=pg_catalog, identity, auth, platform, audit, pg_temp|', 'hid_identity_runtime',
-     'PATIENT_ENROLLMENT_SEALED_FACILITY']];
+     'PATIENT_ENROLLMENT_SEALED_FACILITY'],
+    ['eligibility', 'identity.patient_self_nin_eligibility(text,uuid,character)',
+     '2d454e5cf6a0a8dd1305148b24ff446d', '7aa1427e866306913fa7d1c3b68e451f',
+     'plpgsql|s|true|search_path=pg_catalog, identity, migration, platform, pg_temp|',
+     'hid_identity_runtime,hid_schema_test_runtime', 'assurance_source = ''hid-sealed-qa''']];
   -- The unchanged functions the bodies call or read, and the rows G6q reads: md5 of pg_proc.prosrc.
   helpers constant text[][] := array[
     ['identity.sealed_qa_facility(uuid)', 'fe9846d94cd744bf37c3f72053d9931f'],
@@ -262,8 +273,15 @@ declare
      || E'  -- Nor for a sealed QA patient at any desk (a case that resolved across the seals is a fault, not a login).\n'
      || E'  if identity.sealed_qa_patient(patient.id) then\n'
      || E'    raise exception using errcode = ''42501'', message = ''PATIENT_ENROLLMENT_SEALED_FACILITY'';\n'
-     || E'  end if;\n']];
-  -- The comments the two bodies get (before this file they have none).
+     || E'  end if;\n'],
+    -- N2 a seeded QA login's eligibility.
+    ['eligibility',
+     E'  if assurance_state = ''CONTACT_VERIFIED'' and assurance_source = ''hid-public-signup''\n',
+     E'  -- A sealed QA login (seeded with ''hid-sealed-qa'') binds a NIN as a sign-up does; a demo login does not.\n'
+     || E'  if assurance_state = ''CONTACT_VERIFIED''\n'
+     || E'    and (assurance_source = ''hid-public-signup''\n'
+     || E'         or (assurance_source = ''hid-sealed-qa'' and identity.sealed_qa_patient(patient_id_value)))\n']];
+  -- The comments the three bodies get (before this file they have none).
   quota_comment constant text := '0123 G6q, lifted by QA item B1 (owner, 7 December 2026) for a QA account''s own '
     || 'NIN and CAC checks: a sealed QA account''s QoreID quota row is refused (42501 QOREID_QUOTA_PERMISSION_DENIED) '
     || 'unless it is existing_cac or patient_nin, which are paid QoreID checks as a real account''s. A patient_nin row '
@@ -276,6 +294,11 @@ declare
     || 'at this facility, on the patient''s verified NIN as the case proved it; a replay answers the first. Refused '
     || 'at a sealed QA facility, and for a sealed QA patient at any desk (42501 PATIENT_ENROLLMENT_SEALED_FACILITY): '
     || 'the new account would be a real login on a sealed QA record.';
+  eligibility_comment constant text := '0058 and 0092 (a patient''s own NIN check: may this login bind this NIN '
+    || 'lookup), with QA item B1 (owner, 7 December 2026): a sealed QA login (contact verified, assurance source '
+    || 'hid-sealed-qa, a sealed QA patient: the seeded QA logins) binds a NIN as a sign-up patient does, on the QA '
+    || 'side''s lookup; a real patient with that source, and a demo login, stay denied. Its reads by lookup are per '
+    || 'side.';
   comments text[];
   -- N4-N6: the function (signature, md5 of its body, body, comment), its table and its trigger as PostgreSQL prints
   -- it.
@@ -364,7 +387,7 @@ $fn$;
   t integer;
   e integer;
 begin
-  comments := array[quota_comment, enrol_comment];
+  comments := array[quota_comment, enrol_comment, eligibility_comment];
   functions := array[
     ['identity.patients_sealed_qa_nin_registration()', '881c177cde8fdac90250859440ff149b', registration_body,
      registration_comment, 'identity.patients',
@@ -451,7 +474,7 @@ begin
   end loop;
 
   -- 1. Preconditions.
-  -- The two bodies' language, volatility, SECURITY DEFINER, settings and grants, in the form above, and what they
+  -- The three bodies' language, volatility, SECURITY DEFINER, settings and grants, in the form above, and what they
   -- must be.
   select array_agg(targets[n][5]
            || coalesce((select string_agg(grantee || ':EXECUTE/owner', ',' order by grantee collate "C")
@@ -511,7 +534,7 @@ begin
         || 'leaves); nothing applied';
   end if;
 
-  -- b. The two bodies as 0001-0218 leave them, each anchor once, with their settings and grants; the helpers.
+  -- b. The three bodies as 0001-0218 leave them, each anchor once, with their settings and grants; the helpers.
   select string_agg(listed.signature, ', ' order by listed.n) into missing
     from (select n, targets[n][2] as signature
             from generate_series(1, array_length(targets, 1)) n
@@ -650,7 +673,7 @@ begin
     execute format('set local role %I', pg_get_userbyid(owner_oid));
   end if;
 
-  -- N1 and N3: each body from its live definition with its replacements, in order.
+  -- N1-N3: each body from its live definition with its replacements, in order.
   for t in 1 .. array_length(targets, 1) loop
     source := pg_get_functiondef(to_regprocedure(targets[t][2]));
     for e in 1 .. array_length(edits, 1) loop
@@ -782,6 +805,6 @@ begin
       message = '0219: post-check failed: the helpers, the quota triggers or identity.sealed_qa_members';
   end if;
 
-  raise notice '0219: a QA facility''s desk and a QA account''s own checks reach QoreID on the QA side (G6q lifted for patient_nin with the declared side and existing_cac); a patient the QA desk makes is sealed in the same statement; NIN lookups are stored only under the declared side; no app login for a QA patient at the desk; the sealed demo facility is refused.';
+  raise notice '0219: a QA facility''s desk and a QA account''s own checks reach QoreID on the QA side (G6q lifted for patient_nin with the declared side and existing_cac); a seeded QA login may bind its own NIN; a patient the QA desk makes is sealed in the same statement; NIN lookups are stored only under the declared side; no app login for a QA patient at the desk; the sealed demo facility is refused.';
 end
 $qanin$;

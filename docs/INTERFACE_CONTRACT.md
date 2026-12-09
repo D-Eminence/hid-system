@@ -935,10 +935,11 @@ diagnostic text are excluded. Full configuration and activation controls are in
 QA item B1 (0219): the patient route keys the NIN on the patient's side (a
 sealed QA patient's on the QA side) and declares it at the quota and the bind;
 0219 lifts 0123 G6q for a QA account's own NIN check (with the QA side
-declared) and CAC check (`existing_cac`). A side the database refuses is `503
-PATIENT_NIN_BINDING_UNAVAILABLE` (HID's fault, nothing charged or bound); any
-other quota refusal is `403 PERMISSION_DENIED` as before. Section 52, "QA item
-B1".
+declared) and CAC check (`existing_cac`), and makes a seeded QA login eligible
+to bind its own NIN as a sign-up patient is (N2). A side the database refuses
+is `503 PATIENT_NIN_BINDING_UNAVAILABLE` (HID's fault, nothing charged or
+bound); any other quota refusal is `403 PERMISSION_DENIED` as before. Section
+52, "QA item B1".
 
 ### Patient enrollment activation signs the patient in
 
@@ -5549,10 +5550,13 @@ side, any other the real side; unreadable: `503 PATIENT_NIN_BINDING_UNAVAILABLE`
 before any lookup or charge) and keys its eligibility, quota, 0137 check and
 bind on it, the quota and the bind declaring it. 0219 lifts G6q for a QA
 account's `patient_nin` row with the QA side declared and its `existing_cac`
-row; `application_cac` and `connection_test` stay refused. The seeded QA logins
-(assurance source `hid-sealed-qa`) are not sign-up patients, so their own
-check is still refused by its eligibility (`409 PATIENT_NIN_BINDING_CONFLICT`)
-before any lookup is charged. A QA patient whose
+row; `application_cac` and `connection_test` stay refused. 0219 also makes a
+seeded QA login (contact verified, assurance source `hid-sealed-qa`, a sealed
+QA patient) eligible to bind its own NIN as a sign-up patient is
+(`identity.patient_self_nin_eligibility`, N2); a real patient with that source,
+and a demo login, stay refused (`409 PATIENT_NIN_BINDING_CONFLICT`). The seeded
+logins have fictional names and dates of birth, so a real NIN typed on them can
+only answer "does not match", and each such check is paid. A QA patient whose
 login is not sealed gets `503 PATIENT_NIN_BINDING_UNAVAILABLE` and is not
 charged (the quota refuses the side before QoreID): every QA login route seals
 the account as well as the patient (0123's and 0217's seeds do; QA item B3 must).
@@ -5565,11 +5569,11 @@ that cannot be read are refused before the precheck (a recorded change for every
 desk; ID-6, step 0).
 
 Old services on 0219: today's identity-api still refuses a QA desk's NIN check
-itself, a QA login's own check is refused by its eligibility as before, and any
-QA account's `patient_nin` row on the real side is refused at the quota
-(`QOREID_QUOTA_SIDE_MISMATCH`, 403 "Verification is not permitted") before
-QoreID is called. This identity-api on a schema without 0219 reads the triggers
-before it opens a QA desk, and finds them missing. So either deploy order is
+itself, and a QA login's own check passes its eligibility (N2) and, declaring
+nothing, is refused at the quota (`QOREID_QUOTA_SIDE_MISMATCH`, 403
+"Verification is not permitted") before QoreID is called. This identity-api on
+a schema without 0219 reads the triggers before it opens a QA desk, and finds
+them missing. So either deploy order is
 safe; 0219 goes first. Proved on PostgreSQL by
 `services/ehr-api/test/database/qa-nin-qoreid-migration.integration.sql` (as the
 superuser and as the NOSUPERUSER migrator) with identity-api's statements word
