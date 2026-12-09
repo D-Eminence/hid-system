@@ -14,6 +14,12 @@ import assert from 'node:assert/strict'
 
 export const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34'
 export const distrolessBusybox = 'gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f'
+// The Node build image of the build and production-dependencies stages: node:22-bookworm-slim
+// by the digest of its multi-arch index as resolved on 2026-12-05 (pushed 2026-11-24, Node
+// 22.23.5; linux/arm64 manifest sha256:dbfc182a..., linux/amd64 sha256:d20a7b8b...). These
+// stages produce dist/ and node_modules, so a repin takes the index digest of the tag again
+// (not a platform manifest), checks that both platforms carry Node 22, and is re-reviewed.
+export const nodeBuildImage = 'node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb'
 export const removedRuntimePackages = Object.freeze(['libssl3t64', 'libzstd1', 'zlib1g'])
 export const nodeRuntimeStrip = 'RUN --mount=type=bind,from=distroless-busybox,source=/busybox,target=/busybox --network=none ' +
   `["/busybox/sh", "-c", "set -eu; PATH=/busybox; cd /; for p in ${removedRuntimePackages.join(' ')}; do s=var/lib/dpkg/status.d/$p; ` +
@@ -29,8 +35,10 @@ export const nodeRuntimeStages = [
 export const nodeRuntimeServices = Object.freeze(['ehr-api', 'event-dispatcher', 'identity-api', 'lab-api', 'notification-api',
   'notification-worker', 'ocr-api', 'ocr-worker', 'outreach-api', 'pharmacy-api', 'support-api'])
 // Each image target and the Dockerfile stages it may have: the build stages run on the
-// Node build image; the shipped targets start FROM node-runtime.
-const allowedStage = /^FROM (?:node:22-bookworm-slim AS (?:build|production-dependencies)|node-runtime AS (?:runtime|migration))$/
+// pinned Node build image (nodeBuildImage, by digest; the bare tag, another digest or
+// registry path, and FROM flags are refused); the shipped targets start FROM node-runtime.
+const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const allowedStage = new RegExp(`^FROM (?:${escapeRegExp(nodeBuildImage)} AS (?:build|production-dependencies)|node-runtime AS (?:runtime|migration))$`)
 // The only stages any COPY --from may name: nothing is copied from a registry image,
 // from node-runtime or from the busybox stage (that is used only by the strip RUN mount).
 const allowedCopyFrom = /^--from=(?:build|production-dependencies)$/
@@ -43,13 +51,16 @@ const instruction = line => line !== '' && !line.startsWith('#')
 // ENTRYPOINT, ONBUILD, ARG or LABEL, and no second USER, CMD, HEALTHCHECK, STOPSIGNAL
 // or VOLUME.
 const finalStageInstructions = new Set(['ENV', 'WORKDIR', 'COPY', 'USER', 'EXPOSE', 'STOPSIGNAL', 'HEALTHCHECK', 'CMD', 'VOLUME'])
-const finalStageEnv = service => new Set(['NODE_ENV=production', ...{
+// Exported for scripts/check-node-image.mjs, which holds each built image's config to them.
+export const finalStageEnv = service => new Set(['NODE_ENV=production', ...{
   'event-dispatcher': ['EVENT_DISPATCHER_STATUS_HOST=0.0.0.0'],
   'notification-worker': ['NOTIFICATION_WORKER_STATUS_HOST=0.0.0.0'],
 }[service] ?? []])
-const finalStageVolumes = service => service === 'identity-api' ? ['VOLUME ["/var/run/hid/workload-tokens"]'] : []
+// identity-api's empty workload token directory, the one path outside /app a final stage may write.
+export const workloadTokenDirectory = '/var/run/hid/workload-tokens'
+export const finalStageVolumes = service => service === 'identity-api' ? [`VOLUME ["${workloadTokenDirectory}"]`] : []
 const finalStageCopyFlag = /^--(?:chown=65532:65532|chmod=0[0-7]{3}|from=(?:build|production-dependencies))$/
-const tokenDirectory = (service, path) => service === 'identity-api' && path === '/var/run/hid/workload-tokens'
+const tokenDirectory = (service, path) => service === 'identity-api' && path === workloadTokenDirectory
 const appPath = path => /^\/app(?:\/[\w@.-]+)*\/?$/.test(path) && !/\/\.\.?(?:\/|$)/.test(path)
 const builtFile = (service, source) => (appPath(source) && source.replace(/\/$/, '') !== '/app') || tokenDirectory(service, source)
 // A ./ destination is resolved against the stage's own WORKDIR, which is under /app.
@@ -165,7 +176,7 @@ export function nodeRuntimeStage(service, dockerfile, target) {
   const [busyboxFrom, runtimeFrom] = nodeRuntimeStages.trim().split('\n')
   for (const stage of stages) {
     assert.ok(allowedStage.test(stage[0].text) || [busyboxFrom, runtimeFrom].includes(stage[0].text), `${service} has an unreviewed stage: ${stage[0].text}`)
-    if (!stage[0].text.startsWith('FROM node:22-bookworm-slim AS ')) continue
+    if (!stage[0].text.startsWith(`FROM ${nodeBuildImage} AS `)) continue
     for (const { keyword, text, line } of stage.slice(1)) {
       const at = `${service} Dockerfile line ${line}`
       assert.ok(buildStageInstructions.has(keyword), `${at}: ${keyword} is not allowed in a build stage (Q304 A)`)
