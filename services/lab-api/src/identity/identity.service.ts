@@ -126,6 +126,12 @@ export class IdentityService {
     return status;
   }
 
+  /**
+   * The patient id here is often only what the request named (a body or
+   * query id that Identity then refused), so its row is written through
+   * recordRequestedPatient: an id that is no patient keeps the caller's own
+   * answer and its row, instead of a 503 (#258, 7432011384; review F4).
+   */
   private record(
     context: DataAccessContext,
     action: string,
@@ -134,7 +140,7 @@ export class IdentityService {
     purpose: PurposeOfUse,
     details: Readonly<Record<string, unknown>> = {},
   ): Promise<void> {
-    return this.audit.record({
+    return this.audit.recordRequestedPatient({
       correlationId: context.correlationId,
       actorType: 'staff',
       actorSubject: context.actor.subject,
