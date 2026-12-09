@@ -511,10 +511,47 @@ describe('own password and name (SX-6, 0171) as served', () => {
     it.each([
       ['no expected version', { name: 'Ada Bello' }], ['a version that is not a whole number', { name: 'Ada Bello', expectedVersion: '1' }],
       ['version 0', { name: 'Ada Bello', expectedVersion: 0 }], ['an email field', { name: 'Ada Bello', expectedVersion: 1, email: 'x@y.z' }],
-    ])('%s: 400 VALIDATION_FAILED', async (_label, body) => {
+      // Past bigint (Ola's N3): refused here, never a 22023-less 503 from the database.
+      ['a version past what JavaScript holds exactly', { name: 'Ada Bello', expectedVersion: 1e20 }],
+      ['a version one past the largest safe integer', { name: 'Ada Bello', expectedVersion: Number.MAX_SAFE_INTEGER + 1 }],
+    ])('%s: 400 VALIDATION_FAILED, nothing sent to the database', async (_label, body) => {
       const response = await changeName(signIn(), body);
       expect(response.status).toBe(400);
       expect(response.body.code).toBe('VALIDATION_FAILED');
+      expect(client.query).not.toHaveBeenCalledWith(CHANGE_OWN_DISPLAY_NAME_SQL, expect.anything());
+    });
+
+    it('the largest safe version reaches the database as it is', async () => {
+      const response = await changeName(signIn(), { name: 'Ada Bello', expectedVersion: Number.MAX_SAFE_INTEGER });
+      expect(response.status).not.toBe(400);
+      expect(client.query).toHaveBeenCalledWith(CHANGE_OWN_DISPLAY_NAME_SQL, ['Ada Bello', Number.MAX_SAFE_INTEGER, KEY,
+        expect.any(String), expect.anything(), null]);
+    });
+
+    it.each([
+      ['a decomposed accent', 'Ade\u0301 Bello', 'Ad\u00e9 Bello'],
+      ['a decomposed dot below and grave', 'Ọla\u0300 Bello'.normalize('NFD'), 'Ọlà Bello'.normalize('NFC')],
+    ])('a name with %s is sent in NFC', async (_label, typed, sent) => {
+      const response = await changeName(signIn(), { name: typed, expectedVersion: 1 });
+      expect(response.status).toBe(200);
+      expect(client.query).toHaveBeenCalledWith(CHANGE_OWN_DISPLAY_NAME_SQL, [sent, 1, KEY, expect.any(String),
+        expect.anything(), null]);
+    });
+
+    it.each([
+      ['a combining grapheme joiner (U+034F)', 'Bola\u034F Fictional'],
+      ['a variation selector (U+FE0F)', 'Ada\uFE0F Fictional'],
+      ['a variation selector past U+FFFF (U+E0100)', 'Ada\u{E0100} Fictional'],
+      ['a word made of marks alone', 'Ada \u0301\u0301'],
+      ['a word starting with a mark', 'Ada \u0301Bello'],
+      ['a Cyrillic letter in a Latin name', '\u0410da Fictional'],
+      ['Greek and Latin', 'Ada \u03A9mega'],
+    ])('%s: 400 STAFF_NAME_INVALID, before the database', async (_label, name) => {
+      const response = await changeName(signIn(), { name, expectedVersion: 1 });
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe('STAFF_NAME_INVALID');
+      expect(response.body.detail).toContain('in one alphabet');
+      expect(database.withTransaction).not.toHaveBeenCalled();
     });
 
     it('no Idempotency-Key: 400 IDEMPOTENCY_KEY_REQUIRED', async () => {

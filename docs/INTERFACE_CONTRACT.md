@@ -7244,8 +7244,11 @@ The item has the same fields as `GET registration-cases/:caseId` (with
 `fullName`, `dateOfBirth`, `createdAt`, `updatedAt`, `createdByMe`,
 `createdByMembershipId` (the membership at this facility that started the case,
 from `identity.registration_cases.created_by_membership_id`, 0011) and
-`createdByName`, that member's name by SX-9's rule: the login's display name,
-else the staff record's full name, trimmed, a blank name counting as unset;
+`createdByName`, that member's name as a record shows a staff member (rename
+B, the owner's decision of 7 December 2026): the staff record's full name (the
+registered name), or "<display name> (registered as <full name>)" when the
+login's display name differs from it (each trimmed and compared in NFC, a
+blank name counting as unset); the display name when the full name is unset;
 `null` once the login is deleted or when neither is set (a disabled or locked
 login is still named, as SX-9 names past staff). Only a name: no contact, account, role or
 licence of theirs is returned. The coordinator agreed it on #258 (25 Nov,
@@ -7399,6 +7402,13 @@ and `HID_STAFF_NAME_CHANGE_ENABLED`, as SX-8's
 `HID_STAFF_OPEN_PATIENT_ENABLED` is; that infra wiring is a separate change
 still to be made, so until it lands both stay off in AWS.
 
+Nothing waits on the owner for either setting. The owner answered the
+name-edit question on 7 December 2026 (hid-system#258: rename B and one
+alphabet), and this release carries both answers, so
+`STAFF_NAME_CHANGE_ENABLED` may go on once 0171 and this Identity ship.
+`STAFF_PASSWORD_CHANGE_ENABLED` may go on with the same release: a password
+sign-in that straddles a change is refused (below).
+
 With either setting on, Identity refuses to start unless its runtime may
 execute the 0171 functions that setting needs (the deploy then fails its
 health checks and the running tasks keep serving). Turn a setting on only
@@ -7459,6 +7469,15 @@ Idempotency-Key or anything else is read (`403 COOKIE_SESSION_REQUIRED`
    product site and authentication method; never past the sign-in's absolute
    end); the sign-in lockout is cleared; one audit row is written.
 
+A sign-in with the old password that was in flight when the change committed
+gets no session: a password sign-in carries the account's row and token
+versions from the statement its password was checked against, and the
+session is stored only if the account still holds both (else `401`, "Retry
+login"). A `POST /auth/refresh` already in flight with the presented
+session's refresh cookie when the change commits answers `401` and leaves the
+renewed sign-in alone (no refresh-token reuse is recorded); later ones fail
+as described below.
+
 Answer `200`, with the renewed sign-in's three cookies (as `POST
 /auth/refresh` sets them) and its `x-csrf-token` header; `Cache-Control:
 no-store`:
@@ -7488,21 +7507,32 @@ the change (they hold the old token version).
 ```
 
 `name` (at most 200 characters before trimming) and `expectedVersion` (a
-whole number of at least 1, SX-5's `profileVersion`) only, else
-`400 VALIDATION_FAILED`. The name, trimmed, must be a person's name by the
-invitee-name rule (`acceptableStaffPersonName`, `staff-names.ts`), else
-`400 STAFF_NAME_INVALID`. The database checks it again with the same rule
-(0171's `auth.staff_person_name_acceptable`: Unicode letters and every
+whole number from 1 to 9007199254740991, SX-5's `profileVersion`) only, else
+`400 VALIDATION_FAILED`. The name is trimmed and put in Unicode NFC, then must
+be a person's name by the chosen-name rule (`acceptableChosenStaffName`,
+`staff-names.ts`; Ola's S3 on #349 and the owner's one alphabet of
+7 December 2026), else `400 STAFF_NAME_INVALID`: 2 to 6 words, each a letter
+followed by letters and combining marks, joined by single spaces,
+apostrophes or hyphens; no invisible character (Unicode's default-ignorable
+code points: joiners, variation selectors, tags and the like); 2 to 80
+characters counted as JavaScript counts them; none of the reserved words;
+and every letter and mark in one script (a Cyrillic "А" in a Latin name is
+refused; Japanese kanji with kana, and Korean hanja with hangul, count as
+one, as Unicode's confusable detection counts them). The database checks it
+again (0171's `auth.staff_person_name_acceptable`: the same rule but the
+script, so it accepts a superset as a backstop; Unicode letters and every
 combining mark, so Arabic, Devanagari, Thai and Hebrew names with their
-marks pass as in Identity; 2 to 80 characters counted as JavaScript counts
-them). The one difference is the Unicode version of letters: a letter newer
-than the database server's ICU (Unicode 15.1 today) is refused there with
-the same `400 STAFF_NAME_INVALID`. Then, in one
+marks pass as in Identity). The other difference is the Unicode version of
+letters: a letter newer than the database server's ICU (Unicode 15.1 today)
+is refused there with the same `400 STAFF_NAME_INVALID`. Staff invitations
+take the invitee's name by the same chosen-name rule, also trimmed and put
+in NFC. Then, in one
 transaction: a replay of the key with the same name answers the profile as
 it is (`IDEMPOTENCY_KEY_REUSED`, `409`, for the same key with another name);
 `expectedVersion` must be the current profile version (else
-`412 VERSION_CONFLICT`, as Identity's other version checks); the current name
-is refused (`400 STAFF_NAME_UNCHANGED` "That's already your name."); a fourth
+`412 VERSION_CONFLICT`, as Identity's other version checks); the current name,
+trimmed and in NFC, is refused (`400 STAFF_NAME_UNCHANGED` "That's already
+your name."; a change of capitals is a change); a fourth
 change within 24 hours is refused (`429 STAFF_NAME_CHANGE_LIMITED`). Bearer
 callers may use it. Answer `200`: the SX-5 profile with the new `name` and
 `profileVersion`. If the change has committed but the profile read after it
@@ -7510,14 +7540,25 @@ fails, the answer is `503 DEPENDENCY_UNAVAILABLE` (the change stands; a
 retry with the same Idempotency-Key and name is answered as a replay, with
 the profile).
 
-The name is written to `auth.accounts.display_name` only. Read at view time,
-it changes what SX-5, the staff names list (SX-9), the facility staff list,
-accepted-by, reported-by and vouched-by names and the session's name show,
-including on records already written. The registered name
-(`identity.staff.full_name`, under which a licence was vouched) is never
-changed here, so order routes (the orderer's name is copied when sent), the
-patient's access log, share search and the outreach team keep showing it.
-Email, licence and roles are not editable here.
+The name is written to `auth.accounts.display_name` only (with the account's
+row version raised by one). It is the name the staff member uses: SX-5, the
+session's name, the staff names list's `name` (SX-9) and the facility staff
+list show it. The registered name (`identity.staff.full_name`, under which a
+licence was vouched) is never changed here. Records name staff by the
+registered name (rename B, the owner's decision of 7 December 2026): where a
+record names who accepted an order route, who reported or recorded a wrong
+patient or reviewed the report, who vouched for a licence and who sent an
+invitation (0171's B8: the lab and pharmacy correction lookups, support's
+wrong-patient reports, the facility staff list's vouched-by, support's
+facility staff list, the licences lists and the invitations list), and who
+started a registration case (`createdByName`), it shows the registered name,
+or "<display name> (registered as <registered name>)" when the two differ
+(each trimmed, compared in NFC); a login with no staff record (a platform
+administrator) by its display name as before. SX-9 answers the registered
+name beside the name (`registeredName`), so a screen naming a signer or
+starter by membership shows it the same way. Order routes copy the
+registered name when sent, and the patient's access log, share search and
+the outreach team read it. Email, licence and roles are not editable here.
 
 ### Errors
 
@@ -7526,7 +7567,7 @@ Email, licence and roles are not editable here.
 | 400 | `VALIDATION_FAILED` | One or more request fields are invalid. |
 | 400 | `PASSWORD_TOO_SHORT` | Use at least 12 characters. |
 | 400 | `PASSWORD_SAME_AS_CURRENT` | Choose a new password that is different from your current one. |
-| 400 | `STAFF_NAME_INVALID` | Enter your full name: 2 to 6 words of letters (2 to 80 characters in all), joined by single spaces, apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator or ministry. |
+| 400 | `STAFF_NAME_INVALID` | Enter your full name in one alphabet: 2 to 6 words of letters (2 to 80 characters in all), joined by single spaces, apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator or ministry. |
 | 400 | `STAFF_NAME_UNCHANGED` | That's already your name. |
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | Idempotency-Key must contain 16 to 128 URL-safe characters |
 | 401 | `AUTHENTICATION_REQUIRED` | Valid authentication is required |
@@ -7557,10 +7598,10 @@ words and 2 to 80 characters (not "2 to 80 letters");
 `STAFF_REAUTHENTICATION_LOCKED` and `PASSWORD_TOO_SHORT` are new codes;
 `PASSWORD_CHANGED_MEANWHILE`, `STAFF_NAME_UNCHANGED`,
 `STAFF_PROFILE_CHANGE_NOT_ALLOWED` and `COOKIE_SESSION_REQUIRED` are added; a
-password replay answers `200` without cookies; order screens show the
-registered name for the orderer (only accepted-by names follow the display
-name); and records already written show the new display name wherever it is
-read at view time. The email route is `notification-otp.client.ts` lines
+password replay answers `200` without cookies; and records already written
+keep the registered name, as the planned contract says, with the display
+name before it when the two differ (rename B, the owner's decision of
+7 December 2026). The email route is `notification-otp.client.ts` lines
 251-265.
 
 ### Audit
@@ -7585,16 +7626,25 @@ writes the sign-in lockout's `login_failed` session event, as a failed
 sign-in does. No patient is read.
 
 Tests: `services/ehr-api/test/database/own-password-and-name.integration.sql`
-(0171's tables and functions as the Identity runtime, rollback-only) and
+(0171's tables and functions as the Identity runtime, rollback-only; the
+record name, the licences list and support's facility staff list by rename
+B; the sign-in and refresh checks and SX-9's list as Identity sends them) and
 `own-password-and-name-migration.integration.sql` (the file itself: busy
-refusals, already applied, half states, pinned bodies, its locks);
+refusals, already applied, half states, pinned bodies and readers, its
+locks); rename B also in `order-routes-wrong-patient.integration.sql`,
+`order-routes-late-correction.integration.sql` and
+`registration-case-list.integration.sql`; `runtime-roles.integration.sql`
+fails a role bootstrap whose grants file lacks 0171's block;
 `services/identity-api/src/staff-profile/staff-profile-changes.http.spec.ts`
 (supertest through the real module, guard, middlewares, pipe and filter),
 `staff-profile-changes.service.spec.ts`, `staff-profile-changes-startup.spec.ts`,
 `staff-profile-changes-sql.spec.ts` (the suite runs Identity's statements
 verbatim; 0171's name rule has JavaScript's marks and reserved words),
-`staff-profile.spec.ts`, `src/auth/token-renewal.spec.ts` and
-`src/auth/own-password-local-auth.spec.ts`.
+`staff-profile.spec.ts`, `src/auth/token-renewal.spec.ts`,
+`src/auth/own-password-local-auth.spec.ts`, `src/auth/token.service.spec.ts`
+and `src/auth/local-auth.provider.spec.ts` (the sign-in and refresh races),
+`src/identity/staff-invitation.dto.spec.ts` (the chosen-name rule) and
+`src/staff-profile/facility-staff-names.spec.ts` (`registeredName`).
 
 ## SX-9. Saved lists: this facility's OCR jobs and staff names (no migration)
 
@@ -7661,8 +7711,9 @@ only the jobs the caller started at this facility. `limit` defaults to 25.
 {
   "facilityId": "uuid",
   "staff": [
-    { "membershipId": "uuid", "name": "Bola Fictional", "current": true },
-    { "membershipId": "uuid", "name": null, "current": false }
+    { "membershipId": "uuid", "name": "Bola Fictional", "registeredName": "Bola Fictional", "current": true },
+    { "membershipId": "uuid", "name": "Chi Fictional", "registeredName": "Chidinma Fictional", "current": true },
+    { "membershipId": "uuid", "name": null, "registeredName": null, "current": false }
   ],
   "complete": true
 }
@@ -7673,6 +7724,12 @@ only the jobs the caller started at this facility. `limit` defaults to 25.
   first, then by name. `current` is `false` once the membership, the staff
   record or the login has ended. `name` is `null` for a login that was
   deleted; the screen shows "Former staff member".
+- `name` is the name the member uses (the login's display name, else the
+  staff record's full name). `registeredName` is the staff record's full name
+  (trimmed; `null` when blank or once the login is deleted). A record names
+  the member by `registeredName`, or "<name> (registered as
+  <registeredName>)" when the two differ (rename B, the owner's decision of
+  7 December 2026; SX-6).
 - Only names are answered: no email, role, licence or account id.
 - Without `membershipIds`, at most 500 names; `complete` is `false` when
   there are more, and the screen then asks for the ids on its page with

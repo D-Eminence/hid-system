@@ -1,4 +1,4 @@
-import { IsInt, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { IsInt, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 /**
  * POST /identity/me/password (SX-6). Both fields are checked here only for
@@ -20,8 +20,9 @@ export class ChangeOwnPasswordDto {
 
 /**
  * POST /identity/me/staff-profile (SX-6): the name (checked by the route
- * against the invitee-name rule, 400 STAFF_NAME_INVALID) and the profile
- * version SX-5 answered.
+ * against the chosen-name rule, 400 STAFF_NAME_INVALID) and the profile
+ * version SX-5 answered: a whole number JavaScript holds exactly, so a value
+ * past bigint never reaches the database (400 VALIDATION_FAILED).
  */
 export class ChangeOwnNameDto {
   @IsString()
@@ -30,5 +31,6 @@ export class ChangeOwnNameDto {
 
   @IsInt()
   @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
   expectedVersion!: number;
 }

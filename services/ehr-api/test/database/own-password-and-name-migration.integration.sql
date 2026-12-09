@@ -14,18 +14,27 @@
 --      hid-system#306), and nothing is applied;
 --   2. a second run answers "already applied" (55000) and changes nothing;
 --      "already applied" needs the reviewed bodies: with any one of 0171's
---      four functions changed, the run answers "not in the reviewed state";
---   3. 0171 taken away for this transaction: a half state (one of its tables
---      there, or one function), a changed pinned body (each of the seven
---      0171 calls: 0001's platform.current_actor_subject,
+--      five functions or six readers changed, the run answers "not in the
+--      reviewed state";
+--   3. 0171 taken away for this transaction (its tables and functions
+--      dropped, the six readers put back as release K left them, from
+--      ../fixtures/0171-readers-before.sql, with check_function_bodies off so
+--      that putting them back takes no table lock): a half state (one of its
+--      tables there, one function, the record name alone, or one reader
+--      already replaced), a changed pinned body (each of the seven 0171
+--      calls: 0001's platform.current_actor_subject,
 --      platform.current_correlation_id and platform.reject_mutation, 0008's
 --      auth.account_id_for_subject, 0096's auth.protect_deleted_account,
 --      0098's identity.sealed_demo_account and 0123's
---      identity.sealed_qa_account) and a missing column refuse with 55000 and
---      apply nothing; then 0171 applies: two tables, four functions, owned by
---      auth.accounts' owner even when run by another role; it takes no lock
---      beyond its header's (SHARE ROW EXCLUSIVE on auth.accounts) and holds
---      that one; then "already applied" again.
+--      identity.sealed_qa_account), a reader neither as release K left it nor
+--      as 0171 makes it, a missing column and staff records no longer one per
+--      account refuse with 55000 and apply nothing; then 0171 applies: two
+--      tables, five functions and the six readers replaced, owned by
+--      auth.accounts' owner even when run by another role, each reader
+--      keeping its oid, owner, grants and comment; it takes no lock beyond
+--      its header's (SHARE ROW EXCLUSIVE on auth.accounts, ACCESS SHARE on
+--      the four tables the one SQL reader names) and holds them; then
+--      "already applied" again.
 -- Fictional values only.
 set plpgsql.variable_conflict = error;
 
@@ -80,14 +89,30 @@ begin
   execute left(definition, -11) || E'-- changed for this case\n$function$';
 end
 $$;
--- What the file makes, in one line.
+-- B8's six readers.
+create function pg_temp.readers() returns setof oid language sql stable as $$
+  select unnest(array['ehr.find_correctable_order_routes(text,text)'::regprocedure,
+    'identity.admin_list_wrong_patient_reports(text,uuid)'::regprocedure, 'identity.list_facility_staff()'::regprocedure,
+    'identity.admin_list_facility_staff(uuid)'::regprocedure, 'identity.staff_role_licences(uuid)'::regprocedure,
+    'identity.list_facility_staff_invitations()'::regprocedure])::oid;
+$$;
+-- Everything about the six readers but their bodies: oid, owner, grants, comment, kind and settings.
+create function pg_temp.readers_kept() returns text language sql stable as $$
+  select string_agg(format('%s|%s|%s|%s|%s|%s|%s|%s', proc.oid, pg_get_userbyid(proc.proowner), proc.proacl,
+           obj_description(proc.oid, 'pg_proc'), proc.prosecdef, proc.provolatile, proc.proconfig,
+           pg_get_function_result(proc.oid)), ';' order by proc.oid)
+    from pg_proc proc where proc.oid in (select pg_temp.readers());
+$$;
+-- What the file makes, in one line: its tables, its functions and the readers that name staff through B7.
 create function pg_temp.made0171() returns text language sql as $$
   select (select count(*) from pg_class where oid in (to_regclass('auth.staff_name_changes'),
             to_regclass('auth.password_change_requests')))
-      || ' tables, ' || (select count(*) from pg_proc where pronamespace = 'auth'::regnamespace
+      || ' tables, ' || (select count(*) from pg_proc where (pronamespace = 'auth'::regnamespace
                           and proname in ('staff_person_name_acceptable', 'change_own_password',
                                           'change_own_display_name', 'own_profile_version'))
-      || ' functions';
+                          or (pronamespace = 'identity'::regnamespace and proname = 'staff_record_name'))
+      || ' functions, ' || (select count(*) from pg_proc where oid in (select pg_temp.readers()) and prosrc ~ 'staff_record_name')
+      || ' readers';
 $$;
 
 -- 1. Busy refusals.
@@ -140,11 +165,13 @@ select setval('pg_temp.m205_passed', coalesce(nullif(current_setting('m205.passe
   as counted \gset
 
 -- 2. A second run.
-select pg_temp.expect('2a 0171 is applied here', '2 tables, 4 functions', pg_temp.made0171());
+select pg_temp.expect('2a 0171 is applied here', '2 tables, 5 functions, 6 readers', pg_temp.made0171());
 :run0171
-select pg_temp.expect('2b 0171 again: already applied, nothing changed', '55000 0171: already applied | 2 tables, 4 functions',
+select pg_temp.expect('2b 0171 again: already applied, nothing changed',
+  '55000 0171: already applied | 2 tables, 5 functions, 6 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
--- "Already applied" needs the reviewed bodies: with one of the four changed, the run refuses as a half state.
+-- "Already applied" needs the reviewed bodies: with one of the five or a reader changed, the run refuses as a half
+-- state.
 savepoint s205_bodies;
 select pg_temp.change_body('auth.staff_person_name_acceptable(text)');
 :run0171
@@ -168,6 +195,18 @@ select pg_temp.change_body('auth.own_profile_version()');
 :run0171
 rollback to savepoint s205_bodies;
 select pg_temp.expect('2c the profile version''s body changed: not already applied, refused',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.change_body('identity.staff_record_name(text, text)');
+:run0171
+rollback to savepoint s205_bodies;
+select pg_temp.expect('2c the record name''s body changed: not already applied, refused',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.change_body('identity.list_facility_staff_invitations()');
+:run0171
+rollback to savepoint s205_bodies;
+select pg_temp.expect('2c a reader''s body changed: not already applied, refused',
   '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 release savepoint s205_bodies;
@@ -194,107 +233,144 @@ create temporary table existing_tables as
      and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%'
      and relation.oid not in (to_regclass('auth.staff_name_changes'), to_regclass('auth.password_change_requests'));
 
--- 3. 0171 taken away for this transaction.
+-- 3. 0171 taken away for this transaction. One reader as 0171 makes it is kept for 3b, the readers' attributes for 3k.
+select pg_get_functiondef('identity.list_facility_staff_invitations()'::regprocedure) || ';' as m205_reader_after \gset
 drop function auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
   auth.change_own_display_name(text, bigint, text, uuid, inet, text), auth.own_profile_version(),
-  auth.staff_person_name_acceptable(text);
+  auth.staff_person_name_acceptable(text), identity.staff_record_name(text, text);
 drop table auth.staff_name_changes, auth.password_change_requests;
-select pg_temp.expect('3a the state before 0171, for this transaction', '0 tables, 0 functions', pg_temp.made0171());
+set local check_function_bodies = off;
+\ir ../fixtures/0171-readers-before.sql
+set local check_function_bodies = on;
+select pg_temp.readers_kept() as m205_readers_kept \gset
+select pg_temp.expect('3a the state before 0171, for this transaction', '0 tables, 0 functions, 0 readers',
+  pg_temp.made0171());
 
 savepoint s205;
 create table auth.staff_name_changes (id integer);
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3b a half state (one of its tables there) is refused, nothing applied',
-  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 create function auth.own_profile_version() returns bigint language sql as 'select 1::bigint';
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3c a half state (one function, another body) is refused, nothing applied',
-  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions, 0 readers',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
+create function identity.staff_record_name(text, text) returns text language sql as 'select $1';
+:run0171
+rollback to savepoint s205;
+select pg_temp.expect('3c a half state (the record name alone) is refused, nothing applied',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions, 0 readers',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
+:m205_reader_after
+:run0171
+rollback to savepoint s205;
+select pg_temp.expect('3c a half state (one reader already as 0171 makes it) is refused, nothing applied',
+  '55000 0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied | 0 tables, 0 functions, 0 readers',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
+select pg_temp.change_body('identity.list_facility_staff()');
+:run0171
+rollback to savepoint s205;
+select pg_temp.expect('3d a reader neither as release K left it nor as 0171 makes it is refused, nothing applied',
+  '55000 0171: these readers are not as release K left them: identity.list_facility_staff() | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 -- Each of the seven bodies 0171's functions call, changed in turn.
 select pg_temp.change_body('platform.current_actor_subject()');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0001''s platform.current_actor_subject) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: platform.current_actor_subject() | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: platform.current_actor_subject() | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('platform.current_correlation_id()');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0001''s platform.current_correlation_id) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: platform.current_correlation_id() | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: platform.current_correlation_id() | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('platform.reject_mutation()');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0001''s platform.reject_mutation) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: platform.reject_mutation() | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: platform.reject_mutation() | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('auth.account_id_for_subject(text)');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0008''s auth.account_id_for_subject) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: auth.account_id_for_subject(text) | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: auth.account_id_for_subject(text) | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('auth.protect_deleted_account()');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0096''s auth.protect_deleted_account) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: auth.protect_deleted_account() | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: auth.protect_deleted_account() | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('identity.sealed_demo_account(uuid)');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0098''s identity.sealed_demo_account) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: identity.sealed_demo_account(uuid) | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: identity.sealed_demo_account(uuid) | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 select pg_temp.change_body('identity.sealed_qa_account(uuid)');
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3d a body it calls changed (0123''s identity.sealed_qa_account) is refused, nothing applied',
-  '55000 0171: these bodies are not as 0001-0153 left them: identity.sealed_qa_account(uuid) | 0 tables, 0 functions',
+  '55000 0171: these bodies are not as 0001-0153 left them: identity.sealed_qa_account(uuid) | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 alter table auth.sessions rename column access_jti to access_token_id;
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3e a column it uses missing (auth.sessions.access_jti) is refused, nothing applied',
-  '55000 0171: the objects it uses are not there (0002''s accounts and sessions, 0003''s audit, 0096''s deleted-account '
-  || 'trigger, the ICU collation und-x-icu): auth.sessions.access_jti | 0 tables, 0 functions',
+  '55000 0171: the objects it uses are not there (0002''s accounts, sessions and staff records with one per account, '
+  || '0003''s audit, 0096''s deleted-account trigger, the ICU collation und-x-icu): auth.sessions.access_jti | 0 tables, '
+  || '0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 alter table auth.accounts disable trigger accounts_deleted_terminal;
 :run0171
 rollback to savepoint s205;
 select pg_temp.expect('3f 0096''s deleted-account trigger disabled: refused, nothing applied',
-  '55000 0171: the objects it uses are not there (0002''s accounts and sessions, 0003''s audit, 0096''s deleted-account '
-  || 'trigger, the ICU collation und-x-icu) | 0 tables, 0 functions',
+  '55000 0171: the objects it uses are not there (0002''s accounts, sessions and staff records with one per account, '
+  || '0003''s audit, 0096''s deleted-account trigger, the ICU collation und-x-icu) | 0 tables, 0 functions, 0 readers',
+  pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
+alter table identity.staff drop constraint staff_account_id_key;
+:run0171
+rollback to savepoint s205;
+select pg_temp.expect('3f staff records no longer one per account: refused, nothing applied',
+  '55000 0171: the objects it uses are not there (0002''s accounts, sessions and staff records with one per account, '
+  || '0003''s audit, 0096''s deleted-account trigger, the ICU collation und-x-icu) | 0 tables, 0 functions, 0 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
 
 delete from locks_seen;
 select pg_temp.record_locks('before');
 :run0171
 select pg_temp.record_locks('after');
-select pg_temp.expect('3g 0171 applies: two tables, four functions', 'applied | 2 tables, 4 functions',
+select pg_temp.expect('3g 0171 applies: two tables, five functions, six readers', 'applied | 2 tables, 5 functions, 6 readers',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0171());
--- Every lock it adds on an existing table is on auth.accounts: the header's SHARE ROW EXCLUSIVE, and the ACCESS SHARE
--- that reading it (the preconditions' catalog joins, the foreign keys' creation) takes under it.
-select pg_temp.expect('3h it locks no existing table but auth.accounts, at SHARE ROW EXCLUSIVE at most',
-  'auth.accounts AccessShareLock, auth.accounts ShareRowExclusiveLock',
+-- The locks it adds on existing tables: the header's SHARE ROW EXCLUSIVE on auth.accounts and the ACCESS SHARE that
+-- reading it takes under it, and ACCESS SHARE on the four tables the one SQL reader (identity.staff_role_licences)
+-- names besides auth.accounts.
+select pg_temp.expect('3h it locks no existing table beyond its header''s, at SHARE ROW EXCLUSIVE at most',
+  'auth.account_roles AccessShareLock, auth.accounts AccessShareLock, auth.accounts ShareRowExclusiveLock, '
+  || 'identity.staff AccessShareLock, identity.staff_facility_memberships AccessShareLock, '
+  || 'identity.staff_licence_attestations AccessShareLock',
   (select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
      from (select after_run.table_name, after_run.mode from locks_seen after_run, existing_tables existing
             where after_run.label = 'after' and after_run.table_name::regclass = any (existing.tables)
            except
            select before_run.table_name, before_run.mode from locks_seen before_run where before_run.label = 'before') added));
-select pg_temp.expect('3i its objects are auth.accounts'' owner''s, whoever ran it', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass) || ' x6',
+select pg_temp.expect('3i its objects are auth.accounts'' owner''s, whoever ran it', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass) || ' x7',
   (select string_agg(distinct owner, ',') || ' x' || count(*) from (
      select pg_get_userbyid(relowner) as owner from pg_class
       where oid in ('auth.staff_name_changes'::regclass, 'auth.password_change_requests'::regclass)
      union all
-     select pg_get_userbyid(proowner) from pg_proc where pronamespace = 'auth'::regnamespace
+     select pg_get_userbyid(proowner) from pg_proc where (pronamespace = 'auth'::regnamespace
         and proname in ('staff_person_name_acceptable', 'change_own_password', 'change_own_display_name',
-                        'own_profile_version')) owners));
+                        'own_profile_version')) or oid = 'identity.staff_record_name(text,text)'::regprocedure) owners));
+select pg_temp.expect('3k each reader keeps its oid, owner, grants, comment and settings', :'m205_readers_kept',
+  pg_temp.readers_kept());
 :run0171
 select pg_temp.expect('3j and it answers already applied again', '55000 0171: already applied',
   pg_temp.answer('0171', :'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));

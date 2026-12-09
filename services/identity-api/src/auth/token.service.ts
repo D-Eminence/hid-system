@@ -69,6 +69,28 @@ export class CredentialsChangedDuringSignIn extends UnauthorizedException {
   }
 }
 
+/**
+ * A password sign-in's account, still as the password was checked against it
+ * (CredentialIdentity.verifiedAccount): read in the transaction that stores
+ * the session, just before it. No row: the sign-in is refused. Not FOR SHARE:
+ * the Identity runtime may only read auth.accounts, and no lock is needed,
+ * because the session carries the token version that was verified, so a
+ * change committing after this read (which raises the token version) ends
+ * it at once through every request's session check.
+ */
+export const SIGN_IN_ACCOUNT_UNCHANGED_SQL = `select 1 from auth.accounts account
+  where account.id = $1::uuid and account.row_version = $2::bigint and account.token_version = $3::bigint`;
+
+/**
+ * Whether a session that lost its rotation race was ended by a change of the
+ * account's credentials (SX-6's password change, a reset, a suspension: each
+ * raises the token version) rather than by another refresh of the same token.
+ */
+export const REFRESH_CREDENTIALS_CHANGED_SQL = `select account.token_version <> session.account_token_version as changed
+  from auth.sessions session
+  join auth.accounts account on account.id = session.account_id
+ where session.id = $1::uuid`;
+
 export interface SessionEventMetadata {
   correlationId: string;
   sourceIp?: string;
@@ -216,10 +238,18 @@ export class TokenService {
     if (singleSignOn?.accountTokenVersion !== undefined && tokenVersion !== singleSignOn.accountTokenVersion) {
       throw new CredentialsChangedDuringSignIn();
     }
+    // A password sign-in: the session carries the token version the password was checked under, or none is made.
+    const verified = identity.verifiedAccount;
+    if (verified && tokenVersion !== verified.tokenVersion) throw new CredentialsChangedDuringSignIn();
     const accessToken = await this.signAccessToken(actor, sessionId, accessJti, tokenVersion, csrfToken, expiresAt,
       sessionProduct);
 
     await this.database.withSystemTransaction(event.correlationId, async (client) => {
+      if (verified) {
+        const unchanged = await client.query(SIGN_IN_ACCOUNT_UNCHANGED_SQL,
+          [actor.accountId, verified.rowVersion, verified.tokenVersion]);
+        if (unchanged.rowCount !== 1) throw new CredentialsChangedDuringSignIn();
+      }
       if (identity.passwordUpgrade) {
         const upgraded = await client.query<{ upgraded: boolean }>(
           `select auth.upgrade_legacy_password($1, $2, $3, $4) as upgraded`,
@@ -407,6 +437,18 @@ export class TokenService {
       });
     } catch (error) {
       if (!(error instanceof RefreshRotationConflict)) throw error;
+      // Lost to a change of the account's credentials (SX-6's password change renews the presented sign-in in this
+      // family): the sign-in has ended, as a later refresh would be told; the family and its renewed session are left
+      // alone and no reuse is recorded (Ola's N4 on #349).
+      if (await this.credentialsChanged(oldSession.id)) {
+        await this.database.withSystemTransaction(event.correlationId, async (client) => {
+          await this.insertSessionEvent(client, {
+            eventType: 'refresh', outcome: 'denied', accountId: oldSession.account_id, sessionId: oldSession.id, event,
+            details: { reason: 'credentials_changed', session_kind: oldSession.session_kind ?? 'staff' },
+          });
+        });
+        throw new UnauthorizedException('Refresh session ended');
+      }
       await this.revokeReusedFamily(oldSession, event);
       throw new UnauthorizedException('Concurrent refresh token reuse detected');
     }
@@ -821,6 +863,11 @@ export class TokenService {
       [claims.sid, claims.sub, claims.jti, claims.token_version, this.databaseMethod(claims.auth_method), claims.actor_kind ?? 'staff', claims.patient_id ?? null],
     );
     if (result.rowCount !== 1) throw new UnauthorizedException('Session is no longer active');
+  }
+
+  private async credentialsChanged(sessionId: string): Promise<boolean> {
+    const result = await this.database.query<{ changed: boolean }>(REFRESH_CREDENTIALS_CHANGED_SQL, [sessionId]);
+    return result.rows[0]?.changed === true;
   }
 
   private async accountTokenVersion(accountId: string): Promise<number> {

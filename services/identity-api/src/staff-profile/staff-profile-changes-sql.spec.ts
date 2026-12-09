@@ -1,17 +1,22 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { acceptableStaffPersonName, hasReservedWord } from '../identity/staff-names';
+import { acceptableChosenStaffName, hasReservedWord, staffNameShapeAcceptable } from '../identity/staff-names';
 import {
   CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
   OWN_PASSWORD_REPLAY_SQL, OWN_PROFILE_STARTUP_SQL, OWN_PROFILE_VERSION_SQL,
 } from './staff-profile-changes';
+import { REFRESH_CREDENTIALS_CHANGED_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL } from '../auth/token.service';
+import { FACILITY_STAFF_NAMES_SQL } from './facility-staff-names.service';
 
 // SX-6 (0171). The database suite (services/ehr-api/test/database/own-password-and-name.integration.sql, section 6)
-// runs Identity's own statements against a real 0171 schema as the Identity API runtime; this holds it to their
-// exact text, in order, so a change here that the suite has not run fails. And 0171's name rule
-// (auth.staff_person_name_acceptable) is held to identity-api's acceptableStaffPersonName: the same combining marks
-// (\p{M}), the same reserved words, the same answers for the suite's names. Fictional names only.
+// runs Identity's own statements against a real 0171 schema as the Identity API runtime (SX-6's, TokenService's
+// sign-in and refresh checks of Ola's S4 and N4, and SX-9's staff names list with the registered name of rename B);
+// this holds it to their exact text, in order, so a change here that the suite has not run fails. And 0171's name rule
+// (auth.staff_person_name_acceptable) is held to identity-api's staffNameShapeAcceptable: the same combining marks
+// (\p{M}), the same invisible code points (\p{Default_Ignorable_Code_Point}), NFC, each word starting with a letter,
+// the same reserved words, the same answers for the suite's names. identity-api's one-script rule
+// (acceptableChosenStaffName) is its own: the database accepts a superset, as a backstop. Fictional names only.
 
 const SUITE = readFileSync(join(__dirname, '../../../ehr-api/test/database/own-password-and-name.integration.sql'), 'utf8');
 const MIGRATION = readFileSync(join(__dirname, '../../../ehr-api/database/migrations/0171_own_password_and_name.sql'),
@@ -22,8 +27,9 @@ describe('the 0171 database suite runs Identity\'s SX-6 statements verbatim', ()
   it('section 6 executes each statement, in this order, with the same text', () => {
     const executed = [...SUITE.matchAll(/execute \$sql\$([\s\S]*?)\$sql\$/g)].map(([, body]) => normalized(body!));
     expect(executed).toEqual([
-      OWN_PROFILE_STARTUP_SQL, OWN_PASSWORD_ACCOUNT_SQL, CHANGE_OWN_PASSWORD_SQL, OWN_PASSWORD_REPLAY_SQL,
-      CLEAR_LOGIN_ATTEMPTS_SQL, CHANGE_OWN_DISPLAY_NAME_SQL, OWN_PROFILE_VERSION_SQL,
+      OWN_PROFILE_STARTUP_SQL, OWN_PASSWORD_ACCOUNT_SQL, SIGN_IN_ACCOUNT_UNCHANGED_SQL, CHANGE_OWN_PASSWORD_SQL,
+      OWN_PASSWORD_REPLAY_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, CHANGE_OWN_DISPLAY_NAME_SQL, OWN_PROFILE_VERSION_SQL,
+      REFRESH_CREDENTIALS_CHANGED_SQL, FACILITY_STAFF_NAMES_SQL,
     ].map(normalized));
   });
 
@@ -42,9 +48,11 @@ const NAME_RULE = (() => {
   return MIGRATION.slice(start, MIGRATION.indexOf('$fn$;', start));
 })();
 
-/** The code points of the combining-mark ranges B3 writes out (its E'...' pieces after the \p{M} comment). */
-function nameRuleMarks(): Set<number> {
-  const pieces = NAME_RULE.slice(NAME_RULE.indexOf('Every combining mark'));
+/** The code points of the ranges B3 writes out in its E'...' pieces between two of its comments. */
+function nameRuleRanges(from: string, to?: string): Set<number> {
+  const start = NAME_RULE.indexOf(from);
+  expect(start).toBeGreaterThan(0);
+  const pieces = NAME_RULE.slice(start, to === undefined ? undefined : NAME_RULE.indexOf(to, start));
   const text = [...pieces.matchAll(/E'([^']*)'/g)].map(([, piece]) => piece).join('');
   const marks = new Set<number>();
   for (const [, from, to] of text.matchAll(/(\\u[0-9A-F]{4}|\\U[0-9A-F]{8})(?:-(\\u[0-9A-F]{4}|\\U[0-9A-F]{8}))?/g)) {
@@ -55,19 +63,40 @@ function nameRuleMarks(): Set<number> {
   return marks;
 }
 
+const nameRuleMarks = () => nameRuleRanges('Every combining mark');
+
+/** Every code point (no surrogates) a JavaScript property escape matches. */
+function javascriptSet(pattern: RegExp): Set<number> {
+  const found = new Set<number>();
+  for (let code = 0; code <= 0x10ffff; code += 1) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    if (pattern.test(String.fromCodePoint(code))) found.add(code);
+  }
+  return found;
+}
+
 describe('0171\'s name rule accepts the names identity-api accepts', () => {
   it('its combining marks are exactly JavaScript\'s \\p{M} (Unicode 17.0)', () => {
     const marks = nameRuleMarks();
     expect(marks.size).toBeGreaterThan(2_000);
-    const javascript = new Set<number>();
-    for (let code = 0; code <= 0x10ffff; code += 1) {
-      if (code >= 0xd800 && code <= 0xdfff) continue;
-      if (/\p{M}/u.test(String.fromCodePoint(code))) javascript.add(code);
-    }
+    const javascript = javascriptSet(/\p{M}/u);
     // Every range in the file is a mark in JavaScript.
     expect([...marks].filter((code) => !javascript.has(code))).toEqual([]);
     // With the Unicode version the ranges were written from, they are all of them (a newer Node may know more).
     if (process.versions.unicode === '17.0') expect([...javascript].filter((code) => !marks.has(code))).toEqual([]);
+  });
+
+  it('its invisible code points are exactly JavaScript\'s \\p{Default_Ignorable_Code_Point} (Unicode 17.0)', () => {
+    const ignorable = nameRuleRanges('No default-ignorable code point', 'Each word a letter');
+    expect(ignorable.size).toBeGreaterThan(4_000);
+    const javascript = javascriptSet(/\p{Default_Ignorable_Code_Point}/u);
+    expect([...ignorable].filter((code) => !javascript.has(code))).toEqual([]);
+    if (process.versions.unicode === '17.0') expect([...javascript].filter((code) => !ignorable.has(code))).toEqual([]);
+  });
+
+  it('it asks for NFC and for every word to start with a letter, as staffNameShapeAcceptable does', () => {
+    expect(NAME_RULE).toContain('and candidate is nfc normalized');
+    expect(NAME_RULE).toContain("'^[[:alpha:]][[:alpha:]' || marks.ranges || ']*([ ''-][[:alpha:]][[:alpha:]' || marks.ranges || ']*){1,5}$'");
   });
 
   it('its reserved words are staff-names.ts\'s', () => {
@@ -91,7 +120,18 @@ describe('0171\'s name rule accepts the names identity-api accepts', () => {
     [`${'\u{10428}'.repeat(20)} ${'\u{10428}'.repeat(19)}`, true], [`${'\u{10428}'.repeat(20)} ${'\u{10428}'.repeat(20)}`, false],
     ['Ada Fictional-Bello', true], ['Dr. Ada Bello', false], ['Ada Health ID', false],
   ])('%p: %p in JavaScript, as the suite expects of the database', (name, expected) => {
-    expect(acceptableStaffPersonName(name)).toBe(expected);
+    expect(staffNameShapeAcceptable(name)).toBe(expected);
+  });
+
+  // Ola's S3 cases (the suite's section 3 has each with the same answer) and the one-script rule identity-api adds.
+  it.each([
+    ['Ada\u034F Fictional', false, false], ['Ada\uFE0F Fictional', false, false], ['Ada\u{E0100} Fictional', false, false],
+    ['Ada \u0301\u0301', false, false], ['Ada \u0301Bello', false, false], ['Ade\u0301 Bello', false, false],
+    ['Ad\u00e9 Bello', true, true], ['\u0410da Fictional', true, false], ['Ada \u03A9mega', true, false],
+    ['Иван Петров', true, true], ['山田 はなこ', true, true], ['Adaࢗ Bello', true, false],
+  ])('%p: the database\'s shape %p, identity-api\'s chosen name %p', (name, shape, chosen) => {
+    expect(staffNameShapeAcceptable(name)).toBe(shape);
+    expect(acceptableChosenStaffName(name)).toBe(chosen);
   });
 });
 

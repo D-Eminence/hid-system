@@ -4,16 +4,22 @@
 -- (0001-0153, live) as provisional 0205; numbered 0171 for release J
 -- (#258, 4 Dec): after lane D's 0165-0169 and #397's 0170, before ID-8a,
 -- ID-8b and CHW-1 (0172-0174). This file uses only objects of 0001, 0002,
--- 0003, 0008, 0096, 0098 and 0123 (step 1 below names each), and nothing
--- 0154-0170 create or change, so it applies on 0001-0170 alike. The declaration in config/production-schema-compatibility.json
+-- 0003, 0008, 0086, 0090, 0096, 0098, 0123 and 0139 (step 1 below names
+-- each), and nothing 0154-0170 create or change, so it applies on 0001-0170
+-- alike. The declaration in config/production-schema-compatibility.json
 -- stays unsigned until the owner signs this file.
 --
--- Decisions taken at Rahman's recommended defaults (design note on
--- hid-system#258), not yet answered by the owner; each is one place below:
---   - A name edit changes auth.accounts.display_name only. identity.staff
---     .full_name, the registered name a licence was vouched under, is never
---     changed here (order routes, the patient's access log, share search and
---     the outreach team keep reading it).
+-- The owner's decision of 7 December 2026 (rename B and one alphabet;
+-- hid-system#258): records show the registered name. A name edit changes
+-- auth.accounts.display_name only. identity.staff.full_name, the registered
+-- name a licence was vouched under, is never changed here (order routes, the
+-- patient's access log, share search and the outreach team keep reading it).
+-- Where a record names the staff member who accepted, reported, recorded,
+-- reviewed, vouched for a licence or invited, it shows the registered name,
+-- or "<display name> (registered as <registered name>)" when the two differ
+-- (B7, B8). identity-api also refuses a self-chosen name that mixes scripts.
+-- The other decisions stand at Rahman's recommended defaults (design note on
+-- hid-system#258); each is one place below:
 --   - Sealed QA and sealed demo logins (accounts listed in
 --     identity.sealed_qa_members or identity.sealed_demo_members, read through
 --     0123's identity.sealed_qa_account and 0098's
@@ -48,12 +54,14 @@
 --    and delete and a statement trigger refuses truncate, even for the owner,
 --    through 0001's platform.reject_mutation (md5-pinned below).
 -- B3 auth.staff_person_name_acceptable(text)   IMMUTABLE SQL, no role may
---    execute it: identity-api's acceptableStaffPersonName (staff-names.ts) in
---    SQL, accepting the same names: 2 to 6 words of letters and combining
---    marks joined by a single space, apostrophe or hyphen; 2 to 80
---    characters as JavaScript counts them (UTF-16 code units: a character
---    past U+FFFF counts twice); none of the words healthid, hid, support,
---    admin, administrator, ministry or "health id". Letters are ICU's
+--    execute it: identity-api's staffNameShapeAcceptable (staff-names.ts) in
+--    SQL, the chosen-name rule less its one script: 2 to 6 words, each a
+--    letter followed by letters and combining marks, joined by a single
+--    space, apostrophe or hyphen; in NFC; no default-ignorable (invisible)
+--    code point; 2 to 80 characters as JavaScript counts them (UTF-16 code
+--    units: a character past U+FFFF counts twice); none of the words
+--    healthid, hid, support, admin, administrator, ministry or "health id".
+--    Letters are ICU's
 --    (collation "und-x-icu": [[:alpha:]] is then Unicode's general category
 --    L, as \p{L}, whatever the database's own collation). The combining
 --    marks are every code point of general category M (Mn, Mc and Me),
@@ -63,9 +71,15 @@
 --    holds the ranges to \p{M}). The one difference left is the Unicode
 --    version of letters: a letter newer than the server's ICU (74, Unicode
 --    15.1, on PostgreSQL 16 here) is no letter in the database, so such a
---    name passes identity-api and is refused here (STAFF_NAME_INVALID).
---    identity-api checks the JavaScript rule first; this is the database's
---    own backstop (no other check holds auth.accounts.display_name today).
+--    name passes identity-api and is refused here (STAFF_NAME_INVALID). The
+--    default-ignorable code points are written out as ranges too
+--    (JavaScript's \p{Default_Ignorable_Code_Point} in Unicode 17.0, held
+--    to it by the same spec). identity-api's acceptableChosenStaffName also
+--    refuses a name whose letters and marks belong to more than one script
+--    (the owner's one alphabet), so the database accepts a superset of
+--    identity-api's names. identity-api checks its rule first; this is the
+--    database's own backstop (no other check holds
+--    auth.accounts.display_name today).
 -- B4 auth.change_own_password(...)  SECURITY DEFINER. Node has verified the
 --    current password (argon2 is not in the database) and hashed the new one;
 --    this function, in the request's one transaction:
@@ -116,19 +130,52 @@
 --    (trimmed) must pass B3 (STAFF_NAME_INVALID); a replay of the key with
 --    the same name answers the current state (replayed true), with another
 --    name IDEMPOTENCY_KEY_REUSED; the expected version must be the current
---    profile version (VERSION_CONFLICT); the account's current name is
---    refused (STAFF_NAME_UNCHANGED); a fourth change within 24 hours is
---    refused (STAFF_NAME_CHANGE_LIMITED). Then display_name and updated_at,
---    one B1 row, and one audit row auth.staff-profile.update (resource
---    'session', no facility) with previousName, newName and profileVersion.
+--    profile version (VERSION_CONFLICT); the account's current name, trimmed
+--    and in NFC, is refused (STAFF_NAME_UNCHANGED; a change of capitals is a
+--    change); a fourth change within 24 hours is refused
+--    (STAFF_NAME_CHANGE_LIMITED). Then display_name, updated_at and
+--    row_version + 1, one B1 row, and one audit row auth.staff-profile.update
+--    (resource 'session', no facility) with previousName, newName and
+--    profileVersion.
 -- B6 auth.own_profile_version()  STABLE SQL, SECURITY DEFINER: the profile
 --    version of the session's own account (B1), for SX-5's read; null with no
 --    active account in the session.
+-- B7 identity.staff_record_name(text, text)  IMMUTABLE SQL, no role may
+--    execute it: the name a record shows for a staff member, from the
+--    account's display name and the staff record's full_name (the
+--    registered name), each trimmed: the registered name when there is no
+--    display name or the two are equal in NFC; "<display name> (registered
+--    as <registered name>)" when they differ; the display name as stored
+--    when there is no staff record or its full_name is blank.
+-- B8 The six readers that name a staff member on a record, replaced (CREATE
+--    OR REPLACE keeps each one's oid, owner, grants, comment and every
+--    attribute; the post-check compares them) so that each name goes through
+--    B7 with the staff record's full_name; only those name expressions and
+--    the staff record joins they need change. Each is md5-pinned as release
+--    K leaves it (0165-0170 do not touch them):
+--      ehr.find_correctable_order_routes(text,text) (0090): accepted_by_name,
+--        who at the receiving facility accepted the route (lab and pharmacy
+--        corrections read it through their wrappers);
+--      identity.admin_list_wrong_patient_reports(text,uuid) (0090):
+--        reported_by_name, accepted_by_name, recorded_by's names and
+--        reviewed_by_name (support's list of wrong-patient reports);
+--      identity.list_facility_staff() (0086): vouched_by_name, who vouched
+--        for the member's current licence (the member's own display_name
+--        column, the staff list's name, is not a record and is unchanged);
+--      identity.admin_list_facility_staff(uuid) (0086): attested_by_name, who
+--        vouched for the licence (a member) or invited with it (an
+--        invitation); name and name_mismatch are unchanged;
+--      identity.staff_role_licences(uuid) (0139): vouched_by_name of each
+--        role's licence (SX-4's licences list, facility and support);
+--      identity.list_facility_staff_invitations() (0086): invited_by_name.
+--    A login with no staff record (a platform administrator) is named as
+--    before: its display name, else its email where the reader fell back to
+--    it.
 --    B4-B6 are owned by auth.accounts' owner (the migrator on production),
 --    search_path pg_catalog, pg_temp with every name qualified, EXECUTE
 --    revoked from PUBLIC and granted to hid_identity_runtime only (where it
---    exists; here and in runtime-grants.sql, as 0139 and 0140). B3 is the
---    same owner's, executed by no role. Errors carry stable message keys
+--    exists; here and in runtime-grants.sql, as 0139 and 0140). B3 and B7 are
+--    the same owner's, executed by no role. Errors carry stable message keys
 --    (SQLSTATE 22023, 23505, 40001, 42501 or 55000) that identity-api maps.
 --
 -- Locks (measured with pg_locks before commit and compared by the suite),
@@ -136,38 +183,46 @@
 -- of the two new, empty tables), never ACCESS EXCLUSIVE: every request's
 -- session check and every sign-in read it and go on; only writers of
 -- auth.accounts (a sign-in's legacy-hash upgrade, a reset, an administrator's
--- change) wait, for the milliseconds this file takes. That is every existing
--- table this file locks. The functions write auth.sessions,
--- auth.session_events, audit.events and the two new tables only when called;
--- plpgsql does not open a table at CREATE (no %ROWTYPE is declared), and the
--- one SQL function body (B6) names only B1, which this file creates; so none
--- of them is locked here. The preconditions and post-checks read the catalog
--- only. A busy table fails the attempt at once, and its subtransaction
--- releases what it took. The attempt is made 50 times, 100 ms apart (about 5
--- seconds), so no request queues behind a wait; then 55P03 (nothing applied).
+-- change) wait, for the milliseconds this file takes. Then ACCESS SHARE on
+-- auth.account_roles, identity.staff, identity.staff_facility_memberships and
+-- identity.staff_licence_attestations, which B8's one SQL reader
+-- (identity.staff_role_licences) names: CREATE checks a SQL body and takes
+-- that lock on each table it names; it conflicts only with ACCESS EXCLUSIVE,
+-- and taking it first, NOWAIT, means a table held that way fails the attempt
+-- instead of queuing. Those are every existing table this file locks. The
+-- functions write auth.sessions, auth.session_events, audit.events and the
+-- two new tables only when called; plpgsql does not open a table at CREATE
+-- (no %ROWTYPE is declared), B6's SQL body names only B1, which this file
+-- creates, and B3's and B7's name none; so no other table is locked here.
+-- The preconditions and post-checks read the catalog only. A busy table
+-- fails the attempt at once, and its subtransaction releases what it took.
+-- The attempt is made 50 times, 100 ms apart (about 5 seconds), so no
+-- request queues behind a wait; then 55P03 (nothing applied).
 -- When this transaction already holds an earlier migration's locks that stop
 -- other sessions' reads or writes (the runner's dry run applies every pending
 -- file in one transaction), one attempt and no sleep: 55P03 at once, nothing
 -- applied. Both refusals begin "0171: " and end "run the release again at a
 -- quieter time", so the runner's dry run rolls back and tries again (#306).
 --
--- Old images on this schema: nothing calls the new functions, and no
--- existing object changes. identity-api of this branch calls them only with
--- STAFF_PASSWORD_CHANGE_ENABLED or STAFF_NAME_CHANGE_ENABLED set to true, and
--- refuses to start with either setting on while a function or its EXECUTE is
--- missing.
+-- Old images on this schema: nothing calls the new functions. B8 changes
+-- only the names the six readers answer, in the same columns and types, so
+-- every image reads them as before. identity-api of this branch calls the
+-- new functions only with STAFF_PASSWORD_CHANGE_ENABLED or
+-- STAFF_NAME_CHANGE_ENABLED set to true, and refuses to start with either
+-- setting on while a function or its EXECUTE is missing.
 --
 -- Role bootstrap: this file grants its own EXECUTE. A role bootstrap run after
 -- it must use the runtime-grants.sql that carries this file's block, or
 -- Identity loses EXECUTE on B4-B6.
 --
--- Undo (not in the ledger; a migration only if the owner signs it): drop B4,
--- B5, B6 and B3, and the two tables (their rows are history only; the audit
--- rows stay). Names already changed stay as they are.
+-- Undo (not in the ledger; a migration only if the owner signs it): put back
+-- B8's six readers as release K left them, then drop B4, B5, B6, B7 and B3,
+-- and the two tables (their rows are history only; the audit rows stay).
+-- Names already changed stay as they are.
 --
 -- The whole file is one statement (do $sx6own0171$), so whatever raises in it,
 -- however the file is run, applies nothing:
--- 0. The lock (one attempt, made up to 50 times while the table is busy).
+-- 0. The locks (one attempt, made up to 50 times while a table is busy).
 -- 1. Preconditions (55000, nothing applied): the objects this file uses
 --    (0002's auth.accounts, auth.sessions and auth.session_events columns by
 --    name and type; 0003's audit.events columns; 0096's accounts_deleted
@@ -176,18 +231,22 @@
 --    platform.current_actor_subject, platform.current_correlation_id and
 --    platform.reject_mutation; 0008's auth.account_id_for_subject; 0096's
 --    auth.protect_deleted_account; 0098's identity.sealed_demo_account; 0123's
---    identity.sealed_qa_account); "0171: already applied" when every object of
---    this file is there with its reviewed body; "0171: the schema is not in
---    the reviewed state" for any other state with one of them.
--- 2. B1-B6, owners and grants.
+--    identity.sealed_qa_account); B8's six readers md5-pinned as release K
+--    leaves them, and this login allowed to replace each (42501 otherwise, as
+--    0147); "0171: already applied" when every object of this file is there
+--    with its reviewed body and the six readers have theirs; "0171: the
+--    schema is not in the reviewed state" for any other state with one of
+--    them (a reader already replaced counts).
+-- 2. B1-B8, owners and grants.
 -- 3. Post-checks (0148's and 0152's form): auth.accounts' owner, privileges
 --    and triggers exactly as before (the Identity runtime still holds no
 --    privilege on it but SELECT); the two tables the owner's, row-level
 --    security enabled and not forced, no policy, no privilege for another
 --    role, their triggers by tgtype, tgqual, tgattr, tgnargs, tgfoid and
---    tgenabled; the four functions the owner's, B4-B6 SECURITY DEFINER and B3
---    not, each with the fixed search_path, its exact EXECUTE list and its
---    reviewed body.
+--    tgenabled; the five functions the owner's, B4-B6 SECURITY DEFINER and B3
+--    and B7 not, each with the fixed search_path, its exact EXECUTE list and
+--    its reviewed body; the six readers with their new bodies and every other
+--    attribute as found.
 
 do $sx6own0171$
 declare
@@ -205,28 +264,47 @@ declare
   v_present integer;
   v_owner name;
   v_accounts_before text;
+  v_readers_before text;
   v_runtime_exists boolean := exists (select 1 from pg_roles where rolname = 'hid_identity_runtime');
-  -- The reviewed bodies (md5 of pg_proc.prosrc) of this file's four functions.
-  c_name_rule_md5 constant text := 'ba5a81d7fa008f20070c9eff84bebde2';
+  -- The reviewed bodies (md5 of pg_proc.prosrc) of this file's five functions.
+  c_name_rule_md5 constant text := 'b800cc89a88146496ff3afc189b0eb66';
   c_password_md5 constant text := '2ec777b3dbb1c34db5d769b6fac64f90';
-  c_display_name_md5 constant text := '909ae1a9f3b0e738b9267e036fcf418f';
+  c_display_name_md5 constant text := '376fb4e39fde2fbf59b54eaa215e38ba';
   c_profile_version_md5 constant text := '4aa0e33297c2830e8fe8d00299c4c75b';
+  c_record_name_md5 constant text := 'ee0a9e188b103bb997443aee51ac1d29';
+  -- B8's six readers: each one's body as release K leaves it, and as this file replaces it.
+  c_readers constant text[] := array[
+    'ehr.find_correctable_order_routes(text,text)',
+      'aa35b18326fb942d83d647385b3efa83', 'a9fc02bd70fbfebdcacf2cb95fcb1a82',
+    'identity.admin_list_wrong_patient_reports(text,uuid)',
+      '698b83d5efc56c4ae98a7a5d8909916c', 'ec690490ee4d00593098b873084db929',
+    'identity.list_facility_staff()',
+      '118f04745b0689d200eb86f787cf7516', '534d44340c216dfa16254477b977cf8a',
+    'identity.admin_list_facility_staff(uuid)',
+      '261f6c28db235c5bd39137a18b64156c', 'd85314fff0e7f451080736018847aa14',
+    'identity.staff_role_licences(uuid)',
+      'db424ae3ee04d1e79de376071ac6276d', 'f9ed32032a55606df2c5247dba97564b',
+    'identity.list_facility_staff_invitations()',
+      '56dffd237115fb47e899b0ea560f6c11', '7ec91f0d84181ff53a98e394dcde1bbb'];
 begin
   -- 0. The lock, NOWAIT.
   loop
   v_attempt := v_attempt + 1;
   begin
   lock table auth.accounts in share row exclusive mode nowait;
+  lock table auth.account_roles, identity.staff, identity.staff_facility_memberships,
+             identity.staff_licence_attestations
+    in access share mode nowait;
   exit;
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0171: auth.accounts is busy, and this transaction already holds an earlier migration''s locks, '
-          || 'so it does not wait; nothing applied; run the release again at a quieter time';
+        message = '0171: a table it locks is busy, and this transaction already holds an earlier migration''s '
+          || 'locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0171: auth.accounts stayed busy for 5 seconds; nothing applied; run the release again at a '
+        message = '0171: a table it locks stayed busy for 5 seconds; nothing applied; run the release again at a '
           || 'quieter time';
     end if;
     perform pg_sleep(0.1);
@@ -259,6 +337,7 @@ begin
       ('auth.session_events', 'event_type', 'text'), ('auth.session_events', 'outcome', 'text'),
       ('auth.session_events', 'correlation_id', 'text'), ('auth.session_events', 'source_ip', 'inet'),
       ('auth.session_events', 'user_agent_sha256', 'character(64)'), ('auth.session_events', 'details', 'jsonb'),
+      ('identity.staff', 'account_id', 'uuid'), ('identity.staff', 'full_name', 'text'),
       ('audit.events', 'correlation_id', 'text'), ('audit.events', 'actor_type', 'text'),
       ('audit.events', 'actor_subject', 'text'), ('audit.events', 'actor_account_id', 'uuid'),
       ('audit.events', 'action', 'text'), ('audit.events', 'outcome', 'text'),
@@ -279,10 +358,18 @@ begin
                        and trigger_row.tgenabled = 'O')
      or not exists (select 1 from pg_collation collation_row
                      where collation_row.collname = 'und-x-icu' and collation_row.collprovider = 'i'
-                       and collation_row.collnamespace = 'pg_catalog'::regnamespace) then
+                       and collation_row.collnamespace = 'pg_catalog'::regnamespace)
+     -- One staff record per account at most (0002's unique account_id), so B8's joins add no row.
+     or not exists (select 1 from pg_index index_row
+                     where index_row.indrelid = 'identity.staff'::regclass and index_row.indisunique
+                       and index_row.indpred is null and index_row.indnatts = 1
+                       and index_row.indkey[0] = (select attribute.attnum from pg_attribute attribute
+                                                   where attribute.attrelid = 'identity.staff'::regclass
+                                                     and attribute.attname = 'account_id')) then
     raise exception using errcode = '55000',
-      message = '0171: the objects it uses are not there (0002''s accounts and sessions, 0003''s audit, 0096''s '
-        || 'deleted-account trigger, the ICU collation und-x-icu)' || coalesce(': ' || v_mismatch, '');
+      message = '0171: the objects it uses are not there (0002''s accounts, sessions and staff records with one per '
+        || 'account, 0003''s audit, 0096''s deleted-account trigger, the ICU collation und-x-icu)'
+        || coalesce(': ' || v_mismatch, '');
   end if;
 
   -- Already applied, or a half state.
@@ -292,23 +379,35 @@ begin
                  (to_regprocedure('auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, '
                                   || 'timestamp with time zone, inet, text)')::oid),
                  (to_regprocedure('auth.change_own_display_name(text, bigint, text, uuid, inet, text)')::oid),
-                 (to_regprocedure('auth.own_profile_version()')::oid)) present(object_id)
+                 (to_regprocedure('auth.own_profile_version()')::oid),
+                 (to_regprocedure('identity.staff_record_name(text, text)')::oid)) present(object_id)
    where present.object_id is not null;
-  if v_present = 6
+  if v_present = 7
      and (select string_agg(md5(proc.prosrc), ',' order by proc.proname collate "C") from pg_proc proc
            where proc.oid in (to_regprocedure('auth.staff_person_name_acceptable(text)'),
                               to_regprocedure('auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, '
                                               || 'text, timestamp with time zone, inet, text)'),
                               to_regprocedure('auth.change_own_display_name(text, bigint, text, uuid, inet, text)'),
-                              to_regprocedure('auth.own_profile_version()')))
-         = c_display_name_md5 || ',' || c_password_md5 || ',' || c_profile_version_md5 || ',' || c_name_rule_md5 then
+                              to_regprocedure('auth.own_profile_version()'),
+                              to_regprocedure('identity.staff_record_name(text, text)')))
+         = c_display_name_md5 || ',' || c_password_md5 || ',' || c_profile_version_md5 || ',' || c_name_rule_md5
+           || ',' || c_record_name_md5
+     and not exists (select 1 from generate_series(1, 18, 3) reader(position)
+                      where (select md5(proc.prosrc) from pg_proc proc
+                              where proc.oid = to_regprocedure(c_readers[reader.position]))
+                            is distinct from c_readers[reader.position + 2]) then
     raise exception using errcode = '55000', message = '0171: already applied';
   end if;
   if v_present <> 0
      or exists (select 1 from pg_proc proc
-                 where proc.pronamespace = 'auth'::regnamespace
-                   and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
-                                        'change_own_display_name', 'own_profile_version')) then
+                 where (proc.pronamespace = 'auth'::regnamespace
+                        and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
+                                             'change_own_display_name', 'own_profile_version'))
+                    or (proc.pronamespace = 'identity'::regnamespace and proc.proname = 'staff_record_name'))
+     or exists (select 1 from generate_series(1, 18, 3) reader(position)
+                 where (select md5(proc.prosrc) from pg_proc proc
+                         where proc.oid = to_regprocedure(c_readers[reader.position]))
+                       = c_readers[reader.position + 2]) then
     raise exception using errcode = '55000',
       message = '0171: the schema is not in the reviewed state (part of 0171 is there); nothing applied';
   end if;
@@ -329,6 +428,35 @@ begin
   if v_mismatch is not null then
     raise exception using errcode = '55000', message = '0171: these bodies are not as 0001-0153 left them: ' || v_mismatch;
   end if;
+
+  -- B8's six readers as release K leaves them, and this login allowed to replace each (CREATE OR REPLACE keeps the
+  -- owner, and only a member of the owner's role may replace a function).
+  select string_agg(c_readers[reader.position], ', ' order by reader.position) into v_mismatch
+    from generate_series(1, 18, 3) reader(position)
+   where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(c_readers[reader.position]))
+         is distinct from c_readers[reader.position + 1];
+  if v_mismatch is not null then
+    raise exception using errcode = '55000', message = '0171: these readers are not as release K left them: ' || v_mismatch;
+  end if;
+  select string_agg(format('%s (owner %s)', c_readers[reader.position], pg_get_userbyid(proc.proowner)), ', '
+                    order by reader.position) into v_mismatch
+    from generate_series(1, 18, 3) reader(position)
+    join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
+   where not pg_has_role(current_user, proc.proowner, 'USAGE');
+  if v_mismatch is not null then
+    raise exception using errcode = '42501',
+      message = format('0171: this login (%s) may not replace %s; nothing applied', current_user, v_mismatch);
+  end if;
+  -- And everything about them but their bodies, as found (the post-check compares).
+  select string_agg(format('%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s', proc.oid, proc.oid::regprocedure,
+           pg_get_userbyid(proc.proowner), language_row.lanname, proc.prokind, proc.provolatile, proc.prosecdef,
+           proc.proleakproof, proc.proisstrict, proc.proretset, proc.proparallel, proc.procost, proc.prorows,
+           proc.proconfig, proc.proacl, pg_get_function_result(proc.oid) || ' ' || coalesce(proc.proargnames::text, ''),
+           obj_description(proc.oid, 'pg_proc')), ';' order by reader.position)
+    into v_readers_before
+    from generate_series(1, 18, 3) reader(position)
+    join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
+    join pg_language language_row on language_row.oid = proc.prolang;
 
   -- auth.accounts as found: owner, privileges and triggers (the post-check compares).
   v_owner := (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass);
@@ -393,8 +521,14 @@ begin
     select coalesce(
       -- 2 to 80 UTF-16 code units, as JavaScript's length counts them (a character past U+FFFF counts twice).
       length(candidate) + length(regexp_replace(candidate, E'[^\U00010000-\U0010FFFF]', '', 'g')) between 2 and 80
+      and candidate is nfc normalized
+      -- No default-ignorable code point: JavaScript's \p{Default_Ignorable_Code_Point} in Unicode 17.0.
+      and candidate !~ (E'[\u00AD\u034F\u061C\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E'
+                        || E'\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\U0001BCA0-\U0001BCA3'
+                        || E'\U0001D173-\U0001D17A\U000E0000-\U000E0FFF]')
+      -- Each word a letter, then letters and combining marks.
       and (candidate collate "und-x-icu")
-          ~ ('^[[:alpha:]' || marks.ranges || ']+([ ''-][[:alpha:]' || marks.ranges || ']+){1,5}$')
+          ~ ('^[[:alpha:]][[:alpha:]' || marks.ranges || ']*([ ''-][[:alpha:]][[:alpha:]' || marks.ranges || ']*){1,5}$')
       and not exists (
         select 1
           from (select regexp_split_to_array(lower(candidate collate "und-x-icu"), '[ ''-]+') as list) words,
@@ -458,7 +592,7 @@ begin
   $fn$;
   revoke all on function auth.staff_person_name_acceptable(text) from public;
   comment on function auth.staff_person_name_acceptable(text) is
-    '0171 (SX-6): identity-api''s acceptableStaffPersonName in SQL, the same names (2-6 words of letters and combining marks joined by one space, apostrophe or hyphen; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
+    '0171 (SX-6): identity-api''s acceptableStaffPersonName in SQL, less its one-script rule (2-6 words, each a letter then letters and combining marks, joined by one space, apostrophe or hyphen; NFC; no default-ignorable code point; 2-80 UTF-16 code units; no reserved word). Run only by auth.change_own_display_name, as its owner.';
 
   -- B4. Change the password while signed in.
   create function auth.change_own_password(
@@ -730,7 +864,7 @@ begin
     if expected_version is null or expected_version <> v_version then
       raise exception using errcode = '40001', message = 'VERSION_CONFLICT';
     end if;
-    if v_name = v_account.display_name then
+    if v_name = normalize(btrim(v_account.display_name), nfc) then
       raise exception using errcode = '22023', message = 'STAFF_NAME_UNCHANGED';
     end if;
     if (select count(*) from auth.staff_name_changes change_row
@@ -740,7 +874,7 @@ begin
     end if;
 
     update auth.accounts account_row
-       set display_name = v_name, updated_at = v_now
+       set display_name = v_name, updated_at = v_now, row_version = account_row.row_version + 1
      where account_row.id = v_account_id;
     insert into auth.staff_name_changes (account_id, profile_version, changed_at, idempotency_key, request_sha256)
     values (v_account_id, v_version + 1, v_now, requested_idempotency_key, v_name_sha256);
@@ -772,6 +906,417 @@ begin
   comment on function auth.own_profile_version() is
     '0171 (SX-6): the profile version of the session''s own account (its largest name change, else 1), for GET /identity/me/staff-profile; null with no active account in the session.';
 
+  -- B7. The name a record shows for a staff member (the owner's decision of 7 December 2026, rename B).
+  create function identity.staff_record_name(shown_name text, registered_name text)
+  returns text
+  language sql
+  immutable
+  set search_path = pg_catalog, pg_temp
+  as $fn$
+    select case when nullif(btrim(registered_name), '') is null then shown_name
+                when nullif(btrim(shown_name), '') is null
+                  or normalize(btrim(shown_name), nfc) = normalize(btrim(registered_name), nfc)
+                  then btrim(registered_name)
+                else btrim(shown_name) || ' (registered as ' || btrim(registered_name) || ')' end
+  $fn$;
+  revoke all on function identity.staff_record_name(text, text) from public;
+  comment on function identity.staff_record_name(text, text) is
+    '0171 (SX-6, rename B): the name a record shows for a staff member, each name trimmed: the registered name (identity.staff.full_name) when there is no display name or the two are equal in NFC, "<display name> (registered as <registered name>)" when they differ, the display name as stored when there is no staff record. Run only by the readers 0171 replaces, as their owner.';
+
+  -- B8. The six readers, each name through B7 with the staff record's full_name; nothing else changes.
+  -- accepted_by_name: who at the receiving facility accepted the route.
+  create or replace function ehr.find_correctable_order_routes(requested_kind text, requested_reference text)
+  returns table (route_id uuid, reference text, kind text, row_version bigint, effective_state text,
+    ordering_facility_name text, accepted_at timestamptz, completed_at timestamptz, ended_at timestamptz,
+    ended_kind text, returned boolean, correction_state text, correctable_until timestamptz, reported_at timestamptz,
+    report_late boolean, what_name text, accepted_by_name text, accepted_with text, returned_items jsonb)
+  language plpgsql
+  stable
+  set search_path = pg_catalog, ehr, identity, auth, lab, pharmacy, platform, pg_temp
+  as $fn$
+declare
+  actor record;
+  wanted text := upper(btrim(requested_reference));
+begin
+  select * into actor from ehr.order_route_receiver(requested_kind);
+  if not coalesce(wanted ~ '^[0-9A-F]{8}$', false) then
+    raise exception using errcode = '22023', message = 'ORDER_ROUTE_INVALID';
+  end if;
+  perform platform.require_control_enabled('cross_facility_route_access_enabled');
+  return query
+    select route.id, route.reference::text, route.kind, route.row_version, ehr.order_route_effective_state(route),
+      (select facility.name from identity.facilities facility where facility.id = route.ordering_facility_id),
+      route.accepted_at, route.completed_at, route.ended_at, route.ended_kind, route.completed_at is not null,
+      state_row.correction, ehr.order_route_correctable_until(route), report.reported_at, report.late,
+      case when state_row.correction in ('open', 'correctable') then
+        case route.kind when 'lab_request' then route.test_display else route.medication_display end end,
+      case when state_row.correction in ('open', 'correctable') then
+        (select identity.staff_record_name(account.display_name, staff.full_name)
+           from identity.staff_facility_memberships membership
+           join auth.accounts account on account.id = membership.account_id
+           left join identity.staff staff on staff.id = membership.staff_id
+          where membership.id = route.accepted_by_membership_id) end,
+      case when state_row.correction in ('open', 'correctable') then
+        (select case when attempt.identifier_kind = 'health_id' then 'health_id'
+                     when attempt.identifies_route then 'date_of_birth_with_reference'
+                     else 'date_of_birth' end
+           from ehr.order_route_accept_attempts attempt
+          where attempt.route_id = route.id and attempt.outcome = 'match'
+          order by attempt.attempted_at desc, attempt.id desc
+          limit 1) end,
+      case when state_row.correction not in ('open', 'correctable') then null
+           when route.kind = 'lab_request' then
+             (select coalesce(jsonb_agg(jsonb_build_object('at', released.occurred_at,
+                        'withdrawn', exists (select 1 from lab.order_route_result_reports marked
+                                              where marked.result_id = released.result_id
+                                                and marked.result_version = released.result_version
+                                                and marked.kind = 'entered_in_error'))
+                        order by released.recorded_at, released.id), '[]'::jsonb)
+                from (select candidate.* from lab.order_route_result_reports candidate
+                       where candidate.route_id = route.id and candidate.kind = 'released'
+                       order by candidate.recorded_at, candidate.id limit 20) released)
+           else
+             (select coalesce(jsonb_agg(jsonb_build_object('at', dispensed.occurred_at,
+                        'withdrawn', exists (select 1 from pharmacy.order_route_dispensing_reports reversed
+                                              where reversed.dispensing_id = dispensed.dispensing_id
+                                                and reversed.kind = 'reversed'))
+                        order by dispensed.recorded_at, dispensed.id), '[]'::jsonb)
+                from (select candidate.* from pharmacy.order_route_dispensing_reports candidate
+                       where candidate.route_id = route.id and candidate.kind = 'dispensed'
+                       order by candidate.recorded_at, candidate.id limit 20) dispensed)
+      end
+      from ehr.order_routes route
+      cross join lateral (select ehr.order_route_correction_state(route) as correction offset 0) state_row
+      left join ehr.order_route_wrong_patient_reports report on report.route_id = route.id
+     where route.reference = wanted::char(8)
+       and route.receiving_facility_id = actor.actor_facility_id
+       and route.kind = requested_kind
+       and route.accepted_at is not null
+     order by route.accepted_at desc, route.id
+     limit 5;
+end;
+$fn$;
+
+  -- reported_by_name, accepted_by_name, recorded_by's names and reviewed_by_name.
+  create or replace function identity.admin_list_wrong_patient_reports(requested_status text, requested_facility_id uuid)
+  returns table (report_id uuid, row_version bigint, route_id uuid, reference text, kind text,
+    receiving_facility_id uuid, receiving_facility_name text, ordering_facility_id uuid, ordering_facility_name text,
+    reported_at timestamptz, reported_by_account_id uuid, reported_by_name text, accepted_by_account_id uuid,
+    accepted_by_name text, same_member boolean, accepted_with text, accepted_at timestamptz, reason_code text,
+    note text, note_removed boolean, state_before text, results_voided integer, result_reports_marked integer,
+    dispensing_reversed boolean, specimens_collected integer, recorded_by jsonb, reporter_recorded_work boolean,
+    flags text[], facility_reports_last_30_days integer, member_reports_last_30_days integer, reviewed_at timestamptz,
+    reviewed_by_account_id uuid, reviewed_by_name text, review_actions text[], review_note text, late boolean,
+    ended_kind_before text, discovered_by text, discovered_on date, reporter_late_reports_last_30_days integer,
+    ordering_sender_active boolean, required_actions text[])
+  language plpgsql
+  stable
+  security definer
+  set search_path = pg_catalog, identity, ehr, auth, platform, pg_temp
+  as $fn$
+begin
+  perform identity.order_route_platform_actor(array['platform.facility.read']);
+  if not coalesce(requested_status in ('unreviewed', 'recent'), false) then
+    raise exception using errcode = '22023', message = 'WRONG_PATIENT_REPORTS_QUERY_INVALID';
+  end if;
+  if requested_facility_id is not null
+     and not exists (select 1 from identity.facilities facility where facility.id = requested_facility_id) then
+    raise exception using errcode = 'P0002', message = 'ADMIN_FACILITY_NOT_FOUND';
+  end if;
+  return query
+    with listed as (
+      select report.*,
+        array_remove(array[
+          case when report.state_before = 'completed' then 'something_came_back' end,
+          case when report.reporter_recorded_work then 'reporter_recorded_work' end,
+          case when report.reason_code = 'suspected_misuse' then 'suspected_misuse' end,
+          case when report.reason_code = 'other' and report.results_voided = 0
+                 and report.result_reports_marked = 0 and not report.dispensing_reversed
+                 and report.specimens_collected = 0 then 'other_reason_nothing_recorded' end,
+          case when report.late then 'late_correction' end,
+          case when report.late and report.discovered_by in ('patient', 'other')
+                 and report.state_before = 'completed' then 'patient_prompted' end,
+          case when exists (
+                 select 1 from ehr.order_routes reported_route
+                   join ehr.order_routes other_route on other_route.patient_id = reported_route.patient_id
+                   join ehr.order_route_wrong_patient_reports other on other.route_id = other_route.id
+                  where reported_route.id = report.route_id and other.id <> report.id
+                    and other.reported_at < report.reported_at
+                    and other.reported_at >= report.reported_at - interval '2160 hours')
+               then 'patient_reported_before' end], null) as report_flags,
+        array_remove(array[
+          case when report.late and (report.state_before = 'completed' or report.reason_code = 'suspected_misuse')
+               then 'referred_to_dpo' end,
+          case when report.late and report.state_before = 'completed'
+                 and report.ended_kind_before is distinct from 'ordering_released'
+               then 'ordering_facility_told' end], null) as report_required_actions
+        from ehr.order_route_wrong_patient_reports report
+       where (requested_facility_id is null or report.receiving_facility_id = requested_facility_id)
+         and ((requested_status = 'unreviewed' and report.reviewed_at is null)
+           or (requested_status = 'recent' and report.reported_at > clock_timestamp() - interval '2160 hours'))
+    )
+    select listed.id, listed.row_version, listed.route_id, route.reference::text, listed.kind,
+      listed.receiving_facility_id,
+      (select facility.name from identity.facilities facility where facility.id = listed.receiving_facility_id),
+      listed.ordering_facility_id,
+      (select facility.name from identity.facilities facility where facility.id = listed.ordering_facility_id),
+      listed.reported_at, listed.reported_by_account_id,
+      (select identity.staff_record_name(account.display_name, staff.full_name)
+         from identity.staff_facility_memberships membership
+         join auth.accounts account on account.id = membership.account_id
+         left join identity.staff staff on staff.id = membership.staff_id
+        where membership.id = listed.reported_by_membership_id),
+      listed.accepted_by_account_id,
+      (select identity.staff_record_name(account.display_name, staff.full_name)
+         from identity.staff_facility_memberships membership
+         join auth.accounts account on account.id = membership.account_id
+         left join identity.staff staff on staff.id = membership.staff_id
+        where membership.id = listed.accepted_by_membership_id),
+      listed.reported_by_membership_id = listed.accepted_by_membership_id,
+      listed.accepted_with, listed.accepted_at, listed.reason_code, listed.note, listed.note_removed,
+      listed.state_before, listed.results_voided, listed.result_reports_marked, listed.dispensing_reversed,
+      listed.specimens_collected,
+      coalesce((select jsonb_agg(jsonb_build_object('accountId', worker.account_id, 'name', worker.name)
+                   order by worker.name, worker.account_id)
+                  from (select membership.account_id,
+                               identity.staff_record_name(account.display_name, staff.full_name) as name
+                          from identity.staff_facility_memberships membership
+                          join auth.accounts account on account.id = membership.account_id
+                          left join identity.staff staff on staff.id = membership.staff_id
+                         where membership.id = any(listed.recorded_by_membership_ids)) worker), '[]'::jsonb),
+      listed.reporter_recorded_work, listed.report_flags,
+      (select count(*)::integer from ehr.order_route_wrong_patient_reports other
+        where other.receiving_facility_id = listed.receiving_facility_id
+          and other.reported_at > clock_timestamp() - interval '720 hours'),
+      (select count(*)::integer from ehr.order_route_wrong_patient_reports other
+        where other.accepted_by_membership_id = listed.accepted_by_membership_id
+          and other.reported_at > clock_timestamp() - interval '720 hours'),
+      listed.reviewed_at, listed.reviewed_by_account_id,
+      (select identity.staff_record_name(account.display_name,
+                (select staff.full_name from identity.staff staff where staff.account_id = account.id
+                  order by staff.id limit 1))
+         from auth.accounts account where account.id = listed.reviewed_by_account_id),
+      listed.review_actions, listed.review_note,
+      listed.late, listed.ended_kind_before, listed.discovered_by, listed.discovered_on,
+      (select count(*)::integer from ehr.order_route_wrong_patient_reports other
+        where other.late and other.reported_by_membership_id = listed.reported_by_membership_id
+          and other.reported_at > clock_timestamp() - interval '720 hours'),
+      coalesce(identity.has_active_membership(
+        (select account.subject from auth.accounts account where account.id = route.sent_by_account_id),
+        route.sent_by_membership_id, route.ordering_facility_id), false),
+      listed.report_required_actions
+      from listed
+      join ehr.order_routes route on route.id = listed.route_id
+     order by
+       case when requested_status = 'unreviewed' then cardinality(listed.report_flags) > 0 end desc nulls last,
+       case when requested_status = 'unreviewed' then listed.reported_at end asc,
+       case when requested_status = 'recent' then listed.reported_at end desc,
+       listed.id
+     limit 200;
+end;
+$fn$;
+
+  -- vouched_by_name: who vouched for the member's current licence.
+  create or replace function identity.list_facility_staff()
+  returns table (membership_id uuid, row_version bigint, account_id uuid, display_name text, email text, roles text[],
+    is_administrator boolean, is_self boolean, joined_at timestamptz, licence_body text, licence_number_hint text,
+    vouched_by_name text, vouched_at timestamptz, verification_method text)
+  language plpgsql
+  security definer
+  set search_path = pg_catalog, identity, auth, platform, pg_temp
+  as $fn$
+declare
+  actor record;
+begin
+  select * into actor from identity.staff_management_actor(false);
+  return query
+    select membership.id, membership.row_version, membership.account_id,
+      coalesce(account.display_name, staff.full_name), coalesce(account.email, staff.email),
+      coalesce((select array_agg(assignment.role_code order by assignment.role_code)
+                  from auth.account_roles assignment
+                 where assignment.membership_id = membership.id and assignment.scope_type = 'facility'
+                   and assignment.revoked_at is null), array[]::text[]),
+      exists (select 1 from auth.account_roles assignment
+               where assignment.membership_id = membership.id and assignment.revoked_at is null
+                 and assignment.role_code in ('org_admin', 'org_admin_awaiting_review')),
+      membership.account_id = actor.account_id,
+      membership.created_at,
+      current_licence.licence_body, identity.licence_number_hint(current_licence.licence_number),
+      coalesce(identity.staff_record_name(attester.display_name, attester_staff.full_name), attester.email),
+      current_licence.attested_at,
+      current_licence.verification_method
+    from identity.staff_facility_memberships membership
+    join identity.staff staff on staff.id = membership.staff_id
+    join auth.accounts account on account.id = membership.account_id
+    left join lateral (
+      select attestation.licence_body, attestation.licence_number, attestation.attested_at,
+        attestation.verification_method, attestation.attested_by_account_id
+        from identity.staff_licence_attestations attestation
+        join auth.account_roles grant_row on grant_row.id = attestation.role_grant_id
+       where attestation.membership_id = membership.id and grant_row.revoked_at is null
+       order by attestation.recorded_at desc, attestation.id desc
+       limit 1
+    ) current_licence on true
+    left join auth.accounts attester on attester.id = current_licence.attested_by_account_id
+    left join identity.staff attester_staff on attester_staff.account_id = attester.id
+    where membership.facility_id = actor.facility_id
+      and membership.active
+    order by membership.created_at, membership.id;
+end;
+$fn$;
+
+  -- attested_by_name: who vouched for the member's licence, or invited with it.
+  create or replace function identity.admin_list_facility_staff(target_facility_id uuid)
+  returns table (kind text, membership_id uuid, invitation_id uuid, reference text, account_id uuid, name text,
+    email text, roles text[], status text, licence_body text, licence_number text, licence_key text,
+    same_licence_elsewhere integer, name_mismatch boolean, attested_by_account_id uuid, attested_by_name text,
+    verification_method text, attested_at timestamptz, created_at timestamptz)
+  language plpgsql
+  stable
+  security definer
+  set search_path = pg_catalog, identity, auth, platform, pg_temp
+  as $fn$
+declare
+  actor_account uuid := platform.current_account_id();
+begin
+  if actor_account is null
+     or platform.current_correlation_id() is null
+     or platform.current_purpose_of_use() is distinct from 'healthcare-operations'
+     or not auth.account_has_platform_permission(actor_account, 'platform.admin.access')
+     or not auth.account_has_platform_permission(actor_account, 'platform.principal.read') then
+    raise exception using errcode = '42501', message = 'ADMIN_PERMISSION_DENIED';
+  end if;
+  return query
+    select listed.kind, listed.membership_id, listed.invitation_id, listed.reference, listed.account_id,
+      listed.name, listed.email, listed.roles, listed.status, listed.licence_body, listed.licence_number,
+      listed.licence_key,
+      (select count(distinct other.account_id)::integer from identity.staff_licence_attestations other
+        where other.licence_key = listed.licence_key
+          and other.account_id is distinct from listed.account_id),
+      listed.name_mismatch, listed.attested_by_account_id, listed.attested_by_name,
+      listed.verification_method, listed.attested_at, listed.created_at
+    from (
+      select 'member'::text as kind, membership.id as membership_id, null::uuid as invitation_id,
+        null::text as reference, membership.account_id,
+        coalesce(account.display_name, staff.full_name) as name, coalesce(account.email, staff.email) as email,
+        coalesce((select array_agg(assignment.role_code order by assignment.role_code)
+                    from auth.account_roles assignment
+                   where assignment.membership_id = membership.id and assignment.revoked_at is null),
+          array[]::text[]) as roles,
+        case when membership.active then 'active' else 'ended' end as status,
+        latest.licence_body, latest.licence_number, latest.licence_key,
+        (latest.attested_person_name is not null
+          and lower(latest.attested_person_name) <> lower(coalesce(account.display_name, staff.full_name)))
+          as name_mismatch,
+        latest.attested_by_account_id,
+        coalesce(identity.staff_record_name(attester.display_name, attester_staff.full_name), attester.email)
+          as attested_by_name,
+        latest.verification_method, latest.attested_at, membership.created_at
+      from identity.staff_facility_memberships membership
+      join identity.staff staff on staff.id = membership.staff_id
+      join auth.accounts account on account.id = membership.account_id
+      left join lateral (
+        select attestation.* from identity.staff_licence_attestations attestation
+         where attestation.membership_id = membership.id
+         order by attestation.recorded_at desc, attestation.id desc
+         limit 1
+      ) latest on true
+      left join auth.accounts attester on attester.id = latest.attested_by_account_id
+      left join identity.staff attester_staff on attester_staff.account_id = attester.id
+      where membership.facility_id = target_facility_id
+      union all
+      select 'invitation'::text, null::uuid, invitation.id, invitation.reference::text,
+        invitation.accepted_account_id, invitation.invitee_name, invitation.invitee_email,
+        array[invitation.role_code],
+        case when invitation.status = 'pending' and invitation.expires_at <= clock_timestamp() then 'expired'
+          else invitation.status end,
+        invitation.licence_body, invitation.licence_number,
+        case when invitation.licence_body is null then null
+          else identity.staff_licence_key(invitation.licence_body, invitation.licence_number) end,
+        false, invitation.invited_by_account_id,
+        coalesce(identity.staff_record_name(inviter.display_name, inviter_staff.full_name), inviter.email),
+        case when invitation.licence_body is null then null else 'facility_attestation' end,
+        invitation.attested_at, invitation.created_at
+      from identity.staff_invitations invitation
+      left join auth.accounts inviter on inviter.id = invitation.invited_by_account_id
+      left join identity.staff inviter_staff on inviter_staff.account_id = inviter.id
+      where invitation.facility_id = target_facility_id
+    ) listed
+    order by listed.created_at desc, listed.kind, coalesce(listed.membership_id, listed.invitation_id)
+    limit 500;
+end;
+$fn$;
+
+  -- vouched_by_name of each role's licence.
+  create or replace function identity.staff_role_licences(target_facility_id uuid)
+  returns table (membership_id uuid, role_code text, licence_body text, licence_number_hint text,
+    vouched_by_name text, vouched_at timestamptz, verification_method text)
+  language sql
+  stable
+  set search_path = pg_catalog, pg_temp
+  as $fn$
+  select grant_row.membership_id, grant_row.role_code,
+    coalesce(latest.licence_body, identity.staff_role_licence_body(grant_row.role_code)),
+    case when latest.licence_number is null then null else identity.licence_number_hint(latest.licence_number) end,
+    coalesce(identity.staff_record_name(attester.display_name, attester_staff.full_name), attester.email),
+    latest.attested_at, latest.verification_method
+    from auth.account_roles grant_row
+    join identity.staff_facility_memberships membership
+      on membership.id = grant_row.membership_id and membership.facility_id = target_facility_id
+     and membership.active
+    left join lateral (
+      select attestation.licence_body, attestation.licence_number, attestation.attested_at,
+        attestation.verification_method, attestation.attested_by_account_id
+        from identity.staff_licence_attestations attestation
+       where attestation.role_grant_id = grant_row.id
+       order by attestation.recorded_at desc, attestation.id desc
+       limit 1
+    ) latest on true
+    left join auth.accounts attester on attester.id = latest.attested_by_account_id
+    left join identity.staff attester_staff on attester_staff.account_id = attester.id
+   where grant_row.scope_type = 'facility' and grant_row.revoked_at is null
+     and grant_row.facility_id = target_facility_id
+     and identity.staff_role_licence_body(grant_row.role_code) is not null
+   order by grant_row.membership_id, grant_row.role_code
+$fn$;
+
+  -- invited_by_name.
+  create or replace function identity.list_facility_staff_invitations()
+  returns table (invitation_id uuid, row_version bigint, reference text, invitee_name text, invitee_email text,
+    role_code text, licence_body text, licence_number_hint text, status text, invited_by_name text,
+    created_at timestamptz, last_sent_at timestamptz, expires_at timestamptz, send_count integer,
+    delivery_outcome text, resend_available_at timestamptz)
+  language plpgsql
+  security definer
+  set search_path = pg_catalog, identity, auth, platform, pg_temp
+  as $fn$
+declare
+  actor record;
+  observed timestamptz := clock_timestamp();
+begin
+  select * into actor from identity.staff_management_actor(false);
+  return query
+    select invitation.id, invitation.row_version, invitation.reference::text, invitation.invitee_name,
+      invitation.invitee_email, invitation.role_code, invitation.licence_body,
+      identity.licence_number_hint(invitation.licence_number),
+      case when invitation.status = 'pending' and invitation.expires_at <= observed then 'expired'
+        else invitation.status end,
+      coalesce(identity.staff_record_name(inviter.display_name, inviter_staff.full_name), inviter.email),
+      invitation.created_at, invitation.last_sent_at,
+      invitation.expires_at, invitation.send_count,
+      case when invitation.delivery_outcome = 'pending'
+             and invitation.last_sent_at < observed - interval '5 minutes' then 'unknown'
+        else invitation.delivery_outcome end,
+      invitation.last_sent_at + interval '60 seconds'
+    from identity.staff_invitations invitation
+    left join auth.accounts inviter on inviter.id = invitation.invited_by_account_id
+    left join identity.staff inviter_staff on inviter_staff.account_id = inviter.id
+    where invitation.facility_id = actor.facility_id
+      and (invitation.status = 'pending' or invitation.updated_at > observed - interval '30 days')
+    order by invitation.created_at desc, invitation.id desc;
+end;
+$fn$;
+
   -- Owners and EXECUTE (here and in runtime-grants.sql).
   if v_owner <> current_user then
     execute format('alter table auth.staff_name_changes owner to %I', v_owner);
@@ -782,6 +1327,7 @@ begin
     execute format('alter function auth.change_own_display_name(text, bigint, text, uuid, inet, text) owner to %I',
                    v_owner);
     execute format('alter function auth.own_profile_version() owner to %I', v_owner);
+    execute format('alter function identity.staff_record_name(text, text) owner to %I', v_owner);
   end if;
   revoke all on function auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, timestamptz, inet, text),
     auth.change_own_display_name(text, bigint, text, uuid, inet, text), auth.own_profile_version() from public;
@@ -840,8 +1386,8 @@ begin
                  or (trigger_row.tgname like '%\_no\_truncate' and trigger_row.tgtype = 34))) <> 4 then
     raise exception using errcode = '55000', message = '0171: post-check failed (the new tables'' triggers)';
   end if;
-  -- The four functions: the owner's; B4-B6 SECURITY DEFINER, B3 not; the fixed search_path; the reviewed bodies;
-  -- EXECUTE only for hid_identity_runtime on B4-B6 and for no role on B3.
+  -- The five functions: the owner's; B4-B6 SECURITY DEFINER, B3 and B7 not; the fixed search_path; the reviewed
+  -- bodies; EXECUTE only for hid_identity_runtime on B4-B6 and for no role on B3 and B7.
   if (select count(*) from pg_proc proc
        where proc.oid in (to_regprocedure('auth.change_own_password(uuid, uuid, text, text, text, uuid, uuid, text, '
                                           || 'timestamp with time zone, inet, text)'),
@@ -851,24 +1397,28 @@ begin
          and proc.proconfig = array['search_path=pg_catalog, pg_temp']
          and proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)) <> 3
      or (select count(*) from pg_proc proc
-          where proc.oid = to_regprocedure('auth.staff_person_name_acceptable(text)')
+          where proc.oid in (to_regprocedure('auth.staff_person_name_acceptable(text)'),
+                             to_regprocedure('identity.staff_record_name(text, text)'))
             and not proc.prosecdef and proc.provolatile = 'i'
             and proc.proconfig = array['search_path=pg_catalog, pg_temp']
-            and proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)) <> 1
+            and proc.proowner = (select role_row.oid from pg_roles role_row where role_row.rolname = v_owner)) <> 2
      or (select string_agg(md5(proc.prosrc), ',' order by proc.proname collate "C") from pg_proc proc
-          where proc.pronamespace = 'auth'::regnamespace
-            and proc.proname in ('staff_person_name_acceptable', 'change_own_password', 'change_own_display_name',
-                                 'own_profile_version'))
+          where (proc.pronamespace = 'auth'::regnamespace
+                 and proc.proname in ('staff_person_name_acceptable', 'change_own_password', 'change_own_display_name',
+                                      'own_profile_version'))
+             or (proc.pronamespace = 'identity'::regnamespace and proc.proname = 'staff_record_name'))
         is distinct from c_display_name_md5 || ',' || c_password_md5 || ',' || c_profile_version_md5 || ','
-          || c_name_rule_md5
+          || c_name_rule_md5 || ',' || c_record_name_md5
      or exists (select 1 from pg_proc proc,
                        lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-                 where proc.pronamespace = 'auth'::regnamespace
-                   and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
-                                        'change_own_display_name', 'own_profile_version')
+                 where ((proc.pronamespace = 'auth'::regnamespace
+                         and proc.proname in ('staff_person_name_acceptable', 'change_own_password',
+                                              'change_own_display_name', 'own_profile_version'))
+                        or (proc.pronamespace = 'identity'::regnamespace and proc.proname = 'staff_record_name'))
                    and acl.grantee <> proc.proowner
                    and (acl.grantee = 0 or pg_get_userbyid(acl.grantee) <> 'hid_identity_runtime'
-                        or acl.privilege_type <> 'EXECUTE' or proc.proname = 'staff_person_name_acceptable'))
+                        or acl.privilege_type <> 'EXECUTE'
+                        or proc.proname in ('staff_person_name_acceptable', 'staff_record_name')))
      or (v_runtime_exists
          and (select count(*) from pg_proc proc
                where proc.pronamespace = 'auth'::regnamespace
@@ -876,7 +1426,37 @@ begin
                  and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE')) <> 3) then
     raise exception using errcode = '55000', message = '0171: post-check failed (the functions'' security, owner, body or grants)';
   end if;
+  -- B8's six readers: their new bodies, and everything else as found; B7 runs as the owner of each reader and of each
+  -- SECURITY DEFINER function that calls the two that are not (the lab and pharmacy wrappers, SX-4's licence lists).
+  if exists (select 1 from generate_series(1, 18, 3) reader(position)
+              where (select md5(proc.prosrc) from pg_proc proc
+                      where proc.oid = to_regprocedure(c_readers[reader.position]))
+                    is distinct from c_readers[reader.position + 2])
+     or (select string_agg(format('%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s', proc.oid,
+                  proc.oid::regprocedure, pg_get_userbyid(proc.proowner), language_row.lanname, proc.prokind,
+                  proc.provolatile, proc.prosecdef, proc.proleakproof, proc.proisstrict, proc.proretset,
+                  proc.proparallel, proc.procost, proc.prorows, proc.proconfig, proc.proacl,
+                  pg_get_function_result(proc.oid) || ' ' || coalesce(proc.proargnames::text, ''),
+                  obj_description(proc.oid, 'pg_proc')), ';' order by reader.position)
+           from generate_series(1, 18, 3) reader(position)
+           join pg_proc proc on proc.oid = to_regprocedure(c_readers[reader.position])
+           join pg_language language_row on language_row.oid = proc.prolang)
+        is distinct from v_readers_before
+     or exists (select 1 from pg_proc proc
+                 where proc.oid in (to_regprocedure('ehr.find_correctable_order_routes(text,text)'),
+                                    to_regprocedure('identity.admin_list_wrong_patient_reports(text,uuid)'),
+                                    to_regprocedure('identity.list_facility_staff()'),
+                                    to_regprocedure('identity.admin_list_facility_staff(uuid)'),
+                                    to_regprocedure('identity.list_facility_staff_invitations()'),
+                                    to_regprocedure('lab.find_correctable_order_routes(text)'),
+                                    to_regprocedure('pharmacy.find_correctable_order_routes(text)'),
+                                    to_regprocedure('identity.list_facility_staff_licences()'),
+                                    to_regprocedure('identity.admin_list_facility_staff_licences(uuid)'))
+                   and not has_function_privilege(proc.proowner, 'identity.staff_record_name(text, text)', 'EXECUTE'))
+  then
+    raise exception using errcode = '55000', message = '0171: post-check failed (the six readers'' bodies or attributes)';
+  end if;
 
-  raise notice '0171: own password change and own name edit installed (two tables, four functions); nothing is changed for any account until Identity calls them.';
+  raise notice '0171: own password change and own name edit installed (two tables, five functions), and six readers name staff on records by their registered name; nothing is changed for any account until Identity calls them.';
 end
 $sx6own0171$;

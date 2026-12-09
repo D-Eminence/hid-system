@@ -189,7 +189,7 @@ const acceptedMigrations = new Map([
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
   // SX-6 (own password and name), 0171 in release J (after lane D 0165-0169 and #397's 0170; #258), unsigned.
-  ['0171_own_password_and_name.sql', '02fc0d9f88a410ecb913d705ab6ed1b87e3bf874133abc087b490f2c4bdec18a'],
+  ['0171_own_password_and_name.sql', '6fb5a43b53e53449e8ce12d0e39cf82412d71c48cd6a684700cd091b77e758c5'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

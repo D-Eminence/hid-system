@@ -11,7 +11,7 @@ import { AFTER_RESPONSE_SHUTDOWN_GRACE_MS, AfterResponseTasks } from '../common/
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
-import { acceptableStaffPersonName } from '../identity/staff-names';
+import { acceptableChosenStaffName, normalizeChosenStaffName } from '../identity/staff-names';
 import type { ChangeOwnNameDto, ChangeOwnPasswordDto } from './staff-profile-changes.dto';
 import {
   CHANGE_OWN_DISPLAY_NAME_SQL, CHANGE_OWN_PASSWORD_SQL, CLEAR_LOGIN_ATTEMPTS_SQL, OWN_PASSWORD_ACCOUNT_SQL,
@@ -228,11 +228,12 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
   }
 
   /**
-   * POST /identity/me/staff-profile: the name, trimmed, must be a person's
-   * name by the invitee rule (400 STAFF_NAME_INVALID, before the database,
-   * which checks it again); then 0171's auth.change_own_display_name in one
-   * transaction. Answers whether it was a replay; the controller answers the
-   * SX-5 profile read after it.
+   * POST /identity/me/staff-profile: the name, trimmed and in NFC, must be a
+   * person's name by the chosen-name rule, in one script (400
+   * STAFF_NAME_INVALID, before the database, which checks its shape again);
+   * then 0171's auth.change_own_display_name in one transaction, which also
+   * refuses the current name after normalising it. Answers whether it was a
+   * replay; the controller answers the SX-5 profile read after it.
    */
   async changeName(request: HidRequest, input: ChangeOwnNameDto, idempotencyKey: string): Promise<{ replayed: boolean;
     profileVersion: number }> {
@@ -240,8 +241,8 @@ export class StaffProfileChangesService implements BeforeApplicationShutdown {
     const context = ownAccountContext(request);
     if (!actor?.sessionId) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
     const sessionId = actor.sessionId;
-    const name = input.name.trim();
-    if (!acceptableStaffPersonName(name)) {
+    const name = normalizeChosenStaffName(input.name);
+    if (!acceptableChosenStaffName(name)) {
       throw new DomainProblem(400, 'STAFF_NAME_INVALID', OWN_PROFILE_MESSAGES.nameInvalid);
     }
     try {

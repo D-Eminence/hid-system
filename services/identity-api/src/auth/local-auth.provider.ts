@@ -17,6 +17,7 @@ interface AccountRow {
   password_hash: string | null;
   password_algorithm: string | null;
   row_version: string;
+  token_version: string;
   status: string;
   /** disabled_until is in the future: how hid-1.0 bans were migrated. */
   disabled_now: boolean;
@@ -91,13 +92,14 @@ export class LocalAuthProvider {
         (client) => client.query<AccountRow>(
           `select found.account_id::text as id, found.account_subject as subject, found.email,
                   found.display_name, found.password_hash, found.password_algorithm,
-                  found.row_version::text, found.account_status as status, found.disabled_now, found.workforce
+                  found.row_version::text, found.token_version::text, found.account_status as status,
+                  found.disabled_now, found.workforce
              from auth.find_patient_account($1, $2) found`,
           [patient.kind, lookup]))).rows[0];
     } else if (patient?.kind !== 'invalid') {
       const accountSql = `select account.id::text, account.subject, account.email,
             account.display_name, account.password_hash, account.password_algorithm,
-            account.row_version::text, account.status,
+            account.row_version::text, account.token_version::text, account.status,
             coalesce(account.disabled_until > clock_timestamp(), false) as disabled_now${workforceSql}
        from auth.accounts account
       where lower(account.email) = lower($1)
@@ -130,7 +132,9 @@ export class LocalAuthProvider {
     }
 
     const expectedRowVersion = Number(account.row_version);
-    if (!Number.isSafeInteger(expectedRowVersion) || expectedRowVersion < 1) {
+    const verifiedTokenVersion = Number(account.token_version);
+    if (!Number.isSafeInteger(expectedRowVersion) || expectedRowVersion < 1
+      || !Number.isSafeInteger(verifiedTokenVersion) || verifiedTokenVersion < 1) {
       throw new UnauthorizedException('Invalid credentials');
     }
     const passwordUpgrade = account.password_algorithm === 'bcrypt_legacy'
@@ -153,6 +157,7 @@ export class LocalAuthProvider {
       facilities: [],
       authenticationMethod: 'local',
       ...(passwordUpgrade ? { passwordUpgrade } : {}),
+      verifiedAccount: { rowVersion: expectedRowVersion, tokenVersion: verifiedTokenVersion },
     };
   }
 

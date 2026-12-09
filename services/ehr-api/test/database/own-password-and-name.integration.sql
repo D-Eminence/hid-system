@@ -11,18 +11,21 @@
 --   1. structure: the two tables (columns, keys, the foreign key to
 --      auth.accounts ON DELETE RESTRICT, row-level security enabled and not
 --      forced, no policy, no privilege for any role but the owner, the
---      append-only triggers); the four functions (owner, SECURITY DEFINER or
+--      append-only triggers); the five functions (owner, SECURITY DEFINER or
 --      not, search_path, EXECUTE only for the Identity runtime on the three
---      entry points and for no role on the name rule); auth.accounts' grants
---      unchanged (the Identity runtime reads it only);
---   2. the runtimes cannot touch the new tables or run the name rule: the
---      Identity API runtime, the EHR runtime and the schema test runtime get
---      42501; even the owner cannot update, delete or truncate a row (55000);
+--      entry points and for no role on the name rule and the record name);
+--      auth.accounts' grants unchanged (the Identity runtime reads it only);
+--   2. the runtimes cannot touch the new tables or run the name rule or the
+--      record name: the Identity API runtime, the EHR runtime and the schema
+--      test runtime get 42501; even the owner cannot update, delete or
+--      truncate a row (55000);
 --   3. the name rule (B3) case by case, the same answers as identity-api's
---      acceptableStaffPersonName (staff-names.ts), including names whose
+--      staffNameShapeAcceptable (staff-names.ts), including names whose
 --      combining marks lie outside the Latin blocks (Arabic harakat,
---      Devanagari, Thai, Hebrew, Tamil) and the 80-character bound counted
---      in UTF-16 code units, as JavaScript counts it;
+--      Devanagari, Thai, Hebrew, Tamil), the 80-character bound counted in
+--      UTF-16 code units, as JavaScript counts it, and Ola's S3 on #349:
+--      invisible code points, a word of marks alone, text not in NFC; a name
+--      in two scripts passes here (identity-api refuses it first);
 --   4. the password change, as the Identity API runtime: refusals first, each
 --      changing nothing (bad key, wrong current hash, revoked, expired,
 --      stale-version or wrong-token presented session, a patient session,
@@ -44,6 +47,8 @@
 --      renewed session keeps 'oidc'); a bcrypt_legacy account (argon2id
 --      after the change); a second account using the first account's key
 --      (its own change, not a replay, in both the read and the full call);
+--      a second live sign-in in the presented sign-in's own family is ended
+--      but not counted among the other sign-ins (Ola's N2);
 --   5. the name edit, as the Identity API runtime: refusals (bad key, invalid
 --      name, version conflict, the current name, sealed, a session not
 --      current: another account's, signed out, expired, at an older token
@@ -54,12 +59,28 @@
 --      same key with another name (IDEMPOTENCY_KEY_REUSED); the fourth change
 --      within 24 hours refused; a second account whose versions, keys and
 --      limit are its own, and the 24-hour window's end (a change 24 hours and
---      a minute ago is not counted, one 23 hours 50 minutes ago is);
---   6. Identity's own statements (staff-profile-changes.ts), verbatim, as the
---      Identity API runtime with EXECUTE ... USING (the start-up check, the
---      account read, the change, the replay read, the lockout clear, the name
---      edit, the profile version); staff-profile-changes-sql.spec.ts holds
---      this section to their exact text;
+--      a minute ago is not counted, one 23 hours 50 minutes ago is); a third
+--      account whose stored name is padded and not in NFC: the same name in
+--      NFC is unchanged, the stored form itself is refused, an invisible mark
+--      or a word of marks alone is refused, a change of capitals is a change
+--      (Ola's N2), and each change raises row_version by one (Ola's N1);
+--  5r. records name the registered name (B7, B8; the owner's rename B):
+--      the record name case by case; the licences list and support's
+--      facility staff list (members and an invitation) name who vouched or
+--      invited by "<display name> (registered as <full name>)", by the
+--      registered name alone when the two match, and a login with no staff
+--      record by its display name, else its email; each of the six readers
+--      sends every name it gives for a record through B7;
+--   6. Identity's own statements (staff-profile-changes.ts, token.service.ts
+--      and SX-9's facility-staff-names.service.ts), verbatim, as the Identity
+--      API runtime with EXECUTE ... USING (the start-up check, the account
+--      read, a sign-in's account check, the change, the replay read, the
+--      lockout clear, the name edit, the profile version, the refresh race
+--      check, the staff names list); staff-profile-changes-sql.spec.ts holds
+--      this section to their exact text. A sign-in whose password was checked
+--      before the change finds its account changed (Ola's S4), and a refresh
+--      of the sign-in the change renewed is told the credentials changed
+--      (Ola's N4);
 --   7. with dblink (skipped where it is not available), the row locks and the
 --      checks made under them, on a committed fictional account and its
 --      sessions that the section deletes again (every call runs in a second
@@ -119,12 +140,48 @@ insert into auth.accounts (id, subject, email, display_name, status, password_ha
   ('f2050000-0000-4000-8000-000000000014', 'synthetic:own-0171:w', 'w@own-0171.invalid', 'Wale Fictional', 'active',
    '$argon2id$v=19$m=65536,t=3,p=1$d2FsZS1zYWx0$d2FsZS1maWN0aW9uYWwtaGFzaC1vZi1ub3RoaW5n', 'argon2id', 4, null),
   ('f2050000-0000-4000-8000-000000000015', 'synthetic:own-0171:v', 'v@own-0171.invalid', 'Vera Fictional', 'active',
-   '$argon2id$v=19$m=65536,t=3,p=1$dmVyYS1zYWx0$dmVyYS1maWN0aW9uYWwtaGFzaC1vZi1ub3RoaW5n', 'argon2id', 1, null);
+   '$argon2id$v=19$m=65536,t=3,p=1$dmVyYS1zYWx0$dmVyYS1maWN0aW9uYWwtaGFzaC1vZi1ub3RoaW5n', 'argon2id', 1, null),
+  -- H: a stored name padded and not in NFC (a decomposed a and acute), as an older write could leave it.
+  ('f2050000-0000-4000-8000-000000000016', 'synthetic:own-0171:h', 'h@own-0171.invalid', E'  Ha\u0301na Fictional ',
+   'active', 'hana-hash', 'argon2id', 1, null),
+  -- 5r: T and U vouch and invite (T's display name differs from its registered name; U's matches once trimmed), P is
+  -- a platform administrator with no staff record, Y a login with no staff record and no display name, M1-M4 the
+  -- members whose licences were vouched.
+  ('f2050000-0000-4000-8000-000000000017', 'synthetic:own-0171:t', 't@own-0171.invalid', 'Tola Shown Fictional',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-000000000018', 'synthetic:own-0171:u', 'u@own-0171.invalid', ' Uche Fictional ',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-000000000019', 'synthetic:own-0171:p', 'p@own-0171.invalid', 'Pat Platform Fictional',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-00000000001a', 'synthetic:own-0171:y', 'y@own-0171.invalid', null,
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-00000000001b', 'synthetic:own-0171:m1', 'm1@own-0171.invalid', 'Mma One Fictional',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-00000000001c', 'synthetic:own-0171:m2', 'm2@own-0171.invalid', 'Mma Two Fictional',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-00000000001d', 'synthetic:own-0171:m3', 'm3@own-0171.invalid', 'Mma Three Fictional',
+   'active', null, null, 1, null),
+  ('f2050000-0000-4000-8000-00000000001e', 'synthetic:own-0171:m4', 'm4@own-0171.invalid', 'Mma Four Fictional',
+   'active', null, null, 1, null);
 insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active) values
   ('f2051000-0000-4000-8000-00000000000a', 'f2050000-0000-4000-8000-00000000000a', 'Ada N. Fictional',
    's@own-0171.invalid', 'verified', 'doctor', true),
   ('f2051000-0000-4000-8000-000000000010', 'f2050000-0000-4000-8000-000000000010', 'Gbenga Registered Fictional',
-   'e@own-0171.invalid', 'verified', 'nurse', true);
+   'e@own-0171.invalid', 'verified', 'nurse', true),
+  ('f2051000-0000-4000-8000-000000000016', 'f2050000-0000-4000-8000-000000000016', 'Hana Registered Fictional',
+   'h@own-0171.invalid', 'verified', 'nurse', true),
+  ('f2051000-0000-4000-8000-000000000017', 'f2050000-0000-4000-8000-000000000017', 'Tola Registered Fictional',
+   't@own-0171.invalid', 'verified', 'doctor', true),
+  ('f2051000-0000-4000-8000-000000000018', 'f2050000-0000-4000-8000-000000000018', 'Uche Fictional',
+   'u@own-0171.invalid', 'verified', 'doctor', true),
+  ('f2051000-0000-4000-8000-00000000001b', 'f2050000-0000-4000-8000-00000000001b', 'Mma One Fictional',
+   'm1@own-0171.invalid', 'verified', 'doctor', true),
+  ('f2051000-0000-4000-8000-00000000001c', 'f2050000-0000-4000-8000-00000000001c', 'Mma Two Fictional',
+   'm2@own-0171.invalid', 'verified', 'doctor', true),
+  ('f2051000-0000-4000-8000-00000000001d', 'f2050000-0000-4000-8000-00000000001d', 'Mma Three Fictional',
+   'm3@own-0171.invalid', 'verified', 'doctor', true),
+  ('f2051000-0000-4000-8000-00000000001e', 'f2050000-0000-4000-8000-00000000001e', 'Mma Four Fictional',
+   'm4@own-0171.invalid', 'verified', 'doctor', true);
 insert into identity.patients (id, hid_code, first_name, last_name, full_name, dob, status, account_id) values
   ('f2052000-0000-4000-8000-00000000000a', 'HID-QS2B3K', 'Ada', 'Fictional', 'Ada Fictional', '1990-05-01', 'active',
    'f2050000-0000-4000-8000-00000000000a'),
@@ -133,7 +190,8 @@ insert into identity.patients (id, hid_code, first_name, last_name, full_name, d
 insert into identity.sealed_qa_members (member_kind, member_id) values ('account', 'f2050000-0000-4000-8000-00000000000c');
 insert into identity.sealed_demo_members (member_kind, member_id) values ('account', 'f2050000-0000-4000-8000-00000000000d');
 
--- S's sessions: a1 the presented staff sign-in (family a1; a0 its earlier, rotated session); b1 another live staff
+-- S's sessions: a1 the presented staff sign-in (family a0; a0 its earlier, rotated session); a9 a second live sign-in
+-- in that same family at the current version (ended by the change, but not counted: Ola's N2); b1 another live staff
 -- sign-in; p1 a live patient sign-in; e1 a staff sign-in that expired unrevoked; v1 a staff sign-in at an older token
 -- version (dead since a reset); r1 one signed out already. Each other account has one live staff session; E also
 -- has one signed out (10d0), one expired unrevoked (10e0), one at its older token version (10f0) and a live patient
@@ -151,6 +209,9 @@ from (values
   ('f2053000-0000-4000-8000-0000000000a0', 'f2050000-0000-4000-8000-00000000000a', 'f2053000-0000-4000-8000-0000000000a0',
    'f2054000-0000-4000-8000-0000000000a0', 4, 'password', now() - interval '4 hours', now() + interval '4 hours',
    now() + interval '20 hours', now() - interval '1 hour', 'rotated', 'staff', null),
+  ('f2053000-0000-4000-8000-0000000000a9', 'f2050000-0000-4000-8000-00000000000a', 'f2053000-0000-4000-8000-0000000000a0',
+   'f2054000-0000-4000-8000-0000000000a9', 4, 'password', now() - interval '30 minutes', now() + interval '7 hours',
+   now() + interval '20 hours', null, null, 'staff', null),
   ('f2053000-0000-4000-8000-0000000000b1', 'f2050000-0000-4000-8000-00000000000a', 'f2053000-0000-4000-8000-0000000000b1',
    'f2054000-0000-4000-8000-0000000000b1', 4, 'password', now() - interval '2 hours', now() + interval '6 hours',
    now() + interval '22 hours', null, null, 'staff', null),
@@ -207,6 +268,9 @@ from (values
    null, null, 'staff', null),
   ('f2053000-0000-4000-8000-000000000015', 'f2050000-0000-4000-8000-000000000015', 'f2053000-0000-4000-8000-000000000015',
    'f2054000-0000-4000-8000-000000000015', 1, 'password', now(), now() + interval '8 hours', now() + interval '24 hours',
+   null, null, 'staff', null),
+  ('f2053000-0000-4000-8000-000000000016', 'f2050000-0000-4000-8000-000000000016', 'f2053000-0000-4000-8000-000000000016',
+   'f2054000-0000-4000-8000-000000000016', 1, 'password', now(), now() + interval '8 hours', now() + interval '24 hours',
    null, null, 'staff', null)
 ) fixture(id, account, family, jti, version, method, issued, expires, absolute, revoked, reason, kind, patient);
 update auth.sessions set replaced_by_session_id = 'f2053000-0000-4000-8000-0000000000a1'
@@ -334,8 +398,8 @@ select pg_temp.check_case('1 append-only triggers',
   (select string_agg(format('%s %s %s %s', tgname, tgtype, tgfoid::regprocedure, tgenabled), '|' order by tgname)
      from pg_trigger where not tgisinternal
       and tgrelid in ('auth.staff_name_changes'::regclass, 'auth.password_change_requests'::regclass)));
-select pg_temp.check_case('1 the four functions: owner, definer, volatility, search_path and EXECUTE',
-  format('change_own_display_name %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|change_own_password %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|own_profile_version %1$s t s {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|staff_person_name_acceptable %1$s f i {"search_path=pg_catalog, pg_temp"} -', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass)),
+select pg_temp.check_case('1 the five functions: owner, definer, volatility, search_path and EXECUTE',
+  format('change_own_display_name %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|change_own_password %1$s t v {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|own_profile_version %1$s t s {"search_path=pg_catalog, pg_temp"} hid_identity_runtime|staff_person_name_acceptable %1$s f i {"search_path=pg_catalog, pg_temp"} -|staff_record_name %1$s f i {"search_path=pg_catalog, pg_temp"} -', (select pg_get_userbyid(relowner) from pg_class where oid = 'auth.accounts'::regclass)),
   (select string_agg(format('%s %s %s %s %s %s', proname, pg_get_userbyid(proowner), case when prosecdef then 't' else 'f' end,
        provolatile, proconfig,
        coalesce((select string_agg(case when acl.grantee = 0 then 'PUBLIC' else pg_get_userbyid(acl.grantee) end
@@ -344,9 +408,10 @@ select pg_temp.check_case('1 the four functions: owner, definer, volatility, sea
                    from aclexplode(coalesce(proacl, acldefault('f', proowner))) acl where acl.grantee <> proowner), '-')),
        '|' order by proname)
      from pg_proc
-    where pronamespace = 'auth'::regnamespace
-      and proname in ('change_own_password', 'change_own_display_name', 'own_profile_version',
-                      'staff_person_name_acceptable')));
+    where (pronamespace = 'auth'::regnamespace
+           and proname in ('change_own_password', 'change_own_display_name', 'own_profile_version',
+                           'staff_person_name_acceptable'))
+       or oid = 'identity.staff_record_name(text,text)'::regprocedure));
 select pg_temp.check_case('1 auth.accounts: the Identity runtime still reads it only',
   'select t insert f update f delete f',
   format('select %s insert %s update %s delete %s', has_table_privilege('hid_identity_runtime', 'auth.accounts', 'SELECT'),
@@ -366,14 +431,17 @@ select pg_temp.check_case('2 identity api: no insert into the password changes',
     gen_random_uuid(), gen_random_uuid(), 0, now())$$));
 select pg_temp.check_case('2 identity api: the name rule is not its to run', '42501',
   pg_temp.attempt($$select auth.staff_person_name_acceptable('Ada Fictional')$$));
+select pg_temp.check_case('2 identity api: the record name is not its to run', '42501',
+  pg_temp.attempt($$select identity.staff_record_name('Ada Fictional', 'Ada Fictional')$$));
 select pg_temp.check_case('2 identity api: no update of a display name directly', '42501',
   pg_temp.attempt($$update auth.accounts set display_name = 'Ada Direct' where id = 'f2050000-0000-4000-8000-00000000000a'$$));
 reset role;
 set local role hid_ehr_runtime;
-select pg_temp.check_case('2 ehr runtime: no read, no call', '42501 42501 42501',
+select pg_temp.check_case('2 ehr runtime: no read, no call', '42501 42501 42501 42501',
   pg_temp.attempt('select count(*) from auth.staff_name_changes') || ' '
   || pg_temp.attempt('select auth.own_profile_version()') || ' '
-  || pg_temp.attempt($$select * from auth.change_own_display_name('Ada Fictional', 1, 'fictional-key-000002', null, null, null)$$));
+  || pg_temp.attempt($$select * from auth.change_own_display_name('Ada Fictional', 1, 'fictional-key-000002', null, null, null)$$)
+  || ' ' || pg_temp.attempt($$select identity.staff_record_name('Ada', 'Ada')$$));
 reset role;
 set local role hid_schema_test_runtime;
 select pg_temp.check_case('2 schema test runtime: no read, no call', '42501 42501',
@@ -381,9 +449,9 @@ select pg_temp.check_case('2 schema test runtime: no read, no call', '42501 4250
   || pg_temp.attempt($$select * from auth.change_own_password(null, null, null, null, 'fictional-key-000003', null, null, null, null, null, null)$$));
 reset role;
 
--- 3. The name rule, as identity-api's acceptableStaffPersonName answers each (owner only).
+-- 3. The name rule, as identity-api's staffNameShapeAcceptable answers each (owner only).
 select pg_temp.check_case('3 name rule: ' || candidate, expected::text, auth.staff_person_name_acceptable(candidate)::text)
-  from (values ('Ada Fictional-Bello', true), ('Adé Ọlá', true), (E'Adé Bello', true),
+  from (values ('Ada Fictional-Bello', true), ('Adé Ọlá', true), (E'Ad\u00e9 Bello', true),
                ('Chukwuemeka Ụzọ Nwankwo', true), ('Ngozi O''Neil', true), ('A B', true), ('José María', true),
                ('Аня Петрова', true), ('Ada Hidden', true), ('Ada Health Idris', true),
                ('One Two Three Four Five Six', true), ('Ade', false), ('A', false), ('Dr. Ada Bello', false),
@@ -397,6 +465,11 @@ select pg_temp.check_case('3 name rule: ' || candidate, expected::text, auth.sta
                ('مُحَمَّد علي', true), ('मोहन कुमार', true), ('สมชาย ใจดี', true), ('שָׁלוֹם כֹּהֵן', true),
                ('தமிழ் செல்வன்', true), (E'Ada\u20DD Bello', true), (E'Ada\u0897 Bello', true),
                ('Ada ٣ Bello', false), (E'Ada\u200D Bello', false),
+               -- Ola's S3 on #349: invisible marks (U+034F, U+FE0F, U+E0100, U+180B, U+00AD), a word of marks alone,
+               -- a word starting with a mark, text not in NFC (the same name in NFC passes); two scripts pass here.
+               (E'Ada\u034F Fictional', false), (E'Ada\uFE0F Fictional', false), (E'Ada\U000E0100 Fictional', false),
+               (E'Ada\u180B Bello', false), (E'Ada\u00AD Bello', false), (E'Ada \u0301\u0301', false),
+               (E'Ada \u0301Bello', false), (E'Ade\u0301 Bello', false), (E'\u0410da Fictional', true),
                -- 80 characters as JavaScript counts them: U+10428 (Deseret) is two UTF-16 code units.
                (repeat(E'\U00010428', 20) || ' ' || repeat(E'\U00010428', 19), true),
                (repeat(E'\U00010428', 20) || ' ' || repeat(E'\U00010428', 20), false),
@@ -459,6 +532,7 @@ select pg_temp.check_case('4 the refusals changed nothing', (select state from p
 
 -- The change.
 set local role hid_identity_api_runtime;
+-- Two: b1 and c1. a9, live in the presented sign-in's own family, is ended too but is not another sign-in.
 select pg_temp.check_case('4 the change: version 5, two other live sign-ins ended, the renewed session',
   'changed 5/2/f2055000-0000-4000-8000-0000000000a2/f',
   pg_temp.change_password('f2053000-0000-4000-8000-0000000000a1', 'f2054000-0000-4000-8000-0000000000a1',
@@ -472,7 +546,7 @@ select pg_temp.check_case('4 the account: new hash, argon2id, changed now, token
             password_changed_at = updated_at and password_changed_at > now(), token_version, row_version)
      from auth.accounts where id = 'f2050000-0000-4000-8000-00000000000a'));
 select pg_temp.check_case('4 every other session: password_changed; the presented one rotated into the renewed one',
-  'a0 rotated->a1|a1 rotated->a2|b1 password_changed|c1 password_changed|d1 logout|e1 password_changed|f1 password_changed|a2 live v5 password staff family a0',
+  'a0 rotated->a1|a1 rotated->a2|a9 password_changed|b1 password_changed|c1 password_changed|d1 logout|e1 password_changed|f1 password_changed|a2 live v5 password staff family a0',
   (select string_agg(right(session_row.id::text, 2) || ' ' ||
        case when session_row.revoked_at is null
             then format('live v%s %s %s family %s', session_row.account_token_version, session_row.authentication_method,
@@ -491,7 +565,7 @@ select pg_temp.check_case('4 the renewed session: same absolute end as the sign-
      from auth.sessions renewed, auth.sessions presented
     where renewed.id = 'f2055000-0000-4000-8000-0000000000a2' and presented.id = 'f2053000-0000-4000-8000-0000000000a1'));
 select pg_temp.check_case('4 events: one revoked per sign-in touched (live ones marked), one rotated',
-  'a1 rotated {"reason": "password_changed"}|b1 revoked {"live": true, "reason": "password_changed"}|c1 revoked {"live": true, "reason": "password_changed"}|e1 revoked {"live": false, "reason": "password_changed"}|f1 revoked {"live": false, "reason": "password_changed"}',
+  'a1 rotated {"reason": "password_changed"}|a9 revoked {"live": true, "reason": "password_changed"}|b1 revoked {"live": true, "reason": "password_changed"}|c1 revoked {"live": true, "reason": "password_changed"}|e1 revoked {"live": false, "reason": "password_changed"}|f1 revoked {"live": false, "reason": "password_changed"}',
   (select string_agg(right(session_id::text, 2) || ' ' || event_type || ' ' || details::text, '|'
                      order by event_type desc, session_id)
      from auth.session_events where account_id = 'f2050000-0000-4000-8000-00000000000a'
@@ -686,7 +760,28 @@ select pg_temp.check_case('5 the change 23 hours and 50 minutes ago is inside it
 select pg_temp.check_case('5 a second account: its profile version after', '6', auth.own_profile_version()::text);
 select pg_temp.as_account('synthetic:own-0171:e', 'own-0171-name-11');
 select pg_temp.check_case('5 the first account''s profile version is still its own', '4', auth.own_profile_version()::text);
+-- H: its stored name is padded and not in NFC. Ola's S3 and N2 on #349.
+select pg_temp.as_account('synthetic:own-0171:h', 'own-0171-name-12');
+select pg_temp.check_case('5 the stored name in NFC, trimmed, is the same name', '22023 STAFF_NAME_UNCHANGED',
+  pg_temp.change_name(E'H\u00e1na Fictional', 1, 'own-0171-key-h-000001', 'f2053000-0000-4000-8000-000000000016'));
+select pg_temp.check_case('5 the stored form itself (not NFC) is refused', '22023 STAFF_NAME_INVALID',
+  pg_temp.change_name(E'Ha\u0301na Fictional', 1, 'own-0171-key-h-000001', 'f2053000-0000-4000-8000-000000000016'));
+select pg_temp.check_case('5 the same name with an invisible mark is refused, not a change', '22023 STAFF_NAME_INVALID',
+  pg_temp.change_name(E'H\u00e1na\u034F Fictional', 1, 'own-0171-key-h-000001',
+    'f2053000-0000-4000-8000-000000000016'));
+select pg_temp.check_case('5 a one-word name made two words by marks alone is refused', '22023 STAFF_NAME_INVALID',
+  pg_temp.change_name(E'H\u00e1na \u0301', 1, 'own-0171-key-h-000001', 'f2053000-0000-4000-8000-000000000016'));
+select pg_temp.check_case('5 a change of capitals is a change', E'2/h\u00e1na fictional/f',
+  pg_temp.change_name(E'h\u00e1na fictional', 1, 'own-0171-key-h-000001', 'f2053000-0000-4000-8000-000000000016'));
+select pg_temp.as_account('synthetic:own-0171:h', 'own-0171-name-13');
+select pg_temp.check_case('5 and back', E'3/H\u00e1na Fictional/f',
+  pg_temp.change_name(E'H\u00e1na Fictional', 2, 'own-0171-key-h-000002', 'f2053000-0000-4000-8000-000000000016'));
 reset role;
+select pg_temp.check_case('5 each name change raises the account''s row_version by one (Ola''s N1)', E'3 H\u00e1na Fictional',
+  (select row_version || ' ' || display_name from auth.accounts where id = 'f2050000-0000-4000-8000-000000000016'));
+select pg_temp.check_case('5 the audit row keeps the stored name as it was', E'  Ha\u0301na Fictional >h\u00e1na fictional',
+  (select details->>'previousName' || '>' || (details->>'newName') from audit.events
+    where actor_account_id = 'f2050000-0000-4000-8000-000000000016' and details->>'profileVersion' = '2'));
 select pg_temp.check_case('5 the second account''s rows: its history and its two changes, E''s key among them',
   '2 own-0171-key-r-history2|3 own-0171-key-r-history3|4 own-0171-key-r-history4|5 own-0171-key-e-000001|6 own-0171-key-r-000002',
   (select string_agg(profile_version || ' ' || idempotency_key, '|' order by profile_version)
@@ -724,6 +819,109 @@ select pg_temp.check_case('5 history rows are append only, even for the owner', 
   || ' ' || pg_temp.attempt('truncate auth.staff_name_changes')
   || ' ' || pg_temp.attempt('truncate auth.password_change_requests'));
 
+-- 5r. Records name the registered name (B7, B8; the owner's decision of 7 December 2026, rename B). As the owner.
+reset role;
+select pg_temp.check_case('5r record name: ' || label, coalesce(expected, '(null)'),
+  coalesce(identity.staff_record_name(shown, registered), '(null)'))
+  from (values ('equal', 'Ada Fictional', 'Ada Fictional', 'Ada Fictional'),
+               ('equal once trimmed', ' Ada Fictional ', 'Ada Fictional ', 'Ada Fictional'),
+               ('equal in NFC', E'Ade\u0301 Bello', E'Ad\u00e9 Bello', E'Ad\u00e9 Bello'),
+               ('different', ' Bola Shown ', ' Ada Fictional ', 'Bola Shown (registered as Ada Fictional)'),
+               ('different capitals', 'ada fictional', 'Ada Fictional', 'ada fictional (registered as Ada Fictional)'),
+               ('no display name', null, 'Ada Fictional', 'Ada Fictional'),
+               ('a blank display name', '  ', 'Ada Fictional', 'Ada Fictional'),
+               ('no staff record', 'Pat Platform', null, 'Pat Platform'),
+               ('a blank registered name', ' Pat Platform ', '  ', ' Pat Platform '),
+               ('neither', null, null, null)) cases(label, shown, registered, expected);
+set local session_replication_role = replica;
+insert into identity.organizations (id, name, slug) values
+  ('f2057000-0000-4000-8000-000000000001', 'Own 0171 Fictional Organisation', 'own-0171-fictional-organisation');
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status) values
+  ('f2057100-0000-4000-8000-000000000001', 'f2057000-0000-4000-8000-000000000001', 'Own 0171 Fictional Clinic',
+   'OWN0171FC', 'Africa/Lagos', true, 'verified');
+insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+    membership_role, app_role, is_primary, active)
+select ('f2057200-0000-4000-8000-0000000000' || n)::uuid, ('f2051000-0000-4000-8000-0000000000' || n)::uuid,
+  ('f2050000-0000-4000-8000-0000000000' || n)::uuid, 'f2057000-0000-4000-8000-000000000001',
+  'f2057100-0000-4000-8000-000000000001', 'doctor', 'doctor', true, true
+  from unnest(array['17', '18', '1b', '1c', '1d', '1e']) n;
+insert into auth.account_roles (id, account_id, role_code, scope_type, membership_id, facility_id, grant_reason)
+select ('f2057300-0000-4000-8000-0000000000' || n)::uuid, ('f2050000-0000-4000-8000-0000000000' || n)::uuid, 'doctor',
+  'facility', ('f2057200-0000-4000-8000-0000000000' || n)::uuid, 'f2057100-0000-4000-8000-000000000001',
+  'Own 0171 suite role'
+  from unnest(array['17', '18', '1b', '1c', '1d', '1e']) n;
+insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason) values
+  ('f2057300-0000-4000-8000-000000000019', 'f2050000-0000-4000-8000-000000000019', 'platform_super_admin', 'platform',
+   'Own 0171 suite platform administrator');
+-- M1 vouched for by T, M2 by U (members), M3 by P in person and M4 by Y from the register (no staff record).
+insert into identity.staff_licence_attestations (organization_id, facility_id, account_id, staff_id, membership_id,
+    role_code, role_grant_id, licence_body, licence_number, attested_person_name, verification_method,
+    attested_by_account_id, attested_by_membership_id, attestation_version, attested_at, correlation_id)
+select 'f2057000-0000-4000-8000-000000000001', 'f2057100-0000-4000-8000-000000000001',
+  ('f2050000-0000-4000-8000-0000000000' || member)::uuid, ('f2051000-0000-4000-8000-0000000000' || member)::uuid,
+  ('f2057200-0000-4000-8000-0000000000' || member)::uuid, 'doctor',
+  ('f2057300-0000-4000-8000-0000000000' || member)::uuid, 'MDCN', 'MDCN/1710' || position, 'Mma Fictional',
+  method, ('f2050000-0000-4000-8000-0000000000' || attester)::uuid,
+  case when method = 'facility_attestation' then ('f2057200-0000-4000-8000-0000000000' || attester)::uuid end,
+  'facility-staff-attestation-v1', now() - interval '1 day', 'own-0171-attestation'
+  from (values (1, '1b', '17', 'facility_attestation'), (2, '1c', '18', 'facility_attestation'),
+               (3, '1d', '19', 'in_person'), (4, '1e', '1a', 'regulator_register')) v(position, member, attester, method);
+-- An invitation T sent.
+insert into identity.staff_invitations (id, organization_id, facility_id, invited_by_account_id, invited_by_membership_id,
+    invitee_name, invitee_email, role_code, attestation_version, attested_at, link_token_hmac, email_code_hmac,
+    key_version, last_sent_at, last_send_id, expires_at, idempotency_key, request_sha256, correlation_id)
+values ('f2057400-0000-4000-8000-000000000001', 'f2057000-0000-4000-8000-000000000001',
+  'f2057100-0000-4000-8000-000000000001', 'f2050000-0000-4000-8000-000000000017', 'f2057200-0000-4000-8000-000000000017',
+  'Vic Invitee Fictional', 'vic@own-0171.invalid', 'receptionist', 'facility-staff-attestation-v1', now(),
+  repeat('a', 64), repeat('b', 64), 'own-0171-v1', now(), gen_random_uuid(), now() + interval '2 days',
+  'own-0171-invitation-key-1', repeat('c', 64), 'own-0171-invitation');
+set local session_replication_role = origin;
+select pg_temp.check_case('5r the licences list names who vouched: T by both names, U by its registered name, P and Y '
+    || '(no staff record) by display name, else email',
+  'MDCN/17101 Tola Shown Fictional (registered as Tola Registered Fictional)|MDCN/17102 Uche Fictional|'
+  || 'MDCN/17103 Pat Platform Fictional|MDCN/17104 y@own-0171.invalid',
+  (select string_agg(licence.licence_number_hint || ' ' || coalesce(licence.vouched_by_name, '-'), '|'
+                     order by licence.licence_number_hint)
+     from (select (select attestation.licence_number from identity.staff_licence_attestations attestation
+                    where attestation.membership_id = listed.membership_id) as licence_number_hint,
+                  listed.vouched_by_name
+             from identity.staff_role_licences('f2057100-0000-4000-8000-000000000001') listed) licence
+    where licence.licence_number_hint is not null));
+set local role hid_identity_api_runtime;
+select set_config('app.actor_subject', 'synthetic:own-0171:p', true),
+       set_config('app.correlation_id', 'own-0171-records-1', true),
+       set_config('app.purpose_of_use', 'healthcare-operations', true),
+       set_config('app.facility_id', '', true), set_config('app.membership_id', '', true);
+select pg_temp.check_case('5r support''s facility staff list: who vouched, and who invited, by the same names',
+  'invitation Vic Invitee Fictional Tola Shown Fictional (registered as Tola Registered Fictional)|'
+  || 'member Mma Four Fictional y@own-0171.invalid|member Mma One Fictional Tola Shown Fictional (registered as Tola '
+  || 'Registered Fictional)|member Mma Three Fictional Pat Platform Fictional|member Mma Two Fictional Uche Fictional|'
+  || 'member Tola Shown Fictional -|member  Uche Fictional  -',
+  (select string_agg(format('%s %s %s', listed.kind, listed.name, coalesce(listed.attested_by_name, '-')), '|'
+                     order by listed.kind, btrim(listed.name) collate "C")
+     from identity.admin_list_facility_staff('f2057100-0000-4000-8000-000000000001') listed));
+reset role;
+-- Each reader sends every name it gives for a record through B7; the only display names left are a member's own name
+-- in the two staff lists (its name, and the name the support list compares with the licence's).
+-- Per reader: its B7 calls, those that pass an account's display name and then a staff record's full name, and the
+-- display names it reads outside B7.
+select pg_temp.check_case('5r the six readers: B7 calls, well formed, and display names read outside them',
+  'ehr.find_correctable_order_routes(text,text) 1 1 0|identity.admin_list_facility_staff(uuid) 2 2 2|'
+  || 'identity.admin_list_wrong_patient_reports(text,uuid) 4 4 0|identity.list_facility_staff() 1 1 1|'
+  || 'identity.list_facility_staff_invitations() 1 1 0|identity.staff_role_licences(uuid) 1 1 0',
+  (select string_agg(format('%s %s %s %s', proc.oid::regprocedure,
+       regexp_count(proc.prosrc, 'identity\.staff_record_name\('),
+       regexp_count(proc.prosrc, 'identity\.staff_record_name\(\w+\.display_name,\s*(\(select )?\w*staff\.full_name'),
+       regexp_count(proc.prosrc, 'display_name') - regexp_count(proc.prosrc, 'staff_record_name\(\w+\.display_name')),
+       '|' order by proc.oid::regprocedure::text)
+     from pg_proc proc
+    where proc.oid in ('ehr.find_correctable_order_routes(text,text)'::regprocedure,
+                       'identity.admin_list_wrong_patient_reports(text,uuid)'::regprocedure,
+                       'identity.list_facility_staff()'::regprocedure,
+                       'identity.admin_list_facility_staff(uuid)'::regprocedure,
+                       'identity.staff_role_licences(uuid)'::regprocedure,
+                       'identity.list_facility_staff_invitations()'::regprocedure)));
+
 -- 6. Identity's own statements, verbatim (staff-profile-changes.ts; staff-profile-changes-sql.spec.ts holds each to
 -- its text, in this order). Each helper runs one statement with EXECUTE ... USING, so its $n are the API's
 -- parameters; all run as the Identity API runtime with the account-only context.
@@ -756,6 +954,19 @@ begin
   if rows_read = 0 then return 'none'; end if;
   return format('%s|%s|%s|%s', found_row.email, found_row.display_name, found_row.password_algorithm,
     found_row.password_hash = '$argon2id$v=19$m=65536,t=3,p=1$dmVyYS1zYWx0$dmVyYS1maWN0aW9uYWwtaGFzaC1vZi1ub3RoaW5n');
+end
+$f$;
+-- TokenService.issue's check of a password sign-in's account (SIGN_IN_ACCOUNT_UNCHANGED_SQL, Ola's S4).
+create function pg_temp.id_sign_in(account uuid, row_version bigint, token_version bigint) returns text
+language plpgsql as $f$
+declare
+  rows_read bigint;
+begin
+  execute $sql$select 1 from auth.accounts account
+  where account.id = $1::uuid and account.row_version = $2::bigint and account.token_version = $3::bigint$sql$
+    using account, row_version, token_version;
+  get diagnostics rows_read = row_count;
+  return rows_read::text;
 end
 $f$;
 create function pg_temp.id_change(session_id uuid, access_jti uuid, expected_hash text, new_hash text,
@@ -824,6 +1035,45 @@ begin
   return coalesce(version, '(null)');
 end
 $f$;
+-- TokenService.refresh's check when a rotation loses its race (REFRESH_CREDENTIALS_CHANGED_SQL, Ola's N4).
+create function pg_temp.id_refresh_changed(session_id uuid) returns text language plpgsql as $f$
+declare
+  changed boolean;
+begin
+  execute $sql$select account.token_version <> session.account_token_version as changed
+  from auth.sessions session
+  join auth.accounts account on account.id = session.account_id
+ where session.id = $1::uuid$sql$ into changed using session_id;
+  return coalesce(changed::text, 'none');
+end
+$f$;
+-- SX-9's staff names list (FACILITY_STAFF_NAMES_SQL): the name the member uses and the registered name beside it.
+create function pg_temp.id_staff_names(facility uuid, membership_ids uuid[], row_limit integer) returns text
+language plpgsql as $f$
+declare
+  found_row record;
+  listed text[] := array[]::text[];
+begin
+  for found_row in execute $sql$select membership.id::text as membership_id,
+         case when account.status = 'deleted' then null
+              else coalesce(nullif(btrim(account.display_name), ''), nullif(btrim(staff.full_name), '')) end as name,
+         (membership.active and staff.active and account.status = 'active') as current,
+         case when account.status = 'deleted' then null else nullif(btrim(staff.full_name), '') end as registered_name
+    from identity.staff_facility_memberships membership
+    join identity.staff staff
+      on staff.id = membership.staff_id
+     and staff.account_id = membership.account_id
+    join auth.accounts account
+      on account.id = membership.account_id
+   where membership.facility_id = $1::uuid
+     and ($2::uuid[] is null or membership.id = any($2::uuid[]))
+   order by 3 desc, 2 nulls last, 1
+   limit $3$sql$ using facility, membership_ids, row_limit loop
+    listed := listed || format('%s/%s/%s', found_row.name, coalesce(found_row.registered_name, '-'), found_row.current);
+  end loop;
+  return coalesce(nullif(array_to_string(listed, '|'), ''), 'none');
+end
+$f$;
 set local role hid_identity_api_runtime;
 select pg_temp.as_account('synthetic:own-0171:v', 'own-0171-identity-1');
 select pg_temp.check_case('6 the start-up check''s read: the Identity runtime may execute all three', 't t t',
@@ -835,12 +1085,22 @@ select pg_temp.check_case('6 the account read: not for another subject, a disabl
   || pg_temp.id_account('f2050000-0000-4000-8000-00000000000e', 'synthetic:own-0171:x') || ' '
   || pg_temp.id_account('f2050000-0000-4000-8000-00000000000f', 'synthetic:own-0171:z'));
 select pg_temp.check_case('6 the replay read before the change: no row', 'none', pg_temp.id_replay('own-0171-key-v-000001'));
+select pg_temp.check_case('6 a sign-in checked against the password now: its account is unchanged', '1',
+  pg_temp.id_sign_in('f2050000-0000-4000-8000-000000000015', 1, 1));
 select pg_temp.check_case('6 the change: version 2, nothing else to end, the renewed session and its idle end',
   '2/0/f2055000-0000-4000-8000-000000000015/t/f/t',
   pg_temp.id_change('f2053000-0000-4000-8000-000000000015', 'f2054000-0000-4000-8000-000000000015',
     '$argon2id$v=19$m=65536,t=3,p=1$dmVyYS1zYWx0$dmVyYS1maWN0aW9uYWwtaGFzaC1vZi1ub3RoaW5n', pg_temp.new_hash('v1'),
     'own-0171-key-v-000001', 'f2055000-0000-4000-8000-000000000015', 'f2056000-0000-4000-8000-000000000015',
     repeat('d1', 32), date_trunc('second', now()) + interval '8 hours', '203.0.113.10', 'Fictional Browser/4.0'));
+select pg_temp.check_case('6 a sign-in checked against the old password finds its account changed; one checked now does not',
+  '0 0 1', pg_temp.id_sign_in('f2050000-0000-4000-8000-000000000015', 1, 1) || ' '
+  || pg_temp.id_sign_in('f2050000-0000-4000-8000-000000000015', 1, 2) || ' '
+  || pg_temp.id_sign_in('f2050000-0000-4000-8000-000000000015', 2, 2));
+select pg_temp.check_case('6 a refresh of the sign-in the change renewed lost to a change of credentials; the renewed one did not',
+  'true false none', pg_temp.id_refresh_changed('f2053000-0000-4000-8000-000000000015') || ' '
+  || pg_temp.id_refresh_changed('f2055000-0000-4000-8000-000000000015') || ' '
+  || pg_temp.id_refresh_changed('f2055000-0000-4000-8000-0000000000ff'));
 select pg_temp.check_case('6 the replay read after it: the stored row, no token version or idle end',
   '-/0/f2055000-0000-4000-8000-000000000015/-/t', pg_temp.id_replay('own-0171-key-v-000001'));
 select pg_temp.check_case('6 the lockout cleared, once', '1 0',
@@ -849,6 +1109,16 @@ select pg_temp.check_case('6 the name edit from the renewed session', '2/Vera Be
   pg_temp.id_name('Vera Bello', 1, 'own-0171-key-v-000002', 'f2055000-0000-4000-8000-000000000015', '203.0.113.10',
     'Fictional Browser/4.0'));
 select pg_temp.check_case('6 the profile version', '2', pg_temp.id_version());
+-- SX-9's list, as a member of 5r's clinic reads it: the name each member uses and the registered name beside it.
+select set_config('app.actor_subject', 'synthetic:own-0171:t', true),
+       set_config('app.correlation_id', 'own-0171-identity-2', true),
+       set_config('app.facility_id', 'f2057100-0000-4000-8000-000000000001', true),
+       set_config('app.membership_id', 'f2057200-0000-4000-8000-000000000017', true),
+       set_config('app.purpose_of_use', 'healthcare-operations', true);
+select pg_temp.check_case('6 the staff names list answers the registered name beside the name used (rename B)',
+  'Tola Shown Fictional/Tola Registered Fictional/t|Uche Fictional/Uche Fictional/t',
+  pg_temp.id_staff_names('f2057100-0000-4000-8000-000000000001',
+    array['f2057200-0000-4000-8000-000000000017', 'f2057200-0000-4000-8000-000000000018']::uuid[], 501));
 reset role;
 select pg_temp.check_case('6 the lockout row is gone', '0',
   (select count(*)::text from auth.login_attempts where principal_hmac = repeat('f205', 16)));

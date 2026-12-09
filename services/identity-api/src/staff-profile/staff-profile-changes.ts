@@ -103,8 +103,9 @@ export const OWN_PROFILE_MESSAGES = {
     + 'set one.',
   passwordChangedMeanwhile: 'Your password was changed meanwhile. Sign in again.',
   notAllowed: 'This shared test login can\'t be changed.',
-  nameInvalid: 'Enter your full name: 2 to 6 words of letters (2 to 80 characters in all), joined by single spaces, '
-    + 'apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator or ministry.',
+  nameInvalid: 'Enter your full name in one alphabet: 2 to 6 words of letters (2 to 80 characters in all), joined by '
+    + 'single spaces, apostrophes or hyphens, without digits or the words Health ID, HID, support, admin, administrator '
+    + 'or ministry.',
   nameUnchanged: 'That\'s already your name.',
   nameLimited: 'You have changed your name 3 times today. Try again tomorrow.',
   versionConflict: 'This changed meanwhile; reload before retrying.',

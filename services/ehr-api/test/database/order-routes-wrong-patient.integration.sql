@@ -1791,6 +1791,28 @@ select pg_temp.assert('0090''s columns of in-window reports: not late, no late f
      from wp_listed listed));
 select pg_temp.assert('no patient and no order content in the list', not exists (select 1 from wp_listed listed
   where row_to_json(listed)::text ~* '(Patience|Okafor|P4CPATP|Haemoglobin|Amoxicillin|1990-04-12)'));
+-- Rename B (0171, the owner's decision of 7 December 2026): a report names the member who reported it and the one
+-- who accepted the route by their registered names, with the display name before the registered one when the two
+-- differ (once trimmed); the names are put back after.
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Musa Shown Fictional' where id = 'e4c10000-0000-4000-8000-000000000031';
+update auth.accounts set display_name = ' Kemi Lab Admin ' where lower(email) = 'kemi@p4c-lab.invalid';
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+select pg_temp.as_platform(3);
+create temp table wp_renamed on commit drop as
+  select listed.* from identity.admin_list_wrong_patient_reports('unreviewed', null) listed
+   where listed.route_id = current_setting('hid.test.lroute_1')::uuid;
+reset role;
+select pg_temp.assert('rename B: the reporter by display name and registered name, the accepter (the same name once '
+    || 'trimmed) by the registered name',
+  (select listed.reported_by_name = 'Musa Shown Fictional (registered as Musa Second Lab)'
+     and listed.accepted_by_name = 'Kemi Lab Admin' from wp_renamed listed),
+  (select row_to_json(listed)::text from wp_renamed listed));
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Musa Second Lab' where id = 'e4c10000-0000-4000-8000-000000000031';
+update auth.accounts set display_name = 'Kemi Lab Admin' where lower(email) = 'kemi@p4c-lab.invalid';
+set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
 select pg_temp.as_platform(3);
 create temp table wp_recent on commit drop as
