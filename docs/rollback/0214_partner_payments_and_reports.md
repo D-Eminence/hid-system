@@ -60,9 +60,9 @@ begin
   end if;
 end
 $rows$;
--- Check by hand first: schema partner holds E2's to E5's 23 tables and 105 functions:
+-- Check by hand first: schema partner holds E2's to E5's 23 tables and 106 functions:
 --   select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r';  -- 23
---   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 105
+--   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 106
 drop table partner.payment_reversals, partner.payment_allocations, partner.payments;
 drop function partner.payment_json(uuid, boolean, uuid), partner.registrations_json(uuid[]),
   partner.report_rows(text, jsonb, uuid, boolean), partner.overview(), partner.earnings_list(jsonb, integer, integer),
@@ -120,7 +120,7 @@ begin
     raise exception 'the two bodies are not E4''s; undo nothing';
   end if;
   if (select count(*) from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r') <> 20
-     or (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace) <> 90 then
+     or (select count(*) from pg_proc where pronamespace = 'partner'::regnamespace) <> 91 then
     raise exception 'schema partner does not hold only E2''s, E3''s and E4''s objects; undo nothing';
   end if;
 end

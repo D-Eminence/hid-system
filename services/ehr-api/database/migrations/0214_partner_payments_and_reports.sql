@@ -89,9 +89,9 @@
 --       identity_name_match, lead_json, lead_commissions,
 --       lead_services_guard; #17-#22, #36-#39, #43-#48. Replaces
 --       member_totals (facilities, onboarded).
---   E4 (15): resolve_rate, compute_commissions, commission_balance,
---       commission_rules_guard, rule_json, transaction_json, earning_json;
---       #24, #40-#42, #49-#52. Replaces validate_rates, member_totals
+--   E4 (16): resolve_rate, compute_commissions, commission_balance,
+--       commission_rules_guard, rule_json, lead_moved, transaction_json,
+--       earning_json; #24, #40-#42, #49-#52. Replaces validate_rates, member_totals
 --       (earned), lead_commissions, admin_member_create and member_invite.
 --   created here (15): payment_json, registrations_json, report_rows; #11,
 --       #23, #25, #26, #29, #30, #53-#57, #65. Replaces
@@ -197,7 +197,7 @@
 -- audit.events columns written. No key or check of a shared table is pinned:
 -- no foreign key here leaves schema partner.
 -- E2, E3 and E4 as reviewed (read only while this file is absent, so no later
--- file can have replaced anything): their 90 functions at their md5s (as E4's
+-- file can have replaced anything): their 91 functions at their md5s (as E4's
 -- post-checks left them: commission_balance 61f988adddbee5ef3afa6afba8e53b9b
 -- and member_totals da0e81d8f2221f271e6da5817ac03427 among them), the
 -- constraints of their tables (E2's 9ad201d3a8e21824abc3125848bdae50, E3's
@@ -290,7 +290,7 @@
 --    session's is put back at the end):
 --    a. E1, by its schema; the applier owns schema partner (contract 5.1:
 --       equality, not membership); E2, E3 and E4, by their objects (their
---       twenty tables and 90 functions);
+--       twenty tables and 91 functions);
 --    b. not applied yet: "earn1e: already applied" when every table and
 --       function of this file is there (the QA rows are data, not counted);
 --       "earn1e: schema partner is not in the reviewed state" when only part
@@ -309,7 +309,7 @@
 -- 2. T1-T3, the triggers, row level security, F1, the two replacements, F2,
 --    the grants and the QA step.
 -- 3. Post-checks: schema partner holds exactly the 23 tables of E2, E3, E4 and
---    this file (their row and array types and their indexes) and the 105
+--    this file (their row and array types and their indexes) and the 106
 --    functions; each table is a plain table of the applier, row level
 --    security enabled and forced, every ACL entry the owner's, no column
 --    grant, exactly the one policy (permissive, for all, to PUBLIC, USING
@@ -437,14 +437,15 @@ declare
                                          order by pin.position);
   e4_tables constant text[] := array['partner.commission_rules', 'partner.commission_rule_revisions',
     'partner.transactions', 'partner.commissions', 'partner.commission_adjustments'];
-  -- E4's 15 functions (its seven helpers, then its eight entry points), each with its volatility and its body's md5
+  -- E4's 16 functions (its eight helpers, then its eight entry points), each with its volatility and its body's md5
   -- (commission_balance at E4's stand-in).
   e4_pins constant text[] := array[
     'partner.resolve_rate(uuid,uuid,date,text)=s=031137eabc7b9fe3aaacb37e91b7dc20',
     'partner.commission_balance(uuid)=s=61f988adddbee5ef3afa6afba8e53b9b',
     'partner.rule_json(uuid)=s=0958f8291ed1dd03c0b3e67efd14a24a',
-    'partner.transaction_json(uuid,boolean,uuid)=s=15588ce2e0cf53590f9903fecc0fde10',
-    'partner.earning_json(uuid,boolean,uuid)=s=e95f0f0df2ff002a2242cf78f4305236',
+    'partner.lead_moved(uuid,uuid)=s=11d54314dd6cc0148a54bf7f59cd4912',
+    'partner.transaction_json(uuid,boolean,uuid)=s=857cd4f2a1b8b2adeba9d2e3baa6817f',
+    'partner.earning_json(uuid,boolean,uuid)=s=41b505fdc29324a15200f06c97f425b6',
     'partner.compute_commissions(uuid,uuid,bigint,date)=s=f3c8e0c0c76251bda110bdb9f493aab2',
     'partner.commission_rules_guard()=v=14113ccb734396c6ac4e634337e80c47',
     'partner.transactions_list(jsonb,integer,integer)=s=607b5be9ea2ca3fe175985a97c8f2a78',
@@ -465,7 +466,7 @@ declare
     'partner.lead_commissions(uuid,uuid)=s=f2e56b5a2feb219e2a8e79ca0ecdb786',
     'partner.admin_member_create(jsonb,uuid,text,text,text,boolean,text,text)=v=c37a29aa66ae644ac0e89a635379963e',
     'partner.member_invite(jsonb,uuid,text,text,text,text,text)=v=4dcd1dded701a75ffcad659dacd4ad68'];
-  -- The 90 functions of E2, E3 and E4 as E4's post-checks left them.
+  -- The 91 functions of E2, E3 and E4 as E4's post-checks left them.
   e234_pins constant text[] := array(select pin.item from unnest(e2_pins || e3_pins) with ordinality pin(item, position)
                                       where split_part(pin.item, '=', 1)
                                             <> all (array(select split_part(replaced.item, '=', 1)
@@ -686,7 +687,7 @@ begin
       or made.body_md5 is distinct from expected.body_md5
       or made.proowner <> applier or not made.prosecdef or made.prokind <> 'f'
       or made.proconfig is distinct from array['search_path=pg_catalog, pg_temp'];
-  if mismatch is not null or cardinality(e234_pins) <> 90 then
+  if mismatch is not null or cardinality(e234_pins) <> 91 then
     raise exception using errcode = '55000',
       message = 'earn1e: E2, E3 or E4 is not as reviewed: these functions are not as E2, E3 and E4 left them: '
         || coalesce(mismatch, 'the list') || '; nothing applied';
@@ -2674,7 +2675,7 @@ begin
     raise exception using errcode = '55000', message = 'earn1e: post-check failed: the triggers ('
       || coalesce(mismatch, 'outside schema partner') || ')';
   end if;
-  -- The 105 functions: each the applier's, a plain function, SECURITY DEFINER, the fixed search_path, its volatility
+  -- The 106 functions: each the applier's, a plain function, SECURITY DEFINER, the fixed search_path, its volatility
   -- and its body (md5 of prosrc): E2's, E3's and E4's as E4 left them, but the two replaced here at this file's
   -- bodies, and the 15 made here. The two replaced keep their results and argument names.
   select string_agg(coalesce(expected.signature, made.signature), ', '
@@ -2694,7 +2695,7 @@ begin
       or made.body_md5 is distinct from expected.body_md5
       or made.proowner <> applier or not made.prosecdef or made.prokind <> 'f'
       or made.proconfig is distinct from array['search_path=pg_catalog, pg_temp'];
-  if mismatch is not null or cardinality(e234_pins) + cardinality(e5_pins) <> 105
+  if mismatch is not null or cardinality(e234_pins) + cardinality(e5_pins) <> 106
      or (select string_agg(proc.oid::regprocedure::text || ' ' || pg_get_function_result(proc.oid) || ' '
                            || coalesce(array_to_string(proc.proargnames, ','), ''), ' | '
                            order by proc.oid::regprocedure::text)

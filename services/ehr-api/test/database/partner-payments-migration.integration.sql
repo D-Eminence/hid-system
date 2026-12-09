@@ -236,7 +236,7 @@ end
 $$;
 \set made_all '3 tables, 15 functions'
 \set made_none '0 tables, 0 functions'
-\set e234_reviewed '20 tables, 90 functions, commission_balance 61f988adddbee5ef3afa6afba8e53b9b, member_totals da0e81d8f2221f271e6da5817ac03427'
+\set e234_reviewed '20 tables, 91 functions, commission_balance 61f988adddbee5ef3afa6afba8e53b9b, member_totals da0e81d8f2221f271e6da5817ac03427'
 \set qa_none '0 rows, 0 audit rows'
 \set qa_all '8 rows, 2 audit rows'
 \set already '55000 earn1e: already applied'
@@ -1172,7 +1172,7 @@ select pg_temp.expect('4c no table outside E5''s own three is locked anew but th
                and not exists (select 1 from pg_temp.declared() declared
                                 where declared.relation = relation.oid::regclass::text
                                   and pg_temp.mode_rank(held.mode) <= pg_temp.mode_rank(declared.strongest))), ''));
-select pg_temp.expect('4d what E5 made; E2-E4 untouched but the two bodies it replaces', :'made_all' || ' | 20 tables, 90 functions',
+select pg_temp.expect('4d what E5 made; E2-E4 untouched but the two bodies it replaces', :'made_all' || ' | 20 tables, 91 functions',
   pg_temp.made() || ' | ' || split_part(pg_temp.e234_state(), ', commission_balance', 1));
 select pg_temp.expect('4e its three tables are empty', '0 0 0',
   concat_ws(' ', (select count(*) from partner.payments), (select count(*) from partner.payment_allocations),
@@ -1260,7 +1260,7 @@ select pg_temp.expect('4i the 6 triggers (no_truncate before truncate for each s
                 where (select relnamespace from pg_class where oid = trigger_row.tgrelid) <> 'partner'::regnamespace
                   and constraint_row.conrelid::regclass::text in ('partner.payments', 'partner.payment_allocations',
                                                                   'partner.payment_reversals')));
-select pg_temp.expect('4j every function the owner''s, SECURITY DEFINER, the fixed search_path, a plain function', '105',
+select pg_temp.expect('4j every function the owner''s, SECURITY DEFINER, the fixed search_path, a plain function', '106',
   (select count(*)::text from pg_proc where pronamespace = 'partner'::regnamespace and prosecdef and prokind = 'f'
       and proowner = :'e5_owner'::regrole and proconfig = array['search_path=pg_catalog, pg_temp']));
 select pg_temp.expect('4j the two replaced: E5''s bodies, still language sql and STABLE, results and argument names as before, grants as before',
