@@ -31,6 +31,8 @@ const REFUSALS: Readonly<Record<string, Refusal>> = Object.freeze({
   STAFF_INVITATION_NOT_PENDING: [409, 'This invitation is no longer waiting'],
   STAFF_INVITATION_RESEND_TOO_SOON: [409, 'Wait a minute before sending this invitation again'],
   STAFF_INVITATION_SEND_LIMIT: [409, 'This invitation has been sent as often as it can be'],
+  // QA item 5 (0216 G10q): a test (QA) facility invites only the owner's own addresses.
+  STAFF_INVITATION_EMAIL_NOT_ALLOWED: [400, 'A test facility can invite only addresses @healthidentitydirectory.com'],
   // Members.
   ADMINISTRATOR_LICENCE_INVALID: [400, 'The licence is invalid for this facility'],
   FACILITY_STAFF_REASON_INVALID: [400, 'Enter a reason of 8 to 500 characters'],
@@ -48,6 +50,8 @@ const REFUSALS: Readonly<Record<string, Refusal>> = Object.freeze({
   STAFF_INVITATION_ACCOUNT_CHANGED: [409, 'The Health ID account for this email changed; open the invitation again'],
   STAFF_INVITATION_PATIENT_ACCOUNT: [409, 'This email belongs to a Health ID patient account'],
   STAFF_INVITATION_ACCOUNT_UNAVAILABLE: [409, 'This account cannot join a facility; contact Health ID support'],
+  // 0123 G2q, in every scope: a test (QA) login joins only test facilities, and no other login joins one.
+  SEALED_QA_MEMBERSHIP_REFUSED: [409, 'Test logins work only at test facilities, and other logins cannot join a test facility'],
 });
 
 /** What a refused command was about, for its not-found and unknown answers. */
@@ -92,6 +96,8 @@ export function staffCommandProblem(error: unknown, scope: StaffCommandScope): D
         : publicScope ? unavailableFor(scope) : staffRefusal('STAFF_INVITATION_INVALID');
     case '42501':
       if (message === 'STAFF_MANAGEMENT_NOT_AVAILABLE') return staffRefusal('STAFF_MANAGEMENT_NOT_AVAILABLE');
+      // The seal (G2q) refuses the membership itself, in any scope: words, not a missing context.
+      if (message === 'SEALED_QA_MEMBERSHIP_REFUSED') return staffRefusal('SEALED_QA_MEMBERSHIP_REFUSED');
       // A public command's 42501 is a missing context: Identity's fault.
       if (scope === 'public' || scope === 'public-accept') return unavailableFor(scope);
       return new DomainProblem(403, 'PERMISSION_DENIED', 'Staff management is not permitted');

@@ -11478,6 +11478,54 @@ seeded its seven staff logins:
   unchanged. No API change.
 
 
+## QA-5. QA facilities are self-service, and invite only the owner's addresses (QA item 5; provisional migration 0216; not live until signed)
+
+The owner, through the coordinator on 5 December 2026: make QA work like a
+real facility across all apps, with the Demo tenant kept sealed. Until now a QA
+facility administrator could not use the Staff page, edit the facility profile
+or invite a login (section 52's known limits). Provisional 0216
+(`0216_qa_self_service_organisations.sql`) lifts that, for QA facilities only:
+
+- QA Hospital, QA Laboratory and QA Pharmacy each get a self-service
+  application in the reviewed state, its probation ended, with the
+  organisation type each really is (hospital, laboratory, pharmacy). The QA
+  Facility Admin (`admin@healthidentitydirectory.com`) then has the Staff page
+  and the facility profile, as a real self-service facility's administrator
+  does. The session's organisation type is the real one, so the ehr. site no
+  longer shows QA Laboratory and QA Pharmacy as hospitals. Written only where
+  0123 installed the sealed QA tenant (Amazon RDS); one audit row per
+  application (`identity.sealed-qa.self-service-add`).
+- A QA facility invites only addresses `@healthidentitydirectory.com`
+  (plus-addresses allowed). Any other address is refused and nothing is
+  written or sent:
+
+| HTTP | Code | Detail |
+|---|---|---|
+| 400 | `STAFF_INVITATION_EMAIL_NOT_ALLOWED` | A test facility can invite only addresses @healthidentitydirectory.com |
+| 409 | `SEALED_QA_MEMBERSHIP_REFUSED` | Test logins work only at test facilities, and other logins cannot join a test facility |
+
+- When an invitation at a QA facility is accepted for a new account, that
+  account is a sealed QA login from the start: it is added to the QA tenant
+  in the acceptance's own transaction, before its membership is written. It
+  works at QA facilities only, like the seeded QA logins, and inherits their
+  limits (no platform role; its own password and name change are refused,
+  Forgot password works).
+- An existing or dormant account is never made a QA login this way. A real
+  login accepting a QA facility's invitation, or a QA login accepting a real
+  facility's, is refused with 409 `SEALED_QA_MEMBERSHIP_REFUSED` (before
+  identity-api's words: 503 `STAFF_INVITATION_UNAVAILABLE` on the accountless
+  accept, 403 `PERMISSION_DENIED` signed in). A dormant QA login, such as
+  `outreach@`, can join another QA facility.
+- A real facility's invitations are unchanged. The demo facility still has no
+  Staff page (403 `STAFF_MANAGEMENT_NOT_AVAILABLE`).
+- Support's self-service list (`GET /admin/self-service-facilities`, every
+  state) never shows a QA facility, so QA is in no review or probation queue.
+  The platform overview and the dashboard counts already leave QA out, and an
+  invited QA login is left out with it. The governed applications list still
+  shows the QA rows; item 16 adds their label.
+- The platform control `staff_invitations_enabled` must be on, as for any
+  facility.
+
 ## ID-6. Verify a NIN later and link it (Release B, migration 0138; not live until signed)
 
 Akos P0-1. Owner decisions applied: Q109 (no limit per staff member or
