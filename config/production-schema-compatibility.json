@@ -2,10 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0213_partner_commission_ledger.sql at 0f36b6cca7e406a601919b4feb0f25ee7faa64b9eb67bb612b22ee80e89eb7e7, runtime-grants.sql at 1caea270055bd5e969e85ccf74a09f9a0c6e60279a942d326b5016615ddba95f and this declaration. EARN-1 E4 (#413), provisional 0213, on E1-E3 (0210-0212) and #418 (0209): the partner commission ledger, money rules and ledger helpers; nothing imported (Q-O8 A); a moved lead shown as moved, without its name, through one rule (partner.lead_moved); the undo refuses once live rows exist unless there is an export and the owner's written approval; runtime-grants.sql's E4 block after E3's.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 4964d430 (31m 35s, evidence ac50c4d1) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209 to 0213 were pending; every live verifier passed after each. The later commits change only this declaration. Not covered by check:db: test/database suites (E4's ran separately; see the PR).",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0214_partner_payments_and_reports.sql at ec054ad4e2e31525ca1e07c58a9ec90330c8aa6863c11431f759a8edfdafa7a5, runtime-grants.sql at 9c63affea2ebce3ccac2c4aa9c21b875628724d4062dbb51a8d66c14847ea991 and this declaration. EARN-1 E5 (#415), provisional 0214, on E1-E4 (0210-0213) and #418 (0209): partner payments, reports and the two sealed QA partner logins; nothing imported (Q-O8 A, admin_import removed); Q-D6 A; a moved allocation shown without its lead's name through partner.lead_moved; a partner's lead filters match only leads still in view; the undo refuses once live rows exist unless there is an export and the owner's written approval; runtime-grants.sql's E5 block after E4's.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at f93aefb7 (35m 49s, evidence a8fefa36) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209 to 0214 were pending; every live verifier passed after each. The later commits change only this declaration. Not covered by check:db: test/database suites (E5's ran separately; see the PR).",
   "files": {
-    "services/ehr-api/database/migrations/0213_partner_commission_ledger.sql": "0f36b6cca7e406a601919b4feb0f25ee7faa64b9eb67bb612b22ee80e89eb7e7",
-    "services/ehr-api/database/runtime-grants.sql": "1caea270055bd5e969e85ccf74a09f9a0c6e60279a942d326b5016615ddba95f"
+    "services/ehr-api/database/migrations/0214_partner_payments_and_reports.sql": "ec054ad4e2e31525ca1e07c58a9ec90330c8aa6863c11431f759a8edfdafa7a5",
+    "services/ehr-api/database/runtime-grants.sql": "9c63affea2ebce3ccac2c4aa9c21b875628724d4062dbb51a8d66c14847ea991"
   }
 }
