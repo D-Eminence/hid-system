@@ -281,6 +281,35 @@ const environmentSchema = z.object({
   ADMIN_OUTREACH_STATUS_URL: optionalUrl,
   ADMIN_EVENT_DISPATCHER_STATUS_URL: optionalUrl,
   ADMIN_OPERATIONS_TIMEOUT_MS: z.coerce.number().int().min(250).max(5000).default(1500),
+  // The admin System health page (monitoring plan, owner 3 Dec 2026). Every
+  // value is optional and never refuses a boot: a missing or unusable one
+  // makes only its card say it cannot be read. The alarm name prefixes read
+  // (comma-separated; production keeps the legacy hid-staging- names), the
+  // backup vault, the rescan status parameter, the release receipts' bucket
+  // (default hid-staging-releases-<account>-<region>, as the deploy controller
+  // names it) and prefix, and the AWS Budgets budget (default: the largest
+  // monthly cost budget).
+  OPS_HEALTH_ALARM_PREFIXES: z.preprocess(emptyToUndefined, z.string().default('hid-staging-,hid-production-')),
+  OPS_HEALTH_BACKUP_VAULT: z.preprocess(emptyToUndefined, z.string().trim().default('hid-staging-backup')),
+  OPS_HEALTH_RESCAN_PARAMETER: z.preprocess(emptyToUndefined, z.string().trim().default('/hid/production/ops/daily-image-rescan')),
+  OPS_HEALTH_RELEASE_BUCKET: optionalString,
+  OPS_HEALTH_RELEASE_PREFIX: z.preprocess(emptyToUndefined, z.string().trim().default('production/releases/')),
+  OPS_HEALTH_BUDGET_NAME: optionalString,
+  // The admin's security scan findings (GET /admin/operations/security-findings):
+  // the private report bucket the daily image rescan writes (default
+  // hid-production-rescan-reports-<account>-<region>, as Terraform names it)
+  // and the one object identity-api may read in it. Optional: unset or
+  // unusable, the findings list says it cannot be read.
+  OPS_HEALTH_RESCAN_REPORT_BUCKET: optionalString,
+  OPS_HEALTH_RESCAN_REPORT_KEY: z.preprocess(emptyToUndefined, z.string().trim().default('reports/latest.json')),
+  // Public-site visits (Cloudflare Web Analytics for healthidentitydirectory.com
+  // only): the account and site tags (not secret, from Terraform) and an API
+  // token with Account Analytics Read only (Secrets Manager
+  // /hid/production/cloudflare-analytics-read). Any one missing: the visits
+  // card says not configured.
+  CLOUDFLARE_ACCOUNT_TAG: optionalString,
+  CLOUDFLARE_WEB_ANALYTICS_SITE_TAG: optionalString,
+  CLOUDFLARE_ANALYTICS_TOKEN: optionalString,
   // A staff member's chosen facility, kept per sign-in (0129): 'off' (the
   // default) is today's behaviour, and reads and stores nothing, so an image
   // can ship before 0129. 'keep' stores the choice made with POST
