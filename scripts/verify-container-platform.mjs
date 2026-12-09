@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { isTestFixturePath, normalizeVerificationPath } from './verification-paths.mjs'
-import { dockerfileInstructions, nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
+import { dockerfileInstructions, nodeBuildImage, nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const backends = [
@@ -83,7 +83,10 @@ for (const [service, port, hasHttpHealth] of backends) {
   await stat(join(root, 'package-lock.json'))
   assert.match(manifest.engines?.node ?? '', />=22/, `${service} must declare Node 22 compatibility`)
   assert.ok((dockerfile.match(/^FROM /gm) ?? []).length >= 2, `${service} must use a multi-stage image`)
-  assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/, `${service} build Node must match the platform major`)
+  // The build stage as BuildKit reads it, on the Node build image pinned by digest (its tag
+  // carries the platform major, 22, which engines.node above and the Distroless runtime share).
+  assert.ok(dockerfileInstructions(service, dockerfile).some(each => each.text === `FROM ${nodeBuildImage} AS build`),
+    `${service} build Node must be the pinned ${nodeBuildImage} (platform major 22)`)
   assert.match(dockerfile, /npm ci/, `${service} must use its lockfile`)
   assert.match(dockerfile, /npm ci --omit=dev/, `${service} runtime must omit development dependencies`)
   // Q304 A: the final stage is FROM the reviewed node-runtime base (verify-node-runtime-base.mjs).
