@@ -2,8 +2,8 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0215_qa_desk_registration_without_nin.sql at d9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b and this declaration. QA class A item 1 (#258 7427965685), provisional 0215: a QA facility's desk registers a patient without a NIN and seals it into identity.sealed_qa_members in the same transaction; the demo facility stays refused; duplicate checks keep to the desk's side; the appointment SMS claim closes a QA patient's reminder unsent. Three bodies replaced (register_patient_without_nin, review_patient_without_nin, appointment_sms_claim); runtime-grants.sql does not change.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) against release K's live tree (ed7cbf7b) passed at 2576994b (14m 49s, evidence 25ae0504); this commit adds only this declaration.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0215_qa_desk_registration_without_nin.sql at d9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b and this declaration. QA class A item 1 (#258 7427965685), provisional 0215: a QA facility's desk registers a patient without a NIN and seals it into identity.sealed_qa_members in the same transaction; the demo facility stays refused; duplicate checks keep to the desk's side; the appointment SMS claim closes a QA patient's reminder unsent. runtime-grants.sql does not change.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at e3b1c1ec (12m 44s, evidence de3bd124) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0215 was the one pending file; this commit only refreshes this declaration's evidence. Not covered by check:db: test/database suites (0215's own suite ran separately, also in release J order; see the PR).",
   "files": {
     "services/ehr-api/database/migrations/0215_qa_desk_registration_without_nin.sql": "d9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b"
   }
