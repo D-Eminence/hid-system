@@ -28,6 +28,8 @@ interface StaffContextRow {
   organization_kinds?: string[] | null;
   /** identity.organization_staff_kinds (0126): the organisation's active product codes, empty when it holds none. */
   organization_products?: string[] | null;
+  /** The role codes of the membership's active facility grants (auth.account_roles), sorted; null when it has none. */
+  granted_roles?: string[] | null;
 }
 
 interface PlatformAuthorityRow {
@@ -97,17 +99,37 @@ export const STAFF_MEMBERSHIPS_SQL = `select account.id::text as account_id,
  * legacy organizations. Owner decisions Q90 and Q91 (17 November 2026) add one
  * lateral call per membership row of identity.organization_staff_kinds (0126,
  * stable, definer, one row): the organisation's recorded kinds and the
- * products it holds, which the product gate reads for an administrator. The
- * order is the old one.
+ * products it holds, which the product gate reads for an administrator.
+ * CHW-1 (0174) adds one lateral read per membership row of the role codes of
+ * its active facility grants (auth.account_roles, by the partial unique index
+ * on membership and role). The roles above come from the two role columns
+ * only, and SX-4's add (and support's) writes a grant and leaves the columns
+ * alone, so a cashier who was given community_health_worker keeps roles
+ * ['cashier']. outreach-api reads the grants to apply the community health
+ * worker's consent safeguards. The order is the old one.
  */
 export const STAFF_CONTEXT_SQL = `select grouped.*, state.review_state, state.organization_type, kinds.organization_kinds,
-         kinds.organization_products
+         kinds.organization_products, grants.granted_roles
          from (${STAFF_MEMBERSHIPS_SQL}) grouped
          left join lateral identity.organization_self_service_state(grouped.organization_id::uuid) state on true
          left join lateral identity.organization_staff_kinds(grouped.organization_id::uuid) kinds on true
+         left join lateral (select array_agg(distinct assignment.role_code order by assignment.role_code) as granted_roles
+                              from auth.account_roles assignment
+                             where assignment.membership_id = grouped.membership_id::uuid
+                               and assignment.scope_type = 'facility'
+                               and assignment.facility_id = grouped.facility_id::uuid
+                               and assignment.account_id = grouped.account_id::uuid
+                               and assignment.revoked_at is null) grants on true
         order by grouped.is_primary desc, grouped.facility_name, grouped.facility_id::uuid`;
 
 const SELF_SERVICE_REVIEW_STATES = new Set(['pending', 'reviewed']);
+
+/** The membership's granted role codes, sorted and once each; anything but a non-empty string is dropped. */
+function grantedRoles(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((role): role is string => typeof role === 'string' && role.length > 0))].sort();
+}
+
 const ORGANIZATION_KINDS: readonly OrganizationKind[] = ['clinic', 'hospital', 'laboratory', 'pharmacy'];
 
 /** The recorded kinds the gate knows, sorted and once each; an unknown value is dropped. */
@@ -299,13 +321,15 @@ export class CurrentStaffContextService {
   private facility(row: StaffContextRow): FacilityAssignment {
     const kinds = organizationKinds(row.organization_kinds);
     const products = kinds.length > 0 ? organizationProducts(row.organization_products) : [];
+    const roles = [...new Set(row.roles)].sort();
+    const granted = grantedRoles(row.granted_roles);
     return {
       id: row.facility_id,
       membershipId: row.membership_id,
       organizationId: row.organization_id,
       name: row.facility_name,
       ...(row.facility_code ? { code: row.facility_code } : {}),
-      roles: [...new Set(row.roles)].sort(),
+      roles,
       permissions: [...new Set(row.permissions)].sort(),
       isPrimary: row.is_primary,
       // Only a self-signed-up organization that is pending or reviewed; a
@@ -320,6 +344,10 @@ export class CurrentStaffContextService {
       // only beside a kind, since only an organisation with a kind reads them.
       ...(kinds.length > 0 ? { organizationKinds: kinds } : {}),
       ...(products.length > 0 ? { organizationProducts: products } : {}),
+      // CHW-1: only when a grant holds a role the two role columns do not
+      // (an SX-4 or support add), so every other membership answers exactly
+      // as before.
+      ...(granted.some((role) => !roles.includes(role)) ? { grantedRoles: granted } : {}),
     };
   }
 }

@@ -95,7 +95,9 @@ Object.assign(process.env, { AUTH_COOKIE_SECURE: 'true', HID_DEPLOYMENT_ENV: 'pr
 for (const key of ['AUTH_COOKIE_DOMAIN', 'PROVIDER_SELF_SERVICE_QOREID_DAILY_CAP', 'NIN_LOOKUP_HMAC_KEY_B64',
   'NOTIFICATION_IDENTITY_WORKLOAD_TOKEN_FILE', 'OTP_HMAC_KEY_VERSION',
   'NIN_ENCRYPTION_KEY_B64', 'METAMAP_CLIENT_ID', 'METAMAP_CLIENT_SECRET', 'QOREID_API_KEY',
-  'DATABASE_SSL_ROOT_CERT_BASE64']) delete process.env[key];
+  'DATABASE_SSL_ROOT_CERT_BASE64',
+  // CHW-1 (0174): the default (off) applies, so the community health worker stays hidden (inviteOptions below).
+  'COMMUNITY_HEALTH_WORKER_ENABLED']) delete process.env[key];
 require('ts-node').register({ project: join(service, 'tsconfig.json'), transpileOnly: true });
 require('reflect-metadata');
 const load = path => require(join(service, 'src', path));
@@ -2108,6 +2110,9 @@ try {
   assert.equal(pendingStaff.body.canInvite, false);
   assert.equal(pendingStaff.body.administratorLicence, null);
   assert.deepEqual(pendingStaff.body.administratorLicenceBodies, ['MDCN', 'NMCN']);
+  // CHW-1 (0174): once 0174 is applied the database also lists community_health_worker for a hospital; with
+  // COMMUNITY_HEALTH_WORKER_ENABLED off (the default, set above) Identity leaves it out, so the list is the same on a
+  // schema with or without 0174.
   assert.deepEqual(pendingStaff.body.inviteOptions.roles, [{ code: 'doctor', licenceBody: 'MDCN' },
     { code: 'nurse', licenceBody: 'NMCN' }, { code: 'lab', licenceBody: 'MLSCN' },
     { code: 'pharmacist', licenceBody: 'PCN' }, { code: 'receptionist', licenceBody: null },
@@ -3183,16 +3188,18 @@ try {
   };
   const busyRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows.length;
   assert.equal(busyRows, 1000);
-  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns and
+  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns,
   // (0126, owner decisions Q90 and Q91) the organisation's kinds and active products, empty for these organisations
-  // with no application and no product.
+  // with no application and no product, and (CHW-1) the membership's granted roles, null for these memberships with
+  // no grant.
   const previousRows = (await runtime.query(previousSql, [busySubject, ['verified', 'approved', 'active']])).rows;
   const wrappedRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows;
   assert(wrappedRows.every(row => Array.isArray(row.organization_kinds) && row.organization_kinds.length === 0
     && Array.isArray(row.organization_products) && row.organization_products.length === 0),
     'An organisation with no application answered a kind or a product');
+  assert(wrappedRows.every(row => row.granted_roles === null), 'A membership with no grant answered a granted role');
   assert.deepEqual(wrappedRows.map(({ review_state: _state, organization_type: _type, organization_kinds: _kinds,
-    organization_products: _products, ...row }) => row), previousRows);
+    organization_products: _products, granted_roles: _granted, ...row }) => row), previousRows);
   p4b.timing = { memberships: busyRows, sameRowsAsPrevious: true, p95Ms: { memberships1000: await compare(busySubject),
     memberships1: await compare(hospitalSubject) } };
   const sessionSamples = [];

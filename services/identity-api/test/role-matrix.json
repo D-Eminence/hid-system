@@ -66,9 +66,16 @@
       "roles": [
         "billing_officer"
       ]
+    },
+    {
+      "id": "communityHealthWorker",
+      "label": "Community health worker",
+      "roles": [
+        "community_health_worker"
+      ]
     }
   ],
-  "columnNotes": "Akos's table has one Doctor column; clinician holds the same seeded permissions as doctor today, so it is compared with that column. Facility admin stands for both admin and org_admin. The administrator awaiting review (org_admin_awaiting_review) is a short-lived state and is not compared.",
+  "columnNotes": "Akos's table has one Doctor column; clinician holds the same seeded permissions as doctor today, so it is compared with that column. Facility admin stands for both admin and org_admin. The administrator awaiting review (org_admin_awaiting_review) is a short-lived state and is not compared. The Community health worker column is not in Akos's table: it is the role of CHW-1 (0174, owner decision Q130 A), compared with what the planned contract gives it (the Outreach area only, without creating or managing campaigns; nothing else).",
   "narrowRoles": {
     "about": "Owner decision Q137 B (migration 0147): two narrow roles, given only to the administrators and the doctor that 0136's count named, beside their own role, so they get back exactly what 0136 took from them. They are not columns of Akos's table and never a staff kind: nobody is invited to them, support never grants them at review, and SX-4 never adds or removes them by name (removing doctor through SX-4 revokes them too, work_list_reader staying while the membership holds admin). A staff profile names them by these labels. Their seeded permissions are pinned in todayRolePermissions like the columns' roles. Owner decision Q141 B (migration 0150) gives every doctor ocr.job.start again, so reading_starter now adds nothing beside doctor; it stays as 0147 made it.",
     "roles": [
@@ -97,7 +104,8 @@
     "doctor": "My patients waiting",
     "lab": "Lab work queue",
     "pharmacy": "Dispensing queue",
-    "facilityAdmin": "Staff and settings"
+    "facilityAdmin": "Staff and settings",
+    "communityHealthWorker": "Outreach"
   },
   "rows": [
     {
@@ -111,7 +119,8 @@
         "pharmacy": "scoped",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "scopedText": {
         "lab": "with lab orders only",
@@ -129,7 +138,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -143,7 +153,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "audit",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -157,7 +168,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "audit",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -171,7 +183,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -185,7 +198,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "notCompared": "No permission tells nursing observations apart from triage and vitals today; the screens use the triage area for both."
     },
@@ -200,7 +214,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -214,7 +229,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -228,7 +244,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -242,7 +259,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -256,7 +274,8 @@
         "pharmacy": "full",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -270,7 +289,8 @@
         "pharmacy": "view",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -284,7 +304,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -298,7 +319,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "full",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "view"
       }
     },
     {
@@ -312,7 +334,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "full",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       }
     },
     {
@@ -326,7 +349,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "full",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: taken from its \"View (audit)\" cells, which give the facility admin the audit trail. The audit trail is read only, so holding audit.read is its full use."
     },
@@ -341,7 +365,8 @@
         "pharmacy": "full",
         "facilityAdmin": "view",
         "cashier": "full",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -356,7 +381,8 @@
         "pharmacy": "view",
         "facilityAdmin": "full",
         "cashier": "view",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -371,7 +397,8 @@
         "pharmacy": "full",
         "facilityAdmin": "hidden",
         "cashier": "full",
-        "billingOfficer": "full"
+        "billingOfficer": "full",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -386,7 +413,8 @@
         "pharmacy": "full",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: BILL-1 (migration 0157, owner sprint approval of 25 November 2026) adds the Finance group's areas and the pharmacy's stock; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, BILL-1, Codes and roles)."
     },
@@ -401,7 +429,8 @@
         "pharmacy": "hidden",
         "facilityAdmin": "hidden",
         "cashier": "hidden",
-        "billingOfficer": "hidden"
+        "billingOfficer": "hidden",
+        "communityHealthWorker": "hidden"
       },
       "derived": "Not a row of Akos's table: ED-1 (migrations 0163 and 0164, owner sprint approval of 25 November 2026, built at the recommended option Q-ED-2 A, not yet answered by the owner) adds the emergency department board; each cell is the contract's role table (docs/EHR_PLANNED_CONTRACT.md, ED-1, Roles and access codes): the front desk puts patients on the board and sees it, nurses also triage, clinicians and doctors also record where the patient goes next."
     }
@@ -680,6 +709,11 @@
       "outreach.registration.read",
       "outreach.registration.write",
       "workforce.manage"
+    ],
+    "community_health_worker": [
+      "outreach.campaign.read",
+      "outreach.registration.read",
+      "outreach.registration.write"
     ],
     "work_list_reader": [
       "lab.work-item.read",

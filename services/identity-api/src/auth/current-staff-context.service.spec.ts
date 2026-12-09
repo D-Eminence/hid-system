@@ -129,10 +129,17 @@ describe('CurrentStaffContextService self sign-up state (P4b)', () => {
     expect(PREVIOUS_STAFF_CONTEXT_SQL.endsWith(orderBy)).toBe(true);
     expect(STAFF_MEMBERSHIPS_SQL).toBe(PREVIOUS_STAFF_CONTEXT_SQL.slice(0, -orderBy.length));
     expect(STAFF_CONTEXT_SQL).toBe('select grouped.*, state.review_state, state.organization_type, kinds.organization_kinds,\n'
-      + '         kinds.organization_products\n'
+      + '         kinds.organization_products, grants.granted_roles\n'
       + `         from (${STAFF_MEMBERSHIPS_SQL}) grouped\n`
       + '         left join lateral identity.organization_self_service_state(grouped.organization_id::uuid) state on true\n'
       + '         left join lateral identity.organization_staff_kinds(grouped.organization_id::uuid) kinds on true\n'
+      + '         left join lateral (select array_agg(distinct assignment.role_code order by assignment.role_code) as granted_roles\n'
+      + '                              from auth.account_roles assignment\n'
+      + '                             where assignment.membership_id = grouped.membership_id::uuid\n'
+      + "                               and assignment.scope_type = 'facility'\n"
+      + '                               and assignment.facility_id = grouped.facility_id::uuid\n'
+      + '                               and assignment.account_id = grouped.account_id::uuid\n'
+      + '                               and assignment.revoked_at is null) grants on true\n'
       + '        order by grouped.is_primary desc, grouped.facility_name, grouped.facility_id::uuid');
   });
 
@@ -246,5 +253,61 @@ describe('CurrentStaffContextService organisation kinds (0126, Q90 and Q91)', ()
         organization_kinds: ['laboratory'] },
     ]);
     expect(context.facilities.map((facility) => facility.organizationKinds)).toEqual([undefined, ['laboratory']]);
+  });
+});
+
+// CHW-1 (0174): the roles come from the membership's two role columns, and
+// SX-4's add (or support's) writes a grant without moving them. One lateral
+// read per membership of its active facility grants adds grantedRoles, only
+// when a grant holds a role the columns do not, so outreach-api can apply the
+// community health worker's consent safeguards to a cashier given the role.
+describe('CurrentStaffContextService granted roles (CHW-1)', () => {
+  async function resolved(rows: Record<string, unknown>[]) {
+    const query = jest.fn().mockResolvedValueOnce({ rows, rowCount: rows.length })
+      .mockResolvedValueOnce({ rows: [{ roles: [], permissions: [] }], rowCount: 1 });
+    const context = await new CurrentStaffContextService({ query } as unknown as DatabaseService)
+      .resolve(STAFF_CONTEXT_ROW.subject, 'local');
+    expect(query.mock.calls[0]?.[0]).toBe(STAFF_CONTEXT_SQL);
+    return context;
+  }
+
+  it('reads the membership\'s active facility grants with one lateral read, by the partial unique index\'s columns', () => {
+    expect(STAFF_CONTEXT_SQL.match(/from auth\.account_roles assignment/g)).toHaveLength(1);
+    expect(STAFF_CONTEXT_SQL).toContain('where assignment.membership_id = grouped.membership_id::uuid');
+    expect(STAFF_CONTEXT_SQL).toContain("and assignment.scope_type = 'facility'");
+    expect(STAFF_CONTEXT_SQL).toContain('and assignment.revoked_at is null) grants on true');
+  });
+
+  it('adds grantedRoles when a grant holds a role the role columns do not (a cashier given the role)', async () => {
+    const cashier = await resolved([{ ...STAFF_CONTEXT_ROW, roles: ['cashier', 'cashier'],
+      permissions: ['billing.bill.read', 'billing.payment.record', 'outreach.registration.write'],
+      granted_roles: ['community_health_worker', 'cashier', 'community_health_worker'] }]);
+    expect(cashier.facility?.roles).toEqual(['cashier']);
+    expect(cashier.roles).toEqual(['cashier']);
+    expect(cashier.facility?.grantedRoles).toEqual(['cashier', 'community_health_worker']);
+    expect(cashier.facilities[0]?.grantedRoles).toEqual(['cashier', 'community_health_worker']);
+  });
+
+  it('answers every other membership exactly as before: no grantedRoles key', async () => {
+    const before = await resolved([STAFF_CONTEXT_ROW]);
+    for (const granted of [['doctor'], [], null, undefined, ['doctor', ''], [7]]) {
+      const same = await resolved([{ ...STAFF_CONTEXT_ROW, granted_roles: granted }]);
+      expect(JSON.stringify(same)).toBe(JSON.stringify(before));
+      expect(same.facility).not.toHaveProperty('grantedRoles');
+    }
+    // Fewer grants than the columns (a grant revoked by hand) add nothing either.
+    const fewer = await resolved([{ ...STAFF_CONTEXT_ROW, roles: ['doctor', 'nurse'], granted_roles: ['doctor'] }]);
+    expect(fewer.facility).not.toHaveProperty('grantedRoles');
+  });
+
+  it('keeps each membership\'s own grants', async () => {
+    const context = await resolved([
+      { ...STAFF_CONTEXT_ROW, is_primary: true, granted_roles: ['doctor'] },
+      { ...STAFF_CONTEXT_ROW, facility_id: '10000000-0000-4000-8000-000000000003',
+        membership_id: '40000000-0000-4000-8000-000000000002', facility_name: 'A Hospital', is_primary: false,
+        roles: ['nurse'], granted_roles: ['community_health_worker', 'nurse'] },
+    ]);
+    expect(context.facilities.map((facility) => facility.grantedRoles))
+      .toEqual([undefined, ['community_health_worker', 'nurse']]);
   });
 });

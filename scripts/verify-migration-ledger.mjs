@@ -188,6 +188,8 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // CHW-1 (the community health worker role), 0174 in release J (#258), unsigned.
+  ['0174_community_health_worker_role.sql', '085a10cf5afe1c637ae85e0027c7d863297f754545c07d2b7048f7f953950a03'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

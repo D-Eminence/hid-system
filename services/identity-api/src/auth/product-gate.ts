@@ -55,12 +55,14 @@ export function isStaffProduct(value: unknown): value is StaffProduct {
  * - pharmacy roles: pharmacy.work-item.read or pharmacy.dispensing.read
  *   (pharmacist, 0023);
  * - outreach roles: outreach.registration.read or outreach.campaign.read
- *   (outreach_organiser and outreach_volunteer, 0115; hospital outreach staff,
- *   0024 and 0038);
+ *   (outreach_organiser and outreach_volunteer at outreach groups, 0115; the
+ *   community health worker at hospitals and clinics, 0174; hospital outreach
+ *   staff, 0024 and 0038);
  * - billing roles: billing.bill.read or billing.payment.record (cashier and
  *   billing_officer, 0157), only in a membership that holds no code above
- *   (billingMembership below), because the seeds also give these codes to the
- *   receptionist, lab, pharmacist and administrators for their own work.
+ *   other than the outreach roles' (billingMembership below), because the
+ *   seeds also give these codes to the receptionist, lab, pharmacist and
+ *   administrators for their own work.
  *
  * Each staff site is for its own job (owner decision Q97): lab., pharmacy.
  * and outreach. admit their own roles' codes and a hospital administrator
@@ -85,7 +87,13 @@ const HOSPITAL_CLINICAL_PERMISSION = 'ehr.encounter.write';
  * pharmacist, never to doctor, clinician, nurse or receptionist): a
  * membership that holds one is that site's staff too, for example a nurse
  * also given the lab role at a small clinic, so Q97 does not refuse it there.
- * Outreach has none: its own roles (0115) live only at outreach groups.
+ * Outreach has none: its own roles hold only outreach codes that the
+ * hospital clinical roles hold too (outreach_organiser and outreach_volunteer
+ * at outreach groups, 0115; community_health_worker at hospitals and clinics,
+ * 0174). A membership holding one of them beside a clinical role is still a
+ * hospital clinical membership and is refused on outreach. (the design note's
+ * default for CHW-1: no gate change); one holding only them is admitted there
+ * by OUTREACH_PERMISSIONS.
  */
 const OWN_JOB_PERMISSIONS: Readonly<Record<StaffProduct, readonly string[]>> = Object.freeze({
   ehr: [],
@@ -124,6 +132,19 @@ export const BILLING_PERMISSIONS = Object.freeze(['billing.bill.read', 'billing.
 const JOB_PERMISSIONS: ReadonlySet<string> = new Set([
   ...Object.values(PRODUCT_PERMISSIONS).flat(), ...Object.values(OWN_JOB_PERMISSIONS).flat(),
 ]);
+
+/**
+ * The codes that make a membership another job's for billingMembership:
+ * JOB_PERMISSIONS less the outreach roles' codes (OUTREACH_PERMISSIONS). A
+ * community health worker (0174) holds only outreach codes, so a cashier or
+ * billing officer who is also one stays a billing membership and keeps ehr.
+ * and migrate.; the outreach codes still open outreach. through the job rule.
+ * Every other holder of an outreach code (receptionist, nurse, clinician)
+ * also holds ehr.encounter.write, which stays in this set.
+ */
+const BILLING_OTHER_JOB_PERMISSIONS: ReadonlySet<string> = new Set(
+  [...JOB_PERMISSIONS].filter((permission) => !(OUTREACH_PERMISSIONS as readonly string[]).includes(permission)),
+);
 
 /**
  * The administrator of a facility that signed itself up and waits for Health
@@ -189,14 +210,16 @@ export function administratorProducts(facility: FacilityAssignment): readonly St
 /**
  * A billing membership: cashier or billing_officer (0157), which hold only
  * billing codes. It holds a BILLING_PERMISSIONS code, no code any site admits
- * by for another job (JOB_PERMISSIONS), and is not an administrator's. A
- * receptionist, lab scientist or pharmacist holds billing codes for its own
- * work, and keeps only its own job's sites.
+ * by for another job (BILLING_OTHER_JOB_PERMISSIONS: the outreach roles'
+ * codes do not count), and is not an administrator's. A receptionist, lab
+ * scientist or pharmacist holds billing codes for its own work, and keeps
+ * only its own job's sites. A cashier or billing officer who is also a
+ * community health worker is still a billing membership.
  */
 export function billingMembership(facility: FacilityAssignment): boolean {
   return !administratorMembership(facility)
     && facility.permissions.some((permission) => (BILLING_PERMISSIONS as readonly string[]).includes(permission))
-    && !facility.permissions.some((permission) => JOB_PERMISSIONS.has(permission));
+    && !facility.permissions.some((permission) => BILLING_OTHER_JOB_PERMISSIONS.has(permission));
 }
 
 const HOSPITAL_BILLING_PRODUCTS: readonly StaffProduct[] = Object.freeze(['ehr', 'migrate']);
