@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { isTestFixturePath, normalizeVerificationPath } from './verification-paths.mjs'
+import { dockerfileInstructions, nodeBuildImage, nodeRuntimeServices, nodeRuntimeStage } from './verify-node-runtime-base.mjs'
 
 const repository = resolve(import.meta.dirname, '..')
 const backends = [
@@ -17,11 +18,13 @@ const backends = [
   ['notification-api', 3007, true],
   ['notification-worker', 3008, true],
   ['event-dispatcher', 3010, true],
+  ['support-api', 3011, true],
 ]
+// Each backend's production command; support-api ships plain ES modules (Q304 A review).
+const backendCommand = service => service === 'support-api' ? 'CMD ["dist/main.mjs"]' : 'CMD ["dist/main.js"]'
 const apps = ['web', 'ehr', 'lab', 'pharmacy', 'ocr', 'outreach', 'admin']
 const bases = { web: '/', ehr: '/ehr/', lab: '/lab/', pharmacy: '/pharmacy/',
   ocr: '/migrate/', outreach: '/outreach/', admin: '/admin/' }
-const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:af2e7dd3017037b3ba73238b818c7273f3b4349c005f8bd1454b78d580fe7e37'
 const unprivilegedNginxRuntime = 'nginxinc/nginx-unprivileged@sha256:782bb89768cc87b7f95c18b95baa1af250e5d451f26794f59363540161147c01'
 
 const textExtensions = new Set([
@@ -80,16 +83,23 @@ for (const [service, port, hasHttpHealth] of backends) {
   await stat(join(root, 'package-lock.json'))
   assert.match(manifest.engines?.node ?? '', />=22/, `${service} must declare Node 22 compatibility`)
   assert.ok((dockerfile.match(/^FROM /gm) ?? []).length >= 2, `${service} must use a multi-stage image`)
-  assert.match(dockerfile, /FROM node:22-bookworm-slim AS build/, `${service} build Node must match the platform major`)
+  // The build stage as BuildKit reads it, on the Node build image pinned by digest (its tag
+  // carries the platform major, 22, which engines.node above and the Distroless runtime share).
+  assert.ok(dockerfileInstructions(service, dockerfile).some(each => each.text === `FROM ${nodeBuildImage} AS build`),
+    `${service} build Node must be the pinned ${nodeBuildImage} (platform major 22)`)
   assert.match(dockerfile, /npm ci/, `${service} must use its lockfile`)
   assert.match(dockerfile, /npm ci --omit=dev/, `${service} runtime must omit development dependencies`)
-  assert.ok(dockerfile.includes(`FROM ${distrolessNodeRuntime} AS runtime`),
-    `${service} final runtime must use the pinned Distroless Node image`)
-  const runtime = dockerfile.slice(dockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
+  // Q304 A: the final stage is FROM the reviewed node-runtime base (verify-node-runtime-base.mjs).
+  const runtime = nodeRuntimeStage(service, dockerfile, 'runtime')
+  assert.ok(dockerfile.endsWith(runtime), `${service} final stage must be the runtime`)
   assert.match(runtime, /USER 65532:65532/, `${service} runtime must be non-root`)
-  assert.match(runtime, /CMD \["dist\/main\.js"\]/, `${service} must use Distroless exec-form Node startup`)
+  // The runtime's own instructions as BuildKit reads them: a comment or another
+  // instruction that merely contains the text does not count.
+  const runtimeInstructions = keyword => dockerfileInstructions(service, runtime)
+    .filter(each => each.keyword === keyword).map(each => each.text)
+  assert.deepEqual(runtimeInstructions('CMD'), [backendCommand(service)], `${service} must use Distroless exec-form Node startup`)
   assert.doesNotMatch(runtime, /^RUN /m, `${service} final runtime must not include package-manager or build commands`)
-  assert.match(dockerfile, /STOPSIGNAL SIGTERM/, `${service} must receive its graceful stop signal`)
+  assert.deepEqual(runtimeInstructions('STOPSIGNAL'), ['STOPSIGNAL SIGTERM'], `${service} must receive its graceful stop signal`)
   assert.doesNotMatch(dockerfile, /COPY\s+\.\s+\./, `${service} must not copy the entire context`)
   assert.doesNotMatch(dockerfile, /chmod\s+777/, `${service} must not use world-writable permissions`)
   // These two exact Identity-image inputs are authored agent code and an empty
@@ -113,17 +123,31 @@ for (const [service, port, hasHttpHealth] of backends) {
   if (port !== null) assert.match(dockerfile, new RegExp(`EXPOSE ${port}`), `${service} port mismatch`)
   else assert.doesNotMatch(dockerfile, /^EXPOSE /m, `${service} has no public HTTP port`)
   if (hasHttpHealth && service !== 'event-dispatcher') {
-    assert.match(dockerfile, /HEALTHCHECK[\s\S]*\/api\/v1\/health\/ready/,
-      `${service} image health must use readiness`)
-    assert.match(runtime, /CMD \["\/nodejs\/bin\/node", "-e"/,
+    const [healthcheck = ''] = runtimeInstructions('HEALTHCHECK')
+    assert.match(healthcheck, /\/api\/v1\/health\/ready/, `${service} image health must use readiness`)
+    assert.match(healthcheck, / CMD \["\/nodejs\/bin\/node", "-e", /,
       `${service} health tooling must use the Distroless Node runtime`)
   }
 }
 
+// Every service image, support-api included, and the EHR migration target use the
+// reviewed node-runtime base: pinned Distroless Node less libssl3t64, libzstd1 and zlib1g.
+const serviceDockerfiles = []
+for (const entry of await readdir(join(repository, 'services'), { withFileTypes: true })) {
+  if (entry.isDirectory() && await stat(join(repository, 'services', entry.name, 'Dockerfile')).then(() => true, () => false))
+    serviceDockerfiles.push(entry.name)
+}
+assert.deepEqual(serviceDockerfiles.sort(), [...nodeRuntimeServices], 'every service Dockerfile must be held to the node-runtime base')
+for (const service of nodeRuntimeServices) {
+  const dockerfile = await readFile(join(repository, 'services', service, 'Dockerfile'), 'utf8')
+  for (const target of service === 'ehr-api' ? ['migration', 'runtime'] : ['runtime']) nodeRuntimeStage(service, dockerfile, target)
+}
+
 const ehrDockerfile = await readFile(join(repository, 'services/ehr-api/Dockerfile'), 'utf8')
-assert.match(ehrDockerfile, new RegExp(`FROM ${distrolessNodeRuntime} AS migration[\\s\\S]*scripts\\/apply-migrations\\.mjs`),
-  'EHR must expose a controlled, separate migration job target')
-const ehrRuntime = ehrDockerfile.slice(ehrDockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
+const ehrMigration = nodeRuntimeStage('ehr-api', ehrDockerfile, 'migration')
+assert.deepEqual(dockerfileInstructions('ehr-api', ehrMigration).filter(each => each.keyword === 'CMD').map(each => each.text),
+  ['CMD ["scripts/apply-migrations.mjs"]'], 'EHR must expose a controlled, separate migration job target')
+const ehrRuntime = nodeRuntimeStage('ehr-api', ehrDockerfile, 'runtime')
 assert.doesNotMatch(ehrRuntime, /services\/ehr-api\/(?:database|scripts)/,
   'the EHR API runtime image must not contain the migration executor or ledger')
 // ORD-7: the migration image carries exactly the files the governed catalogue load reads, by name, at
@@ -132,8 +156,6 @@ assert.doesNotMatch(ehrRuntime, /services\/ehr-api\/(?:database|scripts)/,
 // docs/codes (drafts never ship) and nothing else from docs/ reaches any stage; the runtime image carries none of it.
 // A seed file may be named with a one-name pattern ("hid-medicines.jso[n]") so the image builds before it is signed.
 const CATALOGUE_FILES = ['catalog-approvals.json', 'hid-lab-codes.json', 'hid-medicines.json', 'hid-lab-tests.json']
-const ehrMigration = ehrDockerfile.slice(ehrDockerfile.indexOf(`FROM ${distrolessNodeRuntime} AS migration`),
-  ehrDockerfile.lastIndexOf(`FROM ${distrolessNodeRuntime} AS runtime`))
 const copyInstructions = (text) => text.replace(/\\\n/g, ' ').split('\n').filter(line => /^\s*(?:COPY|ADD)\s/i.test(line))
   .map(line => {
     const words = line.trim().split(/\s+/).slice(1).filter(word => !word.startsWith('--'))

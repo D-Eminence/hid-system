@@ -1,5 +1,5 @@
 {
-  "base_digest": "sha256:af2e7dd3017037b3ba73238b818c7273f3b4349c005f8bd1454b78d580fe7e37",
+  "base_digest": "sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34",
   "node_source": {
     "node_version": "22.23.5",
     "source_url": "https://nodejs.org/dist/v22.23.5/node-v22.23.5.tar.xz",
@@ -9,50 +9,15 @@
   },
   "upstream_sources": [
     "https://sourceware.org/pipermail/libc-announce/2026/000057.html",
-    "https://security-tracker.debian.org/tracker/CVE-2026-19499",
     "https://github.com/gcc-mirror/gcc/commit/59d235ffa5a69231eb42e5290d52dc8c90d28b7a",
     "https://github.com/gcc-mirror/gcc/commit/aaa8351f4d2e636f9680a1f0a8ebc2f0a60611e6",
     "https://security-tracker.debian.org/tracker/CVE-2026-84243",
     "https://sourceware.org/bugzilla/show_bug.cgi?id=17142",
-    "https://openssl-library.org/news/secadv/20261110.txt",
-    "https://security-tracker.debian.org/tracker/CVE-2026-95692",
-    "https://security-tracker.debian.org/tracker/CVE-2026-95691",
-    "https://security-tracker.debian.org/tracker/CVE-2026-88823",
-    "https://security-tracker.debian.org/tracker/CVE-2026-107496",
-    "https://openssl-library.org/news/secadv/20261117.txt",
-    "https://security-tracker.debian.org/tracker/CVE-2026-107493",
-    "https://security-tracker.debian.org/tracker/CVE-2026-124709",
-    "https://security-tracker.debian.org/tracker/CVE-2026-84786",
-    "https://github.com/openssl/openssl/pull/33634",
-    "https://security-tracker.debian.org/tracker/CVE-2026-121482",
-    "https://github.com/openssl/openssl/pull/33546",
-    "https://openssl-library.org/news/secadv/20261124.txt",
-    "https://security-tracker.debian.org/tracker/CVE-2026-107494",
-    "https://github.com/openssl/openssl/pull/33544"
+    "https://osv-vulnerabilities.storage.googleapis.com/Debian/DEBIAN-CVE-2026-84243.json",
+    "https://osv-vulnerabilities.storage.googleapis.com/Debian/DEBIAN-CVE-2026-95619.json",
+    "https://osv-vulnerabilities.storage.googleapis.com/Debian/DEBIAN-CVE-2026-102010.json"
   ],
   "findings": [
-    {
-      "id": "CVE-2026-5435",
-      "packages": [
-        "libc6"
-      ],
-      "versions": {
-        "libc6": "2.41-12+deb13u4"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "No final ELF imports ns_printrrf, ns_printrr or fp_nquery. The checksum-verified Node 22.23.5 source has no calls. All native binaries are bound by exact hashes. Rechecked 2026-12-03: Debian has fixed this in libc6 2.41-12+deb13u5 (its changelog in the libc6 layer sha256:fb8f40b23d68f6b8e8c2984790912d8fd9e1df90872f70f837c5f947251dad42 of distroless sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, and OSV's Debian 13 record agree), which the pinned base does not carry. The native bytes are unchanged, so the assessment above still holds for 2.41-12+deb13u4, and this entry stays only until the base is repinned, as the zlib entries did on 2026-11-12; a fix has shipped, so under Q303 A it is retired by repinning, not renewed again."
-    },
-    {
-      "id": "CVE-2026-19499",
-      "packages": [
-        "libc6"
-      ],
-      "versions": {
-        "libc6": "2.41-12+deb13u4"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "No final ELF imports strfmon or strfmon_l. The checksum-verified Node 22.23.5 source has no calls. All native binaries are bound by exact hashes. Rechecked 2026-12-03: Debian has fixed this in libc6 2.41-12+deb13u5 (its changelog in the libc6 layer sha256:fb8f40b23d68f6b8e8c2984790912d8fd9e1df90872f70f837c5f947251dad42 of distroless sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, and OSV's Debian 13 record agree), which the pinned base does not carry. The native bytes are unchanged, so the assessment above still holds for 2.41-12+deb13u4, and this entry stays only until the base is repinned, as the zlib entries did on 2026-11-12; a fix has shipped, so under Q303 A it is retired by repinning, not renewed again."
-    },
     {
       "id": "CVE-2026-95619",
       "packages": [
@@ -68,7 +33,7 @@
         "libstdc++6": "14.2.0-19"
       },
       "justification": "vulnerable_code_not_present",
-      "rationale": "Exact ARM64 libstdc++ aligned-new disassembly calls posix_memalign, which upstream explicitly says is unaffected; the susceptible rounding implementation is absent. Other GCC package matches do not contain aligned new."
+      "rationale": "Exact ARM64 libstdc++ aligned-new disassembly calls posix_memalign, which upstream explicitly says is unaffected; the susceptible rounding implementation is absent. Other GCC package matches do not contain aligned new. Rechecked 2026-12-03 under Q304 A (\"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)\"): the repinned base sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 carries the same GCC 14.2.0-19 layers by digest (libgomp1 sha256:77d3479ca1b97dd6df1f9324298c7813520a9b09a961564ba9196f648803ee5a, libstdc++6 sha256:35d8e5f294cf94c1f251ca338d7558e62e820d945ff4603833cdfaed4abc7ccf, libgcc-s1 sha256:ff43311d121db6d09786fed4a9233aadcf961479170e9da96f21ee71a6fce1dd and gcc-14-base sha256:278aecde295e501a4fd778a510306c47ff8862395c98a7bbb9f2cc41d2c89e64), so the version and native bytes are unchanged. OSV's Debian record (DEBIAN-CVE-2026-95619, modified 2026-12-01, read 2026-12-03 12:18 UTC) lists no fixed gcc-14 for Debian 13."
     },
     {
       "id": "CVE-2026-102010",
@@ -85,7 +50,7 @@
         "libstdc++6": "14.2.0-19"
       },
       "justification": "vulnerable_code_not_present",
-      "rationale": "The affected PBDS binary_heap erase_if implementation is a compile-time header template. No PBDS include/use exists in the checksum-verified Node source or final ELF symbols/content; migration native modules are Argon2 C prebuilds. All native binaries are bound by exact hashes."
+      "rationale": "The affected PBDS binary_heap erase_if implementation is a compile-time header template. No PBDS include/use exists in the checksum-verified Node source or final ELF symbols/content; migration native modules are Argon2 C prebuilds. All native binaries are bound by exact hashes. Rechecked 2026-12-03 under Q304 A (\"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)\"): the repinned base sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 carries the same GCC 14.2.0-19 layers by digest (libgomp1 sha256:77d3479ca1b97dd6df1f9324298c7813520a9b09a961564ba9196f648803ee5a, libstdc++6 sha256:35d8e5f294cf94c1f251ca338d7558e62e820d945ff4603833cdfaed4abc7ccf, libgcc-s1 sha256:ff43311d121db6d09786fed4a9233aadcf961479170e9da96f21ee71a6fce1dd and gcc-14-base sha256:278aecde295e501a4fd778a510306c47ff8862395c98a7bbb9f2cc41d2c89e64), so the version and native bytes are unchanged. OSV's Debian record (DEBIAN-CVE-2026-102010, modified 2026-12-02, read 2026-12-03 12:18 UTC) lists no fixed gcc-14 for Debian 13."
     },
     {
       "id": "CVE-2026-84243",
@@ -93,114 +58,10 @@
         "libc6"
       ],
       "versions": {
-        "libc6": "2.41-12+deb13u4"
+        "libc6": "2.41-12+deb13u5"
       },
       "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
-      "rationale": "Exploitation needs attacker control of LANGUAGE across a trust boundary without AT_SECURE, a selected LC_MESSAGES locale other than C, C.<encoding> or POSIX, and a planted .mo catalog. No process in these images leaves the C locale, whatever its environment: the only glibc programs are node and the Argon2 addon, both held to the exact ELF inventory; node's only setlocale call is ICU's query setlocale(LC_MESSAGES, NULL), and neither imports newlocale, uselocale or a named std::locale constructor. That includes tasks started with RunTask environment overrides and the node child process that the identity-promotion task starts. gettext therefore ignores LANGUAGE. The images also ship no locale data or message catalogs, and neither the base image config (PATH, SSL_CERT_FILE) nor any Terraform task definition sets LANG, LANGUAGE or LC_*."
-    },
-    {
-      "id": "CVE-2026-95692",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected AES-GCM-SIV cipher initialisation (EVP_CipherInit_ex with an IV other than 12 bytes) is in the system libcrypto.so.3 default provider. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis)."
-    },
-    {
-      "id": "CVE-2026-95691",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected OpenSSL QUIC client CRYPTO frame handling is in the system libssl.so.3 and is reached only by an OpenSSL QUIC client. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis)."
-    },
-    {
-      "id": "CVE-2026-88823",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected AES-GCM-SIV incremental AAD update (a zero-length update resets earlier AAD) is in the system libcrypto.so.3 default provider. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis)."
-    },
-    {
-      "id": "CVE-2026-107496",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected CMS_encrypt and CMS_encrypt_ex EC ephemeral key generation (recipient group order 1) is in the system libcrypto.so.3. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis)."
-    },
-    {
-      "id": "CVE-2026-107493",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "expires_at": "2027-01-02T00:00:00+00:00",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected PEM_X509_INFO_read_bio_ex() failure path (it frees the entries of a caller-supplied non-NULL stack but leaves them in the stack; the same code backs PEM_X509_INFO_read_bio, PEM_X509_INFO_read and PEM_X509_INFO_read_ex) is in the system libcrypto.so.3 and is reached only by an application that passes an existing stack; OpenSSL's own callers, including TLS CA loading, pass NULL. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis). Rechecked 2026-12-01 (PEM_X509_INFO_read_bio_ex failure with a caller-supplied stack): Debian's tracker (rechecked 2026-12-01) marks openssl vulnerable in trixie (3.5.9-1~deb13u1) and trixie-security (3.5.7-1~deb13u3) as <postponed> (\"Fix along with future update\") and unfixed in unstable, with no DSA, so no gcr.io/distroless/nodejs22-debian13 digest can carry a fixed libssl3t64. In production-backend-images run 46627259503 (PR #353 at 41536b8a, Grype database built 2026-12-01T06:28:10Z) every one of the twelve images reached finding matching, so its ELF inventory equals elf_inventory and no affected glibc or zlib import is present, and its High rows are only existing entries; the build failed only on this entry's 2026-12-01 expiry. The system libssl.so.3 and libcrypto.so.3 are still loaded by no process. In the checksum-verified node-v22.23.5 source (rechecked 2026-12-01) nothing outside deps/openssl calls PEM_X509_INFO_read*; node loads CA and certificate PEM with PEM_read_bio_X509 and PEM_read_bio_X509_AUX (src/crypto/crypto_context.cc), and its only X509_STORE_load_locations call reaches OpenSSL's own loader, which passes a NULL stack. HID services pass PEM only as the pg ssl ca option (the RDS root certificate from configuration), parse no attacker-supplied PEM, and call no OpenSSL API directly; they listen only on plain HTTP, reached through the gateway. Not reachable in either OpenSSL copy. Renewed to 2026-12-12T00:00:00+00:00, the policy's own expires_at and the latest any finding may carry, as approved by the owner, Q297 A, 2026-12-01 (see review_basis). Remove it when a Debian openssl package carrying the fix is in the base; before 2026-12-12 it must be fixed or re-assessed, as must the whole assessment. Rechecked 2026-12-03 (PEM_X509_INFO_read_bio_ex failure with a caller-supplied stack) under Q303 A: Debian's data, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC; security-tracker.debian.org was not reachable from the re-check), still lists no fixed openssl for Debian 13, so no gcr.io/distroless/nodejs22-debian13 digest carries a fixed libssl3t64 (the newest, sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, moves it only to 3.5.9-1~deb13u1, still unfixed). The pinned base af2e7dd3..., rebuilt from the 22 layers of its arm64 manifest ee50dbc7... fetched by digest, has 283 ELFs that equal every component's elf_inventory, and the eight Argon2 0.44.0 prebuilds (npm integrity as locked) equal the identity-api, ehr-api and database-migration entries, so the native bytes, and with them the DT_NEEDED facts above, are unchanged: the system libssl.so.3 and libcrypto.so.3 are still loaded by no process. The checksum-verified node-v22.23.5 source (rechecked 2026-12-03) has no PEM_X509_INFO_read* call outside deps/openssl, and the HID services' own sources (services/*/src, packages/*/src) have no PEM_X509_INFO_read*, TLS server, engine or dlopen use. No Grype rescan of the images could be run in the re-check; the first build after this change rescans every image and refuses any High row that no entry covers. Renewed to 2027-01-02T00:00:00+00:00, the policy's own expires_at (30 days from the re-check) and the latest any finding may carry, as approved by the owner, Q303 A, 2026-12-03 (see review_basis); this replaces the 2026-12-12 date above. Remove it when a Debian openssl package carrying the fix is in the base; before 2027-01-02 it must be fixed or re-assessed, as must the whole assessment."
-    },
-    {
-      "id": "CVE-2026-124709",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "expires_at": "2027-01-02T00:00:00+00:00",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected OpenSSL QUIC server stream collection (a rejected peer stream reset before STOP_SENDING is never freed) is in the system libssl.so.3 and is reached only by an OpenSSL QUIC server (OSSL_QUIC_server_method or SSL_new_listener). No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is also in the affected range and is outside it (see review_basis). Rechecked 2026-12-01 (QUIC server retains rejected, peer-reset streams): Debian's tracker (rechecked 2026-12-01) marks openssl vulnerable in trixie (3.5.9-1~deb13u1) and trixie-security (3.5.7-1~deb13u3) as <postponed> (\"Fix along with future update\") and unfixed in unstable, with no DSA, so no gcr.io/distroless/nodejs22-debian13 digest can carry a fixed libssl3t64. In production-backend-images run 46627259503 (PR #353 at 41536b8a, Grype database built 2026-12-01T06:28:10Z) every one of the twelve images reached finding matching, so its ELF inventory equals elf_inventory and no affected glibc or zlib import is present, and its High rows are only existing entries; the build failed only on this entry's 2026-12-01 expiry. The system libssl.so.3 and libcrypto.so.3 are still loaded by no process. In the checksum-verified node-v22.23.5 source (rechecked 2026-12-01) nothing outside deps/openssl calls OSSL_QUIC_* or SSL_new_listener; Node 22 has no public node:quic module (lib/internal/quic is internal only and built on ngtcp2, not OpenSSL's QUIC stack). HID services run no QUIC or HTTP/3 server: they listen only on plain HTTP/1.1 over TCP, reached through the gateway, whose nginx has no quic listener and proxies to http:// upstreams. Not reachable in either OpenSSL copy. Renewed to 2026-12-12T00:00:00+00:00, the policy's own expires_at and the latest any finding may carry, as approved by the owner, Q297 A, 2026-12-01 (see review_basis). Remove it when a Debian openssl package carrying the fix is in the base; before 2026-12-12 it must be fixed or re-assessed, as must the whole assessment. Rechecked 2026-12-03 (QUIC server retains rejected, peer-reset streams) under Q303 A: Debian's data, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC; security-tracker.debian.org was not reachable from the re-check), still lists no fixed openssl for Debian 13, so no gcr.io/distroless/nodejs22-debian13 digest carries a fixed libssl3t64 (the newest, sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, moves it only to 3.5.9-1~deb13u1, still unfixed). The pinned base af2e7dd3..., rebuilt from the 22 layers of its arm64 manifest ee50dbc7... fetched by digest, has 283 ELFs that equal every component's elf_inventory, and the eight Argon2 0.44.0 prebuilds (npm integrity as locked) equal the identity-api, ehr-api and database-migration entries, so the native bytes, and with them the DT_NEEDED facts above, are unchanged: the system libssl.so.3 and libcrypto.so.3 are still loaded by no process. The checksum-verified node-v22.23.5 source (rechecked 2026-12-03) has no OSSL_QUIC_* or SSL_new_listener call outside deps/openssl, and the HID services' own sources (services/*/src, packages/*/src) have no QUIC or HTTP/3, TLS server, engine or dlopen use. No Grype rescan of the images could be run in the re-check; the first build after this change rescans every image and refuses any High row that no entry covers. Renewed to 2027-01-02T00:00:00+00:00, the policy's own expires_at (30 days from the re-check) and the latest any finding may carry, as approved by the owner, Q303 A, 2026-12-03 (see review_basis); this replaces the 2026-12-12 date above. Remove it when a Debian openssl package carrying the fix is in the base; before 2027-01-02 it must be fixed or re-assessed, as must the whole assessment."
-    },
-    {
-      "id": "CVE-2026-84786",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "expires_at": "2027-01-02T00:00:00+00:00",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected code is OpenSSL's DANE verification in a TLS client (Debian: \"A DANE-enabled TLS client may crash by dereferencing a NULL pointer when processing an unusual combination of certificate and TLSA records\"; upstream fix openssl/openssl pull 33634). It is reached only by a client that enables DANE (SSL_CTX_dane_enable and SSL_dane_enable) and supplies TLSA records (SSL_dane_tlsa_add). No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is outside it (see review_basis). Rechecked 2026-12-01 (DANE client NULL dereference): Debian's tracker (rechecked 2026-12-01) marks openssl vulnerable in trixie (3.5.9-1~deb13u1) and trixie-security (3.5.7-1~deb13u3) as <postponed> (\"Fix along with future update\") and unfixed in unstable, with no DSA, so no gcr.io/distroless/nodejs22-debian13 digest can carry a fixed libssl3t64. In production-backend-images run 46627259503 (PR #353 at 41536b8a, Grype database built 2026-12-01T06:28:10Z) every one of the twelve images reached finding matching, so its ELF inventory equals elf_inventory and no affected glibc or zlib import is present, and its High rows are only existing entries; the build failed only on this entry's 2026-12-01 expiry. The system libssl.so.3 and libcrypto.so.3 are still loaded by no process. In the checksum-verified node-v22.23.5 source (rechecked 2026-12-01) nothing outside deps/openssl calls SSL_dane_* or SSL_CTX_dane_*, and node's only TLSA support is dns.resolveTlsa, which returns records and verifies nothing. HID services use TLS only as clients through node's static OpenSSL (pg to RDS with rejectUnauthorized and a configured CA, and HTTPS to AWS and provider APIs) with ordinary PKIX verification, never enable DANE and never call dns.resolveTlsa; they listen only on plain HTTP, reached through the gateway, whose nginx proxies to http:// upstreams. Not reachable in either OpenSSL copy. Renewed to 2026-12-12T00:00:00+00:00, the policy's own expires_at and the latest any finding may carry, as approved by the owner, Q297 A, 2026-12-01 (see review_basis). Remove it when a Debian openssl package carrying the fix is in the base; before 2026-12-12 it must be fixed or re-assessed, as must the whole assessment. Rechecked 2026-12-03 (DANE client NULL dereference) under Q303 A: Debian's data, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC; security-tracker.debian.org was not reachable from the re-check), still lists no fixed openssl for Debian 13, so no gcr.io/distroless/nodejs22-debian13 digest carries a fixed libssl3t64 (the newest, sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, moves it only to 3.5.9-1~deb13u1, still unfixed). The pinned base af2e7dd3..., rebuilt from the 22 layers of its arm64 manifest ee50dbc7... fetched by digest, has 283 ELFs that equal every component's elf_inventory, and the eight Argon2 0.44.0 prebuilds (npm integrity as locked) equal the identity-api, ehr-api and database-migration entries, so the native bytes, and with them the DT_NEEDED facts above, are unchanged: the system libssl.so.3 and libcrypto.so.3 are still loaded by no process. The checksum-verified node-v22.23.5 source (rechecked 2026-12-03) has no SSL_dane_* or SSL_CTX_dane_* call outside deps/openssl, and the HID services' own sources (services/*/src, packages/*/src) have no DANE, TLS server, engine or dlopen use. No Grype rescan of the images could be run in the re-check; the first build after this change rescans every image and refuses any High row that no entry covers. Renewed to 2027-01-02T00:00:00+00:00, the policy's own expires_at (30 days from the re-check) and the latest any finding may carry, as approved by the owner, Q303 A, 2026-12-03 (see review_basis); this replaces the 2026-12-12 date above. Remove it when a Debian openssl package carrying the fix is in the base; before 2027-01-02 it must be fixed or re-assessed, as must the whole assessment."
-    },
-    {
-      "id": "CVE-2026-121482",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "expires_at": "2027-01-02T00:00:00+00:00",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected code is OpenSSL's CMS and PKCS#7 SignedData verification with CRL checking enabled (the Debian tracker: a maliciously crafted SignedData message can take CPU time that grows with the square of its size; upstream fix openssl/openssl pull 33546). It is reached only by a program that verifies CMS or PKCS#7 SignedData (CMS_verify, PKCS7_verify or the openssl cms/smime commands) with CRL checking turned on. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so; the image has no openssl binary. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is outside it (see review_basis). Rechecked 2026-12-01 (CMS/PKCS#7 SignedData verification with CRL checking): Debian's tracker (rechecked 2026-12-01) marks openssl vulnerable in trixie (3.5.9-1~deb13u1) and trixie-security (3.5.7-1~deb13u3) as <postponed> (\"Fix along with future update\") and unfixed in unstable, with no DSA, so no gcr.io/distroless/nodejs22-debian13 digest can carry a fixed libssl3t64. In production-backend-images run 46627259503 (PR #353 at 41536b8a, Grype database built 2026-12-01T06:28:10Z) every one of the twelve images reached finding matching, so its ELF inventory equals elf_inventory and no affected glibc or zlib import is present, and its High rows are only existing entries; the build failed only on this entry's 2026-12-01 expiry. The system libssl.so.3 and libcrypto.so.3 are still loaded by no process. In the checksum-verified node-v22.23.5 source (rechecked 2026-12-01) nothing outside deps/openssl calls CMS_* or PKCS7_verify, and node:crypto exposes no CMS or PKCS#7 verification (only X509Certificate, sign/verify and TLS). HID services verify no CMS or PKCS#7 SignedData and enable no CRL checking; the image has no openssl binary. Not reachable in either OpenSSL copy. Renewed to 2026-12-12T00:00:00+00:00, the policy's own expires_at and the latest any finding may carry, as approved by the owner, Q297 A, 2026-12-01 (see review_basis). Remove it when a Debian openssl package carrying the fix is in the base; before 2026-12-12 it must be fixed or re-assessed, as must the whole assessment. Rechecked 2026-12-03 (CMS/PKCS#7 SignedData verification with CRL checking) under Q303 A: Debian's data, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC; security-tracker.debian.org was not reachable from the re-check), still lists no fixed openssl for Debian 13, so no gcr.io/distroless/nodejs22-debian13 digest carries a fixed libssl3t64 (the newest, sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, moves it only to 3.5.9-1~deb13u1, still unfixed). The pinned base af2e7dd3..., rebuilt from the 22 layers of its arm64 manifest ee50dbc7... fetched by digest, has 283 ELFs that equal every component's elf_inventory, and the eight Argon2 0.44.0 prebuilds (npm integrity as locked) equal the identity-api, ehr-api and database-migration entries, so the native bytes, and with them the DT_NEEDED facts above, are unchanged: the system libssl.so.3 and libcrypto.so.3 are still loaded by no process. The checksum-verified node-v22.23.5 source (rechecked 2026-12-03) has no CMS_* or PKCS7_verify call outside deps/openssl, and the HID services' own sources (services/*/src, packages/*/src) have no CMS or PKCS#7 verification, TLS server, engine or dlopen use. No Grype rescan of the images could be run in the re-check; the first build after this change rescans every image and refuses any High row that no entry covers. Renewed to 2027-01-02T00:00:00+00:00, the policy's own expires_at (30 days from the re-check) and the latest any finding may carry, as approved by the owner, Q303 A, 2026-12-03 (see review_basis); this replaces the 2026-12-12 date above. Remove it when a Debian openssl package carrying the fix is in the base; before 2027-01-02 it must be fixed or re-assessed, as must the whole assessment."
-    },
-    {
-      "id": "CVE-2026-107494",
-      "packages": [
-        "libssl3t64"
-      ],
-      "versions": {
-        "libssl3t64": "3.5.7-1~deb13u3"
-      },
-      "expires_at": "2027-01-02T00:00:00+00:00",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "rationale": "The affected code is OpenSSL's QUIC connection handling (ossl_quic_channel_on_new_conn_id queues a RETIRE_CONNECTION_ID frame for every retransmitted NEW_CONNECTION_ID frame without a limit, so a remote QUIC peer can exhaust memory; an incomplete fix for CVE-2026-84784). It is reached only by a program that runs an OpenSSL QUIC client or server. No process loads the system libssl.so.3 or libcrypto.so.3: node links its own OpenSSL statically and needs only libdl, libstdc++, libm, libgcc_s, libpthread, libc and ld-linux; the Argon2 addon needs only libstdc++, libgcc_s, libc and ld-linux and imports no OpenSSL symbol. The only ELFs that need libcrypto.so.3 are libssl.so.3 and the engines-3 afalg.so and loader_attic.so modules of the same package, and no other ELF names libssl.so or libcrypto.so; the image has no openssl binary. node's bundled OpenSSL has ENGINESDIR /dev/null, the image has no openssl.cnf, and nothing sets OPENSSL_CONF, OPENSSL_ENGINES or OPENSSL_MODULES. All native binaries are bound by exact hashes. This entry assesses only the Debian libssl3t64 copy; node's statically linked OpenSSL 3.5.9 is outside it (see review_basis). Rechecked 2026-12-01 (QUIC unbounded RETIRE_CONNECTION_ID frames): Debian's tracker (rechecked 2026-12-01) marks openssl vulnerable in trixie (3.5.9-1~deb13u1) and trixie-security (3.5.7-1~deb13u3) as <postponed> (\"Fix along with future update\") and unfixed in unstable, with no DSA, so no gcr.io/distroless/nodejs22-debian13 digest can carry a fixed libssl3t64. In production-backend-images run 46627259503 (PR #353 at 41536b8a, Grype database built 2026-12-01T06:28:10Z) every one of the twelve images reached finding matching, so its ELF inventory equals elf_inventory and no affected glibc or zlib import is present, and its High rows are only existing entries; the build failed only on this entry's 2026-12-01 expiry. The system libssl.so.3 and libcrypto.so.3 are still loaded by no process. In the checksum-verified node-v22.23.5 source (rechecked 2026-12-01) nothing outside deps/openssl calls OSSL_QUIC_* or SSL_new_listener; Node 22 has no public node:quic module (lib/internal/quic is internal only and built on ngtcp2, not OpenSSL's QUIC stack). HID services make and accept no QUIC or HTTP/3 connection: outbound HTTPS is TLS over TCP, and they listen only on plain HTTP/1.1, reached through the gateway. Not reachable in either OpenSSL copy. Renewed to 2026-12-12T00:00:00+00:00, the policy's own expires_at and the latest any finding may carry, as approved by the owner, Q297 A, 2026-12-01 (see review_basis). Remove it when a Debian openssl package carrying the fix is in the base; before 2026-12-12 it must be fixed or re-assessed, as must the whole assessment. Rechecked 2026-12-03 (QUIC unbounded RETIRE_CONNECTION_ID frames) under Q303 A: Debian's data, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC; security-tracker.debian.org was not reachable from the re-check), still lists no fixed openssl for Debian 13, so no gcr.io/distroless/nodejs22-debian13 digest carries a fixed libssl3t64 (the newest, sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, pushed 2026-11-25, moves it only to 3.5.9-1~deb13u1, still unfixed). The pinned base af2e7dd3..., rebuilt from the 22 layers of its arm64 manifest ee50dbc7... fetched by digest, has 283 ELFs that equal every component's elf_inventory, and the eight Argon2 0.44.0 prebuilds (npm integrity as locked) equal the identity-api, ehr-api and database-migration entries, so the native bytes, and with them the DT_NEEDED facts above, are unchanged: the system libssl.so.3 and libcrypto.so.3 are still loaded by no process. The checksum-verified node-v22.23.5 source (rechecked 2026-12-03) has no OSSL_QUIC_* or SSL_new_listener call outside deps/openssl, and the HID services' own sources (services/*/src, packages/*/src) have no QUIC or HTTP/3, TLS server, engine or dlopen use. No Grype rescan of the images could be run in the re-check; the first build after this change rescans every image and refuses any High row that no entry covers. Renewed to 2027-01-02T00:00:00+00:00, the policy's own expires_at (30 days from the re-check) and the latest any finding may carry, as approved by the owner, Q303 A, 2026-12-03 (see review_basis); this replaces the 2026-12-12 date above. Remove it when a Debian openssl package carrying the fix is in the base; before 2027-01-02 it must be fixed or re-assessed, as must the whole assessment."
+      "rationale": "Exploitation needs attacker control of LANGUAGE across a trust boundary without AT_SECURE, a selected LC_MESSAGES locale other than C, C.<encoding> or POSIX, and a planted .mo catalog. No process in these images leaves the C locale, whatever its environment: the only glibc programs are node and the Argon2 addon, both held to the exact ELF inventory; node's only setlocale call is ICU's query setlocale(LC_MESSAGES, NULL), and neither imports newlocale, uselocale or a named std::locale constructor. That includes tasks started with RunTask environment overrides and the node child process that the identity-promotion task starts. gettext therefore ignores LANGUAGE. The images also ship no locale data or message catalogs, and neither the base image config (PATH, SSL_CERT_FILE) nor any Terraform task definition sets LANG, LANGUAGE or LC_*. Rechecked 2026-12-03 under Q304 A (\"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)\"): the base is repinned to gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34, whose libc6 is 2.41-12+deb13u5 (layer sha256:fb8f40b23d68f6b8e8c2984790912d8fd9e1df90872f70f837c5f947251dad42). Its Debian changelog does not list this CVE and OSV's Debian 13 glibc record (DEBIAN-CVE-2026-84243, modified 2026-10-31, read 2026-12-03 12:18 UTC) has no fixed version, so the entry moves to deb13u5 with the same basis. Versus deb13u4 the only changed ELFs are libc.so.6, ld-linux-aarch64.so.1, libresolv.so.2 and the EUC-JISX0213 and SHIFT_JISX0213 gconv modules (libc6-deb13u5-runtime-evidence.json); node, the Argon2 addon and libstdc++ are byte-identical, the image still ships no locale data or .mo catalogs, and its config still sets only PATH and SSL_CERT_FILE."
     }
   ],
   "schema": "hid.production-runtime-assessment-policy/v1",
@@ -217,8 +78,6 @@
       "app/services/identity-api/node_modules/argon2/prebuilds/linux-x64/argon2.glibc.node": "d573da575d5c8a1ad71edd066d8222a7d99e590bf09daa9204847143b3ba8cd0",
       "app/services/identity-api/node_modules/argon2/prebuilds/linux-x64/argon2.musl.node": "90d12fb13b719fcb8deae23607d093166bc2ba44791a2fd51c966f626e0ec47a",
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -265,7 +124,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -454,7 +313,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -472,12 +331,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -491,14 +349,11 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "ehr-api": {
       "app/services/ehr-api/node_modules/argon2/prebuilds/freebsd-arm64/argon2.armv8.glibc.node": "7dd03e05e2712b31475776c6cdeef461d16aafa5c2d8a7a8459769e0b1f14045",
@@ -510,8 +365,6 @@
       "app/services/ehr-api/node_modules/argon2/prebuilds/linux-x64/argon2.glibc.node": "d573da575d5c8a1ad71edd066d8222a7d99e590bf09daa9204847143b3ba8cd0",
       "app/services/ehr-api/node_modules/argon2/prebuilds/linux-x64/argon2.musl.node": "90d12fb13b719fcb8deae23607d093166bc2ba44791a2fd51c966f626e0ec47a",
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -558,7 +411,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -747,7 +600,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -765,12 +618,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -784,19 +636,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "lab-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -843,7 +690,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -1032,7 +879,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -1050,12 +897,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -1069,19 +915,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "pharmacy-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -1128,7 +969,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -1317,7 +1158,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -1335,12 +1176,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -1354,19 +1194,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "ocr-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -1413,7 +1248,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -1602,7 +1437,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -1620,12 +1455,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -1639,19 +1473,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "ocr-worker": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -1698,7 +1527,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -1887,7 +1716,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -1905,12 +1734,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -1924,19 +1752,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "outreach-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -1983,7 +1806,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -2172,7 +1995,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -2190,12 +2013,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -2209,19 +2031,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "notification-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -2268,7 +2085,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -2457,7 +2274,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -2475,12 +2292,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -2494,19 +2310,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "notification-worker": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -2553,7 +2364,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -2742,7 +2553,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -2760,12 +2571,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -2779,19 +2589,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "event-dispatcher": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -2838,7 +2643,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -3027,7 +2832,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -3045,12 +2850,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -3064,19 +2868,14 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "support-api": {
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -3123,7 +2922,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -3312,7 +3111,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -3330,12 +3129,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -3349,14 +3147,11 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     },
     "database-migration": {
       "app/services/ehr-api/node_modules/argon2/prebuilds/freebsd-arm64/argon2.armv8.glibc.node": "7dd03e05e2712b31475776c6cdeef461d16aafa5c2d8a7a8459769e0b1f14045",
@@ -3368,8 +3163,6 @@
       "app/services/ehr-api/node_modules/argon2/prebuilds/linux-x64/argon2.glibc.node": "d573da575d5c8a1ad71edd066d8222a7d99e590bf09daa9204847143b3ba8cd0",
       "app/services/ehr-api/node_modules/argon2/prebuilds/linux-x64/argon2.musl.node": "90d12fb13b719fcb8deae23607d093166bc2ba44791a2fd51c966f626e0ec47a",
       "nodejs/bin/node": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c",
-      "usr/lib/aarch64-linux-gnu/engines-3/afalg.so": "e2ccaaa8e5b4ceeba4bb83d3aa0c838144b9c38de083df019676afda0a87b388",
-      "usr/lib/aarch64-linux-gnu/engines-3/loader_attic.so": "e763e9a5c6985025fa4e718f293274f8f13bd9de70008e70689d42cba2ea4600",
       "usr/lib/aarch64-linux-gnu/gconv/ANSI_X3.110.so": "0a170860ace28d8d25b9f8d3758219e9ed93933b07dcb6ffc38348fa4c86a09b",
       "usr/lib/aarch64-linux-gnu/gconv/ARMSCII-8.so": "e93ec05895b9d6a57ba7db80eac30a7622cb519e86ed473b1a5c9503bb3377f8",
       "usr/lib/aarch64-linux-gnu/gconv/ASMO_449.so": "cedfa611246a2f403599cac41d3ce5f930e085ee0b72f99bce683b83f6a118a0",
@@ -3416,7 +3209,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/EBCDIC-US.so": "a3495a13ab924b02940a8142c4b45fa61beae630dbb9b2e99daac1b5a3503277",
       "usr/lib/aarch64-linux-gnu/gconv/ECMA-CYRILLIC.so": "86fe60208f265b591bf8028a32c01f447324a55a9532c3a4ab5d48d5004ca18b",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-CN.so": "161c2ca0cfdb085a258a7e9de4af46b3357779838b4e2a849aa4b1eca26fcedf",
-      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "779772e42e36c6dd6e93d8f1cb1e8f82d779610fba1b77b6c639168cf9a4232f",
+      "usr/lib/aarch64-linux-gnu/gconv/EUC-JISX0213.so": "ccc3181ec5af7cbb2f88a614ec18aaf64234876d001f820a4e444007034de013",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP-MS.so": "4a850edfa7cbce6351decede0e973f6a1e53353979acdea6bb5767df6e92b148",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-JP.so": "3c114d5a1480f84f3595279cfb258d6e595cf495bf0da7395942b7af8f53b275",
       "usr/lib/aarch64-linux-gnu/gconv/EUC-KR.so": "e1d64ccc625f2ff3aeeac1e0a2d61d8b2fc8b018fd0d6a691cf2ca1c9ee1d982",
@@ -3605,7 +3398,7 @@
       "usr/lib/aarch64-linux-gnu/gconv/PT154.so": "727e52fdd299395b00f9910f7c6d54d29127e9116c5371bd4084470bfbc73181",
       "usr/lib/aarch64-linux-gnu/gconv/RK1048.so": "a0a02837efc66e10883f301a5707b90dbdc4f3726dfef0c26ed8d8c49b878767",
       "usr/lib/aarch64-linux-gnu/gconv/SAMI-WS2.so": "d219ef4e919cbd021720594089aeef7ea86cff53b597a6566c8f036d8939914e",
-      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "59cd1469eaa23a11fb5c19b877f429f4d56a3d6d1eee68f6dec88c7e1058b79f",
+      "usr/lib/aarch64-linux-gnu/gconv/SHIFT_JISX0213.so": "cc5e8a75c525a6e8580864cbf23fa2f81c1ae0b2735b8c36adae348003cdb475",
       "usr/lib/aarch64-linux-gnu/gconv/SJIS.so": "1dc6b66e59c168ee8780b963ca95c92b2b3467d98b5244c61e096de5f5e98607",
       "usr/lib/aarch64-linux-gnu/gconv/T.61.so": "fcb5e12ff2775e8041fe21b7b8483bb92c95e14a140aea452274b116b30d5ec4",
       "usr/lib/aarch64-linux-gnu/gconv/TCVN5712-1.so": "7b5fc01fe7954a29e3e469431d7ea597bc3d7a72ecb24b76fef2b7e4e920b148",
@@ -3623,12 +3416,11 @@
       "usr/lib/aarch64-linux-gnu/gconv/libJIS.so": "403a91f35f0acc5d60f4839e29b2452c9b62f4ed7b3911b957f04214d2ac9b77",
       "usr/lib/aarch64-linux-gnu/gconv/libJISX0213.so": "f05ac3f7f6d8ad126f7e169f9b94b46a45642677e8aa5ef34da3b1c960a03c9d",
       "usr/lib/aarch64-linux-gnu/gconv/libKSC.so": "e7e64156c1ce06e12a5d423d7940ecce0e36cc2b459d376c6f16b65c6704c4c0",
-      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+      "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
       "usr/lib/aarch64-linux-gnu/libBrokenLocale.so.1": "fc1c314e4f687ce4c5f81d3d83a2138d3ffaf523ad196cdb3e24308542bb4b5d",
       "usr/lib/aarch64-linux-gnu/libanl.so.1": "76adaed6c3d615135dd2ec39a80b1636d7baf745afa3ee77f4fc7a04efe948b2",
-      "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+      "usr/lib/aarch64-linux-gnu/libc.so.6": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
       "usr/lib/aarch64-linux-gnu/libc_malloc_debug.so.0": "1ea6f14a46b4252c35fb3aaa2a69ce07d4c6b0d884794792aaf055fa1ea4dea9",
-      "usr/lib/aarch64-linux-gnu/libcrypto.so.3": "809909371a1db7d2b9cac4c2fa2eff63eb6169d5979416d94155955a7ad32516",
       "usr/lib/aarch64-linux-gnu/libdl.so.2": "8023ba7cb6ecabb57d1910ecd24ce347cba5653d1b547d9c7950301ed59716ca",
       "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0",
       "usr/lib/aarch64-linux-gnu/libgomp.so.1.0.0": "a2286e5fa0f7601afdfae2a750536f409bc8c3cc5b0bb9e93a4afc5c3779a510",
@@ -3642,14 +3434,11 @@
       "usr/lib/aarch64-linux-gnu/libnss_hesiod.so.2": "8bc817883c329674e0223ad88a9fb92a365a7f816121b01803bb4bd606b07ef1",
       "usr/lib/aarch64-linux-gnu/libpcprofile.so": "8348f90859edb4c1b4a41582418583c9b320168cd909d0184ca257bd32dec76f",
       "usr/lib/aarch64-linux-gnu/libpthread.so.0": "b4f0bcbb029e42861545757592356a490d87ef42cfa8a7f2d4295846e42698b5",
-      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "cb9756963306434c0fbe3351ded4041a5cc6e6ce37efc175de1093e13b3747fc",
+      "usr/lib/aarch64-linux-gnu/libresolv.so.2": "32350d33eecae756cbc154555f329e908c4552c642c650d9720cd6edb29d3d66",
       "usr/lib/aarch64-linux-gnu/librt.so.1": "a4b07c4b8bf45da4ec97170e6cd15097c42af1f94124a9ab251551a9a0a79556",
-      "usr/lib/aarch64-linux-gnu/libssl.so.3": "b3b9a479537bded757b818bb787413d8f8f636135e6546c84e90688eca1dc842",
       "usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33": "fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19",
       "usr/lib/aarch64-linux-gnu/libthread_db.so.1": "8bbc54f7f7ee348e1bdb2423d847f1f4f34c219d7f348587cb90ae8f9cbf2630",
-      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354",
-      "usr/lib/aarch64-linux-gnu/libz.so.1.3.1": "ac4b7f163145ca73ddba8e657cc35c5b5380ce01f75cbf3b65f8deeebd9c1e72",
-      "usr/lib/aarch64-linux-gnu/libzstd.so.1.5.7": "1279c4edfbfb08878b5b7fb40d392c1bdc9b30100d9b7a019d4aefaf10d2046c"
+      "usr/lib/aarch64-linux-gnu/libutil.so.1": "7a9ee1e1a208b3721b1cacc5c68beb8f03c588cc270da5842af0c2de368d5354"
     }
   },
   "native_evidence_provenance": {
@@ -3659,8 +3448,9 @@
     "staging-lab-runtime-assessment.json": "11c50190a2ec3c678adb81d301010cc88769a4924470d9c6d7101e95df751996",
     "node-22.23.4-runtime-evidence.json": "64fd6c7ad36a60fd1597b8bbe1973630473677f5e81a37e630a8ce9ba2fa5fcc",
     "zlib-deb13u1-runtime-evidence.json": "17232cfccbda5eec2c365bbac2124a72e8d0d73f98fd4fdd48bb4342459643e6",
-    "node-22.23.5-runtime-evidence.json": "f156f952f9ec44e959c3103e8233e600f8a81b29d6472509020e40fa979108a1"
+    "node-22.23.5-runtime-evidence.json": "f156f952f9ec44e959c3103e8233e600f8a81b29d6472509020e40fa979108a1",
+    "libc6-deb13u5-runtime-evidence.json": "35aa72347f8036d958404954744879bfb2936e38c56c93153f8ca95753dc99bc"
   },
   "admission": "Expected previously reviewed native bytes only. Every current image must independently match this complete inventory; a changed or extra ELF fails closed. Original raw reports retained. No exploitable-risk waiver.",
-  "review_basis": "Advisories rechecked 2026-10-29 for this base: glibc announcements, Debian tracker, GCC commits (via gcc.gnu.org), and zlib via the Debian tracker and the Debian 1.3.1 source, which has no gz_vacate. Versus the retained assessment the only changed ELF is nodejs/bin/node. Its review (byte-identical to bin/node in the signed Node 22.23.4 linux-arm64 release; no affected glibc import, aligned new or PBDS content) and the base's non-ELF package changes are checksum-bound in node-22.23.4-runtime-evidence.json. All other native bytes remain checksum-bound to the retained assessment; exact current image confirmation is mandatory in CI. Rechecked 2026-10-31: CVE-2026-84243 (glibc gettext accepts LANGUAGE paths; glibc bug 17142, GLIBC-SA-2026-0025) is new and the native bytes are unchanged. The base image has no .mo catalogs or locale data, its config sets only PATH and SSL_CERT_FILE, and Terraform task definitions set no LANG, LANGUAGE or LC_*. libstdc++ and three unloaded glibc helper libraries import gettext functions, so the import list is not the basis; the basis is that node and the Argon2 addon never select a locale (node's only setlocale call is a NULL query), so LC_MESSAGES stays C and LANGUAGE is never read. Rechecked 2026-11-06: CVE-2026-76844 (zlib gz_write stale next_in, reached only through the gzFile write API) is new and the native bytes are unchanged. No newer distroless nodejs22-debian13 digest changes zlib1g, libc6 or the GCC runtime (latest 8ad697a6..., pushed 2026-10-31, differs only in tzdata). node does not link libz.so.1; the only ELF that does is the system libcrypto.so.3, which no inventoried ELF needs and which imports no gz* function; no ELF imports any gz* symbol, and the gate now rejects any ELF that does. Node's bundled zlib also contains gzwrite.c but the checksum-verified Node 22.23.4 source has no gz* call outside deps/zlib. Rechecked 2026-11-12: all seven findings against the Debian security tracker and the trixie, trixie-updates and trixie-security package indexes. libc6 2.41-12+deb13u4 and the GCC runtime 14.2.0-19 are still the newest trixie packages, and all five libc6 and GCC findings remain open for trixie as no-dsa (Minor issue). CVE-2026-84243 is now fixed upstream for glibc 2.45 (commit 03067f3c5e39), which confirms the LANGUAGE mechanism above; no Debian package carries it. The 2026-11-06 statement that no newer digest changes zlib1g no longer holds: DSA-6613-1 (2026-11-07) fixes CVE-2026-85091 and CVE-2026-76844 in zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1, and distroless nodejs22-debian13 digests 74224b87... (2026-11-08, changes only zlib1g and tzdata) and 6f3d5da2... (latest, 2026-11-11, also moves node to 22.23.5) ship it. This assessment stays on the pinned base f643bc05..., whose native bytes are unchanged: production-backend-images run 43127482626 at a710205f matched all twelve inventories exactly. The zlib entries therefore still assess zlib1g 1:1.3.dfsg+really1.3.1-1+b1 and should be retired by repinning the base, not renewed again. base repinned to 74224b87 (pushed 2026-11-08), which carries zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 from DSA-6613-1. Debian marks both CVE-2026-85091 and CVE-2026-76844 fixed in that version; its gzwrite patch resets next_in when gz_write() fails, so both findings are removed as fixed. Versus f643bc05 the only changed ELF is usr/lib/aarch64-linux-gnu/libz.so.1.3.1, byte-identical to the Debian arm64 package and with the same exported symbols and imports; the other changes are tzdata 2026f data. This is checksum-bound in zlib-deb13u1-runtime-evidence.json; libc6, the GCC runtime and the node layer are unchanged. Rechecked 2026-11-17: CVE-2026-95692 and CVE-2026-88823 (AES-GCM-SIV IV length and empty AAD update), CVE-2026-95691 (QUIC client CRYPTO frame retransmission use-after-free) and CVE-2026-107496 (CMS_encrypt with EC group order 1) are new. All four are Low in OpenSSL advisory 20261110 and fixed in 3.5.10, due 2026-12-01; Debian marks libssl3t64 3.5.7-1~deb13u3 vulnerable for trixie and trixie-security with no fixed version. The native bytes are unchanged: base 74224b87 was rebuilt from its 22 arm64 layers fetched by digest, and all 283 base ELFs plus the 8 Argon2 0.44.0 prebuilds (npm integrity as locked) equal the inventory. DT_NEEDED on libcrypto.so.3 occurs only in libssl.so.3, engines-3/afalg.so and engines-3/loader_attic.so, all from libssl3t64, and no service or locked production dependency calls process.dlopen, crypto.setEngine or an engine option. node (byte-identical to the signed 22.23.4 linux-arm64 release) carries OpenSSL 3.5.9 statically. That copy is also in the affected range, is not reported by the scanner and is not what these entries assess; HID services use only aes-256-gcm and no CMS or QUIC API, and it stays open until a Node 22 release ships OpenSSL 3.5.10. Rechecked 2026-11-18: CVE-2026-107493 (use-after-free in PEM_X509_INFO_read_bio_ex() when a read into a caller-supplied stack fails) and CVE-2026-124709 (QUIC server retains rejected streams that the peer resets) are new. Both are Low in OpenSSL advisory 20261117 and fixed in 3.5.10, due 2026-12-01; Debian marks libssl3t64 3.5.7-1~deb13u3 vulnerable for trixie and trixie-security, and unstable unfixed, with no DSA. Grype matches both in the Debian namespace and rates them High only from the CISA-ADP CVSS 3.1 scores in NVD (7.7 and 7.5). The native bytes are unchanged: staging-backend-images run 44300202434 (PR #267, merge 8c6167c7) wrote native-inventory.json for all twelve components and each equals elf_inventory, and the only unassessed High rows in every raw scan were these two libssl3t64 findings. The base 74224b87 was again rebuilt from its arm64 layers fetched by digest: no ELF other than libssl.so.3 and the two engines-3 modules needs libcrypto.so.3, none needs libssl.so.3, and node and the Argon2 prebuilds import no OpenSSL symbol, so these entries rest on the same basis as the four of 2026-11-17. node's static OpenSSL 3.5.9 is also in the affected range for both: the checksum-verified Node 22.23.4 source has no call to PEM_X509_INFO_read*, OSSL_QUIC_* or SSL_new_listener outside deps/openssl, node:quic in Node 22 uses ngtcp2 rather than OpenSSL QUIC, and HID services call neither. These two entries, like the four of 2026-11-17, should be removed when a Debian openssl 3.5.10 package is in the base, not renewed past 2026-12-01. The policy expires_at stays 2026-12-12; these two entries also carry a per-finding expires_at of 2026-12-01T00:00:00+00:00, which the assessor and the publication gate enforce. Advisory 20261117 also lists CVE-2026-35190 (TLS 1.3 server with the Suite B certificate flag), rated Medium by its CNA; Grype does not report it and it is not assessed here. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-18 at about 12:57 UTC: \"Q99 A\" (Owner Queue Q99: approve the narrow, expiring assessment of the 2026-11-10 and 2026-11-17 OpenSSL advisories for these images, and the gateway-only OpenVEX bound to the gateway files, expiring 2026-12-01). This covers the four libssl3t64 entries of 2026-11-17 that were pending owner approval and the two of 2026-11-18. Repinned 2026-11-19: Grype began reporting CVE-2026-123864, CVE-2026-123865, CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4, all fixed in the Node 22.23.5 security release (2026-11-11). The base is repinned to af2e7dd3... (gcr.io/distroless/nodejs22-debian13:latest, pushed 2026-11-12), the same root variant. Versus 74224b87 the only changed ELF is nodejs/bin/node (7e481833... to bb71f797..., in all twelve inventories), byte-identical to bin/node in the signed Node 22.23.5 linux-arm64 release, with the same 1134 imports, no affected glibc or gzFile write import, and no aligned new or PBDS content; the only other change is the mode of usr/lib/os-release. The checksum-verified node-v22.23.5.tar.xz has no forbidden glibc, PBDS, PEM_X509_INFO_read*, OSSL_QUIC_* or SSL_new_listener use outside deps/openssl. node 22.23.5 still bundles OpenSSL 3.5.9, so the statements above about node's static OpenSSL are unchanged. This is checksum-bound in node-22.23.5-runtime-evidence.json. libc6, the GCC runtime, zlib1g and libssl3t64 are byte-identical, so every finding, package version, per-finding expiry, assessed_at and expires_at is unchanged; no finding is added. Rechecked 2026-11-20: Grype began reporting CVE-2026-84786 (High) against libssl3t64 3.5.7-1~deb13u3, which blocked every image build on PR #306. The Debian tracker describes a NULL pointer dereference in a DANE-enabled TLS client and marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version; the only upstream reference is openssl/openssl pull 33634, and OpenSSL has published no advisory for it. It needs a TLS client that has enabled DANE and added TLSA records. The system libssl.so.3 is loaded by no process, on the same basis as the libssl3t64 entries of 2026-11-17 and 2026-11-18. node's statically linked OpenSSL 3.5.9 also contains the DANE code, but node exposes no DANE API: outside deps/openssl its source has no SSL_dane_* or SSL_CTX_dane_* call (checked in node-v22.23.5 by the team on 2026-11-20), and its only TLSA support is the DNS lookup dns.resolveTlsa, which returns records and verifies nothing. HID services never enable DANE. The native bytes are unchanged: the base, libssl3t64 and every inventoried ELF are as assessed on 2026-11-19, and in the #306 scans this was the only High row not already assessed. This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-20 at about 21:25 UTC: \"Q133 A: approve the narrow, expiring runtime assessment of CVE-2026-84786 (libssl3t64, DANE client) in #309, expiring 2026-12-01\". Rechecked 2026-11-22: Grype began reporting CVE-2026-121482 (High) against libssl3t64 3.5.7-1~deb13u3, which blocked the image builds on PR #313. The Debian tracker describes excessive CPU use when verifying a crafted CMS or PKCS#7 SignedData message with CRL checking enabled, and marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version; the upstream fix is openssl/openssl pull 33546, and OpenSSL has published no advisory for it. It needs a program that verifies CMS or PKCS#7 SignedData with CRL checking. The system libssl and libcrypto are loaded by no process, on the same basis as the earlier libssl3t64 entries. node's statically linked OpenSSL 3.5.9 also contains the CMS and PKCS#7 code, but node's public API has no CMS or PKCS#7 verification (node:crypto exposes X509Certificate, sign and verify, and TLS, none of which verifies SignedData), and HID services verify no SignedData. The native bytes are unchanged, and in the #313 scans this was the only High row not already assessed. This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-22 at about 20:45 UTC: \"Q135 A: approve the narrow, expiring runtime assessment of CVE-2026-121482 (libssl3t64, CMS/PKCS#7 verify with CRLs) in #313, expiring 2026-12-01\". Rechecked 2026-11-24: after Grype's database rebuild (vulnerability-db_v6.1.10_2026-11-24T00:20:31Z), Grype began reporting CVE-2026-107494 (High from the CISA-ADP CVSS 3.1 score 7.5; OpenSSL rates it Low) against libssl3t64 3.5.7-1~deb13u3, which blocked every backend image build from production-backend-candidates run 45407171387. Replaying assess-staging-runtime.py's matching against all twelve raw scans of that run, it is the only High or Critical row with no entry; every libc6, GCC runtime and other libssl3t64 row matches an existing entry, so no base refresh is needed. OpenSSL advisory 20261124 (24 Nov 2026) describes it as unbounded RETIRE_CONNECTION_ID frames queued for retransmitted NEW_CONNECTION_ID frames in the QUIC stack, an incomplete fix for CVE-2026-84784, fixed in 3.5.10 (openssl/openssl pull 33544); the Debian tracker marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version. It needs a program that runs an OpenSSL QUIC client or server. The system libssl and libcrypto are loaded by no process, on the same basis as the earlier libssl3t64 entries; the native bytes are unchanged and every run-45407171387 native-inventory.json equals elf_inventory. node's statically linked OpenSSL 3.5.9 also contains the QUIC code, but Node 22 has no node:quic, the checksum-verified node-v22.23.5 source has no OSSL_QUIC_* or SSL_new_listener call outside deps/openssl, and HID services use no QUIC or HTTP/3. The gateway's OpenVEX already marks this CVE not_affected for Alpine libssl3/libcrypto3 3.5.9-r0 (Q136 A). This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-24 at about 14:21 UTC: \"Q140 A: approve the narrow, expiring runtime assessment of CVE-2026-107494 (libssl3t64, OpenSSL QUIC RETIRE_CONNECTION_ID) in\" (the message ends there; Owner Queue Q140 A is: approve the narrow, expiring runtime assessment of CVE-2026-107494 (libssl3t64, OpenSSL QUIC RETIRE_CONNECTION_ID) in #328, expiring 2026-12-01). Rechecked 2026-12-01: the five libssl3t64 entries that carried a per-finding expires_at of 2026-12-01 (CVE-2026-84786, CVE-2026-107493, CVE-2026-124709, CVE-2026-107494 and CVE-2026-121482) expired at 00:00 UTC and blocked every backend image build of production-backend-images run 46627259503 (PR #353). Debian still lists all five as vulnerable and <postponed> for trixie (now 3.5.9-1~deb13u1 in trixie and 3.5.7-1~deb13u3 in trixie-security) with no fixed version, so no distroless nodejs22-debian13 digest carries a fix and the base cannot be repinned to retire them. Each was re-reviewed against how the Node services use OpenSSL (dated recheck in its rationale): node's static OpenSSL is the only copy loaded; the services use it only as TLS clients with PKIX verification and listen only on plain HTTP behind the gateway; no service or the node-v22.23.5 source outside deps/openssl uses DANE, PEM_X509_INFO_read*, OpenSSL QUIC, or CMS/PKCS#7 verification. In that run all twelve images matched elf_inventory and showed no High row outside the existing entries. Their per-finding expires_at is renewed to 2026-12-12T00:00:00+00:00, equal to the policy expires_at and never later; no other finding, version, inventory or date changes. Everything in this assessment must be fixed or re-assessed before 2026-12-12, when the assessment itself expires. OWNER APPROVAL: D-Eminence, verbatim in the coordinator's chat on 2026-12-01: \"Q297 A: renew the five libssl3t64 entries in production-runtime-assessment.json to 2026-12-12 after re-review.\" Rechecked 2026-12-03 under Q303 A, to renew the assessment from 2026-12-03 to 2027-01-02 (30 days, the gate's maximum). The pinned base sha256:af2e7dd3... is the image assessed: the 22 layers of its arm64 manifest ee50dbc7..., fetched by digest and checked against their digests, rebuild a root filesystem whose 283 ELFs equal the base entries of all twelve elf_inventory lists (no mismatch, extra or missing ELF), and the eight Argon2 0.44.0 prebuilds from the npm tarball, whose sha512 equals the lockfile integrity, equal the identity-api, ehr-api and database-migration entries. Upstream status, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC), because security-tracker.debian.org, deb.debian.org and security.debian.org were not reachable from the re-check: no fixed Debian 13 openssl for any of the nine libssl3t64 entries, and none for the GCC runtime (CVE-2026-95619, CVE-2026-102010) or CVE-2026-84243. CVE-2026-5435 and CVE-2026-19499 are fixed in libc6 2.41-12+deb13u5 (OSV Debian 13 and the Debian changelog in that package), which gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (pushed 2026-11-25) ships; versus af2e7dd3 that digest also moves libssl3t64 to 3.5.9-1~deb13u1, libzstd1 to 1.5.7+dfsg-1+deb13u1 and base-files to 13.8+deb13u8, with the node layer unchanged. As with zlib on 2026-11-12, the assessment is renewed on the pinned base with every finding, version and inventory unchanged, and these two libc6 entries are to be retired by repinning the base to a digest carrying deb13u5 (which needs new image builds, a new elf_inventory and a re-assessment), not renewed again. The five libssl3t64 entries with a per-finding expiry were each re-reviewed (dated 2026-12-03 recheck in each rationale) and renewed to 2027-01-02T00:00:00+00:00, equal to the policy expires_at and never later. No Grype rescan of the images could be run in the re-check (no container runtime); the first build after this change rebuilds and rescans every component, and the gate refuses any changed ELF or any High row no entry covers. OWNER APPROVAL: D-Eminence, verbatim in the coordinator's chat on 2026-12-03: \"Approve renewing the production runtime assessment, its five libssl3t64 exceptions and the gateway OpenVEX for up to 30 days from a fresh re-check (Q303 A), renewable the same way each month until a permanent fix ships.\""
+  "review_basis": "Advisories rechecked 2026-10-29 for this base: glibc announcements, Debian tracker, GCC commits (via gcc.gnu.org), and zlib via the Debian tracker and the Debian 1.3.1 source, which has no gz_vacate. Versus the retained assessment the only changed ELF is nodejs/bin/node. Its review (byte-identical to bin/node in the signed Node 22.23.4 linux-arm64 release; no affected glibc import, aligned new or PBDS content) and the base's non-ELF package changes are checksum-bound in node-22.23.4-runtime-evidence.json. All other native bytes remain checksum-bound to the retained assessment; exact current image confirmation is mandatory in CI. Rechecked 2026-10-31: CVE-2026-84243 (glibc gettext accepts LANGUAGE paths; glibc bug 17142, GLIBC-SA-2026-0025) is new and the native bytes are unchanged. The base image has no .mo catalogs or locale data, its config sets only PATH and SSL_CERT_FILE, and Terraform task definitions set no LANG, LANGUAGE or LC_*. libstdc++ and three unloaded glibc helper libraries import gettext functions, so the import list is not the basis; the basis is that node and the Argon2 addon never select a locale (node's only setlocale call is a NULL query), so LC_MESSAGES stays C and LANGUAGE is never read. Rechecked 2026-11-06: CVE-2026-76844 (zlib gz_write stale next_in, reached only through the gzFile write API) is new and the native bytes are unchanged. No newer distroless nodejs22-debian13 digest changes zlib1g, libc6 or the GCC runtime (latest 8ad697a6..., pushed 2026-10-31, differs only in tzdata). node does not link libz.so.1; the only ELF that does is the system libcrypto.so.3, which no inventoried ELF needs and which imports no gz* function; no ELF imports any gz* symbol, and the gate now rejects any ELF that does. Node's bundled zlib also contains gzwrite.c but the checksum-verified Node 22.23.4 source has no gz* call outside deps/zlib. Rechecked 2026-11-12: all seven findings against the Debian security tracker and the trixie, trixie-updates and trixie-security package indexes. libc6 2.41-12+deb13u4 and the GCC runtime 14.2.0-19 are still the newest trixie packages, and all five libc6 and GCC findings remain open for trixie as no-dsa (Minor issue). CVE-2026-84243 is now fixed upstream for glibc 2.45 (commit 03067f3c5e39), which confirms the LANGUAGE mechanism above; no Debian package carries it. The 2026-11-06 statement that no newer digest changes zlib1g no longer holds: DSA-6613-1 (2026-11-07) fixes CVE-2026-85091 and CVE-2026-76844 in zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1, and distroless nodejs22-debian13 digests 74224b87... (2026-11-08, changes only zlib1g and tzdata) and 6f3d5da2... (latest, 2026-11-11, also moves node to 22.23.5) ship it. This assessment stays on the pinned base f643bc05..., whose native bytes are unchanged: production-backend-images run 43127482626 at a710205f matched all twelve inventories exactly. The zlib entries therefore still assess zlib1g 1:1.3.dfsg+really1.3.1-1+b1 and should be retired by repinning the base, not renewed again. base repinned to 74224b87 (pushed 2026-11-08), which carries zlib1g 1:1.3.dfsg+really1.3.1-1+deb13u1 from DSA-6613-1. Debian marks both CVE-2026-85091 and CVE-2026-76844 fixed in that version; its gzwrite patch resets next_in when gz_write() fails, so both findings are removed as fixed. Versus f643bc05 the only changed ELF is usr/lib/aarch64-linux-gnu/libz.so.1.3.1, byte-identical to the Debian arm64 package and with the same exported symbols and imports; the other changes are tzdata 2026f data. This is checksum-bound in zlib-deb13u1-runtime-evidence.json; libc6, the GCC runtime and the node layer are unchanged. Rechecked 2026-11-17: CVE-2026-95692 and CVE-2026-88823 (AES-GCM-SIV IV length and empty AAD update), CVE-2026-95691 (QUIC client CRYPTO frame retransmission use-after-free) and CVE-2026-107496 (CMS_encrypt with EC group order 1) are new. All four are Low in OpenSSL advisory 20261110 and fixed in 3.5.10, due 2026-12-01; Debian marks libssl3t64 3.5.7-1~deb13u3 vulnerable for trixie and trixie-security with no fixed version. The native bytes are unchanged: base 74224b87 was rebuilt from its 22 arm64 layers fetched by digest, and all 283 base ELFs plus the 8 Argon2 0.44.0 prebuilds (npm integrity as locked) equal the inventory. DT_NEEDED on libcrypto.so.3 occurs only in libssl.so.3, engines-3/afalg.so and engines-3/loader_attic.so, all from libssl3t64, and no service or locked production dependency calls process.dlopen, crypto.setEngine or an engine option. node (byte-identical to the signed 22.23.4 linux-arm64 release) carries OpenSSL 3.5.9 statically. That copy is also in the affected range, is not reported by the scanner and is not what these entries assess; HID services use only aes-256-gcm and no CMS or QUIC API, and it stays open until a Node 22 release ships OpenSSL 3.5.10. Rechecked 2026-11-18: CVE-2026-107493 (use-after-free in PEM_X509_INFO_read_bio_ex() when a read into a caller-supplied stack fails) and CVE-2026-124709 (QUIC server retains rejected streams that the peer resets) are new. Both are Low in OpenSSL advisory 20261117 and fixed in 3.5.10, due 2026-12-01; Debian marks libssl3t64 3.5.7-1~deb13u3 vulnerable for trixie and trixie-security, and unstable unfixed, with no DSA. Grype matches both in the Debian namespace and rates them High only from the CISA-ADP CVSS 3.1 scores in NVD (7.7 and 7.5). The native bytes are unchanged: staging-backend-images run 44300202434 (PR #267, merge 8c6167c7) wrote native-inventory.json for all twelve components and each equals elf_inventory, and the only unassessed High rows in every raw scan were these two libssl3t64 findings. The base 74224b87 was again rebuilt from its arm64 layers fetched by digest: no ELF other than libssl.so.3 and the two engines-3 modules needs libcrypto.so.3, none needs libssl.so.3, and node and the Argon2 prebuilds import no OpenSSL symbol, so these entries rest on the same basis as the four of 2026-11-17. node's static OpenSSL 3.5.9 is also in the affected range for both: the checksum-verified Node 22.23.4 source has no call to PEM_X509_INFO_read*, OSSL_QUIC_* or SSL_new_listener outside deps/openssl, node:quic in Node 22 uses ngtcp2 rather than OpenSSL QUIC, and HID services call neither. These two entries, like the four of 2026-11-17, should be removed when a Debian openssl 3.5.10 package is in the base, not renewed past 2026-12-01. The policy expires_at stays 2026-12-12; these two entries also carry a per-finding expires_at of 2026-12-01T00:00:00+00:00, which the assessor and the publication gate enforce. Advisory 20261117 also lists CVE-2026-35190 (TLS 1.3 server with the Suite B certificate flag), rated Medium by its CNA; Grype does not report it and it is not assessed here. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-18 at about 12:57 UTC: \"Q99 A\" (Owner Queue Q99: approve the narrow, expiring assessment of the 2026-11-10 and 2026-11-17 OpenSSL advisories for these images, and the gateway-only OpenVEX bound to the gateway files, expiring 2026-12-01). This covers the four libssl3t64 entries of 2026-11-17 that were pending owner approval and the two of 2026-11-18. Repinned 2026-11-19: Grype began reporting CVE-2026-123864, CVE-2026-123865, CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4, all fixed in the Node 22.23.5 security release (2026-11-11). The base is repinned to af2e7dd3... (gcr.io/distroless/nodejs22-debian13:latest, pushed 2026-11-12), the same root variant. Versus 74224b87 the only changed ELF is nodejs/bin/node (7e481833... to bb71f797..., in all twelve inventories), byte-identical to bin/node in the signed Node 22.23.5 linux-arm64 release, with the same 1134 imports, no affected glibc or gzFile write import, and no aligned new or PBDS content; the only other change is the mode of usr/lib/os-release. The checksum-verified node-v22.23.5.tar.xz has no forbidden glibc, PBDS, PEM_X509_INFO_read*, OSSL_QUIC_* or SSL_new_listener use outside deps/openssl. node 22.23.5 still bundles OpenSSL 3.5.9, so the statements above about node's static OpenSSL are unchanged. This is checksum-bound in node-22.23.5-runtime-evidence.json. libc6, the GCC runtime, zlib1g and libssl3t64 are byte-identical, so every finding, package version, per-finding expiry, assessed_at and expires_at is unchanged; no finding is added. Rechecked 2026-11-20: Grype began reporting CVE-2026-84786 (High) against libssl3t64 3.5.7-1~deb13u3, which blocked every image build on PR #306. The Debian tracker describes a NULL pointer dereference in a DANE-enabled TLS client and marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version; the only upstream reference is openssl/openssl pull 33634, and OpenSSL has published no advisory for it. It needs a TLS client that has enabled DANE and added TLSA records. The system libssl.so.3 is loaded by no process, on the same basis as the libssl3t64 entries of 2026-11-17 and 2026-11-18. node's statically linked OpenSSL 3.5.9 also contains the DANE code, but node exposes no DANE API: outside deps/openssl its source has no SSL_dane_* or SSL_CTX_dane_* call (checked in node-v22.23.5 by the team on 2026-11-20), and its only TLSA support is the DNS lookup dns.resolveTlsa, which returns records and verifies nothing. HID services never enable DANE. The native bytes are unchanged: the base, libssl3t64 and every inventoried ELF are as assessed on 2026-11-19, and in the #306 scans this was the only High row not already assessed. This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-20 at about 21:25 UTC: \"Q133 A: approve the narrow, expiring runtime assessment of CVE-2026-84786 (libssl3t64, DANE client) in #309, expiring 2026-12-01\". Rechecked 2026-11-22: Grype began reporting CVE-2026-121482 (High) against libssl3t64 3.5.7-1~deb13u3, which blocked the image builds on PR #313. The Debian tracker describes excessive CPU use when verifying a crafted CMS or PKCS#7 SignedData message with CRL checking enabled, and marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version; the upstream fix is openssl/openssl pull 33546, and OpenSSL has published no advisory for it. It needs a program that verifies CMS or PKCS#7 SignedData with CRL checking. The system libssl and libcrypto are loaded by no process, on the same basis as the earlier libssl3t64 entries. node's statically linked OpenSSL 3.5.9 also contains the CMS and PKCS#7 code, but node's public API has no CMS or PKCS#7 verification (node:crypto exposes X509Certificate, sign and verify, and TLS, none of which verifies SignedData), and HID services verify no SignedData. The native bytes are unchanged, and in the #313 scans this was the only High row not already assessed. This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-22 at about 20:45 UTC: \"Q135 A: approve the narrow, expiring runtime assessment of CVE-2026-121482 (libssl3t64, CMS/PKCS#7 verify with CRLs) in #313, expiring 2026-12-01\". Rechecked 2026-11-24: after Grype's database rebuild (vulnerability-db_v6.1.10_2026-11-24T00:20:31Z), Grype began reporting CVE-2026-107494 (High from the CISA-ADP CVSS 3.1 score 7.5; OpenSSL rates it Low) against libssl3t64 3.5.7-1~deb13u3, which blocked every backend image build from production-backend-candidates run 45407171387. Replaying assess-staging-runtime.py's matching against all twelve raw scans of that run, it is the only High or Critical row with no entry; every libc6, GCC runtime and other libssl3t64 row matches an existing entry, so no base refresh is needed. OpenSSL advisory 20261124 (24 Nov 2026) describes it as unbounded RETIRE_CONNECTION_ID frames queued for retransmitted NEW_CONNECTION_ID frames in the QUIC stack, an incomplete fix for CVE-2026-84784, fixed in 3.5.10 (openssl/openssl pull 33544); the Debian tracker marks openssl vulnerable in bookworm, trixie, trixie-security, forky and sid with no fixed version. It needs a program that runs an OpenSSL QUIC client or server. The system libssl and libcrypto are loaded by no process, on the same basis as the earlier libssl3t64 entries; the native bytes are unchanged and every run-45407171387 native-inventory.json equals elf_inventory. node's statically linked OpenSSL 3.5.9 also contains the QUIC code, but Node 22 has no node:quic, the checksum-verified node-v22.23.5 source has no OSSL_QUIC_* or SSL_new_listener call outside deps/openssl, and HID services use no QUIC or HTTP/3. The gateway's OpenVEX already marks this CVE not_affected for Alpine libssl3/libcrypto3 3.5.9-r0 (Q136 A). This entry carries a per-finding expires_at of 2026-12-01T00:00:00+00:00 and should be removed when a Debian openssl package carrying the fix is in the base, not renewed. OWNER APPROVAL: D-Eminence, verbatim in chat on 2026-11-24 at about 14:21 UTC: \"Q140 A: approve the narrow, expiring runtime assessment of CVE-2026-107494 (libssl3t64, OpenSSL QUIC RETIRE_CONNECTION_ID) in\" (the message ends there; Owner Queue Q140 A is: approve the narrow, expiring runtime assessment of CVE-2026-107494 (libssl3t64, OpenSSL QUIC RETIRE_CONNECTION_ID) in #328, expiring 2026-12-01). Rechecked 2026-12-01: the five libssl3t64 entries that carried a per-finding expires_at of 2026-12-01 (CVE-2026-84786, CVE-2026-107493, CVE-2026-124709, CVE-2026-107494 and CVE-2026-121482) expired at 00:00 UTC and blocked every backend image build of production-backend-images run 46627259503 (PR #353). Debian still lists all five as vulnerable and <postponed> for trixie (now 3.5.9-1~deb13u1 in trixie and 3.5.7-1~deb13u3 in trixie-security) with no fixed version, so no distroless nodejs22-debian13 digest carries a fix and the base cannot be repinned to retire them. Each was re-reviewed against how the Node services use OpenSSL (dated recheck in its rationale): node's static OpenSSL is the only copy loaded; the services use it only as TLS clients with PKIX verification and listen only on plain HTTP behind the gateway; no service or the node-v22.23.5 source outside deps/openssl uses DANE, PEM_X509_INFO_read*, OpenSSL QUIC, or CMS/PKCS#7 verification. In that run all twelve images matched elf_inventory and showed no High row outside the existing entries. Their per-finding expires_at is renewed to 2026-12-12T00:00:00+00:00, equal to the policy expires_at and never later; no other finding, version, inventory or date changes. Everything in this assessment must be fixed or re-assessed before 2026-12-12, when the assessment itself expires. OWNER APPROVAL: D-Eminence, verbatim in the coordinator's chat on 2026-12-01: \"Q297 A: renew the five libssl3t64 entries in production-runtime-assessment.json to 2026-12-12 after re-review.\" Rechecked 2026-12-03 under Q303 A, to renew the assessment from 2026-12-03 to 2027-01-02 (30 days, the gate's maximum). The pinned base sha256:af2e7dd3... is the image assessed: the 22 layers of its arm64 manifest ee50dbc7..., fetched by digest and checked against their digests, rebuild a root filesystem whose 283 ELFs equal the base entries of all twelve elf_inventory lists (no mismatch, extra or missing ELF), and the eight Argon2 0.44.0 prebuilds from the npm tarball, whose sha512 equals the lockfile integrity, equal the identity-api, ehr-api and database-migration entries. Upstream status, read through OSV's Debian feed (all.zip last modified 2026-12-03 10:03 UTC), because security-tracker.debian.org, deb.debian.org and security.debian.org were not reachable from the re-check: no fixed Debian 13 openssl for any of the nine libssl3t64 entries, and none for the GCC runtime (CVE-2026-95619, CVE-2026-102010) or CVE-2026-84243. CVE-2026-5435 and CVE-2026-19499 are fixed in libc6 2.41-12+deb13u5 (OSV Debian 13 and the Debian changelog in that package), which gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (pushed 2026-11-25) ships; versus af2e7dd3 that digest also moves libssl3t64 to 3.5.9-1~deb13u1, libzstd1 to 1.5.7+dfsg-1+deb13u1 and base-files to 13.8+deb13u8, with the node layer unchanged. As with zlib on 2026-11-12, the assessment is renewed on the pinned base with every finding, version and inventory unchanged, and these two libc6 entries are to be retired by repinning the base to a digest carrying deb13u5 (which needs new image builds, a new elf_inventory and a re-assessment), not renewed again. The five libssl3t64 entries with a per-finding expiry were each re-reviewed (dated 2026-12-03 recheck in each rationale) and renewed to 2027-01-02T00:00:00+00:00, equal to the policy expires_at and never later. No Grype rescan of the images could be run in the re-check (no container runtime); the first build after this change rebuilds and rescans every component, and the gate refuses any changed ELF or any High row no entry covers. OWNER APPROVAL: D-Eminence, verbatim in the coordinator's chat on 2026-12-03: \"Approve renewing the production runtime assessment, its five libssl3t64 exceptions and the gateway OpenVEX for up to 30 days from a fresh re-check (Q303 A), renewable the same way each month until a permanent fix ships.\" Rechecked 2026-12-03 under Q304 A (\"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)\"). The Node base moves from sha256:af2e7dd3017037b3ba73238b818c7273f3b4349c005f8bd1454b78d580fe7e37 to gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (2026-11-25, arm64 manifest sha256:90088702ebf5545df2a88aa990cb9dc66b220fdbb950bcb334efb3d4cc51450e, both platform manifests and every layer fetched by digest and checked), and every service Dockerfile and the migration target now start FROM a node-runtime stage that deletes libssl3t64, libzstd1 and zlib1g with a pinned Distroless busybox (scripts/verify-node-runtime-base.mjs holds the exact lines). Nothing in the images loads the three: node links its own OpenSSL 3.5.9 and, like the Argon2 addon, needs none of libssl, libcrypto, libz or libzstd, and only libcrypto.so.3 needed the last two. So the nine libssl3t64 entries are removed, not renewed, and CVE-2026-5435 and CVE-2026-19499 are retired because libc6 2.41-12+deb13u5 fixes them (Debian changelog; OSV Debian 13). Three entries remain: CVE-2026-84243 now names libc6 2.41-12+deb13u5, which does not fix it, and CVE-2026-95619 and CVE-2026-102010 keep GCC 14.2.0-19, whose layers are byte-identical; each rationale carries the dated recheck. elf_inventory is regenerated: 277 base ELFs for every component (283 before, less the six of the deleted packages; five glibc ELFs changed with libc6) plus the unchanged eight Argon2 prebuilds of identity-api, ehr-api and database-migration, from a linux/arm64 BuildKit build of the node-runtime stage, read by the gate's own rule and equal to the pinned layers less the deleted files; details, runtime checks and hashes are in libc6-deb13u5-runtime-evidence.json. assessed_at and expires_at stay 2026-12-03 and 2027-01-02 (Q303 A; at most 30 days, no build before the assessment). No Grype or Syft scan could run in the recheck, so the first CI run of this change is the image-level re-check the owner asked for before release: it builds and scans all twelve Node images and refuses any changed ELF or any High row that these three entries do not cover. OWNER APPROVAL: D-Eminence, verbatim in the coordinator's chat on 2026-12-03: \"Approve removing the unused OpenSSL, zlib and zstd libraries from the backend images and moving to the newer base, re-checked before release (Q304 A)\""
 }
