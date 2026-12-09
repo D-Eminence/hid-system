@@ -29,6 +29,8 @@ export class LabRemoteSecurityGuard implements CanActivate {
     validateMutation:Boolean(cookie&&!authorization&&!readOnlyPost&&!['GET','HEAD','OPTIONS'].includes(request.method)),
     correlationId:request.correlationId,facilityId:request.header('x-facility-id')})
     .catch(error=>{if(error instanceof IdentityApiProblem)throw new DomainProblem(error.status,error.code??'AUTHENTICATION_REQUIRED',error.message);throw new DomainProblem(503,'IDENTITY_SERVICE_UNAVAILABLE','Identity authentication service is unavailable');}) as ActorContext;
+  // For the refusal audit only (AuditedLabSecurityGuard): a facility or permission refusal below still names its actor.
+  request.authenticatedActor=actor;
   const facilityId=request.header('x-facility-id');const optional=this.reflector.getAllAndOverride<boolean>(FACILITY_OPTIONAL,[execution.getHandler(),execution.getClass()]);
   const assignment=facilityId?actor.facilities.find(item=>item.id===facilityId):undefined;
   if(!optional&&(!facilityId||!assignment))throw new DomainProblem(403,'FACILITY_ACCESS_DENIED','Identity did not authorize the actor at this facility');
