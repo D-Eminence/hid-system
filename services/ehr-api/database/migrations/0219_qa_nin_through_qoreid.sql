@@ -127,15 +127,22 @@
 -- missing. So either deploy order is safe; the house order is this file
 -- first.
 --
--- Undo (not in the ledger; by hand, only if the owner signs it): put the three
--- bodies back from their definitions with the replacements reversed (the
--- post-check's reverse replacement gives exactly the pinned before md5s) and
--- their comments back as they were (none); DROP TRIGGER
--- patients_sealed_qa_nin_registration ON identity.patients, DROP TRIGGER
--- patient_identifiers_nin_lookup_side ON identity.patient_identifiers and
--- DROP TRIGGER registration_cases_nin_lookup_side ON identity.registration_cases
--- (each NOWAIT), then drop the three functions; redeploy the previous
--- identity-api. QA patients created meanwhile stay sealed QA patients
+-- Undo (not in the ledger; by hand, only if the owner signs it), in one
+-- transaction and in this order: LOCK TABLE identity.patients,
+-- identity.patient_identifiers, identity.registration_cases IN ACCESS
+-- EXCLUSIVE MODE NOWAIT (DROP TRIGGER's lock, so a busy table refuses at once
+-- rather than queueing); DROP TRIGGER patients_sealed_qa_nin_registration ON
+-- identity.patients, DROP TRIGGER patient_identifiers_nin_lookup_side ON
+-- identity.patient_identifiers and DROP TRIGGER
+-- registration_cases_nin_lookup_side ON identity.registration_cases, then drop
+-- the three functions; then put the three bodies back from their definitions
+-- with the replacements reversed (the post-check's reverse replacement gives
+-- exactly the pinned before md5s) and their comments back as they were
+-- (none); commit; redeploy the previous identity-api. The triggers go first
+-- because identity-api opens the QA desk only while all three are in place
+-- and fire: undone in separate transactions with the bodies first, the QA
+-- desk would still read ready while N3 (no app login at QA) is already gone.
+-- QA patients created meanwhile stay sealed QA patients
 -- (membership is permanent), with their NIN rows and cases keyed on the QA
 -- side, which no real lookup matches; stored QA answers expire within 91
 -- days (0137's prune); the QA desk is refused again.

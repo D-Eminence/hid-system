@@ -139,9 +139,12 @@ interface NinHolderRow extends QueryResultRow {
  *   its desks never cause a QoreID call);
  * - qa_facility, qa_account: the facility and the account are in the sealed
  *   QA tenant (0123; G2q keeps them equal);
- * - qa_ready: 0219's three triggers are present and enabled, so a QA desk's
- *   patient is sealed in the statement that writes it and every lookup is
- *   stored only under its declared side.
+ * - qa_ready: 0219's three triggers are present and fire in Identity's own
+ *   sessions (enabled, 'O', or enabled always, 'A'; not disabled, 'D', and not
+ *   enabled for replication only, 'R', which fires only while
+ *   session_replication_role is replica), so a QA desk's patient is sealed in
+ *   the statement that writes it and every lookup is stored only under its
+ *   declared side.
  * False for a null id. desk-nin-holder.integration.sql and
  * qa-nin-qoreid-migration.integration.sql run it word for word.
  */
@@ -152,7 +155,7 @@ export const DESK_SEALS_SQL = `select coalesce(identity.sealed_demo_facility($1:
          where (t.tgrelid, t.tgname) in (('identity.patients'::regclass, 'patients_sealed_qa_nin_registration'),
                                          ('identity.patient_identifiers'::regclass, 'patient_identifiers_nin_lookup_side'),
                                          ('identity.registration_cases'::regclass, 'registration_cases_nin_lookup_side'))
-           and t.tgenabled <> 'D') as qa_ready`;
+           and t.tgenabled in ('O', 'A')) as qa_ready`;
 
 /**
  * QA item B1: what the desk's seals mean for a NIN check. 'demo': the sealed

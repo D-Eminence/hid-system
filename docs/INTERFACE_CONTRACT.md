@@ -5525,8 +5525,8 @@ demo and QA refusal was read before; for every provider):
 | --- | --- | --- | --- |
 | a real facility and account | as before, on the real side | as before | `true` |
 | the sealed demo facility or a demo account | QoreID: `503 NIN_PROVIDER_UNAVAILABLE` "NIN verification is not configured" (audit `sealedTenant: true`), nothing read or sent; the test provider goes on as before | `{enabled:false, state:"unavailable", available:false}` | `true` (the demo desk makes no NIN case) |
-| a QA facility and account, 0219 in place (its three triggers present and enabled) | as at a real desk, on the QA side | `live`, with the breaker, as at a real desk | `false` |
-| a QA facility and account, 0219 not in place | "NIN verification is not configured", nothing sent | `unavailable` | `false` |
+| a QA facility and account, 0219 in place (its three triggers present and firing in Identity's sessions: enabled, or enabled always) | as at a real desk, on the QA side | `live`, with the breaker, as at a real desk | `false` |
+| a QA facility and account, 0219 not in place (any of its triggers missing, disabled, or enabled for replication only, which fires only while `session_replication_role` is `replica`) | "NIN verification is not configured", nothing sent | `unavailable` | `false` |
 | a QA facility with a real account (or the reverse), or the seals cannot be read | `503` "NIN checks cannot be started right now. Please try again in a minute.", nothing sent | `{enabled:true, state:"live", available:false}` | `true` (the database still refuses) |
 
 `resolve` keeps today's order: the idempotent replay is found before the seals
@@ -6788,7 +6788,7 @@ QA side (section 52, "QA item B1"):
 | The seals | Desk answer | `identity.nin.verify` audit |
 | --- | --- | --- |
 | the facility or the account is the demo's (QoreID) | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN verification is not configured" | `failure`, `providerCalled: false`, `sealedTenant: true` |
-| a QA facility and account while 0219 is not in place | the same | the same |
+| a QA facility and account while 0219 is not in place (a trigger of its missing, disabled or enabled for replication only) | the same | the same |
 | they cannot be read, or a QA facility with a real account | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please try again in a minute." (it fails closed) | `failure`, `providerCalled: false` |
 | a QA facility and account with 0219 in place | the check goes on as below, on the QA side | as below, with `sealedQa: true` |
 | neither | the check goes on as below | |

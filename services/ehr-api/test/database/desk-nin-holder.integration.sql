@@ -16,8 +16,10 @@
 --   through the helpers 0098 and 0123 grant Identity's runtime (it cannot
 --   read the members themselves) and pg_catalog: demo for a demo facility or
 --   a demo account; the QA facility and the QA account apart; QA ready while
---   0219's three triggers are in place and enabled (this database has 0219);
---   a real facility and account, and null ids, are neither.
+--   0219's three triggers are in place and fire in an ordinary session
+--   (enabled or enabled always; this database has 0219), not while one is
+--   enabled for replication only; a real facility and account, and null ids,
+--   are neither.
 --
 -- Each case records its outcome and the suite fails at the end listing every
 -- case whose outcome differs.
@@ -150,7 +152,7 @@ select coalesce(identity.sealed_demo_facility($1::uuid) or $2::uuid = any(identi
          where (t.tgrelid, t.tgname) in (('identity.patients'::regclass, 'patients_sealed_qa_nin_registration'),
                                          ('identity.patient_identifiers'::regclass, 'patient_identifiers_nin_lookup_side'),
                                          ('identity.registration_cases'::regclass, 'registration_cases_nin_lookup_side'))
-           and t.tgenabled <> 'D') as qa_ready
+           and t.tgenabled in ('O', 'A')) as qa_ready
 $$;
 -- Runs the seal read as Identity's runtime role in the desk's context; its answer as text (demo, QA facility, QA
 -- account, QA ready: t or f each), or the SQLSTATE.
@@ -197,6 +199,31 @@ select pg_temp.holder_case('2d a sealed demo account is demo, whatever the facil
 select pg_temp.holder_case('2e a sealed QA account is a QA account, whatever the facility', 'false/false/true/true',
   pg_temp.sealed_as('a5180000-0000-4000-8000-000000000002', 'a1a51801-0000-4000-8000-000000000001'));
 select pg_temp.holder_case('2f null ids are neither', 'false/false/false/true', pg_temp.sealed_as(null, null));
+-- A trigger enabled for replication only ('R') fires only while session_replication_role is replica, so Identity's
+-- writes would pass it by: QA is not ready. Enabled always ('A') fires in every session: ready. Each read in a
+-- savepoint, recorded after it is undone.
+savepoint replica_only;
+alter table identity.patients enable replica trigger patients_sealed_qa_nin_registration;
+select pg_temp.sealed_as('a1a51800-0000-4000-8000-000000000002', 'a1a51801-0000-4000-8000-000000000001') as n4_replica \gset
+rollback to savepoint replica_only;
+alter table identity.patient_identifiers enable replica trigger patient_identifiers_nin_lookup_side;
+select pg_temp.sealed_as('a1a51800-0000-4000-8000-000000000002', 'a1a51801-0000-4000-8000-000000000001') as n5_replica \gset
+rollback to savepoint replica_only;
+alter table identity.registration_cases enable replica trigger registration_cases_nin_lookup_side;
+select pg_temp.sealed_as('a1a51800-0000-4000-8000-000000000002', 'a1a51801-0000-4000-8000-000000000001') as n6_replica \gset
+rollback to savepoint replica_only;
+alter table identity.patients enable always trigger patients_sealed_qa_nin_registration;
+alter table identity.patient_identifiers enable always trigger patient_identifiers_nin_lookup_side;
+alter table identity.registration_cases enable always trigger registration_cases_nin_lookup_side;
+select pg_temp.sealed_as('a1a51800-0000-4000-8000-000000000002', 'a1a51801-0000-4000-8000-000000000001') as all_always \gset
+rollback to savepoint replica_only;
+select pg_temp.holder_case('2fa a QA desk with 0219''s N4 enabled for replication only: not ready', 'false/true/true/false',
+  :'n4_replica');
+select pg_temp.holder_case('2fb a QA desk with N5 enabled for replication only: not ready', 'false/true/true/false',
+  :'n5_replica');
+select pg_temp.holder_case('2fc a QA desk with N6 enabled for replication only: not ready', 'false/true/true/false',
+  :'n6_replica');
+select pg_temp.holder_case('2fd a QA desk with all three enabled always: ready', 'false/true/true/true', :'all_always');
 select pg_temp.holder_case('2g Identity''s runtime still cannot read the members themselves',
   '42501 permission denied for table sealed_demo_members', pg_temp.sealed_members_as());
 

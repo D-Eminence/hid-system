@@ -1577,7 +1577,7 @@ select coalesce(identity.sealed_demo_facility($1::uuid) or $2::uuid = any(identi
          where (t.tgrelid, t.tgname) in (('identity.patients'::regclass, 'patients_sealed_qa_nin_registration'),
                                          ('identity.patient_identifiers'::regclass, 'patient_identifiers_nin_lookup_side'),
                                          ('identity.registration_cases'::regclass, 'registration_cases_nin_lookup_side'))
-           and t.tgenabled <> 'D') as qa_ready
+           and t.tgenabled in ('O', 'A')) as qa_ready
 $$;
 create function pg_temp.patient_nin_side(uuid) returns table (qa boolean, demo boolean) language sql stable as $$
 select $1::uuid = any(identity.sealed_qa_ids('patient')) as qa, $1::uuid = any(identity.sealed_demo_ids('patient')) as demo
@@ -1606,7 +1606,9 @@ select pg_temp.expect('5zu a patient''s side: QA (QL), real (RL), demo (DL)',
   pg_temp.side_read(pg_temp.patient_of('QL')) || ' | ' || pg_temp.side_read(pg_temp.patient_of('RL')) || ' | '
   || pg_temp.side_read(pg_temp.patient_of('DL')));
 reset role;
--- QA ready only while all three of 0219's triggers are in place and enabled.
+-- QA ready only while all three of 0219's triggers are in place and fire in an ordinary session (enabled, 'O', or
+-- enabled always, 'A'): not disabled, dropped, or enabled for replication only ('R', which fires only when
+-- session_replication_role is replica, so Identity's writes would pass them by).
 savepoint ready;
 alter table identity.patients disable trigger patients_sealed_qa_nin_registration;
 select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as n4_disabled \gset
@@ -1617,9 +1619,25 @@ rollback to savepoint ready;
 alter table identity.registration_cases disable trigger registration_cases_nin_lookup_side;
 select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as n6_disabled \gset
 rollback to savepoint ready;
-select pg_temp.expect('5zv QA not ready with N4 disabled, N5 dropped or N6 disabled',
-  'false/true/true/false | false/true/true/false | false/true/true/false',
-  :'n4_disabled' || ' | ' || :'n5_dropped' || ' | ' || :'n6_disabled');
+alter table identity.patients enable replica trigger patients_sealed_qa_nin_registration;
+select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as n4_replica \gset
+rollback to savepoint ready;
+alter table identity.patient_identifiers enable replica trigger patient_identifiers_nin_lookup_side;
+select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as n5_replica \gset
+rollback to savepoint ready;
+alter table identity.registration_cases enable replica trigger registration_cases_nin_lookup_side;
+select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as n6_replica \gset
+rollback to savepoint ready;
+alter table identity.patients enable always trigger patients_sealed_qa_nin_registration;
+alter table identity.patient_identifiers enable always trigger patient_identifiers_nin_lookup_side;
+alter table identity.registration_cases enable always trigger registration_cases_nin_lookup_side;
+select pg_temp.seals_of(pg_temp.uid('e2190000', 22), pg_temp.uid('e2190100', 3)) as all_always \gset
+rollback to savepoint ready;
+select pg_temp.expect('5zv QA not ready with N4 disabled, N5 dropped or N6 disabled, nor with any one of them enabled for replication only; ready with all three enabled always',
+  'false/true/true/false | false/true/true/false | false/true/true/false | false/true/true/false | '
+  || 'false/true/true/false | false/true/true/false | false/true/true/true',
+  :'n4_disabled' || ' | ' || :'n5_dropped' || ' | ' || :'n6_disabled' || ' | ' || :'n4_replica' || ' | '
+  || :'n5_replica' || ' | ' || :'n6_replica' || ' | ' || :'all_always');
 
 -- 5zw. The public sign-up (0058's identity.activate_public_patient_enrollment: a new real patient, its NIN identifier
 -- written in the body) declares nothing, which N5 reads as the real side: it binds its NIN as before 0219. The same
