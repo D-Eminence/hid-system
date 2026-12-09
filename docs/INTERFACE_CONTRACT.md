@@ -2848,8 +2848,9 @@ boolean` (true for the demo tenant's rows, false otherwise; an Identity before
 - `GET /api/v1/admin/facilities` items and `GET
   /api/v1/admin/facilities/:facilityId` (the four demo facilities);
 - `GET /api/v1/admin/principals` and `POST /api/v1/admin/principals/search`
-  items (the three demo accounts), and a last `demo` column (`true` or `false`)
-  in `GET /api/v1/admin/principals/export`;
+  items (the three demo accounts), and a `demo` column (`true` or `false`)
+  in `GET /api/v1/admin/principals/export`, followed by section 52's `qa`
+  column (QA item 16);
 - `GET /api/v1/admin/identity/reviews` items (a review at a demo facility);
 - `GET /api/v1/admin/audit/events` items (an event at a demo facility or by a
   demo login);
@@ -5435,6 +5436,33 @@ contacts and email changes go to `@healthidentitydirectory.com` addresses only
 (plus-addresses allowed); any other domain is refused as the demo refuses a
 non-demo address (400 `SHARE_INVITATION_EMAIL_INVALID`, 409
 `CONTACT_UNAVAILABLE`, `EMERGENCY_CONTACT_DESTINATION_NOT_ALLOWED`).
+
+Support's lists (QA item 16, 5 December 2026; 0218 for the applications
+list). Every admin list that marks the demo tenant's rows with `demo`
+(section 26) also marks the sealed QA tenant's rows with `qa: boolean` beside
+it: `true` for a QA row, `false` for a real or demo row. A row is never both.
+An Identity before this change sends no `qa` field.
+
+- `GET /api/v1/admin/facilities` items and `GET
+  /api/v1/admin/facilities/:facilityId`: a QA facility;
+- `GET /api/v1/admin/principals` and `POST /api/v1/admin/principals/search`
+  items: a QA login (staff or patient). `GET /api/v1/admin/principals/export`
+  has a last `qa` column (`true` or `false`), right after `demo`;
+- `GET /api/v1/admin/identity/reviews` items: a case at a QA facility;
+- `GET /api/v1/admin/audit/events` items: an event at a QA facility or by a
+  QA login;
+- `GET /api/v1/admin/order-routes`, `POST /api/v1/admin/order-routes/search`
+  and `GET /api/v1/admin/wrong-patient-reports` items: between QA facilities;
+- `GET /api/v1/admin/organization-applications` items: an application of a
+  QA facility (`identity.sealed_qa_application`, 0218; Identity may not read
+  the applications table).
+
+The list queries are unchanged. Each list reads which of its rows are QA once,
+in its own read-only transaction, with `identity.sealed_qa_ids` (0123) or, for
+applications, 0218's marker. If that read fails the list fails, as when any of
+its reads fails. Deploy this Identity after 0218 is live. The platform
+overview's counts still leave QA out (R8). The website's "Test" badge is the
+admin site's (Lekan).
 
 Known limits (accepted): a QA facility admin cannot invite a new login (the new
 account is real, and the seal refuses a real account at a QA facility); no new

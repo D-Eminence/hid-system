@@ -4,6 +4,7 @@ import { DomainProblem } from '../common/problem';
 import type { PlatformAdminContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import type { ReviewWrongPatientReportDto } from './dto/order-route-admin.dto';
+import { qaFacilityIds } from './sealed-qa-flags';
 
 const REFERENCE = /^[0-9A-F]{8}$/;
 const HEALTH_ID = /^HID-[A-HJ-NP-Z2-9]{6,32}$/;
@@ -189,6 +190,14 @@ async function demoFacilityIds(client: PoolClient): Promise<ReadonlySet<string>>
 const isDemo = (demo: ReadonlySet<string>, orderingFacilityId: string, receivingFacilityId: string) =>
   demo.has(orderingFacilityId) || demo.has(receivingFacilityId);
 
+/**
+ * QA item 16: an item is QA when either facility on it is a sealed QA tenant's
+ * facility (identity.sealed_qa_ids, read once in the same transaction), which
+ * 0123's R4 makes the same as both. A real route is never QA.
+ */
+const isQa = (qa: ReadonlySet<string>, orderingFacilityId: string, receivingFacilityId: string) =>
+  qa.has(orderingFacilityId) || qa.has(receivingFacilityId);
+
 function iso(value: Date | string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   const date = value instanceof Date ? value : new Date(value);
@@ -359,7 +368,8 @@ export class AdminOrderRoutesService {
    * that way is found as any other: `cancelled`, `receiving_unable`).
    *
    * 0098: each route answers `demo` (true when it is between the sealed demo
-   * tenant's facilities), read in the same transaction.
+   * tenant's facilities), read in the same transaction. QA item 16: and `qa`
+   * (true when it is between the sealed QA tenant's facilities), the same way.
    */
   async find(context: PlatformAdminContext, reference: string | undefined, healthId: string | undefined) {
     const byReference = reference ? reference.toUpperCase() : null;
@@ -373,6 +383,7 @@ export class AdminOrderRoutesService {
         const result = await client.query<FoundRouteRow>(
           'select * from identity.admin_find_order_routes($1, $2)', [byReference, byHealthId]);
         const demo = await demoFacilityIds(client);
+        const qa = await qaFacilityIds(client);
         return { items: result.rows.map((row) => ({
           routeId: row.route_id, reference: row.reference, kind: row.kind, version: Number(row.row_version),
           effectiveState: row.effective_state, orderingFacilityId: row.ordering_facility_id,
@@ -380,6 +391,7 @@ export class AdminOrderRoutesService {
           receivingFacilityName: row.receiving_facility_name, createdAt: iso(row.created_at),
           acceptedAt: iso(row.accepted_at), endedAt: iso(row.ended_at), endedKind: row.ended_kind,
           demo: isDemo(demo, row.ordering_facility_id, row.receiving_facility_id),
+          qa: isQa(qa, row.ordering_facility_id, row.receiving_facility_id),
           ...('access_ends_at' in row ? { accessEndsAt: iso(row.access_ends_at ?? null) } : {}),
           ...(typeof row.closable === 'boolean' ? { closable: row.closable } : {}),
           ...('correction' in row ? { correction: row.correction ?? null } : {}),
@@ -406,6 +418,7 @@ export class AdminOrderRoutesService {
    * reports, first; `endedKindBefore: 'receiving_unable'` names the earlier
    * ending. The rows are answered in C26's order, never re-sorted here.
    * 0098: each report answers `demo` (true for the sealed demo tenant's).
+   * QA item 16: and `qa` (true for the sealed QA tenant's).
    */
   async listWrongPatientReports(context: PlatformAdminContext, status: 'unreviewed' | 'recent', facilityId?: string) {
     try {
@@ -413,8 +426,10 @@ export class AdminOrderRoutesService {
         const result = await client.query<WrongPatientReportRow>(
           'select * from identity.admin_list_wrong_patient_reports($1, $2)', [status, facilityId ?? null]);
         const demo = await demoFacilityIds(client);
+        const qa = await qaFacilityIds(client);
         return { items: result.rows.map((row) => ({ ...wrongPatientReport(row),
-          demo: isDemo(demo, row.ordering_facility_id, row.receiving_facility_id) })), lateCorrection: true };
+          demo: isDemo(demo, row.ordering_facility_id, row.receiving_facility_id),
+          qa: isQa(qa, row.ordering_facility_id, row.receiving_facility_id) })), lateCorrection: true };
       }, { readOnly: true });
     } catch (error) {
       throw adminOrderRouteProblem(error, 'facility');
