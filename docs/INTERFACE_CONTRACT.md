@@ -12083,7 +12083,9 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
 
 Deploy identity-api with CHW-1 (setting off) and notification-api with CHW-1
 before applying 0174, so that the role is never offered by an identity-api
-that does not know it. Quality's 0198 gives `quality.incident.report` to every
+that does not know it. The coordinator's answer of 7 December 2026: this
+pull request's identity-api and notification-api ship in the same release as
+0174, with the setting off. Quality's 0198 gives `quality.incident.report` to every
 active role in `staff_invitable_roles('hospital', 'ehr')` not in its
 `v_never`; if 0198 applies after 0174, `community_health_worker` must be added
 to `v_never` or it gains a fourth code (open).
