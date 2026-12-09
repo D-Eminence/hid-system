@@ -21,9 +21,10 @@ export interface CommandClient {
  * release receipts, ListBackupJobs and ViewBudget (Terraform
  * operations-health-read), and GetObject on the rescan report's
  * reports/latest.json alone (rescan-findings-read). No CloudWatch Logs call is made. STS
- * GetCallerIdentity needs no grant. Each call is tried at most twice and
- * times out after 3 seconds; every System health card also aborts its
- * calls at its own deadline.
+ * GetCallerIdentity needs no grant. Each call is tried at most twice, and
+ * each attempt fails with a TimeoutError when AWS has not answered within
+ * 3 seconds (2 to connect); every System health card also aborts its calls
+ * at its own 10-second deadline.
  */
 @Injectable()
 export class OperationsAwsClients {
@@ -67,6 +68,7 @@ export class OperationsAwsClients {
   }
 
   private static options() {
-    return { maxAttempts: 2, requestHandler: { connectionTimeout: 2000, requestTimeout: 3000 } };
+    // throwOnRequestTimeout: without it the handler only logs a warning at requestTimeout and the call keeps waiting.
+    return { maxAttempts: 2, requestHandler: { connectionTimeout: 2000, requestTimeout: 3000, throwOnRequestTimeout: true } };
   }
 }
