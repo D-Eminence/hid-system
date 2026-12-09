@@ -233,6 +233,24 @@ describe('ORD-11 client and routes over HTTP', () => {
     }
     expect(sent).toEqual([]);
   });
+
+  it('switch on: a database failure the service does not recognise is 503 ORDER_NOTICES_STORE_UNAVAILABLE on each call '
+    + '(the coordinator\'s ask, 7489633661); a known refusal keeps its code', async () => {
+    await start(true);
+    quiet();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const timeout = Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
+    for (const sql of [ORDER_NOTICE_SUMMARY_SQL, ORDER_NOTICES_LIST_SQL, ORDER_NOTICES_READ_SQL, ORDER_NOTICE_SEEN_SQL]) {
+      answers.set(sql, timeout);
+    }
+    for (const call of [client.orderNoticeSummary(context), client.listOrderNotices({ state: 'unread' }, context),
+      client.markOrderNoticesRead([{ noticeId: noticeA, version: 1 }], context), client.markOrderNoticeSeen(noticeA, context)]) {
+      expect(await problemOf(call)).toEqual({ status: 503, code: 'ORDER_NOTICES_STORE_UNAVAILABLE' });
+    }
+    expect(sent.length).toBeGreaterThanOrEqual(4);
+    answers.set(ORDER_NOTICE_SUMMARY_SQL, Object.assign(new Error('ORDER_NOTICES_NOT_PERMITTED'), { code: '42501' }));
+    expect(await problemOf(client.orderNoticeSummary(context))).toEqual({ status: 403, code: 'PERMISSION_DENIED' });
+  });
 });
 
 describe('ORD-11 the client refuses a broken answer (502)', () => {
