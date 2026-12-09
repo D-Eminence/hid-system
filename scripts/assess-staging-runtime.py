@@ -87,7 +87,8 @@ def assess(component, image, scan, directory, *, policy_file=None, author='HID s
         'elf_inventory': inventory}, sort_keys=True, indent=2) + '\n')
     if inventory != policy['elf_inventory'][component]:
         raise RuntimeError('Native binary inventory changed; new assessment required')
-    forbidden = ('strfmon', 'strfmon_l', '__strfmon_l', 'ns_printrr', 'ns_printrrf', 'fp_nquery')
+    # catopen: the CVE-2026-146837 LANG path traversal. No reviewed ELF imports it.
+    forbidden = ('strfmon', 'strfmon_l', '__strfmon_l', 'ns_printrr', 'ns_printrrf', 'fp_nquery', 'catopen')
     if any(name in forbidden for name in imports):
         raise RuntimeError('Affected glibc function entered the execution path')
     # zlib gzFile open/write API: the CVE-2026-76844 gz_write() path. node

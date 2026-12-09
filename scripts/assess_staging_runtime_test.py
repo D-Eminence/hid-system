@@ -49,6 +49,9 @@ class AssessmentGuards(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'inventory changed'):self.exercise(changed_binary=True)
     def test_affected_import_blocks(self):
         with self.assertRaisesRegex(RuntimeError,'execution path'):self.exercise(affected_import=True)
+    def test_catopen_import_blocks(self):
+        with self.assertRaisesRegex(RuntimeError,'Affected glibc function'):self.exercise(imports=['setlocale','catopen'])
+    def test_locale_query_and_wide_char_imports_pass(self): self.exercise(imports=['setlocale','wcrtomb','wcsnrtombs'])
     def test_zlib_gz_write_import_blocks(self):
         for name in ('gzwrite','gzprintf','gzdopen','gzclearerr'):
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError,'zlib gzFile'):self.exercise(imports=['deflate',name])

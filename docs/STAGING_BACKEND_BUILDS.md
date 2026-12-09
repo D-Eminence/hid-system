@@ -70,7 +70,10 @@ remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-10201
 | CVE-2026-19499 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95619 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
-| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03) |
+| CVE-2026-84243 | libc6 | gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03); fixed in 2.41-12+deb13u6 (OSV, 2026-12-08), which no Distroless digest ships yet |
+| CVE-2026-136270 | libc6 | fixed in 2.41-12+deb13u6, not yet in Distroless; OUTPUT_CHARSET passed to setuid programs (2026-12-09). Assessment proposed in `proposed_findings`, pending owner approval; still blocks |
+| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09). Assessment proposed in `proposed_findings`, pending owner approval; still blocks, and a repin to deb13u6 does not fix it |
+| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09). Assessment proposed in `proposed_findings`, pending owner approval; still blocks, and a repin to deb13u6 does not fix it |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
 | CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
@@ -85,6 +88,9 @@ Sources: [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091),
 [GCC allocation](https://security-tracker.debian.org/tracker/CVE-2026-95619),
 [GCC queue](https://security-tracker.debian.org/tracker/CVE-2026-102010),
 [glibc gettext](https://security-tracker.debian.org/tracker/CVE-2026-84243),
+[glibc OUTPUT_CHARSET](https://security-tracker.debian.org/tracker/CVE-2026-136270),
+[glibc catopen](https://security-tracker.debian.org/tracker/CVE-2026-146837),
+[glibc CP1255](https://security-tracker.debian.org/tracker/CVE-2026-146838),
 [zlib gz_write](https://security-tracker.debian.org/tracker/CVE-2026-76844),
 [OpenSSL GCM-SIV IV](https://security-tracker.debian.org/tracker/CVE-2026-95692),
 [OpenSSL QUIC client](https://security-tracker.debian.org/tracker/CVE-2026-95691),
