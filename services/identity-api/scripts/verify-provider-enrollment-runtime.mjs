@@ -3188,16 +3188,18 @@ try {
   };
   const busyRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows.length;
   assert.equal(busyRows, 1000);
-  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns and
+  // The wrapped query answers exactly the previous query's rows and order, plus the two state columns,
   // (0126, owner decisions Q90 and Q91) the organisation's kinds and active products, empty for these organisations
-  // with no application and no product.
+  // with no application and no product, and (CHW-1) the membership's granted roles, null for these memberships with
+  // no grant.
   const previousRows = (await runtime.query(previousSql, [busySubject, ['verified', 'approved', 'active']])).rows;
   const wrappedRows = (await runtime.query(STAFF_CONTEXT_SQL, [busySubject, ['verified', 'approved', 'active']])).rows;
   assert(wrappedRows.every(row => Array.isArray(row.organization_kinds) && row.organization_kinds.length === 0
     && Array.isArray(row.organization_products) && row.organization_products.length === 0),
     'An organisation with no application answered a kind or a product');
+  assert(wrappedRows.every(row => row.granted_roles === null), 'A membership with no grant answered a granted role');
   assert.deepEqual(wrappedRows.map(({ review_state: _state, organization_type: _type, organization_kinds: _kinds,
-    organization_products: _products, ...row }) => row), previousRows);
+    organization_products: _products, granted_roles: _granted, ...row }) => row), previousRows);
   p4b.timing = { memberships: busyRows, sameRowsAsPrevious: true, p95Ms: { memberships1000: await compare(busySubject),
     memberships1: await compare(hospitalSubject) } };
   const sessionSamples = [];

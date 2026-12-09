@@ -4547,13 +4547,15 @@ The owner answered the design note's five questions with "CHW defaults yes". Eac
 
 ### Registration safeguards (owner, 7 Dec 2026: "safeguards yes")
 
-outreach-api applies the outreach volunteer's consent checks to every registration (`POST /outreach/registration-cases`) made by a membership that holds `community_health_worker`, alone or beside other roles:
+outreach-api applies the outreach volunteer's consent checks to every registration (`POST /outreach/registration-cases`) made by a membership that holds `community_health_worker`, alone or beside other roles, however it was given (invited as the role, or added through SX-4's add or support's add):
+
+- Holding the role means an active grant. The session's `roles` come from the membership's two role columns, which an add leaves alone, so a cashier or billing officer given the role keeps `roles: ["cashier"]`. Identity answers the grants in each facility's `grantedRoles` (present only when a grant holds a role that `roles` does not), and outreach-api counts the role when either list names it.
 
 - A consent record (`consent`: text version, language, method) is required: 422 `OUTREACH_CONSENT_REQUIRED`.
 - For anyone under 18, the parent's or guardian's name (`consent.guardianName`) is required: 422 `OUTREACH_CONSENT_GUARDIAN_REQUIRED`.
 - Both are checked before anything is written. The consent row is written in the same transaction as the registration, and the database checks the guardian's name again (0115).
 - Nothing else of an outreach group's rules applies: the campaign stays optional at a hospital, notes keep the hospital's limit, and the membership is not an outreach group's (the campaign governance answer says `not_outreach_group`; the group's refusal of a Health ID link does not apply, and Identity's patient authorization still decides).
-- TypeScript only. No migration changes, and 0174's sha256 does not move.
+- TypeScript only. No migration changes, and 0174's sha256 does not move. It needs this release's identity-api (`grantedRoles`), which ships with 0174 with the setting off.
 
 ### Errors
 

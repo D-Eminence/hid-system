@@ -11897,8 +11897,17 @@ Each stands as built:
 
 outreach-api applies the outreach volunteer's consent checks to every
 registration (`POST /api/v1/outreach/registration-cases`) made by a
-membership whose roles include `community_health_worker`, alone or beside
-other roles (`holdsCommunityHealthWorker`, `outreach-tenant.ts`):
+membership that holds `community_health_worker`, alone or beside other
+roles, however it was given: invited as the role, or added through SX-4's
+add or support's add (`holdsCommunityHealthWorker`, `outreach-tenant.ts`).
+Holding the role means an active grant (`auth.account_roles`). The
+session's `roles` come from the membership's two role columns, which an
+add leaves alone, so a cashier or billing officer given the role keeps
+`roles: ["cashier"]` while holding the billing and outreach codes (which
+open `ehr.`, `migrate.` and `outreach.`; see "Sign-in and home"). Identity
+answers the grants in the facility's `grantedRoles` (see "Sign-in and
+home"), and outreach-api counts the role when either `roles` or
+`grantedRoles` names it:
 
 - A consent record (`consent`: `textVersion`, `language`, `method`) is
   required: 422 `OUTREACH_CONSENT_REQUIRED` ("Read the notice to the person and
@@ -11921,6 +11930,11 @@ other roles (`holdsCommunityHealthWorker`, `outreach-tenant.ts`):
 - TypeScript only: the database does not require a consent row at a hospital
   (0115's consent trigger acts only at an outreach group's facility), so
   outreach-api is where this holds. 0174's sha256 does not move.
+- It needs this release's identity-api, which answers `grantedRoles`. Under
+  an older identity-api, outreach-api sees only `roles`, so a member given
+  the role beside another one would skip the checks. Both ship in release J
+  with `COMMUNITY_HEALTH_WORKER_ENABLED` off, and no one can be given the
+  role until the setting is on.
 - The Outreach website sends `consent` on every registration by such a
   membership, as it does for a volunteer.
 
@@ -12008,8 +12022,19 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   adds `outreach.`: `actor.products` is `["ehr", "migrate", "outreach"]`.
 - Session roles come from `membership_role` and `app_role`: a member invited
   as, or left with only, the community health worker has it there; one who
-  was given it beside another role through SX-4 does not, until a remove moves
-  the columns (SX-4).
+  was given it beside another role through SX-4 (or support's add) does not,
+  until a remove moves the columns (SX-4). The permissions come from every
+  active grant, so such a member holds the role's codes all the same.
+- So each facility in the session also carries `grantedRoles`: the role
+  codes of the membership's active facility grants (`auth.account_roles`),
+  sorted, once each. It is present only when a grant holds a role that
+  `roles` does not, so every other membership answers exactly as before.
+  For example, a cashier given the role answers `roles: ["cashier"]` and
+  `grantedRoles: ["cashier", "community_health_worker"]`. The staff context
+  reads it with one lateral read per membership (by the partial unique
+  index on membership and role). `POST /identity/outreach/authorize`
+  answers the same actor, and outreach-api reads `grantedRoles` for the
+  registration safeguards.
 - SX-1's `modules`: `outreach` only (shown; using it in full needs
   `outreach.campaign.write`, which the role does not hold). Home opens on
   Outreach. The role-matrix fixture has a "Community health worker" column.

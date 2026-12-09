@@ -33,9 +33,18 @@ export const COMMUNITY_HEALTH_WORKER_ROLE = 'community_health_worker';
  * outreach group's rules applies to it: campaigns stay optional at a
  * hospital, the hospital's notes limit stays, and the group's refusal of a
  * Health ID link does not apply (Identity's patient authorization decides).
+ *
+ * The role is held through an active grant. Identity's `roles` come from the
+ * membership's two role columns, which SX-4's add (and support's) leaves
+ * alone, so a cashier or nurse given the role keeps its old `roles`.
+ * Identity then answers the grants in `grantedRoles`, and either list naming
+ * the role counts.
  */
 export function holdsCommunityHealthWorker(context: DataAccessContext): boolean {
-  return context.actor.facility?.roles.includes(COMMUNITY_HEALTH_WORKER_ROLE) === true;
+  const facility = context.actor.facility;
+  if (!facility) return false;
+  return facility.roles.includes(COMMUNITY_HEALTH_WORKER_ROLE)
+    || facility.grantedRoles?.includes(COMMUNITY_HEALTH_WORKER_ROLE) === true;
 }
 
 export function tenantNoHealthIdLink(): DomainProblem {

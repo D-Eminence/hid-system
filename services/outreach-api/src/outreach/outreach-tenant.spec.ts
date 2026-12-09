@@ -30,6 +30,25 @@ function contextWithRoles(roles: string[]): DataAccessContext {
     },
   };
 }
+/**
+ * A membership as identity-api answers it after SX-4 added a role (CHW-1):
+ * `roles` from the two role columns, which the add leaves alone, the
+ * permissions of every active grant, and the grants' role codes in
+ * `grantedRoles`. This is the shape the database gives a cashier who was
+ * given community_health_worker (facility-staff-roles' member 6, release J
+ * order): roles ['cashier'], billing and outreach codes.
+ */
+function contextWithGrants(roles: string[], grantedRoles: string[], permissions: string[]): DataAccessContext {
+  const context = contextWithRoles(roles);
+  const facility = { ...context.actor.facility!, permissions, grantedRoles };
+  return { ...context, actor: { ...context.actor, permissions, facility, facilities: [facility] } };
+}
+const OUTREACH_CODES = ['outreach.campaign.read', 'outreach.registration.read', 'outreach.registration.write'];
+const cashierGivenWorker = contextWithGrants(['cashier'], ['cashier', 'community_health_worker'],
+  ['billing.bill.create', 'billing.bill.read', 'billing.catalogue.read', 'billing.payment.record', 'billing.shift.own',
+    ...OUTREACH_CODES]);
+const billingOfficerGivenWorker = contextWithGrants(['billing_officer'], ['billing_officer', 'community_health_worker'],
+  ['billing.bill.read', 'billing.payment.record', ...OUTREACH_CODES]);
 const tenant = contextWithRoles(['outreach_volunteer']);
 const hospital = contextWithRoles(['nurse']);
 const consent = { textVersion: 'outreach-notice-2026-11-01', language: 'yo' as const, method: 'verbal_read_aloud' as const };
@@ -60,9 +79,22 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(isOutreachTenant(contextWithRoles(['community_health_worker', 'nurse']))).toBe(false);
     expect(holdsCommunityHealthWorker(contextWithRoles(['community_health_worker']))).toBe(true);
     expect(holdsCommunityHealthWorker(contextWithRoles(['nurse', 'community_health_worker']))).toBe(true);
-    expect(holdsCommunityHealthWorker(contextWithRoles(['cashier', 'community_health_worker']))).toBe(true);
+    // Given the role beside another through SX-4 (or support's add): roles keep the old role, and the grant is
+    // in grantedRoles.
+    expect(holdsCommunityHealthWorker(cashierGivenWorker)).toBe(true);
+    expect(holdsCommunityHealthWorker(billingOfficerGivenWorker)).toBe(true);
+    expect(holdsCommunityHealthWorker(contextWithGrants(['nurse'], ['community_health_worker', 'nurse'],
+      ['ehr.encounter.write', ...OUTREACH_CODES]))).toBe(true);
+    expect(isOutreachTenant(cashierGivenWorker)).toBe(false);
     expect(holdsCommunityHealthWorker(hospital)).toBe(false);
     expect(holdsCommunityHealthWorker(tenant)).toBe(false);
+    // Grants without the role, or the role named only in the actor's top-level roles, do not count.
+    expect(holdsCommunityHealthWorker(contextWithGrants(['nurse'], ['nurse', 'receptionist'],
+      ['ehr.encounter.write', ...OUTREACH_CODES]))).toBe(false);
+    const elsewhere = contextWithRoles(['nurse']);
+    expect(holdsCommunityHealthWorker({ ...elsewhere, actor: { ...elsewhere.actor, roles: ['community_health_worker'] } }))
+      .toBe(false);
+    expect(holdsCommunityHealthWorker({ ...elsewhere, actor: { ...elsewhere.actor, facility: undefined } })).toBe(false);
   });
 
   it.each([
@@ -128,6 +160,15 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
       ['beside a nurse', nurseAndWorker, { ...input }, 'OUTREACH_CONSENT_REQUIRED'],
       ['beside a nurse, a child with no guardian named', nurseAndWorker, { ...input, ageYears: 0, consent },
         'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
+      // The database's shape for a cashier or billing officer given the role through SX-4.
+      ['a cashier given the role', cashierGivenWorker, { ...input }, 'OUTREACH_CONSENT_REQUIRED'],
+      ['a cashier given the role, without a campaign', cashierGivenWorker, { ...withoutCampaign, ageYears: 9 },
+        'OUTREACH_CONSENT_REQUIRED'],
+      ['a cashier given the role, a child with no guardian named', cashierGivenWorker, { ...input, ageYears: 9, consent },
+        'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
+      ['a billing officer given the role', billingOfficerGivenWorker, { ...input }, 'OUTREACH_CONSENT_REQUIRED'],
+      ['a billing officer given the role, a child with no guardian named', billingOfficerGivenWorker,
+        { ...input, ageYears: 17, consent }, 'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
     ])('refuses before writing anything (%s): %#', async (_label, context, body, code) => {
       const database = { withTransaction: jest.fn() };
       await expect(new OutreachService(database as never, audit as never, identity as never)
@@ -174,13 +215,33 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
       expect(database.withTransaction).not.toHaveBeenCalled();
     });
 
+    it('writes a cashier-given-the-role\'s registration with its consent row', async () => {
+      const query = jest.fn().mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null, age_years: 9 }] }).mockResolvedValue({ rows: [] });
+      const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+      const minor = { ...withoutCampaign, ageYears: 9,
+        consent: { ...consent, method: 'guardian' as const, guardianName: 'Bisi Fictional' } };
+      await expect(new OutreachService(database as never, audit as never, identity as never)
+        .create(minor, 'worker-key-0005', cashierGivenWorker)).resolves.toMatchObject({ id: ids.case });
+      const consentCall = query.mock.calls.find(([sql]) => String(sql).includes('outreach.registration_consents'));
+      expect(consentCall?.[1]).toEqual([ids.case, ids.facility, consent.textVersion, 'yo', 'guardian', 'Bisi Fictional',
+        ids.membership]);
+    });
+
     it('leaves every other hospital membership as before (no consent needed)', async () => {
-      for (const roles of [['nurse'], ['receptionist'], ['admin'], ['cashier']]) {
+      const others: [string, DataAccessContext][] = [
+        ...[['nurse'], ['receptionist'], ['admin'], ['cashier']].map((roles): [string, DataAccessContext] =>
+          [roles[0]!, contextWithRoles(roles)]),
+        // Grants beyond the role columns, none of them the community health worker.
+        ['nurse given receptionist', contextWithGrants(['nurse'], ['nurse', 'receptionist'],
+          ['ehr.encounter.write', ...OUTREACH_CODES])],
+      ];
+      for (const [label, context] of others) {
         const query = jest.fn().mockResolvedValueOnce({ rows: [] })
           .mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null }] }).mockResolvedValue({ rows: [] });
         const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
         await expect(new OutreachService(database as never, audit as never, identity as never)
-          .create({ ...withoutCampaign, ageYears: 12 }, `hospital-key-${roles[0]}`, contextWithRoles(roles)))
+          .create({ ...withoutCampaign, ageYears: 12 }, `hospital-key-${label.replace(/ /g, '-')}`, context))
           .resolves.toMatchObject({ id: ids.case });
         expect(query.mock.calls.some(([sql]) => String(sql).includes('registration_consents'))).toBe(false);
       }
