@@ -33,9 +33,10 @@ describe('QoreID public patient identity provider', () => {
   function provider(result: object) {
     const adapter = { verifyNinEnrollment: jest.fn().mockResolvedValue(result) };
     const integrations = { assertAvailable: jest.fn().mockResolvedValue(undefined) };
-    return { adapter, integrations, service: new QoreIdPublicPatientIdentityProvider(
+    const ninCheck = passThroughNinCheck();
+    return { adapter, integrations, ninCheck, service: new QoreIdPublicPatientIdentityProvider(
       adapter as unknown as QoreIdVerificationAdapter,
-      integrations as unknown as IntegrationRuntimeService, passThroughNinCheck() as unknown as NinCheckOnce) };
+      integrations as unknown as IntegrationRuntimeService, ninCheck as unknown as NinCheckOnce) };
   }
 
   it('does not contact the integration when QoreID is disabled', async () => {
@@ -101,6 +102,23 @@ describe('QoreID public patient identity provider', () => {
     // An account-level refusal (403) is not about the NIN: unchanged.
     f.adapter.verifyNinEnrollment.mockRejectedValueOnce(refused(403));
     await expect(f.service.verifyNin(nin)).rejects.toMatchObject({ status: 502, code: 'QOREID_PROVIDER_REJECTED' });
+  });
+
+  it('QA item B1: a sign-up keys its NIN on the real side; a record check keys the side it is given', async () => {
+    process.env.QOREID_ENABLED = 'true';
+    process.env.QOREID_NIN_ONLY_ENROLLMENT_ENABLED = 'true';
+    process.env.QOREID_CLIENT_ID = 'test-client';
+    process.env.QOREID_CLIENT_SECRET = 'test-secret';
+    resetEnvironmentForTests();
+    const f = provider({ state: 'verified', providerReference: 'transaction-1', ninEnrollmentBinding: binding });
+    await expect(f.service.verifyNin(nin)).resolves.toEqual({ ...binding, providerReference: 'transaction-1' });
+    // 0123 D9: a sign-up makes a real patient, whatever any request says.
+    expect(f.ninCheck.check).toHaveBeenLastCalledWith(expect.objectContaining({ nin, side: 'real' }));
+    f.adapter.verifyNinEnrollment.mockRejectedValueOnce(markQoreIdDelivery(new DomainProblem(502,
+      'QOREID_PROVIDER_REJECTED', 'External verification could not be completed'), { delivery: 'answered', status: 404 }));
+    await expect(f.service.verifyNinRecord(nin, { side: 'sealed_qa' }))
+      .resolves.toEqual({ source: 'qoreid', outcome: 'no_record' });
+    expect(f.ninCheck.check).toHaveBeenLastCalledWith(expect.objectContaining({ nin, side: 'sealed_qa' }));
   });
 
   it('blocks new verification while QoreID is paused before invoking the adapter', async () => {
