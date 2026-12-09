@@ -28,6 +28,7 @@ const eligible = { decision: 'eligible', first_name: 'Ngozi', last_name: 'Linkon
 const SEALS = {
   real: { demo: false, qa_facility: false, qa_account: false, qa_ready: true },
   qa: { demo: false, qa_facility: true, qa_account: true, qa_ready: true },
+  qaNotReady: { demo: false, qa_facility: true, qa_account: true, qa_ready: false },
   demo: { demo: true, qa_facility: false, qa_account: false, qa_ready: true },
 };
 const QA_HMAC = 'b'.repeat(64);
@@ -337,14 +338,29 @@ describe('PatientNinLinkService: the seals first, then the side (QA item B1, 021
     expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, HMAC, expect.any(Object), context, { kind: 'demo' });
   });
 
-  it('refuses before the precheck when the seals cannot be read: "cannot be started", nothing sent or written', async () => {
-    const { service, queries, registrations, audit } = harness({ seal: new Error('connection reset') });
+  it.each([
+    ['cannot be read', new Error('connection reset')],
+    ['read a QA facility with a real account', { demo: false, qa_facility: true, qa_account: false, qa_ready: true }],
+    ['read a real facility with a QA account', { demo: false, qa_facility: false, qa_account: true, qa_ready: true }],
+    ['read without qa_ready', { demo: false, qa_facility: true, qa_account: true }],
+  ])('refuses before the precheck when the seals %s: "cannot be started", nothing sent or written', async (_label, seal) => {
+    const { service, queries, registrations, audit, protector } = harness({ seal });
     await expect(service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ status: 503,
       code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN checks cannot be started right now. Please try again in a minute.' });
     expect(queries.some(({ sql }) => sql.includes('patient_nin_link_precheck'))).toBe(false);
     expect(registrations.checkNinForLink).not.toHaveBeenCalled();
+    expect(protector.protectLink).not.toHaveBeenCalled();
     expect(auditDetails(audit)).toEqual([expect.objectContaining({ outcome: 'denied',
       details: { refusal: 'seal_unavailable', qoreidCalled: false } })]);
+  });
+
+  it('keys the precheck on the QA side at a QA desk while 0219 is not in place, where the check then refuses', async () => {
+    const { service, queries, registrations } = harness({ seal: SEALS.qaNotReady });
+    await service.link(PATIENT, input(), KEY, context);
+    const precheck = queries.find(({ sql }) => sql.includes('patient_nin_link_precheck'))!;
+    expect(precheck.params).toEqual([PATIENT, QA_HMAC, KEY, patientNinLinkDigest(PATIENT, QA_HMAC)]);
+    expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, QA_HMAC, expect.any(Object), context,
+      { kind: 'closed' });
   });
 
   it('a QA desk\'s refusal row says sealedQa; a real desk\'s keeps exactly its keys', async () => {

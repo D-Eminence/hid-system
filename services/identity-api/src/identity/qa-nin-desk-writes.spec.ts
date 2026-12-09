@@ -3,7 +3,9 @@ import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import type { DataAccessContext } from '../common/request-context';
 import {
+  declaredSideOf,
   DESK_SEALS_SQL,
+  deskSealOf,
   NIN_CASE_CANDIDATE_INSERT_SQL,
   NIN_CASE_INSERT_SQL,
   NIN_IDENTIFIER_INSERT_SQL,
@@ -29,6 +31,7 @@ const context = {
 const SEALS = {
   real: { demo: false, qa_facility: false, qa_account: false, qa_ready: true },
   qa: { demo: false, qa_facility: true, qa_account: true, qa_ready: true },
+  qaNotReady: { demo: false, qa_facility: true, qa_account: true, qa_ready: false },
   demo: { demo: true, qa_facility: false, qa_account: false, qa_ready: true },
 };
 
@@ -86,6 +89,7 @@ describe('a QA facility\'s desk writes (QA item B1, 0219)', () => {
 
   it.each([
     ['a QA facility', SEALS.qa, 'sealed_qa'],
+    ['a QA facility while 0219 is not in place', SEALS.qaNotReady, 'sealed_qa'],
     ['a real facility', SEALS.real, 'real'],
     ['the demo facility (not the QA tenant)', SEALS.demo, 'real'],
   ])('approveNew at %s reads the seals in its transaction and declares the side before the identifier', async (_l, seal, side) => {
@@ -140,6 +144,33 @@ describe('a QA facility\'s desk writes (QA item B1, 0219)', () => {
     await expect(service.approveNew(caseId, approve, 'approve-key-000000004', context)).rejects.toThrow(
       'The desk seal read gave no answer');
     expect(statements.some(({ sql }) => sql === words(NIN_REGISTRATION_PATIENT_INSERT_SQL))).toBe(false);
+  });
+});
+
+describe('the desk seal from DESK_SEALS_SQL\'s row, and the side a desk declares (QA item B1, 0219)', () => {
+  it.each([
+    ['a real desk', SEALS.real, { kind: 'open', side: 'real' }, 'real'],
+    ['the demo facility or a demo account', SEALS.demo, { kind: 'demo' }, 'real'],
+    ['a QA desk with 0219 in place', SEALS.qa, { kind: 'open', side: 'sealed_qa' }, 'sealed_qa'],
+    ['a QA desk without it', SEALS.qaNotReady, { kind: 'closed' }, 'sealed_qa'],
+  ])('reads %s', (_label, row, seal, side) => {
+    expect(deskSealOf(row)).toEqual(seal);
+    expect(declaredSideOf(deskSealOf(row))).toBe(side);
+  });
+
+  it.each([
+    ['no row', undefined, 'The desk seal read gave no answer'],
+    ['qa_ready missing', { demo: false, qa_facility: false, qa_account: false }, 'The desk seal read gave no answer'],
+    ['qa_ready not a boolean', { demo: false, qa_facility: true, qa_account: true, qa_ready: 'O' },
+      'The desk seal read gave no answer'],
+    ['demo null', { demo: null, qa_facility: false, qa_account: false, qa_ready: true },
+      'The desk seal read gave no answer'],
+    ['a QA facility with a real account', { demo: false, qa_facility: true, qa_account: false, qa_ready: true },
+      'The desk seal read is inconsistent'],
+    ['a real facility with a QA account', { demo: false, qa_facility: false, qa_account: true, qa_ready: true },
+      'The desk seal read is inconsistent'],
+  ])('throws (every caller fails closed) on %s', (_label, row, message) => {
+    expect(() => deskSealOf(row)).toThrow(message);
   });
 });
 

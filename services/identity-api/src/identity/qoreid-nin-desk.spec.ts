@@ -66,6 +66,7 @@ const SEALS = {
   qa: { demo: false, qa_facility: true, qa_account: true, qa_ready: true },
   qaNotReady: { demo: false, qa_facility: true, qa_account: true, qa_ready: false },
   qaFacilityRealAccount: { demo: false, qa_facility: true, qa_account: false, qa_ready: true },
+  realFacilityQaAccount: { demo: false, qa_facility: false, qa_account: true, qa_ready: true },
 } as const;
 type SealRow = (typeof SEALS)[keyof typeof SEALS] | Record<string, unknown>;
 /** The fake protector's lookups: one per side (QA item B1). */
@@ -887,13 +888,31 @@ describe('Q108 desk NIN resolve through QoreID', () => {
 
     it.each([
       ['a QA facility with a real account', SEALS.qaFacilityRealAccount],
+      ['a real facility with a QA account', SEALS.realFacilityQaAccount],
       ['a read that is not four booleans', { demo: false, qa_facility: null, qa_account: false, qa_ready: true }],
+      ['a read without qa_ready', { demo: false, qa_facility: true, qa_account: true }],
+      ['a qa_ready that is not a boolean', { demo: false, qa_facility: true, qa_account: true, qa_ready: 'O' }],
     ])('fails closed on %s: "cannot be started", nothing sent', async (_label, seal) => {
       const qoreId = gate();
-      const { service } = desk(qoreIdProvider(qoreId), undefined, [], seal);
+      const { service, statements } = desk(qoreIdProvider(qoreId), undefined, [], seal);
       await expect(service.resolve(input, 'resolve-key-qa-000004', context)).rejects.toMatchObject({ status: 503,
         code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN checks cannot be started right now. Please try again in a minute.' });
       expect(qoreId.verifyNinRecord).not.toHaveBeenCalled();
+      expect(statements.some(({ sql }) => sql.includes('from identity.patient_identifiers identifier'))).toBe(false);
+      expect(statements.some(({ sql }) => /insert into identity\.registration_cases \(/.test(sql))).toBe(false);
+    });
+
+    it('refuses a QA desk\'s case whose protected lookup is not the checked one (a side slip): 503, no case written', async () => {
+      const qoreId = gate();
+      const { service, statements, protector } = desk(qoreIdProvider(qoreId), undefined, [], SEALS.qa);
+      // The protected NIN comes back keyed on the real side while the check and the holder read used the QA one.
+      protector.protect.mockImplementation(() => ({ lookupHmac: REAL_LOOKUP, ciphertext: Buffer.from('sealed'),
+        last4: '8901', keyVersion: 'local-v1' }));
+      await expect(service.resolve(input, 'resolve-key-qa-000010', context)).rejects.toMatchObject({ status: 503,
+        code: 'NIN_PROTECTION_UNAVAILABLE', message: 'NIN protection lookup is inconsistent' });
+      expect(protector.protect).toHaveBeenCalledWith(NIN, expect.any(String), 'sealed_qa');
+      expect(statements.some(({ sql }) => /insert into identity\.registration_cases \(/.test(sql))).toBe(false);
+      expect(statements.some(({ sql }) => sql === words(NIN_SIDE_DECLARATION_SQL))).toBe(false);
     });
 
     it('keeps today\'s order at a real desk: a replay and a switched-off QoreID answer without the seal, which may be unreadable', async () => {

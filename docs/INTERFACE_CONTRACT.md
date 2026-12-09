@@ -5535,6 +5535,12 @@ own and started by this account), so a real desk answers a replay, and a
 switched-off QoreID "not configured", exactly as before even when the seals
 cannot be read. `approve-new` and `link-existing` read the seals inside their
 own transaction and declare the case's side before the identifier is written.
+This is a recorded change for every desk, next to ID-6's (step 0): before QA
+item B1 an approval or a link never read the seals; now a seal read that fails,
+or that reads a QA facility with a real account (or the reverse), fails that
+approval or link as any other database error in its transaction does, at a
+real desk too: nothing is written and the case is unchanged (an inconsistent
+read answers 500).
 A side the database refuses (HID's fault) is `503 NIN_PROTECTION_UNAVAILABLE`,
 "NIN protection lookup is inconsistent", on the desk and the ID-6 link, and
 `503 PATIENT_NIN_BINDING_UNAVAILABLE` on the patient's own check, each with an
@@ -6789,7 +6795,7 @@ QA side (section 52, "QA item B1"):
 | --- | --- | --- |
 | the facility or the account is the demo's (QoreID) | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN verification is not configured" | `failure`, `providerCalled: false`, `sealedTenant: true` |
 | a QA facility and account while 0219 is not in place (a trigger of its missing, disabled or enabled for replication only) | the same | the same |
-| they cannot be read, or a QA facility with a real account | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please try again in a minute." (it fails closed) | `failure`, `providerCalled: false` |
+| they cannot be read, or a QA facility with a real account (or the reverse) | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please try again in a minute." (it fails closed) | `failure`, `providerCalled: false` |
 | a QA facility and account with 0219 in place | the check goes on as below, on the QA side | as below, with `sealedQa: true` |
 | neither | the check goes on as below | |
 
