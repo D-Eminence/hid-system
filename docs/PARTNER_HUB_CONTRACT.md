@@ -260,7 +260,7 @@ client gets an earn. host (`sso-config.ts` keeps refusing one).
 |---|---|---|---|---|
 | `platform.partner.read` | Read every partner network, ledger, acceptance and report | yes | yes | yes |
 | `platform.partner.manage` | Manage partner members, invitations, services, categories, commission rules, leads and customer links, agreements and settings | yes | yes | no |
-| `platform.partner.ledger` | Preview and record partner transactions, adjustments, payments and reversals, and load the one-time import | yes | no | yes |
+| `platform.partner.ledger` | Preview and record partner transactions, adjustments, payments and reversals | yes | no | yes |
 
 - New roles (`auth.roles (code, description)`): `partner_admin` "Partner administrator: manages the partner network
   and its configuration; records no money" and `partner_finance_admin` "Partner finance administrator: records
@@ -280,9 +280,12 @@ client gets an earn. host (`sso-config.ts` keeps refusing one).
   `admin_imported_customer_configuration` and policy `imported_configuration_admin`); OCR usage reads; the maintenance and portal bypass (`security.guard.ts` `enforceRuntimeControls`) on
   every host but earn. (4.5).
 - `auth.admin_change_platform_role` (0064) is replaced by a version whose allowed list is the six roles plus
-  `partner_admin` and `partner_finance_admin`. E1 pins the live function before replacing it at md5 `887c26b3…` (the
-  full value in E1's header, measured on live `e822557e`) and uses CREATE OR REPLACE with the same signature.
-  `platform_admin` stays refused. The admin-web role picker lists the two new roles.
+  `partner_admin` and `partner_finance_admin`. E1 pins the function as the no-self-grant rule (provisional 0209,
+  #418) leaves it, md5 `63b56ecb…` (the full value in E1's header; 0064's body was `887c26b3…`), and uses CREATE OR
+  REPLACE with the same signature from the live definition, so the rule stays exactly as 0209 wrote it, right after
+  the permission check: a change to the caller's own platform roles, the two new roles included, is refused (42501
+  `ADMIN_SELF_ROLE_CHANGE_REFUSED`). `platform_admin` stays refused. The admin-web role picker lists the two new
+  roles.
 - L2 widens `PlatformRoleCommandDto`'s role regex (`services/identity-api/src/admin/dto/admin-command.dto.ts`, which
   accepts only the six roles) to the eight, or granting either new role answers 400 before the function is called.
 - support_admin gets no partner code. PENDING Q-D10 (recommended option assumed).
@@ -1789,9 +1792,11 @@ No agreement acceptances and no invitations are imported.
 - EARN-1 is its own backend release, renumbered at integration (Q-R3). The ledger check, `check:db`, runtime-roles
   and the rehearsal need concrete file names, so EARN-1 takes a provisional block on #258, as releases H and I did:
   **0210–0214 for E1–E5** (release J, decided on #258 on 4 Dec, takes 0165–0174: lane D, #397 and Rahman's
-  four; inpatient and Ola's later files follow it). #258 is the authority. The release contract's gap before 0210
-  starts after `EARN_BASE_LAST` (0164), raised on purpose when the release before EARN-1 merges in.
-  Staging's last applied file is 0164; production's is read from `migration.schema_migrations` at
+  four; inpatient and Ola's later files follow it). #258 is the authority. E1 sits on staging 9cff1f1a (0001–0165)
+  and on the no-self-grant rule's provisional 0209 (#418), which it applies after. The release contract's
+  `EARN_BASE_LAST` is 0209, listed right before 0210: the last file below 0210 must be exactly 0209, and 0209's own
+  exception lets 0166–0208 be absent. It changes on purpose when the files before EARN-1 change. Staging's last
+  applied file is 0164; production's is read from `migration.schema_migrations` at
   integration. The owner signs the final names and sha256s; until then the names below are provisional.
 - Number rules:
   - The DO tags stay neutral (`$earn1a$` … `$earn1e$`), and so do refusal prefixes (`earn1a:` … `earn1e:`).
@@ -1802,7 +1807,8 @@ No agreement acceptances and no invitations are imported.
   two releases, because the dry run runs every pending file in one transaction.
 - Files and tables:
   - E1 `0210_partner_codes_and_schema.sql`: schema `partner` and its USAGE grant (5.1), 3 codes, 2 roles, 9 role rows
-    (4.2), `auth.admin_change_platform_role` replaced after its md5 pin `887c26b3…` (4.2); audit as the system actor,
+    (4.2), `auth.admin_change_platform_role` replaced after its md5 pin `63b56ecb…`, the body 0209 leaves, keeping
+    the no-self-grant rule (4.2); audit as the system actor,
     correlation `earn1-partner-codes`, source `hid-earn1`. Its post-check compares only EARN's own role rows (the 9
     rows of 4.2), never a count of all `auth.role_permissions` rows, so another lane's rows landing first do not
     break it.
@@ -1836,9 +1842,9 @@ No agreement acceptances and no invitations are imported.
     tables, or expect the busy refusal (55P03).
   - E2's and E3's headers name the writers that wait, as listed here.
 - The shared-object footprint, posted on #258 with the booking: 3 permissions, 2 roles, 9 role rows;
-  `auth.admin_change_platform_role` replaced, pinned at `887c26b3…`; the shared-table locks above (`auth.accounts` in
-  SHARE ROW EXCLUSIVE and `auth.permissions` in ACCESS SHARE in E2; `identity.organizations`, `identity.facilities`,
-  `identity.organization_applications` in E3); E5's fixed QA ids (section 14).
+  `auth.admin_change_platform_role` replaced, pinned at `63b56ecb…` (after 0209); the shared-table locks above
+  (`auth.accounts` in SHARE ROW EXCLUSIVE and `auth.permissions` in ACCESS SHARE in E2; `identity.organizations`,
+  `identity.facilities`, `identity.organization_applications` in E3); E5's fixed QA ids (section 14).
 - Which file creates each function of section 6 is L1's choice, recorded in each file's header. A function is created
   in the file that holds the tables it needs, or replaced (md5-pinned, CREATE OR REPLACE with the same signature;
   section 6) in a later file when it gains a dependency (for example `admin_member_create`'s `initialRule` and
@@ -1898,3 +1904,4 @@ service `admin` for section 10; each `proposed()` until hid-system serves it). `
 | 5 Dec 2026 | Settled while building E2 (no owner decision changed). (1) `agreement_versions.body_sha256` is generated through a new internal IMMUTABLE helper `partner.body_sha256(body text)` holding the expression of 5.2 (`convert_to` is STABLE, so PostgreSQL 16 refuses the expression itself in a generated column), and E2 refuses a database whose encoding is not UTF8. (2) E2 creates `partner.member_totals` (zeros) and `partner.validate_rates()` (no check) as stand-ins, exact while no lead, ledger, payment or rule table exists; E3-E5 replace them (CREATE OR REPLACE, same signature and columns), so no member function is replaced but `admin_member_create`, which answers 503 `PARTNER_UNAVAILABLE` to an `initialRule` until E4. (3) Two more internal helpers with no grant: `partner.member_json(uuid, boolean)` and `partner.event_json(partner.events, boolean)` build MemberRow, AdminMemberRow and Event in one place. (4) `partner.commands.resource_id` for settings and agreement writes is the id of the event the command wrote; a replay reads the version from it. (5) `partner.audit` takes the accepting account of `partner.invitation.accept` from `details.accountId`. (6) `invitation_accept` in `new_account` mode also refuses 403 `ACCOUNT_NOT_ELIGIBLE` unless the account was made in this transaction and has no role, staff record, membership or patient and is neither QA nor demo. (7) E2 also requires the applier to own `identity.patients` (the patient-only test reads every row) and takes ACCESS SHARE NOWAIT on `auth.permissions` (it reads E1's codes) beside its SHARE ROW EXCLUSIVE on `auth.accounts`. Sections 5.1, 5.2, 6.1, 6.2, 7 and 16 now say (1), (3), (6) and (7) themselves. After review of E2 (no owner decision changed): (8) a write without a correlation id is refused (HP403 `PARTNER_NOT_ALLOWED`), so an event and its command's audit row always share one (5.2, 6.1); (9) with `requested_qa_only`, an `invitation_open` pair that matches nothing answers `not_found` and counts nothing (6.2); (10) the audit rows name the invitation's member whenever it is known: a `locked` open reached by a wrong code, and `audit_refusal` for the invitation actions (6.2, 12.1); (11) a `member_update` replay answers 404 once the member has left the caller's scope (6, "Replays"); (12) the PATCH and PUT answers carry `replayed` like every other write (6, sections 9 and 10); (13) `admin_member_update` locks its member and the agents it moves `for no key update`, so an agent's concurrent write cannot deadlock with it (6, "Writes"); (14) `agreement_versions.body_markdown` is stored btrimmed, as every text column (5.2). |
 | 7 Dec 2026 | The owner's answers of 7 Dec (the coordinator, relaying the owner; #258 comments 7480712086 and 7480860940), for E2. (1) Q-O8 A: nothing is imported, and the old hub is retired (section 15 is rewritten with E5's lines). `members.source` is `manual` or `qa_seed`; the insert exception for an inactive parent is gone, so every insert needs an active parent; `import.loaded` leaves the event actions and `admin.partner.import.load` leaves the actions `audit_refusal` takes; the refusals for an agent whose master is inactive stay (2, 5.1, 5.2, 6.4, 9, 12.3). (2) Agreement v1.0 is the hub's text, the body of the insert in D-Eminence/hid-earn `supabase/migrations/202610230006_agreement.sql`, placeholders included, stored without its final line break and nothing else changed; both sha256s are given (`5acabaa3…` as written, `a6881a5e…` as stored). PENDING the owner's three edits (the legal entity name placeholder, the notice period in 12.1, "Draft for Legal Review" on the version line): the text and its sha256 are provisional (intro, 5.2). (3) Invitation caps: the 50 pending does not bind while invitations expire in 24 hours; it stays as a backstop (8.4). |
 | 7 Dec 2026 | Agreement v1.0's text (owner, 4 Dec: "use the old Hub text"; blanks filled under the owner's delegation of 7 Dec): the old hub's sixteen sections, the operator named as the public site's footer names it, a thirty-day notice in 12.1, the draft label removed, and the old acceptance form fields left out (the acceptance record holds them). The seed stays inactive until the admin route activates it. |
+| 9 Dec 2026 | The no-self-grant rule (owner, 7 Dec; #418, provisional 0209) lands before E1, which now holds staging 9cff1f1a (0165) and 0209. (1) E1 pins `auth.admin_change_platform_role` at the body 0209 leaves (`63b56ecb…`, was 0064's `887c26b3…`) and keeps the rule exactly, its three lines right after the permission check; its new body's md5 and the undo document follow, and E1's suite refuses a self grant and a self revoke of a partner role (4.2, 16). (2) The release contract's `EARN_BASE_LAST` is 0209 (section 16). (3) `platform.partner.ledger`'s seeded text no longer names the import (Q-O8 A; 4.2). |

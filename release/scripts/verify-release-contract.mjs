@@ -666,13 +666,27 @@ export async function verifyMachineConfiguration(configuration) {
   if (numbers.some(number => !number)) fail('components config.migration.files', 'invalid migration filename')
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
+  // The no-self-grant rule (#258, 7 Dec) keeps its provisional 0209 until it is renumbered at integration, in release
+  // order. While that file is listed, the numbers after NOSELF_BASE_LAST, staging's last file under this branch, and
+  // before 0209 may be absent, and nothing else: the last file below 0209 must be exactly NOSELF_BASE_LAST. The floor
+  // is pinned, not read from the files present, so a release that lacks any earlier file, its last one included,
+  // still fails here. Raise NOSELF_BASE_LAST, deliberately, when the release before this file merges in. Renaming the
+  // file at integration ends this exception.
+  const NOSELF_BASE_LAST = 165
+  const noSelfProvisional = migration.files.some(({ name }) => name === '0209_platform_role_no_self_change.sql')
+  if (noSelfProvisional && Math.max(...numbers.map(Number).filter(value => value < 209)) !== NOSELF_BASE_LAST) {
+    fail('components config.migration.files', 'missing migration prefix')
+  }
+  const noSelfGapFrom = noSelfProvisional ? NOSELF_BASE_LAST + 1 : 209
   // EARN-1 (#258; docs/PARTNER_HUB_CONTRACT.md section 16): E1 keeps its provisional 0210 until EARN-1 is renumbered
-  // at integration, in release order. While that file is listed, the numbers after EARN_BASE_LAST, staging's last
-  // file under this branch, and before 0210 may be absent, and nothing else: the last file below 0210 must be exactly
-  // EARN_BASE_LAST. The floor is pinned, not read from the files present, so a release that lacks any earlier file,
-  // its last one included (release J's 0174, say), still fails here. Raise EARN_BASE_LAST, deliberately, when the
-  // release before EARN-1 merges in (release J: 0174). Renaming the file at integration ends this exception.
-  const EARN_BASE_LAST = 164
+  // at integration, in release order. While that file is listed, the last file below 0210 must be exactly
+  // EARN_BASE_LAST, and the numbers after it and before 0210 may be absent, and nothing else. The floor is 0209, the
+  // no-self-grant rule's provisional file, listed right before 0210: E1 replaces auth.admin_change_platform_role after
+  // it, and its own exception above lets 0166-0208 be absent. So no number lies between the floor and 0210. The floor is
+  // pinned, not read from the files present, so a release that lacks any earlier file, 0209 included, still fails
+  // here. Change EARN_BASE_LAST, deliberately, when the files before EARN-1 change (release J merging in, or 0209
+  // renumbered). Renaming the file at integration ends this exception.
+  const EARN_BASE_LAST = 209
   const earnProvisional = migration.files.some(({ name }) => name === '0210_partner_codes_and_schema.sql')
   if (earnProvisional && Math.max(...numbers.map(Number).filter(value => value < 210)) !== EARN_BASE_LAST) {
     fail('components config.migration.files', 'missing migration prefix')
@@ -682,6 +696,7 @@ export async function verifyMachineConfiguration(configuration) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
+    if (number >= noSelfGapFrom && number < 209) continue
     if (number >= earnGapFrom && number < 210) continue
     if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
   }

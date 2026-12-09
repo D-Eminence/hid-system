@@ -180,9 +180,13 @@ const acceptedMigrations = new Map([
   // ED-1 (Release D; Backend release I after Billing), renumbered from 0168 and 0169 at integration (#258), unsigned.
   ['0163_emergency_department_board.sql', '0473d7eaec5e37f3067c00ff4f22166aa5ff485040f9d42caa46af6e13845ad0'],
   ['0164_emergency_department_board_access.sql', '1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db'],
+  // ORD-7 facility items (lane D; Backend release J after release I), booked as 0155, renumbered at integration (#258), unsigned.
+  ['0165_catalog_facility_items.sql', 'ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622'],
+  // The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec), provisional 0209 (#258), unsigned.
+  ['0209_platform_role_no_self_change.sql', '385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378'],
   // EARN-1 E1 (Partner Hub codes, roles and schema), number provisional (EARN-1's block 0210-0214, renumbered at
   // integration in release order: #258), unsigned.
-  ['0210_partner_codes_and_schema.sql', '2568e0eca560a0db6e4230d7b4df58a7963d2c2c5a8136ee81237686daa99759'],
+  ['0210_partner_codes_and_schema.sql', '76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926'],
   // EARN-1 E2 (Partner Hub members, invitations and agreements), number provisional (EARN-1's block 0210-0214,
   // renumbered at integration in release order: #258), unsigned.
   ['0211_partner_members_and_agreements.sql', '93237fcc5f6f6c155cca2788f918ffb88b7c038a10df4a7c34211e6b787ac670'],
