@@ -30,6 +30,32 @@ interface SessionRow {
 class RefreshRotationConflict extends Error {}
 
 /**
+ * What SX-6's password change gives the database for the renewed sign-in
+ * (renewSignIn): the new session's id, its access token id, the SHA-256 of
+ * its refresh token (never the token) and the idle end asked for.
+ */
+export interface SessionRenewal {
+  sessionId: string;
+  accessJti: string;
+  refreshTokenSha256: string;
+  refreshExpiresAt: Date;
+}
+
+/** What the database answered for a renewal: the account's new token version and the idle end it kept. */
+export interface SessionRenewed {
+  tokenVersion: number;
+  refreshExpiresAt: Date;
+}
+
+/** The presented staff sign-in renewSignIn renews: its subject, method and product, and the request's Origin. */
+export interface PresentedSignIn {
+  subject: string;
+  authenticationMethod: 'local' | 'oidc';
+  product?: StaffProduct;
+  origin?: string;
+}
+
+/**
  * A sign-in single sign-on asked for whose account changed its credentials
  * after the caller checked them (TokenService.issue with
  * `singleSignOn.accountTokenVersion`): a password reset or recovery raises
@@ -42,6 +68,28 @@ export class CredentialsChangedDuringSignIn extends UnauthorizedException {
     super('Credentials changed during authentication; retry login');
   }
 }
+
+/**
+ * A password sign-in's account, still as the password was checked against it
+ * (CredentialIdentity.verifiedAccount): read in the transaction that stores
+ * the session, just before it. No row: the sign-in is refused. Not FOR SHARE:
+ * the Identity runtime may only read auth.accounts, and no lock is needed,
+ * because the session carries the token version that was verified, so a
+ * change committing after this read (which raises the token version) ends
+ * it at once through every request's session check.
+ */
+export const SIGN_IN_ACCOUNT_UNCHANGED_SQL = `select 1 from auth.accounts account
+  where account.id = $1::uuid and account.row_version = $2::bigint and account.token_version = $3::bigint`;
+
+/**
+ * Whether a session that lost its rotation race was ended by a change of the
+ * account's credentials (SX-6's password change, a reset, a suspension: each
+ * raises the token version) rather than by another refresh of the same token.
+ */
+export const REFRESH_CREDENTIALS_CHANGED_SQL = `select account.token_version <> session.account_token_version as changed
+  from auth.sessions session
+  join auth.accounts account on account.id = session.account_id
+ where session.id = $1::uuid`;
 
 export interface SessionEventMetadata {
   correlationId: string;
@@ -190,10 +238,18 @@ export class TokenService {
     if (singleSignOn?.accountTokenVersion !== undefined && tokenVersion !== singleSignOn.accountTokenVersion) {
       throw new CredentialsChangedDuringSignIn();
     }
+    // A password sign-in: the session carries the token version the password was checked under, or none is made.
+    const verified = identity.verifiedAccount;
+    if (verified && tokenVersion !== verified.tokenVersion) throw new CredentialsChangedDuringSignIn();
     const accessToken = await this.signAccessToken(actor, sessionId, accessJti, tokenVersion, csrfToken, expiresAt,
       sessionProduct);
 
     await this.database.withSystemTransaction(event.correlationId, async (client) => {
+      if (verified) {
+        const unchanged = await client.query(SIGN_IN_ACCOUNT_UNCHANGED_SQL,
+          [actor.accountId, verified.rowVersion, verified.tokenVersion]);
+        if (unchanged.rowCount !== 1) throw new CredentialsChangedDuringSignIn();
+      }
       if (identity.passwordUpgrade) {
         const upgraded = await client.query<{ upgraded: boolean }>(
           `select auth.upgrade_legacy_password($1, $2, $3, $4) as upgraded`,
@@ -381,6 +437,18 @@ export class TokenService {
       });
     } catch (error) {
       if (!(error instanceof RefreshRotationConflict)) throw error;
+      // Lost to a change of the account's credentials (SX-6's password change renews the presented sign-in in this
+      // family): the sign-in has ended, as a later refresh would be told; the family and its renewed session are left
+      // alone and no reuse is recorded (Ola's N4 on #349).
+      if (await this.credentialsChanged(oldSession.id)) {
+        await this.database.withSystemTransaction(event.correlationId, async (client) => {
+          await this.insertSessionEvent(client, {
+            eventType: 'refresh', outcome: 'denied', accountId: oldSession.account_id, sessionId: oldSession.id, event,
+            details: { reason: 'credentials_changed', session_kind: oldSession.session_kind ?? 'staff' },
+          });
+        });
+        throw new UnauthorizedException('Refresh session ended');
+      }
       await this.revokeReusedFamily(oldSession, event);
       throw new UnauthorizedException('Concurrent refresh token reuse detected');
     }
@@ -393,6 +461,59 @@ export class TokenService {
       expiresAt: accessExpiresAt,
       refreshExpiresAt,
     };
+  }
+
+  /**
+   * SX-6 (POST /identity/me/password): the presented staff sign-in renewed in
+   * its own family, in the same answer as the password change that raised the
+   * account's token version (which ends every token of the account, this
+   * one's too). As refresh() renews a sign-in, without its refresh cookie
+   * (which is never sent to /identity) and without carrying the old token
+   * version forward: as refresh(), the request's Origin may only confirm the
+   * session's product, never replace it (a session issued on one product
+   * site, presented with any other Origin or none, ends here: 401 before
+   * anything is stored), so the idle lifetime is the session's own site's
+   * (outreach's 24 hours only for an outreach session, or for a session
+   * issued on no product site renewed from an outreach Origin, as refresh()
+   * gives it); the actor is resolved under the session's own product
+   * (a session that no longer fits it ends here, 401, before anything
+   * changes); a new session id, access token id, product-bound refresh token
+   * and CSRF token are made; `commit` (the caller's transaction, which runs
+   * 0171's auth.change_own_password with the refresh token's SHA-256 only)
+   * stores the renewed session and answers the new token version and the
+   * idle end it kept (never past the sign-in's absolute end); the access
+   * token is then signed at that version. Nothing is stored here.
+   */
+  async renewSignIn(presented: PresentedSignIn,
+    commit: (renewal: SessionRenewal) => Promise<SessionRenewed>): Promise<LoginResult> {
+    if (!this.signingKey) throw new Error('Internal token signing is not configured');
+    if (presented.product && productForOrigin(presented.origin) !== presented.product) {
+      throw new UnauthorizedException('Refresh session belongs to another site');
+    }
+    const actor = await this.resolveActor(presented.subject, presented.authenticationMethod, 'staff', undefined,
+      presented.product).catch((error: unknown) => {
+      if (isProductGateRefusal(error)) throw new UnauthorizedException('Session no longer fits this site');
+      throw error;
+    });
+    const sessionId = randomUUID();
+    const accessJti = randomUUID();
+    const refreshToken = this.newRefreshToken(sessionId, presented.authenticationMethod, presented.product);
+    const csrfToken = this.deriveRefreshCsrf(refreshToken);
+    const now = new Date();
+    const renewed = await commit({
+      sessionId,
+      accessJti,
+      refreshTokenSha256: this.sha256(refreshToken),
+      refreshExpiresAt: new Date(now.getTime() + this.lifetimes('staff', presented.origin).refreshSeconds * 1_000),
+    });
+    if (!Number.isSafeInteger(renewed.tokenVersion) || renewed.tokenVersion < 1) {
+      throw new Error('The renewed session has no token version');
+    }
+    const expiresAt = new Date(now.getTime() + this.environment.AUTH_ACCESS_TTL_SECONDS * 1_000);
+    const accessToken = await this.signAccessToken(actor, sessionId, accessJti, renewed.tokenVersion, csrfToken,
+      expiresAt, presented.product);
+    return { actor: { ...actor, sessionId }, accessToken, refreshToken, csrfToken, expiresAt,
+      refreshExpiresAt: renewed.refreshExpiresAt };
   }
 
   async verify(token: string): Promise<{ actor: ActorContext; claims: HidJwtClaims | JWTPayload }> {
@@ -742,6 +863,11 @@ export class TokenService {
       [claims.sid, claims.sub, claims.jti, claims.token_version, this.databaseMethod(claims.auth_method), claims.actor_kind ?? 'staff', claims.patient_id ?? null],
     );
     if (result.rowCount !== 1) throw new UnauthorizedException('Session is no longer active');
+  }
+
+  private async credentialsChanged(sessionId: string): Promise<boolean> {
+    const result = await this.database.query<{ changed: boolean }>(REFRESH_CREDENTIALS_CHANGED_SQL, [sessionId]);
+    return result.rows[0]?.changed === true;
   }
 
   private async accountTokenVersion(accountId: string): Promise<number> {

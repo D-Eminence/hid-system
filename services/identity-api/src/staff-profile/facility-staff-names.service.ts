@@ -7,6 +7,7 @@ interface StaffNameRow extends QueryResultRow {
   membership_id: string;
   name: string | null;
   current: boolean;
+  registered_name: string | null;
 }
 
 /** The most names one answer carries without a membershipIds filter. */
@@ -16,13 +17,17 @@ export const FACILITY_STAFF_NAMES_LIMIT = 500;
  * The names of the X-Facility-ID facility's staff, past and present, by
  * membership: the facility is the request's, bound by the guard to one of
  * the caller's own active memberships, and never anything the caller names.
- * A member whose login was deleted is answered with no name. No email,
- * licence, role or account id is read.
+ * `name` is the name the member uses (the login's display name, else the
+ * staff record's full name); `registered_name` is the staff record's full
+ * name, which a record shows beside it when the two differ (rename B, the
+ * owner's decision of 7 December 2026). A member whose login was deleted is
+ * answered with neither. No email, licence, role or account id is read.
  */
 export const FACILITY_STAFF_NAMES_SQL = `select membership.id::text as membership_id,
          case when account.status = 'deleted' then null
               else coalesce(nullif(btrim(account.display_name), ''), nullif(btrim(staff.full_name), '')) end as name,
-         (membership.active and staff.active and account.status = 'active') as current
+         (membership.active and staff.active and account.status = 'active') as current,
+         case when account.status = 'deleted' then null else nullif(btrim(staff.full_name), '') end as registered_name
     from identity.staff_facility_memberships membership
     join identity.staff staff
       on staff.id = membership.staff_id
@@ -36,7 +41,9 @@ export const FACILITY_STAFF_NAMES_SQL = `select membership.id::text as membershi
 
 /**
  * SX-9 (Akos P1-10): who started each job or case on this facility's saved
- * lists (OCR jobs, registration cases) is shown by name. Read only.
+ * lists (OCR jobs, registration cases) is shown by name. Read only. A record
+ * shows `registeredName`, or "<name> (registered as <registeredName>)" when
+ * the two differ.
  */
 @Injectable()
 export class FacilityStaffNamesService {
@@ -49,7 +56,8 @@ export class FacilityStaffNamesService {
     const shown = rows.slice(0, FACILITY_STAFF_NAMES_LIMIT);
     return {
       facilityId: context.facilityId,
-      staff: shown.map((row) => ({ membershipId: row.membership_id, name: row.name, current: row.current === true })),
+      staff: shown.map((row) => ({ membershipId: row.membership_id, name: row.name,
+        registeredName: row.registered_name ?? null, current: row.current === true })),
       complete: rows.length <= FACILITY_STAFF_NAMES_LIMIT,
     };
   }

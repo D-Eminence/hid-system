@@ -1479,7 +1479,10 @@ select pg_temp.assert('d17: H6 keeps 0086''s route predicate word for word, read
        from pg_proc p where p.oid = 'ehr.order_route_access_allows(text,uuid,uuid,text)'::regprocedure));
 -- The functions every new, replaced or recreated body calls (a source scan
 -- for schema-qualified calls), apart from the new functions themselves: the
--- list 0090 pins in its section 0 c (MG3).
+-- list 0090 pins in its section 0 c (MG3). 0171 (SX-6) later makes
+-- ehr.find_correctable_order_routes and identity.admin_list_wrong_patient_reports
+-- name staff through its identity.staff_record_name, which its own suites
+-- check, so that one is left out here too.
 create temp table d17_callees on commit drop as
   select distinct proc.oid::regprocedure::text as callee
     from pg_proc body
@@ -1505,7 +1508,8 @@ create temp table d17_callees on commit drop as
       'ehr.patient_list_order_routes()'::regprocedure,
       'identity.admin_find_order_routes(text,text)'::regprocedure)
      and proc.proname not in ('correct_wrong_patient_order_route', 'find_correctable_order_routes',
-       'order_route_correctable_until', 'order_route_correction_state');
+       'order_route_correctable_until', 'order_route_correction_state')
+     and proc.oid is distinct from to_regprocedure('identity.staff_record_name(text,text)');
 select pg_temp.assert('d17: the functions the new, replaced and recreated bodies call are exactly the 24 0090 pins for them',
   (select array_agg(callee order by callee) from d17_callees)
   = array['auth.membership_has_permission(text,uuid,uuid,text)', 'ehr.close_order_route(uuid,text,text,boolean)',
@@ -1989,6 +1993,21 @@ select pg_temp.assert('d17 lookup: the Pharmacy finds its accepted prescriptions
   and pg_temp.look('g2s-rx', 'prescription', pg_temp.ref('g2s')) = 0);
 reset role;
 select pg_temp.assert('d17 lookup: it writes nothing', pg_temp.footprint17() = current_setting('hid.test.footprint_lookup'));
+-- Rename B (0171, the owner's decision of 7 December 2026): the member who accepted the route is named by the
+-- registered name, with the display name before it when the two differ; the name is put back after.
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Kemi Shown Fictional' where lower(email) = 'kemi@p4c-lab.invalid';
+set local session_replication_role = origin;
+set local role hid_lab_api_runtime;
+select pg_temp.as_signup_admin(1);
+select pg_temp.assert('rename B: the Lab sees who accepted the route by display name and registered name',
+  pg_temp.look('g2s-renamed', 'lab_request', pg_temp.ref('g2s')) = 1
+  and pg_temp.found('g2s-renamed') ->> 'accepted_by_name' = 'Kemi Shown Fictional (registered as Kemi Lab Admin)',
+  pg_temp.found('g2s-renamed')::text);
+reset role;
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Kemi Lab Admin' where lower(email) = 'kemi@p4c-lab.invalid';
+set local session_replication_role = origin;
 set local session_replication_role = replica;
 delete from ehr.order_routes route where route.id = pg_temp.r('gla');
 set local session_replication_role = origin;

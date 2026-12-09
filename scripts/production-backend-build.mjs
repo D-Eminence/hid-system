@@ -107,6 +107,8 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/database/desk-nin-holder.integration.sql',['identity-api']],
   // SX-8: open-patient-sql.spec.ts holds this suite to Identity's open-patient statements.
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
+  // SX-6: staff-profile-changes-sql.spec.ts holds this suite to Identity's own-password and name statements.
+  ['services/ehr-api/test/database/own-password-and-name.integration.sql',['identity-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],
   // lab-api's patient-results.query.spec.ts holds its sensitive-test pattern equal to ehr-api's policy and walks
   // the national sensitive lab tests fixture, the national tests that are not sensitive, and the names of Ola's

@@ -48,7 +48,9 @@
 --  14. the report table's guard;
 --  15. support's list (C26) and review (C27): permissions, flags and their
 --      order, the 30-day counts, the facility filter, no patient, one review,
---      the actions, the note removal and the platform audit row.
+--      the actions, the note removal and the platform audit row; rename B
+--      (0171): the reporter, the accepter, a member who recorded work and the
+--      reviewer, each by display name and registered name when they differ.
 -- Shared fixture of the P4c suites (each suite carries its own copy, so it
 -- runs alone). Synthetic values only; uuid prefix e4c.
 --   Platform: SA (platform_super_admin), SU (support_admin), FR
@@ -1791,6 +1793,38 @@ select pg_temp.assert('0090''s columns of in-window reports: not late, no late f
      from wp_listed listed));
 select pg_temp.assert('no patient and no order content in the list', not exists (select 1 from wp_listed listed
   where row_to_json(listed)::text ~* '(Patience|Okafor|P4CPATP|Haemoglobin|Amoxicillin|1990-04-12)'));
+-- Rename B (0171, the owner's decision of 7 December 2026): a report names the member who reported it, the one
+-- who accepted the route and each member who recorded work on it by their registered names, with the display name
+-- before the registered one when the two differ (once trimmed); the names are put back after.
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Musa Shown Fictional' where id = 'e4c10000-0000-4000-8000-000000000031';
+update auth.accounts set display_name = ' Kemi Lab Admin ' where lower(email) = 'kemi@p4c-lab.invalid';
+update auth.accounts set display_name = 'Ola Shown Pharmacist' where id = 'e4c10000-0000-4000-8000-000000000033';
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+select pg_temp.as_platform(3);
+create temp table wp_renamed on commit drop as
+  select listed.* from identity.admin_list_wrong_patient_reports('unreviewed', null) listed
+   where listed.route_id in (current_setting('hid.test.lroute_1')::uuid, current_setting('hid.test.rroute_1')::uuid);
+reset role;
+select pg_temp.assert('rename B: the reporter by display name and registered name, the accepter (the same name once '
+    || 'trimmed) by the registered name',
+  (select listed.reported_by_name = 'Musa Shown Fictional (registered as Musa Second Lab)'
+     and listed.accepted_by_name = 'Kemi Lab Admin' from wp_renamed listed
+    where listed.route_id = current_setting('hid.test.lroute_1')::uuid),
+  (select row_to_json(listed)::text from wp_renamed listed
+    where listed.route_id = current_setting('hid.test.lroute_1')::uuid));
+select pg_temp.assert('rename B: a member who recorded work on the route by display name and registered name',
+  (select listed.recorded_by = jsonb_build_array(jsonb_build_object('accountId',
+            'e4c10000-0000-4000-8000-000000000033', 'name', 'Ola Shown Pharmacist (registered as Ola Second Pharmacist)'))
+     from wp_renamed listed where listed.route_id = current_setting('hid.test.rroute_1')::uuid),
+  (select listed.recorded_by::text from wp_renamed listed
+    where listed.route_id = current_setting('hid.test.rroute_1')::uuid));
+set local session_replication_role = replica;
+update auth.accounts set display_name = 'Musa Second Lab' where id = 'e4c10000-0000-4000-8000-000000000031';
+update auth.accounts set display_name = 'Kemi Lab Admin' where lower(email) = 'kemi@p4c-lab.invalid';
+update auth.accounts set display_name = 'Ola Second Pharmacist' where id = 'e4c10000-0000-4000-8000-000000000033';
+set local session_replication_role = origin;
 set local role hid_identity_api_runtime;
 select pg_temp.as_platform(3);
 create temp table wp_recent on commit drop as
@@ -1865,6 +1899,25 @@ select pg_temp.assert('the reviewed reports leave the unreviewed list and show t
        from identity.admin_list_wrong_patient_reports('recent', null) listed
       where listed.route_id = current_setting('hid.test.lroute_1')::uuid));
 reset role;
+-- Rename B (0171): a reviewer with a staff record is named by display name and registered name when the two differ.
+-- The platform reviewer has none; one is added for this case and taken away after.
+set local session_replication_role = replica;
+insert into identity.staff (id, account_id, full_name, email, verification_status, default_role)
+values ('e4c12000-0000-4000-8000-000000000003', 'e4c10000-0000-4000-8000-000000000003', 'P4c Registered Reviewer',
+  'reviewer@p4c-staff.invalid', 'verified', 'receptionist');
+set local session_replication_role = origin;
+set local role hid_identity_api_runtime;
+select pg_temp.as_platform(3);
+select pg_temp.assert('rename B: the reviewer by display name and registered name',
+  (select listed.reviewed_by_name = 'P4c Reviewer (registered as P4c Registered Reviewer)'
+     from identity.admin_list_wrong_patient_reports('recent', null) listed
+    where listed.route_id = current_setting('hid.test.lroute_1')::uuid),
+  (select listed.reviewed_by_name from identity.admin_list_wrong_patient_reports('recent', null) listed
+    where listed.route_id = current_setting('hid.test.lroute_1')::uuid));
+reset role;
+set local session_replication_role = replica;
+delete from identity.staff where id = 'e4c12000-0000-4000-8000-000000000003';
+set local session_replication_role = origin;
 
 -- 1 (CHECKs). wrong_patient only on cancelled and completed routes.
 select pg_temp.check('wrong_patient on a withdrawn route', format($s$do $d$ begin set local session_replication_role = replica;

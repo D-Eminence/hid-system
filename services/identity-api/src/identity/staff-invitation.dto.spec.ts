@@ -12,7 +12,9 @@ import {
   staffInvitableRoles, staffRoleLicenceBody,
 } from './staff-licence';
 import {
-  acceptableStaffPersonName, DOMAIN_LIKE, EMAIL_FACILITY_NAME, emailFacilityName, hasReservedWord, shownInviterName,
+  acceptableChosenStaffName, acceptableStaffPersonName, DOMAIN_LIKE, EMAIL_FACILITY_NAME, emailFacilityName,
+  hasReservedWord, normalizeChosenStaffName, shownInviterName, shownStaffInviterName, singleScript,
+  staffNameShapeAcceptable,
 } from './staff-names';
 
 // The production ValidationPipe options (main.ts).
@@ -136,6 +138,28 @@ describe('staff names (S3, SPEC 6.1)', () => {
     expect(acceptableStaffPersonName(name)).toBe(false);
   });
 
+  it('holds a chosen name to one script, each word starting with a letter, in NFC, with no invisible character', () => {
+    for (const name of ['Ada Obi', 'Ọlá Adébáyọ̀', 'Иван Петров', 'Αλέξης Παπαδόπουλος', 'مُحَمَّد علي', 'मोहन कुमार',
+      'สมชาย ใจดี', 'שָׁלוֹם כֹּהֵן', '山田 はなこ', '김 민준', "Chidi O'Neil"]) {
+      expect(acceptableChosenStaffName(normalizeChosenStaffName(name))).toBe(true);
+    }
+    // Two scripts in one name: one letter can make it look like a colleague's.
+    for (const name of ['\u0410da Obi', 'Ada \u03A9mega', '山田 Hanako', 'Ada \u0627\u062F\u0627']) {
+      expect(singleScript(name)).toBe(false);
+      expect(staffNameShapeAcceptable(name)).toBe(true);
+      expect(acceptableChosenStaffName(name)).toBe(false);
+    }
+    // Invisible code points, marks with no letter before them, and text not in NFC: refused, though the older
+    // rule (still used to decide whether a stored name may be shown) lets them through.
+    for (const name of ['Ada\u034F Obi', 'Ada\uFE0F Obi', 'Ada\u{E0100} Obi', 'Ada \u0301\u0301', 'Ada \u0301Obi',
+      'Ade\u0301 Obi']) {
+      expect(acceptableStaffPersonName(name)).toBe(true);
+      expect(acceptableChosenStaffName(name)).toBe(false);
+    }
+    expect(acceptableChosenStaffName('Ada\u200D Obi')).toBe(false);
+    expect(normalizeChosenStaffName(' Ade\u0301 Obi ')).toBe('Ad\u00e9 Obi');
+  });
+
   it('finds reserved words only as whole words', () => {
     expect(hasReservedWord('Hidayat Adminu')).toBe(false);
     expect(hasReservedWord('Supporta Health')).toBe(false);
@@ -146,6 +170,19 @@ describe('staff names (S3, SPEC 6.1)', () => {
     expect(shownInviterName('  Dr Ada Obi ')).toBe('Dr Ada Obi');
     for (const name of ['hid-payroll.com', 'Health ID Support', 'Ada', null, undefined, 'Ada Obi 2']) {
       expect(shownInviterName(name)).toBeNull();
+    }
+  });
+
+  it('shows a staff invitation\'s inviter by the registered name, or by both names as 0171 gives them (rename B)', () => {
+    expect(shownStaffInviterName(' Ada Obi ')).toBe('Ada Obi');
+    expect(shownStaffInviterName('Ada Shown (registered as Ada Obi)')).toBe('Ada Shown (registered as Ada Obi)');
+    // The older rule alone refuses the brackets, so the combined name would show as no name.
+    expect(shownInviterName('Ada Shown (registered as Ada Obi)')).toBeNull();
+    for (const name of ['hid-payroll.com (registered as Ada Obi)', 'Ada Shown (registered as Health ID Support)',
+      'Ada Shown (registered as Ada)', 'Ada Shown  (registered as Ada Obi)', 'Ada Shown (registered as  Ada Obi)',
+      '(registered as Ada Obi)', 'Ada Shown (registered as Ada Obi', 'Ada Shown (registered as Ada Obi) x',
+      'Ada Shown (Registered As Ada Obi)', 'A (registered as B (registered as Ada Obi))', null, undefined]) {
+      expect(shownStaffInviterName(name)).toBeNull();
     }
   });
 
@@ -165,6 +202,11 @@ describe('staff names (S3, SPEC 6.1)', () => {
 describe('staff invitation DTOs (SPEC 6.1)', () => {
   const create = { name: '  Ada Obi ', email: ' Ada.Obi@Example.TEST ', role: 'doctor', licenceBody: 'MDCN',
     licenceNumber: ' mdcn/12345 ', attested: true, currentPassword: ' a password with spaces ' };
+
+  it('takes the invitee\'s name in NFC, as it is stored and shown', async () => {
+    const value = await validate(CreateStaffInvitationDto, { ...create, name: ' Ade\u0301 Obi ' });
+    expect(value.name).toBe('Ad\u00e9 Obi');
+  });
 
   it('accepts an invitation, trimming the name and lower-casing the email, and keeps the password as typed', async () => {
     const value = await validate(CreateStaffInvitationDto, create);
@@ -195,6 +237,9 @@ describe('staff invitation DTOs (SPEC 6.1)', () => {
     ['a long password', { currentPassword: 'x'.repeat(257) }], ['a bad email', { email: 'ada' }],
     ['a domain-like name', { name: 'hid-payroll.com' }], ['a one-word name', { name: 'Ada' }],
     ['a reserved word', { name: 'Health ID Support' }], ['an extra field', { attestationVersion: 'v2' }],
+    // The chosen-name rule (Ola's S3 and the owner's one alphabet, 7 December 2026, on #349).
+    ['a Cyrillic letter in a Latin name', { name: '\u0410da Obi' }], ['an invisible joiner', { name: 'Ada\u034F Obi' }],
+    ['a variation selector', { name: 'Ada\uFE0F Obi' }], ['a word of marks alone', { name: 'Ada \u0301\u0301' }],
     ['an inviter name', { inviterName: 'Dr Ada Obi' }],
   ])('refuses %s', async (_case, change) => {
     await refused(CreateStaffInvitationDto, { ...create, ...change });

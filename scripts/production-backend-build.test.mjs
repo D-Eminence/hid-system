@@ -132,6 +132,7 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
+    ['services/ehr-api/test/database/own-password-and-name.integration.sql',['identity-api','ehr-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
     ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['identity-api','outreach-api']],
