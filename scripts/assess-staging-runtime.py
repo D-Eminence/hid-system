@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+PENDING_APPROVAL = 'PENDING OWNER APPROVAL'
 
 # Staging builds the same images as production, so it admits them against the
 # same reviewed assessment, which covers every component. The older
@@ -108,6 +109,9 @@ def assess(component, image, scan, directory, *, policy_file=None, author='HID s
                       and entry['versions'][artifact['name']] == artifact['version']), None)
         if not found or vulnerability['severity'] == 'Critical':
             raise RuntimeError('Unassessed High/Critical finding blocks publication')
+        # An entry still awaiting the owner's verbatim approval admits nothing, on staging as on production.
+        if PENDING_APPROVAL in found.get('rationale', ''):
+            raise RuntimeError('Finding assessment for ' + vulnerability['id'] + ' awaits owner approval; record it or remove the entry')
         # Optional per-finding expiry, on top of the policy-wide expires_at.
         if 'expires_at' in found and not finding_current(found['expires_at']):
             raise RuntimeError('Finding assessment expired for ' + vulnerability['id'] + '; remove or re-assess it')
