@@ -44,6 +44,22 @@ export function apiUrl(baseUrl: string, path: string): string {
   return `${normalizeApiBaseUrl(baseUrl)}${normalizedPath}`;
 }
 
+/**
+ * fetch() with a deadline that covers the whole answer, its body included.
+ * fetch() resolves when the headers arrive; the timer and the forwarding of
+ * the caller's `init.signal` stay armed until the body has been read to its
+ * end (or cancelled, or has failed), whoever reads it and however (text(),
+ * json(), blob(), arrayBuffer() or the stream). So a server that sends its
+ * headers and then stalls is cut off at `timeoutMs` as one that sends
+ * nothing is: the read fails with HidRequestTimeoutError, or with the
+ * caller's abort reason when the caller aborts first (Rahman's review of
+ * #350, 7231133313, item 1). A response without a body (204, 304, HEAD)
+ * releases both at once. The response returned carries the same status,
+ * status text, headers, url, redirected and type. A body never read keeps
+ * the timer until `timeoutMs`, which then cancels the download and stops
+ * listening to the caller's signal (a long-lived signal keeps no listener
+ * for it); the timer does not keep a Node.js process alive.
+ */
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
@@ -59,20 +75,92 @@ export async function fetchWithTimeout(
     if (controller.signal.aborted) return;
     timedOut = true;
     controller.abort();
+    // The request is over, read or not: nothing is left to forward the caller's abort to.
+    release();
   }, timeoutMs);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    globalThis.clearTimeout(timeout);
+    sourceSignal?.removeEventListener('abort', forwardAbort);
+  };
 
+  let response: Response;
   try {
-    return await fetch(input, {
+    response = await fetch(input, {
       ...init,
       signal: controller.signal,
     });
   } catch (error) {
+    release();
     if (timedOut) throw new HidRequestTimeoutError();
     throw error;
-  } finally {
-    globalThis.clearTimeout(timeout);
-    sourceSignal?.removeEventListener('abort', forwardAbort);
   }
+  const held = holdUntilBodyRead(response, controller.signal, () => timedOut, release);
+  if (held === response) release();
+  else (timeout as unknown as { unref?: () => void }).unref?.();
+  return held;
+}
+
+/**
+ * The same response, its body passed through as it is read, calling
+ * `release` once the body ends, is cancelled or fails. A failure after the
+ * deadline is reported as HidRequestTimeoutError. An end met once `signal`
+ * has aborted is a failure too, not the end of the body: undici cancels a
+ * body it has finished receiving when its request is aborted, dropping the
+ * bytes not yet read, so a read begun after the deadline or the caller's
+ * abort would otherwise find an empty or cut body and take it as whole
+ * (where fetch itself refuses the read). A response without a
+ * readable body, one whose body was already read (a test's fetch that
+ * answers one Response twice), or one the platform cannot rebuild, is
+ * returned as it is, so reading it fails as it always did.
+ */
+function holdUntilBodyRead(response: Response, signal: AbortSignal, timedOut: () => boolean,
+  release: () => void): Response {
+  const source = (response as { body?: ReadableStream<Uint8Array> | null }).body;
+  if (!source || typeof source.getReader !== 'function' || typeof ReadableStream !== 'function'
+      || typeof Response !== 'function' || response.bodyUsed || source.locked) {
+    return response;
+  }
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  // highWaterMark 0: nothing is read until the caller reads, so the original body stays untouched until then.
+  const passed = new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        reader ??= source.getReader();
+        chunk = await reader.read();
+      } catch (error) {
+        release();
+        stream.error(timedOut() ? new HidRequestTimeoutError() : error);
+        return;
+      }
+      if (chunk.done) {
+        release();
+        if (signal.aborted) stream.error(timedOut() ? new HidRequestTimeoutError() : signal.reason);
+        else stream.close();
+      } else {
+        stream.enqueue(chunk.value);
+      }
+    },
+    async cancel(reason) {
+      release();
+      await (reader ? reader.cancel(reason) : source.cancel(reason));
+    },
+  }, { highWaterMark: 0 });
+  let rebuilt: Response;
+  try {
+    rebuilt = new Response(passed, { status: response.status, statusText: response.statusText, headers: response.headers });
+  } catch {
+    return response;
+  }
+  Object.defineProperties(rebuilt, {
+    url: { value: response.url, enumerable: true },
+    redirected: { value: response.redirected, enumerable: true },
+    type: { value: response.type, enumerable: true },
+  });
+  return rebuilt;
 }
 
 export async function requestJson(options: HidHttpRequestOptions): Promise<HidHttpResponse> {
@@ -103,6 +191,11 @@ export async function requestJson(options: HidHttpRequestOptions): Promise<HidHt
   return { response, payload };
 }
 
+/**
+ * The body as JSON. It is read under fetchWithTimeout's deadline and the
+ * caller's signal, so a body that stalls fails with HidRequestTimeoutError
+ * (or the caller's abort reason) instead of holding the call.
+ */
 async function readJson(response: Response): Promise<unknown> {
   if (response.status === 204) return undefined;
   const text = await response.text();
@@ -117,10 +210,12 @@ async function readJson(response: Response): Promise<unknown> {
 
 export { LabApiClient, LabApiProblem } from './lab';
 export type {
+  LabAcceptEhrOrderInput,
   LabClientOptions,
   LabInternalCaller,
   LabRequestContext,
   LabResourceReference,
+  LabWorkItem,
   PatientLabPage,
 } from './lab';
 export { PharmacyApiClient, PharmacyApiProblem } from './pharmacy';
@@ -150,10 +245,19 @@ export type {
   PharmacyRefillsClosedReason,
   ReversePharmacyDispensingInput,
 } from './pharmacy';
-export { EhrApiClient, EhrApiProblem } from './ehr';
+export {
+  EHR_LAB_REQUEST_GROUP_MAX_TESTS, EHR_LAB_REQUEST_GROUP_TIMEOUT_MS, EHR_ORDER_NOTICES_PAGE_MAX, EhrApiClient,
+  EhrApiProblem,
+} from './ehr';
 export type {
-  EhrClientOptions, EhrInternalCaller, EhrOcrClinicalNoteImport, EhrOcrDocumentSource,
-  EhrRequestContext, EhrResourceReference,
+  CreateEhrFacilityItemInput, EhrCatalogDoseForm, EhrCatalogLabCategory, EhrCatalogLabTest, EhrCatalogLabTestQuery,
+  EhrCatalogListStatus, EhrCatalogMedicine, EhrCatalogMedicineQuery, EhrCatalogSearchAnswer, EhrCatalogStatus,
+  EhrClientOptions, EhrFacilityItem, EhrFacilityItemKind, EhrFacilityItemList, EhrFacilityLabTest, EhrFacilityMedicine,
+  EhrInternalCaller, EhrLabHandoff, EhrLabPriority, EhrLabRequest, EhrLabRequestCreated, EhrLabRequestGroupCreated,
+  EhrLabRequestGroupInput, EhrLabRequestGroupTestInput, EhrOcrClinicalNoteImport, EhrOcrDocumentSource, EhrOrderNotice,
+  EhrOrderNoticeCounts, EhrOrderNoticeKind, EhrOrderNoticeListQuery, EhrOrderNoticePage, EhrOrderNoticeSummary,
+  EhrOrderNoticeVersion, EhrOrderStatus, EhrRequestContext, EhrResourceReference, EhrStaffRequestContext,
+  UpdateEhrFacilityItemInput,
 } from './ehr';
 export { OcrApiClient, OcrContractError } from './ocr';
 export type {

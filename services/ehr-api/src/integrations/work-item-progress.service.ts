@@ -34,14 +34,17 @@ export const OWN_PROGRESS_BATCH_PATIENTS = 50;
 export const OWN_PROGRESS_TIMEOUT_MS = 3_000;
 /**
  * The batch call's limit, from sending it to a parsed answer: headers AND
- * body. The client's own time limit ends at the answer's headers, so call()
- * keeps a timer of this length running until the payload is parsed; a body
- * that stalls after its headers is then unknown at this limit instead of
- * holding the page's call until undici's body timeout (300 seconds). It fits
+ * body. It is the client's own limit for the batch call, which since the
+ * clinical owner's call on #258 (7241746749; Rahman's review of #350)
+ * covers the body too, and call() keeps a timer of the same length running
+ * until the payload is parsed, so the page's wait does not rest on the
+ * client alone; a body that stalls after its headers is then unknown at this
+ * limit instead of holding the page's call until undici's body timeout (300
+ * seconds), and the client cancels its read. It fits
  * inside "Ordered by me"'s 4 second page deadline and leaves 1.5 seconds
  * around the services' 2 second budget for their Identity checks (transit,
- * guard and transactions). The one-patient calls keep OWN_PROGRESS_TIMEOUT_MS
- * to the headers, exactly as before.
+ * guard and transactions). The one-patient calls keep OWN_PROGRESS_TIMEOUT_MS,
+ * which now covers their bodies too.
  */
 export const OWN_PROGRESS_BATCH_TIMEOUT_MS = 3_500;
 /**
@@ -138,10 +141,11 @@ export interface PatientOrders { patientId: string; items: readonly OrderItem[] 
  * `signal` (the page deadline): once it aborts, nothing more is asked, a call
  * in flight is abandoned at once, whether its answer's headers have arrived
  * or not, and what was not answered is unknown. A call abandoned after its
- * headers leaves its body read behind: that read keeps its socket until the
- * peer closes it or undici's body timeout ends it, because only
- * @hid/api-client could cancel it and decision 11 keeps that package
- * unchanged. Nothing waits for it, and its answer is never read.
+ * headers no longer leaves its body read behind: @hid/api-client passes the
+ * page's abort on until the body has been read (the clinical owner's call on
+ * #258, 7241746749, which changed that package at the root), so the read is
+ * cancelled with the call. Nothing waits for it, and its answer is never
+ * read.
  *
  * `slots`: the page's limit on one-patient calls (the fallback against an
  * image without the batch form). Pass the same OwnProgressSlots to both
@@ -502,12 +506,13 @@ export class WorkItemProgressService {
    * 404 is the image without the batch form (it answers before any guard,
    * so nothing was checked or audited), logged as expected, not as a fault.
    *
-   * The client's own time limit, and its use of the caller's signal, end
-   * when the answer's headers arrive; it then reads the body with neither.
-   * So a call that has a signal, or is a batch call, does not wait on the
-   * client alone: see untilStopped. A one-patient call without a signal
-   * (every per-visit list and read, and the chart summary) waits on the
-   * client exactly as before, with no extra timer.
+   * The client's own time limit, and its use of the caller's signal, hold
+   * until the answer's body has been read (@hid/api-client, since the
+   * clinical owner's call on #258, 7241746749). A call that has a signal, or
+   * is a batch call, still does not wait on the client alone: see
+   * untilStopped. A one-patient call without a signal (every per-visit list
+   * and read, and the chart summary) waits on the client, whose limit now
+   * covers the body, with no extra timer.
    */
   private async call(service: 'pharmacy' | 'lab', path: string, context: DataAccessContext, body: unknown,
     options: { signal?: AbortSignal; timeoutMs?: number; batch?: boolean } = {}): Promise<Answer> {
@@ -567,16 +572,17 @@ export class WorkItemProgressService {
  * The request, or the first of these, whichever ends first:
  * - the caller's signal, when one is given: on 'abort' this rejects at once
  *   with the signal's reason, as an abort before the headers already does
- *   (the client passes the signal to fetch only until the headers arrive);
+ *   (the client passes the signal on until the body has been read, so the
+ *   request ends too);
  * - on a batch call, `timeoutMs` (OWN_PROGRESS_BATCH_TIMEOUT_MS) from now,
  *   the moment the request was sent, until the payload is parsed: this
  *   rejects with HidRequestTimeoutError, the same error as the client's own
  *   limit to the headers, so both read the same in the log.
- * The request left behind is not cancelled: its body read keeps its socket
- * until the peer closes it or undici's body timeout ends it, because only
- * @hid/api-client could cancel it and decision 11 keeps that package
- * unchanged. Nothing waits for it, its answer is never read, and its own
- * failure is caught here so it can never be an unhandled rejection. The
+ * The request left behind is cancelled by the client itself (the caller's
+ * signal, or its own limit, which call() gives the batch call at this same
+ * length, reaches its body read). Nothing waits for it, its answer is never
+ * read, and its own failure is caught here so it can never be an unhandled
+ * rejection. The
  * listener and the timer go in the finally, so a call that settled leaves
  * nothing on the page's signal and no timer running.
  */

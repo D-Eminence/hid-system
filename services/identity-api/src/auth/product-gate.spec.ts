@@ -26,6 +26,7 @@ import type { ActorContext, FacilityAssignment, HidRequest, OrganizationKind, Or
   from '../common/request-context';
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
+import { rolePermissionPairs } from '../../test/role-matrix.fixtures';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import type { AuthSessionAuditService } from './auth-session-audit.service';
@@ -82,8 +83,8 @@ function seededRolePermissions(): Map<string, Set<string>> {
     for (const statement of text.matchAll(statements)) {
       const removing = statement[2] !== undefined;
       if (removing) deletesRead += 1;
-      const pairs: [string, string][] = [...(statement[1] ?? statement[2] ?? '')
-        .matchAll(/\(\s*'([a-z_]+)'\s*,\s*'([a-z0-9.-]+)'\s*\)/g)].map(([, role, permission]) => [role!, permission!]);
+      // 0165 names its code by a constant ('admin', new_code); rolePermissionPairs reads that form too.
+      const pairs = rolePermissionPairs(file, text, statement.index ?? 0, statement[1] ?? statement[2] ?? '');
       const source = removing ? undefined : /jsonb_each\(\s*([a-z_]+)\s*\)/i.exec(statement[1] ?? '')?.[1];
       if (source) {
         const declared = new RegExp(String.raw`\b${source}\s+constant\s+jsonb\s*:=\s*'([^']*)'`, 'i').exec(text)?.[1];
@@ -364,6 +365,8 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
     expect(holders('ocr.job.read-own')).toEqual(['receptionist']);
     expect(holders('ehr.document.read')).toEqual(['clinician', 'doctor', 'lab', 'nurse']);
     expect(holders('ocr.job.read')).toEqual(['admin', 'clinician', 'doctor', 'nurse']);
+    // 0165 (ORD-7): the facility's own medicines and lab tests, admin only (written as ('admin', new_code)).
+    expect(holders('ehr.catalog.facility-item.write')).toEqual(['admin']);
   });
 
   it('admits by exactly these codes on each site (Q97: lab., pharmacy. and outreach. take organization.manage, not ehr.encounter.write)', () => {

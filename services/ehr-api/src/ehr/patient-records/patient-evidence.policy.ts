@@ -56,24 +56,488 @@ const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version'
  * "Discussed with the patient" mark exists, these are left out of the patient
  * chat outright: hiding is the safe direction. The list is a default for Ola
  * to approve (D7, D10). Fragments use only syntax that means the same in a
- * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], ?, *, |, (?:)),
- * so the SQL filter and this policy agree. They never contain a quote.
+ * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], [^], ?, *, +,
+ * {m,n}, |, (?:), and one look-ahead, (?!ydophila)), so the SQL filter and
+ * this policy agree. The condition and medicine lists, read only here, keep
+ * to the same syntax. They never contain a quote or a backslash. Every
+ * character is ASCII but the accented letters and combining marks of
+ * kanjamau and kogboogun (anyAccents, Ola's calls for round 2), written in
+ * both cases so a PostgreSQL database reads them as JavaScript does under any
+ * collation (shown on PostgreSQL 16 under C, C.UTF-8 and ICU).
+ */
+/*
+ * The initialisms of the test list. Each is also matched however its letters
+ * are set apart: by dots, hyphens, spaces or any other mark, or by nothing
+ * ("R.V.S.", "C.D.4", "H-I-V", "V D R L"). dottedInitialism makes that form,
+ * and initialismForm lets only digits follow it ("H.I.V1", "C.D.4 count").
+ * Letters after a set-apart form are not read, so "Hb value", "Hb (venous)",
+ * "HC volume" and "HS vWF" are shown: they are not H-B-V, H-C-V or H-S-V.
+ * Only the plain fragments below take letters ("HIVAb", "CD4count"), so
+ * "C.D4count" is shown. Ola's call as clinical owner (#258, 26 and 27 Nov
+ * 2026). RVST (retroviral screening test) and PMTCT, as a test name, joined
+ * the list in Ola's second list of 27 Nov. SGBV and GBV (sexual and
+ * gender-based violence) and GNID (Gram-negative intracellular diplococci,
+ * gonorrhoea on a Gram stain) joined in Ola's fourth list. lab-api's copy
+ * (patient-results.service.ts) makes the forms the same way from the same
+ * list, so the test pattern stays one string in both.
+ */
+export const SENSITIVE_TEST_INITIALISMS = [
+  'hiv', 'aids', 'rvs', 'rvst', 'cd4', 'vl', 'hbv', 'hcv', 'hsv', 'hpv', 'vdrl', 'rpr', 'tpha', 'sti', 'std', 'hcg', 'bhcg', 'upt',
+  'psa', 'afp', 'cea', 'phq', 'brca', 'pmtct', 'gbv', 'sgbv', 'gnid',
+] as const;
+/** An initialism with any run of marks that are not letters or digits, or none, between its letters: 'rvs' gives 'r[^a-z0-9]*v[^a-z0-9]*s'. */
+export const dottedInitialism = (letters: string): string => [...letters].join('[^a-z0-9]*');
+/**
+ * dottedInitialism, then digits only: 'hiv' gives 'h[^a-z0-9]*i[^a-z0-9]*v[0-9]*'. An initialism that ends in a digit
+ * takes no more ('cd4' gives 'c[^a-z0-9]*d[^a-z0-9]*4'), so the CD4 forms stop where a digit follows: CD40, CD44 and
+ * CD45, flow-cytometry markers that are not HIV tests, are shown, in every form (Ola's call on Rahman's review of
+ * #347, #258, 28 Nov 2026).
+ */
+export const initialismForm = (letters: string): string =>
+  `${dottedInitialism(letters)}${/[0-9]$/.test(letters) ? '' : '[0-9]*'}`;
+/**
+ * Every spelling one letter away from a word, as a whole word: one letter left out or changed ('[a-z]?' in its place),
+ * one letter added ('[a-z]' before or after any letter), or two different letters side by side swapped. 'genotype'
+ * gives "Gentotype", "Genotpe", "Genotyep" and "Genetype" among others. Ola's calls for round 2 of her list of 7 Dec
+ * 2026 (#258, 7496653943), for hepatitis and genotype, no ordinary word being one letter from either. lab-api's copy
+ * makes the same forms the same way.
+ */
+export const oneLetterTypos = (word: string): string => {
+  const forms: string[] = [];
+  for (let i = 0; i <= word.length; i++) {
+    forms.push(`${word.slice(0, i)}[a-z]${word.slice(i)}`);
+    if (i < word.length) forms.push(`${word.slice(0, i)}[a-z]?${word.slice(i + 1)}`);
+    if (i < word.length - 1 && word[i] !== word[i + 1]) forms.push(`${word.slice(0, i)}${word[i + 1]}${word[i]}${word.slice(i + 2)}`);
+  }
+  return `(?:${forms.join('|')})`;
+};
+/*
+ * The accented forms of the letters of kanjamau and kogboogun, in both cases: each character from U+0080 to U+FFFF
+ * whose canonical decomposition (NFD) is the letter, in either case, then at least one accent or tone mark and nothing
+ * else (Unicode's own table; "ò", "Ó", "ọ", "ộ", "ù", "Ǹ"). So the Kelvin sign (U+212A), whose NFD is a plain "K" with
+ * no mark, is not one; the Hausa hooked k (ƙ) is a letter of its own, with no decomposition, and is read in kanjamau
+ * only (below). Both cases are written out, so PostgreSQL reads them alike whatever the database's collation (C, libc
+ * or ICU), as JavaScript does; the rest of the pattern is ASCII, read without case.
+ */
+const ACCENTED_FORMS: Readonly<Record<string, string>> = {
+  a: '\u00c0-\u00c5\u00e0-\u00e5\u0100-\u0105\u01cd\u01ce\u01de-\u01e1\u01fa\u01fb\u0200-\u0203\u0226\u0227\u1e00\u1e01\u1ea0-\u1eb7\u212b',
+  b: '\u1e02-\u1e07',
+  g: '\u011c-\u0123\u01e6\u01e7\u01f4\u01f5\u1e20\u1e21',
+  j: '\u0134\u0135\u01f0',
+  k: '\u0136\u0137\u01e8\u01e9\u1e30-\u1e35',
+  m: '\u1e3e-\u1e43',
+  n: '\u00d1\u00f1\u0143-\u0148\u01f8\u01f9\u1e44-\u1e4b',
+  o: '\u00d2-\u00d6\u00f2-\u00f6\u014c-\u0151\u01a0\u01a1\u01d1\u01d2\u01ea-\u01ed\u020c-\u020f\u022a-\u0231\u1e4c-\u1e53\u1ecc-\u1ee3',
+  u: '\u00d9-\u00dc\u00f9-\u00fc\u0168-\u0173\u01af\u01b0\u01d3-\u01dc\u0214-\u0217\u1e72-\u1e7b\u1ee4-\u1ef1',
+};
+/**
+ * A word with any accent or tone mark on any of its letters: each letter, or one of its accented forms, then any run
+ * of combining marks, as a word typed with its marks apart (NFD) carries them. "Kògbóògùn", "kogbóogun" and the same
+ * typed as "o" then U+0300 are all kogboogun. The marks are U+0300 to U+036F but U+0345 (the Greek ypogegrammeni),
+ * the block's only character with a case: read without case, JavaScript takes it for a capital iota and PostgreSQL
+ * under a C collation does not. The marks are literal characters in the pattern, never a backslash. `between`, if
+ * given, may come between the letters: kogboogun takes any run of spaces and hyphens there (Ola's call 4 for round 3),
+ * which no letter or mark is, so a long run stays fast. lab-api's copy makes the same forms from the same table.
+ */
+export const anyAccents = (word: string, between = ''): string =>
+  [...word].map(letter => `[${letter}${ACCENTED_FORMS[letter] ?? ''}][\u0300-\u0344\u0346-\u036f]*`).join(between);
+/*
+ * An antenatal, prenatal, ANC, booking or obstetric visit, then up to three words before the last word, each set apart
+ * by marks, or none between ("ANC booking profile", "Antenatal care panel", "Bookingbloods"). With a panel's word last
+ * (profile, panel, screen..., test, investigations, labs, bloods) it is the antenatal panel, which includes the HIV,
+ * hepatitis B and syphilis tests; with "booking" last it is the booking visit ("Antenatal booking", "ANC booking").
+ */
+const ANTENATAL = '(?:(?:ante|pre)[^a-z0-9]*natal|anc|booking|obstetric[a-z]*)(?:[^a-z0-9]+(?:[a-z0-9]+[^a-z0-9]+){0,3})?';
+/*
+ * The pregnancy words of the test list: pregnancy itself and the antenatal booking visit, as a test's name says them
+ * ("Preg test", "Pregnancy test", "Pregancy", "Antenatal booking", "ANC booking"). Each stays in its place in the lists
+ * below (the booking visit in the shared list, the other three among the test words), so the test and condition
+ * patterns read them as before. A lab result's reference range is read with the test list without them
+ * (SENSITIVE_RANGE_SQL_PATTERN, below; Ola's call 2 for round 3, #258, 8 Dec 2026): a pregnancy row in a facility's
+ * Hb, TSH or prolactin range ("Women (non-pregnant): 12-16 g/dL", "Pregnancy, first trimester: 0.1-2.5 mIU/L",
+ * "Antenatal booking: 11.0 or more") no longer hides the whole result, while HIV, hepatitis and the list's other words
+ * in a range still do. The review of round 3 found what the group must leave out. The antenatal panel includes the HIV,
+ * hepatitis B and syphilis tests, so a range that names it ("Antenatal screen: non-reactive", "Booking bloods:
+ * negative") still hides the result. A range that names the pregnancy test hides it too: "pregnancy test" ("Pregnancy
+ * test: negative", "Urine pregnancy test: negative", "Preg test: neg"; the test-only list below), hCG, UPT, QhCG,
+ * Gravindex, urine PT, NIPT, the triple and quadruple tests and PAPP-A are not in the group. hCG's own cut-off written
+ * with pregnancy words alone ("Not pregnant: < 5 mIU/mL", "Negative (not pregnant)") is shown, as a prolactin row
+ * ("Non-pregnant: < 25 ng/mL") is: no word tells the two apart, and Ola is to decide on it. lab-api's copy has the same
+ * group, letter for letter.
+ */
+export const SENSITIVE_PREGNANCY_FRAGMENTS = [`${ANTENATAL}booking`, 'preg', 'pregnan[a-z]*', 'pr[ae]g?n?[ae]n?cy[a-z]*'] as const;
+const [ANTENATAL_BOOKING, ...PREGNANCY_TEST_WORDS] = SENSITIVE_PREGNANCY_FRAGMENTS;
+/*
+ * "Determined" before one of the Determine kit's results: the word, any marks, then "result" or "results", or the first
+ * test or line of the serial algorithm (Determine is its first test), if written ("Determined result: positive",
+ * "Determined (1st line): negative", "Determined - 1st test: neg"; the review of round 3). lab-api's copy is the same.
+ */
+const DETERMINED_RESULT = 'determined[^a-z0-9]*(?:(?:results?|(?:1st|first)[^a-z0-9]*(?:line|tests?))[^a-z0-9]*)?';
+/*
+ * The test list. It is also read in a diagnosis's name (SENSITIVE_CONDITION
+ * below). Where a name has two or more parts, any run of marks that are not
+ * letters or digits may set them apart, or none: '[^a-z0-9]*' ("Viral load",
+ * "Viral-Load", "CA 19-9", "CA.19.9", "Hep B/C", "HBs Ag", "Tumour-markers").
+ * A plain initialism may take a plural s ("STIs", "VLs").
  */
 export const SENSITIVE_TEST_FRAGMENTS = [
-  'hiv[a-z0-9]*', 'aids', 'rvs', 'retrovir[a-z]*', 'cd[ -]?4[a-z0-9]*', 'viral[ -]?loads?',
-  'hepatitis', 'hbsag', 'hbeag', 'anti[ -]?hbc', 'hbc[ -]?ab', 'hbv[a-z]*', 'hcv[a-z]*',
-  'syphili[a-z]*', 'vdrl', 'rpr', 'tpha', 'treponem[a-z]*', 'chlamydi[a-z]*', 'gonorr[a-z]*', 'gonococc[a-z]*',
-  'herpes', 'hsv[a-z0-9]*', 'trichomon[a-z]*', 'sti', 'std',
-  'b?hcg', 'pregnan[a-z]*', 'upt',
-  'psa', 'afp', 'cea', 'ca[ .-]?125', 'ca[ .-]?19[ .-]?9', 'ca[ .-]?15[ .-]?3', 'tumou?r[ -]?markers?',
-  'biops[a-z]*', 'histolog[a-z]*', 'histopath[a-z]*', 'cytolog[a-z]*', 'pap', 'pap[ -]?smears?',
-  'karyotyp[a-z]*', 'brca[0-9]*', 'genetic[a-z]*', 'genotyp[a-z]*',
-  'phq[ -]?[0-9]*', 'gad[ -]?[0-9]+', 'psych[a-z]*',
+  // "Anti" or "rapid" may be glued to HIV or HCV ("AntiHIV", "RapidHCV"), and a kit's name to HIV ("UnigoldHIV"). Each
+  // is listed by name, never as '[a-z]*hiv', which would hide "Archive".
+  '(?:anti|rapid)?hiv[a-z0-9]*', '(?:unigold|statpak|oraquick|determine)hiv[a-z0-9]*', 'aids', 'rvs', 'retro[^a-z0-9]*vir[a-z]*',
+  // CD4 with letters after it ("CD4count", "CD4cells"), never a digit: "CD45" is another marker (the note above).
+  'cd[^a-z0-9]*4(?:[a-z][a-z0-9]*)?', 'viral[^a-z0-9]*loa?ds?',
+  'hepatit[a-z]*', 'hbsag', 'hbe[^a-z0-9]*ag', 'anti[^a-z0-9]*hbc', 'hbc[^a-z0-9]*ab', 'hbv[a-z]*', '(?:anti|rapid)?hcv[a-z]*',
+  // 'chlam' is not read in "Chlamydophila", a cause of pneumonia: '(?!ydophila)' looks ahead, the same in SQL as here.
+  'syph[a-z]*', 'vdrls?', 'rprs?', 'tphas?', 'treponem[a-z]*', 'chlam(?!ydophila)[a-z]*', 'gonor[a-z]*', 'gonococc[a-z]*',
+  'herpes', 'hsv[a-z0-9]*', 'trich?omon[a-z]*', 'stis?', 'stds?',
+  '(?:beta|b|urine|serum)?hcgs?', 'upts?',
+  '[ft]?psas?', 'afps?', 'ceas?', 'ca[^a-z0-9]*125', 'ca[^a-z0-9]*19[^a-z0-9]*9', 'ca[^a-z0-9]*15[^a-z0-9]*3', 'tumou?r[^a-z0-9]*markers?',
+  // Pap smear: a Pap or Paps smear or test with any marks or none between ("Paps smear", "PAPS-test"), Papanicolaou, and
+  // "Pap" alone, in tests and diagnoses ("Abnormal Pap", "Pap: ASCUS"; Ola's fifth list, #258, 27 Nov 2026). "Paps"
+  // alone is a test word only (the list below): in a diagnosis, PAPS is primary antiphospholipid syndrome and PAPs the
+  // pulmonary artery pressures (Ola's fourth list).
+  'biops[a-z]*', 'histolog[a-z]*', 'histopath[a-z]*', 'cytolog[a-z]*', 'paps?[^a-z0-9]*(?:smears?|tests?)', 'papanicolaou[a-z]*',
+  'pap',
+  'karyotyp[a-z]*', 'brca[0-9]*s?', 'genetic[a-z]*', 'genotyp[a-z]*',
+  'phq[^a-z0-9]*[0-9]*', 'gad[^a-z0-9]*[27]', 'psych[a-z]*',
+  // GAD only as the anxiety scales GAD-2 and GAD-7 ("G.A.D.-7"): a 2 or 7 with no digit after it. Plain "GAD", "GAD65"
+  // and "Anti-GAD65 antibody" are diabetes antibody tests and stay shown, so 'gad' is not in the initialisms above.
+  'g[^a-z0-9]*a[^a-z0-9]*d[^a-z0-9]*[27]',
   // Shorthand as clinicians write it: VL (viral load); Hb electrophoresis is the genotype test.
-  'vl', 'hb[ -]?electrophoresis', 'ha?emoglobin[ -]?electrophoresis',
+  'vls?', 'hb[^a-z0-9]*electrophoresis', 'ha?emoglobin[^a-z0-9]*electrophoresis',
   // The same tests written out in full, as LOINC display names and lab menus write them.
-  'prostate[ -]specific', '[a-z]*fetoprotein', 'carcinoembryonic', 'cancer[ -]?(?:ag|antigen)', 'chorionic', 'choriogonadotrop[a-z]*',
-  'human[ -]*immuno[ -]*deficiency', 'hep[ .-]*[bc](?:[ .-]*[sec])?(?:[ .-]*a[gb])?', 'hbs[ -]?ag', 'h[ .]+i[ .]+v',
+  'prostate[^a-z0-9]*specific', '[a-z]*fetoprotein', 'carcino[^a-z0-9]*embryonic', 'cancer[^a-z0-9]*(?:ag|antigen|screen[a-z]*)',
+  'chorionic', 'choriogonadotrop[a-z]*', 'human[^a-z0-9]*immuno[^a-z0-9]*deficiency',
+  // Hep A to Hep E, with any marks or none ("Hep A", "Hep-B", "HepC", "Hep. B s Ag").
+  'hep[^a-z0-9]*[abcde](?:[^a-z0-9]*[sec])?(?:[^a-z0-9]*a[gb])?',
+  'hbs[^a-z0-9]*ag',
+  // HIV rapid-test kits named alone: Determine, Uni-Gold and Stat-Pak are the three tests of Nigeria's serial HIV
+  // algorithm, and OraQuick is sold for self-testing. A facility's own test is ordered by its name only (0165), so
+  // its name is all that can hide it. A false match hides a test the patient could have seen: the safe side.
+  // "Determine" is the kit as a whole word ("Determine", "Determine HIV", "Determine HBsAg", "Determine 1/2"), or run on
+  // into anything else, letters or digits ("Determine1/2", "DetermineHIV" above, "DetermineHBsAg", "DetermineHBV",
+  // "DetermineHepB", "DetermineSyph", "DetermineTBLAM", "DetermineAgAb", "DetermineCombo", "DetermineReactive",
+  // "DetermineR"), but for the three everyday words "determined", "determinedly" and "determines". Ola's call 3 for
+  // round 2 (#258, 7496653943) shows the everyday "determined", in a result's text ("Blood group could not be
+  // determined") and in a diagnosis's name ("Cause not determined"), as this list is read in both; the review of round
+  // 2 found the kit's glued names that a narrower form showed. The first fragment hides "determine" then anything that
+  // does not begin with d, r or s; r then anything ("Determiner" reads as "DetermineR", the kit and R for reactive: the
+  // safe side); s then one or more; and d then anything but nothing or "ly". "Determined" before a result is the kit
+  // written with a d, and is hidden: reactive, non-reactive, NR, R, +ve or -ve, set apart by any marks ("Determined
+  // reactive", "Determined: NR", "Determined - R", "Determined +ve"). Ola's call 1 for round 3 (#258) hides the kit's
+  // other results and test words after "Determined" again, as round 1 did: positive or negative (or pos, neg, P, N),
+  // weakly or strongly reactive, invalid or indeterminate ("Determined positive", "Determined: N", "Determined: weakly
+  // reactive", "Determined invalid"); 1/2, 1&2 or I/II, test, kit, RDT, rapid or screening ("Determined 1/2",
+  // "Determined test", "Determined RDT"). The review of round 3 found the kit's other words, which round 1 and
+  // production hide: "result" or "results", or the algorithm's first test or line, between "Determined" and the result
+  // (DETERMINED_RESULT, above: "Determined result: positive", "Determined result: R", "Determined (1st line): negative");
+  // a plus sign and the kit's lines as the result ("Determined: +", "Determined: two lines", "Determined: faint line");
+  // and Ag/Ab, Combo, TP, Early Detect, finger prick, strip, cassette and 4th gen as test words ("Determined Ag/Ab
+  // Combo", "Determined TP", "Determined 4th gen"). An everyday "determined" before one of these words is hidden too
+  // ("Not determined; test repeated", "Rh D determined: negative", "Not determined (N/A)", "Glucose not determined,
+  // strips out of stock"): the safe side, which Ola accepts. The verb "determine" is read as the kit ("Unable to
+  // determine"): the safe side. The two parts of the other names may be set apart by any marks or none ("Uni.Gold",
+  // "Stat-Pak", "Ora Quick", "UniGold"), and "Stat Pack" is a common misspelling.
+  'determine(?:[a-ce-qt-z0-9][a-z0-9]*|r[a-z0-9]*|s[a-z0-9]+|d(?:[a-km-z0-9][a-z0-9]*|l(?:[a-xz0-9][a-z0-9]*|y[a-z0-9]+)?))?',
+  `${DETERMINED_RESULT}(?:non[^a-z0-9]*)?(?:reactive|n?r|ve)`,
+  `${DETERMINED_RESULT}(?:(?:weak(?:ly)?|strong(?:ly)?)[^a-z0-9]*)?(?:pos(?:itive)?|neg(?:ative)?|p|n|reactive|invalid|indeterminate|[+]`
+    + '|(?:faint|1|2|one|two)[^a-z0-9]*lines?)',
+  'determined[^a-z0-9]*(?:1[^a-z0-9]*(?:2|&[^a-z0-9]*2)|i+[^a-z0-9]*i+|tests?|kits?|rdts?|rapid|screen[a-z]*|ag[^a-z0-9]*ab|combo|tp'
+    + '|early[^a-z0-9]*detect|finger[^a-z0-9]*pricks?|strips?|cassettes?|(?:4th|fourth)[^a-z0-9]*gen[a-z]*)',
+  'uni[^a-z0-9]*gold', 'stat[^a-z0-9]*pac?k', 'ora[^a-z0-9]*quick',
+  // Names that were missed (Ola, #258, 27 Nov 2026). Hepatitis B markers:
+  'hbs[^a-z0-9]*ab', 'anti[^a-z0-9]*hbs', 'hbe[^a-z0-9]*ab', 'anti[^a-z0-9]*hbe', 'hbc[^a-z0-9]*igm', 'hbc[^a-z0-9]*ag',
+  // Syphilis (TPPA, T. pallidum, FTA-ABS), chlamydia and gonorrhoea together (CT/NG, NG/CT, CT/GC, GC/CT), and HPV.
+  // TP-PA takes only a space, dot or hyphen, so "TP & PA" and "TP/PA", two tests side by side, are shown:
+  'tppas?', 'tp[ .-]?pa', 't[^a-z0-9]*pallidum', 'fta[^a-z0-9]*abs', 'ct[^a-z0-9]*(?:ng|gc)', '(?:ng|gc)[^a-z0-9]*ct',
+  'hpv[a-z0-9]*',
+  // Cancer pathology (FNA, FNAC, IHC, ER/PR, HER2 or HER2neu, frozen section) and tumour markers written out (alpha
+  // feto, foeto or foto protein):
+  'fnac?s?', 'ihcs?', 'er[^a-z0-9]*pr', 'her[^a-z0-9]*2(?:[^a-z0-9]*neu)?', 'frozen[^a-z0-9]*sections?',
+  'alpha[^a-z0-9]*fo?e?to[^a-z0-9]*proteins?', 'ca[^a-z0-9]*72[^a-z0-9]*4',
+  // HIV programme tests: early infant diagnosis (EID), recency testing, and the Double Check Gold and INSTI kits:
+  'eids?', 'recency', 'double[^a-z0-9]*check[^a-z0-9]*gold', 'insti',
+  // Panels that include these tests, drug screens and paternity tests. The antenatal panel (ANTENATAL, above: "ANC
+  // booking profile", "Antenatal screen", "Booking bloods", "Obstetric panel") is read in a reference range too; the
+  // antenatal booking visit beside it ("Antenatal booking") is a pregnancy word (SENSITIVE_PREGNANCY_FRAGMENTS, above),
+  // not read in a range. The two together are the one antenatal fragment of round 2.
+  'pre[^a-z0-9]*marital',
+  `${ANTENATAL}(?:profiles?|panels?|screen[a-z]*|tests?|investigations?|labs?|bloods?)`, ANTENATAL_BOOKING,
+  'drugs?[^a-z0-9]*(?:(?:of[^a-z0-9]*)?abuse(?:[^a-z0-9]*(?:screen[a-z]*|panels?))?|screen[a-z]*)', 'urine[^a-z0-9]*drug[a-z]*', 'paternity',
+  // Ola's second list (#258, 27 Nov 2026). First, every name of a national lab test that the list already hid by
+  // another of its names: bone marrow aspirate (BMA), "Cervical smear" (and cervical screening) and the LOINC name
+  // "... in Cervix by Cyto stain" (Pap smear), the TORCH screen (its herpes antibodies) and "T helper cell count" (CD4).
+  // "Serum PT" and the sickling tests are in the test-only list below.
+  // Bone marrow (or BM) aspirate, aspiration, trephine or biopsy: Ola's third list (#258, 27 Nov 2026). BMAT (aspirate
+  // and trephine) and BMB (biopsy): Ola's fourth list.
+  '(?:bone[^a-z0-9]*marrow|bm)[^a-z0-9]*(?:aspirat[a-z]*|trephines?|biops[a-z]*)', 'bmas?', 'bmats?', 'bmbs?',
+  'cervi(?:cal|x)[^a-z0-9]*(?:smears?|screen[a-z]*)', 'cyto[^a-z0-9]*stain[a-z]*', 'torch', 't[^a-z0-9]*helper',
+  // A wet mount or prep is hidden only when it is vaginal (for Trichomonas), Ola's third list: vaginal, HVS or high
+  // vaginal (swab) just before it, a saline or KOH wet mount too ("HVS saline wet prep"); vaginal or HVS one or two
+  // words before it ("HVS for wet prep", "Vaginal swab wet mount"); or vaginal or HVS after it, up to two words on
+  // ("Wet mount (HVS)", "Wet prep of high vaginal swab"). TV (Trichomonas vaginalis) counts as vaginal here, so "TV
+  // wet mount" and "Wet prep for TV" stay hidden. A stool, urine, skin, semen or KOH wet mount is shown, and so are
+  // "Wet mount", "Wet prep" and "Saline wet mount" alone, which do not say where the sample is from.
+  '(?:vaginal|hvs|high[^a-z0-9]*vaginal(?:[^a-z0-9]*swab)?)[^a-z0-9]*(?:(?:saline|koh)[^a-z0-9]*)?wet[^a-z0-9]*(?:mount|prep[a-z]*)',
+  '(?:vaginal|hvs|tv)(?:[^a-z0-9]+[a-z]+){1,2}[^a-z0-9]+wet[^a-z0-9]*(?:mount|prep[a-z]*)',
+  'tv[^a-z0-9]*wet[^a-z0-9]*(?:mount|prep[a-z]*)',
+  'wet[^a-z0-9]*(?:mount|prep[a-z]*)(?:[^a-z0-9]+[a-z]+){0,2}[^a-z0-9]+(?:vaginal|hvs|tv)',
+  // Hepatitis misspelt ("Hepititis", "Heptitis", "Hepatatis", but not "Hepatic"); hepatitis A, D and E ("HAV",
+  // "anti-HEV", "HDV Ag", "Hep D", "Hep-E"); HBs and HBe antigens set apart ("Hb s Ag", "HBe Ag"), and "Australia antigen".
+  'hep[a-z]{0,3}t[aiy]t[aiy]s', '(?:anti)?h[ade]v(?:ab|ag|igg|igm|rna)?', 'hb[^a-z0-9]*s[^a-z0-9]*ag',
+  'australia[^a-z0-9]*(?:antigen|ag)',
+  // HIV: "H1V" and "HlV" typed for HIV, retro screening or test, p24 antigen, Western blot, LAg avidity, infant DNA PCR,
+  // and CrAg and TB-LAM or LF-LAM, which are done almost only in advanced HIV disease, with the other names of those
+  // two national tests (LAB-0148 "Cryptococcal antigen", "Cryptococcus sp Ag"; LAB-0034 "Lipoarabinomannan test").
+  'h[1l]v[a-z0-9]*', 'retro[^a-z0-9]*(?:screen[a-z]*|tests?)', 'p[^a-z0-9]*24[^a-z0-9]*(?:antigen|ag)', 'western[^a-z0-9]*blots?',
+  'lag[^a-z0-9]*avidity', 'infant[^a-z0-9]*dna[^a-z0-9]*pcr', 'cr[^a-z0-9]*ags?', '(?:tb|lf)[^a-z0-9]*lam',
+  'cryptococ[a-z]*(?:[^a-z0-9]+[a-z]+)?[^a-z0-9]+(?:antigen|ag)', 'lipoarabinomannan',
+  // More advanced HIV disease tests (Ola's third list): AlereLAM and urine LAM ("LAM" alone is in the test-only list);
+  // crypto Ag or antigen ("Serum crypto Ag") and CSF crypto...; India ink, LAB-0087 by all its names ("CSF India ink",
+  // "India ink for Cryptococcus"). "Cryptosporidium antigen" is shown: crypto must stand apart from the next word.
+  '(?:alere|urine)[^a-z0-9]*lam', 'crypto[^a-z0-9]*(?:antigen|ag)', 'csf[^a-z0-9]*crypto[a-z]*', 'india[^a-z0-9]*ink',
+  // Other STIs: syphilis misspelt ("Siphilis", "Sifilis"), venereal, a VD screen, GC culture, C. trachomatis,
+  // T. vaginalis, human papilloma virus written out, "Clamydia" (Ola's third list) and "Clamidia", and a urethral
+  // swab, with any words after it ("Urethral swab for Gram stain"; Ola's fourth list). Ola's fifth list: "Klamydia", a
+  // urethral discharge or smear, with any words after it ("Urethral discharge M/C/S"), and a TV antigen ("TV Ag").
+  's[iy][pf]h?[iy]l[a-z]*', 'vener[a-z]*', 'v[^a-z0-9]*d[^a-z0-9]*screen[a-z]*', 'gc[^a-z0-9]*cultures?', 'clam[iy]d[a-z]*',
+  'klamyd[a-z]*', 'urethral[^a-z0-9]*swabs?', 'urethral[^a-z0-9]*(?:discharges?|smears?)', 'tv[^a-z0-9]*(?:antigen|ag)',
+  '(?:c[^a-z0-9]*)?trachomatis', 't[^a-z0-9]*vaginalis', 'human[^a-z0-9]*papilloma[^a-z0-9]*vir[a-z]*',
+  // Pregnancy screening: NIPT, the triple and quadruple tests, PAPP-A.
+  'nipts?', 'triple[^a-z0-9]*tests?', 'quad(?:ruple)?[^a-z0-9]*(?:screen[a-z]*|tests?)', 'papp[^a-z0-9]*a',
+  // Cancer: immunohistochemistry, fine needle aspiration, hormone receptors (oestrogen, progesterone, ER status), Ki-67,
+  // CA 27.29, cytopathology, BCR-ABL, Bence Jones protein (and BJP), cell block, liquid-based cytology (LBC), cancer and
+  // malignancy screens. Flow cytometry alone is not hidden: it also counts reticulocytes and platelets (Ola's third list).
+  'immuno[^a-z0-9]*histochem[a-z]*', 'fine[^a-z0-9]*needle[^a-z0-9]*aspirat[a-z]*', 'o?estrogen[^a-z0-9]*receptors?',
+  'progesterone[^a-z0-9]*receptors?', 'hormone[^a-z0-9]*receptors?[^a-z0-9]*status', 'er[^a-z0-9]*status', 'ki[^a-z0-9]*67',
+  'ca[^a-z0-9]*27[^a-z0-9]*29', 'cytopath[a-z]*', 'bcr[^a-z0-9]*abl[0-9]*',
+  'bence[^a-z0-9]*jones?', 'bjps?', 'cell[^a-z0-9]*blocks?', 'lbcs?', 'malignan[a-z]*[^a-z0-9]*screen[a-z]*',
+  // Cervical cancer screening by VIA: VIA/VILI, VIA and VILI, VILI, and a VIA screen. VIA alone, and "Glucose via test
+  // strip", are shown. Written out (Ola's fourth list): visual inspection (with) acetic acid or Lugol's iodine. The "s"
+  // of Lugol's comes after its own marks or not at all, so a long run of marks stays fast (Ola's fifth list). Also from
+  // the fifth list: VIAA, colposcopy, and the cervical sample kits ThinPrep and SurePath.
+  'via[^a-z0-9]*(?:and[^a-z0-9]*)?vili', 'vili', 'via[^a-z0-9]*screen[a-z]*', 'viaa', 'colposcop[a-z]*', 'thin[^a-z0-9]*prep',
+  'sure[^a-z0-9]*path',
+  'visual[^a-z0-9]*inspection[^a-z0-9]*(?:with[^a-z0-9]*)?(?:acetic[^a-z0-9]*acid|lugol(?:[^a-z0-9]*s)?[^a-z0-9]*iodine)',
+  // Ola's third list (#258, 27 Nov 2026). Tumour markers: HE4, ROMA, NSE, Cyfra 21-1, SCC antigen, CA 242,
+  // chromogranin (A), immunophenotyping, a leukaemia or lymphoma panel, free light chains. Beta-2 microglobulin is shown.
+  // The same written out, and more (Ola's fourth list): neuron-specific enolase, squamous cell carcinoma antigen,
+  // cytokeratin 19 fragment, free kappa or lambda (ratio, light chains), a leukaemia or lymphoma screen. Ola's fifth
+  // list: the kappa/lambda ratio, SPEP (serum protein electrophoresis) and immunofixation, the myeloma tests.
+  'he[^a-z0-9]*4', 'roma', 'nse', 'cyfra(?:[^a-z0-9]*21[^a-z0-9]*1)?', 'scc[^a-z0-9]*(?:antigen|ag)', 'ca[^a-z0-9]*242',
+  'chromogranin(?:[^a-z0-9]*a)?', 'immuno[^a-z0-9]*phenotyp[a-z]*', '(?:leuka?emia|lymphoma)[^a-z0-9]*(?:panels?|screen[a-z]*)',
+  'free[^a-z0-9]*light[^a-z0-9]*chains?', 'neurone?[^a-z0-9]*specific[^a-z0-9]*enolase',
+  'squamous[^a-z0-9]*cell[^a-z0-9]*carcinoma[^a-z0-9]*(?:antigen|ag)', 'cytokeratin[^a-z0-9]*19[^a-z0-9]*fragments?',
+  'free[^a-z0-9]*(?:kappa|lambda)', 'kappa[^a-z0-9]*lambda[^a-z0-9]*ratios?', 'spep', 'immuno[^a-z0-9]*fixation',
+  // HIV programme tests: PrEP labs, screening, monitoring or baseline (never "prep" alone, so "KOH prep" is shown); ART
+  // (baseline) monitoring or labs, and ART baseline (tests); HAART monitoring; PEP labs or baseline; HTS, VCT and PITC
+  // (HIV testing services, counselling and testing) as whole words. "ART baseline" alone, "HAART monitoring" and "PEP
+  // labs" are Ola's fifth list.
+  'prep[^a-z0-9]*(?:labs?|screen[a-z]*|monitoring|baseline)',
+  'art[^a-z0-9]*(?:(?:baseline[^a-z0-9]*)?(?:monitoring|labs?)|baseline(?:[^a-z0-9]*tests?)?)', 'haart[^a-z0-9]*monitoring',
+  'pep[^a-z0-9]*(?:labs?|baseline)',
+  'hts', 'vct', 'pitc',
+  // Relationship and assault tests: maternity (DNA) tests, sibling and kinship DNA tests, rape kit, forensic swabs. And,
+  // in tests and diagnoses (Ola's fourth list): sexual assault, abuse or violence ("Child sexual abuse"); rape, raped or
+  // rapes as whole words ("Grape juice" and "Rapeseed oil" are shown). SGBV and GBV are in the initialisms.
+  'maternity[^a-z0-9]*(?:dna(?:[^a-z0-9]*tests?)?|tests?)', 'sibling[^a-z0-9]*dna', 'dna[^a-z0-9]*(?:relationship|kinship)',
+  'kinship[^a-z0-9]*(?:dna|tests?|analysis)', 'sexual[^a-z0-9]*(?:assaults?|abuse|violence)', 'rape[^a-z0-9]*kits?', 'rape[sd]?',
+  'forensic[^a-z0-9]*swabs?',
+  // Ola's fifth list, in tests and diagnoses: sexual assaults, sexually assaulted or abused, an assault that is sexual
+  // ("Assault (sexual)"), indecent assault, defiled and defilement (defile...), sodomy (sodom...), unlawful carnal
+  // knowledge, incest, molestation (molest...), (sexual and) gender-based violence, intimate partner violence,
+  // domestic violence, a semen detection test; DSH (deliberate self-harm) and MDD (major depressive disorder) as
+  // plain initialisms.
+  'sexually[^a-z0-9]*(?:assaulted|abused)', 'assaults?[^a-z0-9]*sexual', 'indecent[^a-z0-9]*assaults?', 'defile[a-z]*', 'sodom[a-z]*',
+  'unlawful[^a-z0-9]*carnal[^a-z0-9]*knowledge', 'incest(?:uous)?', 'molest[a-z]*', 'gender[^a-z0-9]*based[^a-z0-9]*violence',
+  'intimate[^a-z0-9]*partner[^a-z0-9]*violence', 'domestic[^a-z0-9]*violence', 'semen[^a-z0-9]*detection', 'dsh', 'mdd',
+  // HIV in Hausa (kanjamau) and Yoruba (arun kogboogun, also kogbogun), in a test's name (Ola's list of 7 Dec 2026) and,
+  // since her call 3 for round 3 (#258, 8 Dec 2026), in a diagnosis's name too ("Kanjamau", "Cutar kanjamau",
+  // "Kògbóògùn"). With or without tone marks or other accents on any letter ("Kògbóògùn", "kogbóogun", "Kànjàmáù"),
+  // precomposed or typed apart (anyAccents, above; round 2). Kanjamau's k may also be Hausa's own hooked k, as Hausa
+  // spells the word ("ƙanjamau", "Cutar ƙanjamau"; U+0199 and its capital U+0198, both written out), or be set apart
+  // from the rest by any marks, as k' is typed for it without a Hausa keyboard ("K'anjamau", "Gwajin k'anjamau"; the
+  // review of round 2). Kogboogun may be split by spaces or hyphens between any two letters, as Yoruba is written in
+  // words ("Kò gbóògùn", "Kò-gbóògùn", "Kog boogun", "Arun kogbo ogun", "Arun ko gbo ogun"; Ola's call 4 for round 3):
+  // the three she named split it in three places. Its o's may be three, as the words are written whole ("Kò gbó oògùn",
+  // "does not hear medicine": gbó, then oògùn). Kanjamau is not split ("Kan jamau" is shown).
+  `[k${ACCENTED_FORMS.k}\u0198\u0199][^a-z0-9]*${anyAccents('anjamau')}`,
+  `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`,
+  // The initialisms above in every form ("H.I.V", "C.D.4", "H-I-V1", "V D R L"): initialismForm.
+  ...SENSITIVE_TEST_INITIALISMS.map(initialismForm),
+] as const;
+/*
+ * Initialisms read in test names only, each in every form as the test list's
+ * are (initialismForm): RVD and RVT (retroviral disease, retroviral test), HEI
+ * (HIV-exposed infant: "HEI PCR", "PCR (HEI)"), HBsAg however its letters are
+ * set apart ("H.B.s.Ag", "H B S Ag", "H.B.S.A.G") and HTC (HIV testing and
+ * counselling: "HTC", "H.T.C"). This list adds none of the five to the
+ * diagnosis pattern: RVD and HEI are hidden there already by the condition
+ * list, and RVT is also renal vein thrombosis. Ola's list of 7 Dec 2026 (#258,
+ * 7496653943). lab-api's copy makes the same forms from the same list.
+ */
+export const SENSITIVE_TEST_ONLY_INITIALISMS = ['rvd', 'rvt', 'hei', 'hbsag', 'htc'] as const;
+/*
+ * Test wording only. These join the test pattern after the list above but are
+ * never read in a diagnosis's name: SENSITIVE_CONDITION is built from
+ * SENSITIVE_TEST_FRAGMENTS and the condition list, not from these. So a
+ * patient's own "Sickle cell disease" is judged as before (it is shown), while
+ * the genotype tests are hidden. A pregnancy test is hidden by "preg" as a
+ * word ("Preg test"), by pregnan... and by its misspellings ("Pregancy",
+ * "Prenancy", "Pragnancy"), but "Pregnenolone" and "Pregabalin level" are
+ * shown; the condition list has 'pregnan[a-z]*' and the misspellings too. A
+ * medicine is never read with the test pattern, so "Pregabalin" as a
+ * prescription is judged by the medicine list alone.
+ */
+const SENSITIVE_TEST_ONLY_FRAGMENTS = [
+  // Pregnancy tests, and "Serum PT" or "Urine PT" (LAB-0027, and a urine pregnancy test). "PT" alone is shown: to every
+  // clinician it is prothrombin time ("PT/INR", "PT & APTT", "Clotting screen: PT, APTT"), though the national code
+  // list also gives it as another name of the urine pregnancy test, LAB-0080 (Ola's third list, #258, 27 Nov 2026).
+  // "preg", pregnan... and the misspellings are pregnancy words (SENSITIVE_PREGNANCY_FRAGMENTS, above), not read in a
+  // reference range.
+  ...PREGNANCY_TEST_WORDS, '(?:serum|urine)[^a-z0-9]*p[^a-z0-9]*t',
+  // The pregnancy test by name: "preg", pregnan... or a misspelling, then test ("Pregnancy test", "Preg test", "Urine
+  // pregnancy test", "Pregtest"). It is not a pregnancy word, so a reference range that names the test hides the result
+  // ("Pregnancy test: negative"; the review of round 3). The test pattern read these names already, but for "preg" run
+  // on into "test" ("Pregtest"), now hidden too.
+  '(?:preg(?:nan[a-z]*)?|pr[ae]g?n?[ae]n?cy[a-z]*)[^a-z0-9]*tests?',
+  // LAM alone, as a test name, is the urine TB LAM test of advanced HIV disease. In a diagnosis it means other things
+  // (the lactational amenorrhoea method of family planning), so it is a test word only. So is "Paps" alone ("PAPs"): in
+  // a diagnosis it can be primary antiphospholipid syndrome or the pulmonary artery pressures. "Pap" alone is in the
+  // shared list above (Ola's fifth list).
+  'lam', 'paps',
+  // Genotype tests: sickling or Sickledex (alone, or as a prep or test); a sickle cell test, screen or status; a
+  // solubility test with sickle or Hb S before it, up to five words apart ("Hemoglobin S [Presence] in Blood by
+  // Solubility test"), but not "Solubility test" alone; Hb typing, electrophoresis, variants, HPLC and pattern; a
+  // haemoglobinopathy screen or test.
+  'sickl(?:ing|edex)(?:[^a-z0-9]*(?:preps?|tests?))?', 'sickl[a-z]*[^a-z0-9]*(?:cell[^a-z0-9]*)?(?:tests?|screen[a-z]*|status)',
+  '(?:sickl[a-z]*|h(?:a?emoglobin|gb|b)[^a-z0-9]*s)(?:[^a-z0-9]+[a-z]+){0,5}[^a-z0-9]*solubility',
+  'hgb[^a-z0-9]*electrophoresis', 'hb[^a-z0-9]*typing', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:variants?|hplc|pattern)',
+  'ha?emoglobinopath[a-z]*[^a-z0-9]*(?:screen[a-z]*|tests?)',
+  // A dried blood spot (DBS), as a test name: the infant HIV test ("DBS PCR"). Written out too, as the national code
+  // list writes the specimen of that test, LAB-0045, its only "Dried blood spot" (review of 7 Dec 2026): a result on it
+  // is hidden whatever its name ("PCR" on a dried blood spot). A dried blood spot is also used for HIV viral load and the
+  // newborn sickle-cell screen, both hidden; a newborn screen for anything else on it is hidden too, the safe side.
+  'dbs(?:[^a-z0-9]*pcr)?', 'dried[^a-z0-9]*blood[^a-z0-9]*spots?',
+  // Mental health and drug tests by their test names (the condition list has its own words for the conditions):
+  // depression and anxiety screens, EPDS, HADS, a mental status exam; toxicology and urine drug screens, UDS, DOA,
+  // and a screen or test for one drug.
+  '(?:depression|anxiety)[^a-z0-9]*screen[a-z]*', 'epds', 'hads', 'mental[^a-z0-9]*status', 'tox(?:icology)?[^a-z0-9]*screen[a-z]*',
+  'urine[^a-z0-9]*tox(?:icology)?', 'uds', 'doas?',
+  '(?:cannabis|thc|opiates?|cocaine|amphetamines?|benzodiazepines?)[^a-z0-9]*(?:screen[a-z]*|tests?)',
+  // Psychiatric drug levels as test names (Ola's third list): a lithium level or assay, and clozapine (or a clozapine
+  // level). Lithium and clozapine as medicines are judged by the medicine list, which does not name them. Ola's fifth
+  // list: lithium only when a test word follows it, level, assay, concentration or moles, or serum or plasma ("Lithium
+  // (serum)", "Lithium [Moles/volume] in Serum or Plasma"), and a lithium carbonate level; and "Li level" and "Serum Li"
+  // as whole words. Serum, plasma or blood before lithium no longer counts: it read the lithium heparin tube as a
+  // lithium test ("Plasma (lithium heparin)", "Troponin I (plasma lithium heparin)"). So "Serum lithium" and "Lithium"
+  // alone are shown: misses Ola accepts.
+  'lithium[^a-z0-9]*(?:serum|plasma|levels?|assay|concentrations?|moles)', 'lithium[^a-z0-9]*carbonate[^a-z0-9]*levels?',
+  'li[^a-z0-9]*levels?', 'serum[^a-z0-9]*li', 'clozapine(?:[^a-z0-9]*levels?)?',
+  // Ola's list of 7 Dec 2026 (#258, 7496653943): names clinicians type for these tests that the list missed. They are
+  // test words only, so the diagnosis pattern (SENSITIVE_CONDITION) does not read them. (Since Ola's calls for round 3,
+  // kanjamau and kogboogun, with its split forms, and "Determined" before the kit's results and test words are in the
+  // shared list above, so a diagnosis reads those.) Each is a whole word, or
+  // words set apart by any marks or none, as above; none is a '[a-z]*' prefix, so "Review", "Archive", "Artery",
+  // "Arterial blood gas", "Retrograde pyelogram", "Serology", "Index finger X-ray" and "Partner's name" are shown.
+  // HIV. "Retro" alone ("Retro", "Retro status", "Retro (rapid)", "Retro +ve"); "Retrograde" is one word and is shown.
+  // Written apart from the next word, "Retro-orbital" is hidden too, a test name nobody types: the safe side.
+  'retro',
+  // Retroviral misspelt: "r", an "a" or "e" or not, an "r" or not, "t", then a vowel, an "r" and a vowel, each or not,
+  // then "v", up to four letters and an "l" ("Rertroviral", "Retroviarl", "Retrovial", "Retoviral", "Retrovral",
+  // "Retrvoiral", "Reteroviral", "Retriviral", "Rtroviral"); and retro VS ("Retro V.S.", "RetroVS", "Retro vs").
+  // "Retrovesical" (five letters between), "Retrieval" (two vowels after its "r"), "Revival" and "Rotaviral" (no "t"
+  // after the first letter or two) and "Retinol" (no "v") are shown.
+  'r[ae]?r?t[aeiou]?r?[aeiou]?v[a-z]{0,4}l', 'retro[^a-z0-9]*v[^a-z0-9]*s',
+  // RV (retroviral) before scr... (screen, screening, "scr", "scrn"), test or status ("RV screening", "R.V. status",
+  // "RV test", "RV scr"); RVD and RVT are in SENSITIVE_TEST_ONLY_INITIALISMS. "RV function" and "RV strain" (right
+  // ventricle) are shown.
+  'r[^a-z0-9]*v[^a-z0-9]*(?:scr[a-z]*|tests?|status)',
+  // Sero status and seroconversion, with any marks or none ("Serostatus", "Sero-status"); "Serology" alone is shown.
+  'sero[^a-z0-9]*status', 'sero[^a-z0-9]*conver[a-z]*',
+  // Early infant diagnosis (or "Dx"), infant PCR ("Exposed infant PCR") and DNA PCR, which in Nigerian lab practice is
+  // almost always the infant HIV test: a DNA PCR for something else is hidden too, the safe side. HEI is an initialism
+  // above.
+  'early[^a-z0-9]*infant[^a-z0-9]*(?:diagnos[a-z]*|dx)', 'infant[^a-z0-9]*pcr', 'dna[^a-z0-9]*pcr',
+  // PICT (provider-initiated counselling and testing) as a whole word, beside HTS, VCT and PITC; HTC is an initialism
+  // above ("HCT", haematocrit, is shown). The tie-breaker, the third test of the serial HIV algorithm.
+  'pict', 'tie[^a-z0-9]*breakers?',
+  // HAART labs, and the ART or HAART clinic, with labs after it or not ("ART clinic (labs)"); "Heart clinic" is shown.
+  // ARV, as clinics also call the same HIV service, before clinic (with labs or not), labs, monitoring or baseline
+  // ("ARV clinic", "ARV labs"; review of 7 Dec 2026). "ARV" alone is not a test name and is shown.
+  'haart[^a-z0-9]*labs?', '(?:haart|art)[^a-z0-9]*clinic(?:[^a-z0-9]*labs?)?',
+  'arvs?[^a-z0-9]*(?:clinic(?:[^a-z0-9]*labs?)?|labs?|monitoring|baseline)',
+  // Viral load misspelt or run together ("Viral lode", "Viraload", "Viral ld", "Viral lod", "Virol load"), and viral
+  // suppression. "Viral", "Virology" and "Viral culture" are shown: a "d" must end the second word.
+  'vir[ao]?l?[^a-z0-9]*lo?a?de?s?', 'viral[^a-z0-9]*suppress[a-z]*',
+  // p24 alone ("P24", "p-24"); a 24-hour test is shown ("P 24h urine": a letter follows). T cell and T-lymphocyte counts.
+  'p[^a-z0-9]*24', 't[^a-z0-9]*(?:cells?|lymphocytes?)[^a-z0-9]*counts?',
+  // Index testing (of an HIV-positive person's contacts; "Index case testing", "Index client testing"), couple and
+  // partner testing or tests.
+  'index[^a-z0-9]*(?:(?:case|client)s?[^a-z0-9]*)?testing', '(?:couples?|partners?)[^a-z0-9]*(?:testing|tests?)',
+  // Kanjamau and kogboogun, HIV in Hausa and Yoruba, are in the shared list above since Ola's call 3 for round 3.
+  // Hepatitis B: hepatitis misspelt with no "e" or an "a" for it ("Hpatitis B", "Hapatitis B"); HBsAg set apart is an
+  // initialism above.
+  'ha?patit[a-z]*',
+  // Pregnancy: quantitative hCG ("QhCG", "Q-hCG", "Q beta hCG"), the Gravindex kit, and "Urine for PT". "PT" alone
+  // stays shown (prothrombin time, Ola's accepted exemption).
+  'q[^a-z0-9]*(?:b|beta)?[^a-z0-9]*hcgs?', 'gravindex', 'urine[^a-z0-9]*for[^a-z0-9]*p[^a-z0-9]*t',
+  // Genotype: geno type set apart ("Geno-type", "Geno typing"); Hb gen; Hb type; Hb electrophoresis shortened ("Hb
+  // electro", "Hb E/P", "HbEP"); the Hb genotypes AS, AC, SS, SC and CC, run together or set apart ("Hb AS", "HbSC",
+  // "Hb S/C", "Hb A/S"), and the pairs AS/SS, AS/SC and SS/SC; sickle cell, with or without a test word; haemoglobin
+  // phenotype; chromosome analysis or studies (karyotype is in the shared list). "Hb A1c", "Hb A2", "Hb E", "Hb S"
+  // alone and "Electrophoresis" alone are shown: serum protein electrophoresis is not a genetic test. A diagnosis of
+  // sickle cell disease is shown as before (a test word only).
+  'geno[^a-z0-9]*typ[a-z]*', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*geno?', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*types?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:electro|e[^a-z0-9]*p)',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)', '(?:as|ss)[^a-z0-9]*(?:ss|sc)', 'sickle?[^a-z0-9]*cells?',
+  'h(?:a?emoglobin|gb|b)[^a-z0-9]*phenotyp[a-z]*', 'chromosom[a-z]*',
+  // Drug screens by the drug's name alone or with test after it: a drug test (or tests, testing), tramadol, codeine,
+  // opioid(s), marijuana (or marihuana), Indian hemp, toxicology, cotinine, an alcohol test or blood alcohol, Rohypnol,
+  // methamphetamine. A prescription of tramadol or codeine is judged by the medicine list, which does not name them.
+  'drugs?[^a-z0-9]*test[a-z]*', 'tramadol', 'codeine', 'opioids?', 'mari[jh]uana', 'indian[^a-z0-9]*hemp', 'toxicolog[a-z]*',
+  'cotinine', 'alcohol[^a-z0-9]*test[a-z]*', 'blood[^a-z0-9]*alcohol', 'rohypnol', 'methamphetamines?',
+  // An alcohol level (or "lvl"), and serum, plasma, urine or breath alcohol ("Alcohol level", "Serum alcohol", "Ethyl
+  // alcohol level"; Ola's call 4 for round 3); since the review of round 3, an alcohol assay, screen or concentration
+  // (or "conc.") too, as ethanol's test words. "Alcohol" alone, "Alcohol swab" and "Isopropyl alcohol" are shown, and so
+  // is alcohol with a specimen after it ("Alcohol (serum)", "Alcohol, blood"): read so, "Skin cleaned with alcohol;
+  // blood drawn" would hide a result, a value too common to pay for a name nobody reported.
+  'alcohol[^a-z0-9]*(?:levels?|lvls?|assays?|screen[a-z]*|conc(?:entrations?)?)', '(?:serum|plasma|urine|breath)[^a-z0-9]*alcohol',
+  // Ola's calls for round 2 (#258, 7496653943): the names the review of the list above left out. Hepatitis and genotype
+  // one letter out ("Epatitis B", "Hepaitis B", "Gentotype", "Genotpe"; oneLetterTypos, above): no ordinary word is one
+  // letter from either, so "Hepatic", "Heparin", "Phenotype" and "Gentamicin level" are shown ("Genetic counselling"
+  // was hidden already, by 'genetic[a-z]*').
+  oneLetterTypos('hepatitis'), `${oneLetterTypos('genotype')}s?`,
+  // PT before urine ("PT (urine)", "PT urine", "PT, urine"), the urine pregnancy test; "PT" alone, "PT/INR" and "PTH"
+  // are shown (prothrombin time, parathyroid hormone).
+  'p[^a-z0-9]*t[^a-z0-9]*urine',
+  // Electrophoresis before Hb ("Electrophoresis (Hb)", "Electrophoresis Hb"), of or for it ("Electrophoresis of
+  // haemoglobin", "Electrophoresis for Hb"), and Hb by or on electrophoresis ("Hb by electrophoresis"); protein
+  // electrophoresis and "HbA1c by electrophoresis" are shown.
+  'electrophoresis[^a-z0-9]*(?:(?:of|for)[^a-z0-9]*)?h(?:a?emoglobin|gb|b)', 'h(?:a?emoglobin|gb|b)[^a-z0-9]*(?:by|on)[^a-z0-9]*electrophoresis',
+  // HbS as a level, percentage or fraction ("HbS level", "Hb S %"), which reads HBs (hepatitis B surface antigen) too;
+  // "HbS" alone and "Hb level" are shown. Hb with marks between its two letters before a genotype ("H.b SS", "H.b AS",
+  // "H-b SC"), beside the genotypes above; since Ola's call 4 for round 3 the marks hold no space, so a verifier's
+  // initial before a degree ("Verified by H. BSc", "A.H. BSc") is not read as Hb SC, and "H b SS" is shown, as she
+  // accepted.
+  'h(?:a?emoglobin|gb|[^a-z0-9]*b)[^a-z0-9]*s[^a-z0-9]*(?:levels?|%|percent(?:age)?|quant[a-z]*|fractions?)',
+  'h[^a-z0-9 ]+b[^a-z0-9]*(?:a[^a-z0-9]*[sc]|s[^a-z0-9]*[sc]|cc)',
+  // Ethanol as a test: an ethanol level (or "lvl"), test, assay, screen or concentration (or "conc."), and serum, plasma,
+  // blood, urine or breath ethanol, the specimen before it or after it, and "S." for serum ("Ethanol level", "Serum
+  // ethanol", "Ethanol (serum)", "Ethanol, blood", "S. ethanol"; the review of round 2). EtOH is read the same way
+  // ("EtOH level", "Serum EtOH"; Ola's call 4 for round 3). "Methanol level", "Ethanol gelation test" and "Specimen in
+  // 70% ethanol" are shown, and so are "Ethanol" and "EtOH" alone, words of a fixative too ("Fixed in 95% EtOH").
+  '(?:ethanol|etoh)[^a-z0-9]*(?:levels?|lvls?|tests?|assays?|screen[a-z]*|conc[a-z]*|serum|plasma|blood|urine|breath)',
+  '(?:s|serum|plasma|blood|urine|breath)[^a-z0-9]*(?:ethanol|etoh)',
+  // The infant HIV PCR named by the baby or its age: "Baby PCR", "PCR for baby", "6-week PCR", "6 weeks PCR", "six-week
+  // PCR", "6 wk PCR", "PCR at 6 weeks"; and, from the review of round 2, babies and the possessive ("Baby's PCR", "Babys
+  // PCR", "PCR for babies", "Infant's PCR", "Infants PCR"), the sixth week ("6th week PCR") and the week first ("Week 6
+  // PCR"). "Baby FBC", "Baby's blood group", "PCR" alone, "6-week check" and "Week 6 FBC" are shown.
+  'bab(?:y|ie)s?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', 'pcr[^a-z0-9]*(?:for[^a-z0-9]*)?(?:the[^a-z0-9]*)?bab(?:y|ie)s?',
+  'infants?[^a-z0-9]*(?:s[^a-z0-9]*)?pcr', '(?:6|six)(?:th)?[^a-z0-9]*w(?:ee)?ks?[^a-z0-9]*pcr',
+  'w(?:ee)?ks?[^a-z0-9]*(?:6|six)[^a-z0-9]*pcr', 'pcr[^a-z0-9]*(?:at[^a-z0-9]*)?(?:6|six)[^a-z0-9]*w(?:ee)?ks?',
+  // The initialisms above in every form.
+  ...SENSITIVE_TEST_ONLY_INITIALISMS.map(initialismForm),
 ] as const;
 /*
  * LOINC codes of the same tests, matched when the code system is LOINC
@@ -98,53 +562,189 @@ export const LOINC_SYSTEM_SQL_PATTERN = '(loinc|(^|[^0-9.])2[.]16[.]840[.]1[.]11
 export const SENSITIVE_LOINC_SQL_LIST = SENSITIVE_LOINC_CODES.map(code => `'${code}'`).join(',');
 const CANCER_SITES = 'breast|prostate|cervix|cervical|cx|colon|rectum|rectal|colorectal|lung|liver|stomach|gastric|ovary|ovarian'
   + '|uterus|uterine|endometrium|endometrial|bladder|pancreas|pancreatic|oesophagus|esophagus|thyroid|kidney|renal|skin|bone|brain'
-  + '|testis|testicular|penis|penile|vulva|vulval|oral|tongue|larynx|nasopharynx|head and neck';
-const SENSITIVE_CONDITION_FRAGMENTS = [
+  + '|testis|testicular|penis|penile|vulva|vulval|oral|tongue|larynx|nasopharynx|head[^a-z0-9]*and[^a-z0-9]*neck';
+/**
+ * The initialisms of the condition list below, each also matched in every form, as the test list's are (initialismForm).
+ * PMTCT is in the test list's initialisms, which the condition pattern reads too. GUD (genital ulcer disease) and HEI
+ * (HIV-exposed infant) joined in Ola's third list (#258, 27 Nov 2026). Ola's fourth list took PID out: it is ambiguous,
+ * and a prolapsed intervertebral disc is a very common meaning ("Lumbar PID", "PID L4/L5"); pelvic inflammatory
+ * disease written out stays hidden. STI stays hidden (in the test list) although it can mean a soft tissue injury,
+ * because the sexually transmitted infection is the more stigmatized meaning. The fourth list added AHD, PCP, NGU and
+ * the pregnancy shorthand; the fifth list keeps those as plain initialisms only (the condition list below), so
+ * letters set apart are not read as them: "a pH of 7.1", "a PH" and "a HD" are shown. It took PROM out: in a
+ * diagnosis it is as often the passive range of motion ("Reduced PROM right shoulder", "AROM/PROM restricted").
+ */
+export const SENSITIVE_CONDITION_INITIALISMS = ['rvd', 'rvi', 'plwha', 'plhiv', 'anc', 'ptsd', 'ocd', 'adhd', 'gud', 'hei'] as const;
+/**
+ * The cancer sites "Ca" may be set apart from by any one to three marks ("Ca/Cx", "Ca.breast", "Ca (breast)", "Ca:
+ * prostate"). Renal, kidney, bone and liver are left out: there Ca is mostly calcium ("Ca/renal stones", "Low Ca,
+ * renal failure", "Ca/bone"; Ola's fifth list). With spaces or hyphens only, every site is read ("Ca renal").
+ */
+const CANCER_SITES_AFTER_MARKS = CANCER_SITES.split('|').filter(site => !['renal', 'kidney', 'bone', 'liver'].includes(site)).join('|');
+/*
+ * Where a condition's name has two or more words, any run of marks that are
+ * not letters or digits may set them apart, or none, as in the test list
+ * ("Self-harm", "Post/natal", "Genital/warts"). Two forms take narrower marks
+ * (Ola's third, fourth and fifth lists): "Ca" and a cancer site, and C
+ * section. So "Renal (Ca) stones" and "Grade C. Section 2" are shown.
+ */
+export const SENSITIVE_CONDITION_FRAGMENTS = [
   'cancers?', '[a-z]*carcinoma[a-z]*', 'malignan[a-z]*', 'neoplas[a-z]*', '[a-z]*lymphoma[a-z]*', 'leuka?emia[a-z]*', '[a-z]*sarcoma[a-z]*',
   'metasta[a-z]*', 'tumou?rs?', 'depress[a-z]*', 'schizo[a-z]*', 'bipolar', 'psychos[a-z]*', 'psychotic', 'suicid[a-z]*',
-  'self[ -]?harm', 'anxiety', 'substance', 'addict[a-z]*',
+  'self[^a-z0-9]*harm', 'anxiety', 'substance', 'addict[a-z]*',
   // The display text is checked whatever the code system, so each group SENSITIVE_ICD10 (and SENSITIVE_ICD11_GROUPS)
-  // hides by code is named here too. Pregnancy and its care (O, Z32-Z36):
-  'gestation[a-z]*', 'ante[ -]?natal', 'anc', 'post[ -]?natal', 'post[ -]?partum', 'puerper[a-z]*', 'obstetric[a-z]*',
-  '[a-z]*gravid[a-z]*', '[a-z]*para', 'miscarri[a-z]*', 'abortion[a-z]*', '(?:pre[ -]?)?eclamp[a-z]*',
-  'hyperemesis', 'placenta[a-z]*', 'hydatidiform', 'trimester', 'labou?r', 'ca?esarean', 'c[ -]?section',
+  // hides by code is named here too. Pregnancy and its care (O, Z32-Z36); 'pregnan[a-z]*' is here because the test
+  // list's pregnancy test names are for tests only:
+  'pregnan[a-z]*', 'gestation[a-z]*', 'ante[^a-z0-9]*natal', 'anc', 'post[^a-z0-9]*natal', 'post[^a-z0-9]*partum', 'puerper[a-z]*',
+  // Gravida and para name their prefixes ("Primigravida", "Grand multipara"), and a bare "Para" needs its number ("Para
+  // 2"), so "Para-aortic" and "Para ovarian cyst" are shown. Gravida-para shorthand: "G2P1", "G3 P2". The -parous
+  // words describe the woman, not a pregnancy, and are shown ("Uterine fibroids, nulliparous"; Ola's fifth list).
+  'obstetric[a-z]*', '(?:(?:grand[^a-z0-9]*)?multi|primi|nulli|secundi)?gravid[a-z]*',
+  '(?:(?:grand[^a-z0-9]*)?multi|primi|nulli|secundi)parae?', 'para[^a-z0-9]*[0-9]+', 'g[0-9]+[^a-z0-9]*p[0-9]+',
+  'miscarri[a-z]*', 'abortion[a-z]*', '(?:pre[^a-z0-9]*)?eclamp[a-z]*',
+  // C section takes one space, slash, dot or hyphen between, or none ("C-section", "C/Section", "C.Section", "Csection"),
+  // so "Grade C. Section 2" is shown. "C/S" alone is shown: it is also culture and sensitivity. Ola's fifth list:
+  // caesarean and its common misspellings (cesarean, caesarian, caeserean, ceaserean, ceasarean, cesarian), with or
+  // without section after; prev, previous, post, emergency or elective then CS, C/S, C.S or LSCS ("Previous CS", "Post
+  // C/S", "Emergency LSCS"); LSCS, EMCS and ELCS as plain initialisms (below).
+  'hyperemesis', 'placenta[a-z]*', 'hydatidiform', 'trimester', 'labou?r', 'c[ /.-]?section',
+  'c(?:a|e|ae|ea)s(?:a|e|ea|ae)r(?:ea|ia|ai|e|a|i)n(?:[^a-z0-9]*sections?)?',
+  '(?:prev|previous|post|emergency|elective)[^a-z0-9]*(?:c[ /.-]?s|lscs)',
+  // Pregnancy written in short (Ola's fourth list): stillbirth and breech. Ectopic only next to ruptured, unruptured or
+  // tubal ("Ruptured ectopic", "Ectopic (ruptured)"), or as an ectopic pregnancy (pregnan... above): alone it is as
+  // often a heartbeat or an organ out of place ("Ventricular ectopic", "Atrial ectopic", "Testis, ectopic"; Ola's fifth
+  // list).
+  'still[^a-z0-9]*births?', 'breech', '(?:(?:un)?ruptured|tubal)[^a-z0-9]*ectopic', 'ectopic[^a-z0-9]*(?:un)?ruptured',
+  // Pregnancy misspelt ("Pregancy", "Pregnency", "Prenancy", "Pragnancy"), as in the test-only list (Ola's third list).
+  'pr[ae]g?n?[ae]n?cy[a-z]*',
+  // Pregnancy written out (Ola's fifth list): intrauterine fetal death, antepartum and postpartum haemorrhage (also
+  // run together: postpartum alone is read above), oligohydramnios and polyhydramnios, malpresentation, transverse lie,
+  // cord prolapse, uterine rupture or a ruptured uterus, post-dates, chorioamnionitis, salpingitis, tubo-ovarian
+  // abscess, and (premature, prelabour or preterm prelabour) rupture of (the) membranes, or membrane.
+  'intra[^a-z0-9]*uterine[^a-z0-9]*fo?etal[^a-z0-9]*death', '(?:ante|post)[^a-z0-9]*partum[^a-z0-9]*ha?emorrhages?',
+  '(?:oligo|poly)[^a-z0-9]*hydramnios', 'mal[^a-z0-9]*presentations?', 'transverse[^a-z0-9]*lie', 'cord[^a-z0-9]*prolapse',
+  'uterine[^a-z0-9]*rupture', 'ruptured[^a-z0-9]*uterus', 'post[^a-z0-9]*dates', 'chorio[^a-z0-9]*amnionitis', 'salpingitis',
+  'tubo[^a-z0-9]*ovarian[^a-z0-9]*abscess(?:es)?',
+  '(?:(?:premature|prelabou?r|preterm(?:[^a-z0-9]*prelabou?r)?)[^a-z0-9]*)?rupture[^a-z0-9]*of[^a-z0-9]*(?:the[^a-z0-9]*)?membranes?',
+  // Pregnancy shorthand as plain initialisms only, the letters together (Ola's fifth list): PPROM, PPH, APH, PIH, GDM,
+  // IUFD, IUGR, HELLP, SVD (spontaneous vaginal delivery), VBAC, MSB and FSB (macerated and fresh stillbirth), ERPC,
+  // LSCS, EMCS and ELCS.
+  'pprom', 'pph', 'aph', 'pih', 'gdm', 'iufd', 'iugr', 'hellp', 'svd', 'vbac', 'msb', 'fsb', 'erpc', 'lscs', 'emcs', 'elcs',
   // Neoplasms (C, D00-D09) named without "cancer" or "carcinoma":
   'hepatoma', 'melanoma[a-z]*', 'myeloma[a-z]*', '[a-z]*blastoma[a-z]*', 'glioma[a-z]*', 'astrocytoma[a-z]*', 'seminoma[a-z]*',
-  'mesothelioma[a-z]*', 'hodgkin[a-z]*', 'myelodysplas[a-z]*', 'kaposi[a-z]*', 'in[ -]situ',
+  'mesothelioma[a-z]*', 'hodgkin[a-z]*', 'myelodysplas[a-z]*', 'kaposi[a-z]*', 'in[^a-z0-9]*situ',
   // Mental and behavioural disorders (F):
-  'mental', 'ptsd', 'post[ -]?traumatic', 'obsessive', 'ocd', 'compulsive', 'panic', 'phobi[a-z]*', 'mania', 'manic', 'hypomani[a-z]*',
-  'adhd', 'autis[a-z]*', 'dementia', 'personality', 'anorexia[ -]nervosa', 'bulimi[a-z]*', 'eating[ -]disorders?',
+  'mental', 'ptsd', 'post[^a-z0-9]*traumatic', 'obsessive', 'ocd', 'compulsive', 'panic', 'phobi[a-z]*', 'mania', 'manic', 'hypomani[a-z]*',
+  'adhd', 'autis[a-z]*', 'dementia', 'personality', 'anorexia[^a-z0-9]*nervosa', 'bulimi[a-z]*', 'eating[^a-z0-9]*disorders?',
   'alcoholi[a-z]*', 'dependence', 'withdrawal', 'intoxication', 'delirium', 'neurosis', 'neurotic', 'catatoni[a-z]*',
-  '(?:alcohol|drug|opioid|opiate|heroin|cannabis|cocaine|amphetamine|benzodiazepine)[ -]+(?:use|abuse|misuse)',
+  '(?:alcohol|drug|opioid|opiate|heroin|cannabis|cocaine|amphetamine|benzodiazepine)[^a-z0-9]*(?:use|abuse|misuse)',
   // Sexually transmitted infections (A50-A64) named without the infection's own word:
-  'genital[ -]?warts?', 'condylom[a-z]*', 'anogenital', 'chancroid', 'lymphogranuloma', 'donovanosis', 'granuloma[ -]inguinale',
-  // Shorthand: retroviral disease or infection, people living with HIV, PMTCT.
-  'rvd', 'rvi', 'plwha', 'plhiv', 'pmtct',
-  // "Ca breast", "Ca. of the cervix", "breast Ca": cancer of a named site.
-  `ca\\.?(?:[ -]+of(?:[ -]+the)?)?[ -]+(?:${CANCER_SITES})`, `(?:${CANCER_SITES})[ -]+ca`,
+  'genital[^a-z0-9]*warts?', 'condylom[a-z]*', 'anogenital', 'chancroid', 'lymphogranuloma', 'donovanosis',
+  'granuloma[^a-z0-9]*inguinale',
+  // The syndromes of STI care, and STI written out (Ola's third list): sexually transmitted infection or disease,
+  // urethral discharge, genital ulcer (disease), vaginal discharge syndrome, pelvic inflammatory disease and lower
+  // abdominal pain syndrome. GUD is in the initialisms above.
+  'sexually[^a-z0-9]*transmitted[^a-z0-9]*(?:infections?|diseases?)', 'urethral[^a-z0-9]*discharge',
+  'genital[^a-z0-9]*ulcers?(?:[^a-z0-9]*diseases?)?', 'vaginal[^a-z0-9]*discharge[^a-z0-9]*syndromes?',
+  'pelvic[^a-z0-9]*inflammatory[^a-z0-9]*diseases?',
+  'lower[^a-z0-9]*abdominal[^a-z0-9]*pain[^a-z0-9]*syndromes?',
+  // Ola's fourth list: inguinal bubo, scrotal swelling syndrome, urethritis and cervicitis; NGU as a plain initialism.
+  // The fifth list: a bubo or buboes alone, penile discharge, genital sores.
+  'inguinal[^a-z0-9]*bubo(?:e?s)?', 'bubo(?:e?s)?', 'scrotal[^a-z0-9]*swelling[^a-z0-9]*syndromes?', 'urethritis', 'cervicitis', 'ngu',
+  'penile[^a-z0-9]*discharge', 'genital[^a-z0-9]*sores?',
+  // Advanced HIV disease (Ola's fourth list): cryptococcal (or crypto) meningitis, Pneumocystis (pneumonia). The fifth
+  // list: every cryptococc... word, WHO (clinical) stage 3 or 4 (or III, IV); AHD, PCP and PJP as plain initialisms.
+  'crypto(?:coccal)?[^a-z0-9]*meningitis', 'cryptococc[a-z]*', 'pneumocystis', 'ahd', 'pcp', 'pjp',
+  'who[^a-z0-9]*(?:clinical[^a-z0-9]*)?stage[^a-z0-9]*(?:3|4|iii|iv)',
+  // Shorthand: retroviral disease or infection, people living with HIV (PLWH as a plain initialism, Ola's fifth list;
+  // PMTCT is in the test list), and retro or retroviral then positive, pos, reactive, +ve or ve ("Retro +ve",
+  // "Retroviral pos"), or a plus sign alone ("Retro +", fifth list). An HIV-exposed infant is hidden by its HIV, and
+  // HEI is in the initialisms above.
+  'rvd', 'rvi', 'plwha', 'plhiv', 'plwh', 'retro[^a-z0-9]*(?:viral[^a-z0-9]*)?(?:positive|pos|reactive|[+]?ve)',
+  'retro[^a-z0-9]*(?:viral[^a-z0-9]*)?[+]',
+  // "Ca breast", "Ca. of the cervix", "breast Ca": cancer of a named site. Between "Ca" and the site: spaces or hyphens
+  // (a dot after "Ca" too), or one to three other marks for the sites where Ca is not calcium (above).
+  `ca[.]?(?:[ -]+of(?:[ -]+the)?)?[ -]+(?:${CANCER_SITES})`, `ca[^a-z0-9]{1,3}(?:${CANCER_SITES_AFTER_MARKS})`,
+  `(?:${CANCER_SITES})[ -]+ca`,
+  // The condition list's own initialisms in every form ("R.V.D.", "R-V-D", "P-T-S-D"), made as the test list's are.
+  ...SENSITIVE_CONDITION_INITIALISMS.map(initialismForm),
 ] as const;
-const SENSITIVE_MEDICINE_FRAGMENTS = [
+export const SENSITIVE_MEDICINE_FRAGMENTS = [
   'tenofovir', 'lamivudine', 'emtricitabine', 'dolutegravir', 'efavirenz', 'nevirapine', 'zidovudine', 'abacavir',
   'lopinavir', 'atazanavir', 'darunavir', 'ritonavir', 'raltegravir', 'rilpivirine', 'cabotegravir', 'tld', 'tle',
   'arvs?', 'antiretrovir[a-z]*', 'haart', 'art',
   // Component abbreviations as regimens are written ("TDF/3TC/DTG", "AZT/3TC/NVP"), and brand names.
   'tdf', 'taf', '3tc', 'ftc', 'dtg', 'efv', 'nvp', 'azt', 'zdv', 'abc', 'lpv', 'atv', 'drv', 'ral', 'rpv',
   'truvada', 'atripla', 'kaletra', 'aluvia', 'combivir', 'triomune', 'duovir[a-z]*',
+  // Ola's third list (#258, 27 Nov 2026): the other antiretrovirals, and the antivirals for hepatitis B and C.
+  // Ribavirin is not listed: in Nigeria it is also the treatment for Lassa fever.
+  'didanosine', 'stavudine', 'indinavir', 'nelfinavir', 'saquinavir', 'fosamprenavir', 'tipranavir', 'etravirine', 'doravirine',
+  'maraviroc', 'enfuvirtide', 'bictegravir', 'elvitegravir', 'islatravir', 'lenacapavir',
+  'entecavir', 'adefovir', 'telbivudine',
+  'sofosbuvir', 'daclatasvir', 'ledipasvir', 'velpatasvir', 'voxilaprevir', 'glecaprevir', 'pibrentasvir', 'elbasvir', 'grazoprevir',
+  'simeprevir',
+  // The HIV prophylaxis tablet of isoniazid, pyridoxine, sulfamethoxazole and trimethoprim (Q-TIB): isoniazid and
+  // sulfamethoxazole (or co-trimoxazole) in one name, either first, with at most eight words between ("Isoniazid 300 mg
+  // + pyridoxine 25 mg + sulfamethoxazole 800 mg + trimethoprim 160 mg"). Isoniazid alone (TB) and co-trimoxazole
+  // alone (infections) are shown.
+  'isoniazid(?:[^a-z0-9]+[a-z0-9]+){0,8}[^a-z0-9]+(?:sul(?:f|ph)amethoxazole|co[^a-z0-9]*trimoxazole)',
+  '(?:sul(?:f|ph)amethoxazole|co[^a-z0-9]*trimoxazole)(?:[^a-z0-9]+[a-z0-9]+){0,8}[^a-z0-9]+isoniazid',
+  'q[^a-z0-9]*tib',
+  // Ola's fourth list (#258, 27 Nov 2026). Ravidasvir (hepatitis C); the children's tablets pDTG and pALD; INH and CTX
+  // (or co-trimoxazole, or Septrin: Ola's fifth list) joined by +, /, & or "and", either first, with at most three
+  // words between for a dose ("INH 300 mg + CTX 960 mg"). The marks around each word and joiner are at most three, so a
+  // long run of marks cannot make the check slow. Isoniazid alone and co-trimoxazole alone are still shown, and so are
+  // TL, IPT, TPT, 3HP and cotrimoxazole prophylaxis.
+  'ravidasvir', 'pdtg', 'pald',
+  'inh(?:[^a-z0-9]{1,3}[a-z0-9]+){0,3}(?:[^a-z0-9]{0,3}[+/&][^a-z0-9]{0,3}|[^a-z0-9]{1,3}and[^a-z0-9]{1,3})(?:ctx|co[^a-z0-9]*trimoxazole|septrin)',
+  '(?:ctx|co[^a-z0-9]*trimoxazole|septrin)(?:[^a-z0-9]{1,3}[a-z0-9]+){0,3}(?:[^a-z0-9]{0,3}[+/&][^a-z0-9]{0,3}|[^a-z0-9]{1,3}and[^a-z0-9]{1,3})inh',
+  // Peginterferon only as alfa or alpha, for hepatitis B and C (Ola's fifth list): pegylated or peg interferon alfa
+  // (2a or 2b), Pegasys, PegIntron, Peg-IFN. "Peginterferon beta-1a", for multiple sclerosis, is shown, and so is
+  // "Peginterferon" alone.
+  'peg[^a-z0-9]*(?:ylated[^a-z0-9]*)?interferon[^a-z0-9]*(?:alf?pha|alfa)(?:[^a-z0-9]*2[ab])?', 'pegasys', 'peg[^a-z0-9]*intron',
+  'peg[^a-z0-9]*ifn',
+  // PrEP only as oral PrEP, PrEP then TDF, FTC or HIV, pre-exposure prophylaxis, and HIV PEP (kit) (Ola's fifth list).
+  // "Prep" alone is as often a bowel, skin or iron preparation ("Klean-Prep", "Skin prep", "Prep H"), so it is shown.
+  'oral[^a-z0-9]*prep', 'prep[^a-z0-9]*(?:tdf|ftc|hiv)', 'pre[^a-z0-9]*exposure[^a-z0-9]*prophylaxis', 'hiv[^a-z0-9]*pep(?:[^a-z0-9]*kit)?',
+  // Brand names of antiretrovirals and hepatitis B and C antivirals; dapivirine (the vaginal ring); the hepatitis C
+  // pairs Sof/Dac and Sof/Vel. The brands from Complera to Yeztugo, dapivirine and the pairs are Ola's fifth list.
+  'biktarvy', 'dovato', 'triumeq', 'tivicay', 'viread', 'descovy', 'epivir', 'ziagen', 'odefsey', 'genvoya', 'stribild', 'symtuza',
+  'juluca', 'cabenuva', 'apretude', 'epclusa', 'harvoni', 'sovaldi', 'maviret', 'mavyret', 'zepatier', 'vosevi', 'baraclude',
+  'vemlidy',
+  'complera', 'eviplera', 'isentress', 'prezista', 'reyataz', 'edurant', 'sustiva', 'stocrin', 'viramune', 'retrovir', 'kivexa',
+  'epzicom', 'trizivir', 'sunlenca', 'yeztugo',
+  'dapivirine', 'sof[^a-z0-9]*(?:dac|vel)',
 ] as const;
 /** ICD-10: HIV (B20-B24, Z21, R75), viral hepatitis (B15-B19), STIs (A50-A64), neoplasms (C, D00-D09), mental health (F), pregnancy (O, Z32-Z36). */
 const SENSITIVE_ICD10 = /^(?:B2[0-4]|Z21|R75|B1[5-9]|A5\d|A6[0-4]|C\d\d|D0\d|F\d\d|O\d\d|Z3[2-6])/i;
 
 const jsPattern = (fragments: readonly string[]) => new RegExp(`(?<![a-z0-9])(?:${fragments.join('|')})(?![a-z0-9])`, 'i');
 /** The PostgreSQL ARE form of the sensitive test list, for `!~*` in patient-only SQL. */
-export const SENSITIVE_TEST_SQL_PATTERN = `(^|[^a-z0-9])(?:${SENSITIVE_TEST_FRAGMENTS.join('|')})($|[^a-z0-9])`;
-const SENSITIVE_TEST = jsPattern(SENSITIVE_TEST_FRAGMENTS);
+export const SENSITIVE_TEST_SQL_PATTERN =
+  `(^|[^a-z0-9])(?:${[...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS].join('|')})($|[^a-z0-9])`;
+const SENSITIVE_TEST = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS]);
+const PREGNANCY_WORDS = new Set<string>(SENSITIVE_PREGNANCY_FRAGMENTS);
+const SENSITIVE_RANGE_FRAGMENTS = [...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_TEST_ONLY_FRAGMENTS].filter(fragment => !PREGNANCY_WORDS.has(fragment));
+/**
+ * The test list without its pregnancy words (SENSITIVE_PREGNANCY_FRAGMENTS), in the same order, for a lab result's
+ * reference range: in patient-only SQL (lab-api's PATIENT_SELF_LAB_QUERY) and in the second layer below. Ola's call 2
+ * for round 3 (#258, 8 Dec 2026). lab-api builds the same string from the same fragments; both query specs pin it.
+ */
+export const SENSITIVE_RANGE_SQL_PATTERN = `(^|[^a-z0-9])(?:${SENSITIVE_RANGE_FRAGMENTS.join('|')})($|[^a-z0-9])`;
+const SENSITIVE_RANGE = jsPattern(SENSITIVE_RANGE_FRAGMENTS);
 const SENSITIVE_CONDITION = jsPattern([...SENSITIVE_TEST_FRAGMENTS, ...SENSITIVE_CONDITION_FRAGMENTS]);
 const SENSITIVE_MEDICINE = jsPattern(SENSITIVE_MEDICINE_FRAGMENTS);
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const LOINC_CODES = new Set<string>(SENSITIVE_LOINC_CODES);
 const LOINC_SYSTEM = new RegExp(LOINC_SYSTEM_SQL_PATTERN, 'i');
+/**
+ * A facility's own item (0165): code system HID-FACILITY and the item's id, a UUID that means nothing. Only its name
+ * can hide it, as lab-api's copy checks names only; a UUID's letter groups ("cd4a") are not read as a test's name.
+ */
+const FACILITY_ITEM_CODE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function isSensitiveTest(name: unknown, code?: unknown, codeSystem?: unknown): boolean {
-  return SENSITIVE_TEST.test(text(name)) || SENSITIVE_TEST.test(text(code))
+  const facilityItemCode = text(codeSystem).trim().toUpperCase() === 'HID-FACILITY' && FACILITY_ITEM_CODE.test(text(code).trim());
+  return SENSITIVE_TEST.test(text(name)) || (!facilityItemCode && SENSITIVE_TEST.test(text(code)))
     || (LOINC_SYSTEM.test(text(codeSystem).trim()) && LOINC_CODES.has(text(code).trim()));
 }
 
@@ -267,10 +867,37 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
     || icd11Stems(code).some(stem => SENSITIVE_ICD11_GROUPS.some(group => inGroup(stem, group)));
 }
 
+/**
+ * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
+ * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient's
+ * record chat (both patient queries and this second layer) until 0179's "Discussed with the patient" mark is live,
+ * since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0179 is where this
+ * rule is to be relaxed. The two patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not
+ * null; lab-api: t.code is not null). Nothing else gives a request or a requested test a null or blank code (both were
+ * NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
+ * nothing a patient sees today is hidden by it. A blank or missing code counts as none here, the safe side; the SQL
+ * keeps a blank code, which no writer can store (ehr-api trims it, and lab-api's column refuses it), so the two agree
+ * on every row that can exist. A routed order still shows its test name on the patient's Sent orders card (another
+ * read, not the chat), which Ola accepted on #258.
+ */
+const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
+
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
+  if ((record.kind === 'lab_result' || record.kind === 'investigation') && withoutCode(f)) return true;
   switch (record.kind) {
-    case 'lab_result': case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
+    // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
+    // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
+    // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
+    // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
+    // the same results out. A request carries none of these. The whole test list is read in the value, specimen and
+    // unit, so a few ordinary words hide a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb
+    // AS): the safe side, which Ola kept. The reference range is read without the pregnancy words since her call 2 for
+    // round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
+    // g/dL") no longer hides the result; a range with HIV, hepatitis or any other word of the list still does.
+    case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
+      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange));
+    case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
       || isSensitiveDiagnosisCode(f.code, f.codeSystem);
