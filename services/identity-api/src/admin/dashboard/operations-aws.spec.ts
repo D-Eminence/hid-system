@@ -20,7 +20,7 @@ describe('OperationsAwsClients timeouts', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address() as AddressInfo;
     Object.assign(process.env, { AWS_ENDPOINT_URL: `http://127.0.0.1:${port}`, AWS_REGION: 'eu-west-1',
-      AWS_ACCESS_KEY_ID: 'AKIAFICTIONAL0000000', AWS_SECRET_ACCESS_KEY: 'fictional-secret-key-for-a-local-endpoint',
+      AWS_ACCESS_KEY_ID: 'fictional-access-key-id', AWS_SECRET_ACCESS_KEY: 'fictional-secret-key-for-a-local-endpoint',
       AWS_EC2_METADATA_DISABLED: 'true' });
     for (const name of ['AWS_PROFILE', 'AWS_SESSION_TOKEN', 'AWS_ENDPOINT_URL_S3', 'AWS_ENDPOINT_URL_STS']) delete process.env[name];
   });
