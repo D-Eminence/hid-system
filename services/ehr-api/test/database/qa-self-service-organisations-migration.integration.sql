@@ -28,19 +28,21 @@
 --      grants, the two tables' triggers, the columns, the application checks
 --      and the open CAC index, the members table's policy, row-level
 --      security, triggers and privileges, the QA tenant's shape (the admin's
---      membership ended at one QA facility, a role revoked, an organisation
---      renamed), a QA organisation already self-service, an id or a CAC and
---      product pair taken, an invitation at a QA facility, and, superuser
+--      membership ended or on a migration hold at one QA facility, a role
+--      revoked or of another kind, an organisation renamed), a QA
+--      organisation already self-service, an id or a CAC and product pair
+--      taken, an invitation at a QA facility, and, superuser
 --      only, another owner, an applier that cannot SET ROLE to the owner, and
 --      an applier that inherits it and may (which applies, the functions owned
 --      by the members table's owner);
---   4. 0216 applies: without the QA tenant (no application or audit row) and
---      with it (identity.sealed_qa_install() in the transaction): the three
---      rows and three audit rows exactly, each organisation reviewed with its
---      type and product, not on probation, QA Laboratory's and QA Pharmacy's
---      order destination answers unchanged, the locks equal the declared
---      set; near-complete states are not "already applied"; a second
---      sealed_qa_install() inserts nothing;
+--   4. 0216 applies: without the QA tenant (no application or audit row), also
+--      where QA Hospital's rows exist but are not sealed (the schema part
+--      only), and with it (identity.sealed_qa_install() in the transaction):
+--      the three rows and three audit rows exactly, each organisation
+--      reviewed with its type and product, not on probation, QA Laboratory's
+--      and QA Pharmacy's order destination answers unchanged, the locks equal
+--      the declared set; near-complete states are not "already applied"; a
+--      second sealed_qa_install() inserts nothing;
 --   5. behaviour, with Identity's runtime role in each context (as the
 --      applier when it cannot take that role) and staff invitations on: the
 --      QA admin at each QA facility reads the Staff page (reviewed, not on
@@ -49,11 +51,16 @@
 --      new account, and the acceptance creates a sealed QA account at the QA
 --      facility (with the seal trigger dropped the same acceptance is refused
 --      42501 SEALED_QA_MEMBERSHIP_REFUSED: the seal is what admits it, and it
---      comes first); a non-owner-domain address is refused 22023
---      STAFF_INVITATION_EMAIL_NOT_ALLOWED and nothing is written, an
---      owner-domain address in any case and with blanks is invited, and a
---      changed invitee address is refused too; an outside address that
---      slipped past the rule is not sealed on acceptance; a real login cannot join
+--      comes first); a non-owner-domain address (outside, a look-alike,
+--      another domain ending in the owner's name, a subdomain, a local part
+--      the helper refuses) is refused 22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED
+--      and nothing is written, an owner-domain address in any case and with
+--      blanks, or with a plus, is invited, and a changed invitee address or
+--      an invitation moved to a QA facility is refused too; an outside address
+--      that slipped past the rule is not sealed on acceptance; the seal's
+--      conditions one at a time, by direct inserts at QA Hospital (an account
+--      that meets every one is sealed and joins; with any one broken nothing
+--      is sealed and G2q refuses it); a real login cannot join
 --      (existing real staff on the owner's domain, signed in; a dormant real
 --      staff account, accountless) and stays unsealed; a QA login (ehr@)
 --      cannot join a real facility; outreach@ (dormant QA) joins QA
@@ -65,8 +72,11 @@
 --      0170's three counts are the same after a QA acceptance and a real
 --      acceptance moves active memberships by one;
 --   6. the callers: the two trigger functions executable by no role but
---      their owner, no runtime privilege on identity.sealed_qa_members, the
---      list's ACL unchanged, a staff session refused the list.
+--      their owner, and (read against literals) plpgsql, volatile, SECURITY
+--      DEFINER with search_path pg_catalog, pg_temp, owned by the members
+--      table's owner with EXECUTE for it alone; no runtime privilege on
+--      identity.sealed_qa_members, the list's ACL unchanged, a staff session
+--      refused the list.
 -- Fictional data only; ids start e216; real people's addresses end
 -- .invalid; the QA addresses are the owner's domain.
 set plpgsql.variable_conflict = error;
@@ -377,6 +387,17 @@ update auth.accounts set status = 'deleted' where id = pg_temp.qa('account', 6);
 :run0216
 rollback to savepoint s3t;
 select pg_temp.expect('3k the QA admin''s account deleted: refused', pg_temp.refused('tenant'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+update identity.staff_facility_memberships set migration_hold_reason = 'Suite holds the QA admin''s membership'
+ where id = pg_temp.qa('membership', 62);
+:run0216
+rollback to savepoint s3t;
+select pg_temp.expect('3k2 the QA admin''s membership at QA Laboratory on a migration hold: refused',
+  pg_temp.refused('tenant'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+update auth.account_roles set role_code = 'doctor' where id = pg_temp.qa('membership', 63);
+:run0216
+rollback to savepoint s3t;
+select pg_temp.expect('3k3 the QA admin''s role row at QA Pharmacy of another role: refused', pg_temp.refused('tenant'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- An id, or a CAC and product pair, held by another application.
 insert into identity.organization_applications (id, product_code, organization_type, cac_registration_number,
@@ -795,6 +816,21 @@ rollback to savepoint s4n;
 select pg_temp.expect('4g all of 0216 with the invitation trigger disabled: not in the reviewed state',
   pg_temp.refused('reviewed'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint s4;
+-- QA Hospital's organisation and facility rows without the QA tenant (no member row): the tenant is not installed,
+-- so the schema part applies and no application or audit row is written.
+insert into identity.organizations (id, name, slug)
+values (pg_temp.qa('organization', 1), 'QA Hospital', 'qaorgs-suite-unsealed-qa-hospital');
+insert into identity.facilities (id, organization_id, name, code, timezone, active, lifecycle_status)
+values (pg_temp.qa('facility', 1), pg_temp.qa('organization', 1), 'QA Hospital', 'QAORGS-UNSEALED', 'Africa/Lagos',
+  true, 'verified');
+:run0216
+select pg_temp.expect('4g2 QA Hospital''s rows present but not sealed: the schema part applies, no application or audit row',
+  'applied | functions after, triggers both, list after | false | 0 | 0',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0216() || ' | '
+  || identity.sealed_qa_facility(pg_temp.qa('facility', 1))::text || ' | '
+  || (select count(*)::text from identity.organization_applications where id::text like 'c0a00007-%-00000000001_')
+  || ' | ' || (select count(*)::text from audit.events where correlation_id = 'qa-self-service-organisations'));
+rollback to savepoint s4;
 
 -- With the QA tenant (0123's install, as its suite calls it). QA Laboratory's and QA Pharmacy's order destination
 -- answers are read before and after.
@@ -1141,6 +1177,10 @@ select pg_temp.as_qa_admin(1, 'qaorgs-invite-2');
 select pg_temp.try($q$select pg_temp.invite(2, 'someone@example.invalid')$q$) as answer_outside \gset
 select pg_temp.try($q$select pg_temp.invite(3, 'someone@healthidentitydirectory.com.example.invalid')$q$)
        as answer_lookalike \gset
+select pg_temp.try($q$select pg_temp.invite(14, 'someone@nothealthidentitydirectory.com')$q$) as answer_suffix \gset
+select pg_temp.try($q$select pg_temp.invite(15, 'someone@mail.healthidentitydirectory.com')$q$) as answer_subdomain \gset
+select pg_temp.try($q$select pg_temp.invite(16, 'a!b@healthidentitydirectory.com')$q$) as answer_local_part \gset
+select pg_temp.try($q$select pg_temp.invite(17, 'qa5+x@healthidentitydirectory.com')$q$) as answer_plus \gset
 select pg_temp.as_qa_admin(2, 'qaorgs-invite-4');
 select pg_temp.try($q$select pg_temp.invite(4, '  QA5.Mixed@HealthIdentityDirectory.COM ')$q$) as answer_mixed \gset
 reset role;
@@ -1151,6 +1191,19 @@ select pg_temp.expect('5g a QA facility invites an address outside the owner''s 
   || (select count(*)::text from identity.staff_invitation_sends where invitee_email = 'someone@example.invalid'));
 select pg_temp.expect('5h a look-alike domain is refused too', '22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED',
   :'answer_lookalike');
+select pg_temp.expect('5h2 another domain ending in the owner''s name, a subdomain and a local part the helper refuses: each refused, nothing written',
+  '22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED | 22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED | '
+  || '22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED | 0 | 0',
+  :'answer_suffix' || ' | ' || :'answer_subdomain' || ' | ' || :'answer_local_part' || ' | '
+  || (select count(*)::text from identity.staff_invitations
+       where invitee_email in ('someone@nothealthidentitydirectory.com', 'someone@mail.healthidentitydirectory.com',
+                               'a!b@healthidentitydirectory.com')) || ' | '
+  || (select count(*)::text from identity.staff_invitation_sends
+       where invitee_email in ('someone@nothealthidentitydirectory.com', 'someone@mail.healthidentitydirectory.com',
+                               'a!b@healthidentitydirectory.com')));
+select pg_temp.expect('5h3 a plus-address on the owner''s domain is invited',
+  'ok | qa5+x@healthidentitydirectory.com',
+  :'answer_plus' || ' | ' || (select invitee_email from identity.staff_invitations where id = pg_temp.uid('0097', 17)));
 select pg_temp.expect('5i an owner-domain address in capitals and with blanks is invited, stored lower case',
   'ok | qa5.mixed@healthidentitydirectory.com',
   :'answer_mixed' || ' | ' || (select invitee_email from identity.staff_invitations where id = pg_temp.uid('0097', 4)));
@@ -1164,6 +1217,20 @@ select pg_temp.expect('5k with the guard disabled, G10q refuses the changed addr
   '22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED',
   pg_temp.try($q$update identity.staff_invitations set invitee_email = 'someone@example.invalid'
                  where id = pg_temp.uid('0097', 4)$q$));
+insert into identity.staff_invitations (id, organization_id, facility_id, invited_by_account_id,
+  invited_by_membership_id, invitee_name, invitee_email, role_code, attestation_version, attested_at,
+  link_token_hmac, email_code_hmac, key_version, last_sent_at, last_send_id, expires_at, idempotency_key,
+  request_sha256, correlation_id)
+values (pg_temp.uid('0097', 30), pg_temp.uid('0003', 1), pg_temp.uid('0004', 1), pg_temp.uid('0001', 11),
+  pg_temp.uid('0006', 11), 'Real Invitee', 'someone@example.invalid', 'receptionist', 'facility-staff-attestation-v1',
+  clock_timestamp(), pg_temp.hmac('link-30'), pg_temp.hmac('code-30'), 'v1', clock_timestamp(), pg_temp.uid('0096', 30),
+  clock_timestamp() + interval '7 days', 'qaorgs-suite-key-000030', pg_temp.hmac('request-30'), 'qaorgs-suite-move');
+select pg_temp.expect('5k1 with the guard disabled, G10q refuses a real facility''s outside invitation moved to QA Hospital',
+  '22023 STAFF_INVITATION_EMAIL_NOT_ALLOWED',
+  pg_temp.try($q$update identity.staff_invitations set organization_id = pg_temp.qa('organization', 1),
+                   facility_id = pg_temp.qa('facility', 1), invited_by_account_id = pg_temp.qa('account', 6),
+                   invited_by_membership_id = pg_temp.qa('membership', 61)
+                 where id = pg_temp.uid('0097', 30)$q$));
 rollback to savepoint s5;
 -- Defence in depth: with the invitation rule disabled, an address outside the owner's domain reaches acceptance; its
 -- new account is not sealed, so G2q refuses it.
@@ -1180,6 +1247,96 @@ reset role;
 rollback to savepoint s5;
 select pg_temp.expect('5k2 an outside address that slipped past the invitation rule: its new account is not sealed, G2q refuses',
   'open ready new, prepare ready new | refused 42501 SEALED_QA_MEMBERSHIP_REFUSED', :'outsider_answer');
+-- The seal's conditions one at a time, by direct inserts at QA Hospital as the applier. Probe k makes its own account
+-- (subject staff-invitation:<its id>, active), its staff record with the same email, and a pending QA Hospital
+-- invitation for that owner-domain address and the receptionist role with an acceptance for a new account under way
+-- (session case new, a live session, no accepted account); it has no membership, patient record or role. Then one
+-- condition is broken (or none, the control) and its receptionist membership at QA Hospital is inserted. The answer:
+-- joined or the refusal, and whether a member row for the account exists afterwards.
+create function pg_temp.seal_probe(k integer, variant text) returns text language plpgsql as $f$
+declare
+  probe_account constant uuid := pg_temp.uid('0001', 200 + k);
+  probe_staff constant uuid := pg_temp.uid('0005', 200 + k);
+  address constant text := 'qa5.seal' || k || '@healthidentitydirectory.com';
+  membership_role constant text := case variant when 'role_differs' then 'cashier' else 'receptionist' end;
+  outcome text;
+begin
+  insert into auth.accounts (id, subject, email, display_name, status)
+  values (probe_account, case variant when 'subject' then 'synthetic:qaorgs:seal-' || k
+                                      else 'staff-invitation:' || probe_account end,
+          address, 'Seal Probe', case variant when 'locked' then 'locked' else 'active' end);
+  insert into identity.staff (id, account_id, full_name, email, verification_status, default_role, active)
+  values (probe_staff, probe_account, 'Seal Probe',
+          case variant when 'staff_email' then 'qa5.other' || k || '@healthidentitydirectory.com' else address end,
+          'verified', 'receptionist', true);
+  insert into identity.staff_invitations (id, organization_id, facility_id, invited_by_account_id,
+    invited_by_membership_id, invitee_name, invitee_email, role_code, attestation_version, attested_at,
+    link_token_hmac, email_code_hmac, key_version, last_sent_at, last_send_id, expires_at, idempotency_key,
+    request_sha256, correlation_id, session_hmac, session_expires_at, session_account_case, session_account_id,
+    session_account_row_version, session_account_token_version)
+  values (pg_temp.uid('0097', 200 + k), pg_temp.qa('organization', 1), pg_temp.qa('facility', 1),
+    pg_temp.qa('account', 6), pg_temp.qa('membership', 61), 'Seal Probe', address, 'receptionist',
+    'facility-staff-attestation-v1', clock_timestamp(), pg_temp.hmac('seal-link-' || k),
+    pg_temp.hmac('seal-code-' || k), 'v1', clock_timestamp(), pg_temp.uid('0096', 200 + k),
+    clock_timestamp() + interval '7 days', 'qaorgs-seal-key-' || lpad(k::text, 6, '0'),
+    pg_temp.hmac('seal-request-' || k), 'qaorgs-seal-' || k, pg_temp.hmac('seal-session-' || k),
+    clock_timestamp() + case variant when 'expired_session' then interval '-1 minute' else interval '1 hour' end,
+    case variant when 'dormant_case' then 'dormant_staff' else 'new' end,
+    case variant when 'dormant_case' then probe_account end, case variant when 'dormant_case' then 1 end,
+    case variant when 'dormant_case' then 1 end);
+  if variant = 'had_membership' then
+    insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+      membership_role, app_role, is_primary, active)
+    values (pg_temp.uid('0006', 300 + k), probe_staff, probe_account, pg_temp.uid('0003', 1), pg_temp.uid('0004', 1),
+      'receptionist', 'receptionist', true, false);
+  elsif variant = 'patient_record' then
+    insert into identity.patients (id, account_id, hid_code, first_name, last_name, full_name, gender, dob, status)
+    values (pg_temp.uid('0009', 200 + k), probe_account, 'HID-E2SEAL', 'Seal', 'Probe', 'Seal Probe', 'female',
+      '1990-01-01', 'active');
+  elsif variant = 'role_row' then
+    insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason)
+    values (pg_temp.uid('0002', 200 + k), probe_account, 'platform_super_admin', 'platform', 'Qaorgs seal probe role');
+  end if;
+  begin
+    insert into identity.staff_facility_memberships (id, staff_id, account_id, organization_id, facility_id,
+      membership_role, app_role, is_primary, active)
+    values (pg_temp.uid('0006', 200 + k),
+      case variant when 'other_staff' then pg_temp.uid('0005', 11) else probe_staff end, probe_account,
+      pg_temp.qa('organization', 1), pg_temp.qa('facility', 1), membership_role, membership_role, true, true);
+    outcome := 'joined';
+  exception when others then
+    outcome := sqlstate || ' ' || sqlerrm;
+  end;
+  return outcome || ', sealed ' || exists (select 1 from identity.sealed_qa_members member
+                                             where member.member_id = probe_account);
+end
+$f$;
+savepoint s5p;
+do $$
+declare probe record;
+begin
+  for probe in
+    select listed.k, listed.variant, listed.label from (values
+      (1, 'control', 'an account that meets every condition joins QA Hospital and is sealed'),
+      (2, 'subject', 'made another way (not an invitation''s subject)'),
+      (3, 'locked', 'not active (locked)'),
+      (4, 'dormant_case', 'the acceptance under way is for a dormant account'),
+      (5, 'expired_session', 'the acceptance session had lapsed'),
+      (6, 'had_membership', 'it already has a membership (ended, at a real facility)'),
+      (7, 'patient_record', 'it has a patient record'),
+      (8, 'role_row', 'it has a role row (platform)'),
+      (9, 'staff_email', 'its staff record has another email'),
+      (10, 'role_differs', 'the membership''s role is not the invitation''s'),
+      (11, 'other_staff', 'the membership names another account''s staff record')) listed(k, variant, label)
+    order by listed.k
+  loop
+    perform pg_temp.expect('5k3 ' || chr(96 + probe.k) || ' the seal: ' || probe.label
+        || case when probe.k = 1 then '' else ': refused by G2q, no member row' end,
+      case when probe.k = 1 then 'joined, sealed true' else '42501 SEALED_QA_MEMBERSHIP_REFUSED, sealed false' end,
+      pg_temp.seal_probe(probe.k, probe.variant));
+  end loop;
+end $$;
+rollback to savepoint s5p;
 \if :qo_as_runtime
 set local role hid_identity_api_runtime;
 \endif
@@ -1348,6 +1505,17 @@ select pg_temp.expect('6a the two G10q functions: EXECUTE for their owner only, 
                        'identity.staff_memberships_invited_sealed_qa()'::regprocedure)
       and role_row.oid <> proc.proowner and not role_row.rolsuper
       and has_function_privilege(role_row.oid, proc.oid, 'EXECUTE')));
+select pg_temp.expect('6a2 the two G10q functions: plpgsql, volatile, SECURITY DEFINER, search_path pg_catalog, pg_temp, owned by the members table''s owner, EXECUTE for it alone',
+  (select format('identity.staff_invitations_sealed_qa() plpgsql v true {"search_path=pg_catalog, pg_temp"} %1$s '
+                 || '{%1$s=X/%1$s}; identity.staff_memberships_invited_sealed_qa() plpgsql v true '
+                 || '{"search_path=pg_catalog, pg_temp"} %1$s {%1$s=X/%1$s}', relation.relowner::regrole::text)
+     from pg_class relation where relation.oid = 'identity.sealed_qa_members'::regclass),
+  (select string_agg(concat_ws(' ', proc.oid::regprocedure::text, language_row.lanname, proc.provolatile::text,
+            proc.prosecdef::text, coalesce(proc.proconfig::text, 'none'), proc.proowner::regrole::text,
+            coalesce(proc.proacl::text, 'none')), '; ' order by proc.oid::regprocedure::text)
+     from pg_proc proc join pg_language language_row on language_row.oid = proc.prolang
+    where proc.oid in ('identity.staff_invitations_sealed_qa()'::regprocedure,
+                       'identity.staff_memberships_invited_sealed_qa()'::regprocedure)));
 select pg_temp.expect('6b no runtime reads or writes identity.sealed_qa_members', '0',
   (select count(*)::text from pg_roles runtime
     where runtime.rolname ~ '^hid_' and not runtime.rolsuper
