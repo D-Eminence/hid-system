@@ -18,8 +18,10 @@
 --      and nothing is applied;
 --   2. a second run answers "0174: already applied" (55000);
 --   3. 0174 taken away for this transaction (its rows, role and audit rows;
---      the fence, the seven functions and the two checks back to 0001-0153's
---      text, each checked by md5 or text): the half states (the role alone,
+--      the fence, the seven functions and the two checks back to release K's
+--      text, the state 0174 meets live: 0115's fence, and 0157's role
+--      functions and checks with cashier and billing_officer; each checked by
+--      md5 or text): the half states (the role alone,
 --      the fence's rule alone, an audit row alone) and the preconditions (a
 --      changed fence, its search_path, its trigger disabled, a fifth trigger,
 --      a changed role function, one granted to PUBLIC or WITH GRANT OPTION,
@@ -31,7 +33,7 @@
 --      a function but not the role check, or licensed in a no-licence list,
 --      a changed organization_staff_kinds) refuse, nothing applied; a
 --      licensed other lane's role named by the role check alone is accepted;
---   4. 0174 applies on 0001-0153's bodies within its declared locks, holding
+--   4. 0174 applies on release K's bodies within its declared locks, holding
 --      every one of them: the role with exactly the volunteer's three codes,
 --      no other role row changed, the fence and the seven functions as the
 --      migrated database had them (md5) with owner, ACL, SECURITY DEFINER
@@ -39,11 +41,12 @@
 --      system actor; everything but one piece (an audit row, the fence's
 --      rule, a role row, a role function, the role check) is not "already
 --      applied"; and answers "already applied" again;
---   5. on BILL-1's 0162 versions (cashier and billing_officer appended,
---      in/not in for the front desk; simulated here as 0162 makes them) and
---      with DEN-1's 0194 dentist after doctor (their roles active, as those
---      files add them), 0174 applies, keeps every other lane's role and
+--   5. with DEN-1's 0194 dentist after doctor on 0157's text (simulated here
+--      as 0194 makes it, the role active; cashier and billing_officer are
+--      live since 0157), 0174 applies, keeps every other lane's role and
 --      appends the community health worker last.
+-- 0174's own messages still say "0001-0153": its tolerance reads release K's
+-- billing roles as another lane's.
 -- Synthetic values only.
 set plpgsql.variable_conflict = error;
 
@@ -263,7 +266,7 @@ $$;
 
 -- 3. 0174 taken away for this transaction: its rows and role, its audit rows (triggers off: the audit log is
 -- append-only), the fence's rule, the seven functions' insertions (the post-check's reverse replacement) and the two
--- checks as 0086 made them.
+-- checks as 0157 made them (release K, live).
 -- The fence's rule taken out (the fence as 0115 made it).
 create function pg_temp.drop0174_fence() returns void language plpgsql as $$
 declare
@@ -305,21 +308,23 @@ begin
   alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
   alter table identity.staff_invitations drop constraint staff_invitations_licence_ck;
   alter table identity.staff_invitations add constraint staff_invitations_role_code_check
-    check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist'));
+    check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'));
   alter table identity.staff_invitations add constraint staff_invitations_licence_ck
-    check ((role_code = 'receptionist' and licence_body is null and licence_number is null)
-        or (role_code <> 'receptionist' and licence_body = identity.staff_role_licence_body(role_code)
+    check ((role_code in ('receptionist', 'cashier', 'billing_officer') and licence_body is null
+            and licence_number is null)
+        or (role_code not in ('receptionist', 'cashier', 'billing_officer')
+            and licence_body = identity.staff_role_licence_body(role_code)
             and identity.licence_number_valid(licence_number)));
 end
 $$;
 select pg_temp.drop0174();
-select pg_temp.expect('3a the state before 0174: 0001-0153''s bodies (0115, 0086, 0139) and checks again',
+select pg_temp.expect('3a the state before 0174: release K''s bodies (0115''s fence, 0157''s role functions) and 0157''s checks again',
   '0 role, 0 role rows, 0 audit rows, 0 functions, 0 checks|'
-  || '2dbe44af75ad22dbb737a1f57f3849e8,b6f4068712d97284fd95d169e3bde0cf,a19f57eb883418bc352d7a5b0fdab991,'
-  || 'b4e714b7c1c3ab2ac402a1ae1e675882,1ca56a2cdd0231341d9f3b48441b2074,8da5860b2edbd3ee7205e4473b30fbc7,'
-  || 'e12a01443fad2b903f22533153810b0f,9d326012bf28739a62cef768b613f181|'
-  || 'CHECK ((((role_code = ''receptionist''::text) AND (licence_body IS NULL) AND (licence_number IS NULL)) OR ((role_code <> ''receptionist''::text) AND (licence_body = identity.staff_role_licence_body(role_code)) AND identity.licence_number_valid(licence_number)))) | '
-  || 'CHECK ((role_code = ANY (ARRAY[''doctor''::text, ''nurse''::text, ''lab''::text, ''pharmacist''::text, ''receptionist''::text])))',
+  || '2dbe44af75ad22dbb737a1f57f3849e8,d43c8b94981d500263462d0ae2664b8a,877683d94b2d2c3e0726577220e24016,'
+  || '692051178a30671c722b4cc7e99de451,e06820432c71323c5a5d15b982734bc9,b526657aeb92bc20a6286c4e2a70ed08,'
+  || '149336ed451e6388243e2b75849c87ee,9af4f13a831710c79a323be88b779fc0|'
+  || 'CHECK ((((role_code = ANY (ARRAY[''receptionist''::text, ''cashier''::text, ''billing_officer''::text])) AND (licence_body IS NULL) AND (licence_number IS NULL)) OR ((role_code <> ALL (ARRAY[''receptionist''::text, ''cashier''::text, ''billing_officer''::text])) AND (licence_body = identity.staff_role_licence_body(role_code)) AND identity.licence_number_valid(licence_number)))) | '
+  || 'CHECK ((role_code = ANY (ARRAY[''doctor''::text, ''nurse''::text, ''lab''::text, ''pharmacist''::text, ''receptionist''::text, ''cashier''::text, ''billing_officer''::text])))',
   pg_temp.made0174() || '|' || pg_temp.bodies() || '|' || pg_temp.checks());
 select pg_temp.expect('3b the functions'' owner, ACL, SECURITY DEFINER, volatility and settings are as the runner left them',
   :'settings_applied', pg_temp.settings());
@@ -384,7 +389,7 @@ select pg_temp.expect('3d the role alone: not in the reviewed state, nothing app
 do $$
 begin
   execute replace(pg_get_functiondef('identity.remove_facility_staff_role(uuid,bigint,text,text)'::regprocedure),
-    $r$'receptionist')$r$, $r$'receptionist', 'community_health_worker')$r$);
+    $r$'billing_officer')$r$, $r$'billing_officer', 'community_health_worker')$r$);
 end $$;
 :run0174
 rollback to savepoint s209;
@@ -437,7 +442,7 @@ select pg_temp.expect('3j the volunteer''s codes changed: refused',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
 alter table identity.staff_invitations add constraint staff_invitations_role_code_check
-  check (role_code in ('doctor', 'nurse', 'pharmacist', 'receptionist'));
+  check (role_code in ('doctor', 'nurse', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'));
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3k a role check without a role of 0001-0153: refused',
@@ -445,8 +450,10 @@ select pg_temp.expect('3k a role check without a role of 0001-0153: refused',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 alter table identity.staff_invitations drop constraint staff_invitations_licence_ck;
 alter table identity.staff_invitations add constraint staff_invitations_licence_ck
-  check ((role_code in ('receptionist', 'nurse') and licence_body is null and licence_number is null)
-      or (role_code not in ('receptionist') and licence_body = identity.staff_role_licence_body(role_code)
+  check ((role_code in ('receptionist', 'cashier', 'billing_officer', 'nurse') and licence_body is null
+          and licence_number is null)
+      or (role_code not in ('receptionist', 'cashier', 'billing_officer')
+          and licence_body = identity.staff_role_licence_body(role_code)
           and identity.licence_number_valid(licence_number)));
 :run0174
 rollback to savepoint s209;
@@ -502,38 +509,38 @@ select pg_temp.expect('3t identity.staff_invitations owned by another role: refu
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
 alter table identity.staff_invitations add constraint staff_invitations_role_code_check
-  check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist') or role_code is null);
+  check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer')
+         or role_code is null);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3u a role check that also lets a null role in: refused', pg_temp.refused('role check'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-insert into auth.roles (code, description) values ('cashier', 'Synthetic other lane''s role');
-select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier']);
-select pg_temp.set_licence_check(array['cashier', 'receptionist']);
+select pg_temp.set_licence_check(array['cashier', 'receptionist', 'billing_officer']);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3v a licence check whose no-licence list starts with another role: refused',
   pg_temp.refused('licence check'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- Other lanes' roles are bounded: never a licensed role without a licence, a role of 0001-0153, a privileged role,
 -- or a role that is not there.
-select pg_temp.set_licence_check(array['receptionist', 'doctor']);
+select pg_temp.set_licence_check(array['receptionist', 'cashier', 'billing_officer', 'doctor']);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3w a licence check that lets a doctor in without a licence: refused',
   pg_temp.refused('licence check'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-insert into auth.roles (code, description) values ('cashier', 'Synthetic other lane''s role');
-select pg_temp.set_licence_check(array['receptionist', 'cashier']);
+insert into auth.roles (code, description) values ('radiographer', 'Synthetic other lane''s role');
+select pg_temp.set_licence_check(array['receptionist', 'cashier', 'billing_officer', 'radiographer']);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3wa a licence check naming an unlicensed role the role check does not: refused',
   pg_temp.refused('licence check'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'admin']);
+select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier',
+  'billing_officer', 'admin']);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3x a role check that makes admin invitable: refused', pg_temp.refused('lane roles', 'admin'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'platform_auditor',
-  'radiographer']);
+select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier',
+  'billing_officer', 'platform_auditor', 'radiographer']);
 insert into auth.roles (code, description) values ('platform_auditor', 'Synthetic privileged role');
 :run0174
 rollback to savepoint s209;
@@ -541,14 +548,15 @@ select pg_temp.expect('3y a role check naming a platform role and a role that do
   pg_temp.refused('lane roles', 'platform_auditor, radiographer'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 insert into auth.roles (code, description) values ('dentist', 'Synthetic other lane''s role');
-select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'dentist']);
+select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier',
+  'billing_officer', 'dentist']);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3z a role check naming dentist after the front desk (its place is after doctor): refused',
   pg_temp.refused('lane roles', 'dentist'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-insert into auth.roles (code, description) values ('cashier', 'Synthetic other lane''s role');
+insert into auth.roles (code, description) values ('radiographer', 'Synthetic other lane''s role');
 select pg_temp.edit_function('identity.remove_facility_staff_role(uuid,bigint,text,text)',
-  $r$'receptionist')$r$, $r$'receptionist', 'cashier')$r$);
+  $r$'billing_officer')$r$, $r$'billing_officer', 'radiographer')$r$);
 :run0174
 rollback to savepoint s209;
 select pg_temp.expect('3za a role function appending a role the role check does not name: refused',
@@ -564,18 +572,20 @@ select pg_temp.expect('3zb a role function naming dentist after doctor while the
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- A licensed other lane's role (named by the role check, active, with a licence body) in a no-licence list.
 insert into auth.roles (code, description) values ('radiographer', 'Synthetic licensed other lane''s role');
-select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'radiographer']);
+select pg_temp.set_role_check(array['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier',
+  'billing_officer', 'radiographer']);
 select pg_temp.edit_function('identity.staff_role_licence_body(text)', $r$    when 'pharmacist' then 'PCN'$r$,
   E'    when ''pharmacist'' then ''PCN''\n    when ''radiographer'' then ''RRBN''');
 savepoint s209_licensed;
 select pg_temp.edit_function('identity.staff_invitation_fields_valid(text,text,text,text,text,text)',
-  $r$= 'receptionist'$r$, $r$in ('receptionist', 'radiographer')$r$);
+  $r$(target_role in ('receptionist', 'cashier', 'billing_officer')$r$,
+  $r$(target_role in ('receptionist', 'cashier', 'billing_officer', 'radiographer')$r$);
 :run0174
 rollback to savepoint s209_licensed;
 select pg_temp.expect('3zc a role function giving a licensed role no licence: refused',
   pg_temp.refused('functions', 'identity.staff_invitation_fields_valid(text,text,text,text,text,text)'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-select pg_temp.set_licence_check(array['receptionist', 'radiographer']);
+select pg_temp.set_licence_check(array['receptionist', 'cashier', 'billing_officer', 'radiographer']);
 :run0174
 rollback to savepoint s209_licensed;
 select pg_temp.expect('3zd a licence check giving a licensed role no licence: refused',
@@ -588,7 +598,7 @@ rollback to savepoint s209;
 select pg_temp.expect('3n nothing of 0174 is left after the refusals',
   '0 role, 0 role rows, 0 audit rows, 0 functions, 0 checks', pg_temp.made0174());
 
--- 4. On 0001-0153's bodies, measuring the locks.
+-- 4. On release K's bodies, measuring the locks.
 delete from locks_seen;
 select pg_temp.record_locks('before');
 :run0174
@@ -625,8 +635,8 @@ select pg_temp.expect('4e the fence''s after-md5 and its trigger', '0ae11f8897fd
 select pg_temp.expect('4f the two checks are what the runner left, validated', :'checks_applied' || '|2',
   pg_temp.checks() || '|' || (select count(*) from pg_constraint where conrelid = 'identity.staff_invitations'::regclass
     and conname in ('staff_invitations_role_code_check', 'staff_invitations_licence_ck') and convalidated));
-select pg_temp.expect('4g the staff vocabulary: last at hospitals and clinics; never at laboratories or pharmacies',
-  '{doctor,nurse,lab,pharmacist,receptionist,community_health_worker}|{doctor,nurse,lab,pharmacist,receptionist,community_health_worker}|{doctor,nurse,lab,pharmacist,receptionist,community_health_worker}|{lab,receptionist}|{pharmacist,receptionist}|{lab,receptionist}|{}|null',
+select pg_temp.expect('4g the staff vocabulary: last at hospitals and clinics, after 0157''s billing roles; never at laboratories or pharmacies',
+  '{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}|{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}|{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}|{lab,receptionist,cashier}|{pharmacist,receptionist,cashier}|{lab,receptionist,cashier}|{}|null',
   identity.staff_invitable_roles('hospital', null)::text || '|' || identity.staff_invitable_roles('clinic', 'ehr')::text
   || '|' || identity.staff_invitable_roles('other', 'migrate')::text
   || '|' || identity.staff_invitable_roles('laboratory', null)::text
@@ -634,11 +644,15 @@ select pg_temp.expect('4g the staff vocabulary: last at hospitals and clinics; n
   || '|' || identity.staff_invitable_roles('other', 'laboratory')::text
   || '|' || identity.staff_invitable_roles('other', 'outreach')::text
   || '|' || coalesce(identity.staff_role_licence_body('community_health_worker'), 'null'));
-select pg_temp.expect('4h the front desk''s and the community health worker''s invitation fields are valid without a licence; with one (or a number alone), not',
-  'true|true|false|false|false',
+select pg_temp.expect('4h the front desk''s, the billing roles'' and the community health worker''s invitation fields are valid without a licence; with one (or a number alone), not',
+  'true|true|true|true|false|false|false',
   identity.staff_invitation_fields_valid('Efe Fieldworker', 'efe@example.invalid', 'community_health_worker', null,
     null, 'facility-staff-attestation-v1')::text
   || '|' || identity.staff_invitation_fields_valid('Efe Fieldworker', 'efe@example.invalid', 'receptionist', null,
+    null, 'facility-staff-attestation-v1')::text
+  || '|' || identity.staff_invitation_fields_valid('Efe Fieldworker', 'efe@example.invalid', 'cashier', null,
+    null, 'facility-staff-attestation-v1')::text
+  || '|' || identity.staff_invitation_fields_valid('Efe Fieldworker', 'efe@example.invalid', 'billing_officer', null,
     null, 'facility-staff-attestation-v1')::text
   || '|' || identity.staff_invitation_fields_valid('Efe Fieldworker', 'efe@example.invalid', 'community_health_worker',
     'MDCN', 'MDCN/1', 'facility-staff-attestation-v1')::text
@@ -688,7 +702,7 @@ select pg_temp.expect('4jd all of 0174 but one role function: not in the reviewe
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
 alter table identity.staff_invitations add constraint staff_invitations_role_code_check
-  check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist'));
+  check (role_code in ('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'));
 :run0174
 rollback to savepoint near_applied;
 select pg_temp.expect('4je all of 0174 but the role check: not in the reviewed state',
@@ -699,61 +713,34 @@ select pg_temp.expect('4j and answers already applied again', '55000 0174: alrea
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint s209;
 
--- 5. On BILL-1's 0162 versions (cashier and billing_officer appended to the lists, "in"/"not in" for the front desk,
--- the two at hospitals and cashier at laboratories and pharmacies, both checks), as 0162 makes them, with DEN-1's
--- 0194 dentist after doctor in the role lists and the role check; their roles as those files add them (active).
-insert into auth.roles (code, description) values
-  ('cashier', 'Synthetic: Billing''s cashier (0162)'), ('billing_officer', 'Synthetic: Billing''s billing officer (0162)'),
-  ('dentist', 'Synthetic: Dental''s dentist (0194)');
+-- 5. With DEN-1's 0194 dentist after doctor, simulated on release K's text as 0194 makes it: dentist after doctor
+-- in the role lists, the invitable list and the role check, its role active. Cashier and billing_officer are live
+-- since 0157 (appended to the lists, "in"/"not in" for the front desk, both at hospitals and cashier at laboratories
+-- and pharmacies), so they are not added here, and the in and not in lists are left as 0157 made them.
+insert into auth.roles (code, description) values ('dentist', 'Synthetic: Dental''s dentist (0194)');
 do $$
 declare
   signature text;
   source text;
 begin
-  foreach signature in array (pg_temp.changed_functions())[3:] loop
+  foreach signature in array (pg_temp.changed_functions())[2:] loop
     source := pg_get_functiondef(signature::regprocedure);
-    source := replace(source, $r$('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist')$r$,
+    source := replace(source, $r$('doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer')$r$,
       $r$('doctor', 'dentist', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer')$r$);
-    source := replace(source, $r$= 'receptionist'$r$, $r$in ('receptionist', 'cashier', 'billing_officer')$r$);
-    source := replace(source, $r$<> 'receptionist'$r$, $r$not in ('receptionist', 'cashier', 'billing_officer')$r$);
+    source := replace(source, $r$['doctor', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer']$r$,
+      $r$['doctor', 'dentist', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer']$r$);
     execute source;
   end loop;
-  -- 0162's own text of the invitable roles (its B5), with 0194's dentist.
-  create or replace function identity.staff_invitable_roles(target_organization_type text, target_product_code text)
-  returns text[]
-  language sql immutable parallel safe
-  set search_path = pg_catalog, pg_temp
-  as $invitable$
-  select case
-    when target_organization_type in ('hospital', 'clinic')
-      or (target_organization_type = 'other' and target_product_code in ('ehr', 'migrate'))
-      then array['doctor', 'dentist', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer']
-    when target_organization_type = 'laboratory'
-      or (target_organization_type = 'other' and target_product_code = 'laboratory')
-      then array['lab', 'receptionist', 'cashier']
-    when target_organization_type = 'pharmacy'
-      or (target_organization_type = 'other' and target_product_code = 'pharmacy')
-      then array['pharmacist', 'receptionist', 'cashier']
-    else array[]::text[]
-  end
-$invitable$;
 end $$;
 alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
-alter table identity.staff_invitations drop constraint staff_invitations_licence_ck;
 alter table identity.staff_invitations add constraint staff_invitations_role_code_check
   check (role_code in ('doctor', 'dentist', 'nurse', 'lab', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'));
-alter table identity.staff_invitations add constraint staff_invitations_licence_ck
-  check ((role_code in ('receptionist', 'cashier', 'billing_officer') and licence_body is null
-          and licence_number is null)
-      or (role_code not in ('receptionist', 'cashier', 'billing_officer')
-          and licence_body = identity.staff_role_licence_body(role_code)
-          and identity.licence_number_valid(licence_number)));
-select pg_temp.expect('5a the other lanes'' versions are in place (simulated): 0162''s licence check, byte for byte',
+select pg_temp.expect('5a the licence check is 0157''s, byte for byte (live; 0194 leaves it)',
   'CHECK ((((role_code = ANY (ARRAY[''receptionist''::text, ''cashier''::text, ''billing_officer''::text])) AND (licence_body IS NULL) AND (licence_number IS NULL)) OR ((role_code <> ALL (ARRAY[''receptionist''::text, ''cashier''::text, ''billing_officer''::text])) AND (licence_body = identity.staff_role_licence_body(role_code)) AND identity.licence_number_valid(licence_number))))',
   (select pg_get_constraintdef(oid) from pg_constraint where conrelid = 'identity.staff_invitations'::regclass
      and conname = 'staff_invitations_licence_ck'));
 :run0174
-select pg_temp.expect('5b 0174 applies after 0162 and 0194 and keeps their roles',
+select pg_temp.expect('5b 0174 applies after 0157 and 0194 and keeps their roles',
   'applied | {doctor,dentist,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}|{lab,receptionist,cashier}|{pharmacist,receptionist,cashier}',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | '
   || identity.staff_invitable_roles('hospital', 'ehr')::text || '|' || identity.staff_invitable_roles('laboratory', 'ehr')::text

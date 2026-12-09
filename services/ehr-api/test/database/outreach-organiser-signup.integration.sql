@@ -503,6 +503,21 @@ select pg_temp.owner_case('5m turning the front desk role at the hospital into c
 -- Kinds that contain hospital (or clinic) are enough: not every kind need be one.
 select pg_temp.owner_case('5n community_health_worker at a hospital-and-laboratory organisation is allowed', 'ok',
   pg_temp.chw_grant('0e030000-0000-4000-8000-000000000017', '0e000000-0000-4000-8000-000000000018'));
+-- The fence also fires on UPDATE OF revoked_at, facility_id and membership_id: a grant made active again, or moved,
+-- meets the same rule (Ola's N1 on #351).
+select pg_temp.owner_case('5o un-revoking a community_health_worker row at a laboratory is refused',
+  'P0001: COMMUNITY_HEALTH_WORKER_ONLY_AT_HOSPITAL',
+  replace(pg_temp.chw_grant('0e030000-0000-4000-8000-000000000011', '0e000000-0000-4000-8000-000000000012', true),
+    'values (gen_random_uuid(),', $s$values ('0e040000-0000-4000-8000-000000000020',$s$)
+  || $s$; update auth.account_roles set revoked_at = null, revoked_by = null, revocation_reason = null
+      where id = '0e040000-0000-4000-8000-000000000020'$s$);
+select pg_temp.owner_case('5p moving a community_health_worker row from the hospital to a laboratory is refused',
+  'P0001: COMMUNITY_HEALTH_WORKER_ONLY_AT_HOSPITAL',
+  replace(pg_temp.chw_grant('0e030000-0000-4000-8000-000000000010', '0e000000-0000-4000-8000-000000000002'),
+    'values (gen_random_uuid(),', $s$values ('0e040000-0000-4000-8000-000000000021',$s$)
+  || $s$; update auth.account_roles set membership_id = '0e030000-0000-4000-8000-000000000011',
+        facility_id = '0e000000-0000-4000-8000-000000000012'
+      where id = '0e040000-0000-4000-8000-000000000021'$s$);
 
 -- 9. The same login: a hospital nurse starts their own group.
 create function pg_temp.start_for_account(group_name text) returns text language sql as $$
