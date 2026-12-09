@@ -191,7 +191,7 @@ const acceptedMigrations = new Map([
   ['0212_partner_leads_and_catalogue.sql', '54b349d79862e50c3fa934113b0fbab7c8e416d9e08a9ce7be0bb393dd4b5ccf'],
   // EARN-1 E4 (Partner Hub commission ledger), number provisional (EARN-1's block 0210-0214, renumbered at
   // integration in release order: #258), unsigned.
-  ['0213_partner_commission_ledger.sql', 'a04992b279a150220cb6bbc0daa507845acebf0ded4a1b2f4d4944bbcf9e7245'],
+  ['0213_partner_commission_ledger.sql', '0f36b6cca7e406a601919b4feb0f25ee7faa64b9eb67bb612b22ee80e89eb7e7'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

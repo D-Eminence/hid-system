@@ -18,7 +18,8 @@ The undo refuses while any of the five tables holds a row (QA rows count too), u
 export's sha256 (`hid.undo_export_sha256`, 64 lower-case hex characters, as `sha256sum` prints it) and where the owner
 approved the undo in writing (`hid.undo_owner_approval`, not blank). Its first statement after the lock checks this,
 before anything is dropped. The ledger suite (`partner-ledger-migration.integration.sql`) runs a copy of that statement
-with no row, one row and many rows: change the copy with the statement.
+with no row, one row and many rows: change the copy with the statement. `scripts/tests/partner-undo-guards.test.mjs`
+fails when the two differ, or when the statement does not count every table the undo drops.
 
 ## The lock
 
@@ -59,13 +60,13 @@ begin
   end if;
 end
 $rows$;
--- Check by hand first: E5 is undone (schema partner holds only E2's, E3's and E4's 20 tables, and 90 functions):
+-- Check by hand first: E5 is undone (schema partner holds only E2's, E3's and E4's 20 tables, and 91 functions):
 --   select relname from pg_class where relnamespace = 'partner'::regnamespace and relkind = 'r' order by 1;
---   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 90
+--   select count(*) from pg_proc where pronamespace = 'partner'::regnamespace;  -- 91
 drop table partner.commission_adjustments, partner.commissions, partner.transactions, partner.commission_rule_revisions,
   partner.commission_rules;
 drop function partner.resolve_rate(uuid, uuid, date, text), partner.commission_balance(uuid), partner.rule_json(uuid),
-  partner.transaction_json(uuid, boolean, uuid), partner.earning_json(uuid, boolean, uuid),
+  partner.lead_moved(uuid, uuid), partner.transaction_json(uuid, boolean, uuid), partner.earning_json(uuid, boolean, uuid),
   partner.compute_commissions(uuid, uuid, bigint, date), partner.commission_rules_guard(),
   partner.transactions_list(jsonb, integer, integer), partner.admin_rules_list(jsonb, integer, integer),
   partner.admin_rules_save(uuid, jsonb, bigint, text, text), partner.admin_rule_revisions(uuid),
@@ -356,3 +357,7 @@ commit;
   sha256 of 63 characters, with one in upper case and with a blank approval, and every E4 table and function is still
   there after each; with one rule and no transaction, it refuses the same way; with a rule and a transaction and both
   settings, it commits and E4 applies again.
+- **Run again (9 Dec 2026)** after `partner.lead_moved` joined the drop list, on a fresh copy with E1 to E4 applied, as
+  the owner: with no ledger row and no setting the undo commits (15 tables and 75 functions left) and E4 applies again
+  (20 and 91); with one rule and no setting it refuses and nothing is dropped; with the rule and both settings it
+  commits and E4 applies again.
