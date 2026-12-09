@@ -159,7 +159,7 @@ export function reportSweepFailed(sweep: SweepName, failure: { step: string; cod
 /**
  * `{"event":"hid.server_problem","status":<n>,"code":"<CODE>"}` for a request
  * answered with a server error (status 500 to 599), written by every
- * ProblemDetailsFilter and by notification-api's error filter, coded
+ * ProblemDetailsFilter, by notification-api's error filter and by support-api, coded
  * HttpExceptions and DomainProblems included (they are not sent to Sentry). A
  * deliberate "switched off" 503 is not written, nor is any other status. No
  * throttle: the CloudWatch alarm counts single answers (3 in 15 minutes). The

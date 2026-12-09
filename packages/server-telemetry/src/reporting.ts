@@ -191,7 +191,10 @@ function capture(error: unknown, mechanism: { type: string; handled: boolean }, 
  * that isProgrammingError). A coded 5xx (an upstream that is down, a known
  * domain failure) is never sent: the filter writes it as the fixed
  * `hid.server_problem` line (reportServerProblemLine), which a CloudWatch
- * metric filter counts and a low-threshold alarm watches.
+ * metric filter counts and a low-threshold alarm watches. support-api (plain
+ * node:http, no filter) follows the same contract in its
+ * failure-reporting.mjs: every 503 SUPPORT_BOT_UNAVAILABLE is the line, and
+ * only a failure that isProgrammingError is also sent.
  */
 
 /**

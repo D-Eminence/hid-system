@@ -177,6 +177,8 @@ const NOT_AN_ANSWER: Record<string, { why: string; mentions: number }> = {
   'services/identity-api/src/testing/sso-fake-provider.ts': { why: 'a test fake', mentions: 1 },
   // Anthropic's 503 is retried.
   'services/ocr-worker/src/reading/claude.client.ts': { why: 'an upstream status', mentions: 1 },
+  // The hid.server_problem line for server.mjs's 503 SUPPORT_BOT_UNAVAILABLE (found there as a plain answer).
+  'services/support-api/src/failure-reporting.mjs': { why: 'the line for an answer found elsewhere', mentions: 1 },
 };
 
 /** Comments replaced by spaces, so prose about 503s is not taken for code. */
