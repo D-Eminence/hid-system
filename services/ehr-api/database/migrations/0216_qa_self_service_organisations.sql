@@ -5,16 +5,23 @@
 -- may invite only the owner's own addresses, and the account its acceptance
 -- creates is a sealed QA account before its membership is written. The
 -- sealed demo facility stays refused. Written on staging-novu-ci-20261005 at
--- dc90a888 (0001-0169); it applies after 0170 (j-int), release J's
--- 0171-0174 and QA item 1's 0215, and pins the bodies it replaces or reads as
--- they are after 0215 (0171 replaces open_staff_invitation and
--- signed_in_staff_invitation, 0174 attach_invited_member and
--- staff_invitable_roles), so on its own branch it refuses until it is
--- integrated after 0215. The number is provisional. No migration number
--- appears inside a function body this file writes, so renumbering keeps every
--- md5; its messages start with the number (the runner's dry run reads a busy
--- refusal by it), as 0174's do. The declaration in
--- config/production-schema-compatibility.json is not part of this file.
+-- dc90a888 (0001-0169). It applies there (its own branch) and after 0170
+-- (j-int), release J's 0171-0174 and QA item 1's 0215. The number is
+-- provisional. No migration number appears inside a function body this file
+-- writes, so renumbering keeps every md5; its messages start with the number
+-- (the runner's dry run reads a busy refusal by it), as 0174's do. The
+-- declaration in config/production-schema-compatibility.json is not part of
+-- this file.
+--
+-- Pins that accept two bodies: release J changes four bodies this file reads.
+-- 0171 replaces identity.open_staff_invitation and
+-- identity.signed_in_staff_invitation (the inviter's name), and 0174 replaces
+-- identity.attach_invited_member and identity.staff_invitable_roles (it adds
+-- community_health_worker). This file does not rely on the lines that differ.
+-- So each of these four pins accepts exactly two md5s: the body on dc90a888
+-- and the body after 0174 and 0215. Both were measured on databases, not
+-- worked out by hand. Any third body is refused. Every other pin holds one
+-- md5: 0170-0174 and 0215 leave those bodies as they are on dc90a888.
 --
 -- Why: the owner, through the coordinator on 5 December 2026 (hid-system
 -- #258, comment 7427961297; assignment 7427965685 and 7480712086): "make
@@ -176,8 +183,9 @@
 -- 0. The applier is the owner of identity.sealed_qa_members, or inherits it
 --    and may SET ROLE to it (42501; the functions are made and the rows
 --    written as that owner, under SET LOCAL ROLE, as 0151 writes); markers of
---    the files whose objects it uses (55000 "0216: 0001-0215 must be applied
---    first"): 0086, 0114, 0123, 0126, 0171, 0174 and 0215; one owner for the
+--    the files whose objects it uses (55000 "0216: 0001-0169 must be applied
+--    first"): 0086, 0114, 0123 and 0126 (none of 0171, 0174 or 0215: the
+--    two-md5 pins accept the bodies with or without them); one owner for the
 --    members table, the list, identity.staff_invitations,
 --    identity.staff_facility_memberships, identity.organization_applications
 --    and audit.events (42501); then the locks (above). Nothing applied.
@@ -192,7 +200,9 @@
 --       application, or a QA facility has any staff invitation;
 --    b. the list at its before-md5, its anchor once, with its settings and
 --       grants; every other function this file calls, or whose behaviour it
---       relies on, at its md5 after 0215 (pins below); the membership and
+--       relies on, at its pinned md5 (pins below: one md5, or for
+--       open_staff_invitation, signed_in_staff_invitation and
+--       attach_invited_member one of the two above); the membership and
 --       invitation tables' triggers exactly 0086's, 0098's and 0123's,
 --       enabled; the columns written, by name and type; the application
 --       checks and the open CAC and product index it relies on;
@@ -215,8 +225,8 @@
 --    body with the clause (forward and reversed, no number added), its owner,
 --    ACL, SECURITY DEFINER, volatility, language and settings unchanged; the
 --    members table and the pins unchanged; identity.staff_invitable_roles at
---    its md5 after 0174, answering a role list for each QA organisation's
---    type; where installed, each row's state through
+--    one of its two md5s (dc90a888's or 0174's), answering a role list for
+--    each QA organisation's type; where installed, each row's state through
 --    organization_self_service_state and facility_self_service_state
 --    (reviewed, its type and product), not on probation, the rows and audit
 --    rows exactly as written; elsewhere no row and no audit row.
@@ -341,7 +351,9 @@ $fn$;
     E'        -- Never a facility of the sealed QA tenant: the owner''s test facilities are not support''s to\n'
     || E'        -- review or watch on probation (read once per call, as the platform overview leaves QA out).\n'
     || E'        and (app.facility_id = any ((select identity.sealed_qa_ids(''facility''))::uuid[])) is not true\n';
-  -- The functions this file calls, or whose behaviour it relies on, as they are after 0215: md5 of pg_proc.prosrc.
+  -- The functions this file calls, or whose behaviour it relies on: md5 of pg_proc.prosrc, the same on dc90a888
+  -- (0001-0169) and after 0215. The three that 0171 and 0174 replace accept two md5s, separated by a blank: the
+  -- body after 0174 and 0215, then the body on dc90a888. This file does not rely on the lines that differ.
   pins constant text[][] := array[
     -- Called by the new code and the list.
     ['identity.sealed_qa_facility(uuid)', 'fe9846d94cd744bf37c3f72053d9931f'],
@@ -358,10 +370,12 @@ $fn$;
     ['identity.create_staff_invitation(uuid,uuid,text,text,text,text,text,text,text,character,character,character,text)',
      'e0e321784f8c23a850055928e2332eec'],
     ['identity.guard_staff_invitation_mutation()', 'a7d6196c8175a941c7ede8b02ed5b102'],
-    ['identity.open_staff_invitation(uuid,character,text,character,character)', '9f6dbc514110914a7366d3f5310e7da8'],
+    ['identity.open_staff_invitation(uuid,character,text,character,character)',
+     '9f6dbc514110914a7366d3f5310e7da8 8a39a4a40ad3bd81a5a4b74c348df04f'],
     ['identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)',
-     'ff158664d28d58bd8fdef520e713b54d'],
-    ['identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)', 'd292f4069703a4ebfab5d1df1bdf6caf'],
+     'ff158664d28d58bd8fdef520e713b54d 39df85ee6659f2bc08cf5733ff060fa2'],
+    ['identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)',
+     'd292f4069703a4ebfab5d1df1bdf6caf 692051178a30671c722b4cc7e99de451'],
     -- The reviewed state the new rows give, and who reads it.
     ['identity.organization_self_service_state(uuid)', 'c67aa5224b2aa3d95e4415e26787d470'],
     ['identity.facility_self_service_state(uuid)', '3cfd1518c546c621c64589da4b3bd3a9'],
@@ -376,9 +390,9 @@ $fn$;
     -- R8 leaves QA out of the platform counts; 0123's install holds the tenant's ids.
     ['identity.admin_platform_overview()', 'c38a354bb38bd4e60f293dd69165506c'],
     ['identity.sealed_qa_install()', 'd449f784707328d9faa3608f3642a0c8']];
-  -- Post-check only: the roles the QA admin may invite (0174's body).
+  -- Post-check only: the roles the QA admin may invite. Two md5s, as above: 0174's body, then dc90a888's (0157's).
   invitable_function constant text := 'identity.staff_invitable_roles(text,text)';
-  invitable_md5 constant text := '8595866fb40b2538aab0864e64104593';
+  invitable_md5 constant text := '8595866fb40b2538aab0864e64104593 d43c8b94981d500263462d0ae2664b8a';
   -- The tables' triggers before and after this file, by name in firing order, each "enabled definition".
   membership_triggers_before constant text :=
     'O CREATE TRIGGER staff_memberships_sealed_demo BEFORE INSERT OR UPDATE OF account_id, facility_id ON '
@@ -506,15 +520,8 @@ begin
      or to_regprocedure('identity.staff_management_actor(boolean)') is null
      or to_regprocedure('identity.read_facility_profile()') is null
      or owner_oid is null or to_regprocedure('identity.sealed_qa_install()') is null
-     or to_regprocedure('identity.organization_staff_kinds(uuid)') is null
-     or to_regclass('auth.staff_name_changes') is null
-     or coalesce(strpos((select proc.prosrc from pg_proc proc where proc.oid = to_regprocedure(invitable_function)),
-                        '''community_health_worker'''), 0) = 0
-     or coalesce(strpos((select proc.prosrc from pg_proc proc
-                          where proc.oid = to_regprocedure('identity.register_patient_without_nin(uuid,text,text,date,'
-                                                           || 'text,text,text,bytea,bytea,text,text,text,text,text)')),
-                        'qa_desk'), 0) = 0 then
-    raise exception using errcode = '55000', message = '0216: 0001-0215 must be applied first';
+     or to_regprocedure('identity.organization_staff_kinds(uuid)') is null then
+    raise exception using errcode = '55000', message = '0216: 0001-0169 must be applied first';
   end if;
   with foreign_owned as (
          select expected.table_name as what
@@ -681,7 +688,7 @@ begin
           select n, pins[n][1]
             from generate_series(1, array_length(pins, 1)) n
             left join pg_proc proc on proc.oid = to_regprocedure(pins[n][1])
-           where md5(proc.prosrc) is distinct from pins[n][2]) listed;
+           where not coalesce(md5(proc.prosrc) = any (string_to_array(pins[n][2], ' ')), false)) listed;
   if missing is not null then
     raise exception using errcode = '55000',
       message = '0216: these functions are not as this file reads or replaces them: ' || missing || '; nothing applied';
@@ -958,9 +965,9 @@ begin
   -- The pins, the members table and the roles the QA admin may invite.
   if exists (select 1 from generate_series(1, array_length(pins, 1)) n
               left join pg_proc proc on proc.oid = to_regprocedure(pins[n][1])
-             where md5(proc.prosrc) is distinct from pins[n][2])
-     or (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(invitable_function))
-        is distinct from invitable_md5
+             where not coalesce(md5(proc.prosrc) = any (string_to_array(pins[n][2], ' ')), false))
+     or not coalesce((select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(invitable_function))
+                     = any (string_to_array(invitable_md5, ' ')), false)
      or exists (select 1 from jsonb_array_elements(organisations) item
                  where coalesce(cardinality(identity.staff_invitable_roles(item->>'type', item->>'product')), 0) = 0)
      or (select concat_ws(' | ',

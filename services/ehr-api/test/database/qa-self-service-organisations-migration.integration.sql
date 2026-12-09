@@ -7,7 +7,11 @@
 -- runner runs it inside its transaction. Rollback-only, apart from the dblink
 -- extension below. On a migrated database 0216 has run already, without the
 -- QA tenant (every database but Amazon RDS), so it wrote no row. Every case
--- stops the suite when it fails.
+-- stops the suite when it fails. It runs on 0216's own branch (0001-0169
+-- plus 0216) and after release J and 0215 (0170-0174, 0215, then 0216):
+-- release J changes four bodies 0216 reads, whose pins accept two md5s
+-- each; 0b says which state the database is in, and the cases that read
+-- those bodies (the invitable roles, 0170's counts) expect that state.
 --   1. busy refusals, first, before this transaction locks any table, on
 --      the migrated database (the locks are 0216's first step, before the
 --      already-applied check) with a second session (dblink; superuser only,
@@ -23,18 +27,21 @@
 --   2. a second run answers "0216: already applied" and changes nothing;
 --   3. 0216 taken away for this transaction (both triggers and functions
 --      dropped, the list back by the reverse replacement): half states and
---      every precondition refuse, nothing applied: the markers, each pinned
---      body changed by one byte, the list's body, SECURITY DEFINER and
---      grants, the two tables' triggers, the columns, the application checks
---      and the open CAC index, the members table's policy, row-level
---      security, triggers and privileges, the QA tenant's shape (the admin's
---      membership ended or on a migration hold at one QA facility, a role
---      revoked or of another kind, an organisation renamed), a QA
---      organisation already self-service, an id or a CAC and product pair
---      taken, an invitation at a QA facility, and, superuser
---      only, another owner, an applier that cannot SET ROLE to the owner, and
---      an applier that inherits it and may (which applies, the functions owned
---      by the members table's owner);
+--      every precondition refuse, nothing applied: the markers (0114's profile
+--      read; 0171, 0174 and 0215 are no longer markers), each pinned body
+--      changed by one byte; for each of the four bodies release J changes, the
+--      other accepted body (dc90a888's or release J's, made by the lane's own
+--      replacement or its reverse) applies and a third body (that one changed
+--      by one byte) is refused; the list's body, SECURITY DEFINER and grants,
+--      the two tables' triggers, the columns, the application checks and the
+--      open CAC index, the members table's policy, row-level security,
+--      triggers and privileges, the QA tenant's shape (the admin's membership
+--      ended or on a migration hold at one QA facility, a role revoked or of
+--      another kind, an organisation renamed), a QA organisation already
+--      self-service, an id or a CAC and product pair taken, an invitation at a
+--      QA facility, and, superuser only, another owner, an applier that cannot
+--      SET ROLE to the owner, and an applier that inherits it and may (which
+--      applies, the functions owned by the members table's owner);
 --   4. 0216 applies: without the QA tenant (no application or audit row), also
 --      where QA Hospital's rows exist but are not sealed (the schema part
 --      only), and with it (identity.sealed_qa_install() in the transaction):
@@ -68,9 +75,9 @@
 --      (the same answers and rows with G10q dropped), and an owner-domain
 --      address it invites becomes a real account; the demo facility stays
 --      refused; support's self-service list shows no QA row in any state and
---      still shows a real one, the open list none, the platform overview and
---      0170's three counts are the same after a QA acceptance and a real
---      acceptance moves active memberships by one;
+--      still shows a real one, the open list none, the platform overview
+--      (and 0170's three counts, where 0170 is applied) is the same after a
+--      QA acceptance and a real acceptance moves active memberships by one;
 --   6. the callers: the two trigger functions executable by no role but
 --      their owner, and (read against literals) plpgsql, volatile, SECURITY
 --      DEFINER with search_path pg_catalog, pg_temp, owned by the members
@@ -85,7 +92,8 @@ select (select rolsuper from pg_roles where rolname = current_user) as qo_superu
        exists (select 1 from pg_available_extensions where name = 'dblink')
          and (select rolsuper from pg_roles where rolname = current_user) as qo_dblink_usable,
        not exists (select 1 from pg_extension where extname = 'dblink') as qo_dblink_create,
-       pg_has_role(current_user, 'hid_identity_api_runtime', 'SET') as qo_as_runtime \gset
+       pg_has_role(current_user, 'hid_identity_api_runtime', 'SET') as qo_as_runtime,
+       to_regprocedure('identity.admin_activity_counts(integer)') is not null as qo_has0170 \gset
 -- dblink is created before the transaction and dropped again at the end.
 \if :qo_dblink_usable
 \if :qo_dblink_create
@@ -183,7 +191,7 @@ end
 $$;
 create function pg_temp.refused(kind text, detail text default null) returns text language sql immutable as $$
   select case kind
-    when 'markers' then '55000 0216: 0001-0215 must be applied first'
+    when 'markers' then '55000 0216: 0001-0169 must be applied first'
     when 'reviewed' then '55000 0216: the schema is not in the reviewed state (a function, trigger, list clause, '
                          || 'application or audit row of this file, a self-service application of a QA organisation '
                          || 'or an invitation at a QA facility exists, with other content than this file leaves); '
@@ -211,6 +219,77 @@ $$;
 create function pg_temp.uid(prefix text, k integer) returns uuid language sql immutable as $$
   select ('e216' || prefix || '-0000-4000-8000-' || lpad(k::text, 12, '0'))::uuid;
 $$;
+-- The four bodies release J changes and 0216 reads: 0216's two md5s for each (after 0174 and 0215, and on dc90a888),
+-- and the text the lane replaces (0171: the inviter's name; 0174: community_health_worker added), dc90a888's first.
+create function pg_temp.lane_pins() returns table (signature text, release_md5 text, staging_md5 text,
+  staging_text text, release_text text) language sql immutable as $$
+  values
+    ('identity.open_staff_invitation(uuid,character,text,character,character)',
+     '9f6dbc514110914a7366d3f5310e7da8', '8a39a4a40ad3bd81a5a4b74c348df04f',
+     E'  select account.display_name into name_of_inviter from auth.accounts account\n',
+     E'  select identity.staff_record_name(account.display_name, staff.full_name) into name_of_inviter\n'
+     || E'    from auth.accounts account\n    left join identity.staff staff on staff.account_id = account.id\n'),
+    ('identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)',
+     'ff158664d28d58bd8fdef520e713b54d', '39df85ee6659f2bc08cf5733ff060fa2',
+     E'  select account.display_name into name_of_inviter from auth.accounts account\n',
+     E'  select identity.staff_record_name(account.display_name, staff.full_name) into name_of_inviter\n'
+     || E'    from auth.accounts account\n    left join identity.staff staff on staff.account_id = account.id\n'),
+    ('identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)',
+     'd292f4069703a4ebfab5d1df1bdf6caf', '692051178a30671c722b4cc7e99de451',
+     '(''receptionist'', ''cashier'', ''billing_officer'')',
+     '(''receptionist'', ''cashier'', ''billing_officer'', ''community_health_worker'')'),
+    ('identity.staff_invitable_roles(text,text)',
+     '8595866fb40b2538aab0864e64104593', 'd43c8b94981d500263462d0ae2664b8a',
+     '''receptionist'', ''cashier'', ''billing_officer'']',
+     '''receptionist'', ''cashier'', ''billing_officer'', ''community_health_worker'']');
+$$;
+-- Where each of the four stands: 'dc90a888' (the branch alone), 'release J' (after 0174 and 0215), or its md5.
+create function pg_temp.lane_state(signature text) returns text language sql as $$
+  select case md5(proc.prosrc) when pin.staging_md5 then 'dc90a888' when pin.release_md5 then 'release J'
+                               else coalesce(md5(proc.prosrc), 'absent') end
+    from pg_temp.lane_pins() pin
+    left join pg_proc proc on proc.oid = to_regprocedure(pin.signature)
+   where pin.signature = lane_state.signature;
+$$;
+-- The database's state: one of the two when all four agree (the branch alone, or after release J), else each one.
+create function pg_temp.lanes() returns text language sql as $$
+  select case when count(distinct pg_temp.lane_state(pin.signature)) = 1 then min(pg_temp.lane_state(pin.signature))
+              else string_agg(pg_temp.lane_state(pin.signature), ', ' order by pin.signature) end
+    from pg_temp.lane_pins() pin;
+$$;
+-- One of the four replaced by its other accepted body (the lane's replacement, or its reverse, found exactly once),
+-- with touch also changed by one byte. The answer: what it now is.
+create function pg_temp.lane_swap(signature text, touch boolean default false) returns text language plpgsql as $$
+declare
+  pin record;
+  source text := pg_get_functiondef(signature::regprocedure);
+  before text := pg_temp.lane_state(signature);
+  replaced text;
+  replacement text;
+begin
+  select * into pin from pg_temp.lane_pins() listed where listed.signature = lane_swap.signature;
+  if before = 'dc90a888' then
+    replaced := pin.staging_text; replacement := pin.release_text;
+  elsif before = 'release J' then
+    replaced := pin.release_text; replacement := pin.staging_text;
+  else
+    raise exception 'qaorgs suite: % is at neither pinned body: %', signature, before;
+  end if;
+  if (length(source) - length(replace(source, replaced, ''))) / length(replaced) <> 1 then
+    raise exception 'qaorgs suite: % does not hold the lane''s text once', signature;
+  end if;
+  source := replace(source, replaced, replacement);
+  if touch then
+    source := regexp_replace(source, '\$function\$', '$function$ ');
+  end if;
+  execute source;
+  return case pg_temp.lane_state(signature)
+           when before then 'unchanged'
+           when 'dc90a888' then 'the other pinned body'
+           when 'release J' then 'the other pinned body'
+           else 'a third body' end;
+end
+$$;
 
 -- (Reading audit.events opens it: read in a savepoint, so 1a sees no lock yet.)
 savepoint s0;
@@ -219,6 +298,10 @@ select pg_temp.expect('0 the migrated database ran 0216 without the QA tenant (n
   pg_temp.made0216() || ' | '
   || (select count(*)::text from audit.events where correlation_id = 'qa-self-service-organisations'));
 rollback to savepoint s0;
+select pg_temp.lanes() as qo_lanes \gset
+\echo 'qaorgs suite: the four bodies release J changes are at' :'qo_lanes'
+select pg_temp.expect('0b each of the four bodies release J changes is at dc90a888''s md5 or release J''s', 'true',
+  (select bool_and(pg_temp.lane_state(pin.signature) in ('dc90a888', 'release J'))::text from pg_temp.lane_pins() pin));
 
 -- 1. Locks. lock_timeout makes any other wait fail the case rather than hang the suite.
 \if :qo_dblink_usable
@@ -425,31 +508,7 @@ select pg_temp.expect('3n the same pair held by a rejected application only: app
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint s3t;
 rollback to savepoint s3;
--- Markers.
-alter table auth.staff_name_changes rename to qaorgs_suite_renamed;
-:run0216
-rollback to savepoint s3;
-select pg_temp.expect('3o 0171''s marker table missing: refused', pg_temp.refused('markers'),
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-do $$
-begin
-  execute replace(pg_get_functiondef('identity.staff_invitable_roles(text,text)'::regprocedure),
-    ', ''community_health_worker''', '');
-end $$;
-:run0216
-rollback to savepoint s3;
-select pg_temp.expect('3p 0174''s role missing from the invitable roles: refused', pg_temp.refused('markers'),
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-do $$
-begin
-  execute replace(pg_get_functiondef(
-    'identity.register_patient_without_nin(uuid,text,text,date,text,text,text,bytea,bytea,text,text,text,text,text)'
-      ::regprocedure), 'qa_desk', 'qa_dexk');
-end $$;
-:run0216
-rollback to savepoint s3;
-select pg_temp.expect('3q 0215''s desk rule missing: refused', pg_temp.refused('markers'),
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- Markers (0171, 0174 and 0215 are not markers: the pins of the four bodies they change accept both states).
 alter function identity.read_facility_profile() rename to qaorgs_suite_renamed;
 :run0216
 rollback to savepoint s3;
@@ -556,6 +615,63 @@ select pg_temp.touch_function('identity.attach_invited_member(identity.staff_inv
 rollback to savepoint s3;
 select pg_temp.expect('3pin15 identity.attach_invited_member changed by one byte: refused',
   pg_temp.refused('functions', 'identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- The four bodies release J changes accept exactly two md5s: the other one applies, a third is refused (one changed
+-- by one byte above is a third body too). staff_invitable_roles is read by the post-check only.
+select pg_temp.lane_swap('identity.open_staff_invitation(uuid,character,text,character,character)') as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin13a identity.open_staff_invitation at its other accepted body: applies',
+  'the other pinned body | applied', :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.open_staff_invitation(uuid,character,text,character,character)', true) as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin13b identity.open_staff_invitation at a third body (the other one changed by one byte): refused',
+  'a third body | ' || pg_temp.refused('functions', 'identity.open_staff_invitation(uuid,character,text,character,character)'),
+  :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)') as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin14a identity.signed_in_staff_invitation at its other accepted body: applies',
+  'the other pinned body | applied', :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)', true)
+       as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin14b identity.signed_in_staff_invitation at a third body (the other one changed by one byte): refused',
+  'a third body | '
+  || pg_temp.refused('functions', 'identity.signed_in_staff_invitation(uuid,text,uuid,character,character,boolean)'),
+  :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)') as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin15a identity.attach_invited_member at its other accepted body: applies',
+  'the other pinned body | applied', :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)', true)
+       as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin15b identity.attach_invited_member at a third body (the other one changed by one byte): refused',
+  'a third body | '
+  || pg_temp.refused('functions', 'identity.attach_invited_member(identity.staff_invitations,uuid,uuid,boolean)'),
+  :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.touch_function('identity.staff_invitable_roles(text,text)');
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin28 identity.staff_invitable_roles changed by one byte: refused by the post-check',
+  '55000 0216: post-check failed: a pinned function, identity.staff_invitable_roles or identity.sealed_qa_members',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.staff_invitable_roles(text,text)') as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin28a identity.staff_invitable_roles at its other accepted body: applies',
+  'the other pinned body | applied', :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.lane_swap('identity.staff_invitable_roles(text,text)', true) as lane_now \gset
+:run0216
+rollback to savepoint s3;
+select pg_temp.expect('3pin28b identity.staff_invitable_roles at a third body (the other one changed by one byte): refused by the post-check',
+  'a third body | 55000 0216: post-check failed: a pinned function, identity.staff_invitable_roles or '
+  || 'identity.sealed_qa_members',
+  :'lane_now' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 select pg_temp.touch_function('identity.organization_self_service_state(uuid)');
 :run0216
 rollback to savepoint s3;
@@ -1039,7 +1155,8 @@ create function pg_temp.profile(trading text) returns jsonb language sql as $f$
     'medical_director_name', 'Dr Test Director', 'medical_director_mdcn', 'MDCN/00216',
     'expected_staff', 5, 'migrating_records', false, 'needs_interoperability', false)
 $f$;
--- Identity's counts: the platform overview and 0170's three, as the super admin, in one line.
+-- Identity's counts: the platform overview and, where 0170 is applied, its three, as the super admin, in one line.
+\if :qo_has0170
 create function pg_temp.platform_counts() returns text language sql as $f$
   select (select row_to_json(overview)::text from identity.admin_platform_overview() overview) || ' | '
     || (select coalesce(string_agg(row_to_json(counts)::text, ',' order by counts.day), '')
@@ -1048,11 +1165,17 @@ create function pg_temp.platform_counts() returns text language sql as $f$
     || (select coalesce(string_agg(row_to_json(failure_row)::text, ',' order by failure_row.code), '')
           from identity.admin_message_failures(7) failure_row)
 $f$;
+\else
+create function pg_temp.platform_counts() returns text language sql as $f$
+  select (select row_to_json(overview)::text from identity.admin_platform_overview() overview) || ' | no 0170'
+$f$;
+\endif
 grant execute on function pg_temp.as_super(text), pg_temp.as_public(text), pg_temp.as_qa_admin(integer, text),
   pg_temp.as_staff(text, uuid, uuid, text), pg_temp.as_person(text, text), pg_temp.hmac(text),
   pg_temp.invite(integer, text, text, text, text), pg_temp.open_prepare(integer), pg_temp.accept(integer),
   pg_temp.try(text), pg_temp.profile(text), pg_temp.qa(text, integer), pg_temp.uid(text, integer),
-  pg_temp.expect(text, text, text), pg_temp.platform_counts() to hid_identity_api_runtime;
+  pg_temp.expect(text, text, text), pg_temp.platform_counts(), pg_temp.lane_pins(), pg_temp.lane_state(text)
+  to hid_identity_api_runtime;
 
 \if :qo_as_runtime
 set local role hid_identity_api_runtime;
@@ -1116,7 +1239,10 @@ begin
     select * into state from identity.facility_staff_management_state();
     perform pg_temp.expect('5a' || n || ' the QA admin''s Staff page at QA facility ' || n,
       (array['hospital ehr', 'laboratory laboratory', 'pharmacy pharmacy'])[n] || ' reviewed f t '
-        || (array['{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}',
+        || (array[case pg_temp.lane_state('identity.staff_invitable_roles(text,text)')
+                    when 'release J' then '{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer,community_health_worker}'
+                    when 'dc90a888' then '{doctor,nurse,lab,pharmacist,receptionist,cashier,billing_officer}'
+                    else 'neither pinned body' end,
                   '{lab,receptionist,cashier}', '{pharmacist,receptionist,cashier}'])[n],
       concat_ws(' ', state.organization_type, state.product_code, state.review_state, state.on_probation,
         state.invitations_open, state.invitable_roles::text));
@@ -1488,7 +1614,8 @@ select pg_temp.as_public('qaorgs-accept-10');
 select pg_temp.expect('5w a second QA acceptance, at QA Pharmacy',
   'open ready new, prepare ready new | accepted new receptionist', pg_temp.open_prepare(10) || ' | ' || pg_temp.accept(10));
 select pg_temp.as_super('qaorgs-counts');
-select pg_temp.expect('5x the platform overview and 0170''s counts are the same after a QA acceptance', :'counts_before',
+select pg_temp.expect('5x the platform overview (and 0170''s counts, where applied) are the same after a QA acceptance',
+  :'counts_before',
   pg_temp.platform_counts());
 select (overview.active_memberships)::text as memberships_before from identity.admin_platform_overview() overview \gset
 select pg_temp.real_run(11) is not null as real_run \gset

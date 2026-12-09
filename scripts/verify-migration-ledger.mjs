@@ -189,7 +189,7 @@ const acceptedMigrations = new Map([
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
   // QA self-service organisations and the G10q invitation rule (QA item 5), provisional 0216 (#258), unsigned.
-  ['0216_qa_self_service_organisations.sql', '062e20cbb46e771ab3ee4790e417588c12d791b067041ab23dc7074daf618ff1'],
+  ['0216_qa_self_service_organisations.sql', 'f2a2ef982ee196f5c66d20731597ce59d09f30a9a5f12ab3d9bdf38bfdec78a1'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
