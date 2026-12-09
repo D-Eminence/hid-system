@@ -672,7 +672,7 @@ export async function verifyMachineConfiguration(configuration) {
   // is pinned, not read from the files present, so a release that lacks any earlier file, its last one included,
   // still fails here. Raise NOSELF_BASE_LAST, deliberately, when the release before this file merges in. Renaming the
   // file at integration ends this exception.
-  const NOSELF_BASE_LAST = 165
+  const NOSELF_BASE_LAST = 169
   const noSelfProvisional = migration.files.some(({ name }) => name === '0209_platform_role_no_self_change.sql')
   if (noSelfProvisional && Math.max(...numbers.map(Number).filter(value => value < 209)) !== NOSELF_BASE_LAST) {
     fail('components config.migration.files', 'missing migration prefix')

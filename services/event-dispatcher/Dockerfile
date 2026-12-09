@@ -1,4 +1,7 @@
-FROM node:22-bookworm-slim AS build
+# Build stages: node:22-bookworm-slim (Node 22.23.5) pinned by the digest of its
+# multi-arch index as resolved on 2026-12-05. A repin takes the index digest of
+# that tag again; scripts/verify-node-runtime-base.mjs holds the digest.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
 WORKDIR /app/services/event-dispatcher
 COPY services/event-dispatcher/package.json services/event-dispatcher/package-lock.json ./
 # Shared privacy-scrubbed error reporting (@hid/server-telemetry) with its own lockfile.
@@ -10,7 +13,7 @@ COPY services/event-dispatcher/tsconfig.json services/event-dispatcher/tsconfig.
 COPY services/event-dispatcher/src ./src
 RUN npm run build
 
-FROM node:22-bookworm-slim AS production-dependencies
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS production-dependencies
 ENV NODE_ENV=production
 WORKDIR /app/services/event-dispatcher
 COPY services/event-dispatcher/package.json services/event-dispatcher/package-lock.json ./

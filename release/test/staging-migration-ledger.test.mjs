@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConfiguration, verifyMachineConfiguration } from '../scripts/verify-release-contract.mjs';
 
-test('release accepts 167 retained filenames through 0209, including duplicate prefixes and the unused 0065 slot', async () => {
+test('release accepts 171 retained filenames through 0209, including duplicate prefixes and the unused 0065 slot', async () => {
   const configuration = await loadConfiguration();
-  assert.equal(configuration.components.migration.count, 167);
+  assert.equal(configuration.components.migration.count, 171);
   assert.equal(configuration.components.migration.last, '0209');
   assert.ok(!configuration.components.migration.files.some(file => file.name.startsWith('0065_')));
   await verifyMachineConfiguration(configuration);
@@ -26,17 +26,17 @@ function addBefore0209(components, prefixes) {
   components.migration.files.splice(at, 0, ...prefixes.map(p => ({ name: `${p}_fictional_earlier_file.sql`, sha256: '0'.repeat(64) })));
   components.migration.count += prefixes.length;
 }
-test('the no-self-grant rule\'s provisional 0209: only the numbers after the pinned floor 0165 may be absent, and only by name', async () => {
+test('the no-self-grant rule\'s provisional 0209: only the numbers after the pinned floor 0169 may be absent, and only by name', async () => {
   for (const mutation of [
     // The last earlier file is still required (it is not absorbed into the gap before 0209).
-    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0165_catalog_facility_items.sql'), 1); c.migration.count--; },
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0169_lab_request_groups.sql'), 1); c.migration.count--; },
     // A middle file too.
-    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0164_emergency_department_board_access.sql'), 1); c.migration.count--; },
+    c => { c.migration.files.splice(c.migration.files.findIndex(f => f.name === '0168_order_notices.sql'), 1); c.migration.count--; },
     // Another name at 0209 gets no exception.
     c => { c.migration.files.find(f => f.name === '0209_platform_role_no_self_change.sql').name = '0209_platform_role_no_self_change_x.sql'; },
-    // The floor is pinned at 0165: later files below 0209 are refused until NOSELF_BASE_LAST is raised on purpose.
-    c => addBefore0209(c, ['0166']),
-    c => addBefore0209(c, ['0166', '0167', '0168', '0169']),
+    // The floor is pinned at 0169: later files below 0209 are refused until NOSELF_BASE_LAST is raised on purpose.
+    c => addBefore0209(c, ['0170']),
+    c => addBefore0209(c, ['0170', '0171', '0172', '0173']),
     // A file inside the gap alone is refused too.
     c => addBefore0209(c, ['0205']),
   ]) {

@@ -2280,3 +2280,45 @@ grant execute on function ehr.search_catalog_facility_items(text, text, integer)
 revoke all on function ehr.facility_item_write_allowed(), ehr.search_catalog_facility_items(text, text, integer),
   ehr.catalog_facility_item_guard() from public;
 revoke all on ehr.catalog_facility_items from public;
+
+-- Lab tests and diagnoses by name only (0166, ORD-7 F3 and ORD-9 of the Akos
+-- EHR plan; design note on hid-system#258, 26 November 2026), exactly as
+-- 0166 grants them: whether an ICD-11 code is in the active release, for
+-- codeStatus, to the EHR runtime and the schema test runtime. The recent
+-- read (0153's, replaced by 0166 with the same columns) keeps 0153's grants
+-- above. No table privilege changes.
+grant execute on function ehr.catalog_diagnosis_listed(text, text) to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function ehr.catalog_diagnosis_listed(text, text) from public;
+
+-- Notices to the ordering doctor (0168, ORD-11: owner decision Q128 A of 19
+-- November 2026; the clinical owner's design note on hid-system#258, 26
+-- November 2026), exactly as 0168 grants them: the summary, the list, mark
+-- read, Seen and the sweep to the EHR runtime only. No runtime has a
+-- privilege on the notices, the gaps or the switch (the owner's only), on the
+-- five trigger functions and their two helpers (the triggers run them as
+-- their owner) or on the session check; the hold test is platform.legal_holds'
+-- owner's, with EXECUTE for 0168's owner alone.
+grant execute on function ehr.order_notice_summary(),
+  ehr.list_order_notices(text, integer, timestamptz, uuid, integer), ehr.mark_order_notices_read(uuid[], bigint[]),
+  ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer)
+  to hid_ehr_runtime;
+revoke all on function ehr.order_notice_summary(), ehr.list_order_notices(text, integer, timestamptz, uuid, integer),
+  ehr.mark_order_notices_read(uuid[], bigint[]), ehr.mark_order_notice_seen(uuid), ehr.sweep_order_notices(integer),
+  ehr.order_notice_session(), ehr.order_notice_gap(text, uuid, text, text, text, text),
+  ehr.order_notice_write(text, uuid, uuid, uuid, text, text, uuid, uuid, bigint, uuid, uuid, uuid),
+  ehr.order_notice_from_release(), ehr.order_notice_from_invalidation(), ehr.order_notice_from_report(),
+  ehr.order_notice_from_dispensing(), ehr.order_notice_from_reversal(), ehr.order_notice_held(uuid, uuid, uuid)
+  from public;
+revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch from public;
+
+-- Several tests in one lab request (0169, ORD-6 of the Akos EHR plan; design
+-- note on hid-system#258, 27 November 2026, comment 7214746190), exactly as
+-- 0169 grants and revokes them: no role holds EXECUTE on the group guard
+-- ehr.lab_request_group_fixed() but its owner (the owner of ehr.lab_requests);
+-- its trigger lab_requests_group_fixed runs it as the updating role, without
+-- an EXECUTE check. The new request_group_id columns of ehr.lab_requests and
+-- lab.work_items are covered by those tables' grants above; no table
+-- privilege changes. The replaced lab.validate_work_item() keeps its ACL
+-- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
+-- ran too early to take away; its trigger runs it as its owner).
+revoke all on function ehr.lab_request_group_fixed() from public;
