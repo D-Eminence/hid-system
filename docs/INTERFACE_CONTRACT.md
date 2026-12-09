@@ -7877,8 +7877,10 @@ other change keeps it.
 ## Q100 B. "No such patient" on the staff Health ID lookup (no migration)
 
 Owner decision of 18 November 2026 (Q100, option B): a Health ID that no
-patient has answers "No such patient" distinctly. identity-api only: no
-migration and no new setting.
+patient has answers "No such patient" distinctly. identity-api only, no new
+setting. QA item 18 (5 December 2026) changed which patients count: only
+those on the member's facility's side of the seals, read with 0218's
+`identity.desk_health_id_issued` (below).
 
 ### `POST /api/v1/identity/patient-lookup`
 
@@ -7887,18 +7889,21 @@ Body unchanged (`hid` in the body, never in a URL; `purpose`). Answers:
 | Case | Status | Body |
 | --- | --- | --- |
 | The patient opens (unchanged) | `200` | as before |
-| No patient record of any status has this Health ID, and the Health ID is on the member's facility's side of the seals (below) | `404` | `{ "code": "PATIENT_NOT_FOUND", "detail": "No patient has this Health ID." }` |
+| No patient record of any status on the member's facility's side of the seals has this Health ID, and the desk may ask about it (below) | `404` | `{ "code": "PATIENT_NOT_FOUND", "detail": "No patient has this Health ID." }` |
 | The patient exists but is not available here (another facility's patient without consent, not active, sealed tenant) | `404` | today's answer, unchanged (`code` `NOT_FOUND`, "Patient was not found or is not available") |
-| The Health ID is on another side of the seals than the member's facility, or starts `ZDEM` or `ZQA` without being a sealed one, or the facility's side cannot be told (below) | `404` | today's answer, whether or not any record has the Health ID, never `PATIENT_NOT_FOUND` |
+| At a real or demo facility, the Health ID has another side's shape, or starts `ZDEM` or `ZQA` without being a sealed one; or the facility's side cannot be told (below) | `404` | today's answer, whether or not any record has the Health ID, never `PATIENT_NOT_FOUND` |
 | The patient can be seen here but this lookup is not authorized | `403` | today's answer, unchanged; never counted toward the limit below |
 | The staff account has had 30 lookups answered `404` in 10 minutes, at any of its facilities | `404` | today's answer (`404` `NOT_FOUND`) for 10 minutes to every lookup that finds no patient, never `PATIENT_NOT_FOUND` and never a `429`; a `403` stays today's `403` |
 
 "No record has this Health ID" is read with
-`identity.support_health_id_matches` (0109), which identity-api's runtime
-may already execute: it answers only whether the one Health ID asked is
-issued (any status), nothing else about any patient. Note: 0109's comment
-names the support route as its caller; this is a second caller of the same
-function, with no database change.
+`identity.desk_health_id_issued(facility, Health ID)` (0218, QA item 18),
+which only identity-api's runtime may execute: it answers one boolean,
+whether a patient record of any status on that facility's side of the seals
+has the Health ID, and nothing else about any patient. It reads the side
+itself, from the same two helpers as below. Before 0218, Identity asked
+`identity.support_health_id_matches` (0109), which counts every patient on
+every side; 0109 keeps its support chat caller. Deploy this Identity after
+0218 is live: before it, the check fails closed (today's `404`).
 
 Every lookup that finds no patient (every `404`) is counted for the person
 before anything is said about the Health ID (`auth.otp_rate_limits`,
@@ -7919,21 +7924,34 @@ today's `404`, never `PATIENT_NOT_FOUND`.
 ### The seals (demo 0098, QA 0123)
 
 Nothing in a sealed tenant ever finds a real patient, and nothing real finds
-a sealed one (0098 D2, 0123). The issued check reads past row-level
-security, so it is asked only when the Health ID and the member's facility
-are on the same side:
+a sealed one (0098 D2, 0123). The desk check reads past row-level security,
+so it counts only the patients on the member's facility's side: QA patients
+at a QA facility, demo patients at the demo facility, and patients in
+neither seal at a real facility. So no desk learns whether another side's
+Health ID exists: to it, that Health ID is nobody's.
 
-| Health ID | Its side |
+Which Health IDs a desk asks about:
+
+| The member's facility | Asks about |
 | --- | --- |
-| `HID-ZDEM` and 4 more Health ID characters (8 in all, 0098 D7) | demo |
-| `HID-ZQA` and 5 more Health ID characters (8 in all, 0123 D7) | QA |
-| Any other Health ID starting `ZDEM` or `ZQA` (any length) | none: always today's `404` |
-| Every other Health ID | real |
+| QA (QA item 18) | every well-formed Health ID, whatever its shape: QA patients made in the app or at a QA desk have ordinary 6-character Health IDs |
+| real | every Health ID not starting `ZDEM` or `ZQA`, as before |
+| demo | `HID-ZDEM` and 4 more Health ID characters only, as before |
 
-Identity's generator has never issued an 8-character Health ID and, since
-Q60, never starts one with `ZDEM` or `ZQA`; a real Health ID issued earlier
-that starts so is never answered `PATIENT_NOT_FOUND` (it gets today's `404`
-when it does not open).
+At a real or demo facility any other Health ID gets today's `404` without
+asking: `HID-ZQA` and 5 more characters (0123 D7), `HID-ZDEM` and 4 more at a
+real facility, and any other Health ID starting `ZDEM` or `ZQA` (a real one
+issued before Q60 included). Identity's generator has never issued an
+8-character Health ID and, since Q60, never starts one with `ZDEM` or `ZQA`.
+
+The four desk cases:
+
+| Desk | Health ID | Answer when the lookup finds no patient |
+| --- | --- | --- |
+| QA | a QA patient's (any shape) | today's `404` (a QA patient has it); `PATIENT_NOT_FOUND` when no QA patient has it |
+| QA | a real or demo patient's | `PATIENT_NOT_FOUND`, the same as for a Health ID nobody has: never revealed |
+| real | a QA patient's | `HID-ZQA` shape: today's `404`, never asked, as before. Ordinary shape: `PATIENT_NOT_FOUND`, the same as for nobody's (before 0218 it was today's `404`, which told a real desk that it was issued) |
+| real | a real patient's | as before: today's `404`; `PATIENT_NOT_FOUND` when nobody has it |
 
 The member's facility's side is read with `identity.sealed_demo_facility`
 (0098) and `identity.sealed_qa_facility` (0123), which identity-api's runtime
@@ -7943,9 +7961,9 @@ be read, or when the request has no facility, the side cannot be told and
 the answer is today's `404`. So a demo or QA member learns nothing about
 real Health IDs, a real member nothing about demo or QA ones, and the demo
 and QA tenants nothing about each other; each learns only whether a Health
-ID of its own side is issued. Nothing is asked about the Health ID (no side
-query and no issued check) when it is malformed or starts `ZDEM` or `ZQA`
-without being a sealed one.
+ID of its own side is issued. Nothing is asked about a malformed Health ID.
+The side is read before the shape rule, since a QA desk asks about every
+shape.
 
 ### Audit
 
@@ -7955,8 +7973,8 @@ Every answer writes `identity.patient.lookup` as before (`success`, or
 `not_authorized` (with the patient id, as before; a `403`, never counted)
 or `limited` (a `404` while the account is limited).
 `not_available` is every `404` that is not `PATIENT_NOT_FOUND` and not
-limited: a record has the Health ID, the Health ID is of another side of the
-seals, or it could not be told.
+limited: a record on the desk's side has the Health ID, a real or demo desk
+did not ask about it (its shape), or it could not be told.
 
 ### Not changed
 
