@@ -20,7 +20,9 @@
 -- a patient whose login was deleted (begin never returns it, finish never
 -- keeps it, prune erases the answer kept before a deletion completed in the
 -- last day, without testing other rows); the prune's limits and what it
--- leaves. Two simultaneous begins on separate connections are proved by
+-- leaves; one NIN's two lookups (QA item B1: the real side's and the sealed
+-- QA side's) as two rows, neither answering nor waiting on the other. Two
+-- simultaneous begins on separate connections are proved by
 -- services/identity-api/scripts/verify-nin-check-once-runtime.mjs.
 -- Rollback-only. Synthetic values only; uuid prefix 137a.
 begin;
@@ -567,11 +569,42 @@ select 'i again', decision from identity.begin_qoreid_nin_check(repeat('0', 63) 
 insert into nin_check_steps
 select 'i late finish', identity.finish_qoreid_nin_check(repeat('0', 63) || '3', '137a0000-0000-4000-8000-0000000000d5',
   'record', null, true, decode(repeat('ab', 32), 'hex'), 'k1', 90 * 86400)::text;
+-- QA item B1 (0219): one NIN has two lookups, the real side's and the sealed
+-- QA side's (the constants real(X) and QA(X) of
+-- qa-nin-qoreid-migration.integration.sql). They are two rows: a check on
+-- one side is never answered from, or waits on, the other's.
+insert into nin_check_steps
+select 'x real first', decision from identity.begin_qoreid_nin_check(
+  'b38917f52468ce1cd082ccd11e52bf57d32830b90af4b2431b55a242af4dddbd', null, true, 'k1',
+  '137a0000-0000-4000-8000-0000000000f1', 30);
+insert into nin_check_steps
+select 'x qa while real checks', decision from identity.begin_qoreid_nin_check(
+  '78574eb193818ec23d54749c66a7aced0b18079404f3a2d3b0dfddbda220d82c', null, true, 'k1',
+  '137a0000-0000-4000-8000-0000000000f2', 30);
+insert into nin_check_steps
+select 'x real finish', identity.finish_qoreid_nin_check(
+  'b38917f52468ce1cd082ccd11e52bf57d32830b90af4b2431b55a242af4dddbd', '137a0000-0000-4000-8000-0000000000f1',
+  'record', null, true, decode(repeat('a1', 32), 'hex'), 'k1', 90 * 86400)::text;
+insert into nin_check_steps
+select 'x qa finish', identity.finish_qoreid_nin_check(
+  '78574eb193818ec23d54749c66a7aced0b18079404f3a2d3b0dfddbda220d82c', '137a0000-0000-4000-8000-0000000000f2',
+  'no_record', null, null, decode(repeat('b2', 32), 'hex'), 'k1', 86400)::text;
+insert into nin_check_steps
+select 'x real stored', format('%s %s %s', decision, outcome, encode(answer_ciphertext, 'hex') = repeat('a1', 32))
+  from identity.begin_qoreid_nin_check('b38917f52468ce1cd082ccd11e52bf57d32830b90af4b2431b55a242af4dddbd', null,
+    true, 'k1', '137a0000-0000-4000-8000-0000000000f3', 30);
+insert into nin_check_steps
+select 'x qa stored', format('%s %s %s', decision, outcome, encode(answer_ciphertext, 'hex') = repeat('b2', 32))
+  from identity.begin_qoreid_nin_check('78574eb193818ec23d54749c66a7aced0b18079404f3a2d3b0dfddbda220d82c', null,
+    true, 'k1', '137a0000-0000-4000-8000-0000000000f4', 30);
 reset role;
 
 do $$
 declare
   expected text[][] := array[
+    array['x real first', 'call'], array['x qa while real checks', 'call'], array['x real finish', 'true'],
+    array['x qa finish', 'true'], array['x real stored', 'stored record t'],
+    array['x qa stored', 'stored no_record t'],
     array['e keep after deletion', 'false'],
     array['prune one', '2'], array['prune rest', '2'], array['prune again', '0'],
     array['e after deletion', 'call'], array['e refinish', 'false'], array['d after hold', 'call'],
