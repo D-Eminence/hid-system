@@ -2,9 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0209_platform_role_no_self_change.sql at 385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378 and this declaration. The no-self-grant rule in auth.admin_change_platform_role (owner, 7 Dec; #258 7480860940), provisional 0209: the function refuses a grant or revoke whose target is the caller's own account. The body is 0064's plus one check; owner, ACL, SECURITY DEFINER and search_path are unchanged. No table is locked or written. runtime-grants.sql does not change.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) against release K's live tree (ed7cbf7b) passed at dbf42aa9 (13m 50s, evidence 60c26e21); this commit adds only this declaration.",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0212_partner_leads_and_catalogue.sql at 7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246, runtime-grants.sql at 6d024c3ebec42be1630dff8475a42ee04c4c01a17a90fe4798f11c040a7b502b and this declaration. EARN-1 E3 (#411), provisional 0212, on E2 (0211), E1 (0210) and #418 (0209): partner leads and the service catalogue with hid-earn's service texts, the LC_CTYPE precondition (C, POSIX, C.UTF-8, C.utf8, en_US.UTF-8 or en_US.utf8 under libc), and a moved lead's name hidden from the old master's network; runtime-grants.sql's E3 block after E2's.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 13da59bc (26m 05s, evidence e0e936dd) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209 to 0212 were pending; every live verifier passed after each. The later commits change only this declaration (and merge E1's and E2's). Not covered by check:db: test/database suites (E3's ran separately; see the PR).",
   "files": {
-    "services/ehr-api/database/migrations/0209_platform_role_no_self_change.sql": "385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378"
+    "services/ehr-api/database/migrations/0212_partner_leads_and_catalogue.sql": "7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246",
+    "services/ehr-api/database/runtime-grants.sql": "6d024c3ebec42be1630dff8475a42ee04c4c01a17a90fe4798f11c040a7b502b"
   }
 }
