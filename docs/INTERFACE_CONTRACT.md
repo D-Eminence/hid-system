@@ -9373,6 +9373,35 @@ read of the same answer (`GET` and `POST /api/v1/auth/service-session`).
   memberships). After them the website reads `GET /api/v1/auth/session`,
   which carries `modules`.
 
+### `sealed`: the facility's sealed tenant (QA item 17)
+
+QA item 17 (5 December 2026, no migration). In the website's session answers
+(`POST /api/v1/auth/login`, `POST /api/v1/auth/oidc/exchange`, `POST
+/api/v1/auth/refresh`, `GET /api/v1/auth/session` and `POST
+/api/v1/auth/facility`), each of `actor.facilities` and `actor.facility` also
+carries `sealed`, after `modules`:
+
+| `sealed` | The facility |
+| --- | --- |
+| `"demo"` | belongs to the sealed demo tenant (0098) |
+| `"qa"` | belongs to the sealed QA tenant (0123) |
+| `null` | is a real facility |
+
+- It is read once per answer, for the session's facilities only, with
+  `identity.sealed_demo_facility` and `identity.sealed_qa_facility`, which
+  Identity's runtime may already execute (the read is held word for word by
+  `qa-health-id-answers-migration.integration.sql`). It is not an
+  access-token claim and is not stored.
+- When the read fails, the answer leaves `sealed` out and is otherwise the
+  same (still `200`); a missing `sealed` means "not known", never "real".
+- The workload answer (`GET` and `POST /api/v1/auth/service-session`) is
+  unchanged: no `sealed` and no read. A patient or account-only session has
+  no facility, so its answer is unchanged.
+- It is a label only. Nothing in Identity acts on it, and nothing treats a QA
+  facility like the demo one. The website may show " · Test facility" for
+  `"qa"` (Lekan). It must not add QA ids to `BLUE_FACILITIES` or switch any
+  demo sample on for `"qa"`.
+
 ### The map
 
 Every key is always present, `true` (show the area) or `false` (hide it), in
