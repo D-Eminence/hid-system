@@ -120,11 +120,19 @@ export function evidenceQuery(audience: EvidenceAudience): string {
   q = replaceOnce(q, ",'frequency',p.frequency,'instructions',p.instructions,", ",'frequency',p.frequency,");
   q = replaceOnce(q, "from ehr.prescriptions p where p.status not in ('draft','entered_in_error')", `from ehr.prescriptions p ${completedEncounter('p')} where p.status in ('active','on_hold','completed')`);
   // Test requests: current or finished ones from a completed visit, without the reason or priority; no sensitive test.
+  // No request without a code either (Ola's decision of 7 Dec 2026, #258, 7496653943): a test ordered by name only
+  // (0166, LAB_REQUEST_NAME_ONLY_ENABLED; both codes null) is kept out of the patient's record chat until 0179's
+  // "Discussed with the patient" mark is live, since no list can foresee every typo, local term or vague name. 0179 is
+  // where this rule is to be relaxed. Only that path writes a null code: before 0166 both columns were NOT NULL (0004),
+  // the API refuses a blank code, and every other writer (seeds, the demo and QA tenants) gives a code; so nothing a
+  // patient sees today is hidden. A routed order's content still shows on the patient's Sent orders card
+  // (ehr.patient_list_order_routes, another read), which Ola accepted on #258.
   q = replaceOnce(q, "jsonb_build_object('_encounterId',l.encounter_id,", "jsonb_build_object('_encounterId',l.encounter_id,'_encounterStatus',e.status,");
   q = replaceOnce(q, ",'status',l.status,'priority',l.priority,'information',l.clinical_information)", ",'status',l.status)");
   q = replaceOnce(q, "from ehr.lab_requests l where l.status not in ('draft','entered_in_error')",
     `from ehr.lab_requests l ${completedEncounter('l')} where l.status in ('active','on_hold','completed') and coalesce(l.test_display,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`
-    + ` and not (btrim(coalesce(l.test_code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(l.test_code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))`);
+    + ` and not (btrim(coalesce(l.test_code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(l.test_code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))`
+    + ' and l.test_code is not null');
   // Vitals: an explicit list of measures, so a future column cannot leak.
   q = replaceOnce(q, "(to_jsonb(v)-array['id','encounter_id','patient_id','facility_id','created_by','created_by_membership_id','created_at','updated_at','row_version','current_correction_no','status','status_changed_at'])", VITAL_FIELDS_SQL);
   return replaceOnce(q, SELECT, SELECT_WITH_PATIENT);

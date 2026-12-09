@@ -37,9 +37,9 @@ const baseEnvironment = {
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
-// QA tenant) and ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none). Each dry run and each
-// apply takes that many numbers from audit.events' identity sequence.
-const AUDITED_MIGRATION_ROWS = 9 + 77 + 13;
+// QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none) and ORD-7's 0165 two (its
+// code and admin's row). Each dry run and each apply takes that many numbers from audit.events' identity sequence.
+const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
   started_at: new Date().toISOString(), checks: {}, artifacts: [],
@@ -301,9 +301,10 @@ try {
   migration('existing baseline schema upgrade dry run', 'apply-migrations.mjs', 'hid_upgrade', {}, 0, ['--dry-run']);
   // Migration 0150 (owner decision Q141 B) writes one audit row at any data,
   // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
-  // control, seeded off), 0157 (BILL-1) 77 and 0164 (ED-1) thirteen (one per
-  // emergency board role row), so the dry run takes AUDITED_MIGRATION_ROWS
-  // numbers from audit.events' identity sequence:
+  // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
+  // emergency board role row) and 0165 (ORD-7 facility items) two (its code
+  // and admin's row), so the dry run takes AUDITED_MIGRATION_ROWS numbers from
+  // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
   // unused (a gap, as any rolled-back audited request leaves; nothing reads
   // the numbers as gap-free). Every row, and every other sequence, is as
@@ -422,13 +423,15 @@ try {
   // system actor's auth.role-permission.add for doctor/ocr.job.start; 0155
   // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
   // platform.control.add for the SMS control; 0157 (BILL-1) its 77 rows; 0164
-  // (ED-1) one auth.role-permission.add per emergency board role row. Every
-  // historical audit row is unchanged.
+  // (ED-1) one auth.role-permission.add per emergency board role row; 0165
+  // (ORD-7 facility items) exactly two. Every historical audit row is
+  // unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
-        '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1')
+        '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
+        '0165-catalog-facility-items')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -467,9 +470,21 @@ try {
       outcome: 'success', resource_type: 'role-permission', resource_id: resource, provenance: 'migration',
       source_system: 'hid-0164', actor_account_id: null, facility_id: null, patient_id: null })),
     'Migration 0164 must write exactly its thirteen audit rows');
+    // 0165 (ORD-7 facility items): exactly its two rows, as the system actor, naming no person, facility or
+    // patient: the new code, then admin's row.
+    assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0165-catalog-facility-items' order by sequence_id`)).rows,
+    [{ actor_type: 'system', action: 'auth.permission.add', outcome: 'success', resource_type: 'permission',
+      resource_id: 'ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
+      actor_account_id: null, facility_id: null, patient_id: null },
+    { actor_type: 'system', action: 'auth.role-permission.add', outcome: 'success', resource_type: 'role-permission',
+      resource_id: 'admin/ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
+      actor_account_id: null, facility_id: null, patient_id: null }],
+    'Migration 0165 must write exactly its two audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0157 and 0164 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157, 0164 and 0165 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
