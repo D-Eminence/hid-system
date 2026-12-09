@@ -2363,7 +2363,10 @@ revoke all on identity.patient_merges from public;
 -- replaced consent gate, 0145's three unknown-record functions, 0138's
 -- access log and 0133's two own-work tests (identity.lab_work_patient_allows
 -- and identity.pharmacy_work_patient_allows, which 0173 replaces for Q10 A)
--- keep their grants above.
+-- keep their grants above, and so do 0168's ehr.list_order_notices and
+-- ehr.mark_order_notice_seen, which 0173 makes again with one more column
+-- (L10) and their EXECUTE as before. Its two marker policies (lab.work_items,
+-- ehr.record_versions) grant nothing.
 grant execute on function identity.patient_record_ids(uuid)
   to hid_ehr_runtime, hid_lab_runtime, hid_pharmacy_runtime, hid_identity_runtime, hid_schema_test_runtime;
 grant execute on function identity.approve_patient_merge(uuid, bigint, text, text),

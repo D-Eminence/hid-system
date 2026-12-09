@@ -525,6 +525,32 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
   describe('POST :mergeId/approve and :mergeId/undo with PATIENT_MERGE_APPROVE_ENABLED (ID-8b, 0173)', () => {
     const approveBody = { expectedVersion: 1, purpose: 'healthcare-operations' };
     const undoBody = { expectedVersion: 2, reason: 'Merged the wrong record at the desk', purpose: 'healthcare-operations' };
+    // ID-8b S1 (the owner's "merge-undo list yes"): undo's report as the database answers it, and as Identity answers
+    // it. An entry of an unknown kind or without its id is left out; a list the database did not answer is empty.
+    const entry = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({ id, kind, status: 'entered_in_error',
+      versionNo: 2, at: '2026-12-02T09:00:00+00:00', byAccountId: '84000000-0000-4000-8000-000000000001',
+      byMembershipId: '85000000-0000-4000-8000-000000000001', facilityId: '83000000-0000-4000-8000-000000000001',
+      ...extra });
+    const databaseReport = {
+      from: '2026-12-01T10:00:00+00:00', until: '2026-12-03T10:00:00+00:00', reviewItems: 2, listed: 2, complete: true,
+      counts: { correctionsDuringLink: { allergiesEnteredInError: 1 }, writtenOnKeptRecord: { visits: 1 } },
+      correctionsDuringLink: { allergiesEnteredInError: [entry('86000000-0000-4000-8000-000000000001', 'allergy',
+        { previousStatus: 'active' }), entry('86000000-0000-4000-8000-000000000009', 'implant'), { kind: 'allergy' }] },
+      writtenOnKeptRecord: { visits: [entry('87000000-0000-4000-8000-000000000001', 'visit', { status: 'in_progress' })] },
+    };
+    const zero = { allergiesEnteredInError: 0, medicinesStoppedOrHeld: 0, diagnosesEnteredInError: 0,
+      labRequestsCancelled: 0, visitsEnded: 0, otherChanges: 0 };
+    const answeredReport = {
+      from: '2026-12-01T10:00:00.000Z', until: '2026-12-03T10:00:00.000Z', reviewItems: 2, listed: 2, complete: true,
+      counts: { correctionsDuringLink: { ...zero, allergiesEnteredInError: 1 },
+        writtenOnKeptRecord: { allergies: 0, diagnoses: 0, prescriptions: 0, labRequests: 0, visits: 1 } },
+      correctionsDuringLink: { allergiesEnteredInError: [{ ...entry('86000000-0000-4000-8000-000000000001', 'allergy',
+        { previousStatus: 'active' }), at: '2026-12-02T09:00:00.000Z' }], medicinesStoppedOrHeld: [],
+        diagnosesEnteredInError: [], labRequestsCancelled: [], visitsEnded: [], otherChanges: [] },
+      writtenOnKeptRecord: { allergies: [], diagnoses: [], prescriptions: [], labRequests: [],
+        visits: [{ ...entry('87000000-0000-4000-8000-000000000001', 'visit', { status: 'in_progress' }),
+          at: '2026-12-02T09:00:00.000Z' }] },
+    };
     const merged = (overrides: Partial<PatientMergeItem> = {}) => item({ status: 'merged', version: 2,
       decidedAt: '2026-12-01T10:00:00+00:00', mergedAt: '2026-12-01T10:00:00+00:00',
       undoUntil: '2026-12-31T10:00:00+00:00', sourceStillAllowed: null, requestedByMe: false, ...overrides });
@@ -549,8 +575,17 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
     it('approve: 200 with the merge, undoUntil and what ended; the call and its values; never the target\'s id', async () => {
       await boot('true', 'true');
       as(APPROVER);
+      // ID-8b S3: the source's own orders that can still send a notice, each with the account it goes to; an entry of
+      // another kind or without its item is left out.
+      const ordersInWork = [
+        { kind: 'lab', orderId: '81000000-0000-4000-8000-000000000001', workItemId: '82000000-0000-4000-8000-000000000001',
+          facilityId: '83000000-0000-4000-8000-000000000001', requestedByAccountId: '84000000-0000-4000-8000-000000000001' },
+        { kind: 'pharmacy', orderId: '81000000-0000-4000-8000-000000000002',
+          workItemId: '82000000-0000-4000-8000-000000000002', facilityId: '83000000-0000-4000-8000-000000000001',
+          requestedByAccountId: null },
+        { kind: 'radiology', workItemId: '82000000-0000-4000-8000-000000000003' }, { kind: 'lab' }];
       handlers['identity.approve_patient_merge('] = () => ({ rows: [{ merge: { ...merged(), grantsClosed: 3,
-        requestsClosed: 1 }, replayed: false }] });
+        requestsClosed: 1, ordersInWork, ordersInWorkCount: 2 }, replayed: false }] });
       const approved = await post(`/${mergeId}/approve`).send(approveBody);
       expect(approved.status).toBe(200);
       expect(approved.body).toEqual({ mergeId, status: 'merged', version: 2, requestedAt: '2026-11-27T10:00:00.123Z',
@@ -562,7 +597,7 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
         target: { fullName: 'Musa Bello', sex: 'male', dateOfBirth: '1990-03-14', healthIdLast4: 'AB12',
           ninStatus: 'verified', recordKind: 'standard' },
         moves: { visits: 2, notes: 3, vitals: 5, diagnoses: 1, prescriptions: 2, labRequests: 1, documents: 0, allergies: 0 },
-        grantsClosed: 3, requestsClosed: 1, replayed: false });
+        grantsClosed: 3, requestsClosed: 1, ordersInWork: ordersInWork.slice(0, 2), ordersInWorkCount: 2, replayed: false });
       expect(approved.body.target).not.toHaveProperty('patientId');
       expect(JSON.stringify(approved.body)).not.toContain(targetId);
       const [call] = sqlCalls('identity.approve_patient_merge(');
@@ -595,7 +630,8 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
       as(APPROVER);
       handlers['identity.approve_patient_merge('] = () => ({ rows: [{ merge: merged(), replayed: false }] });
       const approved = await post(`/${mergeId}/approve`).send(approveBody);
-      expect([approved.body.grantsClosed, approved.body.requestsClosed]).toEqual([0, 0]);
+      expect([approved.body.grantsClosed, approved.body.requestsClosed, approved.body.ordersInWork,
+        approved.body.ordersInWorkCount]).toEqual([0, 0, [], 0]);
     });
 
     it('approve maps every refusal, writes one denied row each with the ids the database gave, and never answers the target\'s id',
@@ -709,7 +745,7 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
       await boot('true', 'true');
       as(APPROVER);
       handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
-        grantsClosed: 2, requestsClosed: 1 }, replayed: false }] });
+        grantsClosed: 2, requestsClosed: 1, undoReport: databaseReport }, replayed: false }] });
       const undone = await post(`/${mergeId}/undo`).send(undoBody);
       expect(undone.status).toBe(200);
       expect(undone.body).toEqual({ mergeId, status: 'undone', version: 3, requestedAt: '2026-11-27T10:00:00.123Z',
@@ -721,7 +757,7 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
         target: { fullName: 'Musa Bello', sex: 'male', dateOfBirth: '1990-03-14', healthIdLast4: 'AB12',
           ninStatus: 'verified', recordKind: 'standard' },
         moves: { visits: 2, notes: 3, vitals: 5, diagnoses: 1, prescriptions: 2, labRequests: 1, documents: 0, allergies: 0 },
-        grantsClosed: 2, requestsClosed: 1, replayed: false });
+        grantsClosed: 2, requestsClosed: 1, undoReport: answeredReport, replayed: false });
       expect(JSON.stringify(undone.body)).not.toContain(targetId);
       // The database wrote undo's rows (source with the counts, target, each close); Identity writes none for a success.
       expect(rows('identity.patient-merge.undo')).toEqual([]);
@@ -737,7 +773,8 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
       handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: merged({ status: 'undone', version: 3 }),
         replayed: false }] });
       const older = await post(`/${mergeId}/undo`).send(undoBody);
-      expect([older.status, older.body.grantsClosed, older.body.requestsClosed]).toEqual([200, 0, 0]);
+      expect([older.status, older.body.grantsClosed, older.body.requestsClosed, older.body.undoReport])
+        .toEqual([200, 0, 0, null]);
       handlers['identity.undo_patient_merge('] = () => ({ rows: [{ merge: { ...merged({ status: 'undone', version: 3 }),
         grantsClosed: -1, requestsClosed: 'many' }, replayed: false }] });
       const malformed = await post(`/${mergeId}/undo`).send(undoBody);

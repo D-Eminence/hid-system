@@ -14799,7 +14799,10 @@ same, with `replayed: true`):
               "healthIdLast4": "AB12", "ninStatus": "verified", "recordKind": "standard" },
   "moves": { "visits": 2, "notes": 3, "vitals": 5, "diagnoses": 1, "prescriptions": 2,
              "labRequests": 1, "documents": 0, "allergies": 0 },
-  "grantsClosed": 3, "requestsClosed": 1, "replayed": false }
+  "grantsClosed": 3, "requestsClosed": 1,
+  "ordersInWork": [
+    { "kind": "lab", "orderId": "uuid", "workItemId": "uuid", "facilityId": "uuid", "requestedByAccountId": "uuid" }],
+  "ordersInWorkCount": 1, "replayed": false }
 ```
 
 - The target is answered as the search card only: never its patient id, in
@@ -14807,6 +14810,20 @@ same, with `replayed: true`):
 - `grantsClosed`: the source's grants approve ended, at any facility
   (consent, own-facility, break-glass). `requestsClosed`: its pending access
   requests approve expired. Both are counts only (Q8).
+- `ordersInWork` (S3 of Ola's review): the source's own orders that can
+  still send a notice to the doctor who asked for them. They are every own
+  lab item of the source (a result can still be released or corrected) and
+  every own pharmacy claim of the source that is not released (a reversal
+  can still come). Each entry is `kind` (`lab` or `pharmacy`), `orderId`
+  (the lab request or prescription), `workItemId`, `facilityId` and
+  `requestedByAccountId` (the lab item's requester, or the prescription's
+  maker: whom ORD-11 notifies; `null` when the database holds none).
+  `ordersInWorkCount` is how many there are.
+  - Approve ends those doctors' grants on the source, so a notice about such
+    an order shows "access ended" until they hold a basis on the kept
+    record. The desk arranges that basis (Q8) before results come back. The
+    notice then names the kept record (ORD-11, Q9).
+  - A replay reads the orders again, as they are then.
 - `undoUntil` is `mergedAt` + 30 days.
 - **Locks, in this order:** the source's unknown-record row (when it has
   one); 0172's key for the source; both records' allergy keys (the keys
@@ -14859,11 +14876,58 @@ the merge's facility (`identity.registration.approve`), within 30 days.
 Body `{ "expectedVersion": 2, "reason": "8-500 characters, trimmed",
 "purpose": "healthcare-operations" }`, `Idempotency-Key`. Answer 200: the
 merge with `status: "undone"`, the version plus one, `mergedAt`,
-`undoUntil`, `grantsClosed`, `requestsClosed` and `replayed`.
+`undoUntil`, `grantsClosed`, `requestsClosed`, `undoReport` and `replayed`.
 
 - The same locks as approve, in the same order.
 - The source becomes `active` again. Grants ended at the merge are **not**
-  restored. Rows written on the kept record since the merge stay there.
+  restored.
+- **Undo reverts nothing and deletes nothing clinical** (the owner, 7
+  December 2026: "merge-undo list yes"; S1 of Ola's review). A correction
+  made through the link stays on the source's row: an allergy entered in
+  error stays so, and the clinician records it again if it is real. A row
+  written on the kept record while the link stood stays there. Undo reports
+  both, for a clinician to review: `undoReport`.
+
+```json
+"undoReport": {
+  "from": "2026-12-01T10:00:00.000Z", "until": "2026-12-03T10:00:00.000Z",
+  "reviewItems": 2, "listed": 2, "complete": true,
+  "counts": {
+    "correctionsDuringLink": { "allergiesEnteredInError": 1, "medicinesStoppedOrHeld": 0, "diagnosesEnteredInError": 0,
+                               "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0 },
+    "writtenOnKeptRecord": { "allergies": 0, "diagnoses": 0, "prescriptions": 1, "labRequests": 0, "visits": 0 } },
+  "correctionsDuringLink": {
+    "allergiesEnteredInError": [
+      { "id": "uuid", "kind": "allergy", "status": "entered_in_error", "previousStatus": "active", "versionNo": 2,
+        "at": "2026-12-02T09:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }],
+    "medicinesStoppedOrHeld": [], "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [],
+    "otherChanges": [] },
+  "writtenOnKeptRecord": {
+    "allergies": [], "diagnoses": [], "labRequests": [], "visits": [],
+    "prescriptions": [
+      { "id": "uuid", "kind": "prescription", "status": "active", "versionNo": 1,
+        "at": "2026-12-02T11:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }] } }
+```
+
+- `from` and `until` are the link's life (`mergedAt` to the undo). The
+  report is read from the version rows the database writes for every
+  create and update of allergies, diagnoses, prescriptions, lab requests
+  and visits.
+- `correctionsDuringLink`: each change of a source row while the link stood
+  (the kept record's chart writes a source row only by the five named
+  corrections, Q1), sorted by the change: an allergy or a diagnosis entered
+  in error, a medicine stopped or held (to `cancelled` or `on_hold`), a lab
+  request cancelled, a visit ended (to `completed` or `cancelled`); any
+  other change in `otherChanges`. Each entry has `previousStatus`.
+- `writtenOnKeptRecord`: each row created on the kept record while the link
+  stood, at any facility, by kind.
+- Each entry is ids, kinds, statuses, times and who only: never a name, a
+  reason or a clinical text. The website opens each row by its id for the
+  clinician.
+- `counts` are always whole. The answer lists every entry (`listed` equals
+  `reviewItems`, `complete` is `true`). A replay reads the same window again
+  and answers the same report. An answer without a report (an older
+  database) answers `undoReport: null`.
 - **The sweep:** before the source is a record of its own again, undo
   revokes every grant still active on the source and expires every pending
   access request of the source, as approve does. Only the residual above
@@ -15122,6 +15186,17 @@ results with the flag, open lab requests and progress, lab imports, latest
 vitals and VIT-1), alerts (the allergy gate, duplicate medicines, the lab
 flag, VIT-1, critical notices; Q2) and visits.
 
+- Critical and other order notices (MR-ALR, Q9): ORD-11's list and Seen
+  (`GET /ehr/me/order-notices`, `POST .../:noticeId/seen`) judge each order
+  by its own patient through the gate, which follows the link, and 0173
+  names the kept record on the card for an order of a linked record, with
+  `fromMergedRecord: true` on the notice. A doctor whose only grants were
+  on the source sees such a notice as "access ended" until the desk
+  arranges a basis on the kept record (approve's `ordersInWork` names
+  them). The link suite's 5s4b (a result released and corrected after
+  approve, through the notice triggers), 5t (a critical notice) and 9f5
+  (after undo) pin this.
+
 - `GET /ehr/patients/:patientId/chart-summary` gains `mergedRecords`:
   `{ "included": true, "count": 1 }` (`{ "included": false, "count": 0 }`
   when nothing is linked in, or the session may not read the kept record's
@@ -15222,10 +15297,15 @@ imported records are not counted, though the linked reads show them.
   (replays included):
   - `identity.patient-merge.approve` (or `.undo`) for the source, with
     details `record: "source"` and `targetPatientId`. Approve's row adds the
-    counts, `undoUntil`, `grantsClosed` and `requestsClosed`. Undo's row adds
-    `sourceStatus` (the source's status after it), `grantsClosed` and
-    `requestsClosed`.
-  - One for the kept record: `record: "target"`, `sourcePatientId`.
+    counts, `undoUntil`, `grantsClosed`, `requestsClosed`, `ordersInWork` and
+    `ordersInWorkCount`. Undo's row adds `sourceStatus` (the source's status
+    after it), `grantsClosed`, `requestsClosed` and `undoReport`.
+  - A row's details may not pass 64 kB, so a row lists at most 100 orders,
+    and at most 100 entries of the report (the corrections first, then the
+    kept record's rows, each list oldest first), with `listed` and
+    `complete` saying how many; the counts are always whole.
+  - One for the kept record: `record: "target"`, `sourcePatientId`; undo's
+    adds the report's `from`, `until`, `counts` and `reviewItems`.
   - Undo's typed reason is both rows' `reason`.
 - Approve, and undo's sweep, write one `identity.consent-grant.close` row per
   grant ended and one `identity.access-request.close` row per request

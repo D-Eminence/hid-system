@@ -4,7 +4,11 @@
 -- Rahman's design note on hid-system#258 (1 December 2026, "ID-8b"). Written on
 -- ID-8a (0172, #352) merged with Release G (0001-0154), as provisional 0208;
 -- numbered 0173 for release J (#258, 4 Dec): after lane D's 0165-0169, #397's
--- 0170, SX-6's 0171 and ID-8a's 0172, before CHW-1's 0174. The declaration in config/production-schema-compatibility.json stays unsigned
+-- 0170, SX-6's 0171 and ID-8a's 0172, before CHW-1's 0174. Re-cut at 0173
+-- after Ola's review (#361, 7 Dec) and the owner's answer ("merge-undo list
+-- yes"): undo reports what changed while the link stood (L6), approve lists
+-- the source's own orders still in work (L6), and the order notices name the
+-- kept record (L10). The declaration in config/production-schema-compatibility.json stays unsigned
 -- until the owner signs this file.
 --
 -- Nothing moves: rows stay on the record they were written on (the source),
@@ -22,14 +26,17 @@
 -- (Q7: no route function changes); the facility's own lab and pharmacy keep
 -- working on their existing items for the merged record, under both records'
 -- deny directives, and nothing new is made on it as the services behave (Q10
--- A, L9). Notices (Q9: they name the kept record;
--- bills stay on the source): the order notices are ORD-11's (Ola's lane,
--- #345, not released), which are not on this base, so this file leaves
--- notices as they are (they follow the gate for access and still name the
--- order's own patient; a source has no login and never an order route, L2,
--- and 0087's patient inbox also skips a patient whose status is not active,
--- so no patient notice is queued for a merged source). Naming the kept
--- record is that lane's work.
+-- A, L9). Notices (Q9: they name the kept record; bills stay on the
+-- source): ORD-11's order notices (0168) apply before this file in release
+-- J order, and this file builds Q9 for them (L10): the notice list and Seen
+-- name the kept record for an order of a live link's source, and mark the
+-- row fromMergedRecord. Access to a notice's order follows the gate, as
+-- before. A source has no login and never an order route (L2), and 0087's
+-- patient inbox skips a patient whose status is not active, so no patient
+-- notice is queued for a merged source. Undo reverts nothing (L6): a
+-- correction made through the link, and a row written on the kept record
+-- while it stood, stay as they are; undo reports them, for a clinician to
+-- review.
 --
 -- What it adds or replaces (nothing else):
 -- L1 One live link per source: the partial unique index
@@ -206,20 +213,59 @@
 --    the source at any facility (consent, own facility, break-glass) revoked
 --    (revoked_at t, revoked_by the approver's account, revoked_reason 'Record
 --    merged'); every pending access request of the source 'expired' (Q5).
---    The answer adds grantsClosed and requestsClosed (Q8).
+--    The answer adds grantsClosed and requestsClosed (Q8), and ordersInWork
+--    with ordersInWorkCount (S3 of Ola's review): the source's own orders
+--    that can still send a notice to the doctor who asked for them, each
+--    with that account. They are every own lab item of the source (no
+--    route: its result can still be released or corrected) and every own
+--    pharmacy claim of the source that is not released (a reversal, or a
+--    first fill left by the race below, can still come). Each entry is
+--    kind (lab or pharmacy), orderId (the lab request or prescription),
+--    workItemId, facilityId and requestedByAccountId: the lab item's
+--    requested_by, or the prescription's created_by, whom ORD-11 notifies.
+--    Such a doctor's grants on the source end here, so a notice about that
+--    order shows access ended until they hold a basis on the kept record:
+--    the desk arranges it (Q8) before results come back, and the notice
+--    then names the kept record (L10). The items are read under 0145's
+--    marker, as the care check reads them (L8). A replay reads them again,
+--    as they are then.
 --    Undo (any approver at the merge's facility, Q6; a legal hold does not
 --    block it): the reason (8-500, trimmed); 'merged' only (MERGE_NOT_MERGED);
 --    before undo_until (MERGE_UNDO_EXPIRED); the version; the same locks as
 --    approve; then the merge row 'undone' (undone_at, undone_by_*, the reason,
 --    the undo key, version + 1) and the source's status back to 'active' when
---    it is 'merged'. Grants ended at merge are not restored; rows written on
---    the target since stay there. Before the source is a record of its own
+--    it is 'merged'. Grants ended at merge are not restored. Undo reverts
+--    nothing and deletes nothing clinical: a correction made through the
+--    link stays on the source's row, and a row written on the kept record
+--    while the link stood stays there. Undo reports both, for a clinician
+--    to review (owner, 7 December 2026: "merge-undo list yes"; S1 of Ola's
+--    review): the answer's undoReport, read from ehr.record_versions (one
+--    version row for every create and update of the five tables below,
+--    with who, when, the facility and the state before and after) over
+--    the link's life, merged_at to the undo, under 0145's marker (L8):
+--    correctionsDuringLink, each update of a source row then (the kept
+--    record's chart writes a source row only by the five named corrections,
+--    Q1), sorted by the change into allergiesEnteredInError,
+--    medicinesStoppedOrHeld (a prescription to on_hold or cancelled),
+--    diagnosesEnteredInError, labRequestsCancelled and visitsEnded (a visit
+--    to completed or cancelled), and any other change in otherChanges; and
+--    writtenOnKeptRecord, each row created on the kept record then, as
+--    allergies, diagnoses, prescriptions, labRequests and visits. Each entry
+--    is the row's id, kind, status (and previousStatus for a correction),
+--    versionNo, at, byAccountId, byMembershipId and facilityId: ids, kinds,
+--    times and who, never a name, a reason or a clinical text. The report
+--    also has from, until, counts (each list's length), reviewItems (all
+--    entries), listed and complete. An allergy entered in error stays so:
+--    0117's guard refuses setting it back, so the clinician records it again
+--    if it is real. A replay reads the same window again (version rows never
+--    change), so it answers the same report.
+--    Before the source is a record of its own
 --    again, undo sweeps what the race above can leave: every grant still
 --    active on the source is revoked (a grant maker needs status 'active', so
 --    any such grant was made while approve ran) and every pending access
 --    request of the source expires, as approve does (undone_at, 'Record
 --    merged', one close row each); the answer adds grantsClosed and
---    requestsClosed (zero when nothing raced).
+--    requestsClosed (zero when nothing raced) and the undo report.
 --    EXECUTE to hid_identity_runtime alone, where it exists.
 -- L7 Audit, in the command's transaction, through 0172's
 --    identity.patient_merge_audit (ids, outcome and counts only; never a
@@ -229,24 +275,37 @@
 --    approve (and undo's sweep) writes one identity.consent-grant.close row
 --    per grant revoked and one identity.access-request.close row per request
 --    expired (patient the source, cause record-merged, the item's id and
---    facility in details).
+--    facility in details). Approve's source row carries ordersInWork and
+--    ordersInWorkCount; undo's source row carries the undo report, and its
+--    target row the report's from, until, counts and reviewItems. A details
+--    value may not pass 64 kB (audit.events' check), so a row lists at most
+--    100 orders, and at most 100 entries of the report in its order
+--    (the corrections first); the counts are always whole, and the answer
+--    lists everything.
 --    identity.patient_self_access_log (0138's body, md5
 --    5c90ad906fc73ddf25a8eef4d1f19129) is replaced with two more kinds from
 --    the target's rows (a replay's row is not counted again):
 --    records_merged_in and records_merge_undone (no CHECK holds the kinds;
 --    identity-api's ACCESS_LOG_ACTIONS drops a kind it does not know until it
 --    lists them).
--- L8 The owner's marker read of lab.work_items, as 0145 D11's of the clinical
---    tables: the policy lab_work_items_cancel_check_read (for SELECT, to PUBLIC,
---    permissive) opens to the table's owner only while
+-- L8 The owner's marker reads of lab.work_items and ehr.record_versions, as
+--    0145 D11's of the clinical tables: the policies
+--    lab_work_items_cancel_check_read and record_versions_cancel_check_read
+--    (for SELECT, to PUBLIC, permissive) open to the table's owner only while
 --    ehr.unknown_patient_cancel_scans holds this backend transaction's marker
 --    (ehr.unknown_patient_cancel_scan_open(), one scalar subquery per
---    statement); it tests the owner's membership first, so every other reader
---    sees what it saw before (the test is executable by PUBLIC, as 0145 left
---    it, which 1 checks). Approve holds the marker only around its
---    lab_work read (L6); 0145's cancel check, the other holder, does not read
---    lab.work_items. Row-level security on lab.work_items is forced and no
---    other policy admits the owner, which is why the care check needs it.
+--    statement); each tests the owner's membership first, so every other
+--    reader sees what it saw before (the test is executable by PUBLIC, as
+--    0145 left it, which 1 checks). Approve holds the marker only around its
+--    lab_work read and its orders in work (which also read ehr.prescriptions
+--    through 0145's own marker policy); undo holds it only around its report
+--    (L6). 0145's cancel check, the other holder, reads neither table.
+--    Row-level security on both is forced and no other policy admits the
+--    owner (ehr.record_versions' record_versions_read asks
+--    ehr.context_allows for the session, which an approver has no basis
+--    for), which is why these reads need them. 0125's snapshot read of
+--    ehr.record_versions (D6) is unchanged: it never runs while this
+--    backend's transaction holds a marker.
 -- L9 0133's two own-work tests, the row's half of each of 0133's
 --    staff_own_work_* policies (identity.lab_work_patient_allows, 0133's
 --    body md5 ef568a87ef2d6d35004638e12796f969, and
@@ -330,11 +389,41 @@
 --    before approve's locks waits for approve at its foreign key to
 --    identity.patients; if it then commits, its item is on the merged
 --    record, and the facility works on it like the others.
+-- L10 Q9 for ORD-11's order notices (S2 of Ola's review; 0168 applies first
+--    in release J order and is required): ehr.list_order_notices (0168's
+--    body, md5 77acb39a9641a5cd47d61ec973834afa) and
+--    ehr.mark_order_notice_seen (5e2695adee178d8c35e4c608ac295b91) are
+--    replaced with 0168's text and three changes. (1) For an order the
+--    session may read (0168's test, unchanged: the order's own patient, its
+--    facility the session's, and ehr.context_allows on that patient, which
+--    follows the link through the gate, L2), the card names the kept record
+--    of a live link whose source is the order's patient (identity.patient_merges
+--    by its live-link index, L1), else the order's patient as before. (2) Each
+--    row answers one more column, from_merged_record: true when the card
+--    names a kept record for a source's order. (3) The audit: the list's
+--    ehr.order-notice.list row adds viaMerge and recordPatientIds (the sources
+--    whose orders were shown under their kept record), and its .list.shown
+--    rows name the patients shown, the kept record among them; Seen's
+--    ehr.order-notice.seen row names the kept record, with viaMerge and
+--    recordPatientId (the order's own patient) in its details. Nothing else:
+--    who may read, which rows, the cursor, the summary, mark read and the
+--    sweep are 0168's. A result column cannot be added in place, so each is
+--    dropped and made again: owner (the gate's, as 0168 made it), its ACL
+--    as it was (EXECUTE to the EHR runtime and its login role, through
+--    runtime-grants.sql), comment, plpgsql, VOLATILE, SECURITY DEFINER and
+--    search_path (pg_catalog, pg_temp) kept, and checked after. An old
+--    ehr-api reads the columns it names, so the new column is ignored
+--    there; after undo (no live link) both answer exactly as 0168's.
+--    The two functions they call, ehr.order_notice_session() and
+--    ehr.context_allows, are md5-pinned. Approve's ordersInWork (L6) and the
+--    desk's basis on the kept record (Q8) are how a critical result released
+--    after approve reaches a doctor who can open it (S3 of Ola's review).
 --
 -- Locks (measured with pg_locks before commit and compared by the migrations
 -- suite), taken first, NOWAIT: SHARE on identity.patient_merges (the new
--- index); ACCESS EXCLUSIVE on lab.work_items (L8: CREATE POLICY takes it;
--- lab staff's reads of their work lists wait for the rest of this
+-- index); ACCESS EXCLUSIVE on lab.work_items and ehr.record_versions (L8:
+-- CREATE POLICY takes it; lab staff's reads of their work lists, and every
+-- clinical write, which writes a version row, wait for the rest of this
 -- transaction); and ACCESS SHARE on the tables the gate's SQL body names,
 -- which is parsed when it is replaced (identity.consent_grants, auth.accounts,
 -- identity.purpose_of_use_codes, identity.consent_directives,
@@ -348,12 +437,14 @@
 -- is), as 0139 declares auth.admin_command_idempotency. Replacing a function
 -- locks none of its callers (the policies and functions that call L9's two
 -- name them by oid), so L9 needs nothing stronger. Nothing else: every
--- other plpgsql body is not analysed when created, L3's body names only
+-- other plpgsql body is not analysed when created (L10's two included, and
+-- dropping a function locks no table), L3's body names only
 -- identity.patient_merges, and the preconditions and post-checks read the
 -- catalog (policies with pg_get_expr(expression, 0), which opens no table).
 -- No other ehr., lab. or pharmacy. table is locked, and no other policy
 -- changes. SHARE does not block reads; a write to identity.patient_merges in
--- flight stops the attempt, and so does any session using lab.work_items. A
+-- flight stops the attempt, and so does any session using lab.work_items or
+-- ehr.record_versions (a clinical write, or a read of a record's history). A
 -- busy table fails the attempt at once, and its subtransaction releases what
 -- it took. The attempt is made 50 times, 100 ms apart (about 5 seconds), then
 -- 55P03 (nothing applied). When this transaction already holds an earlier
@@ -362,7 +453,8 @@
 -- refusals begin "0173: " and end "run the release again at a quieter time"
 -- (#306).
 --
--- Release order: 0172 first. Three earlier files pin a body L9 replaces in
+-- Release order: 0168 and 0172 first (L10 replaces 0168's list and Seen,
+-- and 1 requires them). Three earlier files pin a body L9 replaces in
 -- their preconditions (0144, 0148 and 0154 pin 0133's
 -- identity.pharmacy_work_patient_allows): they apply before this file by
 -- their numbers, so they still find 0133's; any file after this one that
@@ -374,12 +466,16 @@
 -- file by its number too. Their suites re-apply their own file in a
 -- savepoint and need 0145's decide_unknown_patient body (0163's
 -- ed-board-migrations) or 0104's gate (ORD-11's order-notices) put back there
--- first. This file is inert by data: no row is 'merged' until approve runs,
+-- first; and the order-notices suite's 18 drops 0168's functions by name and
+-- runs 0168 again, which makes 0168's list and Seen as 0168 wrote them. Any
+-- later file that pins either of L10's two pins this file's. This file is
+-- inert by data: no row is 'merged' until approve runs,
 -- so every read answers as before. identity-api keeps approve and undo at 503
 -- MERGE_UNAVAILABLE until its setting is on (the note's step 6).
 --
 -- Old images on this schema: nothing calls the new functions; the gate answers
--- as 0104's while no link exists.
+-- as 0104's while no link exists; an old ehr-api reads the notice columns it
+-- names, so L10's new column is not read there.
 --
 -- Role bootstrap: this file grants its own EXECUTE. A role bootstrap run
 -- after it must use the integration's runtime-grants.sql (with this file's
@@ -388,32 +484,37 @@
 --
 -- Undo (not in the ledger; a migration only if the owner signs it, and only
 -- while no row is 'merged'): restore 0104's gate, 0145's three, 0138's
--- access log and 0133's two own-work bodies, drop the five new functions,
--- the index and the policy on lab.work_items.
+-- access log and 0133's two own-work bodies; drop L10's list and Seen and
+-- make them again from 0168's text, with their owner, comment and EXECUTE
+-- to the EHR runtime and its login role; drop the five new functions, the
+-- index and the two policies (lab.work_items, ehr.record_versions).
 --
 -- The whole file is one statement (do $id8b$), so whatever raises in it,
 -- however the file is run, applies nothing:
 -- 0. The locks (one attempt, made up to 50 times while a table is busy).
--- 1. Preconditions (55000, nothing applied): 0001-0154 and 0172 applied
---    (markers of 0154, 0172 and of 0096, 0104, 0133, 0135, 0138, 0141, 0145,
---    whose objects the functions read); "0173: already applied" when the
---    index, the five functions, the seven replaced bodies and the policy are
---    all as this file leaves them; "0173: the schema is not in the reviewed
---    state" for any part of them, another identity function named like
---    patient_merge, or an option-A object; the bodies it replaces or calls
---    md5-pinned; the policies it reads through (0145's lab-request marker
---    read, 0141's drafts owner read, 0096's two owner policies) exactly; the
---    tables it reads or writes the owner's, with row-level security as it
---    relies on; the columns, by type; the gate's and the two own-work tests'
---    attributes, and one owner for the seven bodies it replaces.
--- 2. L1-L9, the owners and EXECUTE.
+-- 1. Preconditions (55000, nothing applied): 0001-0154, 0168 and 0172
+--    applied (markers of 0154, 0168, 0172 and of 0096, 0104, 0133, 0135,
+--    0138, 0141, 0145, whose objects the functions read); "0173: already
+--    applied" when the index, the five functions, the nine replaced bodies
+--    and the two policies are all as this file leaves them; "0173: the
+--    schema is not in the reviewed state" for any part of them, another
+--    identity function named like patient_merge, or an option-A object; the
+--    bodies it replaces or calls md5-pinned (0168's two with their owner,
+--    attributes and result columns); the policies it reads through (0145's
+--    lab-request and prescription marker reads, 0141's drafts owner read,
+--    0096's two owner policies) exactly; the tables it reads or writes the
+--    owner's, with row-level security as it relies on; the columns, by type;
+--    the gate's and the two own-work tests' attributes, and one owner for
+--    the seven bodies it replaces.
+-- 2. L1-L10, the owners and EXECUTE.
 -- 3. Post-checks: the index; the gate (owner, ACL, attributes, md5); the
 --    helper and the two commands (owner, SECURITY DEFINER, search_path,
 --    volatility, md5, EXECUTE to exactly their runtimes, none to PUBLIC); the
 --    two readers (their tables' owners, EXECUTE to this file's owner only,
 --    each owner admitted by its table's policy); the six other replaced
 --    bodies (owner and ACL kept, md5; the own-work tests' attributes); the
---    policy, exactly.
+--    two policies, exactly; L10's two (owner, ACL as before, attributes,
+--    result columns, md5).
 
 do $id8b$
 declare
@@ -473,22 +574,41 @@ declare
   v_work_items_expression constant text := '( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM pg_class '
     || 'relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
     || 'ehr.unknown_patient_cancel_scan_open() ELSE false END AS "case")';
+  v_versions_policy constant name := 'record_versions_cancel_check_read';
+  v_versions_expression constant text := '( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM pg_class '
+    || 'relation WHERE (relation.oid = (''ehr.record_versions''::regclass)::oid)), ''USAGE''::text) THEN '
+    || 'ehr.unknown_patient_cancel_scan_open() ELSE false END AS "case")';
+  -- L10: 0168's list and Seen: signature, the body 0168 left, the body this file leaves, and 0168's result columns.
+  v_notice_bodies constant text[][] := array[
+    ['ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)',
+     '77acb39a9641a5cd47d61ec973834afa', '787eafe51bbe96db51c7efdc4b816528'],
+    ['ehr.mark_order_notice_seen(uuid)',
+     '5e2695adee178d8c35e4c608ac295b91', 'acb4c62e5048e9e91b92a30ad837b66d']];
+  v_notice_columns constant text := 'notice_id uuid, kind text, order_kind text, order_id uuid, order_route_id uuid, '
+    || 'encounter_id uuid, display text, event_count integer, first_event_at timestamp with time zone, '
+    || 'last_event_at timestamp with time zone, read_at timestamp with time zone, needs_seen boolean, '
+    || 'seen_at timestamp with time zone, version bigint, access_ended boolean, patient_id uuid, full_name text, '
+    || 'sex text, date_of_birth date, health_id_last4 text';
+  v_list_columns constant text := ', has_more boolean, resume_tier integer, resume_event_at timestamp with time zone, '
+    || 'resume_notice_id uuid';
+  v_notice_acls jsonb;
+  v_grant record;
 begin
-  -- 0. The locks, NOWAIT (the tables are 0172's, 0003's, 0018's and 0145's: without them, nothing to lock and 1
-  -- refuses).
+  -- 0. The locks, NOWAIT (the tables are 0172's, 0003's, 0004's, 0018's and 0145's: without them, nothing to lock
+  -- and 1 refuses).
   if to_regclass('identity.patient_merges') is null or to_regclass('identity.consent_grants') is null
      or to_regclass('auth.accounts') is null or to_regclass('identity.purpose_of_use_codes') is null
      or to_regclass('identity.consent_directives') is null or to_regclass('identity.consent_directive_versions') is null
      or to_regclass('identity.staff_facility_memberships') is null or to_regclass('identity.unknown_patients') is null
      or to_regclass('identity.own_work_patients') is null or to_regclass('identity.patients') is null
-     or to_regclass('lab.work_items') is null then
-    raise exception using errcode = '55000', message = '0173: 0001-0154 and 0172 must be applied first';
+     or to_regclass('lab.work_items') is null or to_regclass('ehr.record_versions') is null then
+    raise exception using errcode = '55000', message = '0173: 0001-0154, 0168 and 0172 must be applied first';
   end if;
   loop
   v_attempt := v_attempt + 1;
   begin
   lock table identity.patient_merges in share mode nowait;
-  lock table lab.work_items in access exclusive mode nowait;
+  lock table lab.work_items, ehr.record_versions in access exclusive mode nowait;
   lock table identity.consent_grants, auth.accounts, identity.purpose_of_use_codes, identity.consent_directives,
     identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients,
     identity.own_work_patients, identity.patients
@@ -497,7 +617,8 @@ begin
   exception when lock_not_available then
     if v_holding then
       raise exception using errcode = '55P03',
-        message = '0173: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
+        message = '0173: identity.patient_merges (the new index), lab.work_items or ehr.record_versions (their new '
+          || 'policies), or a table the '
           || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
           || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
           || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
@@ -506,7 +627,8 @@ begin
     end if;
     if v_attempt >= 50 then
       raise exception using errcode = '55P03',
-        message = '0173: identity.patient_merges (the new index), lab.work_items (its new policy), or a table the '
+        message = '0173: identity.patient_merges (the new index), lab.work_items or ehr.record_versions (their new '
+          || 'policies), or a table the '
           || 'consent gate''s or the own-work tests'' bodies or a replaced %rowtype names (identity.consent_grants, '
           || 'auth.accounts, identity.purpose_of_use_codes, identity.consent_directives, '
           || 'identity.consent_directive_versions, identity.staff_facility_memberships, identity.unknown_patients, '
@@ -518,8 +640,11 @@ begin
   end loop;
 
   -- 1. Preconditions.
-  -- 0001-0154 and 0172 applied: a marker of 0154 and 0172, and of every earlier file whose objects the functions read.
+  -- 0001-0154, 0168 and 0172 applied: a marker of 0154, 0168 and 0172, and of every earlier file whose objects the
+  -- functions read.
   if to_regclass('pharmacy.refill_scans') is null
+     or to_regclass('ehr.order_notices') is null or to_regprocedure(v_notice_bodies[1][1]) is null
+     or to_regprocedure(v_notice_bodies[2][1]) is null or to_regprocedure('ehr.order_notice_session()') is null
      or to_regprocedure('identity.request_patient_merge(uuid,text,text,text,text)') is null
      or to_regclass('platform.legal_holds') is null or to_regclass('identity.patient_account_deletion_requests') is null
      or to_regprocedure('identity.records_processing_direct_care_cover(uuid,text,uuid,uuid,text,timestamp with time zone)') is null
@@ -528,7 +653,7 @@ begin
      or to_regclass('ehr.consultation_drafts') is null or to_regclass('identity.unknown_patients') is null
      or to_regclass('ehr.unknown_patient_cancel_scans') is null
      or to_regprocedure('identity.patient_self_access_log(text,uuid,integer,timestamp with time zone,bigint)') is null then
-    raise exception using errcode = '55000', message = '0173: 0001-0154 and 0172 must be applied first';
+    raise exception using errcode = '55000', message = '0173: 0001-0154, 0168 and 0172 must be applied first';
   end if;
 
   -- Already applied (all of this file), or a half state (any part of it), or another design's object.
@@ -540,10 +665,14 @@ begin
        + (select count(*) from generate_subscripts(v_replaced, 1) item
            where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(v_replaced[item][1]))
                  = v_replaced[item][3])
+       + (select count(*) from generate_subscripts(v_notice_bodies, 1) item
+           where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(v_notice_bodies[item][1]))
+                 = v_notice_bodies[item][3])
        + (select count(*) from pg_policy policy_row
-           where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = v_work_items_policy)
+           where (policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = v_work_items_policy)
+              or (policy_row.polrelid = 'ehr.record_versions'::regclass and policy_row.polname = v_versions_policy))
     into v_present;
-  if v_present = 14
+  if v_present = 17
      and (select count(*) from pg_proc proc join pg_namespace namespace on namespace.oid = proc.pronamespace
            where namespace.nspname = 'identity' and proc.proname like '%patient\_merge%') = 13 then
     raise exception using errcode = '55000', message = '0173: already applied';
@@ -630,16 +759,39 @@ begin
                      where relation.oid = 'platform.legal_holds'::regclass);
   v_deletions_owner := (select pg_get_userbyid(relation.relowner) from pg_class relation
                          where relation.oid = 'identity.patient_account_deletion_requests'::regclass);
+  -- L10: 0168's list and Seen as 0168 left them (body, the gate's owner, plpgsql, VOLATILE, SECURITY DEFINER,
+  -- search_path pg_catalog, pg_temp, result columns), and the two functions they call, by md5.
+  select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
+    from (select v_notice_bodies[item][1] as signature, v_notice_bodies[item][2] as body_md5,
+                 'TABLE(' || v_notice_columns || case when item = 1 then v_list_columns else '' end || ')' as result_type
+            from generate_subscripts(v_notice_bodies, 1) item
+          union all
+          values ('ehr.order_notice_session()', '0210fa4a467418f4b0ca3958b72a3629', null::text),
+                 ('ehr.context_allows(uuid,uuid,text)', '75016690184a80bd246c365b4d108082', null::text)
+         ) expected(signature, body_md5, result_type)
+   where not exists (select 1 from pg_proc proc
+                      where proc.oid = to_regprocedure(expected.signature) and md5(proc.prosrc) = expected.body_md5
+                        and (expected.result_type is null
+                             or (pg_get_function_result(proc.oid) = expected.result_type
+                                 and proc.proowner = v_owner_oid and proc.prosecdef and proc.provolatile = 'v'
+                                 and proc.prolang = (select language.oid from pg_language language
+                                                      where language.lanname = 'plpgsql')
+                                 and proc.proconfig = array['search_path=pg_catalog, pg_temp'])));
+  if v_mismatch is not null then
+    raise exception using errcode = '55000', message = '0173: these bodies are not as 0168 left them: ' || v_mismatch;
+  end if;
   -- The tables the new and replaced functions read or write directly are the owner's: row-level security not forced
-  -- (the owner reads and writes them), except ehr.lab_requests and ehr.consultation_drafts, read through the policies
-  -- pinned below, and lab.work_items, read through L8's. 0172's helpers are the owner's.
+  -- (the owner reads and writes them), except ehr.lab_requests, ehr.prescriptions and ehr.consultation_drafts, read
+  -- through the policies pinned below, and lab.work_items and ehr.record_versions, read through L8's. 0172's helpers
+  -- are the owner's.
   select string_agg(expected.table_name, ', ' order by expected.table_name) into v_mismatch
     from (values
       ('identity.patient_merges', false), ('identity.patients', false), ('identity.unknown_patients', false),
       ('identity.consent_grants', false), ('identity.access_requests', false), ('ehr.visit_queue', false),
       ('identity.own_work_patients', false), ('pharmacy.prescription_item_claims', false),
       ('pharmacy.own_prescription_sends', false), ('ehr.unknown_patient_cancel_scans', false),
-      ('ehr.lab_requests', true), ('ehr.consultation_drafts', true), ('lab.work_items', true)
+      ('ehr.lab_requests', true), ('ehr.consultation_drafts', true), ('lab.work_items', true),
+      ('ehr.prescriptions', true), ('ehr.record_versions', true)
     ) expected(table_name, forced)
    where not exists (select 1 from pg_class relation
                       where relation.oid = to_regclass(expected.table_name) and relation.relowner = v_owner_oid
@@ -667,9 +819,9 @@ begin
   end if;
 
   -- The policies read through, exactly (pg_get_expr(expression, 0): naming no relation, it opens none): 0145's
-  -- marker read of ehr.lab_requests, 0141's owner read of the drafts, and 0096's owner policies of the holds and the
-  -- deletion requests (to PUBLIC, for all, CURRENT_USER the table's owner), unless that owner bypasses row-level
-  -- security.
+  -- marker reads of ehr.lab_requests and ehr.prescriptions, 0141's owner read of the drafts, and 0096's owner
+  -- policies of the holds and the deletion requests (to PUBLIC, for all, CURRENT_USER the table's owner), unless
+  -- that owner bypasses row-level security.
   v_mismatch := null;
   for v_policy in
     select expected.table_name, expected.policy_name, expected.command, expected.expression,
@@ -681,6 +833,10 @@ begin
         ('ehr.lab_requests', 'lab_requests_cancel_check_read', 'r',
          '( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM pg_class relation WHERE '
          || '(relation.oid = (''ehr.lab_requests''::regclass)::oid)), ''USAGE''::text) THEN ehr.unknown_patient_cancel_scan_open() '
+         || 'ELSE false END AS "case")'),
+        ('ehr.prescriptions', 'prescriptions_cancel_check_read', 'r',
+         '( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM pg_class relation WHERE '
+         || '(relation.oid = (''ehr.prescriptions''::regclass)::oid)), ''USAGE''::text) THEN ehr.unknown_patient_cancel_scan_open() '
          || 'ELSE false END AS "case")'),
         ('ehr.consultation_drafts', 'consultation_drafts_owner_read', 'r',
          'pg_has_role(( SELECT relowner FROM pg_class relation WHERE (oid = (''ehr.consultation_drafts''::regclass)::oid)), '
@@ -756,10 +912,20 @@ begin
       ('ehr.lab_requests', 'facility_id', 'uuid'), ('ehr.lab_requests', 'status', 'text'),
       ('lab.work_items', 'id', 'uuid'), ('lab.work_items', 'source_ehr_order_id', 'uuid'),
       ('lab.work_items', 'patient_id', 'uuid'), ('lab.work_items', 'facility_id', 'uuid'),
-      ('lab.work_items', 'order_route_id', 'uuid'),
+      ('lab.work_items', 'order_route_id', 'uuid'), ('lab.work_items', 'requested_by', 'uuid'),
+      ('ehr.prescriptions', 'id', 'uuid'), ('ehr.prescriptions', 'created_by', 'uuid'),
+      ('ehr.record_versions', 'id', 'bigint'), ('ehr.record_versions', 'resource_type', 'text'),
+      ('ehr.record_versions', 'resource_id', 'text'), ('ehr.record_versions', 'version_no', 'bigint'),
+      ('ehr.record_versions', 'operation', 'text'), ('ehr.record_versions', 'patient_id', 'uuid'),
+      ('ehr.record_versions', 'facility_id', 'uuid'), ('ehr.record_versions', 'changed_by', 'uuid'),
+      ('ehr.record_versions', 'changed_by_membership_id', 'uuid'), ('ehr.record_versions', 'prior_state', 'jsonb'),
+      ('ehr.record_versions', 'resulting_state', 'jsonb'),
+      ('ehr.record_versions', 'recorded_at', 'timestamp with time zone'),
       ('identity.own_work_patients', 'kind', 'text'), ('identity.own_work_patients', 'facility_id', 'uuid'),
       ('identity.own_work_patients', 'patient_id', 'uuid'), ('identity.own_work_patients', 'work_item_id', 'uuid'),
       ('pharmacy.prescription_item_claims', 'work_item_id', 'uuid'),
+      ('pharmacy.prescription_item_claims', 'prescription_id', 'uuid'),
+      ('pharmacy.prescription_item_claims', 'facility_id', 'uuid'),
       ('pharmacy.prescription_item_claims', 'order_route_id', 'uuid'),
       ('pharmacy.prescription_item_claims', 'dispensed_at', 'timestamp with time zone'),
       ('pharmacy.prescription_item_claims', 'released_at', 'timestamp with time zone'),
@@ -788,10 +954,14 @@ begin
                           || '''refused''::text, ''cancelled''::text])))') then
     raise exception using errcode = '55000', message = '0173: identity.patient_merges'' statuses are not as 0172 left them';
   end if;
-  -- The ACLs of the replaced bodies, kept by CREATE OR REPLACE (compared after).
+  -- The ACLs of the replaced bodies, kept by CREATE OR REPLACE (compared after), and of 0168's two, which L10 makes
+  -- again with the same ACL.
   select jsonb_object_agg(v_replaced[item][1], (select proc.proacl::text from pg_proc proc
                                                  where proc.oid = to_regprocedure(v_replaced[item][1])))
     into v_acls from generate_subscripts(v_replaced, 1) item;
+  select jsonb_object_agg(v_notice_bodies[item][1], (select proc.proacl::text from pg_proc proc
+                                                      where proc.oid = to_regprocedure(v_notice_bodies[item][1])))
+    into v_notice_acls from generate_subscripts(v_notice_bodies, 1) item;
 
   -- 2. L1. One live link per source.
   create unique index patient_merges_one_live_link_per_source_ux on identity.patient_merges (source_patient_id)
@@ -1479,6 +1649,9 @@ $fn$;
     closed record;
     grants_closed integer := 0;
     requests_closed integer := 0;
+    orders_in_work jsonb;
+    orders_in_work_listed jsonb;
+    orders_in_work_count integer;
   begin
     select * into actor from identity.patient_merge_actor();
     if not actor.can_approve then
@@ -1516,12 +1689,47 @@ $fn$;
       select count(*)::integer into requests_closed from identity.access_requests request_row
        where request_row.patient_id = merge_row.source_patient_id and request_row.status = 'expired'
          and request_row.updated_at = merge_row.merged_at;
-      answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed);
+      -- The source's own orders that can still send a notice to the doctor who asked for them (read again, as
+      -- they are now): every own lab item (a result can still be released or corrected) and every own pharmacy
+      -- claim not released, each with the account a notice goes to. Read under the cancel check's marker, held
+      -- only around this read.
+      marked := null;
+      insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
+      values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
+      returning true into marked;
+      select coalesce(jsonb_agg(work.item order by work.rank_no), '[]'::jsonb),
+             coalesce(jsonb_agg(work.item order by work.rank_no) filter (where work.rank_no <= 100), '[]'::jsonb),
+             count(*)::integer
+        into orders_in_work, orders_in_work_listed, orders_in_work_count
+        from (select listed_work.item,
+                     row_number() over (order by listed_work.kind, listed_work.work_item_id) as rank_no
+                from (select 'lab'::text as kind, item.id as work_item_id,
+                             jsonb_build_object('kind', 'lab', 'orderId', item.source_ehr_order_id, 'workItemId', item.id,
+                               'facilityId', item.facility_id, 'requestedByAccountId', item.requested_by) as item
+                        from lab.work_items item
+                       where item.patient_id = merge_row.source_patient_id and item.order_route_id is null
+                      union all
+                      select 'pharmacy'::text, claim.work_item_id,
+                             jsonb_build_object('kind', 'pharmacy', 'orderId', claim.prescription_id,
+                               'workItemId', claim.work_item_id, 'facilityId', claim.facility_id,
+                               'requestedByAccountId', prescription.created_by)
+                        from identity.own_work_patients listed
+                        join pharmacy.prescription_item_claims claim on claim.work_item_id = listed.work_item_id
+                        left join ehr.prescriptions prescription on prescription.id = claim.prescription_id
+                       where listed.kind = 'pharmacy' and listed.patient_id = merge_row.source_patient_id
+                         and claim.order_route_id is null and claim.released_at is null) listed_work) work;
+      if marked then
+        delete from ehr.unknown_patient_cancel_scans scan
+         where scan.backend_pid = pg_backend_pid() and scan.transaction_started_at = transaction_timestamp();
+      end if;
+      answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+        'ordersInWork', orders_in_work, 'ordersInWorkCount', orders_in_work_count);
       perform identity.patient_merge_audit(actor, 'identity.patient-merge.approve', 'success',
         merge_row.source_patient_id, merge_row.id, null,
         jsonb_build_object('mergeId', merge_row.id, 'record', 'source', 'targetPatientId', merge_row.target_patient_id,
           'moves', answer -> 'moves', 'outcome', 'merged', 'undoUntil', merge_row.undo_until,
-          'grantsClosed', grants_closed, 'requestsClosed', requests_closed, 'replayed', true));
+          'grantsClosed', grants_closed, 'requestsClosed', requests_closed, 'ordersInWork', orders_in_work_listed,
+          'ordersInWorkCount', orders_in_work_count, 'replayed', true));
       perform identity.patient_merge_audit(actor, 'identity.patient-merge.approve', 'success',
         merge_row.target_patient_id, merge_row.id, null,
         jsonb_build_object('mergeId', merge_row.id, 'record', 'target', 'sourcePatientId', merge_row.source_patient_id,
@@ -1548,7 +1756,7 @@ $fn$;
     end if;
 
     -- The locks, in this order: the source's unknown record (identify and decide lock it first too), the source's
-    -- request key (0172), both allergy keys in UUID order (ehr-api's check), and last both records in UUID order,
+    -- request key (the request's), both allergy keys in UUID order (ehr-api's check), and last both records in UUID order,
     -- the source FOR UPDATE and the target FOR NO KEY UPDATE. FOR UPDATE conflicts with the KEY SHARE that a foreign
     -- key check takes: a transaction that has already written a row naming the source (a waiting-list entry, a
     -- grant, an access request, a clinical row) commits before anything below is read, so the checks see its row
@@ -1576,7 +1784,7 @@ $fn$;
       end if;
     end loop;
 
-    -- After the locks: the source and target rules again (0172 D2, D3).
+    -- After the locks: the request's source and target rules again.
     if identity.patient_merge_source_state(merge_row.source_patient_id, merge_row.facility_id) <> 'allowed' then
       perform identity.patient_merge_refusal('P0001', 'MERGE_SOURCE_NOT_ALLOWED', merge_row.id,
         merge_row.source_patient_id, merge_row.target_patient_id);
@@ -1608,7 +1816,7 @@ $fn$;
         merge_row.source_patient_id, merge_row.target_patient_id);
     end if;
 
-    -- Q4: the source still in care. Nothing is closed here (0168's mirror would close an ED record).
+    -- Q4: the source still in care. Nothing is closed here (the emergency board's mirror would close an ED record).
     if exists (select 1 from ehr.visit_queue entry
                 where entry.patient_id = merge_row.source_patient_id and entry.closed_at is null) then
       open_items := open_items || 'waiting_list'::text;
@@ -1632,7 +1840,7 @@ $fn$;
         raise exception using errcode = '55000', message = 'MERGE_CARE_CHECK_UNAVAILABLE',
           detail = 'ehr.appointments is not readable as this function''s owner';
       end if;
-      -- What 0155's check-in would still take: booked on today's Lagos date or later (its day, appointment_day, is the
+      -- What the appointments' check-in would still take: booked on today's Lagos date or later (its day, appointment_day, is the
       -- Lagos date of starts_at, which check-in compares with today's), so a booking that started earlier today
       -- counts; or today's appointment marked no-show today, which check-in still accepts on the same Lagos day.
       execute 'select exists (select 1 from ehr.appointments appointment '
@@ -1648,9 +1856,9 @@ $fn$;
     end if;
     -- Open own-facility lab work: an open (active, on hold) lab request of the source that a facility's own lab has
     -- taken in (an own work item, no route, for that request). A request no lab has taken in carries over: the kept
-    -- record's chart may cancel it (Q1). The no-route test is defence: a source never has an order route (V12
-    -- needs the patient's app account; 0172 refuses a source with one). The requests and the items are read
-    -- through 0145's marker (0145 D11, and L8 for lab.work_items), held only around this read.
+    -- record's chart may cancel it (Q1). The no-route test is defence: a source never has an order route (a route
+    -- needs the patient's app account, and a request refuses a source with one). The requests and the items are
+    -- read through the unknown-record cancel check's marker (and L8 for lab.work_items), held only around this read.
     marked := null;
     insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
     values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
@@ -1668,7 +1876,7 @@ $fn$;
        where scan.backend_pid = pg_backend_pid() and scan.transaction_started_at = transaction_timestamp();
     end if;
     -- Open own pharmacy work, each by its own item: a pending own send, or an own item's claim neither released nor
-    -- dispensed (0133 D6, D14).
+    -- dispensed.
     if exists (select 1 from pharmacy.own_prescription_sends send_row
                 where send_row.patient_id = merge_row.source_patient_id and send_row.state = 'pending')
        or exists (select 1 from identity.own_work_patients listed
@@ -1718,7 +1926,7 @@ $fn$;
                          when closed.authorization_method = 'own_facility' then 'own_facility' else 'consent' end,
           'scope', closed.scope, 'cause', 'record-merged', 'existing_closure', false));
     end loop;
-    -- Every pending access request of the source expires (Q5, as 0096, 0139 and 0147); one close row each.
+    -- Every pending access request of the source expires (Q5, as the other closes do); one close row each.
     for closed in
       update identity.access_requests request_row
          set status = 'expired', updated_at = merged_time, row_version = request_row.row_version + 1
@@ -1732,14 +1940,49 @@ $fn$;
           'status', 'expired', 'scope', closed.scope, 'cause', 'record-merged'));
     end loop;
 
+    -- The source's own orders that can still send a notice to the doctor who asked for them (read again, as
+    -- they are now): every own lab item (a result can still be released or corrected) and every own pharmacy
+    -- claim not released, each with the account a notice goes to. Read under the cancel check's marker, held
+    -- only around this read.
+    marked := null;
+    insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
+    values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
+    returning true into marked;
+    select coalesce(jsonb_agg(work.item order by work.rank_no), '[]'::jsonb),
+           coalesce(jsonb_agg(work.item order by work.rank_no) filter (where work.rank_no <= 100), '[]'::jsonb),
+           count(*)::integer
+      into orders_in_work, orders_in_work_listed, orders_in_work_count
+      from (select listed_work.item,
+                   row_number() over (order by listed_work.kind, listed_work.work_item_id) as rank_no
+              from (select 'lab'::text as kind, item.id as work_item_id,
+                           jsonb_build_object('kind', 'lab', 'orderId', item.source_ehr_order_id, 'workItemId', item.id,
+                             'facilityId', item.facility_id, 'requestedByAccountId', item.requested_by) as item
+                      from lab.work_items item
+                     where item.patient_id = merge_row.source_patient_id and item.order_route_id is null
+                    union all
+                    select 'pharmacy'::text, claim.work_item_id,
+                           jsonb_build_object('kind', 'pharmacy', 'orderId', claim.prescription_id,
+                             'workItemId', claim.work_item_id, 'facilityId', claim.facility_id,
+                             'requestedByAccountId', prescription.created_by)
+                      from identity.own_work_patients listed
+                      join pharmacy.prescription_item_claims claim on claim.work_item_id = listed.work_item_id
+                      left join ehr.prescriptions prescription on prescription.id = claim.prescription_id
+                     where listed.kind = 'pharmacy' and listed.patient_id = merge_row.source_patient_id
+                       and claim.order_route_id is null and claim.released_at is null) listed_work) work;
+    if marked then
+      delete from ehr.unknown_patient_cancel_scans scan
+       where scan.backend_pid = pg_backend_pid() and scan.transaction_started_at = transaction_timestamp();
+    end if;
     select item.item into answer from identity.patient_merge_items(array[merge_row.id], actor.actor_account) item;
-    answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed);
+    answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+      'ordersInWork', orders_in_work, 'ordersInWorkCount', orders_in_work_count);
     perform identity.patient_merge_audit(actor, 'identity.patient-merge.approve', 'success',
       merge_row.source_patient_id, merge_row.id, null,
       jsonb_build_object('mergeId', merge_row.id, 'record', 'source', 'targetPatientId', merge_row.target_patient_id,
         'moves', answer -> 'moves', 'outcome', 'merged', 'previousStatus', merge_row.status,
         'undoUntil', merged_time + interval '30 days', 'grantsClosed', grants_closed,
-        'requestsClosed', requests_closed, 'replayed', false));
+        'requestsClosed', requests_closed, 'ordersInWork', orders_in_work_listed,
+        'ordersInWorkCount', orders_in_work_count, 'replayed', false));
     perform identity.patient_merge_audit(actor, 'identity.patient-merge.approve', 'success',
       merge_row.target_patient_id, merge_row.id, null,
       jsonb_build_object('mergeId', merge_row.id, 'record', 'target', 'sourcePatientId', merge_row.source_patient_id,
@@ -1768,6 +2011,10 @@ $fn$;
     closed record;
     grants_closed integer := 0;
     requests_closed integer := 0;
+    marked boolean;
+    report jsonb;
+    report_listed jsonb;
+    report_summary jsonb;
   begin
     select * into actor from identity.patient_merge_actor();
     if not actor.can_approve then
@@ -1799,15 +2046,121 @@ $fn$;
       select count(*)::integer into requests_closed from identity.access_requests request_row
        where request_row.patient_id = merge_row.source_patient_id and request_row.status = 'expired'
          and request_row.updated_at = merge_row.undone_at;
-      answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed);
+      -- The same window again: version rows never change, so the report is the same.
+      -- The undo report, for a clinician to review (nothing is reverted and nothing clinical is deleted): from the
+      -- version rows over the link's life, each change of a source row then (the kept record's chart writes a source
+      -- row only by the five named corrections), sorted by the change, and each row created on the kept record then.
+      -- Ids, kinds, statuses, times and who only. Read under the cancel check's marker, held only around this read.
+      marked := null;
+      insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
+      values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
+      returning true into marked;
+      with changed as (
+        select version_row.id as seq, version_row.recorded_at as at, version_row.resource_type,
+               version_row.resource_id, version_row.version_no, version_row.changed_by,
+               version_row.changed_by_membership_id, version_row.facility_id,
+               version_row.patient_id = merge_row.source_patient_id as on_source,
+               case when version_row.resource_type = 'diagnoses' then version_row.resulting_state ->> 'verification_status'
+                    else version_row.resulting_state ->> 'status' end as status,
+               case when version_row.resource_type = 'diagnoses' then version_row.prior_state ->> 'verification_status'
+                    else version_row.prior_state ->> 'status' end as previous_status
+          from ehr.record_versions version_row
+         where version_row.patient_id in (merge_row.source_patient_id, merge_row.target_patient_id)
+           and version_row.recorded_at >= merge_row.merged_at and version_row.recorded_at <= merge_row.undone_at
+           and version_row.resource_type in ('recorded_allergies', 'prescriptions', 'diagnoses', 'lab_requests',
+                                             'encounters')
+           and version_row.operation = case when version_row.patient_id = merge_row.source_patient_id
+                                            then 'update' else 'create' end),
+      sorted as (
+        select changed.*,
+               case when not changed.on_source
+                      then case changed.resource_type when 'recorded_allergies' then 'allergies'
+                             when 'diagnoses' then 'diagnoses' when 'prescriptions' then 'prescriptions'
+                             when 'lab_requests' then 'labRequests' else 'visits' end
+                    when changed.status is not distinct from changed.previous_status then 'otherChanges'
+                    when changed.resource_type = 'recorded_allergies' and changed.status = 'entered_in_error'
+                      then 'allergiesEnteredInError'
+                    when changed.resource_type = 'prescriptions' and changed.status in ('on_hold', 'cancelled')
+                      then 'medicinesStoppedOrHeld'
+                    when changed.resource_type = 'diagnoses' and changed.status = 'entered_in_error'
+                      then 'diagnosesEnteredInError'
+                    when changed.resource_type = 'lab_requests' and changed.status = 'cancelled'
+                      then 'labRequestsCancelled'
+                    when changed.resource_type = 'encounters' and changed.status in ('completed', 'cancelled')
+                      then 'visitsEnded'
+                    else 'otherChanges' end as list
+          from changed),
+      ranked as (
+        select sorted.list, sorted.on_source, sorted.at, sorted.seq,
+               jsonb_build_object('id', sorted.resource_id,
+                 'kind', case sorted.resource_type when 'recorded_allergies' then 'allergy'
+                           when 'prescriptions' then 'prescription' when 'diagnoses' then 'diagnosis'
+                           when 'lab_requests' then 'labRequest' else 'visit' end,
+                 'status', sorted.status, 'versionNo', sorted.version_no, 'at', sorted.at,
+                 'byAccountId', sorted.changed_by, 'byMembershipId', sorted.changed_by_membership_id,
+                 'facilityId', sorted.facility_id)
+               || case when sorted.on_source then jsonb_build_object('previousStatus', sorted.previous_status)
+                       else '{}'::jsonb end as item,
+               row_number() over (order by array_position(array['allergiesEnteredInError', 'medicinesStoppedOrHeld',
+                 'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded', 'otherChanges', 'allergies',
+                 'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list), sorted.at, sorted.seq) as rank_no
+          from sorted),
+      grouped as (
+        select ranked.list, ranked.on_source, count(*)::integer as entries,
+               jsonb_agg(ranked.item order by ranked.at, ranked.seq) as items,
+               coalesce(jsonb_agg(ranked.item order by ranked.at, ranked.seq) filter (where ranked.rank_no <= 100),
+                 '[]'::jsonb) as listed_items
+          from ranked
+         group by ranked.list, ranked.on_source)
+      select jsonb_build_object(
+               'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+                 "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where grouped.on_source), '{}'::jsonb),
+               'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
+                 "visits": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where not grouped.on_source),
+                      '{}'::jsonb)),
+             jsonb_build_object(
+               'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+                 "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where grouped.on_source),
+                      '{}'::jsonb),
+               'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
+                 "visits": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where not grouped.on_source),
+                      '{}'::jsonb)),
+             jsonb_build_object('from', merge_row.merged_at, 'until', merge_row.undone_at,
+               'counts', jsonb_build_object(
+                 'correctionsDuringLink', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
+                   "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
+                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where grouped.on_source),
+                        '{}'::jsonb),
+                 'writtenOnKeptRecord', '{"allergies": 0, "diagnoses": 0, "prescriptions": 0, "labRequests": 0,
+                   "visits": 0}'::jsonb
+                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where not grouped.on_source),
+                        '{}'::jsonb)),
+               'reviewItems', coalesce(sum(grouped.entries), 0)::integer)
+        into report, report_listed, report_summary
+        from grouped;
+      if marked then
+        delete from ehr.unknown_patient_cancel_scans scan
+         where scan.backend_pid = pg_backend_pid() and scan.transaction_started_at = transaction_timestamp();
+      end if;
+      answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+        'undoReport', report_summary || report || jsonb_build_object('listed', report_summary -> 'reviewItems',
+          'complete', true));
       perform identity.patient_merge_audit(actor, 'identity.patient-merge.undo', 'success', merge_row.source_patient_id,
         merge_row.id, merge_row.undo_reason,
         jsonb_build_object('mergeId', merge_row.id, 'record', 'source', 'targetPatientId', merge_row.target_patient_id,
-          'outcome', 'undone', 'grantsClosed', grants_closed, 'requestsClosed', requests_closed, 'replayed', true));
+          'outcome', 'undone', 'grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+          'undoReport', report_summary || report_listed || jsonb_build_object(
+            'listed', least((report_summary ->> 'reviewItems')::integer, 100),
+            'complete', (report_summary ->> 'reviewItems')::integer <= 100),
+          'replayed', true));
       perform identity.patient_merge_audit(actor, 'identity.patient-merge.undo', 'success', merge_row.target_patient_id,
         merge_row.id, merge_row.undo_reason,
         jsonb_build_object('mergeId', merge_row.id, 'record', 'target', 'sourcePatientId', merge_row.source_patient_id,
-          'outcome', 'undone', 'replayed', true));
+          'outcome', 'undone', 'undoReport', report_summary, 'replayed', true));
       return query select answer, true;
       return;
     end if;
@@ -1895,17 +2248,122 @@ $fn$;
        set status = 'active', updated_at = undone_time, row_version = patient.row_version + 1
      where patient.id = merge_row.source_patient_id and patient.status = 'merged';
     select patient.status into source_status from identity.patients patient where patient.id = merge_row.source_patient_id;
+    -- The undo report, for a clinician to review (nothing is reverted and nothing clinical is deleted): from the
+    -- version rows over the link's life, each change of a source row then (the kept record's chart writes a source
+    -- row only by the five named corrections), sorted by the change, and each row created on the kept record then.
+    -- Ids, kinds, statuses, times and who only. Read under the cancel check's marker, held only around this read.
+    marked := null;
+    insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
+    values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
+    returning true into marked;
+    with changed as (
+      select version_row.id as seq, version_row.recorded_at as at, version_row.resource_type,
+             version_row.resource_id, version_row.version_no, version_row.changed_by,
+             version_row.changed_by_membership_id, version_row.facility_id,
+             version_row.patient_id = merge_row.source_patient_id as on_source,
+             case when version_row.resource_type = 'diagnoses' then version_row.resulting_state ->> 'verification_status'
+                  else version_row.resulting_state ->> 'status' end as status,
+             case when version_row.resource_type = 'diagnoses' then version_row.prior_state ->> 'verification_status'
+                  else version_row.prior_state ->> 'status' end as previous_status
+        from ehr.record_versions version_row
+       where version_row.patient_id in (merge_row.source_patient_id, merge_row.target_patient_id)
+         and version_row.recorded_at >= merge_row.merged_at and version_row.recorded_at <= undone_time
+         and version_row.resource_type in ('recorded_allergies', 'prescriptions', 'diagnoses', 'lab_requests',
+                                           'encounters')
+         and version_row.operation = case when version_row.patient_id = merge_row.source_patient_id
+                                          then 'update' else 'create' end),
+    sorted as (
+      select changed.*,
+             case when not changed.on_source
+                    then case changed.resource_type when 'recorded_allergies' then 'allergies'
+                           when 'diagnoses' then 'diagnoses' when 'prescriptions' then 'prescriptions'
+                           when 'lab_requests' then 'labRequests' else 'visits' end
+                  when changed.status is not distinct from changed.previous_status then 'otherChanges'
+                  when changed.resource_type = 'recorded_allergies' and changed.status = 'entered_in_error'
+                    then 'allergiesEnteredInError'
+                  when changed.resource_type = 'prescriptions' and changed.status in ('on_hold', 'cancelled')
+                    then 'medicinesStoppedOrHeld'
+                  when changed.resource_type = 'diagnoses' and changed.status = 'entered_in_error'
+                    then 'diagnosesEnteredInError'
+                  when changed.resource_type = 'lab_requests' and changed.status = 'cancelled'
+                    then 'labRequestsCancelled'
+                  when changed.resource_type = 'encounters' and changed.status in ('completed', 'cancelled')
+                    then 'visitsEnded'
+                  else 'otherChanges' end as list
+        from changed),
+    ranked as (
+      select sorted.list, sorted.on_source, sorted.at, sorted.seq,
+             jsonb_build_object('id', sorted.resource_id,
+               'kind', case sorted.resource_type when 'recorded_allergies' then 'allergy'
+                         when 'prescriptions' then 'prescription' when 'diagnoses' then 'diagnosis'
+                         when 'lab_requests' then 'labRequest' else 'visit' end,
+               'status', sorted.status, 'versionNo', sorted.version_no, 'at', sorted.at,
+               'byAccountId', sorted.changed_by, 'byMembershipId', sorted.changed_by_membership_id,
+               'facilityId', sorted.facility_id)
+             || case when sorted.on_source then jsonb_build_object('previousStatus', sorted.previous_status)
+                     else '{}'::jsonb end as item,
+             row_number() over (order by array_position(array['allergiesEnteredInError', 'medicinesStoppedOrHeld',
+               'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded', 'otherChanges', 'allergies',
+               'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list), sorted.at, sorted.seq) as rank_no
+        from sorted),
+    grouped as (
+      select ranked.list, ranked.on_source, count(*)::integer as entries,
+             jsonb_agg(ranked.item order by ranked.at, ranked.seq) as items,
+             coalesce(jsonb_agg(ranked.item order by ranked.at, ranked.seq) filter (where ranked.rank_no <= 100),
+               '[]'::jsonb) as listed_items
+        from ranked
+       group by ranked.list, ranked.on_source)
+    select jsonb_build_object(
+             'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+               "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where grouped.on_source), '{}'::jsonb),
+             'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
+               "visits": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where not grouped.on_source),
+                    '{}'::jsonb)),
+           jsonb_build_object(
+             'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+               "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where grouped.on_source),
+                    '{}'::jsonb),
+             'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
+               "visits": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where not grouped.on_source),
+                    '{}'::jsonb)),
+           jsonb_build_object('from', merge_row.merged_at, 'until', undone_time,
+             'counts', jsonb_build_object(
+               'correctionsDuringLink', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
+                 "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where grouped.on_source),
+                      '{}'::jsonb),
+               'writtenOnKeptRecord', '{"allergies": 0, "diagnoses": 0, "prescriptions": 0, "labRequests": 0,
+                 "visits": 0}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where not grouped.on_source),
+                      '{}'::jsonb)),
+             'reviewItems', coalesce(sum(grouped.entries), 0)::integer)
+      into report, report_listed, report_summary
+      from grouped;
+    if marked then
+      delete from ehr.unknown_patient_cancel_scans scan
+       where scan.backend_pid = pg_backend_pid() and scan.transaction_started_at = transaction_timestamp();
+    end if;
     select item.item into answer from identity.patient_merge_items(array[merge_row.id], actor.actor_account) item;
-    answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed);
+    answer := answer || jsonb_build_object('grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+      'undoReport', report_summary || report || jsonb_build_object('listed', report_summary -> 'reviewItems',
+        'complete', true));
     perform identity.patient_merge_audit(actor, 'identity.patient-merge.undo', 'success', merge_row.source_patient_id,
       merge_row.id, reason_value,
       jsonb_build_object('mergeId', merge_row.id, 'record', 'source', 'targetPatientId', merge_row.target_patient_id,
         'outcome', 'undone', 'previousStatus', merge_row.status, 'sourceStatus', source_status,
-        'grantsClosed', grants_closed, 'requestsClosed', requests_closed, 'replayed', false));
+        'grantsClosed', grants_closed, 'requestsClosed', requests_closed,
+        'undoReport', report_summary || report_listed || jsonb_build_object(
+          'listed', least((report_summary ->> 'reviewItems')::integer, 100),
+          'complete', (report_summary ->> 'reviewItems')::integer <= 100),
+        'replayed', false));
     perform identity.patient_merge_audit(actor, 'identity.patient-merge.undo', 'success', merge_row.target_patient_id,
       merge_row.id, reason_value,
       jsonb_build_object('mergeId', merge_row.id, 'record', 'target', 'sourcePatientId', merge_row.source_patient_id,
-        'outcome', 'undone', 'replayed', false));
+        'outcome', 'undone', 'undoReport', report_summary, 'replayed', false));
     return query select answer, false;
   end
   $fn$;
@@ -2086,13 +2544,17 @@ begin
 end
 $fn$;
 
-  -- L8. The owner's marker read of lab.work_items (0145 D11's form and name), for approve's care check. One scalar
-  -- subquery with no outer reference: an InitPlan, so the test runs once per statement, never per row, for every
-  -- role that reads the table; its name sorts before the table's other read policies, so while the marker is held
-  -- the owner's read asks nothing else.
+  -- L8. The owner's marker reads of lab.work_items and ehr.record_versions (0145 D11's form and name), for approve's
+  -- care check and orders in work and undo's report. One scalar subquery with no outer reference: an InitPlan, so
+  -- the test runs once per statement, never per row, for every role that reads the table; each name sorts before
+  -- its table's other read policies, so while the marker is held the owner's read asks nothing else.
   create policy lab_work_items_cancel_check_read on lab.work_items for select
     using ((select case when pg_has_role((select relation.relowner from pg_class relation
                                           where relation.oid = 'lab.work_items'::regclass), 'USAGE')
+                        then ehr.unknown_patient_cancel_scan_open() else false end));
+  create policy record_versions_cancel_check_read on ehr.record_versions for select
+    using ((select case when pg_has_role((select relation.relowner from pg_class relation
+                                          where relation.oid = 'ehr.record_versions'::regclass), 'USAGE')
                         then ehr.unknown_patient_cancel_scan_open() else false end));
 
   -- L9. 0133's two own-work tests (the row's halves), from one text with the kind as a literal, as 0133 made them:
@@ -2178,16 +2640,337 @@ $create$, v_kind || '_work_patient_allows', v_kind);
         case v_kind when 'lab' then 'pharmacy' else 'lab' end));
   end loop;
 
+  -- L10. 0168's list and Seen (Q9): 0168's text with the kept record named for an order of a live link's source,
+  -- one more column (from_merged_record) and the audit's viaMerge. A result column cannot be added in place, so each
+  -- is dropped and made again; its owner, ACL and comment follow, and the post-check compares them.
+  drop function ehr.list_order_notices(text, integer, timestamptz, uuid, integer);
+  drop function ehr.mark_order_notice_seen(uuid);
+create function ehr.list_order_notices(requested_state text, cursor_tier integer, cursor_event_at timestamptz,
+  cursor_notice_id uuid, requested_limit integer)
+returns table (notice_id uuid, kind text, order_kind text, order_id uuid, order_route_id uuid, encounter_id uuid,
+  display text, event_count integer, first_event_at timestamptz, last_event_at timestamptz, read_at timestamptz,
+  needs_seen boolean, seen_at timestamptz, version bigint, access_ended boolean, patient_id uuid, full_name text,
+  sex text, date_of_birth date, health_id_last4 text, has_more boolean, resume_tier integer,
+  resume_event_at timestamptz, resume_notice_id uuid, from_merged_record boolean)
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $fn$
+#variable_conflict use_column
+declare
+  actor record;
+  page_limit integer;
+  page_ids uuid[];
+  page_order_kinds text[];
+  page_order_ids uuid[];
+  page_tiers integer[];
+  page_times timestamptz[];
+  more boolean := false;
+  resume_tier_value integer;
+  resume_at_value timestamptz;
+  resume_id_value uuid;
+  position_index integer;
+  order_patient uuid;
+  order_facility uuid;
+  order_encounter uuid;
+  order_display text;
+  allowed boolean;
+  checked jsonb := '{}'::jsonb;
+  patient_key text;
+  shown_patients uuid[] := array[]::uuid[];
+  shown_encounters uuid[] := array[]::uuid[];
+  shown_displays text[] := array[]::text[];
+  first_shown uuid[];
+  ended_count integer := 0;
+  order_shown uuid;
+  shown_merged boolean[] := array[]::boolean[];
+  via_merge uuid[] := array[]::uuid[];
+begin
+  if requested_state is null or requested_state not in ('unread', 'all') then
+    raise exception using errcode = '22023', message = 'ORDER_NOTICES_LIST_INVALID';
+  end if;
+  -- A cursor is a position, not a notice: all three parts or none, the tier
+  -- 0 or 1. It need not name a notice that is still there.
+  if num_nulls(cursor_tier, cursor_event_at, cursor_notice_id) not in (0, 3)
+     or coalesce(cursor_tier, 0) not in (0, 1) then
+    raise exception using errcode = '22023', message = 'ORDER_NOTICES_CURSOR_INVALID';
+  end if;
+  select * into actor from ehr.order_notice_session();
+  page_limit := least(greatest(coalesce(requested_limit, 20), 1), 50);
+  -- The page: one statement per state, so 'unread' reads the unread index.
+  if requested_state = 'unread' then
+    select coalesce(array_agg(page.id order by page.tier desc, page.last_event_at desc, page.id desc), array[]::uuid[]),
+           coalesce(array_agg(page.order_kind order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::text[]),
+           coalesce(array_agg(page.order_id order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::uuid[]),
+           coalesce(array_agg(page.tier order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::integer[]),
+           coalesce(array_agg(page.last_event_at order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::timestamptz[])
+      into page_ids, page_order_kinds, page_order_ids, page_tiers, page_times
+      from (select notice.id, notice.order_kind, notice.order_id, notice.last_event_at,
+                   case when notice.needs_seen and notice.seen_at is null then 1 else 0 end as tier
+              from ehr.order_notices notice
+             where notice.ordering_facility_id = actor.actor_facility
+               and notice.recipient_account_id = actor.actor_account
+               and (notice.read_at is null or (notice.needs_seen and notice.seen_at is null))
+               and ((notice.order_kind = 'lab_request' and actor.lab_allowed)
+                 or (notice.order_kind = 'prescription' and actor.prescription_allowed))
+               and (cursor_notice_id is null
+                    or (case when notice.needs_seen and notice.seen_at is null then 1 else 0 end, notice.last_event_at,
+                        notice.id) < (cursor_tier, cursor_event_at, cursor_notice_id))
+             order by 5 desc, notice.last_event_at desc, notice.id desc
+             limit page_limit + 1) page;
+  else
+    select coalesce(array_agg(page.id order by page.tier desc, page.last_event_at desc, page.id desc), array[]::uuid[]),
+           coalesce(array_agg(page.order_kind order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::text[]),
+           coalesce(array_agg(page.order_id order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::uuid[]),
+           coalesce(array_agg(page.tier order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::integer[]),
+           coalesce(array_agg(page.last_event_at order by page.tier desc, page.last_event_at desc, page.id desc),
+             array[]::timestamptz[])
+      into page_ids, page_order_kinds, page_order_ids, page_tiers, page_times
+      from (select notice.id, notice.order_kind, notice.order_id, notice.last_event_at,
+                   case when notice.needs_seen and notice.seen_at is null then 1 else 0 end as tier
+              from ehr.order_notices notice
+             where notice.ordering_facility_id = actor.actor_facility
+               and notice.recipient_account_id = actor.actor_account
+               and ((notice.order_kind = 'lab_request' and actor.lab_allowed)
+                 or (notice.order_kind = 'prescription' and actor.prescription_allowed))
+               and (cursor_notice_id is null
+                    or (case when notice.needs_seen and notice.seen_at is null then 1 else 0 end, notice.last_event_at,
+                        notice.id) < (cursor_tier, cursor_event_at, cursor_notice_id))
+             order by 5 desc, notice.last_event_at desc, notice.id desc
+             limit page_limit + 1) page;
+  end if;
+  if cardinality(page_ids) > page_limit then
+    more := true;
+    page_ids := page_ids[1:page_limit];
+    page_order_kinds := page_order_kinds[1:page_limit];
+    page_order_ids := page_order_ids[1:page_limit];
+    resume_tier_value := page_tiers[page_limit];
+    resume_at_value := page_times[page_limit];
+    resume_id_value := page_ids[page_limit];
+  end if;
+  -- Each order, by id, as the session may read it now. Not readable: the
+  -- row is access_ended, with no patient, visit or display.
+  for position_index in 1 .. coalesce(cardinality(page_ids), 0) loop
+    order_patient := null;
+    order_facility := null;
+    order_encounter := null;
+    order_display := null;
+    if page_order_kinds[position_index] = 'lab_request' then
+      select lab_request.patient_id, lab_request.facility_id, lab_request.encounter_id, lab_request.test_display
+        into order_patient, order_facility, order_encounter, order_display
+        from ehr.lab_requests lab_request
+       where lab_request.id = page_order_ids[position_index];
+    else
+      select prescription.patient_id, prescription.facility_id, prescription.encounter_id,
+             prescription.medication_display
+        into order_patient, order_facility, order_encounter, order_display
+        from ehr.prescriptions prescription
+       where prescription.id = page_order_ids[position_index];
+    end if;
+    allowed := false;
+    if order_patient is not null and order_facility = actor.actor_facility then
+      patient_key := order_patient::text;
+      if not (checked ? patient_key) then
+        checked := checked || jsonb_build_object(patient_key,
+          coalesce(ehr.context_allows(order_patient, actor.actor_facility, 'read_records'), false));
+      end if;
+      allowed := (checked ->> patient_key)::boolean;
+    end if;
+    if allowed then
+      -- An order of a record merged into another (a live link) is read
+      -- through the kept record, which the card names (Q9).
+      order_shown := coalesce((select merge_row.target_patient_id
+                                 from identity.patient_merges merge_row
+                                where merge_row.source_patient_id = order_patient
+                                  and merge_row.status = 'merged'), order_patient);
+      if order_shown <> order_patient and not (order_patient = any (via_merge)) then
+        via_merge := via_merge || order_patient;
+      end if;
+      shown_patients := shown_patients || order_shown;
+      shown_merged := shown_merged || (order_shown <> order_patient);
+      shown_encounters := shown_encounters || order_encounter;
+      shown_displays := shown_displays || order_display;
+    else
+      ended_count := ended_count + 1;
+      shown_patients := shown_patients || null::uuid;
+      shown_merged := shown_merged || false;
+      shown_encounters := shown_encounters || null::uuid;
+      shown_displays := shown_displays || null::text;
+    end if;
+  end loop;
+  select coalesce(array_agg(first_seen.patient_id order by first_seen.first_position), array[]::uuid[])
+    into first_shown
+    from (select listed.patient_id, min(listed.position) as first_position
+            from unnest(shown_patients) with ordinality listed(patient_id, position)
+           where listed.patient_id is not null
+           group by listed.patient_id) first_seen;
+  insert into audit.events (
+    correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, patient_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    actor.actor_correlation, 'staff', actor.actor_subject, actor.actor_account, actor.actor_membership,
+    actor.actor_organization, actor.actor_facility, null, 'ehr.order-notice.list', 'success',
+    'order-notice', null, actor.actor_purpose, 'application', 'ehr-api',
+    jsonb_build_object('state', requested_state, 'paged', cursor_notice_id is not null,
+      'resultCount', coalesce(cardinality(page_ids), 0), 'accessEndedCount', ended_count, 'hasMore', more,
+      'patientIds', to_jsonb(first_shown))
+    || case when cardinality(via_merge) > 0
+            then jsonb_build_object('viaMerge', true, 'recordPatientIds', to_jsonb(via_merge)) else '{}'::jsonb end
+  );
+  insert into audit.events (
+    correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, patient_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  )
+  select actor.actor_correlation, 'staff', actor.actor_subject, actor.actor_account, actor.actor_membership,
+         actor.actor_organization, actor.actor_facility, shown.patient_id, 'ehr.order-notice.list.shown', 'success',
+         'order-notice', null, actor.actor_purpose, 'application', 'ehr-api', '{}'::jsonb
+    from unnest(first_shown) with ordinality shown(patient_id, position)
+   order by shown.position;
+  return query
+    select notice.id, notice.kind, notice.order_kind, notice.order_id, notice.order_route_id,
+           listed.encounter_id, listed.display, notice.event_count, notice.first_event_at, notice.last_event_at,
+           notice.read_at, notice.needs_seen, notice.seen_at, notice.row_version, listed.patient_id is null,
+           listed.patient_id, patient.full_name, patient.gender, patient.dob, right(patient.hid_code, 4), more,
+           resume_tier_value, resume_at_value, resume_id_value, coalesce(listed.from_merged, false)
+      from unnest(page_ids, shown_patients, shown_encounters, shown_displays, shown_merged)
+           with ordinality listed(id, patient_id, encounter_id, display, from_merged, position)
+      join ehr.order_notices notice on notice.id = listed.id
+      left join identity.patients patient on patient.id = listed.patient_id
+     order by listed.position;
+end
+$fn$;
+
+create function ehr.mark_order_notice_seen(requested_notice_id uuid)
+returns table (notice_id uuid, kind text, order_kind text, order_id uuid, order_route_id uuid, encounter_id uuid,
+  display text, event_count integer, first_event_at timestamptz, last_event_at timestamptz, read_at timestamptz,
+  needs_seen boolean, seen_at timestamptz, version bigint, access_ended boolean, patient_id uuid, full_name text,
+  sex text, date_of_birth date, health_id_last4 text, from_merged_record boolean)
+language plpgsql
+volatile
+security definer
+set search_path = pg_catalog, pg_temp
+as $fn$
+#variable_conflict use_column
+declare
+  actor record;
+  found_order_kind text;
+  found_order_id uuid;
+  found_seen_at timestamptz;
+  order_patient uuid;
+  order_facility uuid;
+  order_encounter uuid;
+  order_display text;
+  shown_patient uuid;
+begin
+  select * into actor from ehr.order_notice_session();
+  select notice.order_kind, notice.order_id, notice.seen_at into found_order_kind, found_order_id, found_seen_at
+    from ehr.order_notices notice
+   where notice.id = requested_notice_id and notice.ordering_facility_id = actor.actor_facility
+     and notice.recipient_account_id = actor.actor_account
+     and ((notice.order_kind = 'lab_request' and actor.lab_allowed)
+       or (notice.order_kind = 'prescription' and actor.prescription_allowed))
+     for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'ORDER_NOTICE_NOT_FOUND';
+  end if;
+  if found_order_kind = 'lab_request' then
+    select lab_request.patient_id, lab_request.facility_id, lab_request.encounter_id, lab_request.test_display
+      into order_patient, order_facility, order_encounter, order_display
+      from ehr.lab_requests lab_request
+     where lab_request.id = found_order_id;
+  else
+    select prescription.patient_id, prescription.facility_id, prescription.encounter_id,
+           prescription.medication_display
+      into order_patient, order_facility, order_encounter, order_display
+      from ehr.prescriptions prescription
+     where prescription.id = found_order_id;
+  end if;
+  if order_patient is null or order_facility is distinct from actor.actor_facility
+     or not coalesce(ehr.context_allows(order_patient, actor.actor_facility, 'read_records'), false) then
+    raise exception using errcode = '42501', message = 'ORDER_NOTICE_CONSENT_REQUIRED';
+  end if;
+  -- An order of a record merged into another (a live link) is read through
+  -- the kept record, which the answer and the audit row name (Q9), with the
+  -- order's own record in the row's details.
+  shown_patient := coalesce((select merge_row.target_patient_id from identity.patient_merges merge_row
+                              where merge_row.source_patient_id = order_patient and merge_row.status = 'merged'),
+                            order_patient);
+  -- A critical notice never merges, so it is marked read too. An ordinary
+  -- one may have merged an event since the list showed it, so only mark
+  -- read, with the version shown, reads it.
+  if found_seen_at is null then
+    update ehr.order_notices notice
+       set seen_at = clock_timestamp(), seen_by_account_id = actor.actor_account,
+           seen_by_membership_id = actor.actor_membership,
+           read_at = case when notice.needs_seen then coalesce(notice.read_at, clock_timestamp()) else notice.read_at end,
+           row_version = notice.row_version + 1
+     where notice.id = requested_notice_id;
+  end if;
+  insert into audit.events (
+    correlation_id, actor_type, actor_subject, actor_account_id, actor_membership_id,
+    organization_id, facility_id, patient_id, action, outcome, resource_type, resource_id,
+    purpose_of_use, provenance, source_system, details
+  ) values (
+    actor.actor_correlation, 'staff', actor.actor_subject, actor.actor_account, actor.actor_membership,
+    actor.actor_organization, actor.actor_facility, shown_patient, 'ehr.order-notice.seen', 'success',
+    'order-notice', requested_notice_id::text, actor.actor_purpose, 'application', 'ehr-api',
+    jsonb_build_object('alreadySeen', found_seen_at is not null)
+    || case when shown_patient <> order_patient
+            then jsonb_build_object('viaMerge', true, 'recordPatientId', order_patient) else '{}'::jsonb end
+  );
+  return query
+    select notice.id, notice.kind, notice.order_kind, notice.order_id, notice.order_route_id, order_encounter,
+           order_display, notice.event_count, notice.first_event_at, notice.last_event_at, notice.read_at,
+           notice.needs_seen, notice.seen_at, notice.row_version, false, shown_patient, patient.full_name,
+           patient.gender, patient.dob, right(patient.hid_code, 4), shown_patient <> order_patient
+      from ehr.order_notices notice
+      join identity.patients patient on patient.id = shown_patient
+     where notice.id = requested_notice_id;
+end
+$fn$;
+
+  foreach v_signature in array array[v_notice_bodies[1][1], v_notice_bodies[2][1]] loop
+    if v_owner <> current_user then
+      execute format('alter function %s owner to %I', v_signature, v_owner);
+    end if;
+    execute format('revoke all on function %s from public', v_signature);
+    for v_grant in
+      select acl.grantee, acl.privilege_type, acl.is_grantable
+        from aclexplode((v_notice_acls ->> v_signature)::aclitem[]) acl
+       where acl.grantee <> v_owner_oid
+    loop
+      execute format('grant %s on function %s to %s%s', v_grant.privilege_type, v_signature,
+        case when v_grant.grantee = 0 then 'public' else quote_ident(pg_get_userbyid(v_grant.grantee)) end,
+        case when v_grant.is_grantable then ' with grant option' else '' end);
+    end loop;
+  end loop;
+  comment on function ehr.list_order_notices(text, integer, timestamptz, uuid, integer) is
+    '0168 ORD-11: the session''s notices at the session facility (state unread or all), critical not Seen first, then newest; 1-50 a page. The next page starts after the position (tier, last event, id) the page before was cut at, which each row of a page that has more answers as resume_*. The patient card, visit and display come from the order, read now under its row-level security and ehr.context_allows; when the session may not read it, access_ended and no patient. Audited: ehr.order-notice.list and one .list.shown row per patient shown. 0173 (ID-8b, Q9): for an order of a record merged into another by a live link, the card names the kept record and from_merged_record is true; the list''s audit row adds viaMerge and recordPatientIds.';
+  comment on function ehr.mark_order_notice_seen(uuid) is
+    '0168 ORD-11: marks one of the session''s notices Seen (final; a critical notice is marked read too, an ordinary one only by mark read), only while the session may read the order now (42501 ORDER_NOTICE_CONSENT_REQUIRED). P0002 ORDER_NOTICE_NOT_FOUND for a notice that is not the session''s. Audited: ehr.order-notice.seen naming the patient. 0173 (ID-8b, Q9): for an order of a record merged into another by a live link, the answer and the audit row name the kept record, from_merged_record is true, and the row''s details add viaMerge and recordPatientId.';
+
   comment on index identity.patient_merges_one_live_link_per_source_ux is
     '0173 (ID-8b): at most one live link (status merged) per source record.';
   comment on function identity.patient_record_ids(uuid) is
     '0173 (ID-8b): the records of a chart, for the services'' reads (patient_id = any(...), once per statement): the patient, then its live merged sources (by merged_at, source id) when the session may read the patient''s records (the consent gate, read_records); the patient alone otherwise. Row-level security still filters every row.';
   comment on function identity.approve_patient_merge(uuid, bigint, text, text) is
-    '0173 (ID-8b, owner Q127 A): an approver (identity.registration.approve), never the member who asked, links the source to the kept record: the source''s status becomes merged, its grants end and its pending access requests expire. Refused while the source is still in care (MERGE_SOURCE_IN_CARE), held, a live target, or the target has an account deletion open. Nothing moves. Idempotent by the caller''s key.';
+    '0173 (ID-8b, owner Q127 A): an approver (identity.registration.approve), never the member who asked, links the source to the kept record: the source''s status becomes merged, its grants end and its pending access requests expire. Refused while the source is still in care (MERGE_SOURCE_IN_CARE), held, a live target, or the target has an account deletion open. Nothing moves. The answer lists the source''s own orders that can still send a notice (ordersInWork), each with the account it goes to, so the desk can arrange that doctor a basis on the kept record. Idempotent by the caller''s key.';
   comment on function identity.undo_patient_merge(uuid, bigint, text, text, text) is
-    '0173 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Idempotent by the caller''s key.';
+    '0173 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Nothing clinical is reverted or deleted: the answer''s undo report lists, for a clinician to review, the corrections made through the link and the rows written on the kept record while it stood (from ehr.record_versions). Idempotent by the caller''s key.';
   comment on policy lab_work_items_cancel_check_read on lab.work_items is
-    '0173 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which approve_patient_merge holds around its care check (an open lab request taken in by a facility''s own lab).';
+    '0173 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which approve_patient_merge holds around its care check (an open lab request taken in by a facility''s own lab) and its list of the source''s orders in work.';
+  comment on policy record_versions_cancel_check_read on ehr.record_versions is
+    '0173 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which undo_patient_merge holds around its undo report (the version rows of the link''s life).';
   comment on function identity.record_merge_source_held(uuid) is
     '0173 (ID-8b): whether an unreleased legal hold (0096) names this patient. Owned by platform.legal_holds'' owner, whose policy alone reads the holds; executed by approve only.';
   comment on function identity.record_merge_target_deletion_pending(uuid) is
@@ -2260,8 +3043,8 @@ $create$, v_kind || '_work_patient_allows', v_kind);
   select string_agg(expected.signature, ', ' order by expected.signature) into v_mismatch
     from (values
       (v_helper, v_owner_oid, 's', true, 'sql', 'ccbd1e254140bbf5726d8dbdc4d94828'),
-      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', '98138df7b0cdd1169fcb0bb18dc9097e'),
-      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', 'a625d060f4f6a97f46e6240554387fc5'),
+      (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', 'f8a6d1510794775ca8d78ef48924b216'),
+      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', '31e35e076ca041376e74f86bfea10945'),
       (v_held, (select role_row.oid from pg_roles role_row where role_row.rolname = v_holds_owner), 's', false,
        'plpgsql', '40234d12d6bae58d57c767d7abb053e9'),
       (v_deletion, (select role_row.oid from pg_roles role_row where role_row.rolname = v_deletions_owner), 's', false,
@@ -2314,23 +3097,49 @@ $create$, v_kind || '_work_patient_allows', v_kind);
                                                  where proc.oid = to_regprocedure(v_deletion))) then
     raise exception using errcode = '55000', message = '0173: post-check failed (a reader is not its table owner''s)';
   end if;
-  -- L8: the policy exactly (permissive, for SELECT, to PUBLIC, no WITH CHECK, the marker test), the only one of its
-  -- name on the table, and the table's owner still the consent gate's.
-  begin
-    v_qual := (select regexp_replace(pg_get_expr(policy_row.polqual, 0), '\s+', ' ', 'g') from pg_policy policy_row
-                where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = v_work_items_policy);
-  exception when others then
-    v_qual := null;
-  end;
-  if not exists (select 1 from pg_policy policy_row join pg_class relation on relation.oid = policy_row.polrelid
-                  where policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = v_work_items_policy
-                    and policy_row.polpermissive and policy_row.polcmd = 'r' and policy_row.polroles = '{0}'
-                    and policy_row.polwithcheck is null and relation.relowner = v_owner_oid
-                    and relation.relforcerowsecurity)
-     or v_qual is distinct from v_work_items_expression then
-    raise exception using errcode = '55000', message = '0173: post-check failed (the marker read of lab.work_items)';
+  -- L8: each policy exactly (permissive, for SELECT, to PUBLIC, no WITH CHECK, the marker test), the only one of its
+  -- name on its table, and the table's owner still the consent gate's.
+  for v_policy in
+    select expected.table_name, expected.policy_name, expected.expression
+      from (values ('lab.work_items', v_work_items_policy, v_work_items_expression),
+                   ('ehr.record_versions', v_versions_policy, v_versions_expression))
+           expected(table_name, policy_name, expression)
+  loop
+    begin
+      v_qual := (select regexp_replace(pg_get_expr(policy_row.polqual, 0), '\s+', ' ', 'g') from pg_policy policy_row
+                  where policy_row.polrelid = v_policy.table_name::regclass and policy_row.polname = v_policy.policy_name);
+    exception when others then
+      v_qual := null;
+    end;
+    if not exists (select 1 from pg_policy policy_row join pg_class relation on relation.oid = policy_row.polrelid
+                    where policy_row.polrelid = v_policy.table_name::regclass
+                      and policy_row.polname = v_policy.policy_name
+                      and policy_row.polpermissive and policy_row.polcmd = 'r' and policy_row.polroles = '{0}'
+                      and policy_row.polwithcheck is null and relation.relowner = v_owner_oid
+                      and relation.relforcerowsecurity)
+       or v_qual is distinct from v_policy.expression then
+      raise exception using errcode = '55000',
+        message = '0173: post-check failed (the marker read of ' || v_policy.table_name || ')';
+    end if;
+  end loop;
+  -- L10: 0168's list and Seen as written here: the gate's owner, their ACLs as before, plpgsql, VOLATILE, SECURITY
+  -- DEFINER, the fixed search_path, 0168's result columns and from_merged_record, the md5.
+  select string_agg(v_notice_bodies[item][1], ', ' order by v_notice_bodies[item][1]) into v_mismatch
+    from generate_subscripts(v_notice_bodies, 1) item
+   where not exists (select 1 from pg_proc proc
+                      where proc.oid = to_regprocedure(v_notice_bodies[item][1]) and proc.proowner = v_owner_oid
+                        and proc.prosecdef and proc.provolatile = 'v' and md5(proc.prosrc) = v_notice_bodies[item][3]
+                        and proc.proacl::text is not distinct from v_notice_acls ->> v_notice_bodies[item][1]
+                        and proc.proconfig = array['search_path=pg_catalog, pg_temp']
+                        and proc.prolang = (select language.oid from pg_language language
+                                             where language.lanname = 'plpgsql')
+                        and pg_get_function_result(proc.oid) = 'TABLE(' || v_notice_columns
+                            || case when item = 1 then v_list_columns else '' end || ', from_merged_record boolean)');
+  if v_mismatch is not null then
+    raise exception using errcode = '55000',
+      message = '0173: post-check failed (0168''s list or Seen, its owner, ACL, attributes or columns): ' || v_mismatch;
   end if;
 
-  raise notice '0173: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker read of lab.work_items, the own-work tests); inert until a merge is approved.';
+  raise notice '0173: merge by link installed (the live-link index, the gate, identity.patient_record_ids, approve and undo, the marker reads of lab.work_items and ehr.record_versions, the own-work tests, the notice list and Seen); inert until a merge is approved.';
 end
 $id8b$;

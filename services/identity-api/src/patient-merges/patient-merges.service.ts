@@ -104,8 +104,130 @@ export interface PatientMergeItem {
    */
   grantsClosed?: number;
   requestsClosed?: number;
+  /** ID-8b approve (S3 of Ola's review): the source's own orders that can still send a notice, with whom it goes to. */
+  ordersInWork?: unknown;
+  ordersInWorkCount?: number;
+  /** ID-8b undo (S1 of Ola's review, the owner's "merge-undo list yes"): what a clinician reviews after the undo. */
+  undoReport?: unknown;
 }
 interface MergeRow extends QueryResultRow { merge: PatientMergeItem; replayed?: boolean; has_more?: boolean }
+
+/**
+ * Approve's ordersInWork: one of the source's own lab or pharmacy orders that
+ * can still send a notice (a result released or corrected, a reversal), with
+ * the account that notice goes to (the lab item's requester, the
+ * prescription's maker). The desk arranges that doctor a basis on the kept
+ * record, so the notice opens. Ids only.
+ */
+export interface PatientMergeOrderInWork {
+  kind: 'lab' | 'pharmacy';
+  orderId: string | null;
+  workItemId: string;
+  facilityId: string | null;
+  requestedByAccountId: string | null;
+}
+
+/** Undo's report: the corrections made through the link, sorted by the change. */
+export const UNDO_REPORT_CORRECTION_LISTS = Object.freeze(['allergiesEnteredInError', 'medicinesStoppedOrHeld',
+  'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded', 'otherChanges'] as const);
+/** Undo's report: the rows written on the kept record while the link stood, by kind. */
+export const UNDO_REPORT_KEPT_LISTS = Object.freeze(['allergies', 'diagnoses', 'prescriptions', 'labRequests',
+  'visits'] as const);
+type CorrectionList = typeof UNDO_REPORT_CORRECTION_LISTS[number];
+type KeptList = typeof UNDO_REPORT_KEPT_LISTS[number];
+const REPORT_KINDS = ['allergy', 'prescription', 'diagnosis', 'labRequest', 'visit'] as const;
+
+/** One entry of the undo report: a row's id, kind, status (and the status before, for a correction), when and who. */
+export interface PatientMergeReportEntry {
+  id: string;
+  kind: typeof REPORT_KINDS[number];
+  status: string | null;
+  previousStatus?: string | null;
+  versionNo: number;
+  at: string | null;
+  byAccountId: string | null;
+  byMembershipId: string | null;
+  facilityId: string | null;
+}
+
+/**
+ * Undo's report, for a clinician to review. Undo reverts nothing and deletes
+ * nothing clinical: each correction made through the link stays on the merged
+ * record's row, and each row written on the kept record while the link stood
+ * stays there. from and until are the link's life; counts are whole, and the
+ * answer lists every entry (listed equals reviewItems, complete true).
+ */
+export interface PatientMergeUndoReport {
+  from: string | null;
+  until: string | null;
+  reviewItems: number;
+  listed: number;
+  complete: boolean;
+  counts: { correctionsDuringLink: Record<CorrectionList, number>; writtenOnKeptRecord: Record<KeptList, number> };
+  correctionsDuringLink: Record<CorrectionList, PatientMergeReportEntry[]>;
+  writtenOnKeptRecord: Record<KeptList, PatientMergeReportEntry[]>;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/** Approve's orders, as the database answers them: each entry checked, anything else left out. */
+export function patientMergeOrdersInWork(value: unknown): PatientMergeOrderInWork[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    const item = record(raw);
+    const workItemId = text(item.workItemId);
+    if ((item.kind !== 'lab' && item.kind !== 'pharmacy') || workItemId === null) return [];
+    return [{ kind: item.kind, orderId: text(item.orderId), workItemId, facilityId: text(item.facilityId),
+      requestedByAccountId: text(item.requestedByAccountId) }];
+  });
+}
+
+function reportEntries(value: unknown, correction: boolean): PatientMergeReportEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    const item = record(raw);
+    const id = text(item.id);
+    const kind = REPORT_KINDS.find((candidate) => candidate === item.kind);
+    if (id === null || kind === undefined) return [];
+    return [{ id, kind, status: text(item.status), ...(correction ? { previousStatus: text(item.previousStatus) } : {}),
+      versionNo: count(item.versionNo), at: iso(text(item.at)), byAccountId: text(item.byAccountId),
+      byMembershipId: text(item.byMembershipId), facilityId: text(item.facilityId) }];
+  });
+}
+
+/** Undo's report, as the database answers it; null when the database answered none. */
+export function patientMergeUndoReport(value: unknown): PatientMergeUndoReport | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const report = record(value);
+  const counts = record(report.counts);
+  const correctionCounts = record(counts.correctionsDuringLink);
+  const keptCounts = record(counts.writtenOnKeptRecord);
+  const corrections = record(report.correctionsDuringLink);
+  const kept = record(report.writtenOnKeptRecord);
+  return {
+    from: iso(text(report.from)),
+    until: iso(text(report.until)),
+    reviewItems: count(report.reviewItems),
+    listed: count(report.listed),
+    complete: report.complete === true,
+    counts: {
+      correctionsDuringLink: Object.fromEntries(UNDO_REPORT_CORRECTION_LISTS.map((list) =>
+        [list, count(correctionCounts[list])])) as Record<CorrectionList, number>,
+      writtenOnKeptRecord: Object.fromEntries(UNDO_REPORT_KEPT_LISTS.map((list) =>
+        [list, count(keptCounts[list])])) as Record<KeptList, number>,
+    },
+    correctionsDuringLink: Object.fromEntries(UNDO_REPORT_CORRECTION_LISTS.map((list) =>
+      [list, reportEntries(corrections[list], true)])) as Record<CorrectionList, PatientMergeReportEntry[]>,
+    writtenOnKeptRecord: Object.fromEntries(UNDO_REPORT_KEPT_LISTS.map((list) =>
+      [list, reportEntries(kept[list], false)])) as Record<KeptList, PatientMergeReportEntry[]>,
+  };
+}
 
 /** How many more times approve or undo runs a call PostgreSQL cancelled as a deadlock (40P01): 3 tries in all. */
 export const PATIENT_MERGE_DEADLOCK_RETRIES = 2;
@@ -343,7 +465,9 @@ export class PatientMergesService {
    * ID-8b (0173): an approver (never the member who asked) links the source
    * to the kept record. 200 with the merge (`merged`, `mergedAt`,
    * `undoUntil`), how many of the source's grants and pending access requests
-   * ended, and `replayed`. Never the target's patient id. While
+   * ended, the source's own orders that can still send a notice
+   * (`ordersInWork`, each with the account it goes to, and
+   * `ordersInWorkCount`), and `replayed`. Never the target's patient id. While
    * PATIENT_MERGE_APPROVE_ENABLED is off: 503 MERGE_UNAVAILABLE and one denied
    * row, as in ID-8a. A call cancelled as a deadlock (40P01) is run again
    * (deadlockRetried).
@@ -362,15 +486,19 @@ export class PatientMergesService {
     }
     if (!row) throw unavailable();
     return { ...patientMergeAnswer(row.merge), grantsClosed: count(row.merge.grantsClosed),
-      requestsClosed: count(row.merge.requestsClosed), replayed: row.replayed === true };
+      requestsClosed: count(row.merge.requestsClosed), ordersInWork: patientMergeOrdersInWork(row.merge.ordersInWork),
+      ordersInWorkCount: count(row.merge.ordersInWorkCount), replayed: row.replayed === true };
   }
 
   /**
    * ID-8b (0173): any approver at this facility unlinks a merge within 30
    * days, with a typed reason. 200 with the merge (`undone`), how many of the
    * source's grants and pending access requests undo ended (only what raced
-   * approve can be left; 0 when the database does not answer them), and
-   * `replayed`. Grants ended at the merge stay ended. The database writes
+   * approve can be left; 0 when the database does not answer them), the undo
+   * report (`undoReport`: the corrections made through the link and the rows
+   * written on the kept record while it stood, for a clinician to review;
+   * nothing is reverted), and `replayed`. Grants ended at the merge stay ended.
+   * The database writes
    * undo's rows, the counts in the source's row; Identity writes none for a
    * success, as for approve. While PATIENT_MERGE_APPROVE_ENABLED is off: 503
    * MERGE_UNAVAILABLE and one denied row, as in ID-8a. A call cancelled as a
@@ -390,7 +518,8 @@ export class PatientMergesService {
     }
     if (!row) throw unavailable();
     return { ...patientMergeAnswer(row.merge), grantsClosed: count(row.merge.grantsClosed),
-      requestsClosed: count(row.merge.requestsClosed), replayed: row.replayed === true };
+      requestsClosed: count(row.merge.requestsClosed), undoReport: patientMergeUndoReport(row.merge.undoReport),
+      replayed: row.replayed === true };
   }
 
   /**

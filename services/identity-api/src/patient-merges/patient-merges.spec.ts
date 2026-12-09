@@ -16,7 +16,7 @@ import {
   isPatientMergeDeadlock, LIST_PATIENT_MERGES_SQL, PATIENT_MERGE_ACTIONS, PATIENT_MERGE_DEADLOCK_PAUSE_MS,
   PATIENT_MERGE_DEADLOCK_RETRIES, patientMergeAnswer, patientMergeDeadlockPauseMs, type PatientMergeItem,
   patientMergeProblem, READ_PATIENT_MERGE_SQL, refusalIds, refusalOpenItems, REFUSE_PATIENT_MERGE_SQL,
-  REQUEST_PATIENT_MERGE_SQL, UNDO_PATIENT_MERGE_SQL,
+  REQUEST_PATIENT_MERGE_SQL, UNDO_PATIENT_MERGE_SQL, UNDO_REPORT_CORRECTION_LISTS, UNDO_REPORT_KEPT_LISTS,
 } from './patient-merges.service';
 
 // ID-8a (0172): the pieces of the patient-merges module that need no HTTP
@@ -367,7 +367,19 @@ describe('ID-8b (0173): every refusal approve and undo raise has its documented 
   it('approve and undo each answer grantsClosed and requestsClosed in the merge, which the service maps', () => {
     for (const command of ['approve', 'undo'] as const) {
       expect(body(PATIENT_MERGE_ID8B_COMMANDS[command].name))
-        .toMatch(/answer := answer \|\| jsonb_build_object\('grantsClosed', \w+, 'requestsClosed', \w+\)/);
+        .toMatch(/answer := answer \|\| jsonb_build_object\('grantsClosed', \w+, 'requestsClosed', \w+,/);
+    }
+  });
+
+  it('approve answers ordersInWork and its count, and undo its report, in the merge, which the service maps', () => {
+    // Twice each: the fresh call and the replay answer them.
+    expect(body(PATIENT_MERGE_ID8B_COMMANDS.approve.name).match(
+      /'ordersInWork', orders_in_work, 'ordersInWorkCount', orders_in_work_count\)/g)).toHaveLength(2);
+    expect(body(PATIENT_MERGE_ID8B_COMMANDS.undo.name).match(
+      /'undoReport', report_summary \|\| report \|\| jsonb_build_object\('listed', report_summary -> 'reviewItems',/g))
+      .toHaveLength(2);
+    for (const list of [...UNDO_REPORT_CORRECTION_LISTS, ...UNDO_REPORT_KEPT_LISTS]) {
+      expect([list, body(PATIENT_MERGE_ID8B_COMMANDS.undo.name).includes(`"${list}": []`)]).toEqual([list, true]);
     }
   });
 });

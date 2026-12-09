@@ -4,7 +4,8 @@
 -- dblink extension below. On a migrated database 0173 has run already:
 --   1. busy refusals, first, before this transaction locks any table: each
 --      lock the header declares (SHARE on identity.patient_merges, ACCESS
---      EXCLUSIVE on lab.work_items, ACCESS SHARE on the six tables the consent
+--      EXCLUSIVE on lab.work_items and ehr.record_versions, ACCESS SHARE on
+--      the six tables the consent
 --      gate's body names, on identity.unknown_patients and on the two more
 --      tables the own-work tests' bodies name, identity.own_work_patients and
 --      identity.patients) is taken in the
@@ -15,9 +16,12 @@
 --      ACCESS EXCLUSIVE, ACCESS EXCLUSIVE for ACCESS SHARE) the file refuses
 --      at once (busy), and in the strongest mode compatible with it (SHARE,
 --      EXCLUSIVE; none for ACCESS EXCLUSIVE) it goes past its lock step and
---      answers "already applied". Then the second session writes to
+--      answers "already applied"; each run is timed, so a lock that waited
+--      (and then ended in 55P03, which reads like a busy refusal) fails its
+--      case. Then the second session writes to
 --      identity.patient_merges (ROW EXCLUSIVE, as a merge request does): the
---      file tries for about 5 seconds and refuses with 55P03 "0173: ...
+--      file tries for about 5 seconds (and less than 6.5) and refuses with
+--      55P03 "0173: ...
 --      stayed busy for 5 seconds; nothing applied; run the release again at a
 --      quieter time"; while this transaction already holds another file's
 --      strong lock, it refuses at once ("... so it does not wait; ..."). A
@@ -25,21 +29,26 @@
 --      refusals are the messages the runner's dry run retries
 --      (hid-system#306); nothing is applied;
 --   2. a second run answers "already applied" (55000) and changes nothing; a
---      new function missing, the policy missing, one replaced body changed
---      (the access log, an own-work test), or another identity function named
---      like patient_merge is a half state;
+--      new function missing, either policy missing, one replaced body changed
+--      (the access log, an own-work test, the notices' Seen), or another
+--      identity function named like patient_merge is a half state;
 --   3. 0173 taken away for this transaction (its five functions, its index
---      and its policy dropped, the seven bodies it replaces put back as
---      0001-0154 left them, each checked by its md5, without compiling them,
+--      and its two policies dropped, the seven bodies it replaces put back as
+--      0001-0154 left them, and 0168's list and Seen made again as 0168 left
+--      them, with 0168's columns, owner and grants, each checked by its md5,
+--      without compiling them,
 --      so this backend's type cache never builds identity.unknown_patients'
 --      row type before 3g): a half state (the index alone, the policy alone), each pinned
---      body changed alone (the seven it replaces and the twenty-two it calls),
---      each policy it reads through changed, a table it reads or writes
+--      body changed alone (the seven it replaces and the twenty-two it calls,
+--      then 0168's list, Seen, session and ehr.context_allows, and Seen's
+--      owner), each policy it reads through changed, a table it reads or writes
 --      under forced row-level security or another owner, a hid_ role a member
 --      of the owner, a column changed, the gate's or an own-work test's
 --      attributes changed, 0172's
---      statuses changed, lab.work_items not forced, 0154 or 0172 missing, and
---      an option-A object there each refuse with 55000 and apply nothing;
+--      statuses changed, lab.work_items or ehr.record_versions not forced, a
+--      version row's or a lab item's column renamed, 0154, 0168 or 0172
+--      missing, and an option-A object there each refuse with 55000 and apply
+--      nothing;
 --      then 3g, in this backend with its type cache still cold (shown: a
 --      field of identity.unknown_patients' row type waits for a lock): with
 --      identity.unknown_patients held by a second session the file refuses
@@ -47,11 +56,13 @@
 --      catalog's held in ACCESS EXCLUSIVE (all but the declared ones) it
 --      applies all the same, so it locks none of them, not even for a moment
 --      while plpgsql's validator builds a %rowtype; then 0173 applies: the
---      index, the five functions, the seven bodies and the policy; it takes no
---      lock beyond its header's, holds every lock its header declares, holds
---      no lock on any ehr., lab. or pharmacy. table but lab.work_items, and
---      takes ACCESS EXCLUSIVE on nothing else; the owners and grants are as it
---      says; a second run answers "already applied".
+--      index, the five functions, the nine bodies and the two policies; it
+--      takes no lock beyond its header's, holds every lock its header
+--      declares, holds no lock on any ehr., lab. or pharmacy. table but
+--      lab.work_items and ehr.record_versions, and takes ACCESS EXCLUSIVE on
+--      nothing else; the owners and grants are as it says (0168's list and
+--      Seen: the gate's owner, from_merged_record, EXECUTE to the EHR runtime
+--      as before); a second run answers "already applied".
 -- The cases are counted in a temporary sequence made before the transaction,
 -- so a case inside a savepoint that is later rolled back still counts.
 -- Fictional values only.
@@ -112,28 +123,40 @@ create function pg_temp.replaced() returns table (signature text, body_md5 text,
     ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)', 'ef568a87ef2d6d35004638e12796f969', 'sql', 'stable strict', 'pg_catalog, pg_temp'),
     ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)', 'cfc636db0a3457b5661adde458d4d07a', 'sql', 'stable strict', 'pg_catalog, pg_temp');
 $$;
+-- L10: 0168's list and Seen, which 0173 drops and makes again with one more column: signature, 0168's md5.
+create function pg_temp.notice_replaced() returns table (signature text, body_md5 text) language sql immutable as $$
+  values
+    ('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)', '77acb39a9641a5cd47d61ec973834afa'),
+    ('ehr.mark_order_notice_seen(uuid)', '5e2695adee178d8c35e4c608ac295b91');
+$$;
 -- What the file makes, in one line: the index, the five new functions, the replaced bodies that are 0173's (not
--- 0001-0154's), the grants of the helper and the two commands, and the policy on lab.work_items.
+-- 0001-0154's or 0168's), the grants of the helper and the two commands, and the policies on lab.work_items and
+-- ehr.record_versions.
 create function pg_temp.made() returns text language sql as $$
   select (select count(*) from pg_class where relname = 'patient_merges_one_live_link_per_source_ux') || ' index, '
       || (select count(*) from unnest(array['identity.patient_record_ids(uuid)', 'identity.approve_patient_merge(uuid,bigint,text,text)',
             'identity.undo_patient_merge(uuid,bigint,text,text,text)', 'identity.record_merge_source_held(uuid)',
             'identity.record_merge_target_deletion_pending(uuid)']) wanted(signature)
            where to_regprocedure(wanted.signature) is not null) || ' functions, '
-      || (select count(*) from pg_temp.replaced() replaced
-           where (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(replaced.signature))
+      || (select count(*) from (select replaced.signature, replaced.body_md5 from pg_temp.replaced() replaced
+                                union all
+                                select notice.signature, notice.body_md5 from pg_temp.notice_replaced() notice) replaced
+           where to_regprocedure(replaced.signature) is not null
+             and (select md5(proc.prosrc) from pg_proc proc where proc.oid = to_regprocedure(replaced.signature))
                  is distinct from replaced.body_md5) || ' replaced, '
       || (select count(*) from pg_proc proc, lateral aclexplode(proc.proacl) acl
            where proc.oid in (to_regprocedure('identity.patient_record_ids(uuid)'),
                               to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)'),
                               to_regprocedure('identity.undo_patient_merge(uuid,bigint,text,text,text)'))
              and acl.grantee <> proc.proowner) || ' granted, '
-      || (select count(*) from pg_policy policy_row where policy_row.polrelid = 'lab.work_items'::regclass
-           and policy_row.polname = 'lab_work_items_cancel_check_read') || ' policy';
+      || (select count(*) from pg_policy policy_row
+           where (policy_row.polrelid = 'lab.work_items'::regclass and policy_row.polname = 'lab_work_items_cancel_check_read')
+              or (policy_row.polrelid = 'ehr.record_versions'::regclass
+                  and policy_row.polname = 'record_versions_cancel_check_read')) || ' policies';
 $$;
 -- The locks the header declares (pg_locks' names).
 create function pg_temp.declared() returns table (table_name text, mode text) language sql immutable as $$
-  values ('identity.patient_merges', 'ShareLock'), ('lab.work_items', 'AccessExclusiveLock'), ('identity.consent_grants', 'AccessShareLock'), ('auth.accounts', 'AccessShareLock'), ('identity.purpose_of_use_codes', 'AccessShareLock'), ('identity.consent_directives', 'AccessShareLock'), ('identity.consent_directive_versions', 'AccessShareLock'), ('identity.staff_facility_memberships', 'AccessShareLock'), ('identity.unknown_patients', 'AccessShareLock'), ('identity.own_work_patients', 'AccessShareLock'), ('identity.patients', 'AccessShareLock');
+  values ('identity.patient_merges', 'ShareLock'), ('lab.work_items', 'AccessExclusiveLock'), ('ehr.record_versions', 'AccessExclusiveLock'), ('identity.consent_grants', 'AccessShareLock'), ('auth.accounts', 'AccessShareLock'), ('identity.purpose_of_use_codes', 'AccessShareLock'), ('identity.consent_directives', 'AccessShareLock'), ('identity.consent_directive_versions', 'AccessShareLock'), ('identity.staff_facility_memberships', 'AccessShareLock'), ('identity.unknown_patients', 'AccessShareLock'), ('identity.own_work_patients', 'AccessShareLock'), ('identity.patients', 'AccessShareLock');
 $$;
 -- The declared locks taken first by this transaction, but for one table: so no other session (autovacuum's
 -- truncation, which takes ACCESS EXCLUSIVE for a moment, included) can make a case's run busy where the case expects
@@ -183,11 +206,14 @@ select public.dblink_connect('m208_blocker',
 select public.dblink_exec('m208_blocker', 'set lock_timeout = ''3s''') as blocker_timeout \gset
 set local lock_timeout = '3s';
 select pg_temp.made() as made_before \gset
-select pg_temp.expect('1a1 0173 is applied here', '1 index, 5 functions, 7 replaced, 7 granted, 1 policy', :'made_before');
+select pg_temp.expect('1a1 0173 is applied here', '1 index, 5 functions, 9 replaced, 7 granted, 2 policies', :'made_before');
 -- 1a2. Each declared lock in the two modes its check needs: the other session holds the table; this transaction holds
 -- an earlier file's lock (ehr.catalog_versions in SHARE, as the runner's dry run would), so the file makes one attempt.
-\set hold 'select pg_temp.lock_hold(:''lc_table'', :''lc_hold''); savepoint holding; select pg_temp.quiet(:''lc_table''); lock table ehr.catalog_versions in share mode;'
-\set check 'rollback to savepoint holding; select pg_temp.lock_release(); select pg_temp.expect(:''lc_case'', :''lc_expected'', pg_temp.answer(:''LAST_ERROR_SQLSTATE'', :''LAST_ERROR_MESSAGE'') || '' | '' || pg_temp.made());'
+-- Each run is timed: a lock that waits (lock_timeout 3 s here, 5 s in the runner) also ends in 55P03, which the file
+-- reports as its busy refusal, so a run that took a second or more says "(waited)" and fails its case: every lock is
+-- taken NOWAIT.
+\set hold 'select pg_temp.lock_hold(:''lc_table'', :''lc_hold''); savepoint holding; select pg_temp.quiet(:''lc_table''); lock table ehr.catalog_versions in share mode; select clock_timestamp() as lc_started \\gset'
+\set check 'rollback to savepoint holding; select pg_temp.lock_release(); select pg_temp.expect(:''lc_case'', :''lc_expected'', pg_temp.answer(:''LAST_ERROR_SQLSTATE'', :''LAST_ERROR_MESSAGE'') || '' | '' || pg_temp.made() || case when clock_timestamp() - :''lc_started''::timestamptz >= interval ''1 second'' then '' (waited)'' else '''' end);'
 \pset tuples_only on
 \pset format unaligned
 \set lc_table identity.patient_merges \set lc_hold 'row exclusive' \set lc_case '1a2 identity.patient_merges held in ROW EXCLUSIVE: busy at once'
@@ -295,6 +321,11 @@ select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \
 :hold
 :run0173
 :check
+\set lc_table ehr.record_versions \set lc_hold 'access share' \set lc_case '1a2 ehr.record_versions (its new policy) held in ACCESS SHARE (a read): busy at once'
+select 'busy refusal: so it does not wait | ' || :'made_before' as lc_expected \gset
+:hold
+:run0173
+:check
 \pset format aligned
 \pset tuples_only off
 set local lock_timeout = default;
@@ -306,7 +337,9 @@ select clock_timestamp() as busy_started \gset
 select pg_temp.expect('1b a write in flight on identity.patient_merges: 0173 tries for 5 seconds, then refuses as the runner retries',
   'busy refusal: stayed busy for 5 seconds | ' || :'made_before' || ' | waited',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | '
-  || case when clock_timestamp() - :'busy_started'::timestamptz >= interval '4.5 seconds' then 'waited' else 'did not wait' end);
+  || case when clock_timestamp() - :'busy_started'::timestamptz >= interval '6.5 seconds' then 'too long'
+          when clock_timestamp() - :'busy_started'::timestamptz >= interval '4.5 seconds' then 'waited'
+          else 'did not wait' end);
 savepoint holding;
 lock table ehr.catalog_versions in share mode;
 :run0173
@@ -332,7 +365,7 @@ select public.dblink_disconnect('m208_blocker') as disconnected \gset
 
 -- 2. A second run.
 select pg_temp.made() as made_applied \gset
-select pg_temp.expect('2a 0173 is applied here', '1 index, 5 functions, 7 replaced, 7 granted, 1 policy', :'made_applied');
+select pg_temp.expect('2a 0173 is applied here', '1 index, 5 functions, 9 replaced, 7 granted, 2 policies', :'made_applied');
 :run0173
 select pg_temp.expect('2b 0173 again: already applied, nothing changed', '55000 0173: already applied | ' || :'made_applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
@@ -371,6 +404,18 @@ drop policy lab_work_items_cancel_check_read on lab.work_items;
 :run0173
 rollback to savepoint s2;
 select pg_temp.expect('2g the marker read of lab.work_items missing: a half state',
+  '55000 0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+drop policy record_versions_cancel_check_read on ehr.record_versions;
+:run0173
+rollback to savepoint s2;
+select pg_temp.expect('2g2 the marker read of ehr.record_versions missing: a half state',
+  '55000 0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.change_body('ehr.mark_order_notice_seen(uuid)');
+:run0173
+rollback to savepoint s2;
+select pg_temp.expect('2h Seen not 0173''s (L10): a half state',
   '55000 0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
@@ -584,14 +629,172 @@ $b$)
   return restored || ' put back';
 end
 $$;
+-- L10's two put back as 0168 left them: each body rebuilt from 0173's text by the exact reverse edits (checked by
+-- 0168's md5), then dropped and made again with 0168's result columns (without from_merged_record), its owner, its
+-- EXECUTE grants and 0168's comment, as the header's undo says.
+create function pg_temp.restore_notices() returns text language plpgsql set check_function_bodies = off as $$
+declare
+  item record;
+  edit record;
+  body text;
+  owner_name name;
+  acl_text text;
+  comment_text text;
+  grantee_oid oid;
+  header text;
+  restored integer := 0;
+begin
+  for item in select * from pg_temp.notice_replaced() loop
+    select proc.prosrc, pg_get_userbyid(proc.proowner), proc.proacl::text, obj_description(proc.oid, 'pg_proc')
+      into body, owner_name, acl_text, comment_text
+      from pg_proc proc where proc.oid = item.signature::regprocedure;
+    for edit in
+      select edits.new_text, edits.old_text
+        from (values
+    ('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)', $b$  first_shown uuid[];
+  ended_count integer := 0;
+  order_shown uuid;
+  shown_merged boolean[] := array[]::boolean[];
+  via_merge uuid[] := array[]::uuid[];
+$b$, $b$  first_shown uuid[];
+  ended_count integer := 0;
+$b$),
+    ('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)', $b$    if allowed then
+      -- An order of a record merged into another (a live link) is read
+      -- through the kept record, which the card names (Q9).
+      order_shown := coalesce((select merge_row.target_patient_id
+                                 from identity.patient_merges merge_row
+                                where merge_row.source_patient_id = order_patient
+                                  and merge_row.status = 'merged'), order_patient);
+      if order_shown <> order_patient and not (order_patient = any (via_merge)) then
+        via_merge := via_merge || order_patient;
+      end if;
+      shown_patients := shown_patients || order_shown;
+      shown_merged := shown_merged || (order_shown <> order_patient);
+      shown_encounters := shown_encounters || order_encounter;
+      shown_displays := shown_displays || order_display;
+    else
+      ended_count := ended_count + 1;
+      shown_patients := shown_patients || null::uuid;
+      shown_merged := shown_merged || false;
+      shown_encounters := shown_encounters || null::uuid;
+      shown_displays := shown_displays || null::text;
+    end if;
+$b$, $b$    if allowed then
+      shown_patients := shown_patients || order_patient;
+      shown_encounters := shown_encounters || order_encounter;
+      shown_displays := shown_displays || order_display;
+    else
+      ended_count := ended_count + 1;
+      shown_patients := shown_patients || null::uuid;
+      shown_encounters := shown_encounters || null::uuid;
+      shown_displays := shown_displays || null::text;
+    end if;
+$b$),
+    ('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)', $b$      'resultCount', coalesce(cardinality(page_ids), 0), 'accessEndedCount', ended_count, 'hasMore', more,
+      'patientIds', to_jsonb(first_shown))
+    || case when cardinality(via_merge) > 0
+            then jsonb_build_object('viaMerge', true, 'recordPatientIds', to_jsonb(via_merge)) else '{}'::jsonb end
+  );
+$b$, $b$      'resultCount', coalesce(cardinality(page_ids), 0), 'accessEndedCount', ended_count, 'hasMore', more,
+      'patientIds', to_jsonb(first_shown))
+  );
+$b$),
+    ('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)', $b$           resume_tier_value, resume_at_value, resume_id_value, coalesce(listed.from_merged, false)
+      from unnest(page_ids, shown_patients, shown_encounters, shown_displays, shown_merged)
+           with ordinality listed(id, patient_id, encounter_id, display, from_merged, position)
+$b$, $b$           resume_tier_value, resume_at_value, resume_id_value
+      from unnest(page_ids, shown_patients, shown_encounters, shown_displays)
+           with ordinality listed(id, patient_id, encounter_id, display, position)
+$b$),
+    ('ehr.mark_order_notice_seen(uuid)', $b$  order_display text;
+  shown_patient uuid;
+begin
+$b$, $b$  order_display text;
+begin
+$b$),
+    ('ehr.mark_order_notice_seen(uuid)', $b$    raise exception using errcode = '42501', message = 'ORDER_NOTICE_CONSENT_REQUIRED';
+  end if;
+  -- An order of a record merged into another (a live link) is read through
+  -- the kept record, which the answer and the audit row name (Q9), with the
+  -- order's own record in the row's details.
+  shown_patient := coalesce((select merge_row.target_patient_id from identity.patient_merges merge_row
+                              where merge_row.source_patient_id = order_patient and merge_row.status = 'merged'),
+                            order_patient);
+$b$, $b$    raise exception using errcode = '42501', message = 'ORDER_NOTICE_CONSENT_REQUIRED';
+  end if;
+$b$),
+    ('ehr.mark_order_notice_seen(uuid)', $b$    actor.actor_organization, actor.actor_facility, shown_patient, 'ehr.order-notice.seen', 'success',
+    'order-notice', requested_notice_id::text, actor.actor_purpose, 'application', 'ehr-api',
+    jsonb_build_object('alreadySeen', found_seen_at is not null)
+    || case when shown_patient <> order_patient
+            then jsonb_build_object('viaMerge', true, 'recordPatientId', order_patient) else '{}'::jsonb end
+  );
+$b$, $b$    actor.actor_organization, actor.actor_facility, order_patient, 'ehr.order-notice.seen', 'success',
+    'order-notice', requested_notice_id::text, actor.actor_purpose, 'application', 'ehr-api',
+    jsonb_build_object('alreadySeen', found_seen_at is not null)
+  );
+$b$),
+    ('ehr.mark_order_notice_seen(uuid)', $b$           notice.needs_seen, notice.seen_at, notice.row_version, false, shown_patient, patient.full_name,
+           patient.gender, patient.dob, right(patient.hid_code, 4), shown_patient <> order_patient
+      from ehr.order_notices notice
+      join identity.patients patient on patient.id = shown_patient
+$b$, $b$           notice.needs_seen, notice.seen_at, notice.row_version, false, order_patient, patient.full_name,
+           patient.gender, patient.dob, right(patient.hid_code, 4)
+      from ehr.order_notices notice
+      join identity.patients patient on patient.id = order_patient
+$b$)
+             ) edits(signature, new_text, old_text)
+       where edits.signature = item.signature
+    loop
+      body := replace(body, edit.new_text, edit.old_text);
+    end loop;
+    if md5(body) <> item.body_md5 then
+      raise exception '0173 migrations suite failed: % could not be put back as 0168 left it (md5 %)', item.signature,
+        md5(body);
+    end if;
+    header := format('%s(%s) returns %s',
+      (select proc.oid::regproc::text from pg_proc proc where proc.oid = item.signature::regprocedure),
+      pg_get_function_arguments(item.signature::regprocedure),
+      replace(pg_get_function_result(item.signature::regprocedure), ', from_merged_record boolean)', ')'));
+    execute format('drop function %s', item.signature);
+    execute format('create function %s language plpgsql volatile security definer set search_path = pg_catalog, pg_temp '
+      || 'as %L', header, body);
+    execute format('alter function %s owner to %I', item.signature, owner_name);
+    execute format('revoke all on function %s from public', item.signature);
+    for grantee_oid in select acl.grantee from aclexplode(acl_text::aclitem[]) acl
+                        where acl.grantee <> (select role_row.oid from pg_roles role_row where role_row.rolname = owner_name)
+    loop
+      execute format('grant execute on function %s to %I', item.signature, pg_get_userbyid(grantee_oid));
+    end loop;
+    execute format('comment on function %s is %L', item.signature, regexp_replace(comment_text, ' 0173 \(ID-8b, Q9\).*$', ''));
+    restored := restored + 1;
+  end loop;
+  return restored || ' put back';
+end
+$$;
 select pg_temp.expect('3a the seven bodies put back', '7 put back', pg_temp.restore_bodies());
+select pg_temp.restore_notices() as notices_restored \gset
+select pg_temp.expect('3a2 L10''s two put back as 0168 left them, with 0168''s columns, owner and grants',
+  '2 put back | ' || :'m208_owner' || ' ' || :'m208_owner' || ' | f f | hid_ehr_runtime=X hid_ehr_runtime=X',
+  :'notices_restored' || ' | '
+  || (select string_agg(pg_get_userbyid(proc.proowner), ' ' order by notice.signature)
+        from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure) || ' | '
+  || (select string_agg(left((pg_get_function_result(proc.oid) like '%from_merged_record%')::text, 1), ' '
+                        order by notice.signature)
+        from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure) || ' | '
+  || (select string_agg(pg_get_userbyid(acl.grantee) || '=X', ' ' order by notice.signature)
+        from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure,
+             lateral aclexplode(proc.proacl) acl
+       where acl.grantee <> proc.proowner));
 drop function identity.patient_record_ids(uuid), identity.approve_patient_merge(uuid, bigint, text, text),
   identity.undo_patient_merge(uuid, bigint, text, text, text), identity.record_merge_source_held(uuid),
   identity.record_merge_target_deletion_pending(uuid);
 drop index identity.patient_merges_one_live_link_per_source_ux;
 drop policy lab_work_items_cancel_check_read on lab.work_items;
+drop policy record_versions_cancel_check_read on ehr.record_versions;
 select pg_temp.made() as made_away \gset
-select pg_temp.expect('3b the state before 0173, for this transaction', '0 index, 0 functions, 0 replaced, 0 granted, 0 policy', :'made_away');
+select pg_temp.expect('3b the state before 0173, for this transaction', '0 index, 0 functions, 0 replaced, 0 granted, 0 policies', :'made_away');
 -- 3b2-3e run with this transaction holding strong locks (one attempt each): it holds every declared lock first, until
 -- 3g, which needs identity.unknown_patients free.
 savepoint quiet;
@@ -608,6 +811,12 @@ create policy lab_work_items_cancel_check_read on lab.work_items for select usin
 :run0173
 rollback to savepoint s3;
 select pg_temp.expect('3b5 a half state (the policy alone) is refused, nothing applied',
+  '55000 0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied | '
+  || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+create policy record_versions_cancel_check_read on ehr.record_versions for select using (false);
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3b6 a half state (the version rows'' policy alone) is refused, nothing applied',
   '55000 0173: the schema is not in the reviewed state (part of 0173, or another merge design, is there); nothing applied | '
   || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 create table identity.patient_merge_moves (id uuid);
@@ -799,6 +1008,37 @@ rollback to savepoint s3;
 select pg_temp.expect('3c29 a changed pin (identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)): refused, nothing applied',
   '55000 0173: these bodies are not as 0001-0154 and 0172 left them: identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text) | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+-- 0168's four (L10): its list and Seen, which L10 replaces, and the two they call.
+select pg_temp.change_body('ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer)');
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3c30 a changed pin (0168''s list): refused, nothing applied',
+  '55000 0173: these bodies are not as 0168 left them: ehr.list_order_notices(text,integer,timestamp with time zone,uuid,integer) | '
+  || :'made_away', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+select pg_temp.change_body('ehr.mark_order_notice_seen(uuid)');
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3c31 a changed pin (0168''s Seen): refused, nothing applied',
+  '55000 0173: these bodies are not as 0168 left them: ehr.mark_order_notice_seen(uuid) | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+select pg_temp.change_body('ehr.order_notice_session()');
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3c32 a changed pin (0168''s session, which both call): refused, nothing applied',
+  '55000 0173: these bodies are not as 0168 left them: ehr.order_notice_session() | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+select pg_temp.change_body('ehr.context_allows(uuid,uuid,text)');
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3c33 a changed pin (ehr.context_allows, which both call): refused, nothing applied',
+  '55000 0173: these bodies are not as 0168 left them: ehr.context_allows(uuid,uuid,text) | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter function ehr.mark_order_notice_seen(uuid) owner to hid_migration_admin;
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3c34 0168''s Seen owned by another role: refused, nothing applied',
+  '55000 0173: these bodies are not as 0168 left them: ehr.mark_order_notice_seen(uuid) | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
 -- 3d. The policies it reads through, each changed alone.
 alter policy lab_requests_cancel_check_read on ehr.lab_requests using (true);
@@ -806,6 +1046,12 @@ alter policy lab_requests_cancel_check_read on ehr.lab_requests using (true);
 rollback to savepoint s3;
 select pg_temp.expect('3d1 0145''s marker read of the lab requests changed: refused, nothing applied',
   '55000 0173: these policies are not as 0001-0154 left them: ehr.lab_requests.lab_requests_cancel_check_read | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter policy prescriptions_cancel_check_read on ehr.prescriptions using (true);
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3d1b 0145''s marker read of the prescriptions changed (approve''s orders in work read through it): refused',
+  '55000 0173: these policies are not as 0001-0154 left them: ehr.prescriptions.prescriptions_cancel_check_read | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 alter policy consultation_drafts_owner_read on ehr.consultation_drafts using (true);
 :run0173
@@ -917,17 +1163,41 @@ rollback to savepoint s3;
 select pg_temp.expect('3e12 0145''s marker test not executable by PUBLIC (every reader of lab.work_items plans it): refused',
   '55000 0173: ehr.unknown_patient_cancel_scan_open() is not executable by PUBLIC as 0145 left it | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter table ehr.record_versions no force row level security;
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3e13 ehr.record_versions not forced (undo''s marker read relies on it): refused',
+  '55000 0173: these tables are not the consent gate owner''s as this file reads them: ehr.record_versions | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter table ehr.record_versions rename column changed_by to changed_by_account;
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3e14 a version row''s column the report reads renamed: refused',
+  '55000 0173: these columns are not as 0001-0154 and 0172 left them: ehr.record_versions.changed_by | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+alter table lab.work_items rename column requested_by to requested_by_account;
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3e15 the lab item''s requester (approve''s orders in work) renamed: refused',
+  '55000 0173: these columns are not as 0001-0154 and 0172 left them: lab.work_items.requested_by | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+drop table ehr.order_notices;
+:run0173
+rollback to savepoint s3;
+select pg_temp.expect('3e16 0168 not applied (its notices table missing): refused',
+  '55000 0173: 0001-0154, 0168 and 0172 must be applied first | ' || :'made_away',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop table pharmacy.refill_scans;
 :run0173
 rollback to savepoint s3;
 select pg_temp.expect('3e8 0154 not applied: refused',
-  '55000 0173: 0001-0154 and 0172 must be applied first | ' || :'made_away',
+  '55000 0173: 0001-0154, 0168 and 0172 must be applied first | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 drop function identity.request_patient_merge(uuid, text, text, text, text);
 :run0173
 rollback to savepoint s3;
 select pg_temp.expect('3e9 0172 not applied (its request missing): refused',
-  '55000 0173: 0001-0154 and 0172 must be applied first | ' || :'made_away',
+  '55000 0173: 0001-0154, 0168 and 0172 must be applied first | ' || :'made_away',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 
 rollback to savepoint quiet;
@@ -981,7 +1251,7 @@ select public.dblink_exec('m208_blocker', 'begin') as began \gset
 select public.dblink_exec('m208_blocker', 'lock table ' || :'held_tables' || ' in access exclusive mode nowait') as held \gset
 :run0173
 select pg_temp.expect('3g2 every table of every schema but the catalog''s, all but the declared ones, held in ACCESS EXCLUSIVE by another session: 0173 applies all the same',
-  'applied | 1 index, 5 functions, 7 replaced, 7 granted, 1 policy | held ' || :'held_count' || ' of ' || :'held_count',
+  'applied | 1 index, 5 functions, 9 replaced, 7 granted, 2 policies | held ' || :'held_count' || ' of ' || :'held_count',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | held '
   || (select count(*) from pg_locks held join pg_class relation on relation.oid = held.relation
        where held.pid = :blocker_pid and held.locktype = 'relation' and held.granted and held.mode = 'AccessExclusiveLock'
@@ -1016,8 +1286,8 @@ $$;
 select pg_temp.record_locks('before');
 :run0173
 select pg_temp.record_locks('after');
-select pg_temp.expect('3h 0173 applies: the index, the five functions, the seven bodies, seven grants',
-  'applied | 1 index, 5 functions, 7 replaced, 7 granted, 1 policy', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+select pg_temp.expect('3h 0173 applies: the index, the five functions, the nine bodies, seven grants, the two policies',
+  'applied | 1 index, 5 functions, 9 replaced, 7 granted, 2 policies', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 select pg_temp.expect('3i 0173 takes no lock beyond its header''s (on the tables that were there before it)', '',
   coalesce((select string_agg(added.table_name || ' ' || added.mode, ', ' order by added.table_name, added.mode)
               from (select after_run.table_name, after_run.mode from locks_seen after_run where after_run.label = 'after'
@@ -1031,26 +1301,37 @@ select pg_temp.expect('3j and holds every lock its header declares', '',
               from pg_temp.declared() declared
              where not exists (select 1 from locks_seen held where held.label = 'after'
                                 and held.table_name = declared.table_name and held.mode = declared.mode)), ''));
-select pg_temp.expect('3k no lock at all on any ehr., lab. or pharmacy. table after the run but lab.work_items (its policy)', '',
+select pg_temp.expect('3k no lock at all on any ehr., lab. or pharmacy. table after the run but lab.work_items and '
+    || 'ehr.record_versions (their policies)', '',
   coalesce((select string_agg(distinct held.table_name, ', ') from locks_seen held
              where held.label = 'after' and split_part(held.table_name, '.', 1) in ('ehr', 'lab', 'pharmacy')
-               and held.table_name <> 'lab.work_items'), ''));
--- (This transaction holds identity.patient_merges and lab.work_items in ACCESS EXCLUSIVE since it dropped the index
--- and the policy above, so 3l sees the run's locks on the other tables; on identity.patient_merges the run asks SHARE
--- and on lab.work_items ACCESS EXCLUSIVE, which 3j shows held, and 3i shows it asks nothing stronger anywhere else.)
+               and held.table_name not in ('lab.work_items', 'ehr.record_versions')), ''));
+-- (This transaction holds identity.patient_merges, lab.work_items and ehr.record_versions in ACCESS EXCLUSIVE since it
+-- dropped the index and the policies above, so 3l sees the run's locks on the other tables; on
+-- identity.patient_merges the run asks SHARE and on the other two ACCESS EXCLUSIVE, which 3j shows held, and 3i shows
+-- it asks nothing stronger anywhere else.)
 select pg_temp.expect('3l ACCESS EXCLUSIVE on no table by the run', '',
   coalesce((select string_agg(after_run.table_name, ', ') from locks_seen after_run
              where after_run.label = 'after' and after_run.mode = 'AccessExclusiveLock'
                and not exists (select 1 from locks_seen before_run where before_run.label = 'before'
                                 and before_run.table_name = after_run.table_name and before_run.mode = 'AccessExclusiveLock')), ''));
 select pg_temp.expect('3m owners: the helper and the commands the gate''s; each reader its table''s; the replaced bodies kept theirs',
-  format('%1$s %1$s %1$s %1$s %1$s | %1$s %1$s %1$s %1$s %1$s %1$s %1$s', :'m208_owner'),
+  format('%1$s %1$s %1$s %1$s %1$s | %1$s %1$s %1$s %1$s %1$s %1$s %1$s | %1$s %1$s | t t | hid_ehr_runtime=X hid_ehr_runtime=X', :'m208_owner'),
   (select string_agg(pg_get_userbyid(proc.proowner), ' ' order by ord) from unnest(array['identity.patient_record_ids(uuid)',
      'identity.approve_patient_merge(uuid,bigint,text,text)', 'identity.undo_patient_merge(uuid,bigint,text,text,text)',
      'identity.record_merge_source_held(uuid)', 'identity.record_merge_target_deletion_pending(uuid)'])
      with ordinality wanted(signature, ord) join pg_proc proc on proc.oid = wanted.signature::regprocedure)
   || ' | ' || (select string_agg(pg_get_userbyid(proc.proowner), ' ' order by replaced.signature)
-                 from pg_temp.replaced() replaced join pg_proc proc on proc.oid = replaced.signature::regprocedure));
+                 from pg_temp.replaced() replaced join pg_proc proc on proc.oid = replaced.signature::regprocedure)
+  || ' | ' || (select string_agg(pg_get_userbyid(proc.proowner), ' ' order by notice.signature)
+                 from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure)
+  || ' | ' || (select string_agg(left((pg_get_function_result(proc.oid) like '%, from_merged_record boolean)')::text, 1), ' '
+                                 order by notice.signature)
+                 from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure)
+  || ' | ' || (select string_agg(pg_get_userbyid(acl.grantee) || '=X', ' ' order by notice.signature)
+                 from pg_temp.notice_replaced() notice join pg_proc proc on proc.oid = notice.signature::regprocedure,
+                      lateral aclexplode(proc.proacl) acl
+                where acl.grantee <> proc.proowner));
 :run0173
 select pg_temp.expect('3n and answers already applied again', '55000 0173: already applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));

@@ -4149,7 +4149,7 @@ Answer `201`:
 
 **7. `POST /api/v1/identity/patient-merges/:mergeId/undo`**: an approver at this facility undoes the merge, until `undoUntil` (30 days after `mergedAt`). (owner decision Q127 A, 19 Nov 2026)
 - Body `{ expectedVersion, reason (8-500), purpose }`.
-- Answer: the merge with `status: "undone"`. (Corrected for ID-8b: nothing moves back; undo unlinks.)
+- Answer: the merge with `status: "undone"`. (Corrected for ID-8b: nothing moves back; undo unlinks. Nothing clinical is reverted: the answer's `undoReport` lists, for a clinician to review, the corrections made through the link and the rows written on the kept record while it stood; see the interface contract's ID-8b route 7.)
 
 What a merge does (ID-8b). **Superseded by the link (see Corrections above): the move, the manifest and the routed-order refusal below are not built.**
 
@@ -4933,6 +4933,7 @@ Notice:
   "order": { "type": "lab_request", "id": "uuid", "routeId": null, "encounterId": "uuid", "display": "Potassium" },
   "patient": { "patientId": "uuid", "fullName": "Amaka Okafor", "sex": "female",
                "dateOfBirth": "1990-05-01", "healthIdLast4": "AA22" },
+  "fromMergedRecord": false,
   "accessEnded": false,
   "message": "Critical result: Potassium. Open it and mark it Seen."
 }
@@ -4942,7 +4943,7 @@ Notice:
 - `createdAt` is when the notice was written and `lastEventAt` when an event last changed it, both by the database's clock, never an event's own time. A merged notice moves `lastEventAt`, and the list is sorted by it.
 - `order.type` is `lab_request` or `prescription`. `order.display` is the test or medicine name.
 - `order.routeId` is the order route for an order sent to another facility. "Open result" then opens the result returned through that route (sections 21-24). For the hospital's own work it is `null`, and the clinician opens the result with today's reads, for example `GET /api/v1/lab/ehr-orders/:sourceEhrOrderId/released-results`.
-- `patient` is the waiting-list card shape (EHR-C7). The patient and the display come from the order, as the recipient may read it now. So after an ID-8b merge a notice shows the kept record, never the old one.
+- `patient` is the waiting-list card shape (EHR-C7). The patient and the display come from the order, as the recipient may read it now. So after an ID-8b merge a notice shows the kept record, never the old one: 0173 names the kept record for an order of a record linked into it, and `fromMergedRecord` is `true` (show "From a merged record" beside the order). It is `false` for every other notice and while `accessEnded` is true. After an undo the order's own record is named again.
 - Both are given only while the recipient may still read the patient's records here. That is checked on each read with the same consent check as other EHR reads, including own-facility access (0131). Consent rules are unchanged.
 - Otherwise `patient`, `order.encounterId` and `order.display` are `null`, and `accessEnded` is `true`.
 - No result value is ever in a notice.
@@ -5037,7 +5038,7 @@ Audit:
 ### Depends on
 
 - ORD-3, ORD-2 (0133), order routes (sections 21-24), EHR-C7 (card shape), 0131 (own-facility access), MY-1 (0143) and ORD-12 (0154: no refill notices).
-- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. (Corrected for ID-8b: a merge links and moves nothing, so there is no foreign-key coverage. Under Q9 notices name the kept record; 0173 leaves notices as they are, so naming the kept record is this package's work. Its migration applies before 0173, or is re-pinned to 0173's consent gate.)
+- ID-8b (merge, owner decision Q127 A, 19 Nov 2026) must carry the notices table in its foreign-key coverage, so notices follow the kept record. (Corrected for ID-8b: a merge links and moves nothing, so there is no foreign-key coverage. Under Q9 notices name the kept record. In release J order 0168 applies first, and 0173 replaces 0168's list and Seen so the card names the kept record and marks `fromMergedRecord` (0173 L10, after Ola's review of #361, S2).)
 - Q128 A (owner decision, 19 Nov 2026).
 
 ### Target

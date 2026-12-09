@@ -34,7 +34,11 @@
 --      draft;
 --      a closed or finished item does not refuse; a forced lane table is
 --      MERGE_CARE_CHECK_UNAVAILABLE), a source that is a live target
---      (MERGE_CHAIN); nothing is written by a refusal;
+--      (MERGE_CHAIN); nothing is written by a refusal; the marker reads of
+--      lab.work_items and ehr.record_versions open to the owner only; approve
+--      answers the source's own orders that can still send a notice, each
+--      with the account it goes to, in its answer and the source's audit
+--      row, and its replay the same (S3);
 --   4. approve: the link (status, version, merged_at, undo_until 30 days),
 --      the source's status, every active grant on the source at any facility
 --      revoked (consent, own facility, break-glass; already revoked and
@@ -87,7 +91,13 @@
 --      merged with no link, or merged with only requested, refused and
 --      cancelled links, gets nothing from either test, as from 0133's;
 --      identity.own_facility_basis does not follow the link; requested,
---      refused, cancelled and undone links map nothing;
+--      refused, cancelled and undone links map nothing; MR-ALR (Q9, S2, S3):
+--      a result released and corrected after approve reaches its requester
+--      through the notice triggers, naming the kept record, and approve's
+--      replay lists S1's own orders with their requester; a critical notice
+--      on S1's order names the kept record for a member with its grant (list
+--      and Seen, with the audit's viaMerge), is access ended for S1's doctor
+--      until the desk gives a basis on the kept record, then names it;
 --   6. the helper: the target and its live sources in merged order for a
 --      member who may read the target, the patient alone otherwise, null for
 --      null, and the same for the Lab, Pharmacy and Identity runtimes;
@@ -102,12 +112,18 @@
 --      source while approve ran open nothing while linked and end at the undo
 --      (counted, one close row each); the source active again, its grants not
 --      restored, the link gone from every read; replay, key reuse, a second
---      undo, approve's replay after undo; the source requestable again;
+--      undo, approve's replay after undo; the source requestable again; the
+--      undo report (S1, the owner's U1): the five corrections made through
+--      the link and another change, and the five rows written on T, with who
+--      and when, nothing reverted or deleted, the same in the source's audit
+--      row and the counts in T's, the same on replay; a long report (162
+--      entries) is answered whole and listed to 100 in the audit row, under
+--      64 kB; after undo a notice on S1's order no longer names T;
 --  10. the catalogue: every table in ehr, lab and pharmacy with a patient_id
 --      column is classified here: forced row-level security, a chart's read
 --      through the helper ('helper read') or 'not a chart read'; not forced,
---      read only by its owner's functions. A new table fails until it is
---      classified.
+--      read only by its owner's functions (ehr.order_notices among them: S4).
+--      A new table fails until it is classified.
 -- The cases are counted in a temporary sequence, so a case inside a savepoint
 -- that is later rolled back still counts.
 -- 5p4: app.merged_record_correction made in a transaction of its own (this statement), which ends before the begin.
@@ -402,6 +418,17 @@ create function pg_temp.undo(member integer, merge uuid, version bigint, label t
 $f$;
 create function pg_temp.merge_id(answer jsonb) returns uuid language sql immutable as $f$
   select (answer -> 'rows' -> 0 -> 'merge' ->> 'mergeId')::uuid;
+$f$;
+-- A fixture id as 'kind-n' (pg_temp.id's two numbers), any other text as it is.
+create function pg_temp.short(id text) returns text language sql immutable as $f$
+  select case when id ~ '^e208[0-9a-f]000-0000-4000-8000-0000000000[0-9]{2}$'
+              then ('x' || substr(id, 5, 1))::bit(4)::integer || '-' || right(id, 2)::integer else coalesce(id, '-') end;
+$f$;
+-- Approve's orders still in work (S3), one line: kind, order, item, facility, who asked ('-' for none).
+create function pg_temp.orders_in_work(orders jsonb) returns text language sql immutable as $f$
+  select coalesce(string_agg(concat_ws(' ', item ->> 'kind', item ->> 'orderId', item ->> 'workItemId', item ->> 'facilityId',
+                                       coalesce(item ->> 'requestedByAccountId', '-')), ' | ' order by ordinality), 'none')
+    from jsonb_array_elements(orders) with ordinality listed(item, ordinality);
 $f$;
 -- A case: stops the suite at once when it fails.
 create function pg_temp.expect(case_name text, expected text, actual text) returns void language plpgsql as $f$
@@ -820,6 +847,25 @@ select pg_temp.expect('3p6 the marker read of lab.work_items: the owner sees the
   'owner ' || :'owner_unmarked' || ' then ' || pg_temp.items_seen(:'m208_owner', 2)
   || ' | lab ' || pg_temp.items_seen('hid_lab_api_runtime', 9));
 delete from ehr.unknown_patient_cancel_scans where backend_pid = pg_backend_pid();
+-- The same for ehr.record_versions (L8), which undo's report reads: one version row of S1's allergy.
+insert into ehr.record_versions (resource_type, resource_id, version_no, operation, patient_id, facility_id, changed_by,
+  changed_by_membership_id, actor_subject, correlation_id, change_reason, prior_state, resulting_state, content_sha256)
+values ('recorded_allergies', pg_temp.id(12, 1)::text, 7, 'update', pg_temp.patient(1), pg_temp.facility_of(4),
+  pg_temp.id(2, 4), pg_temp.id(4, 4), 'synthetic:merge-link:member-4', 'merge-link-version-0007', 'A fixture change',
+  '{"status": "active"}', '{"status": "active"}', repeat('0', 64));
+create function pg_temp.versions_seen(role_name text, member integer) returns text language sql as $f$
+  select pg_temp.as_role(role_name, member, 'healthcare-operations',
+    format('select count(*)::text from ehr.record_versions where resource_id = %L and version_no = 7', pg_temp.id(12, 1)));
+$f$;
+select pg_temp.versions_seen(:'m208_owner', 2) as versions_unmarked \gset
+insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
+values (pg_backend_pid(), transaction_timestamp());
+select pg_temp.expect('3p7 the marker read of ehr.record_versions: the owner sees a version row only under the marker (an '
+    || 'owner that bypasses row-level security sees it either way); a runtime never by it',
+  case when :'m208_owner_bypasses_rls'::boolean then 'owner 1 then 1 | ehr 0' else 'owner 0 then 1 | ehr 0' end,
+  'owner ' || :'versions_unmarked' || ' then ' || pg_temp.versions_seen(:'m208_owner', 2)
+  || ' | ehr ' || pg_temp.versions_seen('hid_ehr_api_runtime', 2));
+delete from ehr.unknown_patient_cancel_scans where backend_pid = pg_backend_pid();
 rollback to savepoint care;
 insert into pharmacy.own_prescription_sends (prescription_id, prescription_version, patient_id, facility_id, encounter_id,
   sent_by_account_id, sent_by_membership_id)
@@ -840,6 +886,50 @@ insert into pharmacy.prescription_item_claims (work_item_id, prescription_id, or
 values (pg_temp.id(14, 3), pg_temp.id(14, 4), null, 'e2081000-0000-4000-8000-000000000001');
 select pg_temp.expect('3r an own pharmacy item not dispensed', 'P0001 MERGE_SOURCE_IN_CARE ["pharmacy_work"]', pg_temp.in_care());
 update pharmacy.prescription_item_claims set dispensed_at = clock_timestamp() where work_item_id = pg_temp.id(14, 3);
+-- 3s2 (S3, Q10 A): approve answers the source's orders that can still send a notice, each with the account it goes to
+-- (the lab item's requester, the prescription's maker), and writes the same in the source's row; the desk then
+-- arranges each one a basis on the kept record (Q8). Here S4's two own pharmacy items (dispensed, claims live): 14-5's
+-- prescription 14-6, made by member 5, and 14-3's prescription 14-4, which the fixture never made (no account); an own
+-- lab item on a completed request (member 4 asked). A released claim and a routed lab item are not listed.
+savepoint care_orders;
+set local session_replication_role = replica;
+insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  test_code_system, test_code, test_display, status)
+values (pg_temp.id(12, 8), pg_temp.id(9, 4), pg_temp.patient(4), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 4),
+  pg_temp.id(4, 4), 'local', 'GLU', 'Fictional glucose', 'completed');
+select pg_temp.lab_item(40, pg_temp.id(12, 8)), pg_temp.lab_item(41, pg_temp.id(12, 7), pg_temp.id(14, 9));
+insert into ehr.prescriptions (id, encounter_id, patient_id, facility_id, created_by, created_by_membership_id,
+  medication_display, frequency, instructions, status)
+values (pg_temp.id(14, 6), pg_temp.id(9, 4), pg_temp.patient(4), 'e2081000-0000-4000-8000-000000000001', pg_temp.id(2, 5),
+  pg_temp.id(4, 5), 'Fictional syrup', 'twice daily', 'After food', 'active');
+insert into identity.own_work_patients (kind, facility_id, patient_id, work_item_id)
+values ('pharmacy', 'e2081000-0000-4000-8000-000000000001', pg_temp.patient(4), pg_temp.id(14, 7));
+insert into pharmacy.prescription_item_claims (work_item_id, prescription_id, order_route_id, facility_id, released_at,
+  released_by_route_id)
+values (pg_temp.id(14, 7), pg_temp.id(14, 8), null, 'e2081000-0000-4000-8000-000000000001', clock_timestamp(),
+  pg_temp.id(14, 9));
+set local session_replication_role = origin;
+savepoint care_approved;
+select pg_temp.approve(2, :'m4', 1, 'm4-orders') as m4_orders \gset
+select pg_temp.expect('3s2 approve answers S4''s orders still in work with who asked for each (the lab item''s requester, the '
+    || 'prescription''s maker), and the source''s row carries the same; a released claim and a routed item are not listed',
+  'ok merged | lab ' || pg_temp.id(12, 8) || ' ' || pg_temp.id(14, 40) || ' e2081000-0000-4000-8000-000000000001 '
+  || pg_temp.id(2, 4) || ' | pharmacy ' || pg_temp.id(14, 4) || ' ' || pg_temp.id(14, 3)
+  || ' e2081000-0000-4000-8000-000000000001 - | pharmacy ' || pg_temp.id(14, 6) || ' ' || pg_temp.id(14, 5)
+  || ' e2081000-0000-4000-8000-000000000001 ' || pg_temp.id(2, 5) || ' | audited true | marker 0',
+  (select pg_temp.outcome(answer) || ' ' || (answer -> 'rows' -> 0 -> 'merge' ->> 'status') || ' | '
+          || pg_temp.orders_in_work(answer -> 'rows' -> 0 -> 'merge' -> 'ordersInWork')
+     from (select :'m4_orders'::jsonb as answer) one)
+  || ' | audited ' || (select (event.details -> 'ordersInWork' = :'m4_orders'::jsonb -> 'rows' -> 0 -> 'merge' -> 'ordersInWork')::text
+                         from audit.events event
+                        where event.correlation_id = 'merge-link-approve-m4-orders'
+                          and event.action = 'identity.patient-merge.approve' and event.details ->> 'record' = 'source')
+  || ' | marker ' || (select count(*) from ehr.unknown_patient_cancel_scans scan where scan.backend_pid = pg_backend_pid()));
+select pg_temp.expect('3s3 ... its replay answers the same list', 'true true',
+  (select (answer -> 'rows' -> 0 ->> 'replayed') || ' ' || ((answer -> 'rows' -> 0 -> 'merge' -> 'ordersInWork')
+            = :'m4_orders'::jsonb -> 'rows' -> 0 -> 'merge' -> 'ordersInWork')::text
+     from pg_temp.approve(2, :'m4', 1, 'm4-orders') answer));
+rollback to savepoint care_orders;
 select pg_temp.expect('3s ... dispensed does not refuse', 'ok -', pg_temp.in_care());
 rollback to savepoint care;
 select pg_temp.lane_tables() as lane_tables \gset
@@ -933,6 +1023,12 @@ select pg_temp.expect('4a merged, version 2, not replayed; four grants and two r
   (select concat_ws(' ', answer -> 'merge' ->> 'status', answer -> 'merge' ->> 'version', answer ->> 'replayed',
                     answer -> 'merge' ->> 'grantsClosed', answer -> 'merge' ->> 'requestsClosed')
      from (select :'m1_answer'::jsonb -> 'rows' -> 0 as answer) one));
+select pg_temp.expect('4a2 S1 had no own lab or pharmacy item at approve: no orders in work, in the answer and the source''s row',
+  'none none',
+  pg_temp.orders_in_work(:'m1_answer'::jsonb -> 'rows' -> 0 -> 'merge' -> 'ordersInWork') || ' '
+  || (select pg_temp.orders_in_work(event.details -> 'ordersInWork') from audit.events event
+       where event.correlation_id = 'merge-link-approve-m1' and event.action = 'identity.patient-merge.approve'
+         and event.details ->> 'record' = 'source' and event.details ->> 'replayed' = 'false'));
 select pg_temp.expect('4b the link: merged_at and undo_until 30 days on, the decision columns', 'merged t t t',
   (select concat_ws(' ', merge_row.status, merge_row.undo_until = merge_row.merged_at + interval '30 days',
                     merge_row.decided_by_account_id = pg_temp.id(2, 2), merge_row.decided_at = merge_row.merged_at)
@@ -1587,6 +1683,25 @@ select pg_temp.expect('5s4 the kept record''s chart (member 4, T''s grant, as th
     || '|| '' '' || revision.numeric_value || '' '' || revision.revision_kind from lab.results result_row join '
     || 'lab.result_revisions revision on revision.result_id = result_row.id and revision.version = result_row.current_version '
     || 'where result_row.patient_id = any((select identity.patient_record_ids(%1$L::uuid))::uuid[]))', pg_temp.patient(2))));
+select pg_temp.expect('5s4b (MR-ALR, Q9, S3) the result released after approve and its correction reach their requester '
+    || '(the notice triggers'' own-work notices to the item''s requested_by, member 4), who reads the kept record: the list '
+    || 'names T, from the merged record, not S1',
+  'lab_result_corrected false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D Fictional glucose merged true | '
+  || 'lab_result_ready false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D Fictional glucose merged true',
+  pg_temp.as_role('hid_ehr_api_runtime', 4, 'direct-care', format('select string_agg(concat_ws('' '', listing.kind, '
+    || 'listing.access_ended::text, listing.patient_id, listing.full_name, listing.health_id_last4, listing.display, '
+    || '''merged '' || listing.from_merged_record::text), '' | '' '
+    || 'order by listing.kind) from ehr.list_order_notices(''all'', null, null, null, 50) listing '
+    || 'where listing.order_id = %L', pg_temp.id(12, 10))));
+select pg_temp.expect('5s4c (S3) approve''s replay now lists S1''s own orders that can still send a notice, each with its '
+    || 'requester (member 4): the stranded lab item and the two pharmacy items',
+  'lab ' || pg_temp.id(12, 10) || ' ' || pg_temp.id(14, 20) || ' e2081000-0000-4000-8000-000000000001 ' || pg_temp.id(2, 4)
+  || ' | pharmacy ' || pg_temp.id(12, 3) || ' ' || pg_temp.id(14, 30) || ' e2081000-0000-4000-8000-000000000001 '
+  || pg_temp.id(2, 4) || ' | pharmacy ' || pg_temp.id(12, 11) || ' ' || pg_temp.id(14, 32)
+  || ' e2081000-0000-4000-8000-000000000001 ' || pg_temp.id(2, 4) || ' | 3',
+  (select pg_temp.orders_in_work(answer -> 'rows' -> 0 -> 'merge' -> 'ordersInWork') || ' | '
+          || (answer -> 'rows' -> 0 -> 'merge' ->> 'ordersInWorkCount')
+     from pg_temp.approve(2, :'m1', 1, 'm1') answer));
 select pg_temp.expect('5s5 H''s own pharmacy (member 10) still sees S1''s two items and their fills, their basis, and the '
     || 'metformin''s refill open (pharmacy-api''s reads)',
   'items 2 | fills 2 | states own-work,own-work | refill open 1 of 2, 1 recorded | dispensing write own-work',
@@ -1942,6 +2057,65 @@ select pg_temp.expect('5s14b a live link whose source is deceased, not merged, o
   || pg_temp.q10_allows(10, 'pharmacy', pg_temp.patient(13)));
 rollback to savepoint q10_live_not_merged;
 rollback to savepoint q10;
+-- MR-ALR (Q9, S2 and S3): a critical result on S1's lab request (12-6), as the notice trigger writes it for the order's
+-- requester, here written directly (owner SQL): one to member 4 (T's grant), one to member 5 (S1's treating doctor,
+-- whose grants on S1 approve ended; no basis on T).
+create function pg_temp.notices(member integer) returns text language sql as $f$
+  select pg_temp.as_role('hid_ehr_api_runtime', member, 'direct-care', 'select string_agg(concat_ws('' '', listing.kind, '
+    || 'listing.access_ended::text, coalesce(listing.patient_id::text, ''-''), coalesce(listing.full_name, ''-''), '
+    || 'coalesce(listing.health_id_last4, ''-''), coalesce(listing.display, ''-''), '
+    || '''merged '' || listing.from_merged_record::text), '' | '' order by listing.notice_id) '
+    || 'from ehr.list_order_notices(''all'', null, null, null, 50) listing');
+$f$;
+create function pg_temp.notice_seen(member integer, notice uuid) returns text language sql as $f$
+  select pg_temp.as_role('hid_ehr_api_runtime', member, 'direct-care', format('select concat_ws('' '', seen.kind, '
+    || 'seen.access_ended::text, seen.patient_id, seen.full_name, seen.health_id_last4, (seen.seen_at is not null)::text, '
+    || '''merged '' || seen.from_merged_record::text) from ehr.mark_order_notice_seen(%L) seen', notice));
+$f$;
+savepoint notices;
+set local session_replication_role = replica;
+insert into ehr.order_notices (id, order_kind, order_id, patient_id, kind, first_event_at, last_event_at, source_table,
+  source_row_id, result_id, result_version, recipient_account_id, ordering_facility_id, needs_seen)
+select pg_temp.id(15, n), 'lab_request', pg_temp.id(12, 6), pg_temp.patient(1), 'lab_result_critical', clock_timestamp(),
+  clock_timestamp(), 'lab.result_releases', pg_temp.id(15, 10 + n), pg_temp.id(15, 20 + n), 1, pg_temp.id(2, member),
+  'e2081000-0000-4000-8000-000000000001', true
+  from (values (1, 4), (2, 5)) recipient(n, member);
+set local session_replication_role = origin;
+select pg_temp.expect('5t (MR-ALR, Q9) member 4 (T''s grant) lists the critical notice on S1''s order: it names the kept '
+    || 'record T (id, name, Health ID last 4), with the order''s test, not the merged record',
+  'lab_result_critical false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D Fictional count merged true',
+  pg_temp.notices(4));
+select pg_temp.notice_seen(4, pg_temp.id(15, 1)) as seen_by_4 \gset
+select pg_temp.expect('5t1 ... Seen names T too; the list''s shown row and the Seen row name T, the Seen row with S1 as the '
+    || 'order''s own record',
+  'lab_result_critical false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D true merged true | shown ' || pg_temp.patient(2)
+  || ' | list true ["' || pg_temp.patient(1) || '"] | seen ' || pg_temp.patient(2) || ' true ' || pg_temp.patient(1),
+  :'seen_by_4'
+  || ' | shown ' || (select string_agg(event.patient_id::text, ',') from audit.events event
+                      where event.correlation_id = 'merge-link-read-0004' and event.action = 'ehr.order-notice.list.shown')
+  || ' | list ' || (select string_agg(concat_ws(' ', event.details ->> 'viaMerge', event.details ->> 'recordPatientIds'), ',')
+                      from audit.events event
+                     where event.correlation_id = 'merge-link-read-0004' and event.action = 'ehr.order-notice.list')
+  || ' | seen ' || (select concat_ws(' ', event.patient_id, event.details ->> 'viaMerge', event.details ->> 'recordPatientId')
+                      from audit.events event
+                     where event.correlation_id = 'merge-link-read-0004' and event.action = 'ehr.order-notice.seen'));
+select pg_temp.expect('5t2 (MR-ALR, S3) member 5, S1''s treating doctor with no basis on T: the critical result is access '
+    || 'ended (no patient, no test) and Seen is refused, until a basis on T is arranged',
+  'lab_result_critical true - - - - merged false | ERR 42501 ORDER_NOTICE_CONSENT_REQUIRED',
+  pg_temp.notices(5) || ' | ' || pg_temp.notice_seen(5, pg_temp.id(15, 2)));
+-- The desk arranges member 5 a basis on the kept record (Q8; approve's ordersInWork names the requester, 3s2).
+set local session_replication_role = replica;
+insert into identity.consent_grants (id, patient_id, staff_id, account_id, membership_id, facility_id, scope, status,
+  reason, starts_at, expires_at, break_glass, purpose_of_use)
+values (pg_temp.id(10, 11), pg_temp.patient(2), pg_temp.id(3, 5), pg_temp.id(2, 5), pg_temp.id(4, 5),
+  'e2081000-0000-4000-8000-000000000001', 'read_records', 'active', 'Clinic review', clock_timestamp() - interval '1 minute',
+  clock_timestamp() + interval '1 day', false, 'direct-care');
+set local session_replication_role = origin;
+select pg_temp.expect('5t3 ... then the critical result reaches member 5 naming T, and Seen is recorded',
+  'lab_result_critical false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D Fictional count merged true '
+  || '| lab_result_critical false ' || pg_temp.patient(2) || ' Kunle Afolabi-Ade KC3D true merged true',
+  pg_temp.notices(5) || ' | ' || pg_temp.notice_seen(5, pg_temp.id(15, 2)));
+rollback to savepoint notices;
 
 -- 6. The helper.
 select pg_temp.merge_id(pg_temp.approve(3, :'mu', 1, 'mu')) as mu_check \gset
@@ -2086,6 +2260,91 @@ select pg_temp.expect('9e2 a grant written on S1 while approve ran opens nothing
   || ' ' || identity.has_active_consent_grant(pg_temp.patient(1), 'synthetic:merge-link:member-6', pg_temp.id(4, 6),
     pg_temp.facility_of(6), 'read_records', 'direct-care')::text
   || ' | ' || pg_temp.chart(6));
+-- S1 and U1, what undo reports: while the link stands member 4 (T's write grant) makes the five corrections of S1's
+-- rows from T's chart (Q1: the medicine held then stopped, the allergy and the diagnosis entered in error, the open lab
+-- request cancelled, the visit ended) and one more change inside a correction (the stopped medicine's instructions),
+-- and writes an allergy, a diagnosis, a prescription, a lab request and a visit on T.
+create function pg_temp.kept_writes(member integer) returns text language sql as $f$
+  select concat_ws(' ',
+    pg_temp.correct(member, format('insert into ehr.encounters (id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, encounter_type, status, started_at) values (%L, %L, %L, %L, %L, ''ambulatory'', '
+      || '''in_progress'', clock_timestamp())', pg_temp.id(9, 5), pg_temp.patient(2), pg_temp.facility_of(member),
+      pg_temp.id(2, member), pg_temp.id(4, member)), null),
+    pg_temp.correct(member, format('insert into ehr.recorded_allergies (id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, substance, severity) values (%L, %L, %L, %L, %L, ''Fictional dust'', ''mild'')',
+      pg_temp.id(12, 20), pg_temp.patient(2), pg_temp.facility_of(member), pg_temp.id(2, member), pg_temp.id(4, member)),
+      null),
+    pg_temp.correct(member, format('insert into ehr.diagnoses (id, encounter_id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, code_system, code, display, clinical_status, verification_status) values (%L, %L, '
+      || '%L, %L, %L, %L, ''icd11'', ''XX02'', ''Fictional finding two'', ''active'', ''provisional'')',
+      pg_temp.id(12, 21), pg_temp.id(9, 5), pg_temp.patient(2), pg_temp.facility_of(member), pg_temp.id(2, member),
+      pg_temp.id(4, member)), null),
+    pg_temp.correct(member, format('insert into ehr.prescriptions (id, encounter_id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, medication_display, frequency, instructions, status) values (%L, %L, %L, %L, %L, %L, '
+      || '''Fictional tablet'', ''once daily'', ''With water'', ''active'')', pg_temp.id(12, 22), pg_temp.id(9, 5),
+      pg_temp.patient(2), pg_temp.facility_of(member), pg_temp.id(2, member), pg_temp.id(4, member)), null),
+    pg_temp.correct(member, format('insert into ehr.lab_requests (id, encounter_id, patient_id, facility_id, created_by, '
+      || 'created_by_membership_id, test_code_system, test_code, test_display, status) values (%L, %L, %L, %L, %L, %L, '
+      || '''local'', ''UE'', ''Fictional electrolytes'', ''active'')', pg_temp.id(12, 23), pg_temp.id(9, 5),
+      pg_temp.patient(2), pg_temp.facility_of(member), pg_temp.id(2, member), pg_temp.id(4, member)), null));
+$f$;
+select pg_temp.corrections(4, pg_temp.patient(1)::text) || ' | '
+  || pg_temp.correct(4, format('update ehr.prescriptions set instructions = ''With water'' where id = %L', pg_temp.id(12, 3)),
+       pg_temp.patient(1)::text) || ' | ' || pg_temp.kept_writes(4) as link_written \gset
+select pg_temp.expect('9e3 while the link stands: the five corrections of S1''s rows and another change inside one, and five '
+    || 'rows written on T', '1 1 1 1 1 1 | 1 | 1 1 1 1 1', :'link_written');
+-- The undo report, one line: each list in order, each entry its id, its status change (corrections) and who.
+create function pg_temp.report_line(report jsonb) returns text language sql immutable as $f$
+  select concat_ws(' || ',
+    (select string_agg(listed.list || ': ' || coalesce((select string_agg(concat_ws(' ', pg_temp.short(entry.item ->> 'id'),
+         entry.item ->> 'kind', (entry.item ->> 'previousStatus') || '>' || (entry.item ->> 'status'),
+         'by ' || pg_temp.short(entry.item ->> 'byAccountId')), ', ' order by entry.ordinality)
+         from jsonb_array_elements(report -> 'correctionsDuringLink' -> listed.list) with ordinality entry(item, ordinality)),
+         'none'), ' | ' order by listed.ord)
+       from unnest(array['allergiesEnteredInError', 'medicinesStoppedOrHeld', 'diagnosesEnteredInError',
+                         'labRequestsCancelled', 'visitsEnded', 'otherChanges']) with ordinality listed(list, ord)),
+    (select string_agg(listed.list || ': ' || coalesce((select string_agg(pg_temp.short(entry.item ->> 'id') || ' by '
+         || pg_temp.short(entry.item ->> 'byAccountId'), ', ' order by entry.ordinality)
+         from jsonb_array_elements(report -> 'writtenOnKeptRecord' -> listed.list) with ordinality entry(item, ordinality)),
+         'none'), ' | ' order by listed.ord)
+       from unnest(array['allergies', 'diagnoses', 'prescriptions', 'labRequests', 'visits']) with ordinality listed(list, ord)),
+    'items ' || (report ->> 'reviewItems'));
+$f$;
+-- How many entries a report lists (both parts), and how many of them are corrections.
+create function pg_temp.report_entries(report jsonb) returns text language sql immutable as $f$
+  select (select count(*) from jsonb_each(report -> 'correctionsDuringLink') list(name, items),
+            jsonb_array_elements(list.items) item)
+         + (select count(*) from jsonb_each(report -> 'writtenOnKeptRecord') list(name, items),
+              jsonb_array_elements(list.items) item) || ' entries, '
+         || (select count(*) from jsonb_each(report -> 'correctionsDuringLink') list(name, items),
+               jsonb_array_elements(list.items) item) || ' corrections';
+$f$;
+-- 9f0: a long report. 150 more allergies written on T while the link stands (their version rows, as the trigger writes
+-- them): the answer lists all 162 entries; the source's undo row lists the first 100 (the corrections first), with
+-- every count whole and complete false, and stays under audit.events' 64 kB limit on details.
+savepoint undo_many;
+insert into ehr.record_versions (resource_type, resource_id, version_no, operation, patient_id, facility_id, changed_by,
+  changed_by_membership_id, actor_subject, correlation_id, change_reason, resulting_state, content_sha256)
+select 'recorded_allergies', gen_random_uuid()::text, 1, 'create', pg_temp.patient(2), pg_temp.facility_of(4),
+  pg_temp.id(2, 4), pg_temp.id(4, 4), 'synthetic:merge-link:member-4', 'merge-link-many-rows', 'create',
+  '{"status": "active"}', repeat('0', 64)
+  from generate_series(1, 150);
+select pg_temp.undo(3, :'m1', 2, 'm1-many') as many_undo \gset
+select pg_temp.expect('9f0 a long report: the answer lists all 162 entries; the source''s row the first 100, corrections '
+    || 'first, every count whole, complete false, under 64 kB',
+  'ok 162 162 true 162 entries, 7 corrections | 100 false 162 151 100 entries, 7 corrections small',
+  (select concat_ws(' ', pg_temp.outcome(answer), report ->> 'reviewItems', report ->> 'listed', report ->> 'complete',
+            pg_temp.report_entries(report))
+     from (select :'many_undo'::jsonb as answer, :'many_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport' as report) one)
+  || ' | ' || (select concat_ws(' ', event.details -> 'undoReport' ->> 'listed', event.details -> 'undoReport' ->> 'complete',
+            event.details -> 'undoReport' ->> 'reviewItems',
+            event.details -> 'undoReport' -> 'counts' -> 'writtenOnKeptRecord' ->> 'allergies',
+            pg_temp.report_entries(event.details -> 'undoReport'),
+            case when octet_length(event.details::text) < 65536 then 'small' else 'large' end)
+     from audit.events event
+    where event.correlation_id = 'merge-link-undo-m1-many' and event.action = 'identity.patient-merge.undo'
+      and event.details ->> 'record' = 'source'));
+rollback to savepoint undo_many;
 select pg_temp.undo(3, :'m1', 2, 'm1') as m1_undo \gset
 select pg_temp.expect('9f member 3 (an approver, not the one who approved) undoes: undone, version 3; the raced grant and request '
     || 'closed', 'ok undone 3 false 1 1',
@@ -2093,6 +2352,74 @@ select pg_temp.expect('9f member 3 (an approver, not the one who approved) undoe
      answer -> 'rows' -> 0 -> 'merge' ->> 'version', answer -> 'rows' -> 0 ->> 'replayed',
      answer -> 'rows' -> 0 -> 'merge' ->> 'grantsClosed', answer -> 'rows' -> 0 -> 'merge' ->> 'requestsClosed')
      from (select :'m1_undo'::jsonb as answer) one));
+select pg_temp.expect('9f2 (S1, U1) undo''s report for a clinician: each correction made through the link (its kind, status '
+    || 'change and who), the other change apart, and each row written on T while the link stood; from the merge to the '
+    || 'undo; nothing reverted',
+  'allergiesEnteredInError: 12-1 allergy active>entered_in_error by 2-4 | medicinesStoppedOrHeld: 12-3 prescription '
+  || 'active>on_hold by 2-4, 12-3 prescription on_hold>cancelled by 2-4 | diagnosesEnteredInError: 12-4 diagnosis '
+  || 'confirmed>entered_in_error by 2-4 | labRequestsCancelled: 12-6 labRequest active>cancelled by 2-4 | visitsEnded: 9-1 '
+  || 'visit in_progress>completed by 2-4 | otherChanges: 12-3 prescription cancelled>cancelled by 2-4 || allergies: 12-20 by '
+  || '2-4 | diagnoses: 12-21 by 2-4 | '
+  || 'prescriptions: 12-22 by 2-4 | labRequests: 12-23 by 2-4 | visits: 9-5 by 2-4 || items 12 | window true true | '
+  || 'entries true',
+  pg_temp.report_line(:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport')
+  || ' | window ' || (select ((:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport' ->> 'from')::timestamptz
+                             = merge_row.merged_at)::text || ' '
+                             || ((:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport' ->> 'until')::timestamptz
+                                 = merge_row.undone_at)::text
+                        from identity.patient_merges merge_row where merge_row.id = :'m1')
+  || ' | entries ' || (select bool_and((entry.item ->> 'at')::timestamptz between merge_row.merged_at and merge_row.undone_at
+                                       and entry.item ->> 'byMembershipId' = pg_temp.id(4, 4)::text
+                                       and entry.item ->> 'facilityId' = pg_temp.facility_of(4)::text)::text
+                         from identity.patient_merges merge_row,
+                              lateral (select item from jsonb_each(:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport'
+                                                                     -> 'correctionsDuringLink') list(name, items),
+                                              jsonb_array_elements(list.items) item
+                                       union all
+                                       select item from jsonb_each(:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport'
+                                                                     -> 'writtenOnKeptRecord') list(name, items),
+                                              jsonb_array_elements(list.items) item) entry
+                        where merge_row.id = :'m1'));
+select pg_temp.expect('9f3 nothing clinical is deleted or put back: S1''s corrected rows stay corrected, T''s five rows stay on T',
+  'entered_in_error cancelled entered_in_error cancelled completed | 5',
+  (select concat_ws(' ', (select status from ehr.recorded_allergies where id = pg_temp.id(12, 1)),
+                    (select status from ehr.prescriptions where id = pg_temp.id(12, 3)),
+                    (select verification_status from ehr.diagnoses where id = pg_temp.id(12, 4)),
+                    (select status from ehr.lab_requests where id = pg_temp.id(12, 6)),
+                    (select status from ehr.encounters where id = pg_temp.id(9, 1))))
+  || ' | ' || ((select count(*) from ehr.encounters where id = pg_temp.id(9, 5) and patient_id = pg_temp.patient(2))
+              + (select count(*) from ehr.recorded_allergies where id = pg_temp.id(12, 20) and patient_id = pg_temp.patient(2))
+              + (select count(*) from ehr.diagnoses where id = pg_temp.id(12, 21) and patient_id = pg_temp.patient(2))
+              + (select count(*) from ehr.prescriptions where id = pg_temp.id(12, 22) and patient_id = pg_temp.patient(2))
+              + (select count(*) from ehr.lab_requests where id = pg_temp.id(12, 23) and patient_id = pg_temp.patient(2))));
+select pg_temp.expect('9f4 the source''s undo row carries the same report; the target''s row its counts; no undo row holds a '
+    || 'name, a date of birth or a Health ID; the marker is not left behind',
+  'true 12 0 0',
+  (select (event.details -> 'undoReport' = :'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport')::text
+     from audit.events event where event.correlation_id = 'merge-link-undo-m1' and event.action = 'identity.patient-merge.undo'
+      and event.details ->> 'record' = 'source')
+  || ' ' || (select event.details -> 'undoReport' ->> 'reviewItems' from audit.events event
+              where event.correlation_id = 'merge-link-undo-m1' and event.action = 'identity.patient-merge.undo'
+                and event.details ->> 'record' = 'target')
+  || ' ' || (select count(*) from audit.events event, identity.patients patient
+              where event.correlation_id = 'merge-link-undo-m1' and patient.id in (pg_temp.patient(1), pg_temp.patient(2))
+                and ((event.details::text || coalesce(event.reason, '')) like '%' || patient.full_name || '%'
+                     or (event.details::text || coalesce(event.reason, '')) like '%' || patient.hid_code || '%'
+                     or (event.details::text || coalesce(event.reason, '')) like '%' || patient.dob::text || '%'))
+  || ' ' || (select count(*) from ehr.unknown_patient_cancel_scans scan where scan.backend_pid = pg_backend_pid()));
+-- 9f5: after the undo the notice list reads S1's order on S1 again: member 4 (T's grant only) gets it as access ended,
+-- not under T.
+savepoint notices_undone;
+set local session_replication_role = replica;
+insert into ehr.order_notices (id, order_kind, order_id, patient_id, kind, first_event_at, last_event_at, source_table,
+  source_row_id, result_id, result_version, recipient_account_id, ordering_facility_id, needs_seen)
+values (pg_temp.id(15, 3), 'lab_request', pg_temp.id(12, 6), pg_temp.patient(1), 'lab_result_critical', clock_timestamp(),
+  clock_timestamp(), 'lab.result_releases', pg_temp.id(15, 13), pg_temp.id(15, 23), 1, pg_temp.id(2, 4),
+  'e2081000-0000-4000-8000-000000000001', true);
+set local session_replication_role = origin;
+select pg_temp.expect('9f5 after the undo the notice on S1''s order no longer names T: member 4 gets it as access ended',
+  'lab_result_critical true - - - - merged false', pg_temp.notices(4));
+rollback to savepoint notices_undone;
 select pg_temp.expect('9g the undo columns, the source active again (row_version one more), its grants not restored',
   'undone t Wrong record chosen at the desk | active 3 | 0',
   (select concat_ws(' ', status, undone_by_account_id = pg_temp.id(2, 3), undo_reason) from identity.patient_merges where id = :'m1')
@@ -2128,9 +2455,15 @@ select pg_temp.expect('9i undo''s rows: one close row each for the raced grant a
   || ' ' || (select concat_ws(' ', details ->> 'grantsClosed', details ->> 'requestsClosed') from audit.events
               where correlation_id = 'merge-link-undo-m1' and action = 'identity.patient-merge.undo'
                 and details ->> 'record' = 'source'));
-select pg_temp.expect('9j the replay, with the same counts', 'ok undone true 1 1', (select pg_temp.outcome(answer) || ' '
+select pg_temp.correct(4, format('insert into ehr.recorded_allergies (id, patient_id, facility_id, created_by, '
+  || 'created_by_membership_id, substance, severity) values (%L, %L, %L, %L, %L, ''Fictional pollen'', ''mild'')',
+  pg_temp.id(12, 24), pg_temp.patient(2), pg_temp.facility_of(4), pg_temp.id(2, 4), pg_temp.id(4, 4)), null)
+  as written_after_undo \gset
+select pg_temp.expect('9j the replay, with the same counts and the same report (a row written on T after the undo is not in it)',
+  '1 | ok undone true 1 1 true', :'written_after_undo' || ' | ' || (select pg_temp.outcome(answer) || ' '
   || (answer -> 'rows' -> 0 -> 'merge' ->> 'status') || ' ' || (answer -> 'rows' -> 0 ->> 'replayed') || ' '
   || (answer -> 'rows' -> 0 -> 'merge' ->> 'grantsClosed') || ' ' || (answer -> 'rows' -> 0 -> 'merge' ->> 'requestsClosed')
+  || ' ' || ((answer -> 'rows' -> 0 -> 'merge' -> 'undoReport') = (:'m1_undo'::jsonb -> 'rows' -> 0 -> 'merge' -> 'undoReport'))::text
   from pg_temp.undo(3, :'m1', 2, 'm1') answer));
 select pg_temp.expect('9k the same key with another request', '23505 IDEMPOTENCY_KEY_REUSED',
   pg_temp.outcome(pg_temp.undo(3, :'m1', 2, 'm1', 'Wrong record chosen at the desk', 'm1-other')));
@@ -2197,6 +2530,9 @@ insert into chart_catalogue values
   ('ehr.appointment_sms_outbox', false, 'owner only', 'Appointments'),
   ('ehr.ed_attendances', false, 'owner only', 'the ED board (Q4)'),
   ('ehr.ed_attendance_events', false, 'owner only', 'the ED board'),
+  ('ehr.order_notices', false, 'owner only',
+   'notices to the ordering doctor (0168): read through ehr.list_order_notices, per order by ehr.context_allows; '
+   || 'the card names the kept record (L10)'),
   -- Lab (lab-api).
   ('lab.work_items', true, 'helper read', 'work item progress'),
   ('lab.work_item_requested_tests', true, 'helper read', 'work item progress, results'),
