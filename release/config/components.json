@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0215",
-    "count": 171,
+    "last": "0219",
+    "count": 172,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -781,6 +781,10 @@
       {
         "name": "0215_qa_desk_registration_without_nin.sql",
         "sha256": "d9a6ecbb00c64f1b619da911bd566108ec5b934d53f7d659134ba656dee8a80b"
+      },
+      {
+        "name": "0219_qa_nin_through_qoreid.sql",
+        "sha256": "7f0f734d9cee12dd41869265175f44fa35d747e688bb76bb46d5a7b00f661191"
       }
     ]
   },
