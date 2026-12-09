@@ -1,4 +1,7 @@
-FROM node:22-bookworm-slim AS build
+# Build stages: node:22-bookworm-slim (Node 22.23.5) pinned by the digest of its
+# multi-arch index as resolved on 2026-12-05. A repin takes the index digest of
+# that tag again; scripts/verify-node-runtime-base.mjs holds the digest.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build
 WORKDIR /app
 COPY packages/api-client ./packages/api-client
 COPY services/ehr-api/package.json services/ehr-api/package-lock.json ./services/ehr-api/
@@ -12,7 +15,7 @@ COPY services/ehr-api/nest-cli.json services/ehr-api/tsconfig.json services/ehr-
 COPY services/ehr-api/src ./services/ehr-api/src
 RUN cd services/ehr-api && npm run build
 
-FROM node:22-bookworm-slim AS production-dependencies
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS production-dependencies
 ENV NODE_ENV=production
 WORKDIR /app
 COPY packages/api-client/package.json packages/api-client/tsconfig.json ./packages/api-client/
