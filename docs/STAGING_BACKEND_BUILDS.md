@@ -70,7 +70,10 @@ remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-10201
 | CVE-2026-19499 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95619 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
-| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03) |
+| CVE-2026-84243 | libc6 | gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03); fixed in 2.41-12+deb13u6 (OSV, 2026-12-08), which no Distroless digest ships yet |
+| CVE-2026-136270 | libc6 | fixed in 2.41-12+deb13u6, not yet in Distroless; OUTPUT_CHARSET passed to setuid programs (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2026-12-23, PENDING OWNER APPROVAL (the assessor refuses a match against an entry that reads PENDING OWNER APPROVAL, on staging and production, and the production runtime assessment test fails until a distinct owner approval is recorded); lapses with the repin to deb13u6 |
+| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2027-01-02, PENDING OWNER APPROVAL; a repin to deb13u6 does not fix it |
+| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2027-01-02, PENDING OWNER APPROVAL; a repin to deb13u6 does not fix it |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
 | CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
@@ -85,6 +88,9 @@ Sources: [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091),
 [GCC allocation](https://security-tracker.debian.org/tracker/CVE-2026-95619),
 [GCC queue](https://security-tracker.debian.org/tracker/CVE-2026-102010),
 [glibc gettext](https://security-tracker.debian.org/tracker/CVE-2026-84243),
+[glibc OUTPUT_CHARSET](https://security-tracker.debian.org/tracker/CVE-2026-136270),
+[glibc catopen](https://security-tracker.debian.org/tracker/CVE-2026-146837),
+[glibc CP1255](https://security-tracker.debian.org/tracker/CVE-2026-146838),
 [zlib gz_write](https://security-tracker.debian.org/tracker/CVE-2026-76844),
 [OpenSSL GCM-SIV IV](https://security-tracker.debian.org/tracker/CVE-2026-95692),
 [OpenSSL QUIC client](https://security-tracker.debian.org/tracker/CVE-2026-95691),
@@ -289,9 +295,10 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   `USER`, `CMD`, `HEALTHCHECK`, `STOPSIGNAL` and `VOLUME` may appear at most once
   per stage.
 
-  The build stages may hold only `WORKDIR`, `ENV`, `COPY` (from the context or
-  the other build stage) and `RUN` with no flags, so no `ADD`, and no
-  `--mount`, `--network`, `--security` or `--device`.
+  The build stages start `FROM` the pinned Node build image (see 5 December
+  below) and may hold only `WORKDIR`, `ENV`, `COPY` (from the context or the
+  other build stage) and `RUN` with no flags, so no `ADD`, and no `--mount`,
+  `--network`, `--security` or `--device`.
 
   `verify-container-platform` and `verify-platform-graph` compare the runtime's
   `CMD`, `STOPSIGNAL` and `HEALTHCHECK` (and the EHR migration's `CMD`) as
@@ -299,11 +306,13 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
 
   These checks read paths as text. A symlink that a build stage puts under
   `/app` could still point a `COPY` source or destination elsewhere when
-  BuildKit resolves it, so what the build stages produce stays a matter for
-  review and for the image-level checks.
+  BuildKit resolves it. Since 5 Dec the image check reads the built image and
+  refuses what such a symlink or a planted file leaves outside `/app` or in the
+  token directory, and any config the text checks miss (see 5 December below).
 
-  `production-backend-images.yml` and `staging-backend-images.yml` run the test
-  in their select steps.
+  `production-backend-images.yml` and `staging-backend-images.yml` run the test,
+  and `scripts/tests/check-node-image.test.mjs`, in their select steps. Their
+  build jobs run the image check after each Node image build.
 - Assessment: `security/production-runtime-assessment.json` drops the nine
   libssl3t64 entries (package removed) and CVE-2026-5435 and CVE-2026-19499 (fixed
   in deb13u5; OSV Debian 13 and the Debian changelog). CVE-2026-84243 now names
@@ -361,6 +370,105 @@ monthly renewal ("until a permanent fix ships"): the libssl3t64 entries are not 
 after this change is released, or after a repin to a Distroless digest with 3.5.10,
 whichever comes first. Until then the entries renewed to 2027-01-02 stand for release
 K's `af2e7dd3...` images.
+
+**5 December 2026: build stages pinned by digest, and an image-level check (Q304 A
+follow-up).** This takes items 1 and 2 of the 4 Dec review's larger items (and
+minors 3, 5 and 6 of its security review).
+- Build image: every `build` and `production-dependencies` stage (21 `FROM` lines
+  in the 11 service Dockerfiles) now starts
+  `FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb`.
+  That is the multi-arch index of the tag as resolved from Docker Hub on
+  2026-12-05 (pushed 2026-11-24). Its linux/arm64 manifest is `dbfc182a...` and
+  its linux/amd64 manifest is `d20a7b8b...`. Both configs carry
+  `NODE_VERSION=22.23.5`, the same Node major as the Distroless runtime.
+- No build input changes: the 4 Dec CI run of #394 already built from this
+  digest (the `build (ehr-api)` log names `node:22-bookworm-slim@sha256:be979e55...`).
+- Enforcement: `nodeBuildImage` in `scripts/verify-node-runtime-base.mjs` holds the
+  digest. The stage allowlist is built from it, so the bare tag, another digest, the
+  digest without the tag, `docker.io/library/...`, another Node major and a
+  `FROM --platform=...` flag are all refused, and the build-stage rules apply to
+  the pinned stages. `verify-container-platform` and `verify-platform-graph` check
+  the parsed `FROM` instruction, and `node-runtime-base.test.mjs` checks each
+  refusal.
+- Repin rule: take the index digest of `node:22-bookworm-slim` again (not a
+  platform manifest), check that the arm64 and amd64 configs carry Node 22, then
+  update `nodeBuildImage`, the 21 `FROM` lines, the comment at the top of each
+  Dockerfile and this note, and have it re-reviewed. The tag is rebuilt often for
+  Debian updates, but build-stage Debian packages do not ship, so repin with Node
+  security releases or Distroless repins, by hand.
+- Image check: `scripts/check-node-image.mjs <component> <image>` runs in the build
+  job of both image workflows right after the image is built, for every Node image
+  (the 11 runtimes and the EHR migration target; the gateway has its own check).
+  So every pull request's `build (<component>)` job runs it on the real image.
+  - What it compares against: `node-runtime`, built from the same Dockerfile with
+    `docker buildx build --target node-runtime`, a build-cache hit. Both images are
+    saved with `docker save`. Each archive is bound to its image ID (the config
+    digest in the classic image store, or a manifest or index in the archive that
+    names exactly that config and those layers in the containerd store). Every
+    blob must hash to its name and every layer must hash to its diff_id. The
+    image's diff_ids must start with node-runtime's, so it was built on it.
+  - What it reads: the config and every layer, with whiteouts applied as the OCI
+    layer spec says. A layer may not write under a symlink or a missing directory,
+    nor place a whiteout under a symlink or a file (containerd would follow the
+    link), nor hold a path twice. A whiteout under a missing directory does
+    nothing. Each tar header checksum is verified.
+  - Config: `User` is `65532:65532`. `Entrypoint` is `["/nodejs/bin/node"]` and
+    node-runtime's. `Env` is node-runtime's `PATH` and `SSL_CERT_FILE`, unchanged
+    and first, then exactly the service's pairs from `finalStageEnv`, each name
+    once. `Volumes` is `finalStageVolumes` (identity-api's token directory only).
+    `Cmd`, `WorkingDir`, `ExposedPorts`, `StopSignal` and `Healthcheck` are what
+    the stage's parsed instructions give, and `ArgsEscaped` is BuildKit's `true`.
+    `Labels` are node-runtime's plus exactly the source URL and the revision (the
+    image tag when that is a commit). Every other key, and the architecture, OS
+    and variant, must equal node-runtime's.
+  - Files outside `/app`: every path must exist in both, with the same type, mode
+    (setuid, setgid and sticky included), owner, size, link target, content
+    digest, device numbers and xattrs. So an added, removed or changed file, a
+    whiteout of a base file, or a file capability fails. mtime is not compared.
+  - Token directory (identity-api only): `/var/run/hid` is absent in node-runtime
+    and holds only `workload-tokens`; both are directories 0755 65532:65532 with
+    no xattrs, and `workload-tokens` is empty. Any other image with them fails.
+  - Under `/app`: `/app` is a directory. Nothing is setuid or setgid, a device, a
+    fifo or carries `security.capability`. A hardlink stays inside `/app`, and
+    each symlink must resolve inside `/app` the way the kernel resolves it, link
+    by link through the final filesystem, so `deep/s/..` with `deep/s -> /app`
+    is refused. A dangling link inside `/app` passes.
+  - Result: exit 0 when the image matches, 1 when it breaks the contract, 2 on a
+    usage or input error (an unreadable archive, a docker failure, or a
+    Dockerfile outside the node-runtime contract). It writes
+    `build-evidence/<component>/node-image-check.json` either way; a failed job
+    keeps it in its diagnostics artifact.
+  - Binding: `pack` saves a Node image only when that report has passed for the
+    same tag and image ID, and `build.json` records the report's sha256 as
+    `node_image_check_sha256` (null for the gateway). `publish` re-hashes the
+    report and checks it again against the loaded image before it pushes. The
+    report is kept with the 30-day digest evidence.
+  - Tests: `scripts/tests/check-node-image.test.mjs` builds image archives in
+    memory (ustar, GNU and PAX headers, gzip layers, whiteouts and symlinks) and
+    checks each refusal. A local run on three of #394's CI images (identity-api,
+    event-dispatcher and database-migration), with node-runtime taken as their
+    first 23 layers, matched: 1726 paths outside `/app` in each.
+- What the check closes: a `COPY` destination redirected outside `/app`, a
+  symlink left under `/app` that leads out, files planted in the token
+  directory, setuid, setgid and device files, and `ENV`, `ENTRYPOINT`, `USER`,
+  `CMD`, `VOLUME`, `EXPOSE`, `HEALTHCHECK`, `STOPSIGNAL`, `ONBUILD`, `SHELL` and
+  `LABEL` drift, which were only text-checked before.
+- What it does not cover: bytes under `/app` are not compared with anything,
+  since the build output is what the image is for. A build step that copies
+  registry-image files into `/app`, or a symlinked `COPY` source, still yields
+  ordinary files there. ELF files there are refused by the `elf_inventory` gate
+  only when the raw scan has a High row, since only then does the workflow run
+  the runtime assessment that holds the inventory. Every Node image has such
+  rows today. With a clean scan nothing inventories them, so ELF files under
+  `/app` then rest on review, like the other files there, and npm packages rest
+  on Grype.
+- Token directory mode: the built identity-api image has
+  `/var/run/hid/workload-tokens` at 0755, not 0700. BuildKit creates the `COPY`
+  destination itself with 0755 and the `--chown` owner, and `--chmod=0700`
+  applies only to copied contents, of which there are none. The check holds
+  today's 0755 exactly, so any change is caught. Making it 0700 is a separate
+  change (copy the parent from `production-dependencies`), after which the check
+  expects 0700.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
@@ -765,7 +873,8 @@ cost about USD 63 a month (703 initial scans), and the release gate above
 already scans every image before publication; Inspector's one unique value was
 rescanning images already in production when a new vulnerability is published.
 `Daily image rescan` (`.github/workflows/daily-image-rescan.yml`) replaces that,
-at no AWS cost beyond a few S3 and ECR reads.
+at no AWS cost beyond a few S3 and ECR reads and the private findings report
+(well under USD 1 a month).
 
 Each day it:
 
@@ -802,15 +911,25 @@ The repository is public, so its issues, run summaries, logs and artifacts are
 too. The issue and the run summary therefore carry the status only (clean,
 findings or incomplete), the run link, the components scanned or not scanned and
 why, and the scanner version: never a component's findings, CVE, package,
-version or digest. The logs name the images, not their findings.
+version or digest. Why an image was not scanned is one of a fixed set of
+reasons (for example "ECR refused the pull" or "the image was not found in
+ECR"), never the tool's own error text, which can carry image references, paths
+or package names; that text is only in the private report. The logs name the
+images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
-kept only encrypted: the job puts the report, results, live digests, scans and
-SBOMs into a tar file and encrypts it with `openssl cms` for the certificate in
-the repository variable `DAILY_RESCAN_REPORT_CERT`, then uploads only the
-encrypted file as the artifact `daily-image-rescan-report-<run id>-<attempt>`
-(30 days). Without that variable nothing detailed is kept, and the issue says so.
-To set it up once, keep the key off GitHub:
+kept encrypted in two places: the private AWS bucket and the encrypted artifact.
+The job puts the report, results, live digests, scans and SBOMs into one tar
+file on the runner. It encrypts that file with `openssl cms` for the
+certificate in the repository variable `DAILY_RESCAN_REPORT_CERT` and uploads
+only the encrypted file as the artifact
+`daily-image-rescan-report-<run id>-<attempt>` (30 days). It also saves the same
+tar file, `report.md` and an admin-shaped findings record to the private bucket
+(see "Private findings report (AWS)", 90 days). Without the certificate the run
+keeps no encrypted artifact; without the bucket nothing goes to AWS; without
+either nothing detailed is kept, and the issue says so. The plaintext tar file
+and findings record are removed from the runner before the job ends.
+To set up the artifact once, keep the key off GitHub:
 
 ```sh
 openssl req -x509 -newkey rsa:4096 -nodes -days 730 -subj '/CN=hid daily image rescan' \
@@ -826,7 +945,7 @@ repository secret `DAILY_RESCAN_FINDINGS_KEY` (any long random value): the issue
 then holds a keyed hash of the findings, which nobody without the key can match
 against a guessed list. Without it, the issue comments only when the status
 changes, and new findings in a run already failing for findings show only in
-that run's encrypted report.
+the private findings report and that run's encrypted artifact.
 
 ### How to read a finding
 
@@ -847,7 +966,7 @@ each image's own revision next to the rules' revision so the two can be told apa
 
 ### Access
 
-The job's only AWS role is the read-only release-read role
+The scan's only AWS role is the read-only release-read role
 (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`), assumed once for both of its AWS calls: it
 reads the release index (`s3:GetObject` and `s3:GetObjectVersion` on
@@ -859,7 +978,10 @@ workflow also needs, names the key) and pulls the images
 `staging/hid/*` workload repositories). It cannot push an image, write the
 release state or deploy. It trusts the backend repository's
 `staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
-No build or deploy role is used, and no session policy is involved.
+No build or deploy role is used, and no session policy is involved. The only
+other role, assumed after the scan, is the status writer, which may only write:
+the status record and heartbeat, and the private findings report (see "Status
+record for the admin page (AWS)" and "Private findings report (AWS)").
 
 The ECR pull permission is an IAM change on `dev`, branch
 `claude/release-read-ecr-pull`, which adds those four ECR actions to the
@@ -869,9 +991,10 @@ rescan"). It must be applied to production before the rescan can pull: until
 then the ECR login step is refused, and the run reports itself incomplete,
 with the tracking issue saying no assurance was given.
 
-The rescan job has `id-token: write` for its one `configure-aws-credentials`
-step. The workflow starts every `run` step without the OIDC request variables,
-so no tool picks the token up from its environment, but that is a mitigation,
+The rescan job has `id-token: write` for its two `configure-aws-credentials`
+steps (the release-read role here, and the status-writer role below); no other
+job in the workflow has it. The workflow starts every `run` step without the
+OIDC request variables, so no tool picks the token up from its environment, but that is a mitigation,
 not a boundary: a step that is taken over (a scanner, the Grype database, image
 content) runs as a user with passwordless sudo on the runner and can reach the
 token through it. The gate's own scanners run in a job without `id-token`.
@@ -888,6 +1011,117 @@ build role's trust to its own workflows (for example by adding
 `job_workflow_ref` to the OIDC subject it trusts, so only
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
 it).
+
+### Status record for the admin page (AWS)
+
+After publishing the status, the rescan job writes a counts-only status record
+to the SSM String parameter `/hid/production/ops/daily-image-rescan`, which the
+admin System health page reads. When the rescan completed (status `clean` or
+`findings`, not `incomplete`), it also puts the CloudWatch metric `HID/Ops`
+`DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
+data as breaching over 36 hours, so it pages when no completed rescan has
+reported for 36 hours, including when every run since was incomplete. The record is
+`{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
+no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
+expiry among the approvals the gates enforce that are still in force at the
+run's `generatedAt`: the production runtime assessment's `expires_at` and, while
+it is in force, any per-finding `expires_at`, the gateway OpenVEX
+`hid_expires_at`, and each npm audit exception's `expires_at`. An approval that
+has already lapsed, or whose expiry cannot be read, approves nothing and is left
+out (so after 2026-12-12 the lapsed gateway OpenVEX no longer pins the date to
+the past); the rescan reports any finding it no longer covers. It is null when
+no approval is in force.
+
+The uncovered High and Critical counts are not public. The record is built from
+`results.json` inside the rescan job into a file on the runner, and goes only to
+AWS: it is not in the job outputs, the run summary, any step's environment or
+the log (the step prints only that it wrote the record). The public summary and
+the issue carry the status alone, as before.
+
+The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
+(Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
+put that parameter, metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name) and the private
+findings report's objects (below), and trusts only this workflow's
+`job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
+outputs held only by the write step. While the variable is empty, the step is
+skipped with a notice. A failed write is a warning and does not change the
+job's result; the heartbeat alarm notices it instead. A run that never reaches
+the rescan job's steps writes no record, so the admin page shows the previous
+one, which it reports as missed after 36 hours. The write happens in the
+rescan job, which already holds an OIDC token, so the report job keeps no
+`id-token` and the workflow adds no job to those that could use the build role
+(see "Access"). The rescan job runs the scanners before this write, so a step
+taken over there could also forge this record and the latest findings report
+(below); it cannot read either, and gains nothing else from the status-writer
+role.
+
+### Private findings report (AWS)
+
+So the owner and the admin page can see the findings without the certificate's
+key, the rescan job also saves the detail to a private S3 bucket, named in the
+repository variable `RESCAN_REPORT_BUCKET` (in production
+`hid-production-rescan-reports-659225405023-eu-west-1`, created by Terraform on
+`dev`). Each run writes, after the status record is built:
+
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/findings.json`: the findings
+  record (schema `hid.daily-image-rescan-findings/v1`). It has the status and
+  the same counts as the status record; each image, whether it was scanned (with
+  a fixed code if not), its revision and digest prefix; and each uncovered High
+  or Critical finding: the service, CVE or GHSA id, severity, package and its
+  type, installed version, fix state and fixed-in versions, a fixed code for why
+  it is not covered (for example `NOT_ASSESSED` or `ASSESSMENT_EXPIRED`) and an
+  advisory link (https on a short list of advisory sites only, otherwise none).
+  Critical findings come first; at most 1000 rows and 1 MB, with the total. A
+  finding the admin page could not read (no recognised id, package or installed
+  version) is counted in the total but not listed, so the page says the list is
+  incomplete. It has no tool error text, image references, full digests, purls or task
+  definitions; those are in the other two files;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/report.md`: the report, as in
+  the artifact;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/evidence.tar.gz`: the same tar
+  file the artifact encrypts (results, live digests, scans, SBOMs and
+  assessments);
+- `reports/latest.json`: a copy of that run's `findings.json`, replaced every
+  run, and only once the three files above are saved. It is the only object the
+  admin page reads.
+
+The dated files are written once: each upload sends `If-None-Match: *`, and the
+bucket policy refuses any other write there. Every object is encrypted with
+SSE-KMS under the release KMS key (`RELEASE_KMS_KEY_ARN`, with the S3 bucket
+key), and every upload checks that the bucket belongs to account
+`659225405023`. The dated files expire after 90 days, and earlier versions of
+`latest.json` are kept for 30 days. The artifact is still kept for 30 days.
+
+Who can read it:
+
+- the owner, in the AWS console: S3, the bucket, `reports/daily/`, the day and
+  run, then Open `report.md` or `findings.json`, or Download `evidence.tar.gz`;
+- identity-api, for the admin System health page (platform admins only), reads
+  `reports/latest.json` and nothing else;
+- the status writer may put these objects but cannot read or list the bucket,
+  so a step taken over in the rescan job cannot read past reports; the bucket
+  policy also denies reads to the release-read role. Nothing on GitHub can read
+  it.
+
+Nothing of the report reaches the public run. The output of every `aws` call is
+discarded, because AWS error text can carry ARNs, keys and the account; the log
+shows only a fixed warning when the save fails. The report's files and their
+contents are never printed, and the report job has no AWS access. The bucket
+name, the KMS key ARN and the account are not secret: they are published here,
+and the save step's environment shows them in the run log.
+
+To turn it on, once Terraform has created the bucket and the grants:
+
+```sh
+gh variable set RESCAN_REPORT_BUCKET --body hid-production-rescan-reports-659225405023-eu-west-1
+```
+
+While the variable is empty, the step is skipped with a notice and only the
+status record is written. A failed save is a warning and does not change the
+job's result or stop the status record; `latest.json` then stays at the last
+run that saved, and the admin page shows that run's date. The bucket holds a
+few GB at most and uses no new KMS key, so it costs about USD 0.10 a month.
 
 ### Schedule and gaps
 

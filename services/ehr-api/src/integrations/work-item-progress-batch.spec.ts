@@ -62,8 +62,10 @@ function hanging(_url: unknown, init: Init) {
 
 /**
  * A 200 whose headers arrive at once and whose body stalls after its first
- * bytes: the client's own time limit and its use of the signal end with the
- * headers, so only call()'s own race can end the wait for this body.
+ * bytes. Since the clinical owner's call on #258 (7241746749) the client's
+ * own time limit and its use of the signal hold until the body is read, so
+ * they abort this fetch as call()'s own race ends the wait (before, only the
+ * race could).
  */
 const stalled = () => new Response(new ReadableStream({ start(controller) {
   controller.enqueue(new TextEncoder().encode('{"patients":['));
@@ -393,8 +395,9 @@ describe('C5: the whole call is unknown, with no fallback', () => {
     expect(settled).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     const progress = await pending;
-    // The client's own limit ended with the headers, so it never aborted this fetch: call()'s own timer ended the wait.
-    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(false);
+    // The client's own limit (the same 3.5 s) now covers the body, so it aborted this fetch as call()'s own timer ended
+    // the wait (before #350's review, the client's limit ended with the headers and this fetch was never aborted).
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(progress.get(order(1))).toEqual(PHARMACY_PROGRESS_UNKNOWN);
     expect(progress.get(order(2))).toEqual(PHARMACY_PROGRESS_UNKNOWN);
@@ -652,8 +655,9 @@ describe('C7: the page\'s signal', () => {
     for (let turn = 0; turn < 5; turn += 1) await nextTurn();
     const abortedAt = Date.now();
     page.abort();
-    // The headers had arrived: the client no longer passes the page's abort to this fetch, so only call()'s race ends it.
-    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(false);
+    // The headers had arrived, and the client still passes the page's abort on to this fetch until the body is read
+    // (before #350's review it no longer did, and only call()'s race ended the wait).
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(true);
     const progress = await within(pending, 1_000);
     expect(progress).not.toBe('still pending');
     expect(Date.now() - abortedAt).toBeLessThan(500);
@@ -679,9 +683,10 @@ describe('C7: the page\'s signal', () => {
       for (let turn = 0; turn < 5; turn += 1) await nextTurn();
       const abortedAt = Date.now();
       page.abort();
-      // Every one-patient call in flight had its headers: the page's abort no longer reaches their fetches.
+      // Every one-patient call in flight had its headers, and the page's abort still reaches their fetches, since the
+      // client passes it on until the body is read (before #350's review it did not).
       expect(fetch.mock.calls.slice(1).map(([url, init]) => [String(url), init?.signal?.aborted]))
-        .toEqual(Array(OWN_PROGRESS_FALLBACK_CONCURRENCY).fill([LAB_SINGLE_URL, false]));
+        .toEqual(Array(OWN_PROGRESS_FALLBACK_CONCURRENCY).fill([LAB_SINGLE_URL, true]));
       const progress = await within(pending, 1_000);
       expect(progress).not.toBe('still pending');
       expect(Date.now() - abortedAt).toBeLessThan(500);
@@ -722,13 +727,16 @@ describe('C7: the page\'s signal', () => {
    * unknown), so to show the check before EACH later slice the abort must
    * land after the first slice's call has ended and before the second could
    * start: `ok` is read first by call() once the answer is settled, and
-   * nothing in between waits on anything else.
+   * nothing in between waits on anything else. The client answers with a
+   * response of its own that passes the body through (since #350's review),
+   * so the getter is watched on every Response, not only on this one.
    */
   function answeredThenAborted(response: Response, page: AbortController): Response {
-    Object.defineProperty(response, 'ok', { get: () => {
+    const ok = Object.getOwnPropertyDescriptor(Response.prototype, 'ok')!.get!;
+    jest.spyOn(Response.prototype, 'ok', 'get').mockImplementation(function (this: Response) {
       page.abort();
-      return true;
-    } });
+      return ok.call(this) as boolean;
+    });
     return response;
   }
   const many = (count: number) => Array.from({ length: count }, (_, index) => ({ id: order(index + 1), status: 'active' }));
