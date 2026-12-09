@@ -126,12 +126,15 @@ $$;
 
 -- 1. Busy refusals. Each run is timed: a busy refusal waits about 5 seconds (50 tries 100 ms apart) unless this
 -- transaction holds an earlier file's lock, when it refuses at once. A lock 0174 did not take NOWAIT would wait for
--- lock_timeout instead (set here so that such a wait fails the case rather than hanging the suite).
+-- lock_timeout instead (set here so that such a wait fails the case rather than hanging the suite): at least 8
+-- seconds, past 'waited''s upper bound, and 0174 then retries its 55P03 50 times, so the case fails after a while.
 \if :m209_dblink_available
 set local lock_timeout = '8s';
--- How long since the time read before the run: 'waited' (at least 4.5 s), 'at once' (under 1 s), or the seconds.
+-- How long since the time read before the run: 'waited' (4.5 to 7 s, under lock_timeout), 'at once' (under 1 s),
+-- or the seconds.
 create function pg_temp.elapsed(started double precision) returns text language sql as $$
-  select case when extract(epoch from clock_timestamp()) - started >= 4.5 then 'waited'
+  select case when extract(epoch from clock_timestamp()) - started >= 4.5
+               and extract(epoch from clock_timestamp()) - started < 7 then 'waited'
               when extract(epoch from clock_timestamp()) - started < 1 then 'at once'
               else round((extract(epoch from clock_timestamp()) - started)::numeric, 1)::text || ' s' end;
 $$;
