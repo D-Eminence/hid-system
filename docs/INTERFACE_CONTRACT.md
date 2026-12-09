@@ -14455,13 +14455,19 @@ its release is signed.
 earn.staging.healthidentitydirectory.com) and Q-O1 to Q-O13 at the recommended options, with Q-O10 answered as the
 sealed QA partner logins `earn@healthidentitydirectory.com` (master) and `earn2@healthidentitydirectory.com` (field).
 The database and release reviewer's Q-R1 to Q-R7 are answered (Rahman, comment 7332181513): all seven recommended
-options hold, with corrections that the contract carries (section 2 there). The DPO's Q-D1 to Q-D10 are not answered;
-they are built at the recommended options and marked PENDING in the contract.
+options hold, with corrections that the contract carries (section 2 there). On 7 Dec 2026 the owner moved Q-O8
+from B to A (start fresh: nothing is imported, and the old hub is retired, contract section 15) and answered Q-D6 A
+(the payment email names no amount). The DPO's other questions, Q-D1 to Q-D5 and Q-D7 to Q-D10, are not answered; they are built at the
+recommended options and marked PENDING in the contract.
 
 **What it adds.**
-- Schema `partner` (owner-only RLS through an owner-relative policy, no runtime table privilege) with 66 SECURITY
-  DEFINER functions granted to `hid_identity_runtime` and `hid_schema_test_runtime`, with USAGE on the schema to the
-  same two roles only; refusals use SQLSTATE class `HP`.
+- Schema `partner` (owner-only RLS through an owner-relative policy, no runtime table privilege) with 65 SECURITY
+  DEFINER functions granted to `hid_identity_runtime` and `hid_schema_test_runtime` (the contract's #66, the import,
+  is removed), with USAGE on the schema to the same two roles only; refusals use SQLSTATE class `HP`. There is no
+  import route.
+- A partner keeps its own commissions, payments and totals for a lead that has left its view (its agent moved to
+  another master or made independent, or the lead reassigned), but those rows no longer name the lead: they carry
+  `moved: true` with the lead's id and name null (contract 4.4).
 - Platform codes `platform.partner.read`, `platform.partner.manage`, `platform.partner.ledger`; grantable platform
   roles `partner_admin` and `partner_finance_admin` (through a replacement of
   `auth.admin_change_platform_role`, md5-pinned; `PlatformRoleCommandDto`'s role regex widened to match); partner
