@@ -14,7 +14,11 @@ import { DatabaseService } from '../database/database.service';
 import { IdentityController } from './identity.controller';
 import { IdentityService } from './identity.service';
 import { IDENTITY_PROVIDER, type AuthorizationDecision, type IdentityPatient, type IdentityProvider } from './identity.types';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
+  DESK_HEALTH_ID_ISSUED_SQL,
+  FACILITY_SIDE_SQL as SERVICE_FACILITY_SIDE_SQL,
   healthIdSide,
   type LookupSide,
   PATIENT_LOOKUP_MISS_WINDOW,
@@ -28,9 +32,10 @@ import {
  * patient that exists but is not available here keeps today's answer. Both
  * are counted (30 in 10 minutes per staff account, whichever of its
  * facilities it works at; a 403 is never counted) and audited without the
- * Health ID. The issued check is asked only when the Health ID and the
- * member's facility are on the same side of the seals (real, demo 0098,
- * QA 0123). Fictional people and Health IDs only.
+ * Health ID. The issued check (0218, QA item 18) counts only patients on the
+ * member's facility's side of the seals (real, demo 0098, QA 0123): a QA desk
+ * asks for any Health ID, a real or demo desk only for one of its own shape.
+ * Fictional people and Health IDs only.
  */
 const patientId = '7c1f0d2e-3c4a-4b5d-8e6f-7a8b9c0d1e2f';
 const membershipId = 'c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f';
@@ -43,7 +48,9 @@ const QA_NOBODY = 'HID-ZQAQQQQ7';
 const SIDE_HEALTH_ID: Readonly<Record<LookupSide, string>> = { real: NOBODY, demo: DEMO_NOBODY, qa: QA_NOBODY };
 const FACILITY_SIDE_SQL =
   'select identity.sealed_demo_facility($1::uuid) as demo, identity.sealed_qa_facility($1::uuid) as qa';
-const ISSUED_SQL = 'select health_id from identity.support_health_id_matches($1::text[])';
+const ISSUED_SQL = 'select identity.desk_health_id_issued($1::uuid, $2::text) as issued';
+/** A QA patient made in the app or at a QA desk: an ordinary 6-character Health ID (QA items 1 and 4). */
+const QA_ORDINARY = 'HID-QAD2SK';
 /** identity.sealed_demo_facility and identity.sealed_qa_facility's answer for each side. */
 const FACILITY_ROWS: Readonly<Record<LookupSide, { rows: { demo: boolean; qa: boolean }[] }>> = {
   real: { rows: [{ demo: false, qa: false }] },
@@ -198,25 +205,40 @@ describe('Q100 B: PatientLookupMissService', () => {
   }
   const issuedAsked = (queries: { sql: string }[]) => queries.some((query) => query.sql === ISSUED_SQL);
 
-  it('asks the facility\'s side, then 0109\'s issued check with the one Health ID, upper case', async () => {
-    const { service, queries } = missService({ rows: [] });
-    await expect(service.issued(' hid-newpat ', context)).resolves.toBe(false);
-    expect(queries).toEqual([
-      { sql: FACILITY_SIDE_SQL, values: [facilityId] },
-      { sql: ISSUED_SQL, values: [[NOBODY]] },
-    ]);
+  it('sends the statements the database suite runs word for word', () => {
+    // qa-health-id-answers-migration.integration.sql runs the desk check as Identity's runtime role, with patients of
+    // every side: it must keep testing what the code sends. The side read is the unchanged one.
+    const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/qa-health-id-answers-migration.integration.sql'),
+      'utf8');
+    const body = /create function pg_temp\.desk_health_id_issued_sql\([\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1]
+      ?? 'pg_temp.desk_health_id_issued_sql is missing';
+    const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+    expect(words(body)).toBe(words(DESK_HEALTH_ID_ISSUED_SQL));
+    expect(DESK_HEALTH_ID_ISSUED_SQL).toBe(ISSUED_SQL);
+    expect(SERVICE_FACILITY_SIDE_SQL).toBe(FACILITY_SIDE_SQL);
   });
 
-  it('says issued when the check names the Health ID (any status: the function reads every patient)', async () => {
-    const { service } = missService({ rows: [{ health_id: KNOWN }] });
+  it('asks the facility\'s side, then 0218\'s desk check with the facility and the one Health ID, upper case',
+    async () => {
+      const { service, queries } = missService({ rows: [{ issued: false }] });
+      await expect(service.issued(' hid-newpat ', context)).resolves.toBe(false);
+      expect(queries).toEqual([
+        { sql: FACILITY_SIDE_SQL, values: [facilityId] },
+        { sql: ISSUED_SQL, values: [facilityId, NOBODY] },
+      ]);
+    });
+
+  it('says issued when the desk check says so (any status: the function reads every patient of the side)', async () => {
+    const { service } = missService({ rows: [{ issued: true }] });
     await expect(service.issued(KNOWN, context)).resolves.toBe(true);
   });
 
   it.each(SIDES.flatMap((side) => [
-    [side, 'another Health ID', { rows: [{ health_id: 'HID-OTHER2' }] }],
-    [side, 'two rows', { rows: [{ health_id: SIDE_HEALTH_ID[side] }, { health_id: SIDE_HEALTH_ID[side] }] }],
-    [side, 'a null row', { rows: [{ health_id: null }] }],
-    [side, 'a database failure', new Error('connection reset')],
+    [side, 'no row', { rows: [] }],
+    [side, 'text, not a boolean', { rows: [{ issued: 'true' }] }],
+    [side, 'two rows', { rows: [{ issued: false }, { issued: false }] }],
+    [side, 'a null row', { rows: [{ issued: null }] }],
+    [side, 'a database failure (0218 not applied, or no EXECUTE)', new Error('function does not exist')],
   ] as const))('cannot tell (undefined) for a %s Health ID at its own side on %s', async (side, _label, answer) => {
     const { service, queries } = missService(answer, FACILITY_ROWS[side]);
     await expect(service.issued(SIDE_HEALTH_ID[side], context)).resolves.toBeUndefined();
@@ -247,32 +269,47 @@ describe('Q100 B: PatientLookupMissService', () => {
     });
 
     it.each(SIDES.flatMap((side) => [[side, false], [side, true]] as const))(
-      'asks the issued check for a %s Health ID at a facility on the same side (issued: %s)', async (side, issued) => {
+      'asks the desk check for a %s Health ID at a facility on the same side (issued: %s)', async (side, issued) => {
         const hid = SIDE_HEALTH_ID[side];
-        const { service, queries } = missService({ rows: issued ? [{ health_id: hid }] : [] }, FACILITY_ROWS[side]);
+        const { service, queries } = missService({ rows: [{ issued }] }, FACILITY_ROWS[side]);
         await expect(service.issued(hid.toLowerCase(), context)).resolves.toBe(issued);
         expect(queries).toEqual([
           { sql: FACILITY_SIDE_SQL, values: [facilityId] },
-          { sql: ISSUED_SQL, values: [[hid]] },
+          { sql: ISSUED_SQL, values: [facilityId, hid] },
         ]);
       });
 
-    it.each(SIDES.flatMap((hidSide) => SIDES.filter((facilitySide) => facilitySide !== hidSide)
-      .map((facilitySide) => [hidSide, facilitySide] as const)))(
-      'never asks the issued check for a %s Health ID at a %s facility (undefined: today\'s 404)',
+    it.each((['real', 'demo'] as const).flatMap((facilitySide) => SIDES.filter((hidSide) => hidSide !== facilitySide)
+      .map((hidSide) => [hidSide, facilitySide] as const)))(
+      'never asks the desk check for a %s Health ID at a %s facility (undefined: today\'s 404, as before)',
       async (hidSide, facilitySide) => {
-        // Even when the check would say "not issued", it is never asked across the seals.
-        const { service, queries } = missService({ rows: [] }, FACILITY_ROWS[facilitySide]);
+        // Even when the check would say "not issued", a real or demo desk never asks across the seals.
+        const { service, queries } = missService({ rows: [{ issued: false }] }, FACILITY_ROWS[facilitySide]);
         await expect(service.issued(SIDE_HEALTH_ID[hidSide], context)).resolves.toBeUndefined();
         expect(queries).toEqual([{ sql: FACILITY_SIDE_SQL, values: [facilityId] }]);
       });
 
-    it.each(SIDES.flatMap((side) => ['HID-ZDEM27', 'HID-ZDEMAAA22', 'HID-ZDEM2345ABCD6789', 'HID-ZQA234',
-      'HID-ZQAAAAAA2', 'HID-ZQA2345ABCDE6789'].map((hid) => [hid, side] as const)))(
-      'never answers %s (ZDEM or ZQA first, not a sealed shape) at a %s facility, asking nothing', async (hid, side) => {
-        const { service, queries } = missService({ rows: [] }, FACILITY_ROWS[side]);
+    it.each([NOBODY, KNOWN, QA_ORDINARY, DEMO_NOBODY, QA_NOBODY, 'HID-ZDEM27', 'HID-ZQAAAAAA2',
+      'HID-ZQA2345ABCDE6789', 'HID-AB2CD3EF4GH5JK6M'])(
+      'QA item 18: a QA desk asks the desk check for %s, whatever its shape (only QA patients count there)',
+      async (hid) => {
+        for (const issued of [false, true]) {
+          const { service, queries } = missService({ rows: [{ issued }] }, FACILITY_ROWS.qa);
+          await expect(service.issued(hid, context)).resolves.toBe(issued);
+          expect(queries).toEqual([
+            { sql: FACILITY_SIDE_SQL, values: [facilityId] },
+            { sql: ISSUED_SQL, values: [facilityId, hid] },
+          ]);
+        }
+      });
+
+    it.each((['real', 'demo'] as const).flatMap((side) => ['HID-ZDEM27', 'HID-ZDEMAAA22', 'HID-ZDEM2345ABCD6789',
+      'HID-ZQA234', 'HID-ZQAAAAAA2', 'HID-ZQA2345ABCDE6789'].map((hid) => [hid, side] as const)))(
+      'never answers %s (ZDEM or ZQA first, not a sealed shape) at a %s facility, asking only the facility\'s side',
+      async (hid, side) => {
+        const { service, queries } = missService({ rows: [{ issued: false }] }, FACILITY_ROWS[side]);
         await expect(service.issued(hid, context)).resolves.toBeUndefined();
-        expect(queries).toEqual([]);
+        expect(queries).toEqual([{ sql: FACILITY_SIDE_SQL, values: [facilityId] }]);
       });
 
     it.each([
@@ -370,7 +407,7 @@ function rateLimitedMissService() {
   const table = rateLimitTable();
   const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     if (/sealed_demo_facility/.test(sql)) return FACILITY_ROWS.real;
-    if (/support_health_id_matches/.test(sql)) return { rows: [] };
+    if (/desk_health_id_issued/.test(sql)) return { rows: [{ issued: false }] };
     return table.query(sql, values);
   });
   const database = { query, withTransaction: jest.fn(async (_c: unknown, work: (client: unknown) => unknown) =>
@@ -442,18 +479,24 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
   let app: INestApplication;
   const provider = { lookupExactHid: jest.fn(), authorize: jest.fn(), consentStatus: jest.fn() };
   const audit = { record: jest.fn(async () => undefined), recordWithClient: jest.fn() };
-  const issuedRows: { rows: { health_id: string }[] } = { rows: [] };
+  // The patients 0218's desk check reads (Health ID -> side), and what it answers: as the function does (a patient
+  // on the member's facility's side only), unless a test sets `answer` (an impossible reply, to fail closed).
+  const patients = new Map<string, LookupSide>();
+  const desk: { answer?: { rows: unknown[] } } = {};
   // The member's bucket, as auth.otp_rate_limits holds it (blocked: limited for 10 minutes).
   const bucket: { blocked: boolean } = { blocked: false };
   // The member's facility's side of the seals (a real facility unless a test says otherwise).
   const facility: { side: LookupSide | 'unknown' } = { side: 'real' };
-  const query = jest.fn(async (sql: string) => {
+  const query = jest.fn(async (sql: string, values: unknown[] = []) => {
     if (/sealed_demo_facility/.test(sql)) {
       if (facility.side === 'unknown') throw new Error('function identity.sealed_qa_facility(uuid) does not exist');
       return FACILITY_ROWS[facility.side];
     }
-    return /support_health_id_matches/.test(sql) ? issuedRows
-      : /from auth\.otp_rate_limits/.test(sql) && bucket.blocked
+    if (/desk_health_id_issued/.test(sql)) {
+      return desk.answer ?? { rows: [{ issued: [...patients].some(([hid, side]) =>
+        hid === values[1] && side === facility.side && values[0] === facilityId) }] };
+    }
+    return /from auth\.otp_rate_limits/.test(sql) && bucket.blocked
         ? { rows: [{ request_count: 31, window_started_at: new Date(), blocked_until: new Date(Date.now() + 600_000) }] }
         : { rows: [], rowCount: 0 };
   });
@@ -491,7 +534,9 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
     await app.init();
   });
   afterAll(async () => { await app?.close(); resetEnvironmentForTests(); });
-  beforeEach(() => { jest.clearAllMocks(); issuedRows.rows = []; bucket.blocked = false; facility.side = 'real'; });
+  beforeEach(() => {
+    jest.clearAllMocks(); patients.clear(); desk.answer = undefined; bucket.blocked = false; facility.side = 'real';
+  });
 
   const lookup = (hid: string) => request(app.getHttpServer()).post('/api/v1/identity/patient-lookup')
     .send({ hid, purpose: 'direct-care' });
@@ -504,7 +549,7 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
     expect(JSON.stringify(response.body)).not.toContain(NOBODY);
     expect(JSON.stringify(response.body)).not.toMatch(UNVERIFIED);
     expect(query).toHaveBeenCalledWith(FACILITY_SIDE_SQL, [facilityId]);
-    expect(query).toHaveBeenCalledWith(ISSUED_SQL, [[NOBODY]]);
+    expect(query).toHaveBeenCalledWith(ISSUED_SQL, [facilityId, NOBODY]);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'denied', patientId: undefined,
       details: { lookupResult: 'no_such_patient' } }));
   });
@@ -517,11 +562,11 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
       const response = await lookup(hid);
       expect(response.status).toBe(404);
       expect(response.body).toMatchObject({ code: 'PATIENT_NOT_FOUND', detail: 'No patient has this Health ID.' });
-      expect(query).toHaveBeenCalledWith(ISSUED_SQL, [[hid]]);
+      expect(query).toHaveBeenCalledWith(ISSUED_SQL, [facilityId, hid]);
     });
 
-  it.each(SIDES.flatMap((hidSide) => SIDES.filter((facilitySide) => facilitySide !== hidSide)
-    .map((facilitySide) => [hidSide, facilitySide] as const)))(
+  it.each((['real', 'demo'] as const).flatMap((facilitySide) => SIDES.filter((hidSide) => hidSide !== facilitySide)
+    .map((hidSide) => [hidSide, facilitySide] as const)))(
     'answers today\'s 404 for a %s Health ID looked up at a %s facility, never asking whether it was issued',
     async (hidSide, facilitySide) => {
       facility.side = facilitySide;
@@ -535,15 +580,79 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
         details: { lookupResult: 'not_available' } }));
     });
 
-  it('answers today\'s 404 for a Health ID starting ZDEM or ZQA that is not a sealed one, asking nothing', async () => {
+  it('answers today\'s 404 at a real facility for a Health ID starting ZDEM or ZQA that is not a sealed one, never '
+    + 'asking whether it was issued', async () => {
     provider.lookupExactHid.mockResolvedValue(null);
     for (const hid of ['HID-ZDEM27', 'HID-ZQAAAAAA2']) {
       const response = await lookup(hid);
       expect(response.status).toBe(404);
       expect(response.body.code).not.toBe('PATIENT_NOT_FOUND');
     }
-    expect(query).not.toHaveBeenCalledWith(FACILITY_SIDE_SQL, expect.anything());
     expect(query).not.toHaveBeenCalledWith(ISSUED_SQL, expect.anything());
+  });
+
+  describe('QA item 18: the four desk cases (0218 counts only the desk\'s own side)', () => {
+    const REAL_ISSUED = 'HID-RL2AS5';
+    const answerBody = (response: { status: number; body: Record<string, unknown> }) =>
+      JSON.stringify({ status: response.status, code: response.body.code, detail: response.body.detail });
+
+    it('a QA desk and a QA Health ID, of any shape: "No such patient" when no QA patient has it, today\'s 404 '
+      + 'when one does', async () => {
+      facility.side = 'qa';
+      provider.lookupExactHid.mockResolvedValue(null);
+      for (const hid of [QA_ORDINARY, QA_NOBODY]) {
+        patients.clear();
+        const missing = await lookup(hid);
+        expect(missing.body).toMatchObject({ code: 'PATIENT_NOT_FOUND', detail: 'No patient has this Health ID.' });
+        patients.set(hid, 'qa');
+        const issued = await lookup(hid);
+        expect([issued.status, issued.body.code, issued.body.detail])
+          .toEqual([404, 'NOT_FOUND', 'Patient was not found or is not available']);
+      }
+      expect(query).toHaveBeenCalledWith(ISSUED_SQL, [facilityId, QA_ORDINARY]);
+      expect(query).toHaveBeenCalledWith(ISSUED_SQL, [facilityId, QA_NOBODY]);
+    });
+
+    it('a QA desk and a real Health ID: "No such patient", the same answer whether or not a real patient has it '
+      + '(never revealed)', async () => {
+      facility.side = 'qa';
+      provider.lookupExactHid.mockResolvedValue(null);
+      patients.set(REAL_ISSUED, 'real');
+      const issuedElsewhere = await lookup(REAL_ISSUED);
+      const nobody = await lookup(NOBODY);
+      expect(issuedElsewhere.body).toMatchObject({ code: 'PATIENT_NOT_FOUND', detail: 'No patient has this Health ID.' });
+      expect(answerBody(issuedElsewhere)).toBe(answerBody(nobody));
+      // A demo patient's Health ID too.
+      patients.set(DEMO_NOBODY, 'demo');
+      expect(answerBody(await lookup(DEMO_NOBODY))).toBe(answerBody(nobody));
+      expect(query).toHaveBeenCalledWith(ISSUED_SQL, [facilityId, REAL_ISSUED]);
+    });
+
+    it('a real desk and a QA Health ID: never revealed, as today (an HID-ZQA one gets today\'s 404 without asking; an '
+      + 'ordinary one counts real patients only, so it reads as nobody\'s)', async () => {
+      facility.side = 'real';
+      provider.lookupExactHid.mockResolvedValue(null);
+      patients.set(QA_NOBODY, 'qa');
+      const sealedShape = await lookup(QA_NOBODY);
+      expect([sealedShape.status, sealedShape.body.code]).toEqual([404, 'NOT_FOUND']);
+      expect(query).not.toHaveBeenCalledWith(ISSUED_SQL, [facilityId, QA_NOBODY]);
+      patients.set(QA_ORDINARY, 'qa');
+      const ordinary = await lookup(QA_ORDINARY);
+      expect(answerBody(ordinary)).toBe(answerBody(await lookup(NOBODY)));
+      expect(ordinary.body).toMatchObject({ code: 'PATIENT_NOT_FOUND' });
+    });
+
+    it('a real desk and a real Health ID: as today ("No such patient" for nobody\'s, today\'s 404 for one a real '
+      + 'patient has)', async () => {
+      facility.side = 'real';
+      provider.lookupExactHid.mockResolvedValue(null);
+      patients.set(REAL_ISSUED, 'real');
+      const issued = await lookup(REAL_ISSUED);
+      expect([issued.status, issued.body.code, issued.body.detail])
+        .toEqual([404, 'NOT_FOUND', 'Patient was not found or is not available']);
+      const missing = await lookup(NOBODY);
+      expect(missing.body).toMatchObject({ code: 'PATIENT_NOT_FOUND', detail: 'No patient has this Health ID.' });
+    });
   });
 
   it('answers today\'s 404 when the facility\'s side cannot be read (fails closed)', async () => {
@@ -557,18 +666,20 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
     expect(JSON.stringify(response.body)).not.toMatch(/sealed|function/);
   });
 
-  it('answers today\'s 404 when the issued check answers what 0109 never does (fails closed, nothing leaks)', async () => {
+  it('answers today\'s 404 when the desk check answers what 0218 never does (fails closed, nothing leaks)', async () => {
     provider.lookupExactHid.mockResolvedValue(null);
-    issuedRows.rows = [{ health_id: 'HID-OTHER2' }];
-    const response = await lookup(NOBODY);
-    expect(response.status).toBe(404);
-    expect(response.body.code).not.toBe('PATIENT_NOT_FOUND');
-    expect(JSON.stringify(response.body)).not.toContain('HID-OTHER2');
+    for (const answer of [{ rows: [{ issued: 'HID-OTHER2' }] }, { rows: [] }, { rows: [{ issued: false }, { issued: false }] }]) {
+      desk.answer = answer;
+      const response = await lookup(NOBODY);
+      expect(response.status).toBe(404);
+      expect(response.body.code).not.toBe('PATIENT_NOT_FOUND');
+      expect(JSON.stringify(response.body)).not.toContain('HID-OTHER2');
+    }
   });
 
   it('keeps today\'s answer, distinct from PATIENT_NOT_FOUND, for a Health ID that exists', async () => {
     provider.lookupExactHid.mockResolvedValue(null);
-    issuedRows.rows = [{ health_id: KNOWN }];
+    patients.set(KNOWN, 'real');
     const response = await lookup(KNOWN);
     expect(response.status).toBe(404);
     expect(response.body.code).not.toBe('PATIENT_NOT_FOUND');
@@ -582,7 +693,7 @@ describe('Q100 B over HTTP: POST /api/v1/identity/patient-lookup', () => {
     expect(missing.status).toBe(404);
     expect(missing.body.code).not.toBe('PATIENT_NOT_FOUND');
     expect(missing.body.detail).toBe('Patient was not found or is not available');
-    expect(query).not.toHaveBeenCalledWith(expect.stringMatching(/support_health_id_matches/), expect.anything());
+    expect(query).not.toHaveBeenCalledWith(expect.stringMatching(/desk_health_id_issued/), expect.anything());
 
     provider.lookupExactHid.mockResolvedValue({ id: patientId, hidCode: KNOWN, firstName: 'Ada', lastName: 'Fictional',
       fullName: 'Ada Fictional', dateOfBirth: '1991-04-05', gender: 'female', rowVersion: 3, ninVerified: false });

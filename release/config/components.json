@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0169",
-    "count": 170,
+    "last": "0218",
+    "count": 171,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -777,6 +777,10 @@
       {
         "name": "0169_lab_request_groups.sql",
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
+      },
+      {
+        "name": "0218_qa_health_id_answers.sql",
+        "sha256": "de3efed28a53f25060e0db905f8dc74a2fb74dbee72de6d9b017791cccbb6a2a"
       }
     ]
   },
