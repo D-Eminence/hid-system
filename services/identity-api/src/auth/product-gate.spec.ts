@@ -142,16 +142,18 @@ interface Account {
 
 let accountCounter = 0;
 function membership(place: Place, role: string, options: { primary?: boolean; permissionsRole?: string;
-  review?: string; organizationType?: string; kinds?: string[]; products?: string[] } = {}) {
+  review?: string; organizationType?: string; kinds?: string[]; products?: string[]; alsoRoles?: string[] } = {}) {
   accountCounter += 1;
+  const alsoRoles = options.alsoRoles ?? [];
   return {
     facility_id: place.facility,
     membership_id: `40000000-0000-4000-8000-${String(accountCounter).padStart(12, '0')}`,
     organization_id: place.organization,
     facility_name: place.name,
     facility_code: null,
-    roles: [role],
-    permissions: permissionsOf(options.permissionsRole ?? role),
+    roles: [role, ...alsoRoles],
+    // One membership holding several roles holds the union of their codes, as identity's staff context reads it.
+    permissions: [...new Set([options.permissionsRole ?? role, ...alsoRoles].flatMap((code) => permissionsOf(code)))].sort(),
     is_primary: options.primary ?? true,
     review_state: options.review ?? null,
     organization_type: options.organizationType ?? null,
@@ -205,6 +207,12 @@ const accounts = {
   clinicCashier: account('clinic-cashier', [membership(CLINIC, 'cashier')]),
   labCashier: account('lab-cashier', [membership(LABORATORY, 'cashier')]),
   pharmacyCashier: account('pharmacy-cashier', [membership(PHARMACY, 'cashier')]),
+  // A cashier or billing officer who is also a community health worker (0157 and 0174 at one hospital membership;
+  // add_facility_staff_role's list holds all three roles and nothing refuses the combination).
+  cashierAndCommunityHealthWorker: account('cashier-and-community-health-worker',
+    [membership(HOSPITAL, 'cashier', { alsoRoles: ['community_health_worker'] })]),
+  billingOfficerAndCommunityHealthWorker: account('billing-officer-and-community-health-worker',
+    [membership(HOSPITAL, 'billing_officer', { alsoRoles: ['community_health_worker'] })]),
 };
 
 function fakeDatabase(people: Account[], refreshFor?: Account) {
@@ -582,6 +590,26 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
           expect(sites(facility)).toEqual(sites(at(place, [role])));
         }
       });
+
+    // CHW-1 (0174) beside a billing role (Ola's S1 on #351): the community health worker's codes are outreach codes
+    // only, so they do not make the membership another job's. The cashier or billing officer keeps ehr. and
+    // migrate. and the community health worker adds outreach.; the clinical and front desk roles beside it keep the
+    // design note's default (item 4: refused on outreach.).
+    it.each([
+      [['cashier', 'community_health_worker'], true, ['ehr', 'migrate', 'outreach']],
+      [['billing_officer', 'community_health_worker'], true, ['ehr', 'migrate', 'outreach']],
+      [['community_health_worker'], false, ['outreach']],
+      [['receptionist', 'community_health_worker'], false, ['ehr', 'migrate']],
+      [['nurse', 'community_health_worker'], false, ['ehr', 'migrate']],
+      [['receptionist', 'cashier', 'community_health_worker'], false, ['ehr', 'migrate']],
+    ] as const)('a hospital membership holding %j: billing %s, admitted on %j', (roles, billing, expected) => {
+      for (const place of [HOSPITAL, CLINIC]) {
+        const facility = at(place, [...roles]);
+        expect(billingMembership(facility)).toBe(billing);
+        expect(sites(facility)).toEqual(expected);
+        expect(productsForFacilities([facility])).toEqual(expected);
+      }
+    });
   });
 });
 
@@ -623,6 +651,12 @@ const MATRIX: [string, Account, Record<StaffProduct, Expectation>][] = [
   ['cashier at a clinic', accounts.clinicCashier, only('ehr', 'migrate')],
   ['cashier at a laboratory', accounts.labCashier, only('lab')],
   ['cashier at a pharmacy', accounts.pharmacyCashier, only('pharmacy')],
+  // A billing role beside the community health worker keeps the billing sites and adds outreach.: the outreach
+  // codes are not another job's for the billing rule (Ola's S1 on #351).
+  ['cashier and community health worker (QA Hospital)', accounts.cashierAndCommunityHealthWorker,
+    only('ehr', 'migrate', 'outreach')],
+  ['billing officer and community health worker (QA Hospital)', accounts.billingOfficerAndCommunityHealthWorker,
+    only('ehr', 'migrate', 'outreach')],
 ];
 
 /** The sites a row of MATRIX can open: actor.products (Q97). */

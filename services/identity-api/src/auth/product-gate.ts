@@ -60,8 +60,9 @@ export function isStaffProduct(value: unknown): value is StaffProduct {
  *   staff, 0024 and 0038);
  * - billing roles: billing.bill.read or billing.payment.record (cashier and
  *   billing_officer, 0157), only in a membership that holds no code above
- *   (billingMembership below), because the seeds also give these codes to the
- *   receptionist, lab, pharmacist and administrators for their own work.
+ *   other than the outreach roles' (billingMembership below), because the
+ *   seeds also give these codes to the receptionist, lab, pharmacist and
+ *   administrators for their own work.
  *
  * Each staff site is for its own job (owner decision Q97): lab., pharmacy.
  * and outreach. admit their own roles' codes and a hospital administrator
@@ -133,6 +134,19 @@ const JOB_PERMISSIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The codes that make a membership another job's for billingMembership:
+ * JOB_PERMISSIONS less the outreach roles' codes (OUTREACH_PERMISSIONS). A
+ * community health worker (0174) holds only outreach codes, so a cashier or
+ * billing officer who is also one stays a billing membership and keeps ehr.
+ * and migrate.; the outreach codes still open outreach. through the job rule.
+ * Every other holder of an outreach code (receptionist, nurse, clinician)
+ * also holds ehr.encounter.write, which stays in this set.
+ */
+const BILLING_OTHER_JOB_PERMISSIONS: ReadonlySet<string> = new Set(
+  [...JOB_PERMISSIONS].filter((permission) => !(OUTREACH_PERMISSIONS as readonly string[]).includes(permission)),
+);
+
+/**
  * The administrator of a facility that signed itself up and waits for Health
  * ID support's review (0086): its membership is org_admin by name, but until
  * the review its permissions are org_admin_awaiting_review's, which hold
@@ -196,14 +210,16 @@ export function administratorProducts(facility: FacilityAssignment): readonly St
 /**
  * A billing membership: cashier or billing_officer (0157), which hold only
  * billing codes. It holds a BILLING_PERMISSIONS code, no code any site admits
- * by for another job (JOB_PERMISSIONS), and is not an administrator's. A
- * receptionist, lab scientist or pharmacist holds billing codes for its own
- * work, and keeps only its own job's sites.
+ * by for another job (BILLING_OTHER_JOB_PERMISSIONS: the outreach roles'
+ * codes do not count), and is not an administrator's. A receptionist, lab
+ * scientist or pharmacist holds billing codes for its own work, and keeps
+ * only its own job's sites. A cashier or billing officer who is also a
+ * community health worker is still a billing membership.
  */
 export function billingMembership(facility: FacilityAssignment): boolean {
   return !administratorMembership(facility)
     && facility.permissions.some((permission) => (BILLING_PERMISSIONS as readonly string[]).includes(permission))
-    && !facility.permissions.some((permission) => JOB_PERMISSIONS.has(permission));
+    && !facility.permissions.some((permission) => BILLING_OTHER_JOB_PERMISSIONS.has(permission));
 }
 
 const HOSPITAL_BILLING_PRODUCTS: readonly StaffProduct[] = Object.freeze(['ehr', 'migrate']);
