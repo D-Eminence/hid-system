@@ -1216,6 +1216,23 @@ grant execute on function identity.qoreid_quota_counters_sealed_qa() to hid_iden
 rollback to savepoint s3;
 select pg_temp.expect('3w G6q granted to a runtime: refused', pg_temp.refused('functions', (pg_temp.targets())[1]),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- A fresh build applies every file before runtime-grants.sql, while the runtime roles already exist in the
+-- cluster: the enrolment and the eligibility then hold no grant at all. 0219 accepts that state, and only that
+-- one besides runtime-grants.sql's own grants.
+revoke execute on function identity.enroll_registered_patient(uuid, bigint, text, text, text, char)
+  from hid_identity_runtime;
+revoke execute on function identity.patient_self_nin_eligibility(text, uuid, char)
+  from hid_identity_runtime, hid_schema_test_runtime;
+:run0219
+select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0219() as fresh_answer \gset
+rollback to savepoint s3;
+select pg_temp.expect('3wa the enrolment and the eligibility with no grant (a fresh build, before runtime-grants.sql): applies',
+  'applied | quota after, enrol after, eligibility after, functions 3, triggers 3', :'fresh_answer');
+revoke execute on function identity.patient_self_nin_eligibility(text, uuid, char) from hid_schema_test_runtime;
+:run0219
+rollback to savepoint s3;
+select pg_temp.expect('3wb the eligibility granted to the Identity runtime alone (neither runtime-grants.sql''s grants nor none): refused',
+  pg_temp.refused('functions', (pg_temp.targets())[3]), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- The members table and the two quota triggers.
 alter table identity.sealed_qa_members force row level security;
 :run0219

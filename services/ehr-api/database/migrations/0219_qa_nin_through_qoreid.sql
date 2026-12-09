@@ -482,7 +482,10 @@ begin
 
   -- 1. Preconditions.
   -- The three bodies' language, volatility, SECURITY DEFINER, settings and grants, in the form above, and what they
-  -- must be.
+  -- must be: the grants runtime-grants.sql gives (to the runtime roles that exist), or none at all. A fresh build
+  -- applies every file before runtime-grants.sql, while the runtime roles may already exist in the cluster, so the
+  -- two bodies whose grant comes only from runtime-grants.sql (the enrolment and the eligibility) have none there.
+  -- Any other grant (PUBLIC's included) is refused.
   select array_agg(targets[n][5]
            || coalesce((select string_agg(grantee || ':EXECUTE/owner', ',' order by grantee collate "C")
                           from unnest(string_to_array(nullif(targets[n][6], ''), ',')) grantee
@@ -519,7 +522,7 @@ begin
     exact := not exists (select 1 from generate_series(1, array_length(targets, 1)) n
                           left join pg_proc proc on proc.oid = to_regprocedure(targets[n][2])
                          where md5(proc.prosrc) is distinct from targets[n][4]
-                            or settings_now[n] is distinct from settings_expected[n]
+                            or (settings_now[n] is distinct from settings_expected[n] and settings_now[n] is distinct from targets[n][5])
                             or obj_description(proc.oid, 'pg_proc') is distinct from comments[n])
       and (select count(*) from generate_series(1, array_length(functions, 1)) n
              join pg_proc proc on proc.oid = to_regprocedure(functions[n][1])
@@ -547,7 +550,7 @@ begin
             from generate_series(1, array_length(targets, 1)) n
             left join pg_proc proc on proc.oid = to_regprocedure(targets[n][2])
            where md5(proc.prosrc) is distinct from targets[n][3]
-              or settings_now[n] is distinct from settings_expected[n]
+              or (settings_now[n] is distinct from settings_expected[n] and settings_now[n] is distinct from targets[n][5])
               or exists (select 1 from generate_series(1, array_length(edits, 1)) edit
                           where edits[edit][1] = targets[n][1]
                             and (length(proc.prosrc) - length(replace(proc.prosrc, edits[edit][2], '')))
