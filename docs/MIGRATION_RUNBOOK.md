@@ -591,9 +591,12 @@ execute.
   Any role bootstrap after 0170 uses this release's `runtime-grants.sql`. The bootstrap revokes every runtime grant in
   schema `identity` before it applies a file, so staging's file, the production image's file or any older one run
   after 0170 takes `hid_identity_runtime`'s EXECUTE on the three functions away again, and the super admin's dashboard
-  and System health routes then fail with 42501. The runtime-roles suite's 0170 block makes such a bootstrap (and
-  `--verify-only`) fail instead of reporting "verified", but the grants file has already committed by then: re-run
-  the bootstrap with this release's `runtime-grants.sql` to restore them.
+  and System health routes then fail with 42501. The runtime-roles suite's 0170 block makes a bootstrap (and
+  `--verify-only`) run from this release's image, or a later one, fail instead of reporting "verified". A bootstrap
+  run from an older image reads that image's own suite, which has no 0170 block, so it still reports "verified" while
+  the grants are gone: after any such run, run this release's `bootstrap-database-roles.mjs --verify-only` (or
+  re-bootstrap with it). The grants file has already committed by then: re-run the bootstrap with this release's
+  `runtime-grants.sql` to restore them.
 - **Finish 0170 before any role bootstrap with this file.** Its block names the three functions, so it fails while
   0170 is pending (`function identity.admin_activity_counts(integer) does not exist`) and the bootstrap rolls back,
   leaving the grants as they were. If a bootstrap cannot wait, use staging's file (`090241c0…`, the first 157,180 bytes
