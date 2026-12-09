@@ -185,7 +185,7 @@ export function deskSealOf(row: unknown): DeskSeal {
  * facility (ready or not), the real side anywhere else (the sealed demo
  * facility included: it is not the QA tenant).
  */
-function declaredSideOf(seal: DeskSeal): NinSide {
+export function declaredSideOf(seal: DeskSeal): NinSide {
   if (seal.kind === 'open') return seal.side;
   return seal.kind === 'closed' ? 'sealed_qa' : 'real';
 }
@@ -1199,9 +1199,15 @@ export class NinRegistrationService {
    * resolve. Details that cannot be anyone's are answered "not matched"
    * without a (charged) check. `holderPatientId` is the record that holds
    * the NIN under Q110, for the caller's audit only.
+   *
+   * QA item B1 (0219): `seal` is the desk's seals, which the link read in
+   * its precheck's transaction (the precheck's answers depend on the side,
+   * so it is read first); `ninLookupHmac` is the seal's side's lookup. The
+   * sealed demo tenant's desk (QoreID) and a QA desk before 0219 are "not
+   * configured"; a QA desk with 0219 checks on the QA side.
    */
   async checkNinForLink(nin: string, ninLookupHmac: string, claimed: NinClaimedDemographics,
-    context: DataAccessContext): Promise<NinLinkCheck> {
+    context: DataAccessContext, seal: DeskSeal): Promise<NinLinkCheck> {
     if (this.provider.name === 'deferred') {
       const error = new DomainProblem(503, 'NIN_PROVIDER_DEFERRED', 'NIN verification is deferred for this staging environment');
       await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
@@ -1224,29 +1230,21 @@ export class NinRegistrationService {
       await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
       throw error;
     }
-    if (this.provider.name === QOREID_PROVIDER) {
-      // 0098 G6: no QoreID call from the sealed demo tenant's desk. A QA desk's NIN link stays off here as before
-      // (its precheck keys the real side).
-      let seal: DeskSeal;
-      try {
-        seal = await this.deskSeal(context.facilityId, context.actor.accountId);
-      } catch (error) {
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false });
-        throw ninCheckNotStarted();
-      }
-      if (seal.kind !== 'open' || seal.side !== 'real') {
-        const error = ninNotConfigured();
-        await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
-        throw error;
-      }
+    // 0098 G6: no QoreID call from the sealed demo tenant's desk (the test provider, which sends nothing, goes on
+    // there as before); a QA desk before 0219 is refused as before.
+    if (seal.kind === 'closed' || (seal.kind === 'demo' && this.provider.name === QOREID_PROVIDER)) {
+      const error = ninNotConfigured();
+      await this.auditFailure(context, 'identity.nin.verify', error, { providerCalled: false, sealedTenant: true });
+      throw error;
     }
+    const side: NinSide = seal.kind === 'open' ? seal.side : 'real';
     const onHealthId = await this.ninOnHealthId(context, ninLookupHmac, claimed);
     if (onHealthId) {
       return { verified: onHealthId.verification !== undefined,
         outcome: onHealthId.verification ? 'match' : 'name_mismatch', providerCalled: false, stored: false,
         healthIdRecord: true, holderPatientId: onHealthId.patientId };
     }
-    const verification = await this.checkWithProvider(nin, claimed, context, 'real');
+    const verification = await this.checkWithProvider(nin, claimed, context, side);
     return { verified: verification.verified,
       outcome: verification.outcome ?? (verification.verified ? 'match' : 'no_match'),
       providerCalled: !verification.stored, stored: verification.stored === true, healthIdRecord: false,

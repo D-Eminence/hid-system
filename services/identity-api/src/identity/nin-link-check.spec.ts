@@ -25,6 +25,9 @@ const context = {
     facility: { organizationId: '66666666-6666-4666-8666-666666666666' } },
 } as unknown as DataAccessContext;
 
+/** A real desk's seals (QA item B1: the link reads them before its precheck). */
+const REAL = { kind: 'open', side: 'real' } as const;
+
 function result(overrides: Partial<NinVerificationResult> = {}): NinVerificationResult {
   return { verified: true, outcome: 'match', provider: 'qoreid', reference: 'QOREID-TXN-0001',
     verifiedAt: new Date().toISOString(), demographics: claimed, ...overrides };
@@ -57,7 +60,7 @@ describe('checkNinForLink (ID-6)', () => {
   it('answers a match from the NIN service, with its reference', async () => {
     const verify = jest.fn(async () => result());
     const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify });
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).resolves.toEqual({
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).resolves.toEqual({
       verified: true, outcome: 'match', providerCalled: true, stored: false, healthIdRecord: false,
       reference: 'QOREID-TXN-0001' });
     expect(verify).toHaveBeenCalledWith(expect.objectContaining({ nin: NIN, claimedDemographics: claimed }));
@@ -65,14 +68,14 @@ describe('checkNinForLink (ID-6)', () => {
 
   it('says a stored answer called no one', async () => {
     const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify: async () => result({ stored: true }) });
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).resolves.toMatchObject({
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).resolves.toMatchObject({
       verified: true, providerCalled: false, stored: true });
   });
 
   it.each(['name_mismatch', 'no_match'] as const)('answers %s as not verified, and does not throw', async (outcome) => {
     const { service } = harness({ name: 'qoreid', isEnabled: async () => true,
       verify: async () => result({ verified: false, outcome }) });
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).resolves.toMatchObject({
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).resolves.toMatchObject({
       verified: false, outcome, providerCalled: true });
   });
 
@@ -81,11 +84,11 @@ describe('checkNinForLink (ID-6)', () => {
     const holder = { patient_id: HOLDER, verification_provider: 'qoreid', verification_reference: 'QOREID-TXN-0009',
       verified_at: new Date().toISOString(), first_name: 'Ngozi', last_name: 'Linkone', dob: '1990-03-04', gender: null };
     const matched = harness({ name: 'qoreid', isEnabled: async () => true, verify }, { holder });
-    await expect(matched.service.checkNinForLink(NIN, HMAC, claimed, context)).resolves.toEqual({
+    await expect(matched.service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).resolves.toEqual({
       verified: true, outcome: 'match', providerCalled: false, stored: false, healthIdRecord: true,
       holderPatientId: HOLDER });
     const other = harness({ name: 'qoreid', isEnabled: async () => true, verify }, { holder: { ...holder, first_name: 'Someone' } });
-    await expect(other.service.checkNinForLink(NIN, HMAC, claimed, context)).resolves.toMatchObject({
+    await expect(other.service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).resolves.toMatchObject({
       verified: false, outcome: 'name_mismatch', providerCalled: false, healthIdRecord: true });
     expect(verify).not.toHaveBeenCalled();
   });
@@ -93,7 +96,7 @@ describe('checkNinForLink (ID-6)', () => {
   it('sends nothing for details no one can have', async () => {
     const verify = jest.fn();
     const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify });
-    await expect(service.checkNinForLink(NIN, HMAC, { ...claimed, dateOfBirth: '2999-01-01' }, context))
+    await expect(service.checkNinForLink(NIN, HMAC, { ...claimed, dateOfBirth: '2999-01-01' }, context, REAL))
       .resolves.toMatchObject({ verified: false, providerCalled: false });
     expect(verify).not.toHaveBeenCalled();
   });
@@ -105,17 +108,30 @@ describe('checkNinForLink (ID-6)', () => {
   ])('refuses when NIN checks are %s, sending nothing', async (_label, provider, code) => {
     const verify = jest.fn();
     const { service, breaker } = harness({ ...provider, verify } as never);
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).rejects.toMatchObject({ status: 503, code });
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).rejects.toMatchObject({ status: 503, code });
     expect(verify).not.toHaveBeenCalled();
     expect(breaker.state()).toBe('closed');
   });
 
   it('sends nothing from a desk of a sealed tenant', async () => {
     const verify = jest.fn();
-    const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify }, { sealed: true });
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).rejects.toMatchObject({
-      status: 503, code: 'NIN_PROVIDER_UNAVAILABLE' });
+    const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify });
+    // The demo desk (0098 G6), and a QA desk while 0219 is not in place.
+    for (const seal of [{ kind: 'demo' }, { kind: 'closed' }] as const) {
+      await expect(service.checkNinForLink(NIN, HMAC, claimed, context, seal)).rejects.toMatchObject({
+        status: 503, code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN verification is not configured' });
+    }
     expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('checks a QA desk\'s NIN on the QA side (QA item B1, 0219)', async () => {
+    const verify = jest.fn(async () => result());
+    const { service } = harness({ name: 'qoreid', isEnabled: async () => true, verify });
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, { kind: 'open', side: 'sealed_qa' }))
+      .resolves.toMatchObject({ verified: true, providerCalled: true });
+    expect(verify).toHaveBeenCalledWith(expect.objectContaining({ side: 'sealed_qa' }));
+    await service.checkNinForLink(NIN, HMAC, claimed, context, REAL);
+    expect(verify).toHaveBeenLastCalledWith(expect.objectContaining({ side: 'real' }));
   });
 
   it('counts the NIN service failing against the breaker, as resolve does', async () => {
@@ -124,12 +140,12 @@ describe('checkNinForLink (ID-6)', () => {
     const { service, breaker, audit } = harness({ name: 'qoreid', isEnabled: async () => true, verify });
     let failures = 0;
     while (breaker.state() === 'closed' && failures < 10) {
-      await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).rejects.toBe(failure);
+      await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).rejects.toBe(failure);
       failures += 1;
     }
     expect(breaker.state()).not.toBe('closed');
     // Once open, nothing is sent: ID-0's refusal.
-    await expect(service.checkNinForLink(NIN, HMAC, claimed, context)).rejects.toMatchObject({
+    await expect(service.checkNinForLink(NIN, HMAC, claimed, context, REAL)).rejects.toMatchObject({
       status: 503, code: 'NIN_PROVIDER_UNAVAILABLE' });
     expect(verify).toHaveBeenCalledTimes(failures);
     expect(JSON.stringify(audit.record.mock.calls)).not.toContain(NIN);

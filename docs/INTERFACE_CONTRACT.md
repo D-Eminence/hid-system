@@ -5555,8 +5555,11 @@ charged (the quota refuses the side before QoreID): every QA login route seals
 the account as well as the patient (0123's and 0217's seeds do; QA item B3 must).
 The QA administrator's CAC check (`POST
 /identity/organizations/verification/cac/...`) works as a real organisation's.
-The QA desk's NIN link (ID-6) stays off at QA here (its precheck keys the real
-side), "NIN verification is not configured".
+The QA desk's NIN link (ID-6) reads the seals first, in its precheck's own
+transaction, and keys its precheck, check, protected NIN and link on the QA side
+(declared in the link's transaction); its audit rows add `sealedQa: true`. Seals
+that cannot be read are refused before the precheck (a recorded change for every
+desk; ID-6, step 0).
 
 Old services on 0219: today's identity-api still refuses a QA desk's NIN check
 itself, and a QA login's own check is refused at the quota
@@ -11657,6 +11660,17 @@ Body, exactly these fields:
 The order of checks. A NIN that is not this patient's never says whether anyone
 else holds it, and nothing is charged for a refusal the database gives first:
 
+0. (QA item B1, 0219) The desk's seals, read first in the precheck's own
+   transaction, because the precheck's answers (a replay, `already_linked`,
+   `has_nin`) depend on the side the NIN's lookup is keyed on: the QA side at a
+   QA desk, the real side elsewhere (the demo desk keeps the real side and is
+   refused at step 3, as before). Seals that cannot be read answer 503
+   `NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please
+   try again in a minute.", audited `refusal: seal_unavailable`, before the
+   precheck. This is a recorded change: when the seal helpers fail while the
+   rest of the database answers, a real desk now gets this 503 before the
+   precheck's answer, where before it got that answer and the 503 only at the
+   check. Nothing is sent or written either way.
 1. The patient: active, this side of the seals, this facility's own patient
    (else 404 or 403).
 2. The patient's own verified NIN: the same NIN answers `already_linked` (no
