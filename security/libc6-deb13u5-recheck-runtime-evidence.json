@@ -2,7 +2,7 @@
   "schema": "hid.native-runtime-evidence/v1",
   "reviewed_at": "2026-12-09",
   "scope": "Runtime evidence for CVE-2026-136270, CVE-2026-146837 and CVE-2026-146838 against libc6 2.41-12+deb13u5 in the pinned base gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (linux/arm64), as used by the node-runtime stage of every service Dockerfile and the ehr-api migration target. No ELF, digest, Dockerfile or inventory changes: the native bytes are the 277 base ELFs and eight Argon2 0.44.0 prebuilds already bound in elf_inventory and described in libc6-deb13u5-runtime-evidence.json.",
-  "owner_approval": "PENDING OWNER APPROVAL",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-09: \"Approve the expiring libc6 2.41-12+deb13u5 runtime assessments in hid-system#429 at 27140354: CVE-2026-136270 until 23 Dec 2026, CVE-2026-146837 and CVE-2026-146838 until 2 Jan 2027 (Q305 A)\"",
   "base_digest": "sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34",
   "platform": "linux/arm64/v8",
   "platform_manifest": "sha256:90088702ebf5545df2a88aa990cb9dc66b220fdbb950bcb334efb3d4cc51450e",
