@@ -12,27 +12,37 @@
 --      ACCESS EXCLUSIVE by a second session, 0219 takes its locks at once;
 --      with identity.patients, identity.patient_identifiers or
 --      identity.registration_cases written by another session (ROW
---      EXCLUSIVE), or identity.sealed_qa_members held, it tries for about 5
+--      EXCLUSIVE), or identity.sealed_qa_members, identity.patient_nin_links,
+--      identity.verification_evidence or platform.qoreid_quota_counters held
+--      (the four it locks in ACCESS SHARE mode up front), it tries for about 5
 --      seconds (timed) and refuses with 55P03 "0219: ... stayed busy for 5
 --      seconds; nothing applied; run the release again at a quieter time",
 --      or at once ("... so it does not wait; ...") when this transaction
 --      already holds another file's strong lock; the side setting is
 --      transaction-local (a committed transaction leaves none behind);
 --   2. a second run answers "0219: already applied" and changes nothing;
+--      0219's locks, measured from a transaction that holds no table lock
+--      yet (0219 taken away and applied again in a savepoint): exactly the
+--      header's list; and, before anything in this session has set
+--      hid.nin_lookup_side (current_setting is null, as on a fresh pooled
+--      connection of an Identity that never declares), a real account's own
+--      NIN quota, a real desk's NIN case and a real patient's NIN identifier
+--      are admitted;
 --   3. 0219 taken away for this transaction (the triggers and functions
 --      dropped, the three bodies back to their before-md5s by the reverse
 --      replacement, the comments back to none): half states and every
 --      precondition (markers, 0215 not applied, each body, each pinned
 --      helper, SECURITY DEFINER, search_path, EXECUTE for PUBLIC or with
 --      grant option, the members table, the two quota triggers, a QA NIN
---      identifier, case, link or evidence on the real side, and, superuser
+--      identifier, case, link (a QA patient's at a real facility, a real
+--      patient's at a QA facility) or evidence on the real side, and, superuser
 --      only, another owner and an applier that does not inherit the owner)
 --      refuse, nothing applied;
 --   4. 0219 applies on the before bodies with a QA patient and a QA
---      registration without a NIN in place, taking exactly the locks the
---      header lists; the bodies, settings, comments and triggers the
---      migrated database had; near-complete states are not "already
---      applied";
+--      registration without a NIN in place, adding no lock outside the
+--      header's list (2e measures the list itself); the bodies, settings,
+--      comments and triggers the migrated database had; near-complete states
+--      are not "already applied";
 --   5. behaviour, with identity-api's statements word for word (as Identity's
 --      runtime role in each desk's context, as the applier when it cannot
 --      take that role): G6q (a QA patient's NIN check with the QA side
@@ -42,8 +52,9 @@
 --      link on the QA side; a QA desk's NIN link; N4 at the demo facility, on
 --      a failed insert and with ON CONFLICT DO NOTHING; N5 and N6 refusing a
 --      write keyed on the other side and admitting an undeclared real write;
---      enrolment refused at a QA facility and for a QA patient at a real
---      desk; cross-side leakage both ways (open cases, holders, 0137's
+--      enrolment refused at a QA facility (before the case is read, and for a
+--      QA desk's case resolved to a real patient) and for a QA patient at a
+--      real desk; cross-side leakage both ways (open cases, holders, 0137's
 --      stored answers, ID-6's "on another record", the sign-up's bound read,
 --      the patient's own eligibility, the desk's holder read); 0215's desk
 --      registration unchanged; a seeded QA login's own eligibility and bind on
@@ -369,6 +380,33 @@ select pg_temp.expect('1h the members table held by another session: 0219 tries 
   'busy refusal: stayed busy for 5 seconds | waited',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started));
 select public.dblink_exec('qn_blocker', 'rollback') as ended \gset
+select public.dblink_exec('qn_blocker', 'begin') as began \gset
+select public.dblink_exec('qn_blocker', 'set local lock_timeout = ''3s''') as timed \gset
+select public.dblink_exec('qn_blocker', 'lock table identity.patient_nin_links in access exclusive mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:run0219
+select pg_temp.expect('1ha the NIN links held by another session: 0219 tries for 5 seconds, then refuses (its ACCESS SHARE lock, NOWAIT, up front)',
+  'busy refusal: stayed busy for 5 seconds | waited',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started));
+select public.dblink_exec('qn_blocker', 'rollback') as ended \gset
+select public.dblink_exec('qn_blocker', 'begin') as began \gset
+select public.dblink_exec('qn_blocker', 'set local lock_timeout = ''3s''') as timed \gset
+select public.dblink_exec('qn_blocker', 'lock table identity.verification_evidence in access exclusive mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:run0219
+select pg_temp.expect('1hb the verification evidence held by another session: 0219 tries for 5 seconds, then refuses (its ACCESS SHARE lock, NOWAIT, up front)',
+  'busy refusal: stayed busy for 5 seconds | waited',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started));
+select public.dblink_exec('qn_blocker', 'rollback') as ended \gset
+select public.dblink_exec('qn_blocker', 'begin') as began \gset
+select public.dblink_exec('qn_blocker', 'set local lock_timeout = ''3s''') as timed \gset
+select public.dblink_exec('qn_blocker', 'lock table platform.qoreid_quota_counters in access exclusive mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:run0219
+select pg_temp.expect('1hc the QoreID quota counters held by another session: 0219 tries for 5 seconds, then refuses (its ACCESS SHARE lock, NOWAIT, up front)',
+  'busy refusal: stayed busy for 5 seconds | waited',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started));
+select public.dblink_exec('qn_blocker', 'rollback') as ended \gset
 -- The side Identity declares is transaction-local: a pooled connection never carries it to the next request.
 select public.dblink_exec('qn_blocker', 'begin') as began \gset
 select side as declared
@@ -380,7 +418,7 @@ select pg_temp.expect('1i after a transaction that declared the QA side commits,
              from public.dblink('qn_blocker', 'select current_setting(''hid.nin_lookup_side'', true)') answer(side text)));
 select public.dblink_disconnect('qn_blocker') as disconnected \gset
 \else
-\echo 'qanin suite: not a superuser, or no dblink: 1 (the second session) is skipped; 4b measures the locks'
+\echo 'qanin suite: not a superuser, or no dblink: 1 (the second session) is skipped; 2e and 4b measure the locks'
 \endif
 
 -- 2. Already applied.
@@ -422,6 +460,49 @@ select pg_temp.expect('2d the three new functions: owner only, SECURITY DEFINER,
        and proc.provolatile = 'v' and proc.proconfig = array['search_path=pg_catalog, pg_temp']
        and proc.proowner = (select relation.relowner from pg_class relation
                              where relation.oid = 'identity.sealed_qa_members'::regclass)) = 3)::text);
+
+-- 2e. 0219's locks on tables, from a transaction that holds none yet (nothing above keeps one: each run of the file
+-- is rolled back, and the reads that open a table are in savepoints). In a savepoint 0219 is taken away (DROP TRIGGER
+-- takes ACCESS EXCLUSIVE and ACCESS SHARE on the three tables it adds a trigger to, and no other table lock) and
+-- applied again, and pg_locks is read before and after; rolling back to the savepoint lets every one of them go. So
+-- each lock the run adds is this file's own (section 4 applies it again in a transaction that has written the
+-- fixtures, where it can only show that nothing outside the header's list is added). Any ACCESS SHARE the file takes
+-- on the three trigger tables (its step 1d reads two of them) is weaker than its SHARE ROW EXCLUSIVE on them, so
+-- nothing turns on it. platform.qoreid_quota_counters is locked by nothing but the file's LOCK TABLE (it reads the
+-- table's triggers from the catalog, which opens no table), so that line's ACCESS SHARE locks are measured here.
+create function pg_temp.table_locks() returns text language sql as $$
+  select coalesce(string_agg(namespace.nspname || '.' || relation.relname || ' ' || held.mode, ', '
+                             order by namespace.nspname, relation.relname, held.mode), 'none')
+    from pg_locks held
+    join pg_class relation on relation.oid = held.relation
+    join pg_namespace namespace on namespace.oid = relation.relnamespace
+   where held.pid = pg_backend_pid() and held.locktype = 'relation' and held.granted
+     and relation.relkind in ('r', 'p')
+     and namespace.nspname not in ('pg_catalog', 'information_schema')
+     and namespace.nspname not like 'pg_temp%' and namespace.nspname not like 'pg_toast%';
+$$;
+select pg_temp.table_locks() as locks_at_start \gset
+savepoint clean_locks;
+select pg_temp.drop0219();
+select pg_temp.table_locks() as locks_taken_away \gset
+:run0219
+select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as clean_answer,
+       pg_temp.table_locks() as locks_applied \gset
+rollback to savepoint clean_locks;
+select pg_temp.expect('2e from a transaction holding no table lock: 0219 adds SHARE ROW EXCLUSIVE on the three tables it adds a trigger to and ACCESS SHARE on the four it locks up front, nothing else; the rollback lets every lock go',
+  'none | identity.patient_identifiers AccessExclusiveLock, identity.patient_identifiers AccessShareLock, '
+  || 'identity.patients AccessExclusiveLock, identity.patients AccessShareLock, '
+  || 'identity.registration_cases AccessExclusiveLock, identity.registration_cases AccessShareLock | applied | '
+  || 'added identity.patient_identifiers ShareRowExclusiveLock, identity.patient_nin_links AccessShareLock, '
+  || 'identity.patients ShareRowExclusiveLock, identity.registration_cases ShareRowExclusiveLock, '
+  || 'identity.sealed_qa_members AccessShareLock, identity.verification_evidence AccessShareLock, '
+  || 'platform.qoreid_quota_counters AccessShareLock | '
+  || 'quota after, enrol after, eligibility after, functions 3, triggers 3 | none',
+  :'locks_at_start' || ' | ' || :'locks_taken_away' || ' | ' || :'clean_answer' || ' | '
+  || (select coalesce('added ' || string_agg(held.lock, ', ' order by held.lock), 'added nothing')
+        from unnest(string_to_array(:'locks_applied', ', ')) held(lock)
+       where held.lock <> all (string_to_array(:'locks_taken_away', ', '))) || ' | '
+  || pg_temp.made0219() || ' | ' || pg_temp.table_locks());
 
 -- The fixtures (as the tables' owner). A real facility (R1), a QA facility (Q1: organisation, facility and member
 -- accounts sealed QA) and the demo facility (D: sealed demo), each with a desk (receptionist) and an approver
@@ -579,9 +660,13 @@ $$;
 create function pg_temp.nin_side_declaration(text) returns text language sql as $$
 select set_config('hid.nin_lookup_side', $1, true)
 $$;
--- The suite's helpers declare through it; null (or '') declares nothing, as an Identity before 0219 does.
+-- The suite's helpers declare through it. null declares nothing at all (no set_config, as an Identity before 0219,
+-- or a path that does not declare); '' clears an earlier declaration. current_setting(..., true) is null only until
+-- the session first sets the setting, and '' after that whenever nothing is declared: 2f is the one case run before
+-- the first, and every later "nothing declared" case reads ''. Identity's code treats the two alike.
 create function pg_temp.declare_side(side text) returns text language sql as $$
-  select pg_temp.nin_side_declaration(coalesce(side, ''));
+  select case when side is null then current_setting('hid.nin_lookup_side', true)
+              else pg_temp.nin_side_declaration(side) end;
 $$;
 -- nin-registration.service.ts, NIN_CASE_INSERT_SQL: resolve's case.
 create function pg_temp.case_insert(uuid, uuid, uuid, uuid, text, text, text, text, text, text, bytea, char(64),
@@ -913,6 +998,61 @@ end
 $$;
 grant execute on all functions in schema pg_temp to public;
 
+-- 2f. Nothing declared yet on this connection: the setting does not exist (current_setting(..., true) is null, not
+-- ''), as on a fresh pooled connection of an Identity that never declares (today's), whose first write is this.
+-- The real login RL's own NIN quota (G6q), a real desk's NIN case (N6) and its approval's NIN identifier for a real
+-- patient (N5), each statement as identity-api runs it, are admitted, and nothing is declared after them. (No helper
+-- has run yet that sets the setting; each one after this leaves it set, if only to ''.) Undone after.
+create function pg_temp.never_declared() returns text language plpgsql as $$
+declare
+  before_side constant text := coalesce(current_setting('hid.nin_lookup_side', true), 'null');
+  registration identity.registration_cases%rowtype;
+  new_patient constant uuid := md5('qanin-patient:never-declared')::uuid;
+  outcome text;
+begin
+  begin
+    -- N6: resolve's case at the real desk.
+    perform pg_temp.as_member(1);
+    outcome := pg_temp.case_insert(md5('qanin-case:never-declared')::uuid, pg_temp.uid('e2190000', 2),
+      pg_temp.uid('e2190100', 1), pg_temp.uid('e2190300', 1), 'pending_new_identity_approval', 'Nana',
+      'Neverdeclared', 'Nana Neverdeclared', '1972-02-02', 'female', decode(repeat('5a', 40), 'hex'),
+      pg_temp.lookup('V', 'real'), '8901', 'k1', 'qoreid', 'qanin-ref-never-declared', clock_timestamp(),
+      'qanin-case-never-declared', (md5('never-declared') || md5('never-declared/'))::char(64), null);
+    -- N5: approveNew's patient and NIN identifier at the real desk.
+    perform pg_temp.as_member(2);
+    select * into registration from identity.registration_cases
+     where id = md5('qanin-case:never-declared')::uuid for update;
+    perform pg_temp.patient_insert(new_patient, pg_temp.hid_of('never-declared'), registration.first_name,
+      registration.last_name, registration.full_name, registration.dob::text, registration.gender);
+    perform pg_temp.identifier_insert(md5('qanin-identifier:never-declared')::uuid, new_patient,
+      registration.nin_ciphertext, registration.nin_lookup_hmac, registration.nin_key_version,
+      '****' || registration.nin_last4, registration.verified_at, registration.verification_provider,
+      registration.verification_reference, registration.id);
+    outcome := outcome || ' | ' || pg_temp.side_of(new_patient) || ' / nin '
+      || pg_temp.nin_rows(new_patient, registration.nin_lookup_hmac);
+    -- G6q: RL's own NIN check, as consumePatientQuota runs it.
+    perform pg_temp.as_login('RL');
+    perform platform.consume_qoreid_quota('patient_nin', null, pg_temp.uid('e2190600', 2), null, null);
+    outcome := outcome || ' | ' || pg_temp.quota_rows(pg_temp.uid('e2190500', 2), null) || ' | '
+      || coalesce(current_setting('hid.nin_lookup_side', true), 'null');
+    raise exception using errcode = 'QN001', message = 'qanin suite: undo';
+  exception when sqlstate 'QN001' then
+    return before_side || ' | ' || outcome;
+  end;
+exception when others then
+  return before_side || ' | ' || sqlstate || ' ' || sqlerrm;
+end
+$$;
+grant execute on function pg_temp.never_declared() to public;
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.expect('2f nothing ever declared on this connection (the setting is null): a real desk''s NIN case, its approval''s identifier for a real patient and a real login''s own NIN quota are admitted',
+  'null | ' || md5('qanin-case:never-declared')::uuid::text || ' | real patient / nin 1 | '
+  || 'patient_nin:account:day,patient_nin:account:hour | null',
+  pg_temp.never_declared());
+reset role;
+
 -- 3. 0219 taken away for this transaction.
 select pg_temp.drop0219();
 select pg_temp.expect('3a the state before 0219: the three bodies at their before-md5s, no comment, no function or trigger',
@@ -1129,14 +1269,26 @@ rollback to savepoint s3;
 select pg_temp.expect('3zd a NIN case at a QA facility: refused',
   md5('qanin-case:q1-case-before')::uuid::text || ' | ' || pg_temp.refused('qa data', 'a NIN registration case at a QA facility'),
   :'opened' || ' | ' || pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- The link read has two branches, each held alone: a QA patient's link at a real facility, and a real patient's
+-- link at a QA facility.
 insert into identity.patient_nin_links (id, patient_id, facility_id, membership_id, actor_account_id, nin_lookup_hmac,
   encryption_key_version, provider, provider_reference, qoreid_called, idempotency_key, request_sha256, correlation_id)
-values (gen_random_uuid(), pg_temp.patient_of('QN'), pg_temp.uid('e2190000', 22), pg_temp.uid('e2190300', 3),
-  pg_temp.uid('e2190100', 3), pg_temp.lookup('Z3', 'real'), 'k1', 'qoreid', 'qanin-ref-z3', true, 'qanin-link-z3',
+values (gen_random_uuid(), pg_temp.patient_of('QN'), pg_temp.uid('e2190000', 2), pg_temp.uid('e2190300', 1),
+  pg_temp.uid('e2190100', 1), pg_temp.lookup('Z3', 'real'), 'k1', 'qoreid', 'qanin-ref-z3', true, 'qanin-link-z3',
   pg_temp.lookup('Z3', 'sha'), 'qanin-suite-link-z3');
 :run0219
 rollback to savepoint s3;
-select pg_temp.expect('3ze a NIN link of a QA patient at a QA facility: refused',
+select pg_temp.expect('3ze a NIN link of a QA patient at a real facility: refused',
+  pg_temp.refused('qa data', 'a NIN link of a QA patient or at a QA facility'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+insert into identity.patient_nin_links (id, patient_id, facility_id, membership_id, actor_account_id, nin_lookup_hmac,
+  encryption_key_version, provider, provider_reference, qoreid_called, idempotency_key, request_sha256, correlation_id)
+values (gen_random_uuid(), pg_temp.patient_of('RN'), pg_temp.uid('e2190000', 22), pg_temp.uid('e2190300', 3),
+  pg_temp.uid('e2190100', 3), pg_temp.lookup('Z5', 'real'), 'k1', 'qoreid', 'qanin-ref-z5', true, 'qanin-link-z5',
+  pg_temp.lookup('Z5', 'sha'), 'qanin-suite-link-z5');
+:run0219
+rollback to savepoint s3;
+select pg_temp.expect('3zea a NIN link of a real patient at a QA facility: refused',
   pg_temp.refused('qa data', 'a NIN link of a QA patient or at a QA facility'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 insert into identity.verification_evidence (subject_type, patient_id, verification_type, provider, provider_reference,
@@ -1197,8 +1349,8 @@ select pg_temp.record_locks('after');
 select pg_temp.expect('4a 0219 applies', 'applied | quota after, enrol after, eligibility after, functions 3, triggers 3',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0219());
 -- The fixtures above already hold some of these tables' weaker locks in this transaction (a lock held twice is one
--- pg_locks row), so: every lock the header lists is held after the run, and the run added no lock on any other table
--- or in any other mode.
+-- pg_locks row), so here: every lock the header lists is held after the run, and the run added no lock on any other
+-- table or in any other mode. That each listed lock is 0219's own is measured in 2e, from a transaction holding none.
 create temporary table qn_listed_locks (table_name text, mode text);
 insert into qn_listed_locks values
   ('identity.patients', 'ShareRowExclusiveLock'), ('identity.patient_identifiers', 'ShareRowExclusiveLock'),
@@ -1207,7 +1359,7 @@ insert into qn_listed_locks values
   ('platform.qoreid_quota_counters', 'AccessShareLock'),
   -- the step 1d reads of the two tables it also holds in SHARE ROW EXCLUSIVE mode
   ('identity.patient_identifiers', 'AccessShareLock'), ('identity.registration_cases', 'AccessShareLock');
-select pg_temp.expect('4b 0219''s locks on tables: SHARE ROW EXCLUSIVE on the three it adds a trigger to, ACCESS SHARE on the four it reads, nothing else',
+select pg_temp.expect('4b 0219''s locks on tables, in a transaction that wrote the fixtures: the header''s list held, nothing else added',
   'identity.patient_identifiers AccessShareLock, identity.patient_identifiers ShareRowExclusiveLock, '
   || 'identity.patient_nin_links AccessShareLock, identity.patients ShareRowExclusiveLock, '
   || 'identity.registration_cases AccessShareLock, identity.registration_cases ShareRowExclusiveLock, '
@@ -1545,6 +1697,10 @@ select pg_temp.expect('5zo the real patient is still read by a real desk''s regi
 -- 5zp. N3: no app login at a QA facility, nor for a QA patient at a real desk.
 select pg_temp.expect('5zp enrolment at a QA facility (QX''s resolved case): refused',
   '42501 PATIENT_ENROLLMENT_SEALED_FACILITY', pg_temp.enrol(4, md5('qanin-case:QX')::uuid));
+-- QX is a QA patient, so the patient refusal would refuse 5zp too; only the QA-facility refusal comes before the
+-- input is checked and the case is read.
+select pg_temp.expect('5zpa enrolment by QA Hospital''s approver of a case its desk does not have (no version): refused at the QA facility before the input or the case',
+  '42501 PATIENT_ENROLLMENT_SEALED_FACILITY', pg_temp.enrol(4, md5('qanin-case:no-such-case')::uuid));
 savepoint enrolment;
 select pg_temp.expect('5zq a real desk''s case approved onto a real patient (the fixture)',
   md5('qanin-case:real-enrol')::uuid::text || ' | real patient / real patient / approved_new_identity',
@@ -1562,6 +1718,47 @@ select pg_temp.expect('5zs the same case once its patient is a QA patient: refus
   '42501 PATIENT_ENROLLMENT_SEALED_FACILITY', pg_temp.enrol(2, md5('qanin-case:real-enrol')::uuid));
 reset role;
 rollback to savepoint enrolment;
+reset role;
+-- 5zsa. The mirror of 5zs: a QA desk's case resolved to the real patient RP, with RP's verified NIN identifier on the
+-- case's (QA) lookup, as an approval writes one (owner SQL standing in for a cross-seal fault no path makes). RP is
+-- real, so the patient refusal does not answer it: only the QA-facility refusal does, and without it the QA desk
+-- would give RP an app login. Undone after.
+savepoint cross_seal;
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.open_case(3, 'qa-to-real', pg_temp.lookup('F', 'sealed_qa'), 'sealed_qa', 'Remi', 'Realpatient',
+  '1970-07-07') as opened \gset
+reset role;
+select pg_temp.as_member(4);
+update identity.registration_cases
+   set status = 'approved_new_identity', resolved_patient_id = pg_temp.patient_of('RP'),
+       reviewed_by_account_id = pg_temp.uid('e2190100', 4), reviewed_by_membership_id = pg_temp.uid('e2190300', 4),
+       review_reason = 'Owner SQL: a case resolved across the seals', review_idempotency_key = 'qanin-cross-seal',
+       review_request_sha256 = md5('qanin-cross-seal') || md5('seal-cross-qanin'), row_version = row_version + 1,
+       updated_at = clock_timestamp()
+ where id = md5('qanin-case:qa-to-real')::uuid;
+insert into identity.patient_identifiers (id, patient_id, identifier_type, value_ciphertext, lookup_hmac,
+  encryption_key_version, display_hint, verified, verified_at, verification_provider, verification_reference,
+  registration_case_id)
+select gen_random_uuid(), registration.resolved_patient_id, 'nin', registration.nin_ciphertext,
+       registration.nin_lookup_hmac, registration.nin_key_version, '****' || registration.nin_last4, true,
+       registration.verified_at, registration.verification_provider, registration.verification_reference,
+       registration.id
+  from identity.registration_cases registration
+ where registration.id = md5('qanin-case:qa-to-real')::uuid and registration.status = 'approved_new_identity';
+\if :qn_as_runtime
+set local role hid_identity_api_runtime;
+\endif
+select pg_temp.expect('5zsa a QA desk''s case resolved to a real patient (owner SQL): refused at the QA desk, the patient real and without a login',
+  md5('qanin-case:qa-to-real')::uuid::text || ' | approved_new_identity / real patient / nin 1 | '
+  || '42501 PATIENT_ENROLLMENT_SEALED_FACILITY',
+  :'opened' || ' | ' || pg_temp.case_status(md5('qanin-case:qa-to-real')::uuid) || ' / '
+  || pg_temp.side_of(pg_temp.patient_of('RP')) || ' / nin '
+  || pg_temp.nin_rows(pg_temp.patient_of('RP'), pg_temp.lookup('F', 'sealed_qa')) || ' | '
+  || pg_temp.enrol(4, md5('qanin-case:qa-to-real')::uuid));
+reset role;
+rollback to savepoint cross_seal;
 reset role;
 
 -- 5zt. Identity's seal reads, word for word, as Identity's runtime role: the desk's seals
