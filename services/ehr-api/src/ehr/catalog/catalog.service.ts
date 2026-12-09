@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import { DatabaseService, type StaffTransactionContext } from '../../database/database.service';
+import { LAB_REQUEST_GROUPS_OFF, LabRequestGroups } from '../lab-requests/lab-request-groups';
+import { NAME_ONLY_CODES_OFF, NameOnlyCodes } from '../shared/name-only-codes';
 import { CATALOG_SEARCH_MAX_LENGTH, CATALOG_SEARCH_MAX_LIMIT } from './catalog.dto';
 import type { CATALOG_LAB_CATEGORIES, CatalogDoseForm, SearchCatalogLabTestsQueryDto,
   SearchCatalogMedicinesQueryDto } from './catalog.dto';
@@ -47,12 +49,18 @@ export interface CatalogStatus {
   labTests: CatalogListStatus;
   /** ORD-9 (0152): the ICD-11 release the diagnosis search uses, when one is loaded. */
   diagnoses: { available: boolean; release: string | null; fileSha256: string | null };
-  /** The name-only lab request (a later ORD-7 slice). */
-  labTestNameOnly: false;
-  /** ORD-9. */
-  diagnosisNameOnly: false;
-  /** ORD-10 phase 2. */
-  classDuplicateCheck: false;
+  /** Whether a lab request may be saved by its test name only (0166, LAB_REQUEST_NAME_ONLY_ENABLED). */
+  labTestNameOnly: boolean;
+  /**
+   * Whether several tests may be saved in one lab request (ORD-6, 0169, LAB_REQUEST_GROUPS_ENABLED): the website
+   * offers the multi-test form only when it is true. The group route's 503 LAB_REQUEST_GROUPS_UNAVAILABLE stays as a
+   * backstop, but through the gateway it is the gateway's 503 UPSTREAM_UNAVAILABLE, so a screen cannot rely on it.
+   */
+  labRequestGroups: boolean;
+  /** Whether a diagnosis may be saved by its name only, with codeStatus on its create (0166, DIAGNOSIS_NAME_ONLY_ENABLED). */
+  diagnosisNameOnly: boolean;
+  /** ORD-10 phase 2: false until it ships (@hid/api-client reads it as a boolean). */
+  classDuplicateCheck: boolean;
   /** The notices the active lists' sources require (LOINC's, the WHO Model List's), for the About page. */
   attribution: string[];
 }
@@ -357,7 +365,9 @@ export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
   private readonly searches = new Map<string, { windowEnds: number; count: number }>();
 
-  constructor(private readonly database: DatabaseService) {}
+  constructor(private readonly database: DatabaseService,
+    private readonly nameOnly: NameOnlyCodes = NAME_ONLY_CODES_OFF,
+    private readonly groups: LabRequestGroups = LAB_REQUEST_GROUPS_OFF) {}
 
   /**
    * What the screens may use. A list is available when its active, signed
@@ -367,7 +377,9 @@ export class CatalogService {
    * this facility's items. On a schema without 0149 this answers 404
    * CATALOG_NOT_AVAILABLE, as the contract says it does before ORD-7 ships,
    * so the screens keep their built-in lists; on one without 0165, 0152's
-   * status answers without facility items.
+   * status answers without facility items. labTestNameOnly and
+   * diagnosisNameOnly are the two settings of 0166, and labRequestGroups is
+   * ORD-6's LAB_REQUEST_GROUPS_ENABLED (each false while off).
    */
   async status(caller: CatalogCaller): Promise<CatalogStatus> {
     let rows: StatusRow[];
@@ -400,8 +412,9 @@ export class CatalogService {
       diagnoses: { available: diagnosisList.available,
         release: diagnosisList.available ? `ICD-11 MMS ${diagnosisList.version}` : null,
         fileSha256: diagnosisList.fileSha256 },
-      labTestNameOnly: false,
-      diagnosisNameOnly: false,
+      labTestNameOnly: this.nameOnly.labRequests,
+      labRequestGroups: this.groups.enabled,
+      diagnosisNameOnly: this.nameOnly.diagnoses,
       classDuplicateCheck: false,
       attribution,
     };
