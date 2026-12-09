@@ -199,6 +199,9 @@ const acceptedMigrations = new Map([
   // EARN-1 E3 (Partner Hub leads and catalogue), number provisional (EARN-1's block 0210-0214, renumbered at
   // integration in release order: #258), unsigned.
   ['0212_partner_leads_and_catalogue.sql', '7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246'],
+  // EARN-1 E4 (Partner Hub commission ledger), number provisional (EARN-1's block 0210-0214, renumbered at
+  // integration in release order: #258), unsigned.
+  ['0213_partner_commission_ledger.sql', '0f36b6cca7e406a601919b4feb0f25ee7faa64b9eb67bb612b22ee80e89eb7e7'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

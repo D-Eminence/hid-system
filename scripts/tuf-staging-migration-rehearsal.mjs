@@ -39,8 +39,9 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none), ORD-7's 0165 two (its code and
 // admin's row) and EARN-1's E1 (0210, provisional) fourteen (3 codes, 2 roles, 9 role rows, as the system actor; the
-// no-self-grant rule's 0209 writes none); EARN-1's E2 (0211, provisional) and E3 (0212, provisional) write none (they
-// change no existing row). Each dry run and each apply takes that many numbers from audit.events' identity sequence.
+// no-self-grant rule's 0209 writes none); EARN-1's E2 (0211, provisional), E3 (0212, provisional) and E4 (0213,
+// provisional) write none (they change no existing row). Each dry run and each apply takes that many numbers from
+// audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 14;
 const evidence = {
   schema_version: 1, scope: 'local-synthetic-only', status: 'failed', staging_accepted: false,
@@ -542,6 +543,14 @@ try {
         (select count(*) from partner.lead_status_history)::int as history,
         (select count(*) from partner.duplicate_reviews)::int as reviews`)).rows,
     [{ leads: 0, lead_services: 0, history: 0, reviews: 0 }], 'EARN-1 E3 must leave its four other tables empty');
+    // EARN-1's E4: no seed and no audit row; its five tables are empty.
+    assert.deepEqual((await client.query(`select (select count(*) from partner.commission_rules)::int as rules,
+        (select count(*) from partner.commission_rule_revisions)::int as revisions,
+        (select count(*) from partner.transactions)::int as transactions,
+        (select count(*) from partner.commissions)::int as commissions,
+        (select count(*) from partner.commission_adjustments)::int as adjustments`)).rows,
+    [{ rules: 0, revisions: 0, transactions: 0, commissions: 0, adjustments: 0 }],
+    'EARN-1 E4 must leave its five tables empty');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
       'Only 0150, 0155, 0156, 0157, 0164, 0165 and EARN-1 E1 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
