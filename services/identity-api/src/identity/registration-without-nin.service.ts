@@ -88,7 +88,7 @@ export const WITHOUT_NIN_MESSAGES = {
   invalid: 'Some details are missing or not valid. Check them and try again.',
   statedHealthId: 'Give the Health ID only when the patient says they already have one.',
   denied: 'You cannot register patients at this facility.',
-  sealed: 'Registration without a NIN is not available at a demonstration or test facility.',
+  sealed: 'This facility can\'t register patients without a NIN.',
   keyReused: 'This request was already sent with different details. Start a new registration.',
   reviewDenied: 'Only an approver at this facility can decide this registration.',
   secondPerson: 'Another approver must decide this registration, because you started it.',
@@ -100,6 +100,15 @@ export const WITHOUT_NIN_MESSAGES = {
   statedUnknownRecord: 'This Health ID belongs to an unknown patient record at this facility. Identify that record instead.',
   linkUnknownRecord: 'This record is not identified yet, so it cannot be linked. Identify it first.',
 } as const;
+
+/**
+ * Whether identity.register_patient_without_nin refuses this facility's desk
+ * (0145: a sealed demo or QA facility, NO_NIN_REGISTRATION_SEALED_FACILITY).
+ * Identity's runtime may execute both helpers. False for neither, and for a
+ * null id.
+ */
+export const WITHOUT_NIN_SEALED_SQL = `select coalesce(identity.sealed_demo_facility($1::uuid)
+           or identity.sealed_qa_facility($1::uuid), false) as sealed`;
 
 @Injectable()
 export class RegistrationWithoutNinService {
@@ -113,6 +122,18 @@ export class RegistrationWithoutNinService {
     @Optional() fieldProtector?: CollectedFieldProtector,
   ) {
     if (fieldProtector) this.fieldProtector = fieldProtector;
+  }
+
+  /**
+   * Whether this facility's desk may register a patient without a NIN: false
+   * where the database refuses it (WITHOUT_NIN_SEALED_SQL). Throws when the
+   * read gives no answer, so the caller decides.
+   */
+  async enabledAt(facilityId: string | undefined): Promise<boolean> {
+    const result = await this.database.query<{ sealed: unknown }>(WITHOUT_NIN_SEALED_SQL, [facilityId ?? null]);
+    const sealed = result?.rows?.[0]?.sealed;
+    if (typeof sealed !== 'boolean') throw new Error('The sealed facility read gave no answer');
+    return !sealed;
   }
 
   async register(input: RegisterWithoutNinDto, idempotencyHeader: string | undefined,
