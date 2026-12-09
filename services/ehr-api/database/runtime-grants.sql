@@ -2359,3 +2359,21 @@ grant execute on function
   partner.admin_settings_get(), partner.admin_settings_put(jsonb, bigint, text, text),
   partner.admin_events_list(jsonb, integer, integer)
   to hid_identity_runtime, hid_schema_test_runtime;
+
+-- EARN-1 E3 (Partner Hub leads and catalogue; docs/PARTNER_HUB_CONTRACT.md
+-- section 6, Q-R5 A): EXECUTE on the 16 functions of 6.3 and 6.4 that E3
+-- makes, to the identity and schema test runtimes only. E3's helpers get
+-- nothing. Unguarded, so a mistyped signature fails here.
+grant execute on function
+  partner.leads_list(jsonb, integer, integer), partner.lead_get(uuid),
+  partner.lead_create(jsonb, uuid[], text, text),
+  partner.lead_update(uuid, jsonb, uuid[], bigint, text, text),
+  partner.services_list(), partner.categories_list(),
+  partner.admin_services_list(), partner.admin_services_save(uuid, jsonb, bigint, text, text),
+  partner.admin_categories_list(), partner.admin_categories_save(uuid, jsonb, bigint, text, text),
+  partner.admin_leads_list(jsonb, integer, integer), partner.admin_lead_get(uuid),
+  partner.admin_lead_create(jsonb, uuid[], text, text, text),
+  partner.admin_lead_update(uuid, jsonb, uuid[], text, bigint, text, text),
+  partner.admin_lead_link(uuid, uuid, uuid, uuid, bigint, text, text),
+  partner.admin_lead_unlink(uuid, bigint, text, text)
+  to hid_identity_runtime, hid_schema_test_runtime;

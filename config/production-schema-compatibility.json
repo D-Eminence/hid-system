@@ -2,10 +2,10 @@
   "schema": "hid.schema-compatibility/v1",
   "backward_compatible": true,
   "reviewed_by": "",
-  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0211_partner_members_and_agreements.sql at 93237fcc5f6f6c155cca2788f918ffb88b7c038a10df4a7c34211e6b787ac670, runtime-grants.sql at ea7ed431040890ccc94e4f1ff17f548a6c157a9e38055c1b74b5a10a0d5736d3 and this declaration. EARN-1 E2 (#409), provisional 0211, on E1 (0210) and #418 (0209): partner members, invitations and agreements; agreement v1.0 seeded inactive with the coordinator's filled text (body sha256 a539ccd6); nothing imported (Q-O8 A); runtime-grants.sql's E2 block after E1's.",
-  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 6cf022bc (21m 05s, evidence 1cb98d52) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209, 0210 and 0211 were pending; every live verifier passed after each. The later commits change only this declaration (and merge E1's). Not covered by check:db: test/database suites (E2's ran separately; see the PR).",
+  "review_reference": "UNSIGNED DRAFT: reviewed_by stays empty until the owner signs 0212_partner_leads_and_catalogue.sql at 7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246, runtime-grants.sql at 6d024c3ebec42be1630dff8475a42ee04c4c01a17a90fe4798f11c040a7b502b and this declaration. EARN-1 E3 (#411), provisional 0212, on E2 (0211), E1 (0210) and #418 (0209): partner leads and the service catalogue with hid-earn's service texts, the LC_CTYPE precondition (C, POSIX, C.UTF-8, C.utf8, en_US.UTF-8 or en_US.utf8 under libc), and a moved lead's name hidden from the old master's network; runtime-grants.sql's E3 block after E2's.",
+  "evidence": "Rahman's npm run check:db (#261's local-db-check.mjs) passed at 13da59bc (26m 05s, evidence e0e936dd) with HID_REHEARSAL_LIVE_TREE at staging dc90a888 (0001-0169 live), so 0209 to 0212 were pending; every live verifier passed after each. The later commits change only this declaration (and merge E1's and E2's). Not covered by check:db: test/database suites (E3's ran separately; see the PR).",
   "files": {
-    "services/ehr-api/database/migrations/0211_partner_members_and_agreements.sql": "93237fcc5f6f6c155cca2788f918ffb88b7c038a10df4a7c34211e6b787ac670",
-    "services/ehr-api/database/runtime-grants.sql": "ea7ed431040890ccc94e4f1ff17f548a6c157a9e38055c1b74b5a10a0d5736d3"
+    "services/ehr-api/database/migrations/0212_partner_leads_and_catalogue.sql": "7e7d1b096791bd93fae74e801123ef2a92a776f7b748ddf8bf4fcdb0a25e9246",
+    "services/ehr-api/database/runtime-grants.sql": "6d024c3ebec42be1630dff8475a42ee04c4c01a17a90fe4798f11c040a7b502b"
   }
 }
