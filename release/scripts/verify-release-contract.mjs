@@ -678,11 +678,26 @@ export async function verifyMachineConfiguration(configuration) {
     fail('components config.migration.files', 'missing migration prefix')
   }
   const noSelfGapFrom = noSelfProvisional ? NOSELF_BASE_LAST + 1 : 209
+  // EARN-1 (#258; docs/PARTNER_HUB_CONTRACT.md section 16): E1 keeps its provisional 0210 until EARN-1 is renumbered
+  // at integration, in release order. While that file is listed, the last file below 0210 must be exactly
+  // EARN_BASE_LAST, and the numbers after it and before 0210 may be absent, and nothing else. The floor is 0209, the
+  // no-self-grant rule's provisional file, listed right before 0210: E1 replaces auth.admin_change_platform_role after
+  // it, and its own exception above lets 0170-0208 be absent. So no number lies between the floor and 0210. The floor is
+  // pinned, not read from the files present, so a release that lacks any earlier file, 0209 included, still fails
+  // here. Change EARN_BASE_LAST, deliberately, when the files before EARN-1 change (release J merging in, or 0209
+  // renumbered). Renaming the file at integration ends this exception.
+  const EARN_BASE_LAST = 209
+  const earnProvisional = migration.files.some(({ name }) => name === '0210_partner_codes_and_schema.sql')
+  if (earnProvisional && Math.max(...numbers.map(Number).filter(value => value < 210)) !== EARN_BASE_LAST) {
+    fail('components config.migration.files', 'missing migration prefix')
+  }
+  const earnGapFrom = earnProvisional ? EARN_BASE_LAST + 1 : 210
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
     if (number >= noSelfGapFrom && number < 209) continue
+    if (number >= earnGapFrom && number < 210) continue
     if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
   }
   const migrationDirectory = resolve(repositoryRoot, 'services', 'ehr-api', 'database', 'migrations')

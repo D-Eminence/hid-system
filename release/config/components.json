@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0209",
-    "count": 171,
+    "last": "0210",
+    "count": 172,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -781,6 +781,10 @@
       {
         "name": "0209_platform_role_no_self_change.sql",
         "sha256": "385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378"
+      },
+      {
+        "name": "0210_partner_codes_and_schema.sql",
+        "sha256": "76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926"
       }
     ]
   },

@@ -2322,3 +2322,14 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
+
+-- EARN-1 (Partner Hub; docs/PARTNER_HUB_CONTRACT.md 5.1, Q-R5 A), last in the
+-- file so that release I's file stays an exact prefix of this one. E1 creates
+-- schema partner and gives the same USAGE where each role exists; this block
+-- gives it again to the two roles the bootstrap above made. Without USAGE
+-- identity-api's start-up probe of partner.session_member(uuid) raises 42501,
+-- which it reads as "partner hub absent" (every partner route answers 503).
+-- No other role gets USAGE. Schema partner is in none of the schema-wide
+-- revokes or grants above: its tables have no privilege for any runtime and
+-- its functions are granted one by one, by E2-E5 and here.
+grant usage on schema partner to hid_identity_runtime, hid_schema_test_runtime;

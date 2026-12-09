@@ -2746,7 +2746,7 @@ begin
     select 1 from auth.role_permissions mapping
     where mapping.role_code in (
       'platform_super_admin', 'platform_operations_admin', 'identity_review_admin',
-      'facility_review_admin', 'security_auditor', 'support_admin'
+      'facility_review_admin', 'security_auditor', 'support_admin', 'partner_admin', 'partner_finance_admin'
     )
       and mapping.permission_code not like 'platform.%'
   ) then
