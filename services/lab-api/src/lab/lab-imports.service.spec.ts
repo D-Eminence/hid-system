@@ -8,7 +8,7 @@ import { ProblemDetailsFilter } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
-import { LabImportsService } from './lab-imports.service';
+import { LAB_IMPORT_OBSERVATIONS_QUERY, LAB_PATIENT_IMPORTS_QUERY, LabImportsService } from './lab-imports.service';
 
 const context = {
   correlationId: 'lab-import-correlation', facilityId: '10000000-0000-4000-8000-000000000001',
@@ -71,6 +71,31 @@ describe('LabImportsService', () => {
     }
     expect(database.withTransaction).not.toHaveBeenCalled();
   });
+
+  it('ID-8b (F12): opening an import of a record merged into a chart by id authorizes its own patient and answers 403',
+    async () => {
+      // The chart's import list shows it through the link; by id, Identity is asked for the import's own patient, whose
+      // grants ended at the merge, and refuses. A known, tested answer: nothing of the import is read or answered.
+      const mergedRecordId = '50000000-0000-4000-8000-0000000000a1';
+      const queries: string[] = [];
+      const client = { query: jest.fn(async (sql: string) => {
+        queries.push(sql);
+        if (sql.includes('from lab.imported_evidence') && sql.includes('where id=$1')) {
+          return { rows: [{ id: 'b0000000-0000-4000-8000-000000000001', patient_id: mergedRecordId,
+            facility_id: context.facilityId }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }) } as unknown as PoolClient;
+      const database = { withTransaction: async <T>(_context: DataAccessContext,
+        operation: (db: PoolClient) => Promise<T>) => operation(client) } as unknown as DatabaseService;
+      const identity = { authorize: jest.fn().mockResolvedValue({ allowed: false, breakGlass: false }) } as unknown as IdentityService;
+      const audit = { recordWithClient: jest.fn() } as unknown as AuditService;
+      await expect(new LabImportsService(database, identity, audit).get(context, 'b0000000-0000-4000-8000-000000000001'))
+        .rejects.toMatchObject({ status: 403, code: 'LAB_IMPORT_ACCESS_DENIED' });
+      expect(identity.authorize).toHaveBeenCalledWith(mergedRecordId, 'read_records', 'direct-care', context);
+      expect(queries.some((sql) => sql.includes('lab.imported_observations'))).toBe(false);
+      expect(audit.recordWithClient).not.toHaveBeenCalled();
+    });
 
   it('replays the same OCR publication and rejects a mismatched idempotent request', async () => {
     const row = { id: 'b0000000-0000-4000-8000-000000000001', patient_id: command.patientId,
@@ -171,14 +196,28 @@ describe('LabImportsService.listForPatient', () => {
     ocr_job_id: command.ocrJobId, extraction_id: command.extractionId, validation_id: command.validationId,
     validation_version: 3, publication_id: command.publicationId, row_version: '1', created_at: new Date() });
 
-  /** A stand-in database that applies the WHERE clauses the service sends: patient, facility, cursor and limit. */
-  const harness = (stored: ReturnType<typeof evidence>[], decision = { allowed: true, breakGlass: false }) => {
+  /**
+   * A stand-in database that applies the WHERE clauses the service sends: patient, facility, cursor and limit.
+   * ID-8b: `linked` are the records a merge links to the chart patient, which identity.patient_record_ids adds;
+   * `helperMissing` is a schema without 0173, where that call fails (42883). `queries` leaves the savepoint's
+   * statements out; `statements` has every statement, in order.
+   */
+  const harness = (stored: ReturnType<typeof evidence>[], decision = { allowed: true, breakGlass: false },
+    options: { linked?: string[]; helperMissing?: boolean } = {}) => {
     const queries: { sql: string; params: unknown[] }[] = [];
+    const statements: string[] = [];
     const client = { query: jest.fn(async (sql: string, params: unknown[]) => {
+      statements.push(sql);
+      if (/^(savepoint|release savepoint|rollback to savepoint) /.test(sql)) return { rows: [], rowCount: 0 };
       queries.push({ sql, params });
       if (sql.includes('from lab.imported_evidence e')) {
+        const linkedRead = sql.includes('identity.patient_record_ids(');
+        if (linkedRead && options.helperMissing) {
+          throw Object.assign(new Error('function identity.patient_record_ids(uuid) does not exist'), { code: '42883' });
+        }
         const [patient, facility, cursor, limit] = params as [string, string, string | null, number];
-        const visible = stored.filter((row) => row.patient_id === patient && row.facility_id === facility)
+        const chart = [patient, ...(linkedRead ? options.linked ?? [] : [])];
+        const visible = stored.filter((row) => chart.includes(row.patient_id) && row.facility_id === facility)
           .sort((a, b) => b.received_at.getTime() - a.received_at.getTime() || b.id.localeCompare(a.id));
         const at = cursor ? visible.findIndex((row) => row.id === cursor) : -1;
         if (cursor && at < 0) return { rows: [], rowCount: 0 };
@@ -196,7 +235,7 @@ describe('LabImportsService.listForPatient', () => {
       operation: (db: PoolClient) => Promise<T>) => operation(client)) } as unknown as DatabaseService;
     const identity = { authorize: jest.fn().mockResolvedValue(decision) } as unknown as IdentityService;
     const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
-    return { service: new LabImportsService(database, identity, audit), queries, database, identity, audit };
+    return { service: new LabImportsService(database, identity, audit), queries, statements, database, identity, audit };
   };
 
   it('returns the patient\'s evidence newest first with observations, provenance ids and one ids-only audit row', async () => {
@@ -238,7 +277,7 @@ describe('LabImportsService.listForPatient', () => {
     const page = await service.listForPatient(context, { patientId });
     expect(page.records.map((record) => record.id)).toEqual([evidence(1).id]);
     expect(queries[0]!.params.slice(0, 2)).toEqual([patientId, context.facilityId]);
-    expect(queries[1]!.params).toEqual([[evidence(1).id], patientId, context.facilityId]);
+    expect(queries[1]!.params).toEqual([[evidence(1).id], [patientId], context.facilityId]);
   });
 
   it('pages by cursor within the default and maximum bounds', async () => {
@@ -260,5 +299,52 @@ describe('LabImportsService.listForPatient', () => {
     await expect(service.listForPatient(context, { patientId })).resolves.toEqual({ records: [], nextCursor: null });
     expect(queries.some((query) => query.sql.includes('lab.imported_observations'))).toBe(false);
     expect((audit.recordWithClient as jest.Mock).mock.calls[0][1].details).toEqual({ recordCount: 0, observationCount: 0, importIds: [] });
+  });
+
+  describe('ID-8b: a record linked to the chart by a merge (0173)', () => {
+    const sourceId = '50000000-0000-4000-8000-0000000000a1';
+
+    it('reads the chart\'s record ids once, with the chart patient bound once, in the page and in the cursor alike', () => {
+      expect(LAB_PATIENT_IMPORTS_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+      expect(LAB_PATIENT_IMPORTS_QUERY).toMatch(/^with chart as materialized \(select \(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\] as record_ids\)/);
+      expect(LAB_PATIENT_IMPORTS_QUERY.match(/\$1\b/g)).toHaveLength(1);
+      expect(LAB_PATIENT_IMPORTS_QUERY).toContain('e.patient_id=any((select chart.record_ids from chart)::uuid[]) and e.facility_id=$2');
+      expect(LAB_PATIENT_IMPORTS_QUERY).toContain('c.id=$3::uuid and c.patient_id=any((select chart.record_ids from chart)::uuid[]) and c.facility_id=$2');
+      // The observations are bound to the page's imports and their own patients: no second call of the helper.
+      expect(LAB_IMPORT_OBSERVATIONS_QUERY).toContain('import_id=any($1::uuid[]) and patient_id=any($2::uuid[]) and facility_id=$3');
+      expect(LAB_IMPORT_OBSERVATIONS_QUERY).not.toContain('patient_record_ids');
+    });
+
+    it('lists the linked record\'s imports with their observations, each naming its own patient, and audits viaMerge', async () => {
+      const { service, queries, statements, audit } = harness([evidence(1), evidence(2, sourceId), evidence(3, otherPatientId)],
+        undefined, { linked: [sourceId] });
+      const page = await service.listForPatient(context, { patientId });
+      expect(page.records.map((record) => [record.id, record.patientId])).toEqual([[evidence(1).id, patientId],
+        [evidence(2).id, sourceId]]);
+      expect(page.records[1]!.observations).toHaveLength(1);
+      expect(queries[0]).toEqual({ sql: LAB_PATIENT_IMPORTS_QUERY, params: [patientId, context.facilityId, null, 21] });
+      expect(queries[1]).toEqual({ sql: LAB_IMPORT_OBSERVATIONS_QUERY,
+        params: [[evidence(1).id, evidence(2).id], [patientId, sourceId], context.facilityId] });
+      expect(statements.slice(0, 3)).toEqual(['savepoint lab_chart_record_ids', LAB_PATIENT_IMPORTS_QUERY,
+        'release savepoint lab_chart_record_ids']);
+      const event = (audit.recordWithClient as jest.Mock).mock.calls[0][1];
+      expect(event).toMatchObject({ action: 'lab.import.list', patientId });
+      expect(event.details).toEqual({ recordCount: 2, observationCount: 2, importIds: [evidence(1).id, evidence(2).id],
+        viaMerge: true, sourcePatientIds: [sourceId] });
+    });
+
+    it('on a schema without 0173 (42883) rolls back to its savepoint and reads the chart patient alone', async () => {
+      const { service, queries, statements, audit } = harness([evidence(1), evidence(2, sourceId)], undefined,
+        { linked: [sourceId], helperMissing: true });
+      const page = await service.listForPatient(context, { patientId });
+      expect(page.records.map((record) => record.id)).toEqual([evidence(1).id]);
+      const fallback = LAB_PATIENT_IMPORTS_QUERY.replace('(select identity.patient_record_ids($1::uuid))::uuid[]',
+        '(select array[$1::uuid])::uuid[]');
+      expect(statements.slice(0, 5)).toEqual(['savepoint lab_chart_record_ids', LAB_PATIENT_IMPORTS_QUERY,
+        'rollback to savepoint lab_chart_record_ids', fallback, 'release savepoint lab_chart_record_ids']);
+      expect(queries[1]!.params).toEqual([patientId, context.facilityId, null, 21]);
+      expect((audit.recordWithClient as jest.Mock).mock.calls[0][1].details).toEqual({ recordCount: 1,
+        observationCount: 1, importIds: [evidence(1).id] });
+    });
   });
 });

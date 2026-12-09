@@ -1,3 +1,4 @@
+import { chartRecordIds } from '../shared/patient-record-ids';
 import { LOINC_SYSTEM_SQL_PATTERN, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_TEST_SQL_PATTERN } from './patient-evidence.policy';
 
 // Every relation is protected by patient-self RLS (patient chat) or facility and
@@ -76,7 +77,10 @@ const VITAL_FIELDS_SQL = "jsonb_build_object('recorded_at',v.recorded_at,'height
 /**
  * Staff: exactly the query the staff chat has always used (its source
  * permission filter $4, completed-encounter diagnoses and vitals), with the
- * row's patient_id so the caller can check every row is its one patient.
+ * row's patient_id so the caller can check every row is the chart's. ID-8b:
+ * it reads the chart's record ids (identity.patient_record_ids, $1 the chart
+ * patient bound once), so a record merged into the open one is read too, as
+ * the chat's released lab results already are (lab-api's STAFF_LAB_QUERY).
  * Nothing the patient chat leaves out is removed here: staff keeps refuted
  * diagnoses with their notes, request reasons and cancelled items, each
  * labelled by its status.
@@ -91,7 +95,8 @@ const VITAL_FIELDS_SQL = "jsonb_build_object('recorded_at',v.recorded_at,'height
 export function evidenceQuery(audience: EvidenceAudience): string {
   let q = BASE_EVIDENCE_QUERY;
   if (audience === 'staff') {
-    q = replaceOnce(q, 'where patient_id=$1 and (kind', 'where patient_id=$1 and kind=any($4::text[]) and (kind');
+    q = replaceOnce(q, 'where patient_id=$1 and (kind',
+      `where patient_id = any(${chartRecordIds(1)}) and kind=any($4::text[]) and (kind`);
     q = replaceOnce(q, "from ehr.diagnoses d where d.verification_status<>'entered_in_error'", "from ehr.diagnoses d where d.verification_status<>'entered_in_error' and exists(select 1 from ehr.encounters e where e.id=d.encounter_id and e.patient_id=d.patient_id and e.facility_id=d.facility_id and e.status='completed')");
     q = replaceOnce(q, 'from ehr.vitals v left join', "from ehr.vitals v join ehr.encounters e on e.id=v.encounter_id and e.patient_id=v.patient_id and e.facility_id=v.facility_id and e.status='completed' left join");
     return replaceOnce(q, SELECT, SELECT_WITH_PATIENT);
@@ -134,5 +139,9 @@ export function evidenceQuery(audience: EvidenceAudience): string {
 }
 /** Params $1 patient id, $2/$3 keyset cursor. */
 export const PATIENT_EVIDENCE_QUERY = evidenceQuery('patient');
-/** Params $1 patient id, $2/$3 keyset cursor, $4 the source kinds the staff member may read. */
+/**
+ * Params $1 the chart patient, $2/$3 keyset cursor, $4 the source kinds the
+ * staff member may read. Sent through chartRecordSql (the chart patient alone
+ * on a schema without 0173).
+ */
 export const STAFF_EVIDENCE_QUERY = evidenceQuery('staff');

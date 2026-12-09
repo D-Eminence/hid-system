@@ -4,6 +4,7 @@ import type { PoolClient } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { DatabaseService } from '../../database/database.service';
+import { patientRecordLink } from '../shared/patient-record-ids';
 import type { ListOrderNoticesQueryDto, MarkOrderNoticesReadDto } from './order-notices.dto';
 
 /**
@@ -32,13 +33,24 @@ const NOTICE_COLUMNS = `notice_id::text as notice_id, kind, order_kind, order_id
        patient_id::text as patient_id, full_name, sex, date_of_birth::text as date_of_birth, health_id_last4`;
 // The list also answers where its page was cut (the last row's tier, last
 // event time at the microsecond and id), from which the next cursor is made.
-export const ORDER_NOTICES_LIST_SQL = `select ${NOTICE_COLUMNS}, has_more, resume_tier,
+export const ORDER_NOTICES_LIST_SQL = `select ${NOTICE_COLUMNS}, from_merged_record, has_more, resume_tier,
        to_char(resume_event_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as resume_at,
        resume_notice_id::text as resume_id
   from ehr.list_order_notices($1::text, $2::integer, $3::timestamptz, $4::uuid, $5::integer)`;
 export const ORDER_NOTICES_READ_SQL = 'select ehr.mark_order_notices_read($1::uuid[], $2::bigint[]) as updated';
-export const ORDER_NOTICE_SEEN_SQL = `select ${NOTICE_COLUMNS}
+export const ORDER_NOTICE_SEEN_SQL = `select ${NOTICE_COLUMNS}, from_merged_record
   from ehr.mark_order_notice_seen($1::uuid)`;
+/**
+ * ID-8b (0173, Q9): 0173 makes the list and Seen again with one more column,
+ * from_merged_record (the card names the kept record for an order of a
+ * record merged into it). On a schema without 0173 (no
+ * identity.patient_record_ids, which the same file installs, as each staff
+ * transaction's opening statement finds) the same statements read false in
+ * its place, so this image runs on either schema.
+ */
+export function orderNoticeSql(sql: string, linked: boolean): string {
+  return linked ? sql : sql.replace(', from_merged_record', ', false as from_merged_record');
+}
 export const ORDER_NOTICE_SWEEP_SQL = 'select ehr.sweep_order_notices($1::integer) as swept';
 /** Notices (and then gap rows) the sweep removes at most each time. */
 export const ORDER_NOTICE_SWEEP_BATCH = 500;
@@ -78,6 +90,7 @@ interface NoticeRow {
   sex: string | null;
   date_of_birth: string | null;
   health_id_last4: string | null;
+  from_merged_record?: boolean | null;
   has_more?: boolean | null;
   resume_tier?: number | string | null;
   resume_at?: string | null;
@@ -113,6 +126,11 @@ export interface OrderNotice {
   order: { type: string; id: string; routeId: string | null; encounterId: string | null; display: string | null };
   patient: { patientId: string; fullName: string; sex: string | null; dateOfBirth: string | null;
     healthIdLast4: string | null } | null;
+  /**
+   * ID-8b (Q9): the order is of a record merged into the kept record the card names (a live link). False while
+   * access has ended, and for every other notice.
+   */
+  fromMergedRecord: boolean;
   accessEnded: boolean;
   message: string;
 }
@@ -172,7 +190,8 @@ export class OrderNoticesService {
     this.requireEnabled();
     const scope = cursorScope(context, query.state);
     const cursor = query.cursor === undefined ? undefined : decodeCursor(query.cursor, scope);
-    const rows = await this.run(context, async (client) => (await client.query<NoticeRow>(ORDER_NOTICES_LIST_SQL,
+    const rows = await this.run(context, async (client) => (await client.query<NoticeRow>(
+      orderNoticeSql(ORDER_NOTICES_LIST_SQL, patientRecordLink(client)),
       [query.state, cursor?.tier ?? null, cursor?.at ?? null, cursor?.id ?? null, query.limit ?? 20])).rows);
     const first = rows[0];
     const tier = first?.resume_tier === null || first?.resume_tier === undefined ? undefined : Number(first.resume_tier);
@@ -201,7 +220,8 @@ export class OrderNoticesService {
   async seen(context: DataAccessContext, noticeId: string): Promise<OrderNotice> {
     this.requireEnabled();
     const row = await this.run(context, async (client) => {
-      const found = (await client.query<NoticeRow>(ORDER_NOTICE_SEEN_SQL, [noticeId])).rows[0];
+      const found = (await client.query<NoticeRow>(orderNoticeSql(ORDER_NOTICE_SEEN_SQL, patientRecordLink(client)),
+        [noticeId])).rows[0];
       // The definer answers one row or refuses; no row is a fault, and nothing is kept.
       if (!found) throw new Error('ORDER_NOTICE_SEEN_UNANSWERED');
       return found;
@@ -254,6 +274,7 @@ export function noticeAnswer(row: NoticeRow): OrderNotice {
       encounterId: accessEnded ? null : row.encounter_id ?? null, display },
     patient: accessEnded ? null : { patientId: String(row.patient_id), fullName: String(row.full_name ?? ''),
       sex: row.sex ?? null, dateOfBirth: row.date_of_birth ?? null, healthIdLast4: row.health_id_last4 ?? null },
+    fromMergedRecord: !accessEnded && row.from_merged_record === true,
     accessEnded,
     message: noticeMessage(row.kind, display, count, accessEnded, row.seen_at !== null && row.seen_at !== undefined),
   };

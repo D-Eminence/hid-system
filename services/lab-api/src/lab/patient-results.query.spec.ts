@@ -9,12 +9,15 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The kogboogun fragment since Ola's call 4 for round 3: any accents, spaces or hyphens between any two letters, up to
 // three o's ("Kò gbó oògùn").
 const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
-// The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
-const STAFF_LAB_QUERY_SHA256 = 'b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039';
+// The text of PATIENT_LAB_QUERY at 34d69557 (sha256 b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039),
+// which the staff chat kept unchanged until ID-8b (0173) changed it on purpose: the chart's record ids
+// (identity.patient_record_ids, once, from the materialized `chart` CTE) in place of `r.patient_id=$1`, and each row's
+// `patientId` (for the audit row only) and `fromMergedRecord`. Nothing else in the text changed.
+const STAFF_LAB_QUERY_SHA256 = 'e5f688e7216e036a9e7b8c13cac27a8e97a9a272522ec9b115a495a23a247dc8';
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
-  it('keeps the staff query exactly as it was, with the correction reason', () => {
+  it('keeps the staff query exactly as ID-8b left it, with the correction reason', () => {
     expect(sha(STAFF_LAB_QUERY)).toBe(STAFF_LAB_QUERY_SHA256);
     expect(STAFF_LAB_QUERY).toContain("'correctionReason',v.correction_reason");
     expect(STAFF_LAB_QUERY).not.toContain(SENSITIVE_TEST_SQL_PATTERN);
@@ -809,5 +812,25 @@ describe("Ola's calls for round 2: one-letter typos and accents, made as ehr-api
         .map(form => word.slice(0, i) + form + word.slice(i + 1))));
     expect(names.length).toBeGreaterThan(900);
     expect(names.flatMap(name => [name, name.normalize('NFD')]).filter(name => !re.test(name))).toEqual([]);
+  });
+});
+
+describe('ID-8b (0173): the staff query reads the chart\'s linked records; the patient\'s own does not', () => {
+  it('calls identity.patient_record_ids once per statement, with the chart patient bound once', () => {
+    expect(STAFF_LAB_QUERY.split('identity.patient_record_ids(')).toHaveLength(2);
+    expect(STAFF_LAB_QUERY).toMatch(/^with chart as materialized \(select \(select identity\.patient_record_ids\(\$1::uuid\)\)::uuid\[\] as record_ids\)/);
+    expect(STAFF_LAB_QUERY.match(/\$1\b/g)).toHaveLength(1);
+    expect(STAFF_LAB_QUERY).toContain('where r.patient_id=any((select chart.record_ids from chart)::uuid[]) and r.id::text>$2');
+    expect(STAFF_LAB_QUERY).not.toMatch(/patient_id\s*=\s*\$1/);
+    // Each row: its own patient (for the audit row only) and whether it is a linked record's (the chart patient is first).
+    expect(STAFF_LAB_QUERY).toContain('r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord"');
+    // The joins still bind every table to the result's own patient, so a linked record's result is read whole.
+    expect(STAFF_LAB_QUERY).toContain('and v.patient_id=r.patient_id and v.facility_id=r.facility_id');
+    expect(STAFF_LAB_QUERY).toContain("'recordedFlag',v.abnormal_flag");
+  });
+
+  it('leaves the patient\'s own results (the portal) on the patient alone (Q3)', () => {
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('patient_record_ids');
+    expect(PATIENT_SELF_LAB_QUERY).toContain('where r.patient_id=$1 and r.id::text>$2');
   });
 });

@@ -3,6 +3,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { AuditService } from '../audit/audit.service';
 import { requestDigest } from '../common/idempotency';
+import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/patient-record-ids';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -71,6 +72,8 @@ interface ImportRow extends QueryResultRow {
   medication_text: string; strength_text: string | null; dose_text: string | null;
   frequency_text: string | null; historical_context: string | null; reviewed_by: string;
   row_version: string; created_at: Date; request_sha256?: string;
+  /** PATIENT_IMPORTS_QUERY only (ID-8b): the chart's record ids the statement read, the chart patient first. */
+  chart_record_ids?: string[] | null;
 }
 
 /**
@@ -216,12 +219,22 @@ export const WORK_LIST_QUERY_0133 = `with withdrawn as materialized (select x.wo
  * or null), $4 rows to read. Row-level security (pharmacy_imports_read, 0023)
  * applies as well; the facility filter matches the
  * pharmacy_imported_medication_patient_idx index. A cursor that is not one of
- * this patient's records here answers an empty page. Exported for the tests.
+ * this patient's records here answers an empty page. ID-8b (0173): the
+ * patient is the chart's, so the records are those of the chart's record ids
+ * (identity.patient_record_ids, called once, from the materialized `chart`
+ * CTE), in the page and in the cursor's lookup alike: an import of a record
+ * linked to the chart by a merge is listed, and a cursor that is one of them
+ * goes on from it. Each row also carries the ids the statement read
+ * (`chart_record_ids`, the chart patient first), which listImports keeps its
+ * rows to. Exported for the tests.
  */
-export const PATIENT_IMPORTS_QUERY = `select e.* from pharmacy.imported_medication_evidence e
-  where e.patient_id=$1 and e.facility_id=$2
+export const PATIENT_IMPORTS_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids)
+  select e.*, (select chart.record_ids from chart)::text[] as chart_record_ids
+  from pharmacy.imported_medication_evidence e
+  where e.patient_id=any((select chart.record_ids from chart)::uuid[]) and e.facility_id=$2
     and ($3::uuid is null or (e.created_at,e.id) < (select c.created_at,c.id
-      from pharmacy.imported_medication_evidence c where c.id=$3 and c.patient_id=$1 and c.facility_id=$2))
+      from pharmacy.imported_medication_evidence c
+      where c.id=$3 and c.patient_id=any((select chart.record_ids from chart)::uuid[]) and c.facility_id=$2))
   order by e.created_at desc,e.id desc limit $4`;
 
 const DISPENSING_SELECT = `select d.*,r.id::text as reversal_id,r.reversed_at
@@ -1307,6 +1320,9 @@ export class PharmacyService {
         'select * from pharmacy.imported_medication_evidence where id=$1', [id])).rows[0];
       if (!row) throw new DomainProblem(404, 'PHARMACY_IMPORT_NOT_FOUND',
         'Imported medication evidence was not found');
+      // ID-8b (F12, a known answer): authorized as the import's own patient. An import of a record merged into a chart
+      // (which listImports shows through the link) answers 403 here: that record's grants ended at the merge, and
+      // Identity needs a grant on the exact patient asked for.
       await this.authorize(row.patient_id, context, 'read_records');
       await this.audit.recordWithClient(client, context, 'pharmacy.import.read', {
         patientId: row.patient_id, resourceType: 'pharmacy-imported-medication-evidence', resourceId: row.id,
@@ -1321,20 +1337,28 @@ export class PharmacyService {
    * Identity `read_records` for this patient at this facility under the
    * request's purpose, checked before any read, so a refusal reads and audits
    * nothing. One audit row naming the patient, with ids and counts only.
+   * ID-8b: the patient's chart, its own records and those of a record linked
+   * to it by a merge (PATIENT_IMPORTS_QUERY); each item still names its own
+   * patient, and a page that reached a linked record adds viaMerge and the
+   * linked ids to the audit row. A row is kept only when its patient is the
+   * one asked for or one of the chart's record ids the statement read.
    */
   async listImports(context: DataAccessContext, query: ListImportedMedicationsQueryDto) {
     const limit = query.limit ?? IMPORT_PAGE_DEFAULT;
     await this.authorize(query.patientId, context, 'read_records');
     return this.database.withTransaction(context, async (client) => {
-      const rows = (await client.query<ImportRow>(PATIENT_IMPORTS_QUERY,
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
+      const rows = (await queryChartRecords<ImportRow>(client, PATIENT_IMPORTS_QUERY,
         [query.patientId, context.facilityId, query.cursor ?? null, limit + 1])).rows;
-      const page = rows.filter((row) => row.patient_id === query.patientId && row.facility_id === context.facilityId)
+      const page = rows.filter((row) => row.facility_id === context.facilityId && (row.patient_id === query.patientId
+        || (Array.isArray(row.chart_record_ids) && row.chart_record_ids.includes(row.patient_id))))
         .slice(0, limit);
       const nextCursor = rows.length > limit && page.length === limit ? page[page.length - 1]!.id : null;
       await this.audit.recordWithClient(client, context, 'pharmacy.import.list', {
         patientId: query.patientId, resourceType: 'pharmacy-imported-medication-evidence-collection',
         resourceId: query.patientId,
-      }, { returnedCount: page.length, importIds: page.map((row) => row.id), paged: Boolean(query.cursor) });
+      }, { returnedCount: page.length, importIds: page.map((row) => row.id), paged: Boolean(query.cursor),
+        ...mergedReadDetails(page.map((row) => row.patient_id), query.patientId) });
       return { items: page.map((row) => this.projectImport(row)), nextCursor };
     });
   }

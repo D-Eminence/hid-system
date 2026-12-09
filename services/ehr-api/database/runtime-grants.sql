@@ -2322,3 +2322,57 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
+
+-- Merge requests and the review list (0172, ID-8a; owner decision Q127 A of
+-- 19 November 2026; design note on hid-system#258, 27 November 2026), exactly
+-- as 0172 grants them: the request, the list, the read, the refusal and the
+-- cancel to the Identity runtime alone (as 0145 grants Identity's unknown
+-- patient commands); no privilege for any runtime on identity.patient_merges
+-- (row-level security on, no policy: only those five functions, as its
+-- owner, use it) or on the six helpers they run as the owner. ID-8b (0173)
+-- adds the approve and undo grants when it is built.
+grant execute on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text) to hid_identity_runtime;
+revoke all on function identity.request_patient_merge(uuid, text, text, text, text),
+  identity.list_patient_merges(text, text, integer, timestamp with time zone, uuid),
+  identity.read_patient_merge(uuid),
+  identity.refuse_patient_merge(uuid, bigint, text, text, text),
+  identity.cancel_patient_merge(uuid, bigint, text, text),
+  identity.patient_merge_actor(),
+  identity.patient_merge_audit(record, text, text, uuid, uuid, text, jsonb),
+  identity.patient_merge_source_state(uuid, uuid),
+  identity.patient_merge_target(text, uuid, uuid, uuid),
+  identity.patient_merge_items(uuid[], uuid),
+  identity.patient_merge_refusal(text, text, uuid, uuid, uuid) from public;
+revoke all on identity.patient_merges from public;
+
+-- Merge by link (0173, ID-8b; owner's decision of 1 December 2026, "link
+-- with Ola's condition"; design note on hid-system#258, 1 December 2026),
+-- exactly as 0173 grants them: the chart's records,
+-- identity.patient_record_ids (the patient and its live merged sources when
+-- the session may read the patient), to the EHR, Lab, Pharmacy and Identity
+-- runtimes and the schema test runtime; approve and undo to the Identity
+-- runtime alone; nothing to PUBLIC. The two owner readers
+-- (identity.record_merge_source_held, owned by platform.legal_holds' owner,
+-- and identity.record_merge_target_deletion_pending, owned by
+-- identity.patient_account_deletion_requests' owner) are executed by 0173's
+-- functions' owner alone, which 0173 grants; no runtime holds them. The
+-- replaced consent gate, 0145's three unknown-record functions, 0138's
+-- access log and 0133's two own-work tests (identity.lab_work_patient_allows
+-- and identity.pharmacy_work_patient_allows, which 0173 replaces for Q10 A)
+-- keep their grants above, and so do 0168's ehr.list_order_notices and
+-- ehr.mark_order_notice_seen, which 0173 makes again with one more column
+-- (L10) and their EXECUTE as before. Its two marker policies (lab.work_items,
+-- ehr.record_versions) grant nothing.
+grant execute on function identity.patient_record_ids(uuid)
+  to hid_ehr_runtime, hid_lab_runtime, hid_pharmacy_runtime, hid_identity_runtime, hid_schema_test_runtime;
+grant execute on function identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text) to hid_identity_runtime;
+revoke all on function identity.patient_record_ids(uuid),
+  identity.approve_patient_merge(uuid, bigint, text, text),
+  identity.undo_patient_merge(uuid, bigint, text, text, text),
+  identity.record_merge_source_held(uuid),
+  identity.record_merge_target_deletion_pending(uuid) from public;

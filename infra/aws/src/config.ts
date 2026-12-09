@@ -75,6 +75,22 @@ export interface HidEnvironmentConfig {
   // start while its table or grants are missing, and the deploy rolls back. To
   // roll back the feature, synthesize false again.
   readonly staffOpenPatientEnabled: boolean;
+  // Off unless HID_PATIENT_MERGE_REQUESTS_ENABLED=true at synth time:
+  // identity-api then serves the merge requests and the review list (ID-8a,
+  // 0172). Synthesize true only once 0172 and its grants are applied:
+  // identity-api refuses to start while the runtime cannot execute 0172's five
+  // functions, and the deploy rolls back. To roll back the feature, synthesize
+  // false again (the routes then answer 404).
+  readonly patientMergeRequestsEnabled: boolean;
+  // Off unless HID_PATIENT_MERGE_APPROVE_ENABLED=true at synth time:
+  // identity-api then carries out approve and undo of a merge request (ID-8b,
+  // 0173: a link, undone within 30 days). Synthesize true last, only once
+  // 0173, the reads that follow the link and both suites are green:
+  // identity-api refuses to start while the runtime cannot execute 0173's
+  // approve or undo, and the deploy rolls back. It does nothing while
+  // patientMergeRequestsEnabled is false. To roll back, synthesize false again
+  // (approve and undo then answer 503 MERGE_UNAVAILABLE).
+  readonly patientMergeApproveEnabled: boolean;
 }
 
 interface ProfileValues {
@@ -199,6 +215,10 @@ export interface EnvironmentSettings {
   staffFacilitySelectionMode?: string | undefined;
   /** HID_STAFF_OPEN_PATIENT_ENABLED: true or false (default false). SX-8, Release B. */
   staffOpenPatientEnabled?: string | undefined;
+  /** HID_PATIENT_MERGE_REQUESTS_ENABLED: true or false (default false). ID-8a, 0172. */
+  patientMergeRequestsEnabled?: string | undefined;
+  /** HID_PATIENT_MERGE_APPROVE_ENABLED: true or false (default false). ID-8b, 0173. */
+  patientMergeApproveEnabled?: string | undefined;
 }
 
 /**
@@ -212,6 +232,8 @@ export const environmentSettingVariables = {
   prescriptionDispensingDetailsEnabled: 'HID_PRESCRIPTION_DISPENSING_DETAILS_ENABLED',
   staffFacilitySelectionMode: 'HID_STAFF_FACILITY_SELECTION_MODE',
   staffOpenPatientEnabled: 'HID_STAFF_OPEN_PATIENT_ENABLED',
+  patientMergeRequestsEnabled: 'HID_PATIENT_MERGE_REQUESTS_ENABLED',
+  patientMergeApproveEnabled: 'HID_PATIENT_MERGE_APPROVE_ENABLED',
 } as const satisfies Record<keyof EnvironmentSettings, string>;
 
 type EnvironmentSettingName = keyof typeof environmentSettingVariables;
@@ -250,6 +272,8 @@ export function environmentConfig(
     prescriptionDispensingDetailsEnabled: prescriptionDispensingDetailsEnabledValue,
     staffFacilitySelectionMode: staffFacilitySelectionModeValue,
     staffOpenPatientEnabled: staffOpenPatientEnabledValue,
+    patientMergeRequestsEnabled: patientMergeRequestsEnabledValue,
+    patientMergeApproveEnabled: patientMergeApproveEnabledValue,
   } = settings;
   const selected = value ?? 'development';
   if (!environmentNames.includes(selected as EnvironmentName)) {
@@ -287,6 +311,14 @@ export function environmentConfig(
   if (!['true', 'false'].includes(staffOpenPatientEnabledInput)) {
     throw new Error('HID_STAFF_OPEN_PATIENT_ENABLED must be true or false when supplied');
   }
+  const patientMergeRequestsEnabledInput = patientMergeRequestsEnabledValue ?? 'false';
+  if (!['true', 'false'].includes(patientMergeRequestsEnabledInput)) {
+    throw new Error('HID_PATIENT_MERGE_REQUESTS_ENABLED must be true or false when supplied');
+  }
+  const patientMergeApproveEnabledInput = patientMergeApproveEnabledValue ?? 'false';
+  if (!['true', 'false'].includes(patientMergeApproveEnabledInput)) {
+    throw new Error('HID_PATIENT_MERGE_APPROVE_ENABLED must be true or false when supplied');
+  }
   return {
     ...environmentIdentity[name], ...profiles[profile],
     ...(stagingMode ? { stagingMode } : {}),
@@ -295,6 +327,8 @@ export function environmentConfig(
     prescriptionDispensingDetailsEnabled: prescriptionDispensingDetailsEnabledInput === 'true',
     staffFacilitySelectionMode: staffFacilitySelectionMode as StaffFacilitySelectionMode,
     staffOpenPatientEnabled: staffOpenPatientEnabledInput === 'true',
+    patientMergeRequestsEnabled: patientMergeRequestsEnabledInput === 'true',
+    patientMergeApproveEnabled: patientMergeApproveEnabledInput === 'true',
   };
 }
 

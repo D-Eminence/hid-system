@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0169",
-    "count": 170,
+    "last": "0173",
+    "count": 172,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -777,6 +777,14 @@
       {
         "name": "0169_lab_request_groups.sql",
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
+      },
+      {
+        "name": "0172_patient_merge_requests.sql",
+        "sha256": "f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197"
+      },
+      {
+        "name": "0173_patient_merge_link.sql",
+        "sha256": "6cba60a1aeef73610adbb3d140f6b370457a919e9ac3743441ade4e54759170f"
       }
     ]
   },

@@ -7,15 +7,27 @@ import { DatabaseService } from '../database/database.service';
 import { DomainProblem } from '../common/problem';
 import { requireRequestContext } from '../common/request-context';
 import type { HidRequest } from '../common/request-context';
+import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/patient-record-ids';
 
-// Staff chat: every released current version, with the correction reason.
-export const STAFF_LAB_QUERY = `select r.id, r.current_version::text||':'||rel.id::text version,t.name title,
+/*
+ * Staff chat and the chart's recent results: every released current version,
+ * with the correction reason. ID-8b (0173): the chart patient's results and,
+ * while a merge links a record to it, that record's too (the chart's record
+ * ids, identity.patient_record_ids, called once, from the materialized `chart`
+ * CTE; lab.context_allows still decides every row). Each row answers
+ * `fromMergedRecord` (its patient is not the chart's) and, for the audit row
+ * only, `patientId`; readStaff answers neither patientId nor any other id of
+ * the linked record. $1 the chart patient, $2 the cursor.
+ */
+export const STAFF_LAB_QUERY = `with chart as materialized (select ${chartRecordIds(1)} as record_ids)
+ select r.id, r.current_version::text||':'||rel.id::text version,t.name title,
  rel.released_at as "recordedAt",s.collected_at as "effectiveAt",
  jsonb_build_object('test',t.name,'codeSystem',t.code_system,'code',t.code,
  'specimen',s.specimen_type,'resultType',v.result_type,'numericValue',v.numeric_value::text,
  'textValue',v.text_value,'unit',v.unit,'referenceRange',v.reference_range,'recordedFlag',v.abnormal_flag,
  'revisionKind',v.revision_kind,'correctionReason',v.correction_reason,
- 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'verification','exact-version manually verified and released') fields
+ 'collectedAt',s.collected_at,'releasedAt',rel.released_at,'verification','exact-version manually verified and released') fields,
+ r.patient_id::text as "patientId",r.patient_id<>(select chart.record_ids[1] from chart) as "fromMergedRecord"
  from lab.results r join lab.result_revisions v on v.result_id=r.id and v.version=r.current_version
  and v.patient_id=r.patient_id and v.facility_id=r.facility_id
  join lab.result_releases rel on rel.result_id=r.id and rel.result_version=r.current_version
@@ -25,9 +37,13 @@ export const STAFF_LAB_QUERY = `select r.id, r.current_version::text||':'||rel.i
  join lab.test_executions e on e.id=r.execution_id and e.patient_id=r.patient_id and e.facility_id=r.facility_id
  join lab.work_item_requested_tests t on t.id=e.requested_test_id and t.patient_id=r.patient_id and t.facility_id=r.facility_id
  join lab.specimens s on s.id=e.specimen_id and s.patient_id=r.patient_id and s.facility_id=r.facility_id
- where r.patient_id=$1 and r.id::text>$2 and not exists(select 1 from lab.result_invalidations i
+ where r.patient_id=any((select chart.record_ids from chart)::uuid[]) and r.id::text>$2 and not exists(select 1 from lab.result_invalidations i
  where i.result_id=r.id and i.result_version=r.current_version and i.patient_id=r.patient_id)
  order by r.id::text limit 201`;
+
+/** A row of STAFF_LAB_QUERY; `patientId` is read for the audit row and never answered. */
+interface StaffLabRow { id:string; version:string; title:string; recordedAt:string; effectiveAt:string|null;
+  fields:Record<string,unknown>; patientId:string; fromMergedRecord:boolean }
 
 /*
  * Sensitive tests (S4), left out of the patient's own chat until a clinician
@@ -451,12 +467,16 @@ export class PatientResultsService {
     if(!decision.allowed||decision.breakGlass||decision.patientId!==patientId||decision.facilityId!==context.facilityId
       ||decision.membershipId!==context.membershipId) throw new DomainProblem(403,'PATIENT_ACCESS_DENIED','Patient access is not authorized');
     return this.database.withTransaction(context,async client=>{
-      const rows=(await client.query(STAFF_LAB_QUERY,[patientId,cursor])).rows;
-      const records=rows.slice(0,200);
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone.
+      const rows=(await queryChartRecords<StaffLabRow>(client,STAFF_LAB_QUERY,[patientId,cursor])).rows;
+      const page=rows.slice(0,200);
+      const records=page.map(({patientId:_rowPatientId,...record})=>({...record,fromMergedRecord:record.fromMergedRecord===true}));
+      // A read that reached a linked record keeps its action under the chart patient, with viaMerge and the linked ids.
       await this.audit.recordWithClient(client,{correlationId:request.correlationId,actorType:'staff',actorSubject:context.actor.subject,
         actorAccountId:context.actor.accountId,actorMembershipId:context.membershipId,facilityId:context.facilityId,
         organizationId:context.actor.facility?.organizationId,patientId,action:'lab.staff.chat.released-results.read',
-        resourceType:'released-result-collection',outcome:'success',purposeOfUse:'direct-care',details:{recordCount:records.length}});
+        resourceType:'released-result-collection',outcome:'success',purposeOfUse:'direct-care',
+        details:{recordCount:records.length,...mergedReadDetails(page.map(row=>row.patientId),patientId)}});
       return {records,nextCursor:rows.length>200?records.at(-1)!.id:null};
     });
   }

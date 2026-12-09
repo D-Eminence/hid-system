@@ -6,6 +6,7 @@ import type { ActorContext, DataAccessContext, FacilityAssignment } from '../com
 import { resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
+import { MERGED_RECORDS_SQL, PATIENT_RECORD_IDS_PRESENT_SQL } from '../identity/merged-records';
 import { OPEN_PATIENT_CARD_SQL, OPEN_PATIENT_READ_SQL, OPEN_PATIENT_TARGET_SQL, OpenPatientService } from './open-patient.service';
 
 // SX-8 (0140): how Identity sets, clears and restores the open patient. The
@@ -50,6 +51,9 @@ function harness(options: {
   card?: Record<string, unknown>[] | Error;
   cleared?: { patient_id: string }[] | Error;
   audit?: Error;
+  /** ID-8b (0173): whether identity.patient_record_ids exists, and what the merged count read answers. */
+  helper?: boolean;
+  merged?: number | Error;
 } = {}) {
   const statements: { sql: string; values: unknown[] }[] = [];
   const client = {
@@ -68,6 +72,13 @@ function harness(options: {
         if (options.cleared instanceof Error) throw options.cleared;
         const cleared = options.cleared ?? [{ patient_id: patientId }];
         return { rows: cleared, rowCount: cleared.length };
+      }
+      if (sql.includes("to_regprocedure('identity.patient_record_ids(uuid)')")) {
+        return { rows: [{ present: options.helper ?? false }], rowCount: 1 };
+      }
+      if (sql.includes('identity.patient_record_ids($1::uuid)')) {
+        if (options.merged instanceof Error) throw options.merged;
+        return { rows: [{ merged_count: options.merged ?? 0 }], rowCount: 1 };
       }
       if (/from identity\.patients/.test(sql)) {
         if (options.card instanceof Error) throw options.card;
@@ -361,7 +372,7 @@ describe('OpenPatientService (SX-8, 0140)', () => {
         const answer = await service.restore(actor(), request);
         expect(answer).toEqual({ state: 'restored', patientId, purpose: 'emergency', expiresAt: keptUntil.toISOString(),
           card: { fullName: 'Amaka Okafor', sex: 'female', dateOfBirth: '1990-05-01', healthIdLast4: 'AA22',
-            ninStatus: 'verified' } });
+            ninStatus: 'verified', mergedRecords: { included: false, count: 0 } } });
         expect(identity.precheck).toHaveBeenCalledWith(patientId, 'read_records', 'emergency', expect.any(Object));
         // Both the check and the card read run as the member at the reported facility with the stored purpose.
         expect(contexts).toHaveLength(2);
@@ -381,8 +392,51 @@ describe('OpenPatientService (SX-8, 0140)', () => {
         // Exactly these fields: no full Health ID, no matchRef, no NIN.
         expect(Object.keys(answer!).sort()).toEqual(['card', 'expiresAt', 'patientId', 'purpose', 'state']);
         expect(Object.keys((answer as { card: object }).card).sort())
-          .toEqual(['dateOfBirth', 'fullName', 'healthIdLast4', 'ninStatus', 'sex']);
+          .toEqual(['dateOfBirth', 'fullName', 'healthIdLast4', 'mergedRecords', 'ninStatus', 'sex']);
       });
+
+    describe('ID-8b (0173): the card says whether the chart includes merged records', () => {
+      it('before 0173 (no helper): nothing merged in, and only the presence is asked after the card', async () => {
+        const { service, statements } = harness({ read: [stored()], helper: false });
+        await expect(service.restore(actor(), request)).resolves.toMatchObject({ state: 'restored',
+          card: { mergedRecords: { included: false, count: 0 } } });
+        expect(statements.slice(1).map(({ sql }) => sql)).toEqual([normalized(OPEN_PATIENT_CARD_SQL),
+          normalized(PATIENT_RECORD_IDS_PRESENT_SQL)]);
+      });
+
+      it('with 0173: the count of live sources the session may read with the chart, read after the card as the member',
+        async () => {
+          const { service, statements, contexts } = harness({ read: [stored({ purpose: 'emergency' })], helper: true,
+            merged: 2 });
+          const answer = await service.restore(actor(), request);
+          expect(answer).toMatchObject({ state: 'restored', card: { mergedRecords: { included: true, count: 2 } } });
+          expect(statements.slice(1)).toEqual([{ sql: normalized(OPEN_PATIENT_CARD_SQL), values: [patientId] },
+            { sql: normalized(PATIENT_RECORD_IDS_PRESENT_SQL), values: [] },
+            { sql: normalized(MERGED_RECORDS_SQL), values: [patientId] }]);
+          // One transaction for the card and the count, as the member with the stored purpose.
+          expect(contexts.map((context) => context.purposeOfUse)).toEqual(['emergency', 'emergency']);
+          // The card carries a count only, never a merged record's id.
+          expect(JSON.stringify(answer)).not.toMatch(/f1405000-0000-4000-8000-00000000000[2-9]/);
+        });
+
+      it('none merged in: included false, count 0', async () => {
+        const { service } = harness({ read: [stored()], helper: true, merged: 0 });
+        await expect(service.restore(actor(), request)).resolves.toMatchObject({
+          card: { mergedRecords: { included: false, count: 0 } } });
+      });
+
+      it('no card (the gate refused or the patient is not active): the count is never read', async () => {
+        const { service, statements } = harness({ read: [stored()], helper: true, merged: 1, card: [] });
+        await expect(service.restore(actor(), request)).resolves.toEqual({ state: 'ended' });
+        expect(statements.some(({ sql }) => sql.includes('patient_record_ids'))).toBe(false);
+      });
+
+      it('a failed count read answers unavailable with no card, never a card that hides merged records', async () => {
+        const { service } = harness({ read: [stored()], helper: true, merged: new Error('permission denied') });
+        await expect(service.restore(actor(), request)).resolves.toEqual({ state: 'unavailable' });
+        expect(logs()).toContainEqual({ event: 'auth.open_patient.unavailable', operation: 'check' });
+      });
+    });
 
     it('a card with no checked NIN says not_verified', async () => {
       const { service } = harness({ read: [stored()], card: [{ full_name: 'Bola Ade', sex: null, date_of_birth: null,

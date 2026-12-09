@@ -228,7 +228,10 @@ begin
   -- Billing's 0162 adds its acceptance hook,
   -- commercial.hook_pharmacy_acceptance(), which reads only the accepted
   -- prescription's quantity and unit to price its bill line (its suite,
-  -- patient-billing, case 8), as 0154's 1d accepts it.
+  -- patient-billing, case 8), as 0154's 1d accepts it. ID-8b's 0173 adds
+  -- identity.approve_patient_merge: it reads a prescription's maker for the
+  -- source's own pharmacy claims only under 0145's marker, and only the
+  -- Identity runtime may run it (own-facility-pharmacy-lab-work, case 8).
   perform pg_temp.expect('1g no 0148 body names ehr.prescriptions or the sends table; 0133''s S7 list (with 0154''s readers)',
     (select count(*) from pg_proc proc
       where proc.oid in ('pharmacy.work_item_changes_after_dispensing(uuid[])'::regprocedure,
@@ -242,6 +245,8 @@ begin
     || 'ehr.mark_order_notice_seen(uuid) '
     || 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
     || 'character) ehr.send_prescription_to_own_pharmacy(uuid,bigint) ehr.withdraw_own_pharmacy_send(uuid) '
+    || case when to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)') is not null
+            then 'identity.approve_patient_merge(uuid,bigint,text,text) ' else '' end
     || 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text) '
     || 'identity.demo_story_install(text) pharmacy.open_refill_work_items() pharmacy.validate_dispensing() '
     || 'pharmacy.validate_work_item() pharmacy.validate_work_item_acceptance() pharmacy.work_item_refills(uuid[])');

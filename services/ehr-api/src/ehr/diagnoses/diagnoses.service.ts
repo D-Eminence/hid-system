@@ -3,9 +3,15 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../../common/problem';
 import type { DataAccessContext } from '../../common/request-context';
 import { decodeTimelineCursor, requestDigest, timelineCursorSql, timelinePage } from '../shared/clinical-context';
-import { type CreateDiagnosisInput, TimelineQueryDto, UpdateDiagnosisDto } from '../shared/clinical.dto';
+import {
+  type CreateDiagnosisInput, DiagnosisVerificationStatus, TimelineQueryDto, UpdateDiagnosisDto,
+} from '../shared/clinical.dto';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
 import { NAME_ONLY_CODES_OFF, NameOnlyCodes } from '../shared/name-only-codes';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
+import {
+  beginMergedRecordCorrection, correctionRecordPatient, isChartPatient, mergedCorrectionDetails,
+} from '../shared/merged-record-correction';
 
 export interface DiagnosisRow extends QueryResultRow {
   id: string;
@@ -60,6 +66,31 @@ const COLUMNS = `
   verification_status as "verificationStatus", onset_at as "onsetAt", abatement_at as "abatementAt",
   notes, row_version as "rowVersion", created_at as "createdAt", updated_at as "updatedAt"`;
 
+/**
+ * One visit's diagnoses, newest first ($1 visit, $2 the chart patient, $3
+ * facility, $4/$5 the cursor, $6 limit). ID-8b: the visit may be one of a
+ * record linked to the chart by a merge (each row's patientId says whose).
+ */
+export const DIAGNOSIS_LIST_SQL = `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.diagnoses
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+
+/** One diagnosis as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+export const DIAGNOSIS_READ_SQL = `select ${COLUMNS} from ehr.diagnoses
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
+
+/**
+ * ID-8b, Q1: whether an update is the named correction "mark a diagnosis
+ * entered in error" (its verification status, nothing else changed): the only
+ * update that may reach a diagnosis of a record linked to the chart by a merge
+ * (shared/merged-record-correction.ts).
+ */
+export function isDiagnosisCorrection(input: UpdateDiagnosisDto): boolean {
+  return input.verificationStatus === DiagnosisVerificationStatus.EnteredInError && input.clinicalStatus === undefined
+    && input.abatementAt === undefined && input.notes === undefined;
+}
+
 @Injectable()
 export class DiagnosesService {
   private readonly logger = new Logger(DiagnosesService.name);
@@ -75,16 +106,13 @@ export class DiagnosesService {
       { action: 'ehr.diagnosis.list', resourceType: 'diagnosis', resourceId: encounterId },
       async (client) => {
         const result = await client.query<DiagnosisRow & { cursorAt: string }>(
-          `select ${COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.diagnoses
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, DIAGNOSIS_LIST_SQL),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
-        return { value: page, details: { resultCount: page.items.length } };
+        return { value: page, details: { resultCount: page.items.length, ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
   }
 
@@ -92,8 +120,11 @@ export class DiagnosesService {
     return this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.diagnosis.read', resourceType: 'diagnosis', resourceId: diagnosisId },
-      async (client) => ({ value: this.single(await this.find(client, context, patientId, encounterId, diagnosisId)) }),
-      (client) => this.repository.exists(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId),
+      async (client) => {
+        const row = this.single(await this.find(client, context, patientId, encounterId, diagnosisId));
+        return { value: row, details: mergedReadDetails([row], patientId) };
+      },
+      (client) => this.repository.existsForRead(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId),
     );
   }
 
@@ -237,11 +268,28 @@ export class DiagnosesService {
       && input.abatementAt === undefined && input.notes === undefined) {
       throw new DomainProblem(400, 'EMPTY_UPDATE', 'At least one clinical field must be supplied');
     }
+    // ID-8b, Q1: only "entered in error" may reach a linked record's diagnosis. Any other update looks on the
+    // chart patient alone, as before, so a linked record's diagnosis answers 404 to it.
+    const correction = isDiagnosisCorrection(input);
     return this.repository.run(
       context, patientId, 'write_records',
       { action: 'ehr.diagnosis.update', resourceType: 'diagnosis', resourceId: diagnosisId },
       async (client) => {
-        await this.lock(client, context, patientId, encounterId, diagnosisId);
+        // The row's own patient: the chart patient's, or for the named correction possibly a linked record's.
+        const recordPatientId = correction
+          ? this.recordPatient(await correctionRecordPatient(client, 'diagnoses', diagnosisId, patientId,
+            context.facilityId, encounterId))
+          : patientId;
+        // "Entered in error" on a linked record's diagnosis: 0173's gate lets this transaction write that record
+        // (nothing for the chart patient's own row). Before the lock, where the row policy for updates applies.
+        if (correction) await beginMergedRecordCorrection(client, recordPatientId, patientId);
+        const current = await this.lock(client, context, recordPatientId, encounterId, diagnosisId);
+        // A linked record's diagnosis takes the named change itself, never the same status again.
+        if (!isChartPatient(recordPatientId, patientId)
+          && current.verificationStatus === DiagnosisVerificationStatus.EnteredInError) {
+          throw new DomainProblem(409, 'DIAGNOSIS_ALREADY_ENTERED_IN_ERROR',
+            'This diagnosis is already marked as entered in error.');
+        }
         await this.repository.setChangeReason(client, input.changeReason);
         const result = await client.query<DiagnosisRow>(
           `update ehr.diagnoses set
@@ -253,23 +301,24 @@ export class DiagnosesService {
            returning ${COLUMNS}`,
           [
             input.clinicalStatus ?? null, input.verificationStatus ?? null, input.abatementAt ?? null,
-            input.notes ?? null, diagnosisId, encounterId, patientId, context.facilityId, input.expectedRowVersion,
+            input.notes ?? null, diagnosisId, encounterId, recordPatientId, context.facilityId, input.expectedRowVersion,
           ],
         );
         const row = result.rows[0];
         if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'Diagnosis changed since it was loaded');
-        return { value: row, resourceId: diagnosisId, details: { rowVersion: row.rowVersion } };
+        return { value: row, resourceId: diagnosisId,
+          details: { rowVersion: row.rowVersion, ...mergedCorrectionDetails(recordPatientId, patientId) } };
       },
-      (client) => this.repository.exists(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId),
+      (client) => (correction
+        ? this.repository.existsForRead(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId)
+        : this.repository.exists(client, 'diagnoses', diagnosisId, patientId, context.facilityId, encounterId)),
     );
   }
 
+  /** The read route's lookup (get): ID-8b, a linked record's diagnosis too. Never for a write. */
   private async find(client: PoolClient, context: DataAccessContext, patientId: string, encounterId: string, id: string) {
-    const result = await client.query<DiagnosisRow>(
-      `select ${COLUMNS} from ehr.diagnoses
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [id, encounterId, patientId, context.facilityId],
-    );
+    const result = await client.query<DiagnosisRow>(chartRecordSql(client, DIAGNOSIS_READ_SQL),
+      [id, encounterId, patientId, context.facilityId]);
     return result.rows[0];
   }
 
@@ -293,6 +342,12 @@ export class DiagnosesService {
   private single(row: DiagnosisRow | undefined): DiagnosisRow {
     if (!row) throw new DomainProblem(404, 'DIAGNOSIS_NOT_FOUND', 'Diagnosis was not found');
     return row;
+  }
+
+  /** The patient of the row a named correction found (ID-8b, Q1); 404 as for any diagnosis not found. */
+  private recordPatient(recordPatientId: string | undefined): string {
+    if (recordPatientId === undefined) throw new DomainProblem(404, 'DIAGNOSIS_NOT_FOUND', 'Diagnosis was not found');
+    return recordPatientId;
   }
 }
 

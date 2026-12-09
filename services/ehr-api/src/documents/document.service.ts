@@ -6,6 +6,7 @@ import { DomainProblem } from '../common/problem';
 import { offlineAuditDetails, type DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityApiService } from '../integrations/identity-api.service';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../ehr/shared/patient-record-ids';
 import type { StorageProvider } from '../storage/storage.types';
 import { STORAGE_PROVIDER } from '../storage/storage.types';
 import type { CreateDocumentUploadDto } from './dto/create-document-upload.dto';
@@ -28,6 +29,26 @@ export const FULL_DOCUMENT_READ = 'ehr.document.read';
 export const OWN_DOCUMENT_READ = 'ehr.document.read-own';
 export const FULL_OCR_READ = 'ocr.job.read';
 export const OWN_OCR_READ = 'ocr.job.read-own';
+
+/**
+ * One visit's documents, newest first ($1 the chart patient, $2 visit, $3
+ * facility, $4 the uploading account or null). ehr.documents_effective
+ * counts only scans bound to the document's version and SHA-256, as download
+ * and OCR do. ID-8b: the visit may be one of a record linked to the chart by
+ * a merge (each row's patientId says whose). Downloading such a document
+ * still authorizes the document's own patient (createDownload), which is the
+ * linked record: that answers 403 once its grants ended at the merge.
+ */
+export const DOCUMENT_LIST_SQL = `select document.id::text as "id", document.patient_id::text as "patientId",
+                document.encounter_id::text as "encounterId", document.original_file_name as "fileName",
+                coalesce(document.detected_media_type, document.declared_media_type) as "mediaType",
+                document.size_bytes::text as "sizeBytes", document.status,
+                document.scan_status as "scanStatus", document.row_version::text as "version",
+                document.created_at as "createdAt"
+           from ehr.documents_effective document
+          where document.patient_id = any(${chartRecordIds(1)}) and document.encounter_id=$2 and document.facility_id=$3
+            and ($4::uuid is null or document.created_by=$4::uuid)
+          order by document.created_at desc,document.id desc`;
 
 function ownUploadsOnly(context: DataAccessContext, fullRead: string): boolean {
   return !(context.actor.permissions ?? []).includes(fullRead);
@@ -204,22 +225,11 @@ export class DocumentService {
       // Q112 A: without ehr.document.read (the front desk's
       // ehr.document.read-own), only the documents this login uploaded here.
       const uploadedBy = ownUploadsOnly(context, FULL_DOCUMENT_READ) ? context.actor.accountId : null;
-      const result = await client.query(
-        `select document.id::text as "id", document.patient_id::text as "patientId",
-                document.encounter_id::text as "encounterId", document.original_file_name as "fileName",
-                coalesce(document.detected_media_type, document.declared_media_type) as "mediaType",
-                document.size_bytes::text as "sizeBytes", document.status,
-                document.scan_status as "scanStatus", document.row_version::text as "version",
-                document.created_at as "createdAt"
-           from ehr.documents_effective document
-          where document.patient_id=$1 and document.encounter_id=$2 and document.facility_id=$3
-            and ($4::uuid is null or document.created_by=$4::uuid)
-          order by document.created_at desc,document.id desc`,
-        [patientId, encounterId, context.facilityId, uploadedBy],
-      );
-      await this.audit.recordWithClient(client, this.auditEvent(
-        context, 'ehr.document.list', 'success', patientId, encounterId,
-      ));
+      const result = await client.query<{ patientId: string }>(chartRecordSql(client, DOCUMENT_LIST_SQL),
+        [patientId, encounterId, context.facilityId, uploadedBy]);
+      const event = this.auditEvent(context, 'ehr.document.list', 'success', patientId, encounterId);
+      await this.audit.recordWithClient(client, { ...event,
+        details: { ...event.details, ...mergedReadDetails(result.rows, patientId) } });
       return { items: result.rows };
     });
   }

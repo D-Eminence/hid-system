@@ -20,7 +20,7 @@ import { ListOrderNoticesQueryDto, MarkOrderNoticesReadDto } from './order-notic
 import { OrderNoticesModule } from './order-notices.module';
 import {
   ORDER_NOTICE_SEEN_SQL, ORDER_NOTICE_SUMMARY_SQL, ORDER_NOTICE_SWEEP_SQL, ORDER_NOTICES_LIST_SQL, ORDER_NOTICES_READ_SQL,
-  OrderNoticeSweeper, OrderNoticesService, OrderNoticesSwitch, noticeMessage, translate,
+  OrderNoticeSweeper, OrderNoticesService, OrderNoticesSwitch, noticeMessage, orderNoticeSql, translate,
 } from './order-notices.service';
 
 // ORD-11 (0168): the ordering doctor's notices. Who sees what, the order
@@ -263,7 +263,24 @@ describe('ORD-11 GET list', () => {
       needsSeen: false, seenAt: null,
       order: { type: 'lab_request', id: orderId, routeId: null, encounterId, display: 'Synthetic blood count' },
       patient: { patientId, fullName: 'Ada Notice', sex: 'female', dateOfBirth: '1984-04-04', healthIdLast4: 'A2B3' },
-      accessEnded: false, message: '3 results ready: Synthetic blood count.' }] });
+      fromMergedRecord: false, accessEnded: false, message: '3 results ready: Synthetic blood count.' }] });
+  });
+
+  it('ID-8b (Q9): an order of a record merged into the kept record the card names says so; never while access ended', async () => {
+    const { service } = harness([row({ from_merged_record: true }),
+      row({ notice_id: noticeB, from_merged_record: true, access_ended: true, patient_id: null, full_name: null, sex: null,
+        date_of_birth: null, health_id_last4: null, encounter_id: null, display: null })]);
+    const page = await service.list(context, listQuery({ state: 'all' }));
+    expect(page.items.map((item) => [item.fromMergedRecord, item.accessEnded, item.patient?.patientId ?? null]))
+      .toEqual([[true, false, patientId], [false, true, null]]);
+  });
+
+  it('ID-8b (Q9): on a schema without 0173 the list and Seen read false for from_merged_record', () => {
+    expect(orderNoticeSql(ORDER_NOTICES_LIST_SQL, true)).toBe(ORDER_NOTICES_LIST_SQL);
+    expect(ORDER_NOTICES_LIST_SQL).toContain(', from_merged_record, has_more');
+    expect(orderNoticeSql(ORDER_NOTICES_LIST_SQL, false)).toContain(', false as from_merged_record, has_more');
+    expect(orderNoticeSql(ORDER_NOTICE_SEEN_SQL, false)).toMatch(/, false as from_merged_record\n  from ehr\.mark_order_notice_seen/);
+    expect(orderNoticeSql(ORDER_NOTICE_SEEN_SQL, false)).not.toMatch(/[^ ]from_merged_record/);
   });
 
   it('keeps the database\'s order (critical not Seen first); the next page starts where this one was cut', async () => {

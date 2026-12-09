@@ -13,6 +13,7 @@ import { IDENTITY_PROVIDER } from './identity.types';
 import { RecordAccessNoticeService } from './record-access-notice.service';
 import { ninStatusOf } from './nin-status';
 import { PatientLookupMissService, patientNotFound } from './patient-lookup-miss.service';
+import { type MergedRecords, NO_MERGED_RECORDS } from './merged-records';
 
 /**
  * How a staff Health ID lookup that opened no patient ended, as its audit row
@@ -92,9 +93,23 @@ export class IdentityService {
       await this.record(context, 'identity.patient.lookup', 'denied', patient.id, purpose, { lookupResult: result });
       throw new ForbiddenException('Patient access is not authorized');
     }
+    // ID-8b (0173): the header's line "includes records from a merged record",
+    // read only now that the decision allows; a failed read fails the lookup
+    // (its own failure row), never a header that hides merged rows.
+    let mergedRecords: MergedRecords = { ...NO_MERGED_RECORDS };
+    if (this.provider.mergedRecords) {
+      try {
+        mergedRecords = await this.provider.mergedRecords(patient.id, context);
+      } catch (error) {
+        await this.record(context, 'identity.patient.lookup', 'failure', patient.id, purpose,
+          { dependency: 'identity-provider', step: 'merged-records' });
+        throw error;
+      }
+    }
     await this.record(context, 'identity.patient.lookup', 'success', patient.id, purpose, {
       consentGrantId: decision.consentGrantId,
       breakGlass: decision.breakGlass,
+      ...(mergedRecords.included ? { mergedRecords: mergedRecords.count } : {}),
     });
     // "Your records were opened" (0095, D9): after the answer, never failing it.
     this.notices?.afterAuthorization(context, patient.id, decision);
@@ -112,6 +127,8 @@ export class IdentityService {
         ninStatus: ninStatusOf(patient.ninVerified),
         // ID-7 (0145): an unknown record's first and last names are placeholders.
         recordKind: patient.recordKind ?? 'standard',
+        // ID-8b (0173): whether this chart includes records merged into it (never their ids).
+        mergedRecords: { included: mergedRecords.included, count: mergedRecords.count },
       },
       authorization: {
         decision: 'allow' as const,

@@ -13,6 +13,7 @@ const accountId = '123e4567-e89b-42d3-a456-426614174003';
 const membershipId = '123e4567-e89b-42d3-a456-426614174004';
 const vitalA = '123e4567-e89b-42d3-a456-426614174031';
 const vitalB = '123e4567-e89b-42d3-a456-426614174032';
+const linkedPatientId = '123e4567-e89b-42d3-a456-426614174099';
 const encounterId = '123e4567-e89b-42d3-a456-426614174006';
 
 const context = { correlationId: 'correlation-123456', facilityId, membershipId, purposeOfUse: 'direct-care',
@@ -34,7 +35,11 @@ describe('EHR-C3 GET ehr/patients/:patientId/vitals/latest', () => {
 
   it('reads only this patient at this facility, applies the current correction and leaves out visits entered in error', () => {
     const sql = squash(LATEST_VITALS_SQL);
-    expect(sql).toContain('where v.patient_id = $1 and v.facility_id = $2 and e.status <> \'entered_in_error\'');
+    // ID-8b (deliberate): the chart patient's readings and those of a record linked to it by a merge, $1 bound once.
+    expect(sql).toContain('where v.patient_id = any((select identity.patient_record_ids($1::uuid))::uuid[]) and v.facility_id = $2 '
+      + 'and e.status <> \'entered_in_error\'');
+    expect(sql.match(/identity\.patient_record_ids\(/g)).toHaveLength(1);
+    expect(sql).toContain('effective.patient_id <> $1::uuid as "fromMergedRecord"');
     expect(sql).toContain('to_jsonb(v) || coalesce(c.replacement_values, \'{}\'::jsonb) as m');
     expect(sql).toContain('c.correction_no = v.current_correction_no');
     expect(sql).toContain('select distinct on (x.measure)');
@@ -91,9 +96,11 @@ describe('EHR-C3 GET ehr/patients/:patientId/vitals/latest', () => {
     // VIT-1: each measure carries its warning (null within the usual range) and the table version.
     await expect(service.latest(context, patientId)).resolves.toEqual({ facilityId, usualRangesVersion: '2026-11-adult-1', measures: {
       bloodPressure: { value: { systolicMmhg: 128, diastolicMmhg: 84 }, recordedAt, vitalId: vitalA, encounterId,
-        corrected: true, warning: null },
-      pulseBpm: { value: 76, recordedAt, vitalId: vitalB, encounterId, corrected: false, warning: null },
-      temperatureC: { value: 37.2, recordedAt, vitalId: vitalB, encounterId, corrected: false, warning: null },
+        corrected: true, warning: null, fromMergedRecord: false },
+      pulseBpm: { value: 76, recordedAt, vitalId: vitalB, encounterId, corrected: false, warning: null,
+        fromMergedRecord: false },
+      temperatureC: { value: 37.2, recordedAt, vitalId: vitalB, encounterId, corrected: false, warning: null,
+        fromMergedRecord: false },
     } });
     expect(calls[0]?.values).toEqual([patientId, facilityId]);
     expect(audits).toEqual([{ access: 'read_records', action: 'ehr.vital.latest', details: { measureCount: 3 } }]);
@@ -106,9 +113,34 @@ describe('EHR-C3 GET ehr/patients/:patientId/vitals/latest', () => {
       { measure: 'weightKg', value: 70, recordedAt, vitalId: vitalA, encounterId, corrected: false },
     ]);
     await expect(service.latest(context, patientId)).resolves.toEqual({ facilityId, usualRangesVersion: '2026-11-adult-1', measures: {
-      pulseBpm: { value: 80, recordedAt, vitalId: vitalA, encounterId, corrected: true, warning: null },
-      weightKg: { value: 70, recordedAt, vitalId: vitalA, encounterId, corrected: false, warning: null },
+      pulseBpm: { value: 80, recordedAt, vitalId: vitalA, encounterId, corrected: true, warning: null,
+        fromMergedRecord: false },
+      weightKg: { value: 70, recordedAt, vitalId: vitalA, encounterId, corrected: false, warning: null,
+        fromMergedRecord: false },
     } });
+  });
+
+  // ID-8b (MR-RES-5): a newer reading of a record linked by a merge is the latest, with its VIT-1 warning.
+  it('answers a linked record\'s newer reading as the latest, with fromMergedRecord and its warning, audited viaMerge', async () => {
+    const recordedAt = new Date('2026-11-19T09:00:00Z');
+    const { service, calls, audits } = setup([
+      { measure: 'bloodPressure', value: { systolicMmhg: 190, diastolicMmhg: 100 }, recordedAt, vitalId: vitalA,
+        encounterId, corrected: false, fromMergedRecord: true, patientId: linkedPatientId },
+      { measure: 'pulseBpm', value: 76, recordedAt, vitalId: vitalB, encounterId, corrected: false, fromMergedRecord: false,
+        patientId },
+    ]);
+    const answer = await service.latest(context, patientId);
+    expect(answer.measures.bloodPressure).toMatchObject({ value: { systolicMmhg: 190, diastolicMmhg: 100 },
+      // 190 is outside the usual range in VIT-1's table (180-219); far outside starts at 220.
+      fromMergedRecord: true, warning: expect.objectContaining({ level: 'outside_usual' }) });
+    expect(answer.measures.pulseBpm?.fromMergedRecord).toBe(false);
+    // The chart patient is bound once; the helper finds the linked record in the database.
+    expect(calls[0]?.values).toEqual([patientId, facilityId]);
+    expect(calls[0]?.sql).toBe(LATEST_VITALS_SQL);
+    // F14: the audit names the linked record whose reading the answer holds; the answer names no patient.
+    expect(audits).toEqual([{ access: 'read_records', action: 'ehr.vital.latest',
+      details: { measureCount: 2, viaMerge: true, sourcePatientIds: [linkedPatientId] } }]);
+    expect(JSON.stringify(answer)).not.toContain(linkedPatientId);
   });
 
   it('answers no measures when there are none', async () => {

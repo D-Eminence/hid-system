@@ -379,6 +379,44 @@ drop function ehr.ed_arrive(text, uuid, text, timestamptz, smallint, text, text,
   ehr.visit_queue_ed_board_off_update(uuid, bigint, text, smallint, boolean, uuid, boolean);
 drop table ehr.ed_attendance_events, ehr.ed_attendances;
 drop function ehr.ed_attendance_events_immutable();
+-- On a build with 0173 (ID-8b), 0163 pins 0145's decide_unknown_patient, which 0173 replaced: put 0145's body back for
+-- this transaction (0173's two edits reversed, checked by 0145's md5).
+do $$
+declare
+  decide constant regprocedure := 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text)';
+  body text;
+begin
+  if to_regprocedure('identity.patient_record_ids(uuid)') is null then
+    return;
+  end if;
+  select proc.prosrc into body from pg_proc proc where proc.oid = decide;
+  body := replace(body, $b$   for update;
+  -- 0173 (ID-8b): a record merged into another (a live link in identity.patient_merges) is not found here. Read
+  -- after the row lock, which approve takes too, so a merge approved meanwhile is seen.
+  if found and exists (select 1 from identity.patient_merges merge_row
+                        where merge_row.source_patient_id = record_row.patient_id and merge_row.status = 'merged') then
+    record_row := null;
+  end if;
+  if record_row.patient_id is null then
+$b$, $b$   for update;
+  if not found then
+$b$);
+  body := replace(body, $b$      jsonb_build_object('refusal', 'not_found',
+        'notFoundReason', case when exists (select 1 from identity.patient_merges merge_row
+                                             where merge_row.source_patient_id = requested_patient_id
+                                               and merge_row.status = 'merged') then 'merged'
+          else identity.unknown_patient_missing_reason(requested_patient_id, actor.actor_facility) end));
+$b$, $b$      jsonb_build_object('refusal', 'not_found',
+        'notFoundReason', identity.unknown_patient_missing_reason(requested_patient_id, actor.actor_facility)));
+$b$);
+  if md5(body) <> 'd14aa8da8806da914c451ec3351d377c' then
+    raise exception '0163-0164 migrations suite failed: 0145''s decide_unknown_patient could not be put back (md5 %)', md5(body);
+  end if;
+  execute format('create or replace function identity.decide_unknown_patient(%s) returns %s language plpgsql '
+    || 'security definer set search_path = pg_catalog, pg_temp as %L', pg_get_function_arguments(decide),
+    pg_get_function_result(decide), body);
+end
+$$;
 select pg_temp.set_basis(:'basis_before');
 select pg_temp.expect('4a the state before 0163, for this transaction', '0 tables, 0 functions, 0 triggers, basis ' || :'basis_before',
   pg_temp.made0168());

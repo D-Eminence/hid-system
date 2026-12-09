@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { QueryResultRow } from 'pg';
 import { AuditService } from '../audit/audit.service';
+import { chartRecordIds, mergedReadDetails, queryChartRecords } from '../common/patient-record-ids';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
@@ -82,6 +83,8 @@ export interface PharmacyProgressItem {
 }
 
 interface ProgressRow extends QueryResultRow {
+  /** ID-8b: the work item's own patient (the chart patient, or a record linked to it); for the audit row only. */
+  patient_id?: string;
   work_item_id: string; source_ehr_prescription_id: string; accepted_at: Date;
   dispensed_at: Date | null; reversed_at: Date | null; last_filled_at: Date | null;
   /** ORD-12: a fill of the item is not reversed (false, or absent, when none is recorded). */
@@ -130,9 +133,14 @@ interface ProgressRow extends QueryResultRow {
  * 2,500). The same answers as the one before, row for row, in all of these
  * and with a random set of reversals on 100 items and with fills hidden from
  * the session by row-level security. It needs 0154's `fill_number`.
- * Exported for the tests.
+ * ID-8b (0173): the patient is the chart's, so the work items are those of the
+ * chart's record ids (identity.patient_record_ids, called once): a
+ * prescription of a record linked to the chart by a merge answers its own
+ * progress (dispensed, with `lastFilledAt` from its latest fill, a refill
+ * included), not 'not_received'. Each row names its own patient, for the
+ * audit row. Exported for the tests.
  */
-export const WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id,
+export const WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id, w.patient_id::text as patient_id,
   w.source_ehr_prescription_id::text as source_ehr_prescription_id, w.accepted_at,
   case when l.id is null then null when l.fill_number=1 then l.dispensed_at
     else coalesce((select f1.dispensed_at from pharmacy.dispensings f1
@@ -150,7 +158,7 @@ export const WORK_ITEM_PROGRESS_QUERY = `select w.id::text as work_item_id,
     from pharmacy.dispensings df
     left join pharmacy.dispensing_reversals rs on rs.dispensing_id=df.id
     where df.work_item_id=w.id order by df.fill_number desc limit 1) l on true
-  where w.patient_id=$1::uuid and w.facility_id=$2::uuid and w.order_route_id is null
+  where w.patient_id=any(${chartRecordIds(1)}) and w.facility_id=$2::uuid and w.order_route_id is null
     and w.source_ehr_prescription_id=any($3::uuid[])`;
 
 /** At most this many Identity checks of one batch read run at once (decision 4). */
@@ -232,12 +240,15 @@ export class PharmacyWorkItemProgressService {
       throw new DomainProblem(403, 'PHARMACY_ACCESS_DENIED', 'Pharmacy access is not authorized');
     }
     return this.database.withTransaction(context, async (client) => {
-      const rows = (await client.query<ProgressRow>(WORK_ITEM_PROGRESS_QUERY,
+      // ID-8b: through the chart's linked records where the database has 0173, else the chart patient alone; a
+      // read that reached a linked record adds viaMerge and the linked ids to its row, which names the chart patient.
+      const rows = (await queryChartRecords<ProgressRow>(client, WORK_ITEM_PROGRESS_QUERY,
         [input.patientId, context.facilityId, input.sourceEhrPrescriptionIds])).rows;
       await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', {
         patientId: input.patientId, resourceType: 'pharmacy-work-item-collection', resourceId: context.facilityId,
       }, { requestedCount: input.sourceEhrPrescriptionIds.length, foundCount: rows.length,
-        workItemIds: rows.map((row) => row.work_item_id), breakGlass: decision.breakGlass });
+        workItemIds: rows.map((row) => row.work_item_id), breakGlass: decision.breakGlass,
+        ...mergedReadDetails(rows.map((row) => row.patient_id), input.patientId) });
       // 0133: whether each item was withdrawn before it was dispensed, and why (no flag when it cannot be read);
       // ORD-4: in the same reader statement, its pharmacist's acceptance (none when it cannot be read).
       const states = await this.ownWork.states(client, rows.map((row) => row.work_item_id), context.correlationId, 'flag');
@@ -292,12 +303,14 @@ export class PharmacyWorkItemProgressService {
         const found: Array<{ entry: WorkItemProgressDto; rows: ProgressRow[] }> = [];
         for (const { entry, breakGlass } of allowed) {
           // Today's statement, bound to this patient and this patient's ids
-          // only: no id reaches a statement bound to another patient.
-          const rows = (await client.query<ProgressRow>(WORK_ITEM_PROGRESS_QUERY,
+          // only: no id reaches a statement bound to another patient (ID-8b:
+          // the patient's chart, its own and its linked records, as read()).
+          const rows = (await queryChartRecords<ProgressRow>(client, WORK_ITEM_PROGRESS_QUERY,
             [entry.patientId, context.facilityId, entry.sourceEhrPrescriptionIds])).rows;
           await this.audit.recordWithClient(client, context, 'pharmacy.work-item.progress.read', resource(entry.patientId),
             { requestedCount: entry.sourceEhrPrescriptionIds.length, foundCount: rows.length,
-              workItemIds: rows.map((row) => row.work_item_id), breakGlass, via: 'batch' });
+              workItemIds: rows.map((row) => row.work_item_id), breakGlass, via: 'batch',
+              ...mergedReadDetails(rows.map((row) => row.patient_id), entry.patientId) });
           found.push({ entry, rows });
         }
         // 0133's and ORD-4's reader once for the whole call (at most 100 work
@@ -414,7 +427,8 @@ async function withinBudget<T>(check: Promise<T>, signal: AbortSignal): Promise<
 }
 
 /**
- * Each id asked, in the order asked, from this patient's own rows only (ids
+ * Each id asked, in the order asked, from this patient's own rows only (ID-8b:
+ * the rows of the patient's chart, its own and its linked records'; ids
  * matched without regard to letter case and answered as sent); shared by
  * read() and readBatch(), so a batch entry is exactly the one-patient answer.
  * `refills` (ORD-12, PRESCRIPTION_REFILLS_ENABLED on): each item also carries

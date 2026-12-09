@@ -188,6 +188,10 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // ID-8a (merge requests and the review list), 0172 in release J (#258), unsigned.
+  ['0172_patient_merge_requests.sql', 'f624e9807425e5480831401dc9087fd1e5947560101681fca5bc3f8a7a83d197'],
+  // ID-8b (a merge links two records), 0173 in release J (#258), unsigned.
+  ['0173_patient_merge_link.sql', '6cba60a1aeef73610adbb3d140f6b370457a919e9ac3743441ade4e54759170f'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

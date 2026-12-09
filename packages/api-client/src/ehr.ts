@@ -361,6 +361,11 @@ export interface EhrOrderNotice {
   order: { type: string; id: string; routeId: string | null; encounterId: string | null; display: string | null };
   patient: { patientId: string; fullName: string; sex: string | null; dateOfBirth: string | null;
     healthIdLast4: string | null } | null;
+  /**
+   * ID-8b (Q9): the order is of a record merged into the kept record `patient` names. Show "From a merged record"
+   * beside the order. An answer without it (an ehr-api before ID-8b) reads false.
+   */
+  fromMergedRecord: boolean;
   accessEnded: boolean;
   message: string;
 }
@@ -898,6 +903,7 @@ function parseOrderNotice(payload: unknown): EhrOrderNotice {
     needsSeen: value.needsSeen, seenAt: noticeNullableText(value, 'seenAt'),
     order: { type: noticeText(order, 'type'), id: noticeText(order, 'id'),
       routeId: noticeNullableText(order, 'routeId'), encounterId, display },
-    patient, accessEnded: value.accessEnded, message: noticeText(value, 'message'),
+    patient, fromMergedRecord: value.fromMergedRecord === true && !value.accessEnded, accessEnded: value.accessEnded,
+    message: noticeText(value, 'message'),
   };
 }

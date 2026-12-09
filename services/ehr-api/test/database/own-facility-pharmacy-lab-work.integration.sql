@@ -363,8 +363,14 @@ begin
     from (values
       ('identity.facility_work_member_allows(text,uuid,uuid,text)', '941d81ffe593640b321875ed329f65bb', 's'),
       ('identity.facility_work_session_membership(text)', '36de1f00307dd5602972253b23f22f9f', 's'),
-      ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)', 'cfc636db0a3457b5661adde458d4d07a', 's'),
-      ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)', 'ef568a87ef2d6d35004638e12796f969', 's'),
+      -- The two row's halves: 0133's bodies, or once 0173 (ID-8b, Q10 A) is applied its L9 bodies (a live merge source
+      -- accepted as an active patient is, and its kept record's deny directives applied too; every other rule 0133's).
+      ('identity.pharmacy_work_patient_allows(uuid,uuid,uuid,text)',
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then 'd30cd1a52f0020355afe0a62dd7827e9'
+            else 'cfc636db0a3457b5661adde458d4d07a' end, 's'),
+      ('identity.lab_work_patient_allows(uuid,uuid,uuid,text)',
+       case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then '470e0ea4abc292065b1fc13dd55482cd'
+            else 'ef568a87ef2d6d35004638e12796f969' end, 's'),
       -- 0086's, unchanged: D2 is a policy of its own next to theirs.
       ('lab.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 's'),
       ('pharmacy.work_item_allows(uuid,uuid,uuid,text)', 'b710e0c6b66ce87c8c4a059ad435b774', 's'),
@@ -524,7 +530,11 @@ begin
   -- hook: it reads only the accepted prescription's quantity to dispense and
   -- unit, in the acceptance's own transaction, to price its bill line; it
   -- returns nothing to the session and gives the pharmacist nothing more
-  -- (its suite, patient-billing, case 8).
+  -- (its suite, patient-billing, case 8). ID-8b's 0173 adds
+  -- identity.approve_patient_merge: it reads a prescription's maker for the
+  -- source's own pharmacy claims (its orders in work) only under 0145's
+  -- marker, in the approver's own call, and only the Identity runtime may
+  -- run it (case 8; its suite, patient-merge-link, case 3s2).
   if (select string_agg(proc.oid::regprocedure::text, ' ' order by proc.oid::regprocedure::text) from pg_proc proc
        where proc.prosecdef and proc.prosrc ~* 'ehr\.prescriptions'
          and proc.proowner = (select proowner from pg_proc where oid = 'pharmacy.validate_dispensing()'::regprocedure))
@@ -534,6 +544,8 @@ begin
        || 'ehr.mark_order_notice_seen(uuid) '
        || 'ehr.patient_list_order_routes() ehr.send_order_route(uuid,text,uuid,uuid,uuid,bigint,uuid,text,text,'
        || 'character) ehr.send_prescription_to_own_pharmacy(uuid,bigint) ehr.withdraw_own_pharmacy_send(uuid) '
+       || (case when to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)') is not null
+                then 'identity.approve_patient_merge(uuid,bigint,text,text) ' else '' end)
        || 'identity.decide_unknown_patient(uuid,text,bigint,text,text,text) '
        || 'identity.demo_story_install(text) pharmacy.open_refill_work_items() pharmacy.validate_dispensing() '
        || 'pharmacy.validate_work_item() pharmacy.validate_work_item_acceptance() pharmacy.work_item_refills(uuid[])' then
@@ -2264,6 +2276,13 @@ select pg_temp.expect('PH: the unknown record''s decision is not the EHR runtime
   'select * from identity.decide_unknown_patient(%L, %L, 1, %L, %L, %L)', pg_temp.rx(4), 'cancel',
   'Own work probe reason', 'own-work-unknown-probe', repeat('a', 64))),
   '42501 permission denied for function decide_unknown_patient');
+-- 0173: a merge's approve is the Identity runtime's alone (where 0173 is applied).
+select pg_temp.expect('PH: a merge''s approve is not the EHR runtime''s',
+  case when to_regprocedure('identity.approve_patient_merge(uuid,bigint,text,text)') is null
+       then '42501 permission denied for function approve_patient_merge'
+       else pg_temp.try(format('select * from identity.approve_patient_merge(%L, 1, %L, %L)', gen_random_uuid(),
+         'own-work-merge-probe-1', repeat('a', 64))) end,
+  '42501 permission denied for function approve_patient_merge');
 -- 0144's acceptance trigger function (the tenth) runs only on an insert
 -- into pharmacy.work_item_acceptances, which the EHR runtime may not make.
 select pg_temp.expect('PH: the EHR runtime may not write a pharmacist acceptance',
@@ -3138,6 +3157,9 @@ drop function ehr.own_pharmacy_send_withdrawn_on_change();
 drop function ehr.send_prescription_to_own_pharmacy(uuid, bigint);
 drop function ehr.withdraw_own_pharmacy_send(uuid);
 drop function pharmacy.own_work_item_states(uuid[]);
+-- On a build with 0173 (ID-8b), its approve reads the sends table too (the source still in care, Q4): 0173 is undone
+-- before 0133, so its approve goes first here.
+drop function if exists identity.approve_patient_merge(uuid, bigint, text, text);
 select pg_temp.expect('no function left reads the sends table', (select coalesce(string_agg(oid::regprocedure::text, ', '),
   'none') from pg_proc where prosrc like '%own\_prescription\_sends%'), 'none');
 drop table pharmacy.own_prescription_sends;

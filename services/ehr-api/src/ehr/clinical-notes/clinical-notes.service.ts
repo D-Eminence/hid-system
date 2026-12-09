@@ -11,6 +11,7 @@ import {
   UpdateClinicalNoteDto,
 } from '../shared/clinical.dto';
 import { ClinicalRepository, type OperationResult } from '../shared/clinical.repository';
+import { chartRecordIds, chartRecordSql, mergedReadDetails } from '../shared/patient-record-ids';
 import { hasTypedReason, neverReachedBefore, resolveChangeReason } from '../shared/change-reason';
 import { requireVisitOpenForWork } from '../shared/visit-guard';
 
@@ -94,6 +95,29 @@ const REVISION_COLUMNS = `
   created_by_membership_id as "createdByMembershipId", content_sha256 as "contentSha256",
   created_at as "createdAt"`;
 
+/**
+ * One visit's notes, newest first ($1 visit, $2 the chart patient, $3
+ * facility, $4/$5 the cursor, $6 limit). ID-8b: the visit may be one of a
+ * record linked to the chart by a merge (each row's patientId says whose).
+ */
+export const NOTE_LIST_SQL = `select ${NOTE_COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.clinical_notes
+           where encounter_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
+           order by created_at desc, id desc limit $6`;
+
+/** One note as the read route finds it ($1 id, $2 visit, $3 the chart patient, $4 facility): ID-8b, linked too. */
+export const NOTE_READ_SQL = `select ${NOTE_COLUMNS} from ehr.clinical_notes
+       where id = $1 and encounter_id = $2 and patient_id = any(${chartRecordIds(3)}) and facility_id = $4`;
+
+/**
+ * A note's revisions, newest first ($1 the note, $2 the chart patient, $3
+ * facility). ID-8b: the note may be one of a record linked to the chart by a
+ * merge; its revisions are its own.
+ */
+export const NOTE_REVISIONS_SQL = `select ${REVISION_COLUMNS} from ehr.clinical_note_revisions
+           where clinical_note_id = $1 and patient_id = any(${chartRecordIds(2)}) and facility_id = $3
+           order by revision_no desc`;
+
 @Injectable()
 export class ClinicalNotesService {
   constructor(private readonly repository: ClinicalRepository) {}
@@ -112,17 +136,15 @@ export class ClinicalNotesService {
       'read_records',
       { action: 'ehr.note.list', resourceType: 'clinical-note', resourceId: encounterId },
       async (client) => {
+        // ID-8b: the visit may be one of a record linked to the chart by a merge; its notes are its own.
         const result = await client.query<ClinicalNoteRow & { cursorAt: string }>(
-          `select ${NOTE_COLUMNS}, ${timelineCursorSql('created_at')} as "cursorAt" from ehr.clinical_notes
-           where encounter_id = $1 and patient_id = $2 and facility_id = $3
-             and ($4::timestamptz is null or (created_at, id) < ($4::timestamptz, $5::uuid))
-           order by created_at desc, id desc limit $6`,
+          chartRecordSql(client, NOTE_LIST_SQL),
           [encounterId, patientId, context.facilityId, cursor?.sortAt ?? null, cursor?.id ?? null, query.limit + 1],
         );
         const page = timelinePage(result.rows, query.limit, scope);
-        return { value: page, details: { resultCount: page.items.length } };
+        return { value: page, details: { resultCount: page.items.length, ...mergedReadDetails(page.items, patientId) } };
       },
-      (client) => this.repository.encounterExists(client, encounterId, patientId, context.facilityId),
+      (client) => this.repository.encounterExistsForRead(client, encounterId, patientId, context.facilityId),
     );
   }
 
@@ -132,8 +154,14 @@ export class ClinicalNotesService {
       patientId,
       'read_records',
       { action: 'ehr.note.read', resourceType: 'clinical-note', resourceId: noteId },
-      async (client) => ({ value: this.singleNote(await this.findNote(client, context, patientId, encounterId, noteId)) }),
-      (client) => this.repository.exists(client, 'clinical_notes', noteId, patientId, context.facilityId, encounterId),
+      async (client) => {
+        // ID-8b: the note may be one of a record linked to the chart by a merge.
+        const row = this.singleNote((await client.query<ClinicalNoteRow>(chartRecordSql(client, NOTE_READ_SQL),
+          [noteId, encounterId, patientId, context.facilityId])).rows[0]);
+        return { value: row, details: mergedReadDetails([row], patientId) };
+      },
+      (client) => this.repository.existsForRead(client, 'clinical_notes', noteId, patientId, context.facilityId,
+        encounterId),
     );
   }
 
@@ -149,15 +177,13 @@ export class ClinicalNotesService {
       'read_records',
       { action: 'ehr.note-revision.list', resourceType: 'clinical-note', resourceId: noteId },
       async (client) => {
-        const result = await client.query<ClinicalNoteRevisionRow>(
-          `select ${REVISION_COLUMNS} from ehr.clinical_note_revisions
-           where clinical_note_id = $1 and patient_id = $2 and facility_id = $3
-           order by revision_no desc`,
-          [noteId, patientId, context.facilityId],
-        );
-        return { value: result.rows, resourceId: noteId, details: { resultCount: result.rows.length } };
+        const result = await client.query<ClinicalNoteRevisionRow>(chartRecordSql(client, NOTE_REVISIONS_SQL),
+          [noteId, patientId, context.facilityId]);
+        return { value: result.rows, resourceId: noteId,
+          details: { resultCount: result.rows.length, ...mergedReadDetails(result.rows, patientId) } };
       },
-      (client) => this.repository.exists(client, 'clinical_notes', noteId, patientId, context.facilityId, encounterId),
+      (client) => this.repository.existsForRead(client, 'clinical_notes', noteId, patientId, context.facilityId,
+        encounterId),
     );
   }
 
@@ -466,21 +492,6 @@ export class ClinicalNotesService {
       ),
       (client) => this.repository.exists(client, 'clinical_notes', noteId, patientId, context.facilityId, encounterId),
     );
-  }
-
-  private async findNote(
-    client: PoolClient,
-    context: DataAccessContext,
-    patientId: string,
-    encounterId: string,
-    noteId: string,
-  ): Promise<ClinicalNoteRow | undefined> {
-    const result = await client.query<ClinicalNoteRow>(
-      `select ${NOTE_COLUMNS} from ehr.clinical_notes
-       where id = $1 and encounter_id = $2 and patient_id = $3 and facility_id = $4`,
-      [noteId, encounterId, patientId, context.facilityId],
-    );
-    return result.rows[0];
   }
 
   private async findNoteById(client: PoolClient, context: DataAccessContext, patientId: string, noteId: string) {

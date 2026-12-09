@@ -171,6 +171,9 @@ export class LabExecutionsService {
  }
  async getResultHistory(context:DataAccessContext,id:string){this.permission(context,'lab.result.released.read');return this.database.withTransaction(context,async client=>{
   const head=await client.query<{patient_id:string}>(`select patient_id::text from lab.results where id=$1`,[id]);const source=head.rows[0];
+  // ID-8b (F12, a known answer): authorized as the row's own patient. A result of a record merged into a chart (which the
+  // chart's reads show through the link) answers 403 here: that record's grants ended at the merge, and Identity needs a
+  // grant on the exact patient asked for. The chart's own reads (STAFF_LAB_QUERY, the work-item progress) answer it.
   if(!source)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','Lab result was not found');const basis=await this.authorize(client,context,'result',id,source.patient_id,'read_records');
   // Lab staff who may read executions (and so unreleased values) keep the full history; every other reader gets the released view.
   const result=await this.resultAggregate(client,id,context.actor.accountId);const full=context.actor.permissions.includes('lab.execution.read');const view=full?result:this.releasedView(result);
@@ -188,6 +191,8 @@ export class LabExecutionsService {
   const found=await client.query<WorkItemOrderRow>(`select id::text,patient_id::text,source_ehr_order_id::text,source_ehr_order_version::text,
    test_code_system,test_code,test_name,accepted_at from lab.work_items where source_ehr_order_id=$1 and facility_id=$2`,[sourceEhrOrderId,context.facilityId]);
   const item=found.rows[0];if(!item)throw new DomainProblem(404,'LAB_WORK_ITEM_NOT_FOUND','Lab work item was not found');
+  // ID-8b (F12, a known answer): authorized as the work item's own patient, so an order of a record merged into a chart
+  // answers 403 here, as getResultHistory does.
   const basis=await this.authorize(client,context,'work_item',item.id,item.patient_id,'read_records');
   const heads=await client.query<{id:string}>(`select r.id::text from lab.results r join lab.test_executions e on e.id=r.execution_id
    join lab.work_item_requested_tests t on t.id=e.requested_test_id where t.work_item_id=$1 and r.patient_id=$2 and r.facility_id=$3

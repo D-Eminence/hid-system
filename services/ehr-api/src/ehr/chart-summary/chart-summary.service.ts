@@ -9,6 +9,8 @@ import { type LabOwnProgress, type PharmacyOwnProgress,
 import { emergencyAllergies, type EmergencyAllergies } from '../allergies/allergy-reader';
 import { calendarDate } from '../shared/calendar-date';
 import { ClinicalRepository } from '../shared/clinical.repository';
+import { chartRecordIds, LINKED_RECORD_IDS_SQL, linkedSql, mergedReadDetails,
+  patientRecordLink } from '../shared/patient-record-ids';
 import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
 
 /*
@@ -29,6 +31,13 @@ import { type LatestVitals, readLatestVitals } from '../vitals/vitals.service';
  * EHR transaction, as the per-section routes read them, and never fail the
  * answer: a service that refuses leaves its section out as `permission`, one
  * that cannot be reached as `unavailable`.
+ *
+ * ID-8b (merge by link): the EHR's own sections read the chart patient's rows
+ * and those of every record linked to it by a live merge
+ * (identity.patient_record_ids, shared/patient-record-ids.ts), each row
+ * answering `fromMergedRecord`; `mergedRecords` says how many linked records
+ * the chart includes. Emergency reads the same way (break-glass on the kept
+ * record covers its linked records). Nothing is written to a linked record.
  */
 
 export const CHART_SECTIONS = ['demographics', 'problems', 'medications', 'allergies', 'latestVitals',
@@ -83,17 +92,20 @@ export const LEFT_OUT_MESSAGES = Object.freeze({
   labProgress: 'Laboratory progress could not be loaded just now. The lab requests are shown without it.',
 });
 
-interface VisitRow extends QueryResultRow {
+/** ID-8b: every row of a chart section says whether it is of a record merged into this one. */
+interface FromMergedRecord { fromMergedRecord: boolean }
+
+interface VisitRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterNumber?: string | null; encounterType: string; status: string; startedAt: Date;
   endedAt: Date | null; chiefComplaint?: string | null; importedPaperRecords: boolean;
 }
 /** codeSystem and code are both null for a diagnosis saved by its name only (0166). */
-interface ProblemRow extends QueryResultRow {
+interface ProblemRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; codeSystem: string | null; code: string | null; display: string; clinicalStatus: string;
   verificationStatus: string; onsetAt: Date | null; notes: string | null; createdAt: Date;
 }
 /** A current medicine as the summary answers it (dates as YYYY-MM-DD). */
-export interface Medication {
+export interface Medication extends FromMergedRecord {
   id: string; encounterId: string; medicationCodeSystem: string | null; medicationCode: string | null;
   medicationDisplay: string; doseQuantity: string | null; doseUnit: string | null; routeCode: string | null;
   frequency: string; instructions: string; startsOn: string | null; endsOn: string | null;
@@ -103,7 +115,7 @@ interface MedicationRow extends QueryResultRow, Omit<Medication, 'startsOn' | 'e
   startsOn: Date | string | null; endsOn: Date | string | null;
 }
 /** testCodeSystem and testCode are both null for a test ordered by its name only (0166). */
-interface LabRequestRow extends QueryResultRow {
+interface LabRequestRow extends QueryResultRow, FromMergedRecord {
   id: string; encounterId: string; testCodeSystem: string | null; testCode: string | null; testDisplay: string;
   priority: string;
   status: 'active' | 'on_hold'; specimenTypeCode: string | null; clinicalInformation: string | null; createdAt: Date;
@@ -114,16 +126,25 @@ export interface Demographics {
   patientId: string; fullName: string | null; firstName: string | null; lastName: string | null;
   dateOfBirth: string | null; gender: string | null;
 }
-export interface ReleasedResult {
+export interface ReleasedResult extends FromMergedRecord {
   id: string; version: string; title: string; recordedAt: string; effectiveAt: string | null;
   fields: Record<string, unknown>;
 }
+
+/**
+ * ID-8b: whether the chart includes the rows of records merged into it, and
+ * how many such records are linked (0 and false where there is no link, or on
+ * a schema without 0173).
+ */
+export interface MergedRecords { included: boolean; count: number }
+export const NO_MERGED_RECORDS: MergedRecords = Object.freeze({ included: false, count: 0 }) as MergedRecords;
 
 export interface ChartSummary {
   patientId: string;
   facilityId: string;
   purposeOfUse: 'direct-care' | 'emergency';
   limits: typeof CHART_LIMITS;
+  mergedRecords: MergedRecords;
   sections: {
     demographics?: Demographics;
     problems?: ChartList<ProblemRow>;
@@ -142,27 +163,33 @@ const VISIT_NOT_IN_ERROR = (alias: string) => `not exists (select 1 from ehr.enc
      where e.id = ${alias}.encounter_id and e.patient_id = ${alias}.patient_id and e.facility_id = ${alias}.facility_id
        and e.status = 'entered_in_error')`;
 
-/** $1 patient, $2 facility, $3 limit (+1 to tell whether there are more). Visits entered in error left out. */
+/**
+ * $1 the chart patient (bound once), $2 facility, $3 limit (+1 to tell
+ * whether there are more). Every list reads the chart patient's rows and,
+ * ID-8b, those of a record linked to it by a merge (`fromMergedRecord`).
+ * Visits entered in error left out.
+ */
 export const RECENT_VISITS_SQL = `select id, encounter_number as "encounterNumber", encounter_type as "encounterType",
     status, started_at as "startedAt", ended_at as "endedAt", chief_complaint as "chiefComplaint",
-    imported_paper_records as "importedPaperRecords"
+    imported_paper_records as "importedPaperRecords", patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.encounters
-  where patient_id = $1 and facility_id = $2 and status <> 'entered_in_error'
+  where patient_id = any(${chartRecordIds(1)}) and facility_id = $2 and status <> 'entered_in_error'
   order by started_at desc, id desc limit $3`;
 
 /** The emergency read's visits: completed ones at this facility, with the emergency read's columns. */
 export const EMERGENCY_VISITS_SQL = `select id, encounter_type as "encounterType", status, started_at as "startedAt",
-    ended_at as "endedAt", imported_paper_records as "importedPaperRecords"
+    ended_at as "endedAt", imported_paper_records as "importedPaperRecords",
+    patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.encounters
-  where patient_id = $1 and facility_id = $2 and status = 'completed'
+  where patient_id = any(${chartRecordIds(1)}) and facility_id = $2 and status = 'completed'
   order by started_at desc, id desc limit $3`;
 
 /** Active problems: active, recurring or relapsed; never refuted or entered in error. */
 export const ACTIVE_PROBLEMS_SQL = `select d.id, d.encounter_id as "encounterId", d.code_system as "codeSystem", d.code,
     d.display, d.clinical_status as "clinicalStatus", d.verification_status as "verificationStatus",
-    d.onset_at as "onsetAt", d.notes, d.created_at as "createdAt"
+    d.onset_at as "onsetAt", d.notes, d.created_at as "createdAt", d.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.diagnoses d
-  where d.patient_id = $1 and d.facility_id = $2
+  where d.patient_id = any(${chartRecordIds(1)}) and d.facility_id = $2
     and d.clinical_status in ('active', 'recurrence', 'relapse')
     and d.verification_status not in ('refuted', 'entered_in_error')
     and ${VISIT_NOT_IN_ERROR('d')}
@@ -173,9 +200,9 @@ export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounte
     p.medication_code_system as "medicationCodeSystem", p.medication_code as "medicationCode",
     p.medication_display as "medicationDisplay", p.dose_quantity as "doseQuantity", p.dose_unit as "doseUnit",
     p.route_code as "routeCode", p.frequency, p.instructions, p.starts_on as "startsOn", p.ends_on as "endsOn",
-    p.status, p.created_at as "createdAt"
+    p.status, p.created_at as "createdAt", p.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.prescriptions p
-  where p.patient_id = $1 and p.facility_id = $2 and p.status in ('active', 'on_hold')
+  where p.patient_id = any(${chartRecordIds(1)}) and p.facility_id = $2 and p.status in ('active', 'on_hold')
     and (p.ends_on is null or p.ends_on >= (now() at time zone 'Africa/Lagos')::date)
     and ${VISIT_NOT_IN_ERROR('p')}
   order by p.created_at desc, p.id desc limit $3`;
@@ -184,16 +211,26 @@ export const CURRENT_MEDICATIONS_SQL = `select p.id, p.encounter_id as "encounte
 export const OPEN_LAB_REQUESTS_SQL = `select l.id, l.encounter_id as "encounterId", l.test_code_system as "testCodeSystem",
     l.test_code as "testCode", l.test_display as "testDisplay", l.priority, l.status,
     l.specimen_type_code as "specimenTypeCode", l.clinical_information as "clinicalInformation",
-    l.created_at as "createdAt"
+    l.created_at as "createdAt", l.patient_id <> $1::uuid as "fromMergedRecord"
   from ehr.lab_requests l
-  where l.patient_id = $1 and l.facility_id = $2 and l.status in ('active', 'on_hold')
+  where l.patient_id = any(${chartRecordIds(1)}) and l.facility_id = $2 and l.status in ('active', 'on_hold')
     and ${VISIT_NOT_IN_ERROR('l')}
   order by l.created_at desc, l.id desc limit $3`;
+
+/**
+ * ID-8b: the records linked to the chart patient ($1) by a live merge whose
+ * rows the chart reads (the helper's answer less the chart patient), oldest
+ * link first.
+ */
+export const MERGED_RECORDS_SQL = LINKED_RECORD_IDS_SQL;
 
 type LocalSections = Pick<ChartSummary['sections'], 'problems' | 'allergies' | 'latestVitals' | 'recentVisits'> & {
   medications?: ChartList<Medication>;
   openLabRequests?: ChartList<LabRequestRow>;
 };
+
+/** What the authorized transaction answers: the EHR's sections and the linked records they include. */
+interface LocalRead { sections: LocalSections; sourcePatientIds: string[] }
 
 @Injectable()
 export class ChartSummaryService {
@@ -228,16 +265,20 @@ export class ChartSummaryService {
 
     // One consent check and one audit row (ehr.chart-summary.read), as every EHR read; a refusal
     // is 403 CONSENT_REQUIRED, audited as denied, and reads nothing. Counts only, never values.
-    const local = await this.repository.run(
+    // ID-8b: a read that reached a linked record adds viaMerge and the linked records' ids.
+    const { sections: local, sourcePatientIds } = await this.repository.run(
       context, patientId, 'read_records',
       { action: 'ehr.chart-summary.read', resourceType: 'chart-summary', resourceId: patientId,
         ...(emergency ? { breakGlassOnly: true } : {}),
         details: { sections: [...wanted] } },
       async (client) => {
         const value = await this.readLocal(client, context, patientId, wanted, emergency);
-        return { value, details: { counts: localCounts(value) } };
+        return { value, details: { counts: localCounts(value.sections),
+          ...mergedReadDetails(value.sourcePatientIds.map((id) => ({ patientId: id })), patientId) } };
       },
     );
+    const mergedRecords: MergedRecords = sourcePatientIds.length > 0
+      ? { included: true, count: sourcePatientIds.length } : NO_MERGED_RECORDS;
 
     // After the transaction, as the per-section routes do. None of these throws.
     const [demographics, recentResults, medicationProgress, labProgress] = await Promise.all([
@@ -272,24 +313,37 @@ export class ChartSummaryService {
     else if (recentResults) leftOut.push(recentResults.leftOut);
 
     return { patientId, facilityId: context.facilityId, purposeOfUse: emergency ? 'emergency' : 'direct-care',
-      limits: CHART_LIMITS, sections, leftOut };
+      limits: CHART_LIMITS, mergedRecords, sections, leftOut };
   }
 
-  /** The EHR's own sections, inside the one authorized transaction (row-level security applies). */
+  /**
+   * The EHR's own sections, inside the one authorized transaction (row-level
+   * security applies), and the records linked to the chart (ID-8b): every
+   * list reads through the link where the transaction's database has it
+   * (0173, as the transaction's opening statement found), else the chart
+   * patient alone.
+   */
   private async readLocal(client: PoolClient, context: DataAccessContext, patientId: string,
-    wanted: ReadonlySet<ChartSection>, emergency: boolean): Promise<LocalSections> {
+    wanted: ReadonlySet<ChartSection>, emergency: boolean): Promise<LocalRead> {
     const facilityId = context.facilityId;
-    const list = async <Row extends QueryResultRow>(sql: string, limit: number): Promise<ChartList<Row>> => {
-      const rows = (await client.query<Row>(sql, [patientId, facilityId, limit + 1])).rows;
-      return { items: rows.slice(0, limit), more: rows.length > limit };
+    const linked = patientRecordLink(client);
+    const list = async <Row extends QueryResultRow & FromMergedRecord>(sql: string, limit: number):
+      Promise<ChartList<Row>> => {
+      const rows = (await client.query<Row>(linkedSql(sql, linked), [patientId, facilityId, limit + 1])).rows;
+      return { items: rows.slice(0, limit).map((row) => ({ ...row, fromMergedRecord: row.fromMergedRecord === true })),
+        more: rows.length > limit };
     };
+    const sourcePatientIds = linked
+      ? (await client.query<{ sourcePatientIds: string[] | null }>(MERGED_RECORDS_SQL, [patientId])).rows[0]
+        ?.sourcePatientIds ?? []
+      : [];
     const value: LocalSections = {};
     if (wanted.has('recentVisits')) {
       value.recentVisits = await list<VisitRow>(emergency ? EMERGENCY_VISITS_SQL : RECENT_VISITS_SQL,
         CHART_LIMITS.recentVisits);
     }
     if (wanted.has('allergies')) value.allergies = await emergencyAllergies(client, patientId, facilityId);
-    if (emergency) return value;
+    if (emergency) return { sections: value, sourcePatientIds };
     if (wanted.has('problems')) value.problems = await list<ProblemRow>(ACTIVE_PROBLEMS_SQL, CHART_LIMITS.problems);
     if (wanted.has('medications')) {
       const page = await list<MedicationRow>(CURRENT_MEDICATIONS_SQL, CHART_LIMITS.medications);
@@ -300,7 +354,7 @@ export class ChartSummaryService {
     if (wanted.has('openLabRequests')) {
       value.openLabRequests = await list<LabRequestRow>(OPEN_LAB_REQUESTS_SQL, CHART_LIMITS.openLabRequests);
     }
-    return value;
+    return { sections: value, sourcePatientIds };
   }
 
   /** The patient card Identity gives the EHR (name, date of birth, gender); never the Health ID. */
@@ -325,7 +379,7 @@ export class ChartSummaryService {
       let complete = false;
       for (let page = 0; page < RESULT_PAGE_LIMIT; page++) {
         const answer = await this.lab.staffReleasedResults(context, patientId, cursor);
-        records.push(...(answer.records as ReleasedResult[]));
+        records.push(...(answer.records as Record<string, unknown>[]).map((record) => releasedResult(record, patientId)));
         if (!answer.nextCursor || answer.nextCursor === cursor) { complete = !answer.nextCursor; break; }
         cursor = answer.nextCursor;
       }
@@ -349,6 +403,19 @@ function reasonFor(error: unknown): LeftOutReason {
 
 function text(value: unknown): string | null {
   return typeof value === 'string' ? value : null;
+}
+
+/**
+ * ID-8b: a released result as the summary answers it, with fromMergedRecord:
+ * Lab's own flag when it answers one, else whether the result's patient (when
+ * Lab answers it) is not the chart's, else false (a Lab image from before
+ * ID-8b reads the chart patient's results only). Lab's linked read must answer
+ * one of the two for a linked record's result to be marked.
+ */
+function releasedResult(record: Record<string, unknown>, chartPatientId: string): ReleasedResult {
+  const fromMergedRecord = typeof record.fromMergedRecord === 'boolean' ? record.fromMergedRecord
+    : typeof record.patientId === 'string' && record.patientId.toLowerCase() !== chartPatientId.toLowerCase();
+  return { ...(record as unknown as ReleasedResult), fromMergedRecord };
 }
 
 /** Newest released first (recordedAt is when the laboratory released it). */

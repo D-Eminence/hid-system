@@ -770,17 +770,24 @@ select pg_temp.assert('the late correction''s capability table: owner only, forc
   and not exists (select 1 from pg_depend d join pg_class s on s.oid = d.objid
                    where s.relkind = 'S' and d.refobjid = 'ehr.order_route_correction_capabilities'::regclass));
 select pg_temp.assert('the work lists'' strict policies', (select array_agg(p.polrelid::regclass::text || ':'
-      || p.polname || ':' || p.polcmd::text || ':' || coalesce(pg_get_expr(p.polqual, p.polrelid), '') || ':'
+      || p.polname || ':' || p.polcmd::text || ':'
+      || regexp_replace(coalesce(pg_get_expr(p.polqual, p.polrelid), ''), '\s+', ' ', 'g') || ':'
       || coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '') order by p.polrelid::regclass::text, p.polname)
     from pg_policy p where p.polrelid in ('lab.work_items'::regclass, 'pharmacy.work_items'::regclass))
-  = array[
+  = array_remove(array[
+    -- 0173 (ID-8b, L8), once applied: the owner reads the lab work items only under 0145's marker (approve's care
+    -- check); whitespace folded.
+    case when to_regprocedure('identity.patient_record_ids(uuid)') is not null then
+      'lab.work_items:lab_work_items_cancel_check_read:r:( SELECT CASE WHEN pg_has_role(( SELECT relation.relowner FROM '
+      || 'pg_class relation WHERE (relation.oid = (''lab.work_items''::regclass)::oid)), ''USAGE''::text) THEN '
+      || 'ehr.unknown_patient_cancel_scan_open() ELSE false END AS "case"):' end,
     'lab.work_items:lab_work_items_insert:a::lab.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
     'lab.work_items:lab_work_items_read:r:lab.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):',
     -- 0133 D2: the facility's own lab and pharmacy staff read an own work item (no route).
     'lab.work_items:staff_own_work_read:r:(COALESCE(identity.lab_work_patient_allows(( SELECT identity.facility_work_session_membership(''lab''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):',
     'pharmacy.work_items:pharmacy_work_items_insert:a::pharmacy.work_item_allows(patient_id, facility_id, order_route_id, ''write_records''::text)',
     'pharmacy.work_items:pharmacy_work_items_read:r:pharmacy.work_item_allows(patient_id, facility_id, order_route_id, ''read_records''::text):',
-    'pharmacy.work_items:staff_own_work_read:r:(COALESCE(identity.pharmacy_work_patient_allows(( SELECT identity.facility_work_session_membership(''pharmacy''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):']);
+    'pharmacy.work_items:staff_own_work_read:r:(COALESCE(identity.pharmacy_work_patient_allows(( SELECT identity.facility_work_session_membership(''pharmacy''::text) AS facility_work_session_membership), patient_id, facility_id, ''read_records''::text), false) AND (order_route_id IS NULL)):'], null));
 select pg_temp.assert('the deferred first-event check and the triggers on other tables run as the owner',
   (select bool_and(p.prosecdef) from pg_proc p where p.oid in ('ehr.require_order_route_first_event()'::regprocedure,
     'ehr.sync_order_routes_on_order_change()'::regprocedure, 'ehr.close_order_routes_on_release()'::regprocedure,

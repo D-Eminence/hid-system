@@ -593,6 +593,15 @@ try {
   // mirror of a close on the waiting list.
   evidence.checks.ed_board_runtime = JSON.parse(command('exact-role emergency department board',
     process.execPath, [join(repository, 'services/ehr-api/scripts/verify-ed-board-runtime.mjs')], workflowEnvironment));
+  // 0172 and 0173 (ID-8a, ID-8b; Ola's condition): a merge request and its approve (refused while the source is in
+  // care), the kept record's chart reading the source's rows through the link as each service's exact runtime role
+  // (the allergy gate, duplicate medicines, current medicines with pharmacy progress, problems, latest vitals, open
+  // lab requests, Lab's released result, the visit list, the per-visit reads and emergency mode, each audited with
+  // viaMerge), the staff chat's sources read through the link, the source itself refused, Q1's five named
+  // corrections from the kept record's chart and nothing
+  // else, and undo (the reads drop the source; no grant on it is restored).
+  evidence.checks.patient_merge_runtime = JSON.parse(command('exact-role merge by link: reads, corrections and undo',
+    process.execPath, [join(repository, 'services/ehr-api/scripts/verify-patient-merge-runtime.mjs')], workflowEnvironment));
   await withClient(database, (client) => client.query(baselineSql));
   evidence.checks.schema = { dry_run_rolled_back: true, applied: files.length, rerun_pending: 0, schema_rls_suite: 'passed' };
   // Release A (coordinator, 19 November 2026, on #280): the runner applies the pending files one by one, each in
