@@ -532,21 +532,28 @@ describe('merge requests over HTTP (ID-8a, 0172)', () => {
       byMembershipId: '85000000-0000-4000-8000-000000000001', facilityId: '83000000-0000-4000-8000-000000000001',
       ...extra });
     const databaseReport = {
-      from: '2026-12-01T10:00:00+00:00', until: '2026-12-03T10:00:00+00:00', reviewItems: 2, listed: 2, complete: true,
-      counts: { correctionsDuringLink: { allergiesEnteredInError: 1 }, writtenOnKeptRecord: { visits: 1 } },
+      from: '2026-12-01T10:00:00+00:00', until: '2026-12-03T10:00:00+00:00', reviewItems: 3, listed: 3, complete: true,
+      counts: { correctionsDuringLink: { allergiesEnteredInError: 1 }, keptRecordChanges: { visitsEnded: 1 },
+        writtenOnKeptRecord: { visits: 1 } },
       correctionsDuringLink: { allergiesEnteredInError: [entry('86000000-0000-4000-8000-000000000001', 'allergy',
         { previousStatus: 'active' }), entry('86000000-0000-4000-8000-000000000009', 'implant'), { kind: 'allergy' }] },
+      keptRecordChanges: { visitsEnded: [entry('88000000-0000-4000-8000-000000000001', 'visit',
+        { status: 'completed', previousStatus: 'in_progress' })] },
       writtenOnKeptRecord: { visits: [entry('87000000-0000-4000-8000-000000000001', 'visit', { status: 'in_progress' })] },
     };
     const zero = { allergiesEnteredInError: 0, medicinesStoppedOrHeld: 0, diagnosesEnteredInError: 0,
       labRequestsCancelled: 0, visitsEnded: 0, otherChanges: 0 };
     const answeredReport = {
-      from: '2026-12-01T10:00:00.000Z', until: '2026-12-03T10:00:00.000Z', reviewItems: 2, listed: 2, complete: true,
-      counts: { correctionsDuringLink: { ...zero, allergiesEnteredInError: 1 },
+      from: '2026-12-01T10:00:00.000Z', until: '2026-12-03T10:00:00.000Z', reviewItems: 3, listed: 3, complete: true,
+      counts: { correctionsDuringLink: { ...zero, allergiesEnteredInError: 1 }, keptRecordChanges: { ...zero, visitsEnded: 1 },
         writtenOnKeptRecord: { allergies: 0, diagnoses: 0, prescriptions: 0, labRequests: 0, visits: 1 } },
       correctionsDuringLink: { allergiesEnteredInError: [{ ...entry('86000000-0000-4000-8000-000000000001', 'allergy',
         { previousStatus: 'active' }), at: '2026-12-02T09:00:00.000Z' }], medicinesStoppedOrHeld: [],
         diagnosesEnteredInError: [], labRequestsCancelled: [], visitsEnded: [], otherChanges: [] },
+      keptRecordChanges: { allergiesEnteredInError: [], medicinesStoppedOrHeld: [], diagnosesEnteredInError: [],
+        labRequestsCancelled: [], otherChanges: [],
+        visitsEnded: [{ ...entry('88000000-0000-4000-8000-000000000001', 'visit',
+          { status: 'completed', previousStatus: 'in_progress' }), at: '2026-12-02T09:00:00.000Z' }] },
       writtenOnKeptRecord: { allergies: [], diagnoses: [], prescriptions: [], labRequests: [],
         visits: [{ ...entry('87000000-0000-4000-8000-000000000001', 'visit', { status: 'in_progress' }),
           at: '2026-12-02T09:00:00.000Z' }] },

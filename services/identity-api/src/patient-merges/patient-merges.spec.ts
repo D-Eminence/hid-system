@@ -381,6 +381,10 @@ describe('ID-8b (0173): every refusal approve and undo raise has its documented 
     for (const list of [...UNDO_REPORT_CORRECTION_LISTS, ...UNDO_REPORT_KEPT_LISTS]) {
       expect([list, body(PATIENT_MERGE_ID8B_COMMANDS.undo.name).includes(`"${list}": []`)]).toEqual([list, true]);
     }
+    // The three parts, each in the answer, the audit row's listing and the counts, in the fresh call and the replay.
+    for (const part of ['correctionsDuringLink', 'keptRecordChanges', 'writtenOnKeptRecord']) {
+      expect([part, body(PATIENT_MERGE_ID8B_COMMANDS.undo.name).split(`'${part}', '{"`).length - 1]).toEqual([part, 6]);
+    }
   });
 });
 

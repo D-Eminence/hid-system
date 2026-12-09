@@ -14884,23 +14884,33 @@ merge with `status: "undone"`, the version plus one, `mergedAt`,
 - **Undo reverts nothing and deletes nothing clinical** (the owner, 7
   December 2026: "merge-undo list yes"; S1 of Ola's review). A correction
   made through the link stays on the source's row: an allergy entered in
-  error stays so, and the clinician records it again if it is real. A row
-  written on the kept record while the link stood stays there. Undo reports
-  both, for a clinician to review: `undoReport`.
+  error stays so, and the clinician records it again if it is real. A
+  change made then to one of the kept record's own rows (for example its
+  own allergy entered in error because the merged history said otherwise)
+  stays too, and so does a row written on the kept record while the link
+  stood. Undo reports all three, for a clinician to review: `undoReport`.
 
 ```json
 "undoReport": {
   "from": "2026-12-01T10:00:00.000Z", "until": "2026-12-03T10:00:00.000Z",
-  "reviewItems": 2, "listed": 2, "complete": true,
+  "reviewItems": 3, "listed": 3, "complete": true,
   "counts": {
     "correctionsDuringLink": { "allergiesEnteredInError": 1, "medicinesStoppedOrHeld": 0, "diagnosesEnteredInError": 0,
                                "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0 },
+    "keptRecordChanges": { "allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 1, "diagnosesEnteredInError": 0,
+                           "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0 },
     "writtenOnKeptRecord": { "allergies": 0, "diagnoses": 0, "prescriptions": 1, "labRequests": 0, "visits": 0 } },
   "correctionsDuringLink": {
     "allergiesEnteredInError": [
       { "id": "uuid", "kind": "allergy", "status": "entered_in_error", "previousStatus": "active", "versionNo": 2,
         "at": "2026-12-02T09:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }],
     "medicinesStoppedOrHeld": [], "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [],
+    "otherChanges": [] },
+  "keptRecordChanges": {
+    "medicinesStoppedOrHeld": [
+      { "id": "uuid", "kind": "prescription", "status": "cancelled", "previousStatus": "active", "versionNo": 3,
+        "at": "2026-12-02T10:00:00.000Z", "byAccountId": "uuid", "byMembershipId": "uuid", "facilityId": "uuid" }],
+    "allergiesEnteredInError": [], "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [],
     "otherChanges": [] },
   "writtenOnKeptRecord": {
     "allergies": [], "diagnoses": [], "labRequests": [], "visits": [],
@@ -14919,6 +14929,12 @@ merge with `status: "undone"`, the version plus one, `mergedAt`,
   in error, a medicine stopped or held (to `cancelled` or `on_hold`), a lab
   request cancelled, a visit ended (to `completed` or `cancelled`); any
   other change in `otherChanges`. Each entry has `previousStatus`.
+- `keptRecordChanges`: each change of one of the kept record's rows while
+  the link stood (its own rows, and rows written on it then), at any
+  facility, sorted the same way, with `previousStatus`. A clinician misled
+  by the merged history may have marked the kept patient's own allergy or
+  diagnosis entered in error, stopped its medicine, cancelled its lab
+  request or ended its visit; these are listed for review.
 - `writtenOnKeptRecord`: each row created on the kept record while the link
   stood, at any facility, by kind.
 - Each entry is ids, kinds, statuses, times and who only: never a name, a
@@ -15302,7 +15318,8 @@ imported records are not counted, though the linked reads show them.
     after it), `grantsClosed`, `requestsClosed` and `undoReport`.
   - A row's details may not pass 64 kB, so a row lists at most 100 orders,
     and at most 100 entries of the report (the corrections first, then the
-    kept record's rows, each list oldest first), with `listed` and
+    changes of the kept record's rows, then the rows written on it, each
+    list oldest first), with `listed` and
     `complete` saying how many; the counts are always whole.
   - One for the kept record: `record: "target"`, `sourcePatientId`; undo's
     adds the report's `from`, `until`, `counts` and `reviewItems`.

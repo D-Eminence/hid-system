@@ -6,9 +6,9 @@
 -- numbered 0173 for release J (#258, 4 Dec): after lane D's 0165-0169, #397's
 -- 0170, SX-6's 0171 and ID-8a's 0172, before CHW-1's 0174. Re-cut at 0173
 -- after Ola's review (#361, 7 Dec) and the owner's answer ("merge-undo list
--- yes"): undo reports what changed while the link stood (L6), approve lists
--- the source's own orders still in work (L6), and the order notices name the
--- kept record (L10). The declaration in config/production-schema-compatibility.json stays unsigned
+-- yes"): undo reports what changed on both records while the link stood
+-- (L6), approve lists the source's own orders still in work (L6), and the
+-- order notices name the kept record (L10). The declaration in config/production-schema-compatibility.json stays unsigned
 -- until the owner signs this file.
 --
 -- Nothing moves: rows stay on the record they were written on (the source),
@@ -34,9 +34,9 @@
 -- before. A source has no login and never an order route (L2), and 0087's
 -- patient inbox skips a patient whose status is not active, so no patient
 -- notice is queued for a merged source. Undo reverts nothing (L6): a
--- correction made through the link, and a row written on the kept record
--- while it stood, stay as they are; undo reports them, for a clinician to
--- review.
+-- correction made through the link, and a row written or changed on the
+-- kept record while it stood, stay as they are; undo reports them, for a
+-- clinician to review.
 --
 -- What it adds or replaces (nothing else):
 -- L1 One live link per source: the partial unique index
@@ -236,24 +236,29 @@
 --    the undo key, version + 1) and the source's status back to 'active' when
 --    it is 'merged'. Grants ended at merge are not restored. Undo reverts
 --    nothing and deletes nothing clinical: a correction made through the
---    link stays on the source's row, and a row written on the kept record
---    while the link stood stays there. Undo reports both, for a clinician
---    to review (owner, 7 December 2026: "merge-undo list yes"; S1 of Ola's
---    review): the answer's undoReport, read from ehr.record_versions (one
---    version row for every create and update of the five tables below,
---    with who, when, the facility and the state before and after) over
---    the link's life, merged_at to the undo, under 0145's marker (L8):
+--    link stays on the source's row, and a row written or changed on the
+--    kept record while the link stood stays as it is. Undo reports them, for
+--    a clinician to review (owner, 7 December 2026: "merge-undo list yes";
+--    S1 of Ola's review): the answer's undoReport, read from
+--    ehr.record_versions (one version row for every create and update of
+--    the five tables below, with who, when, the facility and the state
+--    before and after) over the link's life, merged_at to the undo, under
+--    0145's marker (L8):
 --    correctionsDuringLink, each update of a source row then (the kept
 --    record's chart writes a source row only by the five named corrections,
 --    Q1), sorted by the change into allergiesEnteredInError,
 --    medicinesStoppedOrHeld (a prescription to on_hold or cancelled),
 --    diagnosesEnteredInError, labRequestsCancelled and visitsEnded (a visit
---    to completed or cancelled), and any other change in otherChanges; and
---    writtenOnKeptRecord, each row created on the kept record then, as
---    allergies, diagnoses, prescriptions, labRequests and visits. Each entry
---    is the row's id, kind, status (and previousStatus for a correction),
---    versionNo, at, byAccountId, byMembershipId and facilityId: ids, kinds,
---    times and who, never a name, a reason or a clinical text. The report
+--    to completed or cancelled), and any other change in otherChanges;
+--    keptRecordChanges, each update of a kept record's row then, its own
+--    rows too (a clinician misled by the merged history may have marked the
+--    kept patient's own allergy entered in error, or stopped its medicine),
+--    sorted the same way; and writtenOnKeptRecord, each row created on the
+--    kept record then, as allergies, diagnoses, prescriptions, labRequests
+--    and visits. Each entry is the row's id, kind, status (and
+--    previousStatus for a change), versionNo, at, byAccountId,
+--    byMembershipId and facilityId: ids, kinds, times and who, never a
+--    name, a reason or a clinical text. The report
 --    also has from, until, counts (each list's length), reviewItems (all
 --    entries), listed and complete. An allergy entered in error stays so:
 --    0117's guard refuses setting it back, so the clinician records it again
@@ -280,8 +285,9 @@
 --    target row the report's from, until, counts and reviewItems. A details
 --    value may not pass 64 kB (audit.events' check), so a row lists at most
 --    100 orders, and at most 100 entries of the report in its order
---    (the corrections first); the counts are always whole, and the answer
---    lists everything.
+--    (the corrections first, then the kept record's changes, then the rows
+--    written on it); the counts are always whole, and the answer lists
+--    everything.
 --    identity.patient_self_access_log (0138's body, md5
 --    5c90ad906fc73ddf25a8eef4d1f19129) is replaced with two more kinds from
 --    the target's rows (a replay's row is not counted again):
@@ -2049,8 +2055,9 @@ $fn$;
       -- The same window again: version rows never change, so the report is the same.
       -- The undo report, for a clinician to review (nothing is reverted and nothing clinical is deleted): from the
       -- version rows over the link's life, each change of a source row then (the kept record's chart writes a source
-      -- row only by the five named corrections), sorted by the change, and each row created on the kept record then.
-      -- Ids, kinds, statuses, times and who only. Read under the cancel check's marker, held only around this read.
+      -- row only by the five named corrections) and each change of a kept record's row then (its own rows too), each
+      -- sorted by the change, and each row created on the kept record then. Ids, kinds, statuses, times and who only.
+      -- Read under the cancel check's marker, held only around this read.
       marked := null;
       insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
       values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
@@ -2059,7 +2066,9 @@ $fn$;
         select version_row.id as seq, version_row.recorded_at as at, version_row.resource_type,
                version_row.resource_id, version_row.version_no, version_row.changed_by,
                version_row.changed_by_membership_id, version_row.facility_id,
-               version_row.patient_id = merge_row.source_patient_id as on_source,
+               case when version_row.patient_id = merge_row.source_patient_id then 'correctionsDuringLink'
+                    when version_row.operation = 'update' then 'keptRecordChanges'
+                    else 'writtenOnKeptRecord' end as part,
                case when version_row.resource_type = 'diagnoses' then version_row.resulting_state ->> 'verification_status'
                     else version_row.resulting_state ->> 'status' end as status,
                case when version_row.resource_type = 'diagnoses' then version_row.prior_state ->> 'verification_status'
@@ -2069,11 +2078,10 @@ $fn$;
            and version_row.recorded_at >= merge_row.merged_at and version_row.recorded_at <= merge_row.undone_at
            and version_row.resource_type in ('recorded_allergies', 'prescriptions', 'diagnoses', 'lab_requests',
                                              'encounters')
-           and version_row.operation = case when version_row.patient_id = merge_row.source_patient_id
-                                            then 'update' else 'create' end),
+           and (version_row.operation = 'update' or version_row.patient_id = merge_row.target_patient_id)),
       sorted as (
         select changed.*,
-               case when not changed.on_source
+               case when changed.part = 'writtenOnKeptRecord'
                       then case changed.resource_type when 'recorded_allergies' then 'allergies'
                              when 'diagnoses' then 'diagnoses' when 'prescriptions' then 'prescriptions'
                              when 'lab_requests' then 'labRequests' else 'visits' end
@@ -2091,7 +2099,7 @@ $fn$;
                     else 'otherChanges' end as list
           from changed),
       ranked as (
-        select sorted.list, sorted.on_source, sorted.at, sorted.seq,
+        select sorted.part, sorted.list, sorted.at, sorted.seq,
                jsonb_build_object('id', sorted.resource_id,
                  'kind', case sorted.resource_type when 'recorded_allergies' then 'allergy'
                            when 'prescriptions' then 'prescription' when 'diagnoses' then 'diagnosis'
@@ -2099,46 +2107,62 @@ $fn$;
                  'status', sorted.status, 'versionNo', sorted.version_no, 'at', sorted.at,
                  'byAccountId', sorted.changed_by, 'byMembershipId', sorted.changed_by_membership_id,
                  'facilityId', sorted.facility_id)
-               || case when sorted.on_source then jsonb_build_object('previousStatus', sorted.previous_status)
+               || case when sorted.part <> 'writtenOnKeptRecord'
+                         then jsonb_build_object('previousStatus', sorted.previous_status)
                        else '{}'::jsonb end as item,
-               row_number() over (order by array_position(array['allergiesEnteredInError', 'medicinesStoppedOrHeld',
-                 'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded', 'otherChanges', 'allergies',
-                 'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list), sorted.at, sorted.seq) as rank_no
+               row_number() over (order by array_position(array['correctionsDuringLink', 'keptRecordChanges',
+                 'writtenOnKeptRecord'], sorted.part), array_position(array['allergiesEnteredInError',
+                 'medicinesStoppedOrHeld', 'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded',
+                 'otherChanges', 'allergies', 'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list),
+                 sorted.at, sorted.seq) as rank_no
           from sorted),
       grouped as (
-        select ranked.list, ranked.on_source, count(*)::integer as entries,
+        select ranked.part, ranked.list, count(*)::integer as entries,
                jsonb_agg(ranked.item order by ranked.at, ranked.seq) as items,
                coalesce(jsonb_agg(ranked.item order by ranked.at, ranked.seq) filter (where ranked.rank_no <= 100),
                  '[]'::jsonb) as listed_items
           from ranked
-         group by ranked.list, ranked.on_source)
+         group by ranked.part, ranked.list)
       select jsonb_build_object(
                'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
                  "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where grouped.on_source), '{}'::jsonb),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                               filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+               'keptRecordChanges', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+                 "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                               filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
                'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
                  "visits": []}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where not grouped.on_source),
-                      '{}'::jsonb)),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                               filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
              jsonb_build_object(
                'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
                  "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where grouped.on_source),
-                      '{}'::jsonb),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                               filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+               'keptRecordChanges', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+                 "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                               filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
                'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
                  "visits": []}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where not grouped.on_source),
-                      '{}'::jsonb)),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                               filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
              jsonb_build_object('from', merge_row.merged_at, 'until', merge_row.undone_at,
                'counts', jsonb_build_object(
                  'correctionsDuringLink', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
                    "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
-                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where grouped.on_source),
-                        '{}'::jsonb),
+                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                                 filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+                 'keptRecordChanges', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
+                   "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
+                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                                 filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
                  'writtenOnKeptRecord', '{"allergies": 0, "diagnoses": 0, "prescriptions": 0, "labRequests": 0,
                    "visits": 0}'::jsonb
-                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where not grouped.on_source),
-                        '{}'::jsonb)),
+                   || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                                 filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
                'reviewItems', coalesce(sum(grouped.entries), 0)::integer)
         into report, report_listed, report_summary
         from grouped;
@@ -2250,8 +2274,9 @@ $fn$;
     select patient.status into source_status from identity.patients patient where patient.id = merge_row.source_patient_id;
     -- The undo report, for a clinician to review (nothing is reverted and nothing clinical is deleted): from the
     -- version rows over the link's life, each change of a source row then (the kept record's chart writes a source
-    -- row only by the five named corrections), sorted by the change, and each row created on the kept record then.
-    -- Ids, kinds, statuses, times and who only. Read under the cancel check's marker, held only around this read.
+    -- row only by the five named corrections) and each change of a kept record's row then (its own rows too), each
+    -- sorted by the change, and each row created on the kept record then. Ids, kinds, statuses, times and who only.
+    -- Read under the cancel check's marker, held only around this read.
     marked := null;
     insert into ehr.unknown_patient_cancel_scans (backend_pid, transaction_started_at)
     values (pg_backend_pid(), transaction_timestamp()) on conflict do nothing
@@ -2260,7 +2285,9 @@ $fn$;
       select version_row.id as seq, version_row.recorded_at as at, version_row.resource_type,
              version_row.resource_id, version_row.version_no, version_row.changed_by,
              version_row.changed_by_membership_id, version_row.facility_id,
-             version_row.patient_id = merge_row.source_patient_id as on_source,
+             case when version_row.patient_id = merge_row.source_patient_id then 'correctionsDuringLink'
+                  when version_row.operation = 'update' then 'keptRecordChanges'
+                  else 'writtenOnKeptRecord' end as part,
              case when version_row.resource_type = 'diagnoses' then version_row.resulting_state ->> 'verification_status'
                   else version_row.resulting_state ->> 'status' end as status,
              case when version_row.resource_type = 'diagnoses' then version_row.prior_state ->> 'verification_status'
@@ -2270,11 +2297,10 @@ $fn$;
          and version_row.recorded_at >= merge_row.merged_at and version_row.recorded_at <= undone_time
          and version_row.resource_type in ('recorded_allergies', 'prescriptions', 'diagnoses', 'lab_requests',
                                            'encounters')
-         and version_row.operation = case when version_row.patient_id = merge_row.source_patient_id
-                                          then 'update' else 'create' end),
+         and (version_row.operation = 'update' or version_row.patient_id = merge_row.target_patient_id)),
     sorted as (
       select changed.*,
-             case when not changed.on_source
+             case when changed.part = 'writtenOnKeptRecord'
                     then case changed.resource_type when 'recorded_allergies' then 'allergies'
                            when 'diagnoses' then 'diagnoses' when 'prescriptions' then 'prescriptions'
                            when 'lab_requests' then 'labRequests' else 'visits' end
@@ -2292,7 +2318,7 @@ $fn$;
                   else 'otherChanges' end as list
         from changed),
     ranked as (
-      select sorted.list, sorted.on_source, sorted.at, sorted.seq,
+      select sorted.part, sorted.list, sorted.at, sorted.seq,
              jsonb_build_object('id', sorted.resource_id,
                'kind', case sorted.resource_type when 'recorded_allergies' then 'allergy'
                          when 'prescriptions' then 'prescription' when 'diagnoses' then 'diagnosis'
@@ -2300,46 +2326,62 @@ $fn$;
                'status', sorted.status, 'versionNo', sorted.version_no, 'at', sorted.at,
                'byAccountId', sorted.changed_by, 'byMembershipId', sorted.changed_by_membership_id,
                'facilityId', sorted.facility_id)
-             || case when sorted.on_source then jsonb_build_object('previousStatus', sorted.previous_status)
+             || case when sorted.part <> 'writtenOnKeptRecord'
+                       then jsonb_build_object('previousStatus', sorted.previous_status)
                      else '{}'::jsonb end as item,
-             row_number() over (order by array_position(array['allergiesEnteredInError', 'medicinesStoppedOrHeld',
-               'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded', 'otherChanges', 'allergies',
-               'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list), sorted.at, sorted.seq) as rank_no
+             row_number() over (order by array_position(array['correctionsDuringLink', 'keptRecordChanges',
+               'writtenOnKeptRecord'], sorted.part), array_position(array['allergiesEnteredInError',
+               'medicinesStoppedOrHeld', 'diagnosesEnteredInError', 'labRequestsCancelled', 'visitsEnded',
+               'otherChanges', 'allergies', 'diagnoses', 'prescriptions', 'labRequests', 'visits'], sorted.list),
+               sorted.at, sorted.seq) as rank_no
         from sorted),
     grouped as (
-      select ranked.list, ranked.on_source, count(*)::integer as entries,
+      select ranked.part, ranked.list, count(*)::integer as entries,
              jsonb_agg(ranked.item order by ranked.at, ranked.seq) as items,
              coalesce(jsonb_agg(ranked.item order by ranked.at, ranked.seq) filter (where ranked.rank_no <= 100),
                '[]'::jsonb) as listed_items
         from ranked
-       group by ranked.list, ranked.on_source)
+       group by ranked.part, ranked.list)
     select jsonb_build_object(
              'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
                "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
-               || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where grouped.on_source), '{}'::jsonb),
+               || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                             filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+             'keptRecordChanges', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+               "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                             filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
              'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
                "visits": []}'::jsonb
-               || coalesce(jsonb_object_agg(grouped.list, grouped.items) filter (where not grouped.on_source),
-                    '{}'::jsonb)),
+               || coalesce(jsonb_object_agg(grouped.list, grouped.items)
+                             filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
            jsonb_build_object(
              'correctionsDuringLink', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
                "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
-               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where grouped.on_source),
-                    '{}'::jsonb),
+               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                             filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+             'keptRecordChanges', '{"allergiesEnteredInError": [], "medicinesStoppedOrHeld": [],
+               "diagnosesEnteredInError": [], "labRequestsCancelled": [], "visitsEnded": [], "otherChanges": []}'::jsonb
+               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                             filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
              'writtenOnKeptRecord', '{"allergies": [], "diagnoses": [], "prescriptions": [], "labRequests": [],
                "visits": []}'::jsonb
-               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items) filter (where not grouped.on_source),
-                    '{}'::jsonb)),
+               || coalesce(jsonb_object_agg(grouped.list, grouped.listed_items)
+                             filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
            jsonb_build_object('from', merge_row.merged_at, 'until', undone_time,
              'counts', jsonb_build_object(
                'correctionsDuringLink', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
                  "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where grouped.on_source),
-                      '{}'::jsonb),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                               filter (where grouped.part = 'correctionsDuringLink'), '{}'::jsonb),
+               'keptRecordChanges', '{"allergiesEnteredInError": 0, "medicinesStoppedOrHeld": 0,
+                 "diagnosesEnteredInError": 0, "labRequestsCancelled": 0, "visitsEnded": 0, "otherChanges": 0}'::jsonb
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                               filter (where grouped.part = 'keptRecordChanges'), '{}'::jsonb),
                'writtenOnKeptRecord', '{"allergies": 0, "diagnoses": 0, "prescriptions": 0, "labRequests": 0,
                  "visits": 0}'::jsonb
-                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries) filter (where not grouped.on_source),
-                      '{}'::jsonb)),
+                 || coalesce(jsonb_object_agg(grouped.list, grouped.entries)
+                               filter (where grouped.part = 'writtenOnKeptRecord'), '{}'::jsonb)),
              'reviewItems', coalesce(sum(grouped.entries), 0)::integer)
       into report, report_listed, report_summary
       from grouped;
@@ -2966,7 +3008,7 @@ $fn$;
   comment on function identity.approve_patient_merge(uuid, bigint, text, text) is
     '0173 (ID-8b, owner Q127 A): an approver (identity.registration.approve), never the member who asked, links the source to the kept record: the source''s status becomes merged, its grants end and its pending access requests expire. Refused while the source is still in care (MERGE_SOURCE_IN_CARE), held, a live target, or the target has an account deletion open. Nothing moves. The answer lists the source''s own orders that can still send a notice (ordersInWork), each with the account it goes to, so the desk can arrange that doctor a basis on the kept record. Idempotent by the caller''s key.';
   comment on function identity.undo_patient_merge(uuid, bigint, text, text, text) is
-    '0173 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Nothing clinical is reverted or deleted: the answer''s undo report lists, for a clinician to review, the corrections made through the link and the rows written on the kept record while it stood (from ehr.record_versions). Idempotent by the caller''s key.';
+    '0173 (ID-8b): an approver at the merge''s facility unlinks a merge within 30 days, with a typed reason: the source is active again; grants ended at the merge are not restored, and a grant or pending access request written on the source while approve ran ends now. Nothing clinical is reverted or deleted: the answer''s undo report lists, for a clinician to review, the corrections made through the link, the changes made then to the kept record''s rows, and the rows written on the kept record while it stood (from ehr.record_versions). Idempotent by the caller''s key.';
   comment on policy lab_work_items_cancel_check_read on lab.work_items is
     '0173 (ID-8b): the table''s owner reads it only while this backend transaction holds 0145''s marker (ehr.unknown_patient_cancel_scans), which approve_patient_merge holds around its care check (an open lab request taken in by a facility''s own lab) and its list of the source''s orders in work.';
   comment on policy record_versions_cancel_check_read on ehr.record_versions is
@@ -3044,7 +3086,7 @@ $fn$;
     from (values
       (v_helper, v_owner_oid, 's', true, 'sql', 'ccbd1e254140bbf5726d8dbdc4d94828'),
       (v_commands[1], v_owner_oid, 'v', false, 'plpgsql', 'f8a6d1510794775ca8d78ef48924b216'),
-      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', '31e35e076ca041376e74f86bfea10945'),
+      (v_commands[2], v_owner_oid, 'v', false, 'plpgsql', '02607fe602fdaadf6d46c3e9ec3ebf82'),
       (v_held, (select role_row.oid from pg_roles role_row where role_row.rolname = v_holds_owner), 's', false,
        'plpgsql', '40234d12d6bae58d57c767d7abb053e9'),
       (v_deletion, (select role_row.oid from pg_roles role_row where role_row.rolname = v_deletions_owner), 's', false,
