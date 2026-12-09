@@ -84,9 +84,13 @@ export class SecurityFindingsService {
     const bucket = environment.OPS_HEALTH_RESCAN_REPORT_BUCKET ?? `hid-production-rescan-reports-${account}-${region}`;
     const object = await this.aws.s3.send(new GetObjectCommand({ Bucket: bucket, Key: environment.OPS_HEALTH_RESCAN_REPORT_KEY,
       ExpectedBucketOwner: account }), { abortSignal: signal });
-    // S3 always sends the length. Without it the body is not read, so an object of any size is never loaded whole.
+    // S3 always sends the length. Without it the body is not read, so an object of any size is never loaded whole; the
+    // unread body (a socket stream) is destroyed, so the connection is not held until the SDK times it out.
     const length = object.ContentLength;
-    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > REPORT_MAX_BYTES) throw invalid();
+    if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > REPORT_MAX_BYTES) {
+      discard(object.Body);
+      throw invalid();
+    }
     const text = await object.Body?.transformToString?.();
     if (typeof text !== 'string' || Buffer.byteLength(text) > REPORT_MAX_BYTES) throw invalid();
     let report: unknown;
@@ -96,6 +100,11 @@ export class SecurityFindingsService {
 }
 
 const invalid = () => new SectionUnavailable('INVALID_REPORT');
+
+/** Closes a response body that will not be read (a stream with destroy(), as the SDK answers in Node); never throws. */
+function discard(body: unknown): void {
+  try { (body as { destroy?: () => void } | null | undefined)?.destroy?.(); } catch { /* already closed */ }
+}
 
 /** The report as the admin page reads it, or INVALID_REPORT when anything in it is out of shape. */
 export function parseReport(value: unknown, now: Date): Findings {

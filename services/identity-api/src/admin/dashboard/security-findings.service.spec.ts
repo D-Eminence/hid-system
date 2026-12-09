@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { resetEnvironmentForTests } from '../../config/environment';
 import type { OperationsAwsClients } from './operations-aws';
 import { FINDINGS_MAX_ROWS, REPORT_MAX_BYTES, SecurityFindingsService, advisoryUrl } from './security-findings.service';
@@ -172,6 +173,29 @@ describe('SecurityFindingsService', () => {
   ])('a report with %s is INVALID_REPORT (the whole list, no row dropped)', async (_case, answer) => {
     const { service } = setup(answer);
     expect(await service.findings()).toEqual({ state: 'unavailable', reason: 'INVALID_REPORT' });
+  });
+
+  // S3's body is a socket stream: one refused by its length is never read, so it is destroyed, not left holding the
+  // connection until the SDK times it out (every reload after a failure would otherwise open another).
+  it.each([
+    ['no length', undefined],
+    ['a length over 2 MB', REPORT_MAX_BYTES + 1],
+    ['a negative length', -1],
+  ])('destroys the unread body of a report with %s and answers INVALID_REPORT', async (_case, contentLength) => {
+    const stream = Readable.from([Buffer.from(JSON.stringify(report()))]);
+    const transformToString = jest.fn(async () => JSON.stringify(report()));
+    const { service } = setup(() => ({ ContentLength: contentLength, Body: Object.assign(stream, { transformToString }) }));
+    expect(await service.findings()).toEqual({ state: 'unavailable', reason: 'INVALID_REPORT' });
+    expect(stream.destroyed).toBe(true);
+    expect(transformToString).not.toHaveBeenCalled();
+  });
+
+  it('reads a body of an acceptable length without destroying it first', async () => {
+    const text = JSON.stringify(report());
+    const destroy = jest.fn();
+    const { service } = setup(() => ({ ContentLength: Buffer.byteLength(text), Body: { transformToString: async () => text, destroy } }));
+    expect(await service.findings()).toMatchObject({ state: 'ok' });
+    expect(destroy).not.toHaveBeenCalled();
   });
 
   it('marks the list stale after 36 hours, and still answers it', async () => {
