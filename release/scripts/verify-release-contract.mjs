@@ -666,10 +666,23 @@ export async function verifyMachineConfiguration(configuration) {
   if (numbers.some(number => !number)) fail('components config.migration.files', 'invalid migration filename')
   const expectedLast = [...numbers].sort().at(-1)
   exact(migration.last, expectedLast, 'components config.migration.last')
+  // The no-self-grant rule (#258, 7 Dec) keeps its provisional 0209 until it is renumbered at integration, in release
+  // order. While that file is listed, the numbers after NOSELF_BASE_LAST, staging's last file under this branch, and
+  // before 0209 may be absent, and nothing else: the last file below 0209 must be exactly NOSELF_BASE_LAST. The floor
+  // is pinned, not read from the files present, so a release that lacks any earlier file, its last one included,
+  // still fails here. Raise NOSELF_BASE_LAST, deliberately, when the release before this file merges in. Renaming the
+  // file at integration ends this exception.
+  const NOSELF_BASE_LAST = 169
+  const noSelfProvisional = migration.files.some(({ name }) => name === '0209_platform_role_no_self_change.sql')
+  if (noSelfProvisional && Math.max(...numbers.map(Number).filter(value => value < 209)) !== NOSELF_BASE_LAST) {
+    fail('components config.migration.files', 'missing migration prefix')
+  }
+  const noSelfGapFrom = noSelfProvisional ? NOSELF_BASE_LAST + 1 : 209
   for (let number = 1; number <= Number(expectedLast); number += 1) {
     // Novu never used 0065. Full filenames/checksums below remain authoritative;
     // do not renumber historical SQL to manufacture a contiguous numeric series.
     if (number === 65) continue
+    if (number >= noSelfGapFrom && number < 209) continue
     if (!numbers.includes(String(number).padStart(4, '0'))) fail('components config.migration.files', 'missing migration prefix')
   }
   const migrationDirectory = resolve(repositoryRoot, 'services', 'ehr-api', 'database', 'migrations')
