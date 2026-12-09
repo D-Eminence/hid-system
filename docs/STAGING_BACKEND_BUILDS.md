@@ -70,7 +70,10 @@ remain (nine package matches): CVE-2026-84243, CVE-2026-95619 and CVE-2026-10201
 | CVE-2026-19499 | libc6 | fixed in 2.41-12+deb13u5; base repinned and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95619 | GCC runtime packages including libstdc++6 | not-fixed |
 | CVE-2026-102010 | GCC runtime packages including libstdc++6 | not-fixed |
-| CVE-2026-84243 | libc6 | not-fixed; gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03) |
+| CVE-2026-84243 | libc6 | gettext accepts LANGUAGE paths (added 2026-10-31; libc6 2.41-12+deb13u5 since 2026-12-03); fixed in 2.41-12+deb13u6 (OSV, 2026-12-08), which no Distroless digest ships yet |
+| CVE-2026-136270 | libc6 | fixed in 2.41-12+deb13u6, not yet in Distroless; OUTPUT_CHARSET passed to setuid programs (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2026-12-23, PENDING OWNER APPROVAL (the assessor refuses a match against an entry that reads PENDING OWNER APPROVAL, on staging and production, and the production runtime assessment test fails until a distinct owner approval is recorded); lapses with the repin to deb13u6 |
+| CVE-2026-146837 | libc6 | wont-fix; catopen accepts LANG paths (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2027-01-02, PENDING OWNER APPROVAL; a repin to deb13u6 does not fix it |
+| CVE-2026-146838 | libc6 | wont-fix; MB_CUR_MAX 1 for the CP1255 locale (2026-12-09). Entry on 2.41-12+deb13u5 expiring 2027-01-02, PENDING OWNER APPROVAL; a repin to deb13u6 does not fix it |
 | CVE-2026-76844 | zlib1g | fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1); base repinned and assessment removed 2026-11-12 (the gate still rejects any gz* write import) |
 | CVE-2026-95692 | libssl3t64 | not-fixed; AES-GCM-SIV IV length (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
 | CVE-2026-95691 | libssl3t64 | not-fixed; QUIC client CRYPTO frame use-after-free (added 2026-11-17); package removed from the Node images and assessment removed 2026-12-03 (Q304 A) |
@@ -85,6 +88,9 @@ Sources: [zlib](https://security-tracker.debian.org/tracker/CVE-2026-85091),
 [GCC allocation](https://security-tracker.debian.org/tracker/CVE-2026-95619),
 [GCC queue](https://security-tracker.debian.org/tracker/CVE-2026-102010),
 [glibc gettext](https://security-tracker.debian.org/tracker/CVE-2026-84243),
+[glibc OUTPUT_CHARSET](https://security-tracker.debian.org/tracker/CVE-2026-136270),
+[glibc catopen](https://security-tracker.debian.org/tracker/CVE-2026-146837),
+[glibc CP1255](https://security-tracker.debian.org/tracker/CVE-2026-146838),
 [zlib gz_write](https://security-tracker.debian.org/tracker/CVE-2026-76844),
 [OpenSSL GCM-SIV IV](https://security-tracker.debian.org/tracker/CVE-2026-95692),
 [OpenSSL QUIC client](https://security-tracker.debian.org/tracker/CVE-2026-95691),
@@ -867,7 +873,8 @@ cost about USD 63 a month (703 initial scans), and the release gate above
 already scans every image before publication; Inspector's one unique value was
 rescanning images already in production when a new vulnerability is published.
 `Daily image rescan` (`.github/workflows/daily-image-rescan.yml`) replaces that,
-at no AWS cost beyond a few S3 and ECR reads.
+at no AWS cost beyond a few S3 and ECR reads and the private findings report
+(well under USD 1 a month).
 
 Each day it:
 
@@ -904,15 +911,25 @@ The repository is public, so its issues, run summaries, logs and artifacts are
 too. The issue and the run summary therefore carry the status only (clean,
 findings or incomplete), the run link, the components scanned or not scanned and
 why, and the scanner version: never a component's findings, CVE, package,
-version or digest. The logs name the images, not their findings.
+version or digest. Why an image was not scanned is one of a fixed set of
+reasons (for example "ECR refused the pull" or "the image was not found in
+ECR"), never the tool's own error text, which can carry image references, paths
+or package names; that text is only in the private report. The logs name the
+images and give the same fixed reasons, not their findings.
 
 The findings, with the reason each is not covered, are in `report.md`. It is
-kept only encrypted: the job puts the report, results, live digests, scans and
-SBOMs into a tar file and encrypts it with `openssl cms` for the certificate in
-the repository variable `DAILY_RESCAN_REPORT_CERT`, then uploads only the
-encrypted file as the artifact `daily-image-rescan-report-<run id>-<attempt>`
-(30 days). Without that variable nothing detailed is kept, and the issue says so.
-To set it up once, keep the key off GitHub:
+kept encrypted in two places: the private AWS bucket and the encrypted artifact.
+The job puts the report, results, live digests, scans and SBOMs into one tar
+file on the runner. It encrypts that file with `openssl cms` for the
+certificate in the repository variable `DAILY_RESCAN_REPORT_CERT` and uploads
+only the encrypted file as the artifact
+`daily-image-rescan-report-<run id>-<attempt>` (30 days). It also saves the same
+tar file, `report.md` and an admin-shaped findings record to the private bucket
+(see "Private findings report (AWS)", 90 days). Without the certificate the run
+keeps no encrypted artifact; without the bucket nothing goes to AWS; without
+either nothing detailed is kept, and the issue says so. The plaintext tar file
+and findings record are removed from the runner before the job ends.
+To set up the artifact once, keep the key off GitHub:
 
 ```sh
 openssl req -x509 -newkey rsa:4096 -nodes -days 730 -subj '/CN=hid daily image rescan' \
@@ -928,7 +945,7 @@ repository secret `DAILY_RESCAN_FINDINGS_KEY` (any long random value): the issue
 then holds a keyed hash of the findings, which nobody without the key can match
 against a guessed list. Without it, the issue comments only when the status
 changes, and new findings in a run already failing for findings show only in
-that run's encrypted report.
+the private findings report and that run's encrypted artifact.
 
 ### How to read a finding
 
@@ -949,7 +966,7 @@ each image's own revision next to the rules' revision so the two can be told apa
 
 ### Access
 
-The job's only AWS role is the read-only release-read role
+The scan's only AWS role is the read-only release-read role
 (`vars.PRODUCTION_RELEASE_READ_ROLE_ARN`, default
 `hid-staging-github-release-read`), assumed once for both of its AWS calls: it
 reads the release index (`s3:GetObject` and `s3:GetObjectVersion` on
@@ -961,7 +978,10 @@ workflow also needs, names the key) and pulls the images
 `staging/hid/*` workload repositories). It cannot push an image, write the
 release state or deploy. It trusts the backend repository's
 `staging-novu-ci-20261005` branch and the frontend repository's `main` branch.
-No build or deploy role is used, and no session policy is involved.
+No build or deploy role is used, and no session policy is involved. The only
+other role, assumed after the scan, is the status writer, which may only write:
+the status record and heartbeat, and the private findings report (see "Status
+record for the admin page (AWS)" and "Private findings report (AWS)").
 
 The ECR pull permission is an IAM change on `dev`, branch
 `claude/release-read-ecr-pull`, which adds those four ECR actions to the
@@ -971,9 +991,10 @@ rescan"). It must be applied to production before the rescan can pull: until
 then the ECR login step is refused, and the run reports itself incomplete,
 with the tracking issue saying no assurance was given.
 
-The rescan job has `id-token: write` for its one `configure-aws-credentials`
-step. The workflow starts every `run` step without the OIDC request variables,
-so no tool picks the token up from its environment, but that is a mitigation,
+The rescan job has `id-token: write` for its two `configure-aws-credentials`
+steps (the release-read role here, and the status-writer role below); no other
+job in the workflow has it. The workflow starts every `run` step without the
+OIDC request variables, so no tool picks the token up from its environment, but that is a mitigation,
 not a boundary: a step that is taken over (a scanner, the Grype database, image
 content) runs as a user with passwordless sudo on the runner and can reach the
 token through it. The gate's own scanners run in a job without `id-token`.
@@ -990,6 +1011,117 @@ build role's trust to its own workflows (for example by adding
 `job_workflow_ref` to the OIDC subject it trusts, so only
 `production-backend-images.yml` and `staging-backend-images.yml` can assume
 it).
+
+### Status record for the admin page (AWS)
+
+After publishing the status, the rescan job writes a counts-only status record
+to the SSM String parameter `/hid/production/ops/daily-image-rescan`, which the
+admin System health page reads. When the rescan completed (status `clean` or
+`findings`, not `incomplete`), it also puts the CloudWatch metric `HID/Ops`
+`DailyImageRescanCompleted` (value 1) as a heartbeat; its alarm treats missing
+data as breaching over 36 hours, so it pages when no completed rescan has
+reported for 36 hours, including when every run since was incomplete. The record is
+`{"status","generatedAt","scannedCount","notScannedCount","grypeDbBuilt","approvalsExpireAt","findingsHigh","findingsCritical"}`:
+no image names, digests, CVEs or reasons. `approvalsExpireAt` is the earliest
+expiry among the approvals the gates enforce that are still in force at the
+run's `generatedAt`: the production runtime assessment's `expires_at` and, while
+it is in force, any per-finding `expires_at`, the gateway OpenVEX
+`hid_expires_at`, and each npm audit exception's `expires_at`. An approval that
+has already lapsed, or whose expiry cannot be read, approves nothing and is left
+out (so after 2026-12-12 the lapsed gateway OpenVEX no longer pins the date to
+the past); the rescan reports any finding it no longer covers. It is null when
+no approval is in force.
+
+The uncovered High and Critical counts are not public. The record is built from
+`results.json` inside the rescan job into a file on the runner, and goes only to
+AWS: it is not in the job outputs, the run summary, any step's environment or
+the log (the step prints only that it wrote the record). The public summary and
+the issue carry the status alone, as before.
+
+The job assumes the role in the repository variable `RESCAN_STATUS_ROLE_ARN`
+(Terraform role `hid-production-rescan-status-writer` on `dev`, which may only
+put that parameter, metric data in the `HID/Ops` namespace (IAM can limit
+`cloudwatch:PutMetricData` by namespace, not by metric name) and the private
+findings report's objects (below), and trusts only this workflow's
+`job_workflow_ref` on `staging-novu-ci-20261005`), with its credentials in step
+outputs held only by the write step. While the variable is empty, the step is
+skipped with a notice. A failed write is a warning and does not change the
+job's result; the heartbeat alarm notices it instead. A run that never reaches
+the rescan job's steps writes no record, so the admin page shows the previous
+one, which it reports as missed after 36 hours. The write happens in the
+rescan job, which already holds an OIDC token, so the report job keeps no
+`id-token` and the workflow adds no job to those that could use the build role
+(see "Access"). The rescan job runs the scanners before this write, so a step
+taken over there could also forge this record and the latest findings report
+(below); it cannot read either, and gains nothing else from the status-writer
+role.
+
+### Private findings report (AWS)
+
+So the owner and the admin page can see the findings without the certificate's
+key, the rescan job also saves the detail to a private S3 bucket, named in the
+repository variable `RESCAN_REPORT_BUCKET` (in production
+`hid-production-rescan-reports-659225405023-eu-west-1`, created by Terraform on
+`dev`). Each run writes, after the status record is built:
+
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/findings.json`: the findings
+  record (schema `hid.daily-image-rescan-findings/v1`). It has the status and
+  the same counts as the status record; each image, whether it was scanned (with
+  a fixed code if not), its revision and digest prefix; and each uncovered High
+  or Critical finding: the service, CVE or GHSA id, severity, package and its
+  type, installed version, fix state and fixed-in versions, a fixed code for why
+  it is not covered (for example `NOT_ASSESSED` or `ASSESSMENT_EXPIRED`) and an
+  advisory link (https on a short list of advisory sites only, otherwise none).
+  Critical findings come first; at most 1000 rows and 1 MB, with the total. A
+  finding the admin page could not read (no recognised id, package or installed
+  version) is counted in the total but not listed, so the page says the list is
+  incomplete. It has no tool error text, image references, full digests, purls or task
+  definitions; those are in the other two files;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/report.md`: the report, as in
+  the artifact;
+- `reports/daily/<YYYY/MM/DD>/<run id>-<attempt>/evidence.tar.gz`: the same tar
+  file the artifact encrypts (results, live digests, scans, SBOMs and
+  assessments);
+- `reports/latest.json`: a copy of that run's `findings.json`, replaced every
+  run, and only once the three files above are saved. It is the only object the
+  admin page reads.
+
+The dated files are written once: each upload sends `If-None-Match: *`, and the
+bucket policy refuses any other write there. Every object is encrypted with
+SSE-KMS under the release KMS key (`RELEASE_KMS_KEY_ARN`, with the S3 bucket
+key), and every upload checks that the bucket belongs to account
+`659225405023`. The dated files expire after 90 days, and earlier versions of
+`latest.json` are kept for 30 days. The artifact is still kept for 30 days.
+
+Who can read it:
+
+- the owner, in the AWS console: S3, the bucket, `reports/daily/`, the day and
+  run, then Open `report.md` or `findings.json`, or Download `evidence.tar.gz`;
+- identity-api, for the admin System health page (platform admins only), reads
+  `reports/latest.json` and nothing else;
+- the status writer may put these objects but cannot read or list the bucket,
+  so a step taken over in the rescan job cannot read past reports; the bucket
+  policy also denies reads to the release-read role. Nothing on GitHub can read
+  it.
+
+Nothing of the report reaches the public run. The output of every `aws` call is
+discarded, because AWS error text can carry ARNs, keys and the account; the log
+shows only a fixed warning when the save fails. The report's files and their
+contents are never printed, and the report job has no AWS access. The bucket
+name, the KMS key ARN and the account are not secret: they are published here,
+and the save step's environment shows them in the run log.
+
+To turn it on, once Terraform has created the bucket and the grants:
+
+```sh
+gh variable set RESCAN_REPORT_BUCKET --body hid-production-rescan-reports-659225405023-eu-west-1
+```
+
+While the variable is empty, the step is skipped with a notice and only the
+status record is written. A failed save is a warning and does not change the
+job's result or stop the status record; `latest.json` then stays at the last
+run that saved, and the admin page shows that run's date. The bucket holds a
+few GB at most and uses no new KMS key, so it costs about USD 0.10 a month.
 
 ### Schedule and gaps
 
