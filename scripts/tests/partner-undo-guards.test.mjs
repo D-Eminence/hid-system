@@ -14,6 +14,10 @@ const guards = [
     document: 'docs/rollback/0213_partner_commission_ledger.md',
     suite: 'services/ehr-api/test/database/partner-ledger-migration.integration.sql',
   },
+  {
+    document: 'docs/rollback/0214_partner_payments_and_reports.md',
+    suite: 'services/ehr-api/test/database/partner-payments-migration.integration.sql',
+  },
 ]
 
 /** The document's do $rows$ blocks, each without its final semicolon. */

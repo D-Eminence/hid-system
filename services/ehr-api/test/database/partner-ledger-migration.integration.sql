@@ -393,7 +393,7 @@ set search_path = pg_catalog, pg_temp as $fn$ begin perform 1; end $fn$;
 :runE4
 select pg_temp.expect('2b after a later file''s replacements (commission_balance, member_totals, lead_commissions, validate_rates)',
   :'already', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-create table partner.payments (id uuid);
+create table partner.e4_suite_later (id uuid);
 :runE4
 select pg_temp.expect('2c with a later file''s table beside it', :'already',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
