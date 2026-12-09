@@ -1,4 +1,6 @@
 import { createHash, createHmac, hkdfSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createNinLookupHmac, protectNin, protectPatientNinLink, protectPatientSelfNin, protectPatientSelfNinProfile,
   sealedQaNinLookupKey } from './nin-identifier-protector';
 
@@ -83,6 +85,17 @@ describe('NIN lookups per side', () => {
     expect(() => createNinLookupHmac(nin, Buffer.alloc(16, 1), 'real')).toThrow('NIN protection keys are unavailable');
     expect(() => createNinLookupHmac(nin, Buffer.alloc(16, 1), 'sealed_qa')).toThrow('NIN protection keys are unavailable');
     expect(() => createNinLookupHmac(nin, key, 'other' as never)).toThrow('NIN protection keys are unavailable');
+  });
+
+  it('holds the database suite\'s lookups of X and Y on each side to these (qa-nin-qoreid-migration.integration.sql)', () => {
+    // The suite's cross-side cases run on these four constants, so they must be Identity's own lookups.
+    const suite = readFileSync(join(__dirname, '../../../ehr-api/test/database/qa-nin-qoreid-migration.integration.sql'),
+      'utf8');
+    const constant = (label: string) => new RegExp(`when '${label}' then '([0-9a-f]{64})'`).exec(suite)?.[1];
+    expect(constant('X/real')).toBe(createNinLookupHmac(nin, key, 'real'));
+    expect(constant('X/sealed_qa')).toBe(createNinLookupHmac(nin, key, 'sealed_qa'));
+    expect(constant('Y/real')).toBe(createNinLookupHmac('98765432109', key, 'real'));
+    expect(constant('Y/sealed_qa')).toBe(createNinLookupHmac('98765432109', key, 'sealed_qa'));
   });
 
   it('protects on the side asked: each protected lookup is that side\'s lookup', () => {

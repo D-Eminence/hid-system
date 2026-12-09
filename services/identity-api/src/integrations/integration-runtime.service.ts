@@ -4,6 +4,8 @@ import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, PlatformAdminContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
+import { declareNinSide, logNinSideMismatch } from '../identity/nin-side';
+import type { NinSide } from '../identity/nin.types';
 
 interface RuntimeProviderRow extends QueryResultRow {
   enabled: boolean;
@@ -66,13 +68,24 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  async consumePatientQuota(correlationId: string, subject: string, sessionId: string): Promise<void> {
+  /**
+   * A patient's own NIN check. QA item B1 (0219): the side the NIN's lookup is
+   * keyed on is declared in this transaction; G6q charges a sealed QA account
+   * only with the QA side and a real account only with the real side (42501
+   * QOREID_QUOTA_SIDE_MISMATCH otherwise, before QoreID is asked).
+   */
+  async consumePatientQuota(correlationId: string, subject: string, sessionId: string, side: NinSide): Promise<void> {
     try {
       await this.database.withSystemTransaction(correlationId, async (client) => {
         await client.query("select set_config('app.actor_subject',$1,true)", [subject]);
+        await declareNinSide(client, side);
         await this.consumeQuotaWithClient(client, 'patient_nin', null, sessionId);
       });
-    } catch (error) { throw this.quotaError(error); }
+    } catch (error) {
+      const problem = this.quotaError(error);
+      if (problem.code === 'PATIENT_NIN_BINDING_UNAVAILABLE') logNinSideMismatch('patient-quota', correlationId);
+      throw problem;
+    }
   }
 
   async consumeQuota(context: DataAccessContext,
@@ -182,6 +195,11 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
     if (code === 'P4090') {
       return new DomainProblem(409, 'INTEGRATION_TEST_ALREADY_ATTEMPTED',
         'A connection test with this idempotency key is already in progress or requires a new key');
+    }
+    // QA item B1 (0219): the declared side is not the account's. HID's fault, not the user's: nothing was charged.
+    if (code === '42501' && typeof error === 'object' && error !== null && 'message' in error
+      && error.message === 'QOREID_QUOTA_SIDE_MISMATCH') {
+      return new DomainProblem(503, 'PATIENT_NIN_BINDING_UNAVAILABLE', 'Patient NIN binding is temporarily unavailable');
     }
     if (code === '42501') {
       return new DomainProblem(403, 'PERMISSION_DENIED', 'Verification is not permitted');

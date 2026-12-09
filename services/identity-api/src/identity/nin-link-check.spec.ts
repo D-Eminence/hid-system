@@ -39,7 +39,9 @@ function harness(provider: Partial<NinVerificationProvider> & { name: string },
   const database = {
     withTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
     withSystemTransaction: jest.fn(async (_c: unknown, work: (c: unknown) => unknown) => work({ query })),
-    query: jest.fn(async () => ({ rows: [{ sealed: options.sealed ?? false }] })),
+    // The desk's seals (DESK_SEALS_SQL): a demo desk when `sealed`, else a real one.
+    query: jest.fn(async () => ({ rows: [{ demo: options.sealed ?? false, qa_facility: false, qa_account: false,
+      qa_ready: true }] })),
   };
   const audit = { record: jest.fn(async () => undefined), recordWithClient: jest.fn(async () => undefined) };
   const breaker = new NinProviderBreaker();

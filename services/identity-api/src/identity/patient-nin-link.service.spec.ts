@@ -27,13 +27,16 @@ const eligible = { decision: 'eligible', first_name: 'Ngozi', last_name: 'Linkon
 function harness(options: {
   precheck?: Record<string, unknown>;
   checks?: NinLinkCheck[];
-  link?: Record<string, unknown>;
+  link?: Record<string, unknown> | Error;
 } = {}) {
   const queries: { sql: string; params: unknown[] }[] = [];
   const client = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
       queries.push({ sql, params });
       if (sql.includes('patient_nin_link_precheck')) return { rows: [options.precheck ?? eligible] };
+      // QA item B1 (0219's N5): the link's transaction declares its side.
+      if (sql === "select set_config('hid.nin_lookup_side', $1, true)") return { rows: [] };
+      if (sql.includes('link_patient_nin') && options.link instanceof Error) throw options.link;
       if (sql.includes('link_patient_nin')) return { rows: [options.link ?? { outcome: 'nin_linked', other_patient_id: null }] };
       throw new Error(`unexpected query ${sql}`);
     }),
@@ -257,5 +260,29 @@ describe('LinkPatientNinDto (ID-6)', () => {
     const errors = await validate(plainToInstance(LinkPatientNinDto,
       { nin: '12345678901', purpose: 'direct-care', hid: 'HID-ABC234' }), { whitelist: true, forbidNonWhitelisted: true });
     expect(errors.map((error) => error.property).sort()).toEqual(['hid', 'purpose']);
+  });
+});
+
+describe('PatientNinLinkService: the side of the stored link (QA item B1, 0219)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('declares the real side in the link\'s own transaction, before the link', async () => {
+    const { service, queries } = harness();
+    await service.link(PATIENT, input(), KEY, context);
+    const declared = queries.findIndex(({ sql }) => sql === "select set_config('hid.nin_lookup_side', $1, true)");
+    expect(queries[declared]?.params).toEqual(['real']);
+    expect(declared).toBeLessThan(queries.findIndex(({ sql }) => sql.includes('link_patient_nin(')));
+  });
+
+  it('answers a link the database refuses as a side mismatch 503 NIN_PROTECTION_UNAVAILABLE, with a log and a failure row', async () => {
+    const { Logger } = await import('@nestjs/common');
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, audit } = harness({ link: Object.assign(new Error('NIN_LOOKUP_SIDE_MISMATCH'), { code: '42501' }) });
+    await expect(service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ status: 503,
+      code: 'NIN_PROTECTION_UNAVAILABLE' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: 'nin-side-mismatch', where: 'patient-nin-link' }));
+    expect(auditDetails(audit).at(-1)).toMatchObject({ outcome: 'failure',
+      details: { refusal: 'protection_unavailable', qoreidCalled: true } });
+    expect(JSON.stringify([error.mock.calls, audit.record.mock.calls])).not.toContain(NIN);
   });
 });

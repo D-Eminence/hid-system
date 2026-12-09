@@ -7,7 +7,7 @@ import { LinkRegistrationCaseDto } from './dto/link-registration-case.dto';
 import { ResolveNinDto } from './dto/resolve-nin.dto';
 import { EnrollPatientDto } from './dto/enroll-patient.dto';
 import { ListRegistrationCasesDto } from './dto/list-registration-cases.dto';
-import { NinRegistrationService } from './nin-registration.service';
+import { type DeskSeal, NinRegistrationService } from './nin-registration.service';
 import { getEnvironment } from '../config/environment';
 import { NinProviderBreaker } from './nin-provider-breaker';
 import { RegisterWithoutNinDto, NO_NIN_REASONS } from './dto/register-without-nin.dto';
@@ -31,10 +31,12 @@ export class NinRegistrationController {
   @RequirePermissions('identity.registration.write')
   @AuditAction('identity.registration-capabilities.read')
   async capabilities(@Req() request: HidRequest) {
+    // QA item B1 (0219): the desk's seals, read once for this answer; undefined when they cannot be read.
+    const seal = await this.deskSeal(request);
     return {
       // ID-0: `available` is false while the NIN service breaker is tripped
       // (or NIN checks are off), so the desk knows before it asks.
-      nin: await this.ninCapability(request),
+      nin: await this.ninCapability(request, seal),
       // ID-2 (0130, owner Q106): the desk may register a patient without a
       // NIN; a phone (and address) is required except for a child. QA item 1
       // (0215): off only at the sealed demo facility, where the database
@@ -43,7 +45,20 @@ export class NinRegistrationController {
         enabled: await this.withoutNinEnabled(request), phoneRequiredUnlessChild: true, reasons: [...NO_NIN_REASONS],
       },
       newPatientRegistrationRequiresNin: false,
+      // QA item B1 (0219's N3): no app login for a NIN-registered patient at a QA facility's desk, so the website
+      // can hide "Create login". True when the seals cannot be read: the database still refuses.
+      enrollment: { enabled: seal === undefined
+        || !(seal.kind === 'closed' || (seal.kind === 'open' && seal.side === 'sealed_qa')) },
     };
+  }
+
+  /** The desk's seals for this request, or undefined when they cannot be read (each answer decides what that means). */
+  private async deskSeal(request: HidRequest): Promise<DeskSeal | undefined> {
+    try {
+      return await this.registrations.deskSeal(request.facilityId, request.actor?.accountId);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -60,19 +75,22 @@ export class NinRegistrationController {
     }
   }
 
-  private async ninCapability(request: HidRequest): Promise<{ enabled: boolean; state: string; available: boolean }> {
+  private async ninCapability(_request: HidRequest, seal: DeskSeal | undefined)
+    : Promise<{ enabled: boolean; state: string; available: boolean }> {
     if (this.provider?.name === 'qoreid' && this.provider.isEnabled) {
       // Q108: NIN checks through QoreID, on while QoreID's switch is on (read
       // now, never cached). A switch that cannot be read is "try again".
-      // 0098 G6, 0123 G6q: off at a desk of the sealed demo or QA tenant, as
+      // 0098 G6: off at a desk of the sealed demo tenant; QA item B1 (0219): on
+      // at a QA desk as at a real one once 0219 is in place (off before), as
       // resolve answers there; a seal that cannot be read is "try again".
-      let enabled: boolean;
+      let switchedOn: boolean;
       try {
-        enabled = await this.provider.isEnabled()
-          && !(await this.registrations.sealedTenant(request.facilityId, request.actor?.accountId));
+        switchedOn = await this.provider.isEnabled();
       } catch {
         return { enabled: true, state: 'live', available: false };
       }
+      if (switchedOn && !seal) return { enabled: true, state: 'live', available: false };
+      const enabled = switchedOn && seal?.kind === 'open';
       return enabled ? { enabled, state: 'live', available: this.ninBreaker.available() }
         : { enabled, state: 'unavailable', available: false };
     }

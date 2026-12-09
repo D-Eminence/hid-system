@@ -9,6 +9,7 @@ import { DatabaseService } from '../database/database.service';
 import type { LinkPatientNinDto } from './dto/link-patient-nin.dto';
 import { NinIdentifierProtector } from './nin-identifier-protector';
 import { type NinLinkCheck, NinRegistrationService } from './nin-registration.service';
+import { declareNinSide, isNinSideMismatch, logNinSideMismatch } from './nin-side';
 import type { NinClaimedDemographics } from './nin.types';
 
 /**
@@ -176,14 +177,25 @@ export class PatientNinLinkService {
     if (protectedNin.lookupHmac !== lookupHmac) {
       throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
     }
-    const linked = await this.database.withTransaction(context, async (client) => {
-      const result = await client.query<LinkRow>(
-        `select outcome, other_patient_id::text as other_patient_id
-           from identity.link_patient_nin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [patientId, linkId, lookupHmac, protectedNin.ciphertext, protectedNin.keyVersion, protectedNin.last4,
-          reference, qoreidCalled, idempotencyKey, requestSha256]);
-      return result.rows[0];
-    });
+    let linked: LinkRow | undefined;
+    try {
+      linked = await this.database.withTransaction(context, async (client) => {
+        // QA item B1 (0219's N5): the NIN identifier the link writes is stored under the side its lookup is keyed on.
+        await declareNinSide(client, 'real');
+        const result = await client.query<LinkRow>(
+          `select outcome, other_patient_id::text as other_patient_id
+             from identity.link_patient_nin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [patientId, linkId, lookupHmac, protectedNin.ciphertext, protectedNin.keyVersion, protectedNin.last4,
+            reference, qoreidCalled, idempotencyKey, requestSha256]);
+        return result.rows[0];
+      });
+    } catch (error) {
+      if (!isNinSideMismatch(error)) throw error;
+      // The lookup and the patient's side disagree: HID's fault; nothing was written.
+      logNinSideMismatch('patient-nin-link', context.correlationId);
+      await this.auditRow(context, patientId, 'failure', { refusal: 'protection_unavailable', qoreidCalled });
+      throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
+    }
     switch (linked?.outcome) {
       case 'nin_linked':
         return this.answer(patientId, 'nin_linked', false);

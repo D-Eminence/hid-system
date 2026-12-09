@@ -10,6 +10,8 @@ import { IntegrationRuntimeService } from '../integrations/integration-runtime.s
 import { NIN_NO_RECORD_ANSWER_SECONDS, NinCheckOnce, type NinCheckAnswer, type NinCheckResult, recordNames,
   unusableAnswer } from './nin-check-once';
 import { NinIdentifierProtector } from './nin-identifier-protector';
+import { declareNinSide, isNinSideMismatch, logNinSideMismatch } from './nin-side';
+import type { NinSide } from './nin.types';
 import { ninCouldNotBeVerified } from './nin-verification.provider';
 import { qoreIdNotFound } from './patient-enrollment.provider';
 import { QoreIdVerificationAdapter } from './qoreid-verification.adapter';
@@ -42,6 +44,19 @@ interface PatientProfileRow extends QueryResultRow {
 
 type PatientNinEligibility = 'bound_exact' | 'legacy_unbound' | 'denied';
 
+/**
+ * QA item B1 (0219): which side a patient's own NIN check is keyed on: the QA
+ * side for a sealed QA patient, the real side otherwise (a demo patient is
+ * refused further on, by its eligibility and 0098 G6, as before). Through the
+ * helpers 0098 and 0123 grant Identity's runtime.
+ * qa-nin-qoreid-migration.integration.sql runs it word for word.
+ */
+export const PATIENT_NIN_SIDE_SQL = `select $1::uuid = any(identity.sealed_qa_ids('patient')) as qa, $1::uuid = any(identity.sealed_demo_ids('patient')) as demo`;
+
+function patientNinBindingUnavailable(): DomainProblem {
+  return new DomainProblem(503, 'PATIENT_NIN_BINDING_UNAVAILABLE', 'Patient NIN binding is temporarily unavailable');
+}
+
 @Injectable()
 export class QoreIdVerificationService {
   constructor(
@@ -66,24 +81,30 @@ export class QoreIdVerificationService {
     // recorded on the profile in the binding's transaction, once QoreID matched.
     let recordDateOfBirth: string | undefined;
     let declaredProfile = false;
+    // QA item B1 (0219): the side the patient's NIN is keyed on, and its lookup there (the bind checks both).
+    let side: NinSide = 'real';
+    let lookupHmac: string | undefined;
     const persist = (result: EvidenceResult, reference?: string, failure?: VerificationFailureCategory) =>
       result === 'verified'
         ? this.bindVerifiedPatientNin(request, actor.subject, actor.sessionId, nin, verifiedProfile, reference,
-          recordDateOfBirth)
+          recordDateOfBirth, side, lookupHmac)
         : this.recordPatientEvidence(request, actor.subject, actor.sessionId, result, reference, failure);
     const response = await this.verify(
       async () => {
+        // First the side, from the patient (before any lookup, quota charge or evidence write): a sealed QA
+        // patient's NIN is keyed on the QA side, so a NIN checked here never answers a real record, nor the reverse.
+        side = await this.patientNinSide(actor.patientId);
         const profileClaims = await this.patientClaims(request, actor.subject, actor.sessionId, actor.patientId,
           declaredDateOfBirth);
         const claims = profileClaims.claims;
         declaredProfile = profileClaims.declaredDateOfBirth;
-        const lookupHmac = this.ninProtector.lookup(nin, 'real');
+        lookupHmac = this.ninProtector.lookup(nin, side);
         const eligibility = await this.patientNinEligibility(request, actor.subject, actor.sessionId, lookupHmac);
         if (eligibility === 'denied') {
           throw new DomainProblem(409, 'PATIENT_NIN_BINDING_CONFLICT',
             'This NIN requires identity review before it can be verified');
         }
-        await this.integrations.consumePatientQuota(request.correlationId, actor.subject, actor.sessionId);
+        await this.integrations.consumePatientQuota(request.correlationId, actor.subject, actor.sessionId, side);
         // QoreID charges every check (Q109): asked once per NIN (NinCheckOnce,
         // 0137). A record QoreID already returned for this NIN (here, at
         // sign-up or at a desk) is compared with the profile here instead.
@@ -91,7 +112,7 @@ export class QoreIdVerificationService {
         let checked: NinCheckResult<QoreIdVerificationResult>;
         try {
           checked = await this.ninCheck.check({
-            nin, side: 'real', correlationId: request.correlationId, path: 'profile', needsCompleteRecord: false,
+            nin, side, correlationId: request.correlationId, path: 'profile', needsCompleteRecord: false,
             question: JSON.stringify([normalizedClaimName(claims.firstName), normalizedClaimName(claims.lastName),
               claims.dateOfBirth, nameOrder]),
             ask: async ({ timeoutMs }) => {
@@ -141,6 +162,21 @@ export class QoreIdVerificationService {
     return response;
   }
 
+  /**
+   * QA item B1: the patient's side (PATIENT_NIN_SIDE_SQL). A read that fails or gives no answer is 503
+   * PATIENT_NIN_BINDING_UNAVAILABLE, before any lookup or charge.
+   */
+  private async patientNinSide(patientId: string): Promise<NinSide> {
+    let row: { qa?: unknown; demo?: unknown } | undefined;
+    try {
+      row = (await this.database.query<{ qa: unknown; demo: unknown }>(PATIENT_NIN_SIDE_SQL, [patientId]))?.rows?.[0];
+    } catch {
+      throw patientNinBindingUnavailable();
+    }
+    if (typeof row?.qa !== 'boolean' || typeof row?.demo !== 'boolean') throw patientNinBindingUnavailable();
+    return row.qa ? 'sealed_qa' : 'real';
+  }
+
   private ninDetailsMismatch() {
     return new DomainProblem(409, 'PATIENT_NIN_DETAILS_MISMATCH', 'The NIN details do not match your profile.');
   }
@@ -164,18 +200,24 @@ export class QoreIdVerificationService {
   }
 
   private async bindVerifiedPatientNin(request: HidRequest, subject: string, sessionId: string,
-    nin: string, profile: QoreIdNinBinding | undefined, providerReference?: string,
-    recordDateOfBirth?: string): Promise<StoredEvidence> {
+    nin: string, profile: QoreIdNinBinding | undefined, providerReference: string | undefined,
+    recordDateOfBirth: string | undefined, side: NinSide, lookupHmac: string | undefined): Promise<StoredEvidence> {
     if (!providerReference || !profile || profile.nin !== nin) throw new DomainProblem(502, 'QOREID_PROVIDER_RESPONSE_INVALID',
       'External verification returned an invalid response');
     const evidenceId = randomUUID();
-    const protectedNin = this.ninProtector.protectPatientSelf(nin, evidenceId, 'real');
+    const protectedNin = this.ninProtector.protectPatientSelf(nin, evidenceId, side);
+    // The bound lookup is the one eligibility, the quota and the check used.
+    if (protectedNin.lookupHmac !== lookupHmac) {
+      throw new DomainProblem(503, 'NIN_PROTECTION_UNAVAILABLE', 'NIN protection lookup is inconsistent');
+    }
     const protectedProfile = this.ninProtector.protectPatientSelfProfile({
       firstName: profile.firstName, lastName: profile.lastName, dateOfBirth: profile.dateOfBirth,
     }, evidenceId);
     try {
       return await this.database.withSystemTransaction(request.correlationId, async (client) => {
         await client.query("select set_config('app.actor_subject',$1,true)", [subject]);
+        // 0219's N5: the identifier is stored under the side its lookup is keyed on.
+        await declareNinSide(client, side);
         const recorded = await client.query<EvidenceRow>(
           `select evidence_id as "evidenceId", recorded_at as "recordedAt"
              from identity.bind_my_verified_nin($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
@@ -190,6 +232,11 @@ export class QoreIdVerificationService {
         return this.evidenceRow(recorded.rows[0]);
       });
     } catch (error) {
+      if (isNinSideMismatch(error)) {
+        // HID's fault (the lookup's side is not the patient's), not the patient's: nothing was bound.
+        logNinSideMismatch('patient-nin-bind', request.correlationId);
+        throw patientNinBindingUnavailable();
+      }
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : null;
       if (code === '23505' || code === '23514' || code === '42501') {
         throw new DomainProblem(409, 'PATIENT_NIN_BINDING_CONFLICT',
@@ -399,7 +446,8 @@ export class QoreIdVerificationService {
     try {
       return await persist(result, reference, failure);
     } catch (error) {
-      if (error instanceof DomainProblem && ['PATIENT_NIN_BINDING_CONFLICT', 'NIN_PROTECTION_UNAVAILABLE'].includes(error.code)) {
+      if (error instanceof DomainProblem && ['PATIENT_NIN_BINDING_CONFLICT', 'NIN_PROTECTION_UNAVAILABLE',
+        'PATIENT_NIN_BINDING_UNAVAILABLE'].includes(error.code)) {
         throw error;
       }
       // The command should not report a provider result if its minimum audit

@@ -932,6 +932,14 @@ Problem Details; raw QoreID payloads, NIN/CAC inputs, OAuth tokens, and
 diagnostic text are excluded. Full configuration and activation controls are in
 [QoreID verification contract](QOREID_VERIFICATION_CONTRACT.md).
 
+QA item B1 (0219): the patient route keys the NIN on the patient's side (a
+sealed QA patient's on the QA side) and declares it at the quota and the bind;
+0219 lifts 0123 G6q for a QA account's own NIN check (with the QA side
+declared) and CAC check (`existing_cac`). A side the database refuses is `503
+PATIENT_NIN_BINDING_UNAVAILABLE` (HID's fault, nothing charged or bound); any
+other quota refusal is `403 PERMISSION_DENIED` as before. Section 52, "QA item
+B1".
+
 ### Patient enrollment activation signs the patient in
 
 ```text
@@ -1070,6 +1078,8 @@ POST /api/v1/identity/registration-cases/:caseId/enroll
 ```
 
 `resolve`, `approve-new`, and `link-existing` require `Idempotency-Key`.
+`enroll` is refused at a QA facility, and for a QA patient at any desk, with
+`403 PATIENT_ENROLLMENT_NOT_AVAILABLE` (QA item B1, 0219; section 52).
 Review commands require `expectedVersion` and fail with a version conflict when
 the case changed. Replaying the same key and canonical request returns the
 existing terminal result; reusing a key with a different request returns a
@@ -5430,8 +5440,9 @@ group invites volunteers at `@healthidentitydirectory.com` addresses only (400
 anyone outside the owner's domain.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
-QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
-patient's phone (so no SMS; a phone change answers 409
+QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`; lifted
+for a QA desk's NIN check and a QA account's own NIN and CAC checks by QA item B1,
+below), a QA patient's phone (so no SMS; a phone change answers 409
 `QA_PATIENT_PHONE_NOT_ALLOWED`, "Test (QA) patients can't hold a phone number.",
 with a `phone` field error), platform roles (409
 `SEALED_QA_PLATFORM_ROLE_REFUSED`, section 19), and the platform overview's
@@ -5457,6 +5468,108 @@ real only. The sealed demo facility is still refused. A QA patient gets no
 appointment reminder SMS, whatever phone the desk recorded: the SMS sender closes
 it unsent (`SEALED_QA_PATIENT`). A QA desk's patient gets an ordinary Health ID
 (item 18 waits).
+
+### QA item B1: NIN at QA through the real QoreID (provisional migration 0219)
+
+The owner, through the coordinator on 7 December 2026: "QA NIN B" (real
+QoreID). A QA facility's desk checks a NIN with QoreID as a real facility's desk
+does, and the QA administrator's own CAC check is a paid QoreID check; the
+sealed demo facility stays refused (0098 G6). QA pays per check and the lookups
+are real, which the owner accepted. The safeguards the coordinator set inside
+that decision:
+
+- **Per side.** Identity keys a QA NIN's lookup HMAC with its own sub-key,
+  derived from `NIN_LOOKUP_HMAC_KEY` with HKDF-SHA256 (salt
+  `hid-nin-lookup-subkey`, info `sealed-qa:v1`, 32 bytes; derived, not
+  configured). The real side's lookup is unchanged, byte for byte. So every
+  store keyed by the lookup is per side with no table change: a NIN checked at
+  QA never answers a real desk (no "on another record", no "already linked", no
+  open-case clash, no stored QoreID answer, no sign-up "already bound"), and a
+  real record never answers QA. QA pays again for a NIN the real side checked
+  (0137's guard keeps one answer per NIN per side).
+- **Declared side.** In each transaction that stores a NIN lookup (a case with
+  a lookup, a `nin` identifier) or charges a patient's own NIN check (the QoreID
+  quota), Identity declares the side it keyed the lookup on: `select
+  set_config('hid.nin_lookup_side', $1, true)` with `real` or `sealed_qa`
+  (transaction-local; no declaration is the real side, so an older Identity, the
+  public sign-up and the legacy paths are unchanged). The database checks it
+  against the facility, patient or account: 0219's G6q (a QA account's
+  `patient_nin` row only with `sealed_qa`, a real account's only without it,
+  else 42501 `QOREID_QUOTA_SIDE_MISMATCH`), N5 on a `nin` identifier (its
+  patient's side) and N6 on a case with a lookup (its facility's side), else
+  42501 `NIN_LOOKUP_SIDE_MISMATCH`, nothing written. Any session can set the
+  setting, so these catch a mismatch in HID's own code, not a forger: the
+  lookup key is Identity's.
+- **Sealed in the same statement.** A patient a QA desk approves (source
+  `hid-nin-registration`) is added to `identity.sealed_qa_members` by 0219's
+  AFTER INSERT trigger on `identity.patients`, before its insert statement ends;
+  only a row actually written is sealed (a row skipped by `ON CONFLICT DO
+  NOTHING`, an existing patient's id, never is). At the sealed demo facility that
+  insert fails (42501 `NIN_REGISTRATION_SEALED_FACILITY`; unreachable, since the
+  demo desk is refused before any case exists).
+- **No app login at QA.** `POST /identity/registration-cases/:caseId/enroll` is
+  refused at a QA facility, and for a QA patient at any desk: 403
+  `PATIENT_ENROLLMENT_NOT_AVAILABLE`, "QA test patients can't be given an app
+  login at the desk." (0219's 42501 `PATIENT_ENROLLMENT_SEALED_FACILITY`). The new
+  account would be a real login on a sealed QA record.
+- **Audit.** Each QA QoreID call is audited as usual; the desk's
+  `identity.nin.verify` and `identity.nin.resolve` rows and 0137's
+  `identity.qoreid.nin-check` row add `sealedQa: true` on the QA side; a real
+  row keeps exactly its keys.
+
+The desk's seals (`DESK_SEALS_SQL`, read after the switch check, where the
+demo and QA refusal was read before; for every provider):
+
+| The seals | Desk NIN check (`resolve`) | `registration-capabilities` `nin` | `enrollment.enabled` |
+| --- | --- | --- | --- |
+| a real facility and account | as before, on the real side | as before | `true` |
+| the sealed demo facility or a demo account | QoreID: `503 NIN_PROVIDER_UNAVAILABLE` "NIN verification is not configured" (audit `sealedTenant: true`), nothing read or sent; the test provider goes on as before | `{enabled:false, state:"unavailable", available:false}` | `true` (the demo desk makes no NIN case) |
+| a QA facility and account, 0219 in place (its three triggers present and enabled) | as at a real desk, on the QA side | `live`, with the breaker, as at a real desk | `false` |
+| a QA facility and account, 0219 not in place | "NIN verification is not configured", nothing sent | `unavailable` | `false` |
+| a QA facility with a real account (or the reverse), or the seals cannot be read | `503` "NIN checks cannot be started right now. Please try again in a minute.", nothing sent | `{enabled:true, state:"live", available:false}` | `true` (the database still refuses) |
+
+`resolve` keeps today's order: the idempotent replay is found before the seals
+are read (its stored digest is either side's, since the case is this facility's
+own and started by this account), so a real desk answers a replay, and a
+switched-off QoreID "not configured", exactly as before even when the seals
+cannot be read. `approve-new` and `link-existing` read the seals inside their
+own transaction and declare the case's side before the identifier is written.
+A side the database refuses (HID's fault) is `503 NIN_PROTECTION_UNAVAILABLE`,
+"NIN protection lookup is inconsistent", on the desk and the ID-6 link, and
+`503 PATIENT_NIN_BINDING_UNAVAILABLE` on the patient's own check, each with an
+error log `{event: "nin-side-mismatch"}` and no identifier; at the desk this is
+after QoreID answered (the desk takes no quota), so a slip costs one paid check
+and stores nothing but 0137's answer on the declared side. A demo slip of
+`approve-new` (unreachable) is `403 NIN_REGISTRATION_NOT_AVAILABLE`, "NIN
+registration is off at this facility."
+
+A patient's own NIN check (`POST /identity/me/verification/nin`) reads the
+patient's side first (`PATIENT_NIN_SIDE_SQL`: a sealed QA patient is the QA
+side, any other the real side; unreadable: `503 PATIENT_NIN_BINDING_UNAVAILABLE`
+before any lookup or charge) and keys its eligibility, quota, 0137 check and
+bind on it, the quota and the bind declaring it. 0219 lifts G6q for a QA
+account's `patient_nin` row with the QA side declared and its `existing_cac`
+row; `application_cac` and `connection_test` stay refused. A QA patient whose
+login is not sealed gets `503 PATIENT_NIN_BINDING_UNAVAILABLE` and is not
+charged (the quota refuses the side before QoreID): every QA login route seals
+the account as well as the patient (0123's and 0217's seeds do; QA item B3 must).
+The QA administrator's CAC check (`POST
+/identity/organizations/verification/cac/...`) works as a real organisation's.
+The QA desk's NIN link (ID-6) stays off at QA here (its precheck keys the real
+side), "NIN verification is not configured".
+
+Old services on 0219: today's identity-api still refuses a QA desk's NIN check
+itself, and a QA login's own check is refused at the quota
+(`QOREID_QUOTA_SIDE_MISMATCH`, 403 "Verification is not permitted") before
+QoreID is called. This identity-api on a schema without 0219 reads the triggers
+before it opens a QA desk, and finds them missing. So either deploy order is
+safe; 0219 goes first. Proved on PostgreSQL by
+`services/ehr-api/test/database/qa-nin-qoreid-migration.integration.sql` (as the
+superuser and as the NOSUPERUSER migrator) with identity-api's statements word
+for word, and in identity-api by `nin-identifier-protector.spec.ts` (golden
+vectors, the suite's lookups), `qa-nin-desk-writes.spec.ts`,
+`qoreid-nin-desk.spec.ts`, `qoreid-nin-desk-once.spec.ts`,
+`qoreid-verification.service.spec.ts` and `integration-runtime.service.spec.ts`.
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)
 
@@ -6652,31 +6765,32 @@ patient enrollment and the patient's own NIN check together (they share the
 ### The sealed demo and QA tenants (0098, 0123)
 
 The seals' signed rules say a demo account "never causes a QoreID call" (0098
-G6), a QA account "consumes no QoreID quota" (0123 G6q) and "facility
-registration needs a QoreID NIN check, refused for QA" (0123 D9). Both seals
-relied on QoreID's quota (`platform.consume_qoreid_quota`) refusing their
-accounts, and the desk's QoreID check takes no quota (Q109). So, after the
-switch check and before anything else is read or sent, Identity asks the seals
-whether the desk's facility or its staff account is a member of the sealed
-demo or QA tenant (`identity.sealed_demo_facility`,
+G6). The desk's QoreID check takes no quota (Q109), so, after the switch check
+and before anything else is read or sent, Identity reads the desk's seals
+(`DESK_SEALS_SQL`, through `identity.sealed_demo_facility`,
 `identity.sealed_qa_facility`, `identity.sealed_demo_ids('account')` and
 `identity.sealed_qa_ids('account')`, which 0098 and 0123 grant Identity's
-runtime). For a sealed desk NIN checks are off, as they were before Q108:
+runtime, and `pg_catalog.pg_trigger` for 0219's three triggers). Before QA item
+B1 a QA desk was refused here too (0123 G6q and D9); since 0219 it checks on the
+QA side (section 52, "QA item B1"):
 
-| The seal | Desk answer | `identity.nin.verify` audit |
+| The seals | Desk answer | `identity.nin.verify` audit |
 | --- | --- | --- |
-| the facility or the account is the demo's or QA's | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN verification is not configured" | `failure`, `providerCalled: false`, `sealedTenant: true` |
-| it cannot be read | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please try again in a minute." (it fails closed) | `failure`, `providerCalled: false` |
+| the facility or the account is the demo's (QoreID) | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN verification is not configured" | `failure`, `providerCalled: false`, `sealedTenant: true` |
+| a QA facility and account while 0219 is not in place | the same | the same |
+| they cannot be read, or a QA facility with a real account | `503 NIN_PROVIDER_UNAVAILABLE`, "NIN checks cannot be started right now. Please try again in a minute." (it fails closed) | `failure`, `providerCalled: false` |
+| a QA facility and account with 0219 in place | the check goes on as below, on the QA side | as below, with `sealedQa: true` |
 | neither | the check goes on as below | |
 
-Nothing is sent to QoreID, the holder read (a NIN on a Health ID, below) and
-0137's guard and its stored answers are never reached, so a sealed desk can
-neither pay for a check nor compare its details with a real person's stored
-record, and the breaker is not touched. `registration-capabilities` says NIN
-checks are off at such a desk (below). The test provider
-(`NIN_PROVIDER_MODE=test`), which sends nothing anywhere, does not ask the
-seals. Proved on PostgreSQL, as Identity's runtime role, by
-`services/ehr-api/test/database/desk-nin-holder.integration.sql` (2a-2g).
+For a refused desk nothing is sent to QoreID, the holder read (a NIN on a
+Health ID, below) and 0137's guard and its stored answers are never reached,
+and the breaker is not touched. `registration-capabilities` says NIN checks are
+off at such a desk (below). The test provider (`NIN_PROVIDER_MODE=test`), which
+sends nothing anywhere, reads the seals too (so a QA desk in tests keys the QA
+side) and goes on at the demo desk as before. Proved on PostgreSQL, as
+Identity's runtime role, by
+`services/ehr-api/test/database/desk-nin-holder.integration.sql` (2a-2g) and
+`qa-nin-qoreid-migration.integration.sql` (5zt-5zv).
 
 ### The check
 
@@ -6801,6 +6915,10 @@ then: the code is 0137's only because the website's handling of it (wait
 needs; the text says what happened.
 
 ### One QoreID check per NIN (0137, Q109)
+
+Per NIN per side (QA item B1, 0219): a QA desk's or QA login's check keys its
+lookup on the QA side, so its stored answer, lease and hold are the QA side's
+own; QA pays again for a NIN the real side checked, and the reverse.
 
 The desk's check goes through 0137's once-per-NIN guard (`NinCheckOnce`;
 docs/QOREID_VERIFICATION_CONTRACT.md, "One QoreID check per NIN") as
@@ -7122,12 +7240,15 @@ Left for #276 (Rahman's) or the owner, not changed here:
 
 ### `GET /api/v1/identity/registration-capabilities` with QoreID
 
-- QoreID's switch on: `"nin": { "enabled": true, "state": "live", "available": <breaker> }`.
-- QoreID's switch off, or a desk of the sealed demo or QA tenant: `"nin": { "enabled": false, "state": "unavailable", "available": false }` (as today).
+- QoreID's switch on: `"nin": { "enabled": true, "state": "live", "available": <breaker> }`, at a QA desk too once 0219 is in place (QA item B1).
+- QoreID's switch off, or a desk of the sealed demo tenant, or a QA desk before 0219: `"nin": { "enabled": false, "state": "unavailable", "available": false }` (as today).
 - The switch or the seal cannot be read: `"nin": { "enabled": true, "state": "live", "available": false }`.
 
 `withoutNin` and `newPatientRegistrationRequiresNin` are unchanged here
-(Release A's lane turns `withoutNin` on).
+(Release A's lane turns `withoutNin` on). QA item B1 adds `"enrollment": {
+"enabled": <boolean> }`: `false` at a QA facility (no app login for a QA
+patient at the desk, so the website can hide "Create login"), `true` elsewhere
+and when the seals cannot be read (the database still refuses).
 
 ### Tests
 

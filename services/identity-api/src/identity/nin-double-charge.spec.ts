@@ -165,6 +165,8 @@ function fakeDatabase() {
     withSystemTransaction: jest.fn(async (_correlation: string, work: (value: PoolClient) => Promise<unknown>) =>
       work(client)),
     query: jest.fn(async (sql: string, values: readonly unknown[] = []) => {
+      // QA item B1: the profile's patient is a real patient (PATIENT_NIN_SIDE_SQL).
+      if (sql.includes("identity.sealed_qa_ids('patient')")) return { rows: [{ qa: false, demo: false }], rowCount: 1 };
       if (sql.includes('insert into audit.events')) audits.push([...values]);
       return { rows: [], rowCount: 1 };
     }),

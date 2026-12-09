@@ -179,7 +179,7 @@ describe('explicitly deferred staging NIN', () => {
     expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
-      newPatientRegistrationRequiresNin: false });
+      newPatientRegistrationRequiresNin: false, enrollment: { enabled: true } });
     expect(database.query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
@@ -286,7 +286,7 @@ describe('explicitly deferred staging NIN', () => {
     expect(response.body).toEqual({ nin: { enabled: false, state: 'deferred', available: false },
       withoutNin: { enabled: true, phoneRequiredUnlessChild: true,
         reasons: ['nin_service_unavailable', 'no_nin', 'not_carried', 'child', 'foreign_national'] },
-      newPatientRegistrationRequiresNin: false });
+      newPatientRegistrationRequiresNin: false, enrollment: { enabled: true } });
     expect(database.query).toHaveBeenCalledWith(WITHOUT_NIN_SEALED_SQL, [facilityId]);
     expect(tokens.verify).toHaveBeenCalledWith('synthetic-token');
     expect(globalThis.fetch).not.toHaveBeenCalled();
