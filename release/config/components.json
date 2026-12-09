@@ -96,7 +96,7 @@
   "migration": {
     "first": "0001",
     "last": "0211",
-    "count": 167,
+    "count": 169,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -759,8 +759,16 @@
         "sha256": "1db77f56a9781eec90fe047a78761220c90e7462375f5a0182becbfc9093c6db"
       },
       {
+        "name": "0165_catalog_facility_items.sql",
+        "sha256": "ba5d2a4606f935e16c33d6fc4e91f1a3ca39ef1b284826c2d1d1100a3ace4622"
+      },
+      {
+        "name": "0209_platform_role_no_self_change.sql",
+        "sha256": "385d8eda1bea0a8415533b137a078b39dcee17b6b6201f485e6fafc5d0191378"
+      },
+      {
         "name": "0210_partner_codes_and_schema.sql",
-        "sha256": "2568e0eca560a0db6e4230d7b4df58a7963d2c2c5a8136ee81237686daa99759"
+        "sha256": "76969c24debc1bb1118521aa5921daeaad2a200d2f537f1409772b904647f926"
       },
       {
         "name": "0211_partner_members_and_agreements.sql",

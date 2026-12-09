@@ -25,8 +25,9 @@ delete from auth.role_permissions
  where role_code in ('partner_admin', 'partner_finance_admin') or permission_code like 'platform.partner.%';
 delete from auth.roles where code in ('partner_admin', 'partner_finance_admin');
 delete from auth.permissions where code like 'platform.partner.%';
--- The platform role command, back to 0064's list. CREATE OR REPLACE keeps its oid, owner, ACL and settings.
--- Afterwards md5(prosrc) must be 887c26b3905bb2224f70b96d9dd5cef4 again.
+-- The platform role command, back to 0064's list, with the no-self-grant rule kept (the body 0209 leaves).
+-- CREATE OR REPLACE keeps its oid, owner, ACL and settings.
+-- Afterwards md5(prosrc) must be 63b56ecb4ddef601eaa535e986c3e0ef again.
 do $undo$
 declare
   definition text := pg_get_functiondef(
@@ -40,8 +41,8 @@ begin
   execute replace(definition, list_after, '''security_auditor'', ''support_admin'')');
   if (select md5(prosrc) from pg_proc
        where oid = 'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)'::regprocedure)
-     <> '887c26b3905bb2224f70b96d9dd5cef4' then
-    raise exception 'the command is not back to 0064''s body; undo nothing';
+     <> '63b56ecb4ddef601eaa535e986c3e0ef' then
+    raise exception 'the command is not back to the body the no-self-grant rule left; undo nothing';
   end if;
 end
 $undo$;
