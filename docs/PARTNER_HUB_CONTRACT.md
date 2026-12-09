@@ -1782,7 +1782,8 @@ No agreement acceptances and no invitations are imported.
   and on the no-self-grant rule's provisional 0209 (#418), which it applies after. The release contract's
   `EARN_BASE_LAST` is 0209, listed right before 0210: the last file below 0210 must be exactly 0209, and 0209's own
   exception lets 0170–0208 be absent. It changes on purpose when the files before EARN-1 change. What staging and
-  production have applied is read from `migration.schema_migrations` at integration. The owner signs the final names and sha256s; until then the names below are provisional.
+  production have applied is read from `migration.schema_migrations` at integration. The owner signs the final names
+  and sha256s; until then the names below are provisional.
 - Number rules:
   - The DO tags stay neutral (`$earn1a$` … `$earn1e$`), and so do refusal prefixes (`earn1a:` … `earn1e:`).
   - No body, pin or precondition names a number. An earlier EARN file is found by its objects (for example E2 by
