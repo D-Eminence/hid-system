@@ -5633,7 +5633,9 @@ So the gate admits by a billing code only a **billing membership**. A
 membership is a billing membership when all three hold:
 - it holds `billing.bill.read` or `billing.payment.record`;
 - it holds no code that any site above admits a job by (the codes in the
-  first table, and the lab and pharmacy own-job codes);
+  first table, and the lab and pharmacy own-job codes), other than the
+  outreach roles' codes (`outreach.registration.read`,
+  `outreach.campaign.read`);
 - it is not an administrator's.
 
 | The organisation's recorded kinds | A billing membership is admitted on |
@@ -5641,7 +5643,14 @@ membership is a billing membership when all three hold:
 | none recorded (Q91 A), or any `hospital` or `clinic` | `ehr.` and `migrate.` (on `migrate.`, so that a scan can be charged) |
 | anything else | its administrator's sites: `lab.` for `laboratory`, `pharmacy.` for `pharmacy`, and the site of each product the organisation holds |
 
-A billing membership is never admitted on `outreach.`.
+A billing membership is never admitted on `outreach.` by the billing rule.
+A cashier or billing officer who is also a community health worker (CHW-1,
+0174; the role holds only outreach codes) is still a billing membership: it
+keeps `ehr.` and `migrate.`, and the community health worker's codes admit it
+on `outreach.` by the job rule, so `actor.products` is `["ehr", "migrate",
+"outreach"]`. Every other holder of an outreach code (receptionist, nurse,
+clinician) also holds `ehr.encounter.write`, which still counts as another
+job.
 
 A billing role held beside another job adds no site, because the other job
 already holds the cashier's codes:
@@ -5658,7 +5667,9 @@ In product-gate.ts this rule is `billingMembership` and `billingProducts`.
 membership's sites change. `product-gate.spec.ts` pins this:
 - every seeded role at every kind of place;
 - both billing roles at each kind of place;
-- each billing role beside another role.
+- each billing role beside another role, and beside the community health
+  worker (MATRIX rows "cashier and community health worker" and "billing
+  officer and community health worker").
 
 The session's `actor.facilities`, `actor.facilityIds` and the selected
 `actor.facility` hold only fitting memberships. The access token carries the
@@ -11859,11 +11870,59 @@ Akos N-2 (the role table's Outreach row). Owner decision Q130 A (19 November
 2026): a new Outreach-only role for field health workers at hospitals and
 clinics, who register and screen people but never open the clinical record.
 The planned contract's "CHW-1" is the spec; this section is what is built, at
-the design note's recommended answers (hid-system #258, comment 7192282694),
-which the owner has not answered yet: no registration number is recorded in
-this release; export, campaign scope and mixed memberships stay as today; 0086's
-single "Change role" does not offer the role. Nothing changes for anyone until
-0174 is applied and `COMMUNITY_HEALTH_WORKER_ENABLED` is turned on.
+the design note's recommended answers (hid-system #258, comment 7192282694).
+The owner answered on 7 December 2026 ("CHW defaults yes + safeguards yes";
+#258, the coordinator's comment 7484356710): items 1-5 of the note stand as
+built (see "The owner's answers" below), and outreach-api adds the
+volunteer's consent safeguards (see "Registration safeguards"). 0086's single
+"Change role" does not offer the role. Nothing changes for anyone until 0174
+is applied and `COMMUNITY_HEALTH_WORKER_ENABLED` is turned on.
+
+### The owner's answers (7 December 2026)
+
+The owner answered the design note's five questions with "CHW defaults yes".
+Each stands as built:
+
+1. No registration number is recorded.
+2. Export stays open to the role, as to volunteers (see "Export" below).
+3. At a hospital the role sees every campaign at its facility and the
+   facility's registrations with no campaign (name, phone, age, notes). The
+   owner, acting for the DPO, accepted this.
+4. A member who holds the role beside a clinical or front desk role (doctor,
+   clinician, nurse, receptionist) is refused on `outreach.` (no gate change).
+5. At a governed hospital, support adds the role to existing memberships
+   only; a new CHW-only person there first needs another role.
+
+### Registration safeguards (owner, 7 December 2026: "safeguards yes")
+
+outreach-api applies the outreach volunteer's consent checks to every
+registration (`POST /api/v1/outreach/registration-cases`) made by a
+membership whose roles include `community_health_worker`, alone or beside
+other roles (`holdsCommunityHealthWorker`, `outreach-tenant.ts`):
+
+- A consent record (`consent`: `textVersion`, `language`, `method`) is
+  required: 422 `OUTREACH_CONSENT_REQUIRED` ("Read the notice to the person and
+  record how they agreed before registering them.").
+- For anyone under 18 (`ageYears` below 18), the parent's or guardian's name
+  (`consent.guardianName`) is required: 422
+  `OUTREACH_CONSENT_GUARDIAN_REQUIRED` ("This person is under 18. Enter the
+  name of the parent or guardian who agreed.").
+- Both are checked before anything is written. The consent row
+  (`outreach.registration_consents`) is written in the same transaction as
+  the registration, and the database checks the guardian's name again when it
+  writes the row (0115).
+- Nothing else of an outreach group's rules applies. The membership is not an
+  outreach group's (`isOutreachTenant` stays false): the campaign stays
+  optional at a hospital, notes keep the hospital's limit (2000 characters,
+  not the group's 1000), the group's refusal of a Health ID link does not
+  apply (Identity's patient authorization still decides), and
+  `GET /api/v1/outreach/registration-cases/campaigns/governance` answers
+  `organiserStatus: "not_outreach_group"`.
+- TypeScript only: the database does not require a consent row at a hospital
+  (0115's consent trigger acts only at an outreach group's facility), so
+  outreach-api is where this holds. 0174's sha256 does not move.
+- The Outreach website sends `consent` on every registration by such a
+  membership, as it does for a volunteer.
 
 ### The role
 
@@ -11875,7 +11934,8 @@ single "Change role" does not offer the role. Nothing changes for anyone until
   `ocr.*`, `workforce.manage`, consent or break-glass code.
 - No licence, as the front desk: invitations, SX-4's add and support's add
   carry no `licenceBody`, `licenceNumber` or `verificationMethod` (400
-  `VALIDATION_FAILED` when sent), and no licence attestation is written.
+  `VALIDATION_FAILED` when sent), and no licence attestation is written. No
+  registration number is recorded (the owner's item 1).
 - Granted only at a hospital's or clinic's facility. 0115's fence
   (`identity.enforce_outreach_tenant_roles`, the trigger on
   `auth.account_roles`) gains one rule: an active grant of the role at
@@ -11910,7 +11970,7 @@ single "Change role" does not offer the role. Nothing changes for anyone until
   `STAFF_INVITATION_INVALID`).
 - Support cannot create a new membership at a governed facility, so a new
   CHW-only person there first needs another role (add CHW, then remove the
-  other role). Open point for the owner.
+  other role). The owner accepted this (item 5).
 
 ### The setting `COMMUNITY_HEALTH_WORKER_ENABLED` (identity-api)
 
@@ -11939,8 +11999,13 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   403 `PRODUCT_NOT_AUTHORISED` ("This account isn't set up for this Health ID
   product."); `actor.products` is `["outreach"]`. Held beside a clinical role
   (doctor, clinician, nurse, receptionist), the membership is a hospital
-  clinical one and is refused on `outreach.` (design note default: no gate
+  clinical one and is refused on `outreach.` (the owner's item 4: no gate
   change).
+- Held beside a billing role (cashier or billing_officer, 0157), the
+  membership is still a billing membership: the outreach codes do not count
+  as another job's for `billingMembership` (`product-gate.ts`). It keeps the
+  billing sites (`ehr.` and `migrate.` at a hospital or clinic) and the role
+  adds `outreach.`: `actor.products` is `["ehr", "migrate", "outreach"]`.
 - Session roles come from `membership_role` and `app_role`: a member invited
   as, or left with only, the community health worker has it there; one who
   was given it beside another role through SX-4 does not, until a remove moves
@@ -11955,15 +12020,17 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
   only `outreach.campaign.read`), not only the campaigns it belongs to.
 - It sees and registers into its campaigns, and it also sees the facility's
   **registrations with no campaign** (0045 and 0121's row rule admits
-  `campaign_id` null; campaigns are optional at a hospital). A DPO follow-up
-  is noted, not built.
+  `campaign_id` null; campaigns are optional at a hospital). The owner, acting
+  for the DPO, accepted this (item 3).
+- Every registration it makes carries a consent record, and a guardian's name
+  for anyone under 18 (see "Registration safeguards").
 - Registering into a campaign it is a member of works without
   `outreach.campaign.write`, through 0115's `outreach_campaigns_member_lock`
   policy, as for volunteers.
 - **Export:** `POST /outreach/registration-cases/exports` needs only
   `outreach.registration.read`, so the role can record an export, as a
-  volunteer can (the planned contract's "Recording an export is not given to
-  this role" is not built; closing it would also close it to volunteers).
+  volunteer can (the owner's item 2; closing it would also close it to
+  volunteers).
 - It cannot create, open, close or manage a campaign; link a registration to
   an existing patient (Identity's patient authorization); create a Health ID
   through Outreach at a hospital (0119 refuses groups that are not outreach
@@ -11982,6 +12049,8 @@ it on, `inviteOptions.roles` at a hospital ends with `{ "code":
 | 403 | `PERMISSION_DENIED` | Required permission is missing (route guard) / Staff management is not permitted | Any non-Outreach route, including an invitation or SX-4 add at an outreach group (organisers and volunteers hold no `workforce.manage`) |
 | 403 | `OUTREACH_CAMPAIGN_ADMIN_REQUIRED` | (today's, section 40) | Managing a campaign |
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` | (today's, section 48) | Another campaign's registration |
+| 422 | `OUTREACH_CONSENT_REQUIRED` | Read the notice to the person and record how they agreed before registering them. | A registration with no `consent` (the safeguards) |
+| 422 | `OUTREACH_CONSENT_GUARDIAN_REQUIRED` | This person is under 18. Enter the name of the parent or guardian who agreed. | Under 18 with no `consent.guardianName` (the safeguards; the database also refuses it when writing the consent row) |
 
 ### Database (0174)
 

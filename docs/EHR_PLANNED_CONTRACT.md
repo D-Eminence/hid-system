@@ -62,7 +62,7 @@ Open points with no decision yet, each to be decided before that section is buil
 - ID-7: whether the sealed QA facility may make unknown records for testing (recommended: yes, as sealed QA patients).
 - ORD-8: who keeps a facility's order sets and templates (and so who holds `ehr.order-set.manage`).
 - ORD-7 and ORD-10 phase 2: the WHOCC terms for using ATC codes in a commercial product (until then `atcCode` stays `null`).
-- CHW-1: whether to record a community health worker's registration number.
+- CHW-1: answered on 7 December 2026 (no registration number is recorded; see the section).
 - BILL-1 (Release D): BILL-7 to BILL-16 are built at the recommended option and are not yet answered by the owner (BILL-17 is answered: the QA logins stay; and on 26 November 2026 the owner ruled on items 6, 7 and 8 of Rahman's check: no till-day cash cap, desk or walk-in only for a Health ID on a sale, cover per line) (see the section's decision table). BILL-3 and pay-before need the clinical lead; retention, Paystack and line names need the DPO.
 
 # Release B
@@ -4472,6 +4472,8 @@ Status: planned, not live.
 
 Owner decision Q130 A, 19 Nov 2026. A new Outreach-only role, for field health workers who register and screen people but never open the clinical record.
 
+Owner's answers of 7 Dec 2026 ("CHW defaults yes + safeguards yes"; hid-system #258, the coordinator's comment 7484356710): items 1-5 of the 26 Nov design note (#258, comment 7192282694) stand as built, and the registration safeguards below apply. See "The owner's answers" below.
+
 **What exists today**
 - Outreach groups already have `outreach_volunteer` (0115). It holds `outreach.campaign.read`, `outreach.registration.read` and `outreach.registration.write`.
 - 0115's fence lets that role be granted only at an outreach group's facility, and no clinical role there.
@@ -4492,11 +4494,13 @@ Owner decision Q130 A, 19 Nov 2026. A new Outreach-only role, for field health w
 - Nothing else. In particular it gets no `identity.*`, `ehr.*`, `lab.*`, `pharmacy.*`, `ocr.*`, `workforce.manage`, consent or break-glass code.
 
 **Licence**
-- None is asked in this release, as for the front desk.
-- Whether to record a community health practitioner registration number is an open point with no decision yet, to be decided before this section is built.
+- None is asked, as for the front desk.
+- No community health practitioner registration number is recorded (design note item 1, accepted by the owner on 7 Dec 2026).
 
 **Sign-in**
 - Admitted on `outreach.` only, under section 53's gate. The role holds no `ehr.encounter.write`, so it is not a hospital clinical role.
+- Beside a clinical or front desk role (doctor, clinician, nurse, receptionist) in one membership, the membership is a hospital clinical one and is refused on `outreach.` (design note item 4, accepted by the owner).
+- Beside a billing role (cashier, billing_officer) in one membership, the membership keeps the billing sites (`ehr.` and `migrate.` at a hospital or clinic) and adds `outreach.`: the outreach codes do not count as another job for the billing rule.
 - The release adds a test pinning that a hospital membership holding only this role opens `outreach.` and is refused elsewhere with 403 `PRODUCT_NOT_AUTHORISED`.
 
 **Home**
@@ -4507,9 +4511,9 @@ Owner decision Q130 A, 19 Nov 2026. A new Outreach-only role, for field health w
 No new route. The role uses existing ones:
 
 - See the campaigns at its facility (every one: `outreach_campaigns_read` needs only `outreach.campaign.read`), and the staff list of those it is a member of (section 40).
-- Register people into those campaigns (section 8 "Outreach registration boundary", `POST /outreach/registration-cases`, with `Idempotency-Key`).
+- Register people into those campaigns, or with no campaign at a hospital (section 8 "Outreach registration boundary", `POST /outreach/registration-cases`, with `Idempotency-Key`). Every registration needs a consent record, and a guardian's name for anyone under 18 (the owner's safeguards, below).
 - Read and save a screening (section 48, `GET`/`PUT .../screening`).
-- See the registrations of campaigns it belongs to, and the facility's registrations with no campaign (0045 and 0121 row rules admit `campaign_id` null; campaigns are optional at a hospital; section 48.3). Limiting it to its own campaigns is a DPO follow-up, not built.
+- See the registrations of campaigns it belongs to, and the facility's registrations with no campaign (name, phone, age, notes; 0045 and 0121 row rules admit `campaign_id` null; campaigns are optional at a hospital; section 48.3). The owner, acting for the DPO, accepted this on 7 Dec 2026 (design note item 3).
 - Campaign admins add it to a campaign; the screens offer `health_worker` or `enumerator`, and nothing stops `admin` (section 40).
 
 **What it cannot do**
@@ -4517,12 +4521,12 @@ No new route. The role uses existing ones:
 - It cannot search for patients (0132), register at the desk (ID-2), check people in (EHR-C7), open a chart, request access, use an Access PIN, use emergency access, scan paper records, or see any lab or pharmacy work.
 - It cannot link a registration to an existing patient (`link-existing`): that needs Identity's patient authorization, which this role does not have. The facility's front desk or a nurse does it.
 - At a hospital, it cannot create a Health ID through Outreach (section 49), because that route refuses groups that are not outreach groups. Changing that is outside this package.
-- Recording an export (section 48.x) stays as today: any `outreach.registration.read` holder may record one, so this role may, as volunteers may (design note default; closing it would close it to volunteers too).
+- Recording an export (section 48.x) stays as today: any `outreach.registration.read` holder may record one, so this role may, as volunteers may (design note item 2, accepted by the owner; closing it would close it to volunteers too).
 
 **How it is given**
 - An invitation (`POST /identity/staff-invitations`): the role list gains `community_health_worker`, with no licence fields.
 - SX-4's add and remove. Not 0086's single "Change role" (`identity.change_facility_staff_role` is not changed).
-- At governed facilities, Health ID support does it (owner decision Q129 A, 19 Nov 2026).
+- At governed facilities, Health ID support does it (owner decision Q129 A, 19 Nov 2026), on an existing membership only: support cannot create a new member there, so a new CHW-only person first needs another role (design note item 5, accepted by the owner).
 
 **Database (provisional)**
 - One `auth.roles` row and three `auth.role_permissions` rows.
@@ -4530,6 +4534,26 @@ No new route. The role uses existing ones:
 - `staff_invitable_roles` gains the role for hospital and clinic facilities.
 - The SX-1 role-matrix fixture is updated in the same PR.
 - `identity.staff_invitations`' two role checks are replaced (the role added, with no licence), and the six role functions that name the invitable roles (0086, 0139) are replaced so the role joins the front desk's unlicensed group. No existing member is changed.
+
+### The owner's answers (7 Dec 2026)
+
+The owner answered the design note's five questions with "CHW defaults yes". Each stands as built:
+
+1. No registration number is recorded.
+2. Export stays open to the role, as it is to volunteers.
+3. At a hospital the role sees every campaign at its facility and the facility's registrations with no campaign. The owner, acting for the DPO, accepted this.
+4. A clinical or front desk member who is also a community health worker is refused on `outreach.` (no gate change).
+5. At a governed hospital, support adds the role to existing memberships only.
+
+### Registration safeguards (owner, 7 Dec 2026: "safeguards yes")
+
+outreach-api applies the outreach volunteer's consent checks to every registration (`POST /outreach/registration-cases`) made by a membership that holds `community_health_worker`, alone or beside other roles:
+
+- A consent record (`consent`: text version, language, method) is required: 422 `OUTREACH_CONSENT_REQUIRED`.
+- For anyone under 18, the parent's or guardian's name (`consent.guardianName`) is required: 422 `OUTREACH_CONSENT_GUARDIAN_REQUIRED`.
+- Both are checked before anything is written. The consent row is written in the same transaction as the registration, and the database checks the guardian's name again (0115).
+- Nothing else of an outreach group's rules applies: the campaign stays optional at a hospital, notes keep the hospital's limit, and the membership is not an outreach group's (the campaign governance answer says `not_outreach_group`; the group's refusal of a Health ID link does not apply, and Identity's patient authorization still decides).
+- TypeScript only. No migration changes, and 0174's sha256 does not move.
 
 ### Errors
 
@@ -4542,6 +4566,8 @@ No new codes. These are the answers this role meets:
 | 403 | `PERMISSION_DENIED` (today) | Required permission is missing (route guard) / Staff management is not permitted. (Any non-Outreach route, including an invitation or SX-4 add at an outreach group: organisers and volunteers hold no `workforce.manage`.) |
 | 403 | `OUTREACH_CAMPAIGN_ADMIN_REQUIRED` (today, section 40) | Only this campaign's admins can do this. |
 | 404 | `OUTREACH_REGISTRATION_NOT_FOUND` (today, section 48) | This registration was not found. (Another campaign's registration.) |
+| 422 | `OUTREACH_CONSENT_REQUIRED` (today, outreach groups) | Read the notice to the person and record how they agreed before registering them. (A registration with no consent record.) |
+| 422 | `OUTREACH_CONSENT_GUARDIAN_REQUIRED` (today, outreach groups) | This person is under 18. Enter the name of the parent or guardian who agreed. |
 
 ### Screen notes
 
@@ -4550,6 +4576,7 @@ No new codes. These are the answers this role meets:
 
 **The worker's own screens**
 - On `outreach.`: campaigns they belong to, register, and screening.
+- The registration form asks for the person's agreement every time, and for a guardian's name when the person is under 18, as the volunteer's form does.
 - No "Create campaign", no export, no patient search, no chart links.
 - If they open `ehr.`, show "Your account works on Health ID Outreach" and a link to `outreach.`.
 
