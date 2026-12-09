@@ -191,7 +191,14 @@ export function stackAfterMessage(value: unknown): string | undefined {
     const { stack, message } = value;
     if (typeof stack !== 'string' || typeof message !== 'string') return undefined;
     const firstBreak = stack.indexOf('\n');
-    if (message === '') return firstBreak < 0 ? '' : stack.slice(firstBreak + 1);
+    if (message === '') {
+      // V8's header is then the name alone, on one line; a name holding a line
+      // break (or a header that is not on the first line) gives no frames.
+      const name = (value as { name?: unknown }).name;
+      const firstLine = firstBreak < 0 ? stack : stack.slice(0, firstBreak).replace(/\r$/, '');
+      if (typeof name === 'string' && (/[\r\n]/.test(name) || (name !== '' && firstLine !== name && !firstLine.startsWith(`${name}: `)))) return undefined;
+      return firstBreak < 0 ? '' : stack.slice(firstBreak + 1);
+    }
     const firstLineEnd = firstBreak < 0 ? stack.length : firstBreak;
     let end: number | undefined;
     for (let at = stack.indexOf(message); at >= 0 && at <= firstLineEnd; at = stack.indexOf(message, at + 1)) {
@@ -227,10 +234,29 @@ function framesAfterMessage(originalException: unknown, parser: StackParser): St
   if (text === '') return [];
   try {
     const roots = trustedRoots();
-    return parser(text, 0).filter((frame) => isTrustedFrameFile(frame.filename, roots));
+    return parser(v8FrameLines(text), 0).filter((frame) => isTrustedFrameFile(frame.filename, roots));
   } catch {
     return null;
   }
+}
+
+/** One V8 stack frame line: exactly four spaces, "at ", then the frame. */
+const V8_FRAME_LINE = /^ {4}at \S/;
+
+/**
+ * The leading run of V8-shaped frame lines. V8 writes its frames as one
+ * contiguous block, so anything else (a custom stack's extra text, an appended
+ * "Caused by: ..." block, a multi-line name) ends the frames; nothing after it
+ * is parsed, even when it is shaped like a frame.
+ */
+export function v8FrameLines(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const frames: string[] = [];
+  for (const line of lines) {
+    if (!V8_FRAME_LINE.test(line)) break;
+    frames.push(line);
+  }
+  return frames.join('\n');
 }
 
 /** Exception types must look like a class name; anything else becomes "Error". */

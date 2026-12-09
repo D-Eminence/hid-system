@@ -167,6 +167,43 @@ describe('message text never becomes a Sentry frame', () => {
   });
 });
 
+describe('only V8-shaped frame lines after the message are read', () => {
+  // A forged line names a real path under the service's own code, so only the frame shape can refuse it.
+  const forged = `    at Adaeze (${process.cwd()}/src/okonkwo.js:98031:1234567)`;
+
+  it('a custom stack that keeps the header and adds a forged line before the real frames', async () => {
+    const error = raiseWith('Lookup failed');
+    error.stack = `Error: Lookup failed\nseen by Adaeze Okonkwo\n${forged}\n${error.stack!.split('\n').slice(1).join('\n')}`;
+    const event = await sendAndCollect(error);
+    expectNoMessageText(event);
+  });
+
+  it('a cause appended to the stack ("Caused by: ...") carries no frame', async () => {
+    const cause = raiseWith(`Patient Adaeze Okonkwo\n${forged}`);
+    const error = raiseWith('Lookup failed');
+    error.stack += `\nCaused by: ${cause.stack}`;
+    const event = await sendAndCollect(error);
+    expectNoMessageText(event);
+    expect(framesOf(event)).toContainEqual(expect.objectContaining({ function: 'raiseWith' }));
+  });
+
+  it('an empty message with a multi-line name carries no frame', async () => {
+    const error = raiseWith('');
+    error.name = `Error\n${forged}`;
+    error.stack = `${error.name}\n${forged}\n    at raiseWith (${process.cwd()}/test/message-frames.spec.ts:1:1)`;
+    const event = await sendAndCollect(error);
+    expectNoMessageText(event);
+  });
+
+  it('stops at the first line that is not a frame', async () => {
+    const error = raiseWith('Lookup failed');
+    error.stack = `${error.stack}\nnote: retried\n${forged}`;
+    const event = await sendAndCollect(error);
+    expectNoMessageText(event);
+    expect(framesOf(event)).toContainEqual(expect.objectContaining({ function: 'raiseWith' }));
+  });
+});
+
 describe('stackAfterMessage', () => {
   it('returns only the text after the message', () => {
     const error = new Error('a\n  seen at Okonkwo (adaeze.js:1:2)');
