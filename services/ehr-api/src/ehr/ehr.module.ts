@@ -39,6 +39,8 @@ import { MyOrdersModule } from './my-orders/my-orders.module';
 import { AppointmentsModule } from './appointments/appointments.module';
 // ED-1 (0163, 0164): the emergency department board, behind ED_BOARD_ENABLED.
 import { EdBoardModule } from './ed-board/ed-board.module';
+// ORD-11 (0168): notices to the ordering doctor.
+import { OrderNoticesModule } from './order-notices/order-notices.module';
 @Module({
   imports: [
     ClinicalInfrastructureModule,
@@ -54,6 +56,8 @@ import { EdBoardModule } from './ed-board/ed-board.module';
     OrderRoutesModule,
     ConsultationDraftsModule,
     MyOrdersModule,
+    // ORD-11 (0168): notices to the ordering doctor.
+    OrderNoticesModule,
     ConsultationsModule,
     // EHR-C7 (0135): the waiting list.
     VisitQueueModule,
