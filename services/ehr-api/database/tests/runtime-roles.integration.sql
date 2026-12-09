@@ -1026,6 +1026,69 @@ begin
 end
 $$;
 
+-- The super admin's dashboard counts (0170, admin dashboard counts; monitoring
+-- plan of 3 December 2026), once 0170 is applied: exactly the grants 0170's
+-- block of runtime-grants.sql gives, which are also the grants 0170 itself
+-- gives. The bootstrap revokes every runtime grant in schema identity before
+-- it applies a file, so a grants file without 0170's block (staging's
+-- 090241c0..., or the production image's) run after 0170 would take away the
+-- Identity runtime's EXECUTE on the three functions, and would still report
+-- "provisioned and verified" (the final check of the monitoring release, 9
+-- December 2026); the dashboard and System health routes would then fail with
+-- 42501. Here that bootstrap fails instead. Before 0170 nothing is asked, and
+-- a database with only part of 0170 fails (a missing function).
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  counts constant text[] := array[
+    'identity.admin_activity_counts(integer)',
+    'identity.admin_message_failures(integer)',
+    'identity.admin_activity_summary(integer)'];
+  expected_names constant text[] := array['hid_identity_runtime', 'hid_schema_test_runtime'];
+  role_name text;
+  signature text;
+  grantee_names text[];
+begin
+  if not exists (select 1 from unnest(counts) as name where to_regprocedure(name) is not null) then
+    return;
+  end if;
+  foreach signature in array counts loop
+    if to_regprocedure(signature) is null then
+      raise exception '0170 (admin dashboard counts): % is missing (only part of 0170 applied?)', signature;
+    end if;
+  end loop;
+
+  foreach signature in array counts loop
+    -- The grants the block gives: the Identity runtime (and the schema test runtime) runs the three functions ...
+    foreach role_name in array expected_names loop
+      if not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception '0170 (admin dashboard counts): % cannot execute % (a runtime-grants.sql without 0170''s block, such as staging''s 090241c0..., after 0170?)',
+          role_name, signature;
+      end if;
+    end loop;
+    -- ... and no other direct EXECUTE grant (the owner's own aside; PUBLIC included) ...
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from expected_names then
+      raise exception '0170 (admin dashboard counts): EXECUTE on % is held by %, not by % as 0170''s block grants it',
+        signature, grantee_names, expected_names;
+    end if;
+    -- ... nor through membership.
+    foreach role_name in array runtimes loop
+      if not role_name = any (expected_names) and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception '0170 (admin dashboard counts): % may execute %, which 0170''s block does not grant it',
+          role_name, signature;
+      end if;
+    end loop;
+  end loop;
+end
+$$;
+
 select
   rolname,
   rolcanlogin,
