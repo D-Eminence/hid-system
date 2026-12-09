@@ -3,7 +3,8 @@ import { join, relative } from 'node:path';
 import { isDeliberateUnavailable, isRouteTemplate } from '../src';
 
 /*
- * Checks against the services' own source (services/<name>/src, not specs),
+ * Checks against the services' own source (services/<name>/src, .ts and the
+ * plain-JavaScript services' .mjs/.cjs/.js, not specs or tests),
  * so a change there that this package would mishandle fails here.
  */
 const repository = join(__dirname, '..', '..', '..');
@@ -15,7 +16,8 @@ function sourceFiles(): string[] {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
         if (entry.name !== 'node_modules') walk(path);
-      } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts')) {
+      } else if (/\.(?:ts|mjs|cjs|js)$/.test(entry.name) && !/\.(?:spec|test)\.[cm]?[jt]s$/.test(entry.name)
+        && !entry.name.endsWith('.d.ts')) {
         out.push(path);
       }
     }
@@ -42,7 +44,9 @@ it('finds the services\' source', () => {
  * silenced) by accident.
  */
 const DELIBERATE_503 = [
-  'APPOINTMENTS_NOT_AVAILABLE', 'ED_BOARD_NOT_AVAILABLE', 'INTEGRATION_PAUSED', 'LAB_REQUEST_GROUPS_UNAVAILABLE', 'NIN_PROVIDER_DEFERRED',
+  'APPOINTMENTS_NOT_AVAILABLE', 'ED_BOARD_NOT_AVAILABLE',
+  // notification-api while EMERGENCY_CONTACT_DELIVERY_ENABLED is off (identity-api retries and keeps the alert pending).
+  'EMERGENCY_CONTACT_DELIVERY_DISABLED', 'INTEGRATION_PAUSED', 'LAB_REQUEST_GROUPS_UNAVAILABLE', 'NIN_PROVIDER_DEFERRED',
   'OCR_PUBLICATION_PAUSED', 'OFFLINE_ESCROW_UNAVAILABLE', 'ORDER_NOTICES_UNAVAILABLE', 'PATIENT_CHAT_DISABLED', 'PLATFORM_MAINTENANCE',
   'QOREID_DISABLED', 'QOREID_NIN_ONLY_DISABLED', 'QOREID_PATIENT_NIN_BINDING_DISABLED',
 ];
@@ -81,6 +85,18 @@ const SERVER_PROBLEM_503 = [
   'TURNSTILE_UNAVAILABLE', 'UNKNOWN_PATIENT_UNAVAILABLE', 'VERIFICATION_EVIDENCE_UNAVAILABLE',
   'VERIFICATION_QUOTA_UNAVAILABLE', 'VISIT_QUEUE_UNAVAILABLE', 'VITALS_STATUS_UNAVAILABLE', 'WEB_PUSH_UNAVAILABLE',
   'WORKLOAD_IDENTITY_UNAVAILABLE',
+  // Table-driven (ehr-api commercial-errors.ts, pharmacy-api billing-errors.ts): a billing database
+  // failure or a Paystack failure, never a switch (switched off is BILLING_NOT_AVAILABLE, a 404).
+  'BILLING_UNAVAILABLE',
+  // support-api: Lex or the Health ID check failed, timed out or is not configured.
+  'SUPPORT_BOT_UNAVAILABLE',
+  // event-dispatcher's status server: its database or transport check failed.
+  'STATUS_DEPENDENCY_UNAVAILABLE',
+  // notification-api's ServiceUnavailableException without a code (no status default there).
+  'UNCODED_SERVER_PROBLEM',
+  // A relayed upstream 503 that carried no code (COMPUTED_STATUS).
+  'AUTHENTICATION_REQUIRED', 'EHR_SERVICE_ERROR', 'IDENTITY_AUTHORIZATION_DENIED', 'IDENTITY_SERVICE_ERROR',
+  'LAB_SERVICE_ERROR', 'PATIENT_ACCESS_DENIED', 'PHARMACY_SERVICE_ERROR',
 ];
 /**
  * The places that answer a 503 with a code computed at run time (not a string
@@ -96,23 +112,183 @@ const COMPUTED_503_CODES: Record<string, string[]> = {
     ['EHR_SERVICE_AUTH_UNAVAILABLE', 'LAB_SERVICE_AUTH_UNAVAILABLE', 'PHARMACY_SERVICE_AUTH_UNAVAILABLE'],
 };
 
-function answered503Codes(): { literal: Set<string>; computedIn: Set<string> } {
+/*
+ * Status tables and other places that choose the status at run time
+ * (`new DomainProblem(status, ...)` with `status` not a literal), and the
+ * codes each can answer with a 503. A table row with a 503 is also found by
+ * itself (TABLE_ROW_503 below), so a new 503 row needs no entry here; a new
+ * such place fails the test until it is listed.
+ */
+const TABLE = 'a status table; its 503 rows, if any, are found by the table-row scan';
+const RELAY = (fallback: string) => `relays an upstream service's status and code; an upstream 503 without a code becomes ${fallback}`;
+const COMPUTED_STATUS: Record<string, { why: string; codes503: string[] }> = {
+  // BILLING_UNAVAILABLE: [503, ...] is found as a table row.
+  'services/ehr-api/src/commercial/commercial-errors.ts': { why: TABLE, codes503: [] },
+  'services/pharmacy-api/src/pharmacy/stock/billing-errors.ts': { why: TABLE, codes503: [] },
+  'services/ehr-api/src/documents/scan-errors.ts': { why: TABLE, codes503: [] },
+  'services/ehr-api/src/ehr/order-routes/order-route.problems.ts': { why: TABLE, codes503: [] },
+  'services/identity-api/src/identity/self-service-facilities.service.ts': { why: TABLE, codes503: [] },
+  'services/identity-api/src/identity/staff-invitation-problems.ts': { why: TABLE, codes503: [] },
+  'services/identity-api/src/identity/staff-role-problems.ts': { why: TABLE, codes503: [] },
+  'services/identity-api/src/identity/unknown-patients.service.ts': { why: TABLE, codes503: [] },
+  'services/identity-api/src/outreach-organisers/outreach-organisers-admin.ts': { why: TABLE, codes503: [] },
+  'services/lab-api/src/lab/lab-order-route.mapping.ts': { why: TABLE, codes503: [] },
+  'services/pharmacy-api/src/pharmacy/pharmacy-order-route.mapping.ts': { why: TABLE, codes503: [] },
+  'services/pharmacy-api/src/pharmacy/pharmacy.service.ts': { why: TABLE, codes503: [] },
+  // Re-creates its own QOREID_TIMEOUT (504) with a Retry-After extension.
+  'services/identity-api/src/identity/qoreid-nin-verification.provider.ts': { why: 'same status and code', codes503: [] },
+  'services/ehr-api/src/integrations/identity-api.service.ts': { why: RELAY('IDENTITY_SERVICE_ERROR'), codes503: ['IDENTITY_SERVICE_ERROR'] },
+  'services/ocr-api/src/integrations/identity-api.service.ts': { why: RELAY('IDENTITY_SERVICE_ERROR'), codes503: ['IDENTITY_SERVICE_ERROR'] },
+  'services/ehr-api/src/integrations/lab-api.service.ts': { why: RELAY('LAB_SERVICE_ERROR'), codes503: ['LAB_SERVICE_ERROR'] },
+  'services/ocr-api/src/integrations/lab-api.service.ts': { why: RELAY('LAB_SERVICE_ERROR'), codes503: ['LAB_SERVICE_ERROR'] },
+  'services/ehr-api/src/integrations/pharmacy-api.service.ts': { why: RELAY('PHARMACY_SERVICE_ERROR'), codes503: ['PHARMACY_SERVICE_ERROR'] },
+  'services/ocr-api/src/integrations/pharmacy-api.service.ts': { why: RELAY('PHARMACY_SERVICE_ERROR'), codes503: ['PHARMACY_SERVICE_ERROR'] },
+  'services/ocr-api/src/integrations/ehr-api.service.ts': { why: RELAY('EHR_SERVICE_ERROR'), codes503: ['EHR_SERVICE_ERROR'] },
+  'services/lab-api/src/identity/remote-identity.provider.ts':
+    { why: RELAY('IDENTITY_AUTHORIZATION_DENIED'), codes503: ['IDENTITY_AUTHORIZATION_DENIED'] },
+  'services/outreach-api/src/identity/identity.service.ts':
+    // The second (healthIdProblem's) relays only a 4xx: a 5xx is 503 OUTREACH_HEALTH_ID_UNAVAILABLE.
+    { why: RELAY('IDENTITY_AUTHORIZATION_DENIED'), codes503: ['IDENTITY_AUTHORIZATION_DENIED'] },
+  'services/pharmacy-api/src/identity/identity.service.ts':
+    { why: RELAY('IDENTITY_AUTHORIZATION_DENIED'), codes503: ['IDENTITY_AUTHORIZATION_DENIED'] },
+  'services/lab-api/src/auth/lab-remote-security.guard.ts': { why: RELAY('AUTHENTICATION_REQUIRED'), codes503: ['AUTHENTICATION_REQUIRED'] },
+  'services/outreach-api/src/auth/outreach-security.guard.ts': { why: RELAY('AUTHENTICATION_REQUIRED'), codes503: ['AUTHENTICATION_REQUIRED'] },
+  'services/pharmacy-api/src/auth/pharmacy-security.guard.ts': { why: RELAY('AUTHENTICATION_REQUIRED'), codes503: ['AUTHENTICATION_REQUIRED'] },
+  'services/lab-api/src/lab/patient-results.service.ts': { why: RELAY('PATIENT_ACCESS_DENIED'), codes503: ['PATIENT_ACCESS_DENIED'] },
+};
+
+/*
+ * Every other mention of 503 (or SERVICE_UNAVAILABLE / ServiceUnavailableException)
+ * in the services' source that is not a coded answer, with the number of
+ * mentions. A new mention fails the test until it is recognised above or
+ * listed here with the reason it answers no request with a 503 code.
+ */
+const NOT_AN_ANSWER: Record<string, { why: string; mentions: number }> = {
+  // labHandoff: { state: 'failed', status: 503, ... } describes one item's lab handoff inside a 2xx answer.
+  'services/ehr-api/src/ehr/lab-requests/lab-requests.service.ts': { why: 'a field of a 2xx answer', mentions: 1 },
+  // The AWS error name ServiceUnavailableException, retried by the dispatcher.
+  'services/event-dispatcher/src/eventbridge.transport.ts': { why: 'an upstream error name', mentions: 1 },
+  // dispatcherReadiness: the readiness probe's 503 (no code, answered to the ECS health check, not to a request).
+  'services/event-dispatcher/src/status-server.ts': { why: 'readiness probe', mentions: 3 },
+  'services/notification-worker/src/status-server.ts': { why: 'readiness probe', mentions: 1 },
+  // A provider's 503 counts toward the NIN breaker.
+  'services/identity-api/src/identity/nin-provider-breaker.ts': { why: 'an upstream status', mentions: 1 },
+  // The local single sign-on fake's own 503 (never in production).
+  'services/identity-api/src/testing/sso-fake-provider.ts': { why: 'a test fake', mentions: 1 },
+  // Anthropic's 503 is retried.
+  'services/ocr-worker/src/reading/claude.client.ts': { why: 'an upstream status', mentions: 1 },
+};
+
+/** Comments replaced by spaces, so prose about 503s is not taken for code. */
+function withoutComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:'"`\\])\/\/[^\n]*/g, (match, before: string) => before + ' '.repeat(match.length - before.length));
+}
+
+const STATUS_503 = String.raw`(?:503|HttpStatus\.SERVICE_UNAVAILABLE)`;
+const CODE = String.raw`['"]([A-Z][A-Z0-9_]*)['"]`;
+/** Coded 503 answers, each with the code it answers. */
+const CODED_503: Array<{ kind: string; pattern: RegExp }> = [
+  // throw new DomainProblem(503, 'CODE', ...): literal code, or computed (COMPUTED_503_CODES).
+  { kind: 'domain-problem', pattern: new RegExp(String.raw`DomainProblem\(\s*${STATUS_503}\s*,\s*([^,)]*)`, 'g') },
+  // A status table row: CODE: [503, 'detail'] (BILLING_UNAVAILABLE in ehr-api and pharmacy-api).
+  { kind: 'table-row', pattern: new RegExp(String.raw`\b([A-Z][A-Z0-9_]*)['"]?\s*:\s*\[\s*${STATUS_503}\s*,`, 'g') },
+  // A status table row: [503, 'CODE', 'detail'].
+  { kind: 'table-row', pattern: new RegExp(String.raw`\[\s*${STATUS_503}\s*,\s*${CODE}`, 'g') },
+  // A status table row: CODE: { status: 503, ... }.
+  { kind: 'table-row', pattern: new RegExp(String.raw`\b([A-Z][A-Z0-9_]*)['"]?\s*:\s*\{\s*status\s*:\s*${STATUS_503}\b`, 'g') },
+  // The code a ProblemDetailsFilter gives an HttpException without one: { 503: 'DEPENDENCY_UNAVAILABLE' }.
+  { kind: 'status-default', pattern: new RegExp(String.raw`\b${STATUS_503}\s*:\s*${CODE}`, 'g') },
+  // A plain http answer: respond(response, 503, { code: 'CODE' }) (support-api, event-dispatcher's status server).
+  { kind: 'plain-answer', pattern: new RegExp(String.raw`\b(?:respond|json)\(\s*[\w.]+\s*,\s*503\s*,\s*\{[^}]*?\bcode\s*:\s*${CODE}[^}]*\}`, 'g') },
+  // new ServiceUnavailableException({ ..., code: 'CODE', ... }).
+  { kind: 'http-exception', pattern: new RegExp(String.raw`new\s+ServiceUnavailableException\(\s*\{[^}]*?\bcode\s*:\s*${CODE}[^}]*\}`, 'g') },
+];
+/** new ServiceUnavailableException('...') without a code: the filter's status default, or no code at all. */
+const UNCODED_EXCEPTION = /new\s+ServiceUnavailableException\(/g;
+const NEST_IMPORT = /import\s*\{[^}]*\}\s*from\s*'@nestjs\/common'/g;
+const MENTION = /\b503\b|\bSERVICE_UNAVAILABLE\b|\bServiceUnavailableException\b/g;
+const COMPUTED_STATUS_CALL = /DomainProblem\(\s*(?!\d|HttpStatus\.)[A-Za-z_$]/g;
+
+/** The code a ProblemDetailsFilter writes for a 503 HttpException without a code, by service. */
+const UNCODED = 'UNCODED_SERVER_PROBLEM';
+
+function serviceOf(path: string): string {
+  return path.split('/')[1]!;
+}
+
+function answered503Codes() {
   const literal = new Set<string>();
   const computedIn = new Set<string>();
-  const problem = /DomainProblem\(\s*(?:503|HttpStatus\.SERVICE_UNAVAILABLE)\s*,\s*([^,)]*)/g;
-  for (const { path, text } of files) {
-    for (const match of text.matchAll(problem)) {
-      const code = /^(['"`])([A-Z][A-Z0-9_]*)\1$/.exec(match[1]!.trim());
-      if (code) literal.add(code[2]!);
-      else computedIn.add(path);
-    }
+  const computedStatusIn = new Map<string, number>();
+  const unaccounted = new Map<string, number>();
+  const statusDefault = new Map<string, string>();
+  const uncodedExceptionIn = new Set<string>();
+  const stripped = files.map(({ path, text }) => ({ path, text: withoutComments(text) }));
+  for (const { path, text } of stripped) {
+    for (const match of text.matchAll(new RegExp(CODED_503[4]!.pattern))) statusDefault.set(serviceOf(path), match[1]!);
   }
-  return { literal, computedIn };
+  for (const { path, text } of stripped) {
+    const spans: Array<[number, number]> = [];
+    for (const { kind, pattern } of CODED_503) {
+      for (const match of text.matchAll(new RegExp(pattern))) {
+        spans.push([match.index!, match.index! + match[0].length]);
+        if (kind === 'domain-problem') {
+          const code = /^(['"`])([A-Z][A-Z0-9_]*)\1$/.exec(match[1]!.trim());
+          if (code) literal.add(code[2]!);
+          else computedIn.add(path);
+        } else {
+          literal.add(match[1]!);
+        }
+      }
+    }
+    for (const match of text.matchAll(UNCODED_EXCEPTION)) {
+      if (spans.some(([start, end]) => match.index! >= start && match.index! < end)) continue;
+      spans.push([match.index!, match.index! + match[0].length]);
+      uncodedExceptionIn.add(path);
+      literal.add(statusDefault.get(serviceOf(path)) ?? UNCODED);
+    }
+    for (const match of text.matchAll(NEST_IMPORT)) spans.push([match.index!, match.index! + match[0].length]);
+    for (const match of text.matchAll(MENTION)) {
+      if (!spans.some(([start, end]) => match.index! >= start && match.index! < end)) {
+        unaccounted.set(path, (unaccounted.get(path) ?? 0) + 1);
+      }
+    }
+    const computed = [...text.matchAll(COMPUTED_STATUS_CALL)].length;
+    if (computed > 0) computedStatusIn.set(path, computed);
+  }
+  return { literal, computedIn, computedStatusIn, unaccounted, uncodedExceptionIn };
 }
 
 describe('every 503 the services answer is classified', () => {
-  const { literal, computedIn } = answered503Codes();
-  const answered = new Set([...literal, ...Object.values(COMPUTED_503_CODES).flat()]);
+  const { literal, computedIn, computedStatusIn, unaccounted } = answered503Codes();
+  const answered = new Set([
+    ...literal,
+    ...Object.values(COMPUTED_503_CODES).flat(),
+    ...Object.values(COMPUTED_STATUS).flatMap(({ codes503 }) => codes503),
+  ]);
+
+  it('finds the table-driven, plain-http and uncoded 503s', () => {
+    // A status table row (ehr-api commercial-errors.ts, pharmacy-api billing-errors.ts).
+    expect(literal).toContain('BILLING_UNAVAILABLE');
+    // support-api's plain http answer (server.mjs).
+    expect(literal).toContain('SUPPORT_BOT_UNAVAILABLE');
+    // A ServiceUnavailableException carrying a code (notification-api).
+    expect(literal).toContain('EMERGENCY_CONTACT_DELIVERY_DISABLED');
+    // A ServiceUnavailableException without one: the filter's default code.
+    expect(literal).toContain('DEPENDENCY_UNAVAILABLE');
+  });
+
+  it('accounts for every mention of a 503 in the services\' source', () => {
+    expect(Object.fromEntries([...unaccounted].sort(([a], [b]) => a.localeCompare(b))))
+      .toEqual(Object.fromEntries(Object.entries(NOT_AN_ANSWER).map(([path, { mentions }]) => [path, mentions])));
+  });
+
+  it('lists every place that chooses its status at run time', () => {
+    expect(Object.fromEntries([...computedStatusIn].sort(([a], [b]) => a.localeCompare(b))))
+      .toEqual(Object.fromEntries(Object.keys(COMPUTED_STATUS).sort().map((path) => [path, computedStatusIn.get(path) ?? 0])));
+  });
 
   it('lists every place that computes its 503 code', () => {
     expect([...computedIn].sort()).toEqual(Object.keys(COMPUTED_503_CODES).sort());
