@@ -768,7 +768,7 @@
       },
       {
         "name": "0212_partner_leads_and_catalogue.sql",
-        "sha256": "cd9365e73e7cf6383849ea216ef1f079bef4840e1c66782922c2d440a1c394bc"
+        "sha256": "54b349d79862e50c3fa934113b0fbab7c8e416d9e08a9ce7be0bb393dd4b5ccf"
       },
       {
         "name": "0213_partner_commission_ledger.sql",
