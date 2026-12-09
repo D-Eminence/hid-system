@@ -2,6 +2,7 @@ import { captureServerError, flushErrorReporting, initErrorReporting } from '@hi
 import { readConfig } from './config';
 import { NovuOrchestrator } from './novu.orchestrator';
 import { NotificationRepository } from './repository';
+import { startupFailureCode } from './startup';
 import { StatusServer } from './status-server';
 import { NotificationWorker } from './worker';
 
@@ -32,8 +33,12 @@ async function main(): Promise<void> {
 }
 
 void main().catch((error: unknown) => {
-  process.stderr.write('notification_worker_startup_failed\n');
+  const code = startupFailureCode(error);
+  // As event-dispatcher and ocr-worker: one fixed JSON line, never the error's message.
+  process.stderr.write(JSON.stringify({ timestamp: new Date().toISOString(), level: 'error',
+    event: 'notification_worker.startup_failed', code }) + '\n');
   process.exitCode = 1;
-  captureServerError(error);
+  // A configuration refusal is named by its code; anything else (a defect or a dependency at boot) is a crash.
+  if (code === 'STARTUP_FAILED') captureServerError(error);
   void flushErrorReporting();
 });

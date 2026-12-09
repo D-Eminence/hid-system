@@ -11,7 +11,7 @@ import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import type { TurnstileService } from '../auth/turnstile.service';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext, HidRequest, PlatformAdminContext } from '../common/request-context';
-import { resetEnvironmentForTests } from '../config/environment';
+import { getEnvironment, resetEnvironmentForTests } from '../config/environment';
 import type { DatabaseService } from '../database/database.service';
 import { PlatformControlCommandDto } from '../admin/dto/admin-command.dto';
 import { IdentityController } from '../identity/identity.controller';
@@ -792,6 +792,13 @@ describe('Support deletes a registered person\'s details at their request (0116)
 describe('OutreachRetentionSweeper (owner decision 3: 1 year, then redacted)', () => {
   beforeEach(() => setEnvironment());
 
+  /** The sweeper as it runs in a deployed task (NODE_ENV production), sweeping every `seconds`. */
+  function outsideTests(sweeper: OutreachRetentionSweeper, seconds: number): OutreachRetentionSweeper {
+    const state = sweeper as unknown as { environment: ReturnType<typeof getEnvironment> };
+    state.environment = { ...state.environment, NODE_ENV: 'production', OUTREACH_RETENTION_SWEEP_SECONDS: seconds };
+    return sweeper;
+  }
+
   it('calls 0116\'s identity.sweep_expired_outreach_registrations with a bounded batch as system:auth', async () => {
     const system = jest.fn(async () => ({ rows: [{ redacted: '3' }] }));
     const db = database({ system });
@@ -811,6 +818,39 @@ describe('OutreachRetentionSweeper (owner decision 3: 1 year, then redacted)', (
   it('starts no timer under test', () => {
     const sweeper = new OutreachRetentionSweeper({} as never);
     sweeper.onApplicationBootstrap();
+    expect((sweeper as unknown as { timer?: unknown }).timer).toBeUndefined();
+  });
+
+  it('sweeps once at boot, then every OUTREACH_RETENTION_SWEEP_SECONDS, and stops at shutdown', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const system = jest.fn(async () => ({ rows: [{ redacted: 0 }] }));
+      const sweeper = outsideTests(new OutreachRetentionSweeper(database({ system }) as unknown as DatabaseService), 3600);
+      const inFlight = () => (sweeper as unknown as { inFlight?: Promise<unknown> }).inFlight;
+      sweeper.onApplicationBootstrap();
+      // The boot sweep starts at once, before any interval has passed.
+      expect(inFlight()).toBeDefined();
+      await inFlight();
+      expect(system).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(3_599_000);
+      expect(system).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1_000);
+      await inFlight();
+      expect(system).toHaveBeenCalledTimes(2);
+      await sweeper.beforeApplicationShutdown();
+      await jest.advanceTimersByTimeAsync(7_200_000);
+      expect(system).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not sweep at boot when the sweep is switched off (0 seconds)', () => {
+    const system = jest.fn(async () => ({ rows: [{ redacted: 0 }] }));
+    const sweeper = outsideTests(new OutreachRetentionSweeper(database({ system }) as unknown as DatabaseService), 0);
+    sweeper.onApplicationBootstrap();
+    expect(system).not.toHaveBeenCalled();
     expect((sweeper as unknown as { timer?: unknown }).timer).toBeUndefined();
   });
 });

@@ -2322,3 +2322,14 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
+
+-- The super admin's dashboard counts (0170, provisional number; monitoring
+-- plan of 3 December 2026), as that migration grants them: the Identity
+-- runtime's activity counts per day, failed messages by code and the
+-- People, Care activity and Migrate totals. Counts only; each refuses unless
+-- the session account holds platform.dashboard.read.
+grant execute on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer)
+  to hid_identity_runtime, hid_schema_test_runtime;
+revoke all on function identity.admin_activity_counts(integer), identity.admin_message_failures(integer),
+  identity.admin_activity_summary(integer) from public;

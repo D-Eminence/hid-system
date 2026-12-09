@@ -121,7 +121,8 @@ export function contactChangeHint(email: string): string {
 export class PatientContactChangeService implements BeforeApplicationShutdown {
   private readonly environment = getEnvironment();
   private readonly logger = new Logger(PatientContactChangeService.name);
-  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent');
+  private readonly notices = new AfterResponseTasks(this.logger, 'Contact-change notice email could not be sent',
+    'CONTACT_CHANGE_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService, private readonly crypto: PatientProfileCrypto,
     private readonly notification: NotificationOtpClient, private readonly reader: PatientContactReader) {}
@@ -335,6 +336,7 @@ export class PatientContactChangeService implements BeforeApplicationShutdown {
         ...(naming.firstName ? { firstName: naming.firstName } : {}),
         ...(naming.healthId ? { healthId: naming.healthId } : {}), correlationId,
       });
+      this.notices.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Contact-change notice was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);

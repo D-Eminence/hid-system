@@ -76,10 +76,10 @@ export class OtpService implements BeforeApplicationShutdown {
     ? Buffer.from(this.environment.OTP_HMAC_KEY_B64, 'base64') : undefined;
   private readonly logger = new Logger(OtpService.name);
   private readonly deliveries = new AfterResponseTasks(this.logger,
-    'Recovery code delivery or its bookkeeping failed');
+    'Recovery code delivery or its bookkeeping failed', 'OTP_SEND_FAILED');
   /** "Your Health ID password was updated": sent after a completed reset answers, never waited for. */
   private readonly confirmations = new AfterResponseTasks(this.logger,
-    'Password-updated email could not be sent');
+    'Password-updated email could not be sent', 'PASSWORD_UPDATED_EMAIL_SEND_FAILED');
 
   constructor(
     private readonly database: DatabaseService,
@@ -291,6 +291,7 @@ export class OtpService implements BeforeApplicationShutdown {
             channel: recipient.channel,
             correlationId: input.correlationId,
           });
+        this.deliveries.reportDelivery(delivery);
         await this.recordDelivery(id, delivery);
       });
     }
@@ -460,6 +461,7 @@ export class OtpService implements BeforeApplicationShutdown {
         ...(patient ? { healthId: patient.healthId } : {}),
         correlationId,
       });
+      this.confirmations.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Password-updated email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);
