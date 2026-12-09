@@ -25,8 +25,8 @@
 --      DEFINER and search_path, E2's grants, indexes, triggers and owners,
 --      each audit pin, every pinned column and its type, key and check, row
 --      level security on an identity table, each ownership and privilege
---      check, the database's LC_CTYPE and locale provider) refuse, nothing
---      applied;
+--      check, an LC_CTYPE or locale provider outside the accepted list)
+--      refuse, nothing applied, and each accepted LC_CTYPE applies;
 --   4. E3 applies within its four declared locks, makes exactly its objects,
 --      seeds, policies, constraints (NOT NULL among them), triggers, functions
 --      and grants, leaves schema partner's ACL as it was, replaces
@@ -711,44 +711,96 @@ set local role :"e3_owner";
 select pg_temp.expect('3i the applier may not insert into audit.events',
   '42501 earn1c: ' || :'e3_owner' || :'privilege_refusal', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
--- The database's character type (contract 5.3: name_key is computed under C, libc). pg_database is changed in this
--- transaction only (a superuser's catalog update, rolled back at the savepoint); E3 reads it from there.
-select pg_temp.expect('3i the database is C with the libc provider here (what E3 accepts)', 'C c',
-  (select datctype || ' ' || datlocprovider::text from pg_database where datname = current_database()));
-\set ctype_refusal ' not C (libc), so name_key would be computed under another character type; nothing applied'
+-- The database's character type (contract 5.3: name_key is computed under a known libc ctype). pg_database is changed
+-- in this transaction only (a superuser's catalog update, rolled back at the savepoint); E3 reads it from there. An
+-- accepted ctype lets E3 apply (rolled back at once); any other, and the ICU provider, is refused, naming the ctype.
+select datctype || ' ' || datlocprovider::text as ctype_here from pg_database where datname = current_database() \gset
+select pg_temp.expect('3i the database''s LC_CTYPE here is one E3 accepts, with the libc provider', 'true',
+  (:'ctype_here' = any (array['C c', 'POSIX c', 'C.UTF-8 c', 'C.utf8 c', 'en_US.UTF-8 c', 'en_US.utf8 c']))::text);
+\set ctype_refusal ' not one E3 accepts (C, POSIX, C.UTF-8, C.utf8, en_US.UTF-8 or en_US.utf8, with libc), so name_key would be computed under an unknown character type; nothing applied'
 reset role;
-update pg_catalog.pg_database set datctype = 'C.utf8' where datname = current_database();
+update pg_catalog.pg_database set datctype = 'C' where datname = current_database();
 set local role :"e3_owner";
 :runE3
-select pg_temp.expect('3i the database''s LC_CTYPE is C.utf8',
-  '55000 earn1c: the database''s LC_CTYPE is C.utf8 (locale provider libc),' || :'ctype_refusal',
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-rollback to savepoint half;
-reset role;
-update pg_catalog.pg_database set datctype = 'en_US.UTF-8' where datname = current_database();
-set local role :"e3_owner";
-:runE3
-select pg_temp.expect('3i the database''s LC_CTYPE is en_US.UTF-8',
-  '55000 earn1c: the database''s LC_CTYPE is en_US.UTF-8 (locale provider libc),' || :'ctype_refusal',
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('3i the database''s LC_CTYPE is C (libc): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
 rollback to savepoint half;
 reset role;
 update pg_catalog.pg_database set datctype = 'POSIX' where datname = current_database();
 set local role :"e3_owner";
 :runE3
-select pg_temp.expect('3i the database''s LC_CTYPE is POSIX (C only, as the repository makes its databases)',
-  '55000 earn1c: the database''s LC_CTYPE is POSIX (locale provider libc),' || :'ctype_refusal',
+select pg_temp.expect('3i the database''s LC_CTYPE is POSIX (libc): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'C.UTF-8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is C.UTF-8 (libc): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'C.utf8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is C.utf8 (libc): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'en_US.UTF-8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is en_US.UTF-8 (libc, RDS''s expected default): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'en_US.utf8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is en_US.utf8 (libc): E3 applies',
+  'applied | ' || :'made_all', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'en_GB.UTF-8' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is en_GB.UTF-8 (libc): refused, nothing applied',
+  '55000 earn1c: the database''s LC_CTYPE is en_GB.UTF-8 (locale provider libc),' || :'ctype_refusal' || ' | ' || :'made_none',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made());
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'en_US' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s LC_CTYPE is en_US (libc, not UTF-8): refused',
+  '55000 earn1c: the database''s LC_CTYPE is en_US (locale provider libc),' || :'ctype_refusal',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 reset role;
-update pg_catalog.pg_database set datlocprovider = 'i' where datname = current_database();
+update pg_catalog.pg_database set datctype = 'c.utf8' where datname = current_database();
 set local role :"e3_owner";
 :runE3
-select pg_temp.expect('3i the database''s locale provider is ICU (LC_CTYPE C)',
+select pg_temp.expect('3i the database''s LC_CTYPE is c.utf8 (libc; the list is compared exactly): refused',
+  '55000 earn1c: the database''s LC_CTYPE is c.utf8 (locale provider libc),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+reset role;
+update pg_catalog.pg_database set datctype = 'C', datlocprovider = 'i' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s locale provider is ICU (LC_CTYPE C): refused',
   '55000 earn1c: the database''s LC_CTYPE is C (locale provider icu),' || :'ctype_refusal',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
-select pg_temp.expect('3i the database is C with the libc provider again after each case', 'C c',
+reset role;
+update pg_catalog.pg_database set datctype = 'en_US.UTF-8', datlocprovider = 'i' where datname = current_database();
+set local role :"e3_owner";
+:runE3
+select pg_temp.expect('3i the database''s locale provider is ICU (LC_CTYPE en_US.UTF-8): refused',
+  '55000 earn1c: the database''s LC_CTYPE is en_US.UTF-8 (locale provider icu),' || :'ctype_refusal',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+rollback to savepoint half;
+select pg_temp.expect('3i the database''s LC_CTYPE and provider are as before after each case', :'ctype_here',
   (select datctype || ' ' || datlocprovider::text from pg_database where datname = current_database()));
 \else
 \echo 'EARN-1 E3 suite: not a superuser session; the ownership and LC_CTYPE cases of 3i are skipped'
@@ -1448,10 +1500,14 @@ select pg_temp.expect('6g the generated columns: the name key and the phone digi
   || (select count(*) from partner.leads
        where name_key is distinct from partner.normalize_name_key(name)
           or phone_digits is distinct from partner.normalize_phone_digits(contact_phone)));
-select pg_temp.expect('6g a name with letters outside ASCII: under the C character type (step 1f) they are dropped from the '
-  || 'key, and the stored key is the normaliser''s',
-  'clnicabutmetta true', (select name_key || ' ' || (name_key = partner.normalize_name_key(name))::text from partner.leads
-                           where id = pg_temp.id(604)));
+-- The key follows the database's LC_CTYPE, which never changes (step 1f): run on a C or POSIX database (as this
+-- repository makes them) and on a UTF-8 one (C.utf8, by hand), both branches are measured.
+select pg_temp.expect('6g a name with letters outside ASCII: under C and POSIX they drop out of the key, under the UTF-8 '
+  || 'ctypes they are kept (lower case); the stored key is the normaliser''s',
+  case when (select datctype from pg_database where datname = current_database()) in ('C', 'POSIX')
+       then 'clnicabutmetta true' else 'cl' || chr(237) || 'nica' || chr(233) || 'but' || chr(232) || 'metta true' end,
+  (select name_key || ' ' || (name_key = partner.normalize_name_key(name))::text from partner.leads
+    where id = pg_temp.id(604)));
 rollback to savepoint rules;
 
 -- 7. The agreement gate on E3's partner functions, then the catalogue functions.
