@@ -694,6 +694,31 @@ describe('the same NIN is sent to QoreID once', () => {
       expect(s.db.evidence).toEqual([]);
     });
 
+    it('QA item B1: a QA answer is kept under the QA lookup, bound to it, and its audit row alone says sealedQa', async () => {
+      const s = system();
+      const desk = (side: 'real' | 'sealed_qa', correlationId: string) => s.ninCheck.check({ nin: NIN, side, correlationId,
+        path: 'desk', needsCompleteRecord: false, ask: async () => {
+          s.qoreId.state.charged += 1;
+          return { answer: { outcome: 'record' as const, providerReference: `ref-${correlationId}`, record: {
+            complete: false as const, binding: { nin: NIN, firstName: 'Adaeze', lastName: 'Fictional',
+              dateOfBirth: '1990-03-02' } } }, value: undefined };
+        } });
+      await expect(desk('sealed_qa', 'desk-qa')).resolves.toMatchObject({ source: 'qoreid' });
+      const qaLookup = new NinIdentifierProtector().lookup(NIN, 'sealed_qa');
+      expect(qaLookup).not.toBe(s.lookup);
+      expect([...s.db.store.rows.keys()]).toEqual([qaLookup]);
+      // The real side is not answered from the QA row: QoreID is asked (and paid) again.
+      await expect(desk('real', 'desk-real')).resolves.toMatchObject({ source: 'qoreid' });
+      expect(s.qoreId.state.charged).toBe(2);
+      // A QA answer moved under the real lookup cannot be read: its encryption is bound to the QA lookup.
+      s.db.store.rows.set(s.lookup, { ...s.db.store.rows.get(qaLookup)!, nin_lookup_hmac: s.lookup });
+      await expect(desk('real', 'desk-moved')).rejects.toMatchObject({ status: 503, code: 'NIN_CHECK_UNAVAILABLE' });
+      expect(s.qoreId.state.charged).toBe(2);
+      const details = s.db.audits.filter((values) => values[8] === 'identity.qoreid.nin-check')
+        .map((values) => JSON.parse(String(values[16])) as Record<string, unknown>);
+      expect(details.map(({ sealedQa }) => sealedQa)).toEqual([true, undefined]);
+    });
+
     it('an answer stored under another NIN key version is not reused', async () => {
       const s = system();
       await s.start(KEY_A);
