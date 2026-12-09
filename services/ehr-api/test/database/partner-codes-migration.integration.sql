@@ -16,21 +16,26 @@
 --      nothing is applied;
 --   2. a second run answers "earn1a: already applied" (55000);
 --   3. E1 taken away for this transaction (its rows, roles, codes, audit
---      rows and schema; the platform role command back to 0064's body): the
+--      rows and schema; the platform role command back to the body the
+--      no-self-grant rule leaves, 0064's with that rule): the
 --      half states (the schema alone, a role alone, a code with a row) and the
 --      preconditions (the command's body changed, granted to PUBLIC or to
 --      another runtime, its search_path changed, made STABLE; the super admin
 --      without platform.admin.access)
 --      refuse, nothing applied;
---   4. E1 applies on 0064's body within its declared locks, holding every one
+--   4. E1 applies on that body within its declared locks, holding every one
 --      of them: the three codes and two roles, exactly the nine rows, no
---      other role row changed, the command's new body (md5) with its owner,
+--      other role row changed, the command's new body (md5: the body it found
+--      with the two roles added to the list and nothing else, the no-self-grant
+--      rule kept right after the permission check) with its owner,
 --      ACL, SECURITY DEFINER and settings unchanged, schema partner with USAGE
 --      for the two runtimes only, the 14 audit rows as the system actor; it
 --      answers "already applied" again, and everything but one piece (an
 --      audit row, the command's body) is not "already applied";
 --   5. the command gives and takes partner_admin and partner_finance_admin,
---      and still refuses platform_admin and an unknown role;
+--      and still refuses platform_admin and an unknown role; it refuses the
+--      caller's own grant and revoke of a partner role (42501
+--      ADMIN_SELF_ROLE_CHANGE_REFUSED), with nothing written;
 --   6. with hid_schema_test_runtime absent (renamed away for the case), E1
 --      gives USAGE to hid_identity_runtime alone and its post-checks hold;
 --   7. as on a new database, where runtime-grants.sql runs after the
@@ -163,7 +168,7 @@ set local lock_timeout = 0;
 :runE1
 \set already '55000 earn1a: already applied'
 select pg_temp.expect('2 a second run', :'already', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
-select pg_temp.expect('2 what E1 made', '3 codes, 2 roles, 9 rows, 14 audit rows, schema, body bef6e3c6',
+select pg_temp.expect('2 what E1 made', '3 codes, 2 roles, 9 rows, 14 audit rows, schema, body a693c58d',
   pg_temp.made());
 select pg_temp.command_settings() as settings_applied \gset
 
@@ -186,8 +191,10 @@ begin
     || '      ''partner_admin'', ''partner_finance_admin'')', '''security_auditor'', ''support_admin'')');
 end
 $$;
-select pg_temp.expect('3a E1 taken away', '0 codes, 0 roles, 0 rows, 0 audit rows, no schema, body 887c26b3',
+select pg_temp.expect('3a E1 taken away', '0 codes, 0 roles, 0 rows, 0 audit rows, no schema, body 63b56ecb',
   pg_temp.made());
+select prosrc as body_found from pg_proc
+ where oid = 'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)'::regprocedure \gset
 select pg_temp.expect('3a the command''s settings are as E1 found them', :'settings_applied',
   pg_temp.command_settings());
 \set reviewed '55000 earn1a: the role table is not in the reviewed state (schema partner, a partner code or role, a row of one, or an audit row of this file, exists with other content than this file leaves); nothing applied'
@@ -215,7 +222,7 @@ end
 $$;
 :runE1
 select pg_temp.expect('3e the command''s body changed',
-  '55000 earn1a: auth.admin_change_platform_role is missing or not as 0064 made it; nothing applied',
+  '55000 earn1a: auth.admin_change_platform_role is missing or not as the no-self-grant rule left it; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 \set settings_refusal '55000 earn1a: auth.admin_change_platform_role''s SECURITY DEFINER, volatility or search_path differs from 0064''s, or a role other than its owner and the two runtimes may execute it; nothing applied'
@@ -255,7 +262,7 @@ values ('earn1-partner-codes', 'system', 'auth.role.add', 'success', 'role', 'pa
 select pg_temp.expect('3l E1''s audit rows alone (as after the undo note)', :'reviewed',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
-select pg_temp.expect('3j nothing applied by any refusal', '0 codes, 0 roles, 0 rows, 0 audit rows, no schema, body 887c26b3',
+select pg_temp.expect('3j nothing applied by any refusal', '0 codes, 0 roles, 0 rows, 0 audit rows, no schema, body 63b56ecb',
   pg_temp.made());
 
 -- 4. E1 applies within its declared locks. The locks this transaction already holds (from 3) are read first; after
@@ -292,8 +299,21 @@ select pg_temp.expect('4c no other table is locked', '',
                  'identity.facilities', 'identity.patients')
                and (relation.oid::regclass::text || ' ' || held.mode) <> all (string_to_array(coalesce(:'locks_before', ''), ','))),
            ''));
-select pg_temp.expect('4d what E1 made', '3 codes, 2 roles, 9 rows, 14 audit rows, schema, body bef6e3c6',
+select pg_temp.expect('4d what E1 made', '3 codes, 2 roles, 9 rows, 14 audit rows, schema, body a693c58d',
   pg_temp.made());
+select pg_temp.expect('4d the body it found with the two roles added and nothing else; the no-self-grant rule kept, '
+  || 'once, right after the permission check', 'true 1',
+  (select (proc.prosrc = replace(:'body_found', '''security_auditor'', ''support_admin'')',
+             '''security_auditor'', ''support_admin'',' || chr(10)
+             || '      ''partner_admin'', ''partner_finance_admin'')'))::text
+          || ' ' || ((length(proc.prosrc) - length(replace(proc.prosrc, rule.text, ''))) / length(rule.text))::text
+     from pg_proc proc,
+          (select E'    raise exception using errcode = ''42501'', message = ''ADMIN_PERMISSION_DENIED'';\n'
+                  || E'  end if;\n'
+                  || E'  if requested_account_id = actor_account then\n'
+                  || E'    raise exception using errcode = ''42501'', message = ''ADMIN_SELF_ROLE_CHANGE_REFUSED'';\n'
+                  || E'  end if;\n' as text) rule
+    where proc.oid = 'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)'::regprocedure));
 select pg_temp.expect('4e the nine rows',
   'partner_admin platform.admin.access,partner_admin platform.partner.manage,partner_admin platform.partner.read,'
   || 'partner_finance_admin platform.admin.access,partner_finance_admin platform.partner.ledger,'
@@ -309,7 +329,7 @@ select pg_temp.expect('4f no other role row changed', :'rows_before',
     where grant_row.role_code not in ('partner_admin', 'partner_finance_admin')
       and grant_row.permission_code not like 'platform.partner.%'));
 select pg_temp.expect('4g the codes and roles, active, with the contract''s text',
-  'platform.partner.ledger true Preview and record partner transactions, adjustments, payments and reversals, and load the one-time import'
+  'platform.partner.ledger true Preview and record partner transactions, adjustments, payments and reversals'
   || ' | platform.partner.manage true Manage partner members, invitations, services, categories, commission rules, leads and customer links, agreements and settings'
   || ' | platform.partner.read true Read every partner network, ledger, acceptance and report'
   || ' | partner_admin true Partner administrator: manages the partner network and its configuration; records no money'
@@ -404,6 +424,46 @@ select pg_temp.expect('5g partner_finance_admin holds the admin, read and ledger
   || auth.account_has_platform_permission('e1000000-0000-4000-8000-000000000002', 'platform.partner.read') || ' '
   || auth.account_has_platform_permission('e1000000-0000-4000-8000-000000000002', 'platform.partner.ledger') || ' '
   || auth.account_has_platform_permission('e1000000-0000-4000-8000-000000000002', 'platform.partner.manage'));
+-- The no-self-grant rule (0209), kept by E1: the caller's own grant and revoke of a partner role are refused, with
+-- nothing written (no role row, no version change, no idempotency record, no audit row). For the revoke the caller
+-- holds partner_finance_admin, given directly for the case, and taken away again with the savepoint.
+savepoint self_change;
+create function pg_temp.self_command(role_code text, action text, key text) returns text language plpgsql as $$
+declare
+  answer text;
+begin
+  select changed.role_code || ' ' || changed.active
+    into answer
+    from auth.admin_change_platform_role('e1000000-0000-4000-8000-000000000001',
+           (select row_version from auth.accounts where id = 'e1000000-0000-4000-8000-000000000001'),
+           role_code, action, 'EARN-1 E1 suite: synthetic self change', key, repeat('f', 64)::character(64)) changed;
+  return answer;
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end
+$$;
+create function pg_temp.self_state() returns text language sql as $$
+  select (select string_agg(role_code || ' ' || (revoked_at is null), ',' order by role_code collate "C")
+            from auth.account_roles where account_id = 'e1000000-0000-4000-8000-000000000001') || ' | '
+      || (select row_version from auth.accounts where id = 'e1000000-0000-4000-8000-000000000001') || ' | '
+      || (select count(*) from audit.events where actor_account_id = 'e1000000-0000-4000-8000-000000000001'
+             or resource_id like 'e1000000-0000-4000-8000-000000000001%');
+$$;
+select pg_temp.self_state() as self_before \gset
+select pg_temp.expect('5h the caller''s own grant of partner_admin is refused, nothing written',
+  '42501 ADMIN_SELF_ROLE_CHANGE_REFUSED | ' || :'self_before',
+  pg_temp.self_command('partner_admin', 'grant', 'e1-suite-6') || ' | ' || pg_temp.self_state());
+insert into auth.account_roles (id, account_id, role_code, scope_type, grant_reason) values
+  ('e1000000-0000-4000-8000-000000000012', 'e1000000-0000-4000-8000-000000000001', 'partner_finance_admin', 'platform',
+   'EARN-1 E1 suite: synthetic partner role');
+select pg_temp.self_state() as self_before \gset
+select pg_temp.expect('5i the caller''s own revoke of partner_finance_admin is refused, nothing written',
+  '42501 ADMIN_SELF_ROLE_CHANGE_REFUSED | ' || :'self_before',
+  pg_temp.self_command('partner_finance_admin', 'revoke', 'e1-suite-7') || ' | ' || pg_temp.self_state());
+select pg_temp.expect('5j neither self key was recorded', '0',
+  (select count(*)::text from auth.admin_command_idempotency
+    where idempotency_key in ('e1-suite-6', 'e1-suite-7')));
+rollback to savepoint self_change;
 select set_config('app.actor_subject', '', true) as actor \gset
 
 -- 6. A database without hid_schema_test_runtime (renamed away for the case, its grant on the command taken back):
