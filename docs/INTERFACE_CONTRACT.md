@@ -1724,6 +1724,24 @@ the route allows a read. The answer to `accept-ehr-order` is unchanged.
 Earlier backends do not send it, so clients treat it as optional. No
 migration.
 
+### Lab request group on Lab work items (ORD-6, 0169)
+
+Each of this facility's own Lab work items carries `requestGroupId` (UUID
+or null): the group of the EHR lab request it was accepted from, which
+0169's `lab.validate_work_item` copies from the EHR row into
+`lab.work_items.request_group_id`. It is null for a request ordered on its
+own. lab-api takes no group from its caller (`accept-ehr-order` is
+unchanged and refuses the field) and names none in its insert; it only
+reads the column. Every own work item answer sends it: each item of
+`GET /api/v1/lab/work-items`, `GET /api/v1/lab/work-items/{id}`, and the
+answer to `accept-ehr-order` (a replay too). It is read in the same
+statement and under the same row-level security as the rest of the row,
+and adds no audit row. A work item from another facility's order route
+never carries it (0169 stores none there). The lab board may show a
+patient's tests of one group on one card. This image selects the column,
+so it needs 0169 applied. Earlier backends do not send it, so clients
+treat it as optional.
+
 ### Lab results: check, release and correction
 
 Checking a result (`POST /api/v1/lab/results/{resultId}/verify`) needs
@@ -2646,6 +2664,7 @@ others it answers `unknown`, and the client re-reads instead.
 | `ehr.document.upload` (upload intent) | POST `/api/v1/ehr/documents/upload-intents` | `document.upload-intent` (`document.service.ts`); `…/complete` takes no key |
 | `ehr.prescription.to-pharmacy` | POST `E/{eid}/prescriptions/{id}/pharmacy-work-item` | **none**: the key is passed to Pharmacy (`acceptEhrPrescription`), which keeps its own idempotency |
 | `ehr.lab-request.to-lab` | POST `E/{eid}/lab-requests/{id}/lab-work-item` | **none**: the key is checked and not used; Lab is called with `ehr-order:<requestId>:<rowVersion>` |
+| not in the registry (ORD-6, 0169: no offline group create) | POST `E/{eid}/lab-request-groups` | `lab-request-group.create` for the whole call (result `lab-request-group`, the group's id), and `lab-request-group.test.1` to `.20`, one per test (result `lab-request`, the request's id) (`lab-requests.service.ts`); C1 lists every one of these rows under the one key |
 | `ehr.encounter.update`, `ehr.note.update`, `ehr.diagnosis.update` | PATCH | **none**: the PATCH routes take no key (A1 not built) |
 | `identity.grant.close` | POST `/api/v1/identity/consent-grants/{gid}/close` | not an EHR route |
 
@@ -7969,13 +7988,13 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 ### R-1. Diagnoses: "ICD-10" and dotted codes
 
 `POST /api/v1/ehr/patients/:patientId/encounters/:encounterId/diagnoses`
-(`diagnoses.controller.ts:8,27`).
+(`diagnoses.controller.ts:9,34`).
 
 | Field | Required today | What is accepted | Source |
 | --- | --- | --- | --- |
-| `codeSystem` | Yes | Any text, 1 to 255 characters. There is no list and nothing checks it. `ICD-10` is stored exactly as sent. | `clinical.dto.ts:299-302`, `0004:180` |
-| `code` | Yes | Any text, 1 to 100 characters. There is no pattern, so dotted codes such as `B50.9`, `O14.9` and plain ones such as `B54` are accepted. | `clinical.dto.ts:304-307`, `0004:181` |
-| `display` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:309-312`, `0004:182` |
+| `codeSystem` | Yes | Any text, 1 to 255 characters. There is no list and nothing checks it. `ICD-10` is stored exactly as sent. | `clinical.dto.ts:333-336`, `0004:180` |
+| `code` | Yes | Any text, 1 to 100 characters. There is no pattern, so dotted codes such as `B50.9`, `O14.9` and plain ones such as `B54` are accepted. | `clinical.dto.ts:338-341`, `0004:181` |
+| `display` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:305-308`, `0004:182` |
 
 - **Yes:** code system `ICD-10` exactly as written, and WHO codes with a dot,
   are accepted.
@@ -7983,10 +8002,16 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:181`). Free text is
   allowed for the name only. Until this changes, the screen should ask for a
   code, or say the diagnosis cannot be saved without one.
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api, while
+  `DIAGNOSIS_NAME_ONLY_ENABLED` is on (off by default, and kept off until
+  0165's sensitive-test list build is live), a diagnosis may be
+  saved by its name only, with `codeSystem` and `code` both left out, and
+  the create answer carries `codeStatus` (`EHR_PLANNED_CONTRACT.md`, ORD-9,
+  "Second slice, second part"). Off, everything above holds.
 - Send the code system as `ICD-10` (or `ICD-11` with an ICD-11 code). The
   patient's own record chat leaves out sensitive diagnoses by code only when
   the code system contains "ICD"; it also checks the name, whatever the code
-  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:135,151-268,276`).
+  system (`services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts:719,774-813,864-868,902-903`).
   Both code checks below run for every code system containing "ICD",
   whichever revision it names (`ICD-10`, `ICD-11`, `ICD-10/11`, `ICD`,
   `http://id.who.int/icd/release/11/mms`): the label is free text and the
@@ -8052,7 +8077,7 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
   ("other specified") category. The name check hides "hypomania" and
   "hypomanic" instead.
 - The code and code system cannot be changed after saving
-  (`UpdateDiagnosisDto`, `clinical.dto.ts:335-353`, has no code fields). A
+  (`UpdateDiagnosisDto`, `clinical.dto.ts:369-387`, has no code fields). A
   wrong code is corrected by marking the diagnosis entered in error and
   saving a new one.
 - **Planned (number given at merge, after Release B):** ICD terminology search, and a diagnosis
@@ -8063,17 +8088,17 @@ VALIDATION_FAILED` (`services/ehr-api/src/common/validation.ts:3-9`,
 ### R-2. Lab tests: "LOINC", and local codes for tests without one
 
 `POST /api/v1/ehr/patients/:patientId/encounters/:encounterId/lab-requests`
-(`lab-requests.controller.ts:14,41`).
+(`lab-requests.controller.ts:15,47`).
 
 | Field | Required today | What is accepted | Source |
 | --- | --- | --- | --- |
-| `testCodeSystem` | Yes | Any text, 1 to 255 characters. No list; nothing checks it. | `clinical.dto.ts:562-565`, `0004:242` |
-| `testCode` | Yes | Any text, 1 to 100 characters. No pattern. | `clinical.dto.ts:567-570`, `0004:243` |
-| `testDisplay` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:572-575`, `0004:244` |
-| `specimenTypeCode` | No | Any text up to 100 characters. | `clinical.dto.ts:584-588`, `0004:247` |
+| `testCodeSystem` | Yes | Any text, 1 to 255 characters. No list; nothing checks it. | `clinical.dto.ts:635-638`, `0004:242` |
+| `testCode` | Yes | Any text, 1 to 100 characters. No pattern. | `clinical.dto.ts:640-643`, `0004:243` |
+| `testDisplay` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:602-605`, `0004:244` |
+| `specimenTypeCode` | No | Any text up to 100 characters. | `clinical.dto.ts:614-618`, `0004:247` |
 
 When the request is sent to the facility's own lab, Lab takes the same
-lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:15-17`,
+lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:22-24`,
 `0018:27-29`), so every request EHR saves can be sent.
 
 - **Yes:** `LOINC` is accepted as the test code system (as text, like any
@@ -8082,6 +8107,17 @@ lengths (`services/lab-api/src/lab/dto/accept-ehr-order.dto.ts:15-17`,
   `400 VALIDATION_FAILED`, and the column is `NOT NULL` (`0004:243`). So the
   13 tests the screen fills by name only are refused unless the clinician
   types a code.
+- **Planned (0166, draft, not live):** with 0166 and its ehr-api and
+  lab-api, while `LAB_REQUEST_NAME_ONLY_ENABLED` is on (ehr-api's setting
+  only, off by default; Ola asked on 7 Dec 2026 to keep it off until her
+  fix below is released and the website's "Use as written" flow has passed
+  her review), a request may be saved and sent to Lab by its name only,
+  with `testCodeSystem` and `testCode` both left out
+  (`EHR_PLANNED_CONTRACT.md`, ORD-7, "Lab requests by name only"). Such a
+  request and its result are kept out of the patient's record chat until
+  0179's "Discussed with the patient" mark is live; a routed one still
+  shows its test name on the patient's Sent orders card, as Ola accepted.
+  Off, everything above holds.
 - **Answer for tests with no LOINC code: use the local code system
   `HID-LAB`.** Send `testCodeSystem: "HID-LAB"`, the code from the table as
   `testCode`, and the name from the table as `testDisplay`. The codes are
@@ -8115,11 +8151,47 @@ note names three of them (malaria smear, Widal, genotype).
 
 - Keep these names as they are. The patient's own record chat leaves out
   sensitive tests. For a code that is not LOINC it checks both the name and
-  the code text against its word list (`patient-evidence.policy.ts:62-75,146-148`),
+  the code text against its word list (`patient-evidence.policy.ts:84-541,723-749`),
   and the database filter checks the name only
-  (`patient-evidence.query.ts:120-121`). "HIV screening",
+  (`patient-evidence.query.ts:126-130`). "HIV screening",
   "Hepatitis B surface antigen", "Hepatitis C antibody" and "Haemoglobin
   genotype" all match that list.
+- **Planned (Ola's decision of 7 Dec 2026, #258, 7496653943; branch
+  `feature/sensitive-test-names`, not live):** the list also takes the
+  typed names clinicians use for these tests ("Retro status", "RVD
+  screening", "H.B.s.Ag", "QhCG", "Hb gen", "Drug test" and others, and,
+  since Ola's calls for round 2, "Epatitis B", "PT urine", "HbS level",
+  "Ethanol level", "Baby PCR", "Kògbóògùn" with its tone marks and
+  "ƙanjamau" with the Hausa k, and, since her calls for round 3,
+  "Kò-gbóògùn" split, "EtOH level", "Alcohol level" and "Serum alcohol";
+  `EHR_PLANNED_CONTRACT.md`, 0165, "Privacy gate"). The Determine kit is
+  read as a whole word or run on into anything but "determined",
+  "determinedly" and "determines", and "Determined" before one of its
+  results (positive, negative, reactive, invalid, indeterminate, P, N, R,
+  NR, "+", its lines; "result" or the first test or line may come
+  between) or one of its test words (1/2, I/II, test, kit, RDT, rapid,
+  screening, Ag/Ab, Combo, TP, Early Detect, finger prick, strip,
+  cassette, 4th gen) is the kit ("Determined positive", "Determined
+  result: R", "Determined 1/2", "Determined Ag/Ab Combo"), so "Not
+  determined" is shown and "DetermineHepB" and "Determined reactive" are
+  not. A diagnosis typed "Kanjamau" or "Kògbóògùn" is left
+  out of the record chat too. A released result is also left out when its
+  value's text, its unit, its reference range or its specimen type matches
+  the list (lab-api's patient query and the chat's second layer), so a
+  vague name such as "Rapid test" with the value "HIV-1/2 antibodies:
+  REACTIVE", or with the reference range "Non-reactive (HIV-1/2)", is not
+  shown. The reference range is read without the list's pregnancy words
+  (Ola's call 2 for round 3), so an Hb, TSH or prolactin result whose
+  range has a pregnancy row ("Women (non-pregnant): 12-16 g/dL",
+  "Antenatal booking: 11.0 or more") is shown; a range that names the
+  antenatal panel or the pregnancy test ("Antenatal screen:
+  non-reactive", "Pregnancy test: negative") is not.
+  And a request or
+  result with no code (0166's name-only path)
+  is kept out of the patient's record chat, whatever its name, until
+  0179's "Discussed with the patient" mark is live; a routed one still
+  shows its test name on the patient's Sent orders card, as Ola accepted.
+  A coded request is judged as above.
 - **Planned (ORD-7, Release B):** a lab test catalogue with LOINC codes, into
   which the HID-LAB codes move, and a lab request saved with a name and no
   code.
@@ -8131,13 +8203,13 @@ note names three of them (malaria smear, Widal, genotype).
 
 | Field | Required today | What is accepted | Source |
 | --- | --- | --- | --- |
-| `medicationDisplay` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:368-371`, `0004:211` |
-| `medicationCodeSystem` | No | Any text up to 255 characters. | `clinical.dto.ts:356-360`, `0004:209` |
-| `medicationCode` | No | Any text up to 100 characters. | `clinical.dto.ts:362-366`, `0004:210` |
-| `routeCode` | No | Any text up to 100 characters. There is no code list. | `clinical.dto.ts:384-388`, `0004:214` |
-| `frequency` | Yes | Free text, 1 to 240 characters. | `clinical.dto.ts:390-393`, `0004:215` |
-| `doseUnit` | No | Any text, 1 to 80 characters. | `clinical.dto.ts:378-382` |
-| `instructions` | Yes | Free text, 1 to 4000 characters. | `clinical.dto.ts:395-398` |
+| `medicationDisplay` | Yes | Any text, 1 to 500 characters. | `clinical.dto.ts:402-405`, `0004:211` |
+| `medicationCodeSystem` | No | Any text up to 255 characters. | `clinical.dto.ts:390-394`, `0004:209` |
+| `medicationCode` | No | Any text up to 100 characters. | `clinical.dto.ts:396-400`, `0004:210` |
+| `routeCode` | No | Any text up to 100 characters. There is no code list. | `clinical.dto.ts:418-422`, `0004:214` |
+| `frequency` | Yes | Free text, 1 to 240 characters. | `clinical.dto.ts:424-427`, `0004:215` |
+| `doseUnit` | No | Any text, 1 to 80 characters. | `clinical.dto.ts:412-416` |
+| `instructions` | Yes | Free text, 1 to 4000 characters. | `clinical.dto.ts:429-432` |
 
 - **`routeCode` takes plain words** such as "oral", "intravenous" or
   "intramuscular", up to 100 characters. No HL7 or SNOMED CT route list is
@@ -8155,7 +8227,7 @@ note names three of them (malaria smear, Widal, genotype).
   `0023:63-64,68`). Such a prescription could not be sent.
 - The medicine and route cannot be changed after saving. An update changes
   only status, frequency (1 to 240), instructions and end date
-  (`UpdatePrescriptionDto`, `clinical.dto.ts:499-530`).
+  (`UpdatePrescriptionDto`, `clinical.dto.ts:533-564`).
 - **Planned (ORD-7, Release B):** formulary search from the catalogue.
 
 ### R-4. Rate limits on the pages the drawers re-read
@@ -8198,8 +8270,8 @@ still.
   ICD-11, SNOMED CT, LOINC and HID-LAB are all accepted the same way; none is
   looked up or checked against a code list.
 - Code systems are read in one place only: the patient's own record chat
-  recognises LOINC (`patient-evidence.policy.ts:78-98`) and ICD-10 and ICD-11
-  (`patient-evidence.policy.ts:134-135,151-268,276`) to leave out sensitive
+  recognises LOINC (`patient-evidence.policy.ts:542-562,745-749`) and ICD-10 and ICD-11
+  (`patient-evidence.policy.ts:719,774-813,864-868,902-903`) to leave out sensitive
   tests and diagnoses. The ICD-11 ranges are a draft waiting for the clinical
   lead (R-1).
 - **No FHIR API.** No service on this branch has a FHIR route or returns
@@ -9135,6 +9207,134 @@ names a part (`visit`, `note`, `vitals` or `diagnoses`), show it with that
 section. After a `201` with `encounter.reusedOpenVisit: true`, the complaint
 typed in "Start consultation" is not on the visit (above): save it as a
 visit edit, or put it in the note before sending.
+
+## ORD-6: several tests in one lab request (0169, behind LAB_REQUEST_GROUPS_ENABLED)
+
+Planned, not live: 0169 (booked as 0158; numbered at integration, release J,
+after 0166's release) and its ehr-api and lab-api images. The route, its
+body, its answer and its errors are in
+`docs/EHR_PLANNED_CONTRACT.md`, ORD-6; this section records what the
+backend does with the key, the audit and Lab's answers, beside EHR-C5's.
+
+- **The setting.** ehr-api's `LAB_REQUEST_GROUPS_ENABLED`, off by default,
+  stops new groups only (the clinical owner's addendum, 7223408785):
+  - **The website reads it from the catalogue status:** `GET
+    /api/v1/ehr/catalog/status` answers `labRequestGroups` (boolean) beside
+    `labTestNameOnly`, and the website offers the multi-test form only when
+    it is true (`@hid/api-client`'s `EhrCatalogStatus`). A backend before
+    ORD-6 sends no such field: read it as false.
+  - **A new group while off:** `POST
+    /ehr/patients/:patientId/encounters/:encounterId/lab-request-groups`
+    checks the body and the Idempotency-Key (present, 16-128 URL-safe
+    characters) as when on, then the service reads the caller's own
+    `lab-request-group.create` row for the key (one read, in its own
+    read-only transaction, which sees committed rows only). With none it
+    answers `503 LAB_REQUEST_GROUPS_UNAVAILABLE` before the consent check:
+    no lab request, group or key row is written (the usual `http-request`
+    failure audit row is, as for any refusal) and Lab is not called. Only a
+    direct caller sees that code: the gateway replaces it with its own `503
+    UPSTREAM_UNAVAILABLE`, as it does every ehr-api 502, 503 and 504, so it
+    is a backstop, not the way the website learns that groups are off. A
+    page that read the status before a switch-off (once per load; a reload
+    may be answered from the browser's cache for up to 60 s) still offers
+    a group; the planned contract's screen notes say how it falls back
+    (resend with the same key first, then re-read the status past the
+    cache).
+  - **A same-key retry while off** (the row exists) is answered as any
+    replay: it writes no new group, answers the stored one, and sends its
+    active tests with the routed check below. Another body under the key is
+    `409 IDEMPOTENCY_KEY_REUSED`, as when on. So a retry never leads a
+    clinician to order twice.
+  - **ORD-8:** the service's `createInTransaction` (ORD-8's way in) writes a
+    null group while off (option (b)).
+  - **Groups already written are always answered:** `requestGroupId` on
+    every lab request answer, and the list's `?requestGroupId=<uuid>`, which
+    a cursor binds (a cursor of one group pages no other list: `400
+    INVALID_CURSOR`).
+  - **Switch it off,** and `ORDER_SETS_ENABLED` off, before an ehr-api image
+    rollback or 0169's undo.
+- **Idempotency-Key**, as EHR-C5's: one key covers the group. It is stored
+  once for the whole call (operation `lab-request-group.create`, whose
+  result names the group, not a table row, so a replay re-runs the parts)
+  and once per test (`lab-request-group.test.1` to `.20`), each of which
+  replays the request it saved. A key used on the single create
+  (`lab-request.create`) never clashes with a group. The same key and body
+  answers the group as it is now and sends its active tests to Lab again
+  (Lab replays the ones it holds); another body is `409
+  IDEMPOTENCY_KEY_REUSED`. In `createInTransaction` the caller's whole-call
+  digest must cover every test: a key whose part rows replay some tests
+  while others would be new is `409 IDEMPOTENCY_KEY_REUSED` and the
+  caller's transaction keeps nothing, so a group is never split across two
+  ids. That refusal catches a key reused with more tests than the stored
+  group, not with fewer: the first tests of a stored group, under its key,
+  all replay and are answered as a smaller set. The group route's
+  whole-call digest refuses that first, and ORD-8's must too. The caller
+  sends after its own commit with `sendGroup` (public, for ORD-8).
+- **ORD-8's hand-off (0180; Rahman's review of #350).** `createInTransaction`
+  enforces none of the group route's body checks
+  (`CreateLabRequestGroupBodyPipe`): 1-20 tests, each test's code pair both
+  or neither, tests by name only only while
+  `LAB_REQUEST_NAME_ONLY_ENABLED` is on, and the repeat rule
+  (`repeatedTests`). ORD-8 applies them before it calls it, with
+  `repeatedTests`, not per-code or per-name unique indexes, which would
+  refuse one test on two specimens (a group allows it) and accept `MCS`
+  beside `mcs` (a group refuses it). Only ehr-api keeps a group to one
+  visit of one patient: one `randomUUID` per `createInTransaction` call,
+  which saves every test on the one encounter and patient it is given, and
+  the key's digest covers both. The database does not tie
+  `request_group_id` to a visit or a patient, so ORD-8 keeps one call to
+  one visit.
+- **Audit**, in the same transaction: each test writes the single
+  create's `ehr.lab-request.create` row (with `idempotentReplay`), and the
+  group writes one `ehr.lab-request-group.create` row (`lab-request-group`,
+  the group's id) with `{ labRequestIds, count, status, idempotentReplay }`
+  and no test name or code. No group row is written when no group is
+  (ORD-8 while the setting is off). A consent refusal writes one `denied`
+  row per test and one for the group; a visit that is not found, one
+  `failure` row each (reason `not_found`), and `404
+  CLINICAL_RESOURCE_NOT_FOUND`.
+- **Sending to Lab.** After the commit, each active test is sent with the
+  single create's order (no group: Lab's validator copies it from the EHR
+  row), in order and one at a time, until 25 s after the request reached
+  ehr-api. The deadline covers Lab's whole answer: `@hid/api-client`'s
+  `fetchWithTimeout` keeps its timer and the caller's abort until the body
+  has been read, so a Lab (or anything in between) that sends its headers
+  and then stalls is cut off too (Rahman's review of #350, 7231133313,
+  item 1). A send cut off then is `labHandoff: { state: "failed", status:
+  503, code: "LAB_SERVICE_UNAVAILABLE" }`; one not tried, `"LAB_HANDOFF_NOT_TRIED"`.
+  A member without `lab.work-item.accept` gets `{ state: "not_sent", code:
+  "LAB_PERMISSION_ABSENT" }`. On a same-key retry the tests' routes are read
+  in the transaction, as PATCH reads them, and a test with a route to
+  another facility in force is `{ state: "not_sent", code: "ORDER_ROUTED" }`
+  and is not sent. The group answers `201` whatever Lab says.
+- **A client never sets the group.** `requestGroupId` in the group body, in
+  a test, in the single create or in a PATCH is `400 VALIDATION_FAILED`.
+  The group's `VALIDATION_FAILED` names a field inside a test as
+  `tests.<n>.<field>` (from 0), and a test that is not an object as
+  `tests.<n>`; `LAB_TEST_CODE_INCOMPLETE` and `LAB_REQUEST_TEST_REPEATED`
+  name every such test.
+- **The repeat rule includes the specimen** (the clinical owner's calls,
+  addendum 7223408785 and 27 Nov). `LAB_REQUEST_TEST_REPEATED` refuses a
+  test as a likely double entry when an earlier test is the same test, by
+  code system and code or by name, and their specimens are the same or
+  either is missing. The code system, the code and `specimenTypeCode`
+  (trimmed) are compared without case, and the name without case or extra
+  spaces (`Widal test` and `Widaltest` stay two tests). Case is folded with
+  the `en` locale, codes and specimens to upper case and names to lower, so
+  `ß` matches `SS` in a code but not in a name, and nothing is
+  Unicode-normalised: an accent typed as a combining mark and the accented
+  letter typed as one stay different. A missing or blank specimen matches any specimen of the same
+  test: a row with no specimen beside the same test with one is most
+  likely the same sample entered twice. So the check is pair by pair (at
+  most 190 pairs for 20 tests), and it names every test that repeats an
+  earlier one. One culture on blood and on urine goes in one Save. A
+  second blood-culture set from another site has the same specimen, so it
+  goes as its own request, with its site in that request's
+  `clinicalInformation` (the planned contract's screen notes). The refusal
+  says the ways on ("This test is already in the request for this
+  specimen, or with no specimen. If it is for another specimen, choose the
+  specimen on each. To order it again, save this request, then add it on
+  its own.").
 
 ## SX-1: modules map per facility
 
