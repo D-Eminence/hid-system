@@ -108,6 +108,22 @@ end
 $$;
 create temporary table saved_bodies (label text primary key, body text not null);
 
+-- Where EARN-1 E1 has run since (it replaces the function from its live definition, adding partner_admin and
+-- partner_finance_admin to the role list and keeping the rule), the list is put back for this transaction, so the
+-- cases below see the body this file leaves.
+do $$
+declare
+  definition text := pg_get_functiondef(
+    'auth.admin_change_platform_role(uuid,bigint,text,text,text,text,character)'::regprocedure);
+  e1_list constant text := '''security_auditor'', ''support_admin'',' || chr(10)
+    || '      ''partner_admin'', ''partner_finance_admin'')';
+begin
+  if position(e1_list in definition) > 0 then
+    execute replace(definition, e1_list, '''security_auditor'', ''support_admin'')');
+  end if;
+end
+$$;
+
 -- 1. Already applied.
 select pg_temp.expect('1a the migrated database holds the rule (the body at the after-md5)', :'after_md5',
   pg_temp.body_md5());
