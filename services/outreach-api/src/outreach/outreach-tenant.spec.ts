@@ -5,7 +5,8 @@ import { CreateRegistrationCaseDto, normalizeOutreachPhone } from './dto/create-
 import { OutreachService } from './outreach.service';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isOutreachTenant, OUTREACH_TENANT_RULE_CODES, outreachRuleProblem } from './outreach-tenant';
+import { holdsCommunityHealthWorker, isOutreachTenant, OUTREACH_TENANT_RULE_CODES, outreachRuleProblem }
+  from './outreach-tenant';
 
 // Fictional test data only.
 const ids = {
@@ -50,11 +51,18 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(isOutreachTenant(tenant)).toBe(true);
     expect(isOutreachTenant(contextWithRoles(['outreach_organiser']))).toBe(true);
     expect(isOutreachTenant(hospital)).toBe(false);
-    // CHW-1 (0174): the community health worker is a hospital role, so its
-    // registrations take the hospital path (no tenant governance, no refusal
-    // of a Health ID link), alone or beside another hospital role.
+    // CHW-1 (0174): the community health worker is a hospital role, not an
+    // outreach group's, alone or beside another hospital role. Its
+    // registrations take the hospital path (campaign optional, the hospital's
+    // notes limit, no group refusal of a Health ID link) plus the volunteer's
+    // consent safeguards (owner, 7 December 2026: "safeguards yes"; see below).
     expect(isOutreachTenant(contextWithRoles(['community_health_worker']))).toBe(false);
     expect(isOutreachTenant(contextWithRoles(['community_health_worker', 'nurse']))).toBe(false);
+    expect(holdsCommunityHealthWorker(contextWithRoles(['community_health_worker']))).toBe(true);
+    expect(holdsCommunityHealthWorker(contextWithRoles(['nurse', 'community_health_worker']))).toBe(true);
+    expect(holdsCommunityHealthWorker(contextWithRoles(['cashier', 'community_health_worker']))).toBe(true);
+    expect(holdsCommunityHealthWorker(hospital)).toBe(false);
+    expect(holdsCommunityHealthWorker(tenant)).toBe(false);
   });
 
   it.each([
@@ -101,6 +109,82 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     await expect(new OutreachService(database as never, audit as never, identity as never)
       .create(withoutCampaign, 'hospital-key-0001', hospital)).resolves.toMatchObject({ id: ids.case });
     expect(query.mock.calls.some(([sql]) => String(sql).includes('registration_consents'))).toBe(false);
+  });
+
+  // CHW-1 safeguards (owner's answer of 7 December 2026, "CHW defaults yes + safeguards yes"): any membership
+  // holding community_health_worker takes the outreach volunteer's consent checks on every registration, and
+  // nothing else of an outreach group's rules.
+  describe('a community health worker\'s registration (CHW-1 safeguards)', () => {
+    const worker = contextWithRoles(['community_health_worker']);
+    const nurseAndWorker = contextWithRoles(['nurse', 'community_health_worker']);
+    const { campaignId: _campaign, ...withoutCampaign } = input;
+
+    it.each([
+      ['alone', worker, { ...input }, 'OUTREACH_CONSENT_REQUIRED'],
+      ['alone, without a campaign', worker, { ...withoutCampaign }, 'OUTREACH_CONSENT_REQUIRED'],
+      ['alone, a child with no guardian named', worker, { ...input, ageYears: 15, consent }, 'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
+      ['alone, a 17-year-old agreeing as a guardian with no name', worker,
+        { ...input, ageYears: 17, consent: { ...consent, method: 'guardian' as const } }, 'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
+      ['beside a nurse', nurseAndWorker, { ...input }, 'OUTREACH_CONSENT_REQUIRED'],
+      ['beside a nurse, a child with no guardian named', nurseAndWorker, { ...input, ageYears: 0, consent },
+        'OUTREACH_CONSENT_GUARDIAN_REQUIRED'],
+    ])('refuses before writing anything (%s): %#', async (_label, context, body, code) => {
+      const database = { withTransaction: jest.fn() };
+      await expect(new OutreachService(database as never, audit as never, identity as never)
+        .create(body as never, 'worker-key-0001', context)).rejects.toMatchObject({ status: 422, code });
+      expect(database.withTransaction).not.toHaveBeenCalled();
+    });
+
+    it('keeps a hospital\'s rules otherwise: no campaign needed, the hospital\'s notes limit, and the consent row written', async () => {
+      const query = jest.fn().mockResolvedValueOnce({ rows: [] })
+        .mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null, age_years: 18 }] }).mockResolvedValue({ rows: [] });
+      const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+      const adult = { ...withoutCampaign, ageYears: 18, consent, operationalNotes: 'x'.repeat(1500) };
+      await expect(new OutreachService(database as never, audit as never, identity as never)
+        .create(adult, 'worker-key-0002', worker)).resolves.toMatchObject({ id: ids.case });
+      const consentCall = query.mock.calls.find(([sql]) => String(sql).includes('outreach.registration_consents'));
+      expect(consentCall?.[1]).toEqual([ids.case, ids.facility, consent.textVersion, 'yo', 'verbal_read_aloud', null,
+        ids.membership]);
+      // No campaign is read: the hospital path.
+      expect(query.mock.calls.some(([sql]) => String(sql).includes('outreach.campaigns'))).toBe(false);
+    });
+
+    it('writes a child\'s registration with the guardian\'s name', async () => {
+      const query = jest.fn().mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [activeCampaign] })
+        .mockResolvedValueOnce({ rows: [{ ...row, age_years: 9 }] }).mockResolvedValue({ rows: [] });
+      const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+      const minor = { ...input, ageYears: 9, consent: { ...consent, method: 'guardian' as const, guardianName: 'Bisi Fictional' } };
+      await expect(new OutreachService(database as never, audit as never, identity as never)
+        .create(minor, 'worker-key-0003', worker)).resolves.toMatchObject({ id: ids.case });
+      const consentCall = query.mock.calls.find(([sql]) => String(sql).includes('outreach.registration_consents'));
+      expect(consentCall?.[1]).toEqual([ids.case, ids.facility, consent.textVersion, 'yo', 'guardian', 'Bisi Fictional',
+        ids.membership]);
+    });
+
+    it('is not an outreach group otherwise: Identity decides a Health ID link, and there is no group governance', async () => {
+      const refusal = new Error('stop after the identity check');
+      identity.authorizeExistingPatient.mockRejectedValueOnce(refusal);
+      const database = { withTransaction: jest.fn() };
+      const service = new OutreachService(database as never, audit as never, identity as never);
+      await expect(service.linkExisting(ids.case, { canonicalPatientId: ids.patient, expectedVersion: 1,
+        reason: 'Matched at the desk' }, 'worker-key-0004', worker)).rejects.toBe(refusal);
+      expect(identity.authorizeExistingPatient).toHaveBeenCalledTimes(1);
+      await expect(service.campaignGovernance(worker))
+        .resolves.toEqual({ rule: 'campaign_admins', organiserStatus: 'not_outreach_group' });
+      expect(database.withTransaction).not.toHaveBeenCalled();
+    });
+
+    it('leaves every other hospital membership as before (no consent needed)', async () => {
+      for (const roles of [['nurse'], ['receptionist'], ['admin'], ['cashier']]) {
+        const query = jest.fn().mockResolvedValueOnce({ rows: [] })
+          .mockResolvedValueOnce({ rows: [{ ...row, campaign_id: null }] }).mockResolvedValue({ rows: [] });
+        const database = { withTransaction: jest.fn(async (_context, operation) => operation({ query })) };
+        await expect(new OutreachService(database as never, audit as never, identity as never)
+          .create({ ...withoutCampaign, ageYears: 12 }, `hospital-key-${roles[0]}`, contextWithRoles(roles)))
+          .resolves.toMatchObject({ id: ids.case });
+        expect(query.mock.calls.some(([sql]) => String(sql).includes('registration_consents'))).toBe(false);
+      }
+    });
   });
 
   it('maps the database rules to plain problems', async () => {

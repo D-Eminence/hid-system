@@ -18,7 +18,8 @@ import { registrationHealthIds } from './registration-health-ids';
 import { OUTREACH_HEALTH_ID_CREATE_READ_BUDGET_MS, ReadBudgetExceeded, withinBudget } from './health-id-budget';
 import type { OutreachCampaign, CampaignMember, CampaignRole, CampaignStaff } from './campaign.types';
 import { registrationCase, type OutreachRegistrationCase, type RegistrationRow } from './outreach.types';
-import { isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem, tenantNoHealthIdLink } from './outreach-tenant';
+import { holdsCommunityHealthWorker, isOutreachTenant, OUTREACH_NOTES_LIMIT, outreachRuleProblem,
+  tenantNoHealthIdLink } from './outreach-tenant';
 import { assertScreeningPlausible, normalizeScreening, registrationScreening, screeningRefusal,
   type RegistrationScreening, type ScreeningRow } from './registration-screening';
 
@@ -87,8 +88,10 @@ export class OutreachService {
     const area = input.area?.replace(/\u0000/g, '').trim().replace(/\s+/g, ' ') || undefined;
     if (area) normalized.area = area;
     else delete normalized.area;
-    const tenant = isOutreachTenant(context);
-    if (tenant) this.assertTenantRegistration(normalized);
+    // An outreach group's registration takes every group rule; a community health worker's (CHW-1, owner's
+    // "safeguards yes", 7 December 2026) takes the volunteer's consent safeguards only.
+    if (isOutreachTenant(context)) this.assertTenantRegistration(normalized);
+    else if (holdsCommunityHealthWorker(context)) this.assertRegistrationConsent(normalized);
     const digest = requestDigest('outreach.registration-case.create', normalized);
     try {
       return await this.database.withTransaction(context, async (client) => {
@@ -155,6 +158,22 @@ export class OutreachService {
     if (!input.campaignId) {
       throw new DomainProblem(422, 'OUTREACH_CAMPAIGN_REQUIRED', 'Choose the campaign this person is being registered in.');
     }
+    this.assertRegistrationConsent(input);
+    if (input.operationalNotes && input.operationalNotes.length > OUTREACH_NOTES_LIMIT) {
+      throw new DomainProblem(422, 'OUTREACH_NOTES_TOO_LONG',
+        `Keep notes to ${OUTREACH_NOTES_LIMIT} characters, and do not write diagnoses.`);
+    }
+  }
+
+  /**
+   * The volunteer's consent safeguards, before anything is written: the
+   * person's agreement, and a parent's or guardian's name for anyone under
+   * 18. An outreach group's registration takes them inside
+   * assertTenantRegistration; a community health worker's registration
+   * (CHW-1) takes them alone. The database checks the guardian's name again
+   * when the consent row is written (0115).
+   */
+  private assertRegistrationConsent(input: Pick<CreateRegistrationCaseDto, 'consent' | 'ageYears'>): void {
     if (!input.consent) {
       throw new DomainProblem(422, 'OUTREACH_CONSENT_REQUIRED',
         'Read the notice to the person and record how they agreed before registering them.');
@@ -162,10 +181,6 @@ export class OutreachService {
     if (input.ageYears < 18 && !input.consent.guardianName) {
       throw new DomainProblem(422, 'OUTREACH_CONSENT_GUARDIAN_REQUIRED',
         'This person is under 18. Enter the name of the parent or guardian who agreed.');
-    }
-    if (input.operationalNotes && input.operationalNotes.length > OUTREACH_NOTES_LIMIT) {
-      throw new DomainProblem(422, 'OUTREACH_NOTES_TOO_LONG',
-        `Keep notes to ${OUTREACH_NOTES_LIMIT} characters, and do not write diagnoses.`);
     }
   }
 
