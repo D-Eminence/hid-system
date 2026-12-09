@@ -118,16 +118,18 @@ export function healthIdCheck({ identityApiUrl, mode = 'jwt', tokenFile, localTo
     if (!candidates.length) return text;
     if (candidates.length > MAX_CANDIDATES) throw new Error('Too many Health ID candidates');
     const asked = candidates.map((candidate) => candidate.healthId);
+    // A network failure or timeout (fetch's "fetch failed" TypeError, an AbortError) is a provider failure, so it is
+    // thrown as a plain error: support-api sends only code defects to crash reporting (failure-reporting.mjs).
     const response = await fetch(configured.endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { 'content-type': 'application/json', 'x-hid-internal-caller': 'support-api', ...credential },
       body: JSON.stringify({ candidates: asked }),
-    });
+    }).catch(() => { throw new Error('Support Health ID check failed'); });
     if (response.status !== 200 || !response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('Support Health ID check failed');
     }
-    const body = await boundedText(response);
+    const body = await boundedText(response).catch(() => { throw new Error('Invalid Health ID check answer'); });
     let answer;
     try { answer = JSON.parse(body); } catch { throw new Error('Invalid Health ID check answer'); }
     const known = new Set(asked);

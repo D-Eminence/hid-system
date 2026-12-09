@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { getEnvironment } from '../config/environment';
 import { DatabaseService } from '../database/database.service';
 
 /** Registrations redacted per sweep at most (0116 accepts 1-5000). */
 export const OUTREACH_RETENTION_SWEEP_BATCH = 500;
+/** The sweep name in its hid.sweep.* log lines (@hid/server-telemetry). */
+export const OUTREACH_RETENTION_SWEEP = 'outreach-retention-sweep';
 
 /**
  * The outreach retention sweeper (plan PR-2/PR-4, owner decision 3 of 11 Nov
@@ -17,7 +20,14 @@ export const OUTREACH_RETENTION_SWEEP_BATCH = 500;
  * unfinished sign-ups older than 30 days, and drops invitations never
  * accepted 30 days after they expired or were cancelled. It decides what is due; the batch
  * only bounds one run. Several replicas are safe: it locks what it redacts.
- * A failure is logged by its SQLSTATE only, as an error.
+ * A failure is logged by its SQLSTATE only, as an error, and as the fixed
+ * line hid.sweep.failed (step redact_registrations, code
+ * OUTREACH_RETENTION_SWEEP_FAILED, SQLSTATE only); every sweep that finishes
+ * writes the heartbeat hid.sweep.completed for outreach-retention-sweep.
+ * The first sweep runs at boot, as the verification quota prune does
+ * (IntegrationRuntimeService), so a day of frequent deploys, when no task
+ * lives a whole interval, still writes the heartbeat the 3-hour missed-sweep
+ * alarm waits for.
  */
 @Injectable()
 export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeApplicationShutdown {
@@ -31,6 +41,7 @@ export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeA
   onApplicationBootstrap(): void {
     const seconds = this.environment.OUTREACH_RETENTION_SWEEP_SECONDS;
     if (seconds === 0 || this.environment.NODE_ENV === 'test') return;
+    void this.runOnce();
     this.timer = setInterval(() => { void this.runOnce(); }, seconds * 1_000);
     this.timer.unref();
   }
@@ -57,11 +68,14 @@ export class OutreachRetentionSweeper implements OnApplicationBootstrap, BeforeA
       if (redacted > 0) {
         this.logger.log(`Outreach registrations redacted after their year (event=outreach_retention_sweep count=${redacted})`);
       }
+      reportSweepCompleted(OUTREACH_RETENTION_SWEEP);
       return redacted;
     } catch (error) {
-      const code = typeof error === 'object' && error !== null && 'code' in error
-        ? String((error as { code?: unknown }).code) : 'none';
-      this.logger.error(`Outreach retention sweep failed (event=outreach_retention_sweep_failed code=${/^[0-9A-Z]{5}$/.test(code) ? code : 'none'}, correlation=${correlationId})`);
+      // A node-postgres error's SQLSTATE only: an errno code such as EPIPE has the same shape.
+      const sqlstate = sqlStateOf(error);
+      this.logger.error(`Outreach retention sweep failed (event=outreach_retention_sweep_failed code=${sqlstate ?? 'none'}, correlation=${correlationId})`);
+      reportSweepFailed(OUTREACH_RETENTION_SWEEP,
+        { step: 'redact_registrations', code: 'OUTREACH_RETENTION_SWEEP_FAILED', sqlstate });
       return null;
     }
   }

@@ -1,5 +1,6 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn(), SignJWT: jest.fn() }));
 import { NotFoundException } from '@nestjs/common';
+import * as telemetry from '@hid/server-telemetry';
 import type { PoolClient } from 'pg';
 import type { AuditService } from '../audit/audit.service';
 import type { NotificationOtpClient } from '../auth/notification-otp.client';
@@ -135,6 +136,20 @@ describe('PatientSharesService (0095)', () => {
       await service.settleEmails();
       expect(notification.deliverShareReceived).toHaveBeenCalledWith({ consentGrantId: grantId, recipient: 'dr@example.test',
         facilityName: 'Lagos General Hospital', correlationId: patientRequest.correlationId });
+    });
+
+    it('logs a clinician email Notification did not accept as SHARING_EMAIL_SEND_FAILED, by its code only', async () => {
+      const report = jest.spyOn(telemetry, 'reportAbnormality').mockImplementation(() => undefined);
+      try {
+        const { service, notification } = harness([[/create_my_consent_share/, { rows: [shareRow()] }]]);
+        notification.deliverShareReceived.mockResolvedValue({ outcome: 'unknown', safeCode: 'http_502' });
+        await service.create(patientRequest, input, key);
+        await service.settleEmails();
+        expect(report.mock.calls).toEqual([['SHARING_EMAIL_SEND_FAILED']]);
+        expect(JSON.stringify(report.mock.calls)).not.toMatch(/dr@example|Lagos|Adaeze/);
+      } finally {
+        report.mockRestore();
+      }
     });
 
     it('sends nothing on a replay, or without a verified clinician email', async () => {

@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { DomainProblem } from '../common/problem';
@@ -22,6 +23,8 @@ export interface OtpDeliveryPlan {
   configuration: Record<string, Record<string, string>>;
 }
 
+/** The sweep name of the hourly quota-row prune in its hid.sweep.* log lines (@hid/server-telemetry). */
+export const VERIFICATION_QUOTA_PRUNE_SWEEP = 'verification-quota-prune';
 const otpProviders = new Set(['ses', 'termii', 'meta-whatsapp', 'brevo']);
 export type QoreIdQuotaOperation = 'patient_nin' | 'existing_cac' | 'application_cac' | 'connection_test';
 
@@ -44,6 +47,12 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
     if (this.pruneTimer) clearInterval(this.pruneTimer);
   }
 
+  /**
+   * Hourly (and at start). Each run that finishes writes the heartbeat
+   * {"event":"hid.sweep.completed","sweep":"verification-quota-prune"}; a
+   * failure writes hid.sweep.failed with step prune_verification_quotas, code
+   * VERIFICATION_QUOTA_PRUNE_FAILED and its SQLSTATE only.
+   */
   private async pruneExpiredQuotaRows(): Promise<void> {
     if (this.pruning) return;
     this.pruning = true;
@@ -51,9 +60,12 @@ export class IntegrationRuntimeService implements OnModuleInit, OnModuleDestroy 
       await this.database.withSystemTransaction(`quota-prune-${randomUUID()}`, async (client) => {
         await client.query('select platform.prune_verification_quotas()');
       });
-    } catch {
+      reportSweepCompleted(VERIFICATION_QUOTA_PRUNE_SWEEP);
+    } catch (error) {
       // No SQL diagnostics or identifiers may enter service logs.
       this.logger.warn('Verification quota retention cleanup is unavailable');
+      reportSweepFailed(VERIFICATION_QUOTA_PRUNE_SWEEP,
+        { step: 'prune_verification_quotas', code: 'VERIFICATION_QUOTA_PRUNE_FAILED', sqlstate: sqlStateOf(error) });
     } finally {
       this.pruning = false;
     }

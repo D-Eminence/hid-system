@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { reportSweepCompleted, reportSweepFailed, sqlStateOf } from '@hid/server-telemetry';
 import type { PoolClient, QueryResultRow } from 'pg';
 import { requestDigest } from '../../common/idempotency';
 import { DomainProblem } from '../../common/problem';
@@ -524,8 +525,14 @@ export class AppointmentsService {
  * within 24 hours and were booked at least 12 hours before, once each (inbox,
  * then web push and email; SMS only while its control is on, which is seeded
  * off). Not started in tests. A failure is logged once with no identifier and
- * tried again next time.
+ * tried again next time, and written as the fixed line hid.sweep.failed (step
+ * send_reminders, code APPOINTMENT_REMINDER_SWEEP_FAILED, SQLSTATE only).
+ * While appointments are on, every sweep that finishes writes the heartbeat
+ * hid.sweep.completed for appointment-reminder-sweep (none while they are
+ * off: the timer does not run).
  */
+export const APPOINTMENT_REMINDER_SWEEP = 'appointment-reminder-sweep';
+
 @Injectable()
 export class AppointmentReminderSweeper implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AppointmentReminderSweeper.name);
@@ -546,10 +553,14 @@ export class AppointmentReminderSweeper implements OnModuleInit, OnModuleDestroy
   async sweep(): Promise<number> {
     if (!appointmentsEnabled()) return 0;
     try {
-      return await this.database.withSystemTransaction(`appointment-reminders-${randomUUID()}`, async (client) =>
+      const sent = await this.database.withSystemTransaction(`appointment-reminders-${randomUUID()}`, async (client) =>
         Number((await client.query<{ sent: number }>(REMINDER_SQL, [APPOINTMENT_REMINDER_BATCH])).rows[0]?.sent ?? 0));
-    } catch {
+      reportSweepCompleted(APPOINTMENT_REMINDER_SWEEP);
+      return sent;
+    } catch (error) {
       this.logger.warn({ event: 'ehr.appointment.reminder_sweep_unavailable' });
+      reportSweepFailed(APPOINTMENT_REMINDER_SWEEP,
+        { step: 'send_reminders', code: 'APPOINTMENT_REMINDER_SWEEP_FAILED', sqlstate: sqlStateOf(error) });
       return 0;
     }
   }
