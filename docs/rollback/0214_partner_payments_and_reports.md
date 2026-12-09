@@ -15,6 +15,8 @@ first names the export's sha256 (`hid.undo_export_sha256`, 64 lower-case hex cha
 where the owner approved the undo in writing (`hid.undo_owner_approval`, not blank). Its first statement after the
 lock checks this, before anything is dropped. The payments suite (`partner-payments-migration.integration.sql`) runs a
 copy of that statement with no row, one row and many rows: change the copy with the statement.
+`scripts/tests/partner-undo-guards.test.mjs` fails when the two differ, or when the statement does not count every
+table the undo drops.
 
 - Adjustments made through `admin_adjust` stay (E4's table) and keep counting in every earned figure.
 - The `partner.events` rows of the payments (`payment.recorded`, `allocation.recorded`, `payment.reversed`,
@@ -152,16 +154,23 @@ commit;
   payment and reversal routes answer 503 `PARTNER_UNAVAILABLE` (the functions are gone: 42883) until E5 is
   applied again. Earned figures stay; paid reads 0 and outstanding equals earned again (E4's bodies).
 - **The agents the QA master invited:** their members are inactive now, and a pending invitation of theirs can no
-  longer be accepted (their master is inactive: HP422 `PARENT_NOT_ACTIVE_MASTER`). Their accounts, where they
-  accepted, stay as they are: such an account may be another QA login of the owner's too, and its partner sign-in
-  answers 401 `PARTNER_NOT_ACTIVE` while its member is inactive. They stay so until the owner decides, as the two
-  logins do.
+  longer be accepted (their master is inactive: HP422 `PARENT_NOT_ACTIVE_MASTER`). `invitation_accept` does not check
+  the member's own status, so that refusal is what stops it; it is E2's, as are the same refusals of the invite and
+  resend functions, and it stays without the import. Their accounts, where they accepted, stay as they are: such an
+  account may be another QA login of the owner's too, and its partner sign-in answers 401 `PARTNER_NOT_ACTIVE` while
+  its member is inactive. They stay so until the owner decides, as the two logins do.
 - **Redo:** without the QA tenant E5 writes no row of its own beyond its objects, so after this undo it applies again
   as written. With the tenant, E5 finds its own QA rows at its fixed ids (accounts by id and subject, members by id,
   account, type, QA and `qa_seed`, both accounts sealed QA members) and writes nothing for them: they stay inactive and
   disabled until the owner decides. Any other row at a fixed id is `SEALED_QA_ID_TAKEN` (tested: the suite runs these
   steps, the three member updates and the account update as written here, with the tenant installed and an agent the
   QA master invited, and applies E5 again after them).
+- **Using the two logins again** after the undo and a redo, in this order: a platform admin sets each account active
+  (`auth.admin_transition_account`, from 0064); a partner admin sets the master active, then the field member
+  (`admin_member_update`); then, if no password was ever set, the owner uses Forgot password on earn. Forgot password
+  finds only `active` or `pending_reset` accounts, so on a disabled login it silently sends nothing. A redo does not
+  need this first: it writes nothing for its own rows, whatever their status (the suite also runs it with the logins
+  made active again first, and they stay active).
 - **Tested (7 Dec 2026),** each on a fresh copy of the live schema at 0164 with E1 to E5 applied, as the owner: with no
   payment row, the undo commits with or without the two settings and E5 applies again; with one payment, it refuses
   ("the payment tables hold 1 rows: ...; undo nothing") with no setting, with only the sha256, with only the approval,
@@ -170,3 +179,11 @@ commit;
   installed before E5 (0123's install, as the suite calls it) and a payment: without the settings it refuses and the
   two logins stay active; with both settings it commits, the member and account statements run after the check, both
   logins are left inactive, and E5 applies again without a second QA row.
+- **Run again (9 Dec 2026)** after `payment_json` moved to E4's `lead_moved` and `report_rows` took the lead filter
+  rule (the statements here did not change), each on a fresh copy with E1 to E4 applied and E5 applied from its
+  file, as the owner: with no payment row and no setting the undo commits (20 tables and 91 functions left) and E5
+  applies again (23 and 106); with one payment it refuses with no setting, with only the sha256, with only the
+  approval and with the sha256 in upper case, and nothing is dropped; with both settings it commits and E5 applies
+  again. With the QA tenant installed before E5 and a payment: without the settings it refuses and both logins stay
+  as they were (active members, `pending_reset` accounts); with both settings it commits, the members are inactive
+  and the accounts disabled; E5 applies again and writes no second QA row (still two audit rows and two history rows).

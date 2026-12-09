@@ -30,7 +30,8 @@
 --      preconditions (E1-E4 absent by their objects, E2-E4 not as reviewed,
 --      every pinned body, the seal trigger, an address of another domain,
 --      each audit pin, every pinned column, each ownership and privilege
---      check, the QA step's fixed ids) refuse, nothing applied;
+--      check, the QA step's fixed ids, one of them held by a qa_seed QA
+--      member with no account) refuse, nothing applied;
 --   4. E5 applies within its declared locks, without the QA tenant (a NOTICE,
 --      no QA row), makes exactly its objects, policies, constraints (NOT NULL
 --      among them), indexes, triggers, functions and grants, replaces two
@@ -45,12 +46,18 @@
 --      unique backstops, the foreign keys;
 --   7. the money rules of contract 5.6 through the functions: allocation
 --      oldest first, selected commissions, the caps, adjustments against
---      allocations, reversals, and E2's and E4's readers following;
+--      allocations, reversals, and E2's and E4's readers following; outside
+--      the table rules of 6, every commission is made by a sale and every
+--      payment by admin_record_payment (a 0-kobo commission by rounding);
 --   8. admin_adjust; 9. admin_record_payment and its notify envelope;
 --  10. admin_reverse_payment; 11. the payment lists and reads, and a lead
 --      that has left a partner's view (moved, contract 4.4): its agent moved
---      to another master or made independent, or the lead reassigned;
---  12. the overviews; 13. the reports; 14. the partner caller matrix;
+--      to another master or made independent, or the lead reassigned, and
+--      its agent moved away and back while the lead stays reassigned; a lead
+--      filter on a partner's commission-earnings matches only a lead in view;
+--  12. the overviews (the admin's top 10 with two members named alike);
+--  13. the reports (every outstanding-balances row: earned = paid +
+--      outstanding); 14. the partner caller matrix;
 --  15. (none: the import is removed, Q-O8 A); 16. idempotency, the audit
 --      rows and events, the ledger lock (no E5 function takes the leads lock)
 --      and the lock clauses; a member of the owner reads no payment row; with
@@ -59,7 +66,8 @@
 --  17. on E2-E5 applied again, the sealed QA step with the tenant installed:
 --      the rows, the logins, the address and id refusals, a second run and
 --      the redo after the undo (its first statement as written, then its
---      steps).
+--      steps), also with the logins made active again first (the owner's
+--      route back).
 -- Fictional people, places and amounts only; ids start e5.
 set plpgsql.variable_conflict = error;
 
@@ -670,22 +678,6 @@ create function pg_temp.allocations(answer jsonb, names jsonb) returns text lang
                              ', ' order by position), 'none')
     from jsonb_array_elements(answer) with ordinality listed(item, position)
 $$;
--- An owner's commission for a member on one of its leads (an owner's transaction, with a recorder and a preview
--- hash as every transaction has, and its direct commission), past the functions: for members a sale cannot reach (an
--- inactive one) and amounts a rule cannot make (0).
-create function pg_temp.owner_commission(n integer, member uuid, lead uuid, service uuid, kobo bigint) returns uuid
-language plpgsql as $$
-begin
-  insert into partner.transactions (id, lead_id, service_id, member_id, description, amount_kobo, transaction_date,
-    source, preview_sha256, recorded_by_account_id)
-  values (pg_temp.id(n), lead, service, member, 'Suite owner sale', greatest(kobo, 1) * 10, pg_temp.day(-3), 'manual',
-          repeat('a', 64), pg_temp.id(3));
-  insert into partner.commissions (id, transaction_id, member_id, earning_kind, commission_type, commission_value,
-    commission_amount_kobo, source)
-  values (pg_temp.id(n + 1), pg_temp.id(n), member, 'direct', 'fixed', kobo, kobo, 'manual');
-  return pg_temp.id(n + 1);
-end
-$$;
 
 -- The admin accounts.
 insert into auth.accounts (id, subject, email, status) values
@@ -1096,11 +1088,13 @@ insert into identity.sealed_qa_members (member_kind, member_id) values ('account
 select pg_temp.expect('3j the master''s account id a sealed QA member alone: SEALED_QA_ID_TAKEN', :'id_taken',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
-insert into partner.members (id, full_name, email, member_type, source, created_by_account_id)
-values ('c0a0000e-0000-4000-8000-0000000000e2', 'Taken Member', 'e5-taken@example.test', 'field', 'manual', pg_temp.id(1));
+-- A QA member seeded as the step seeds it (qa_seed, QA, the field login's type), but with no account: not the step's.
+insert into partner.members (id, full_name, email, member_type, is_qa, source)
+values ('c0a0000e-0000-4000-8000-0000000000e2', 'QA Partner Field', 'earn+e5taken@healthidentitydirectory.com', 'field',
+        true, 'qa_seed');
 :runE5
-select pg_temp.expect('3j a partner member at the field login''s fixed id: SEALED_QA_ID_TAKEN', :'id_taken',
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('3j a qa_seed QA member at the field login''s fixed id with no matching account: SEALED_QA_ID_TAKEN',
+  :'id_taken', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 rollback to savepoint half;
 select pg_temp.expect('3k nothing applied by any refusal', :'made_none' || ' | ' || :'e234_reviewed' || ' | ' || :'schema_before'
   || ' | ' || :'qa_none',
@@ -1418,10 +1412,10 @@ insert into auth.accounts (id, subject, email, status) values
   (pg_temp.id(211), pg_temp.s('a4'), 'e5-a4@example.test', 'active');
 alter table partner.members disable trigger members_hierarchy;
 insert into partner.members (id, full_name, email, member_type, status, source, created_by_account_id) values
-  (pg_temp.id(304), 'Funmi Imported', 'e5-m4@example.test', 'master', 'inactive', 'manual', pg_temp.id(1));
+  (pg_temp.id(304), 'Funmi Inactive', 'e5-m4@example.test', 'master', 'inactive', 'manual', pg_temp.id(1));
 insert into partner.members (id, full_name, email, member_type, parent_member_id, status, source,
   created_by_account_id) values
-  (pg_temp.id(305), 'Gozie Imported', 'e5-a4@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1));
+  (pg_temp.id(305), 'Gozie Agent', 'e5-a4@example.test', 'field', pg_temp.id(304), 'active', 'manual', pg_temp.id(1));
 alter table partner.members enable trigger members_hierarchy;
 update partner.members set account_id = pg_temp.id(211), row_version = row_version + 1 where id = pg_temp.id(305);
 -- A1's account address as the account holds it, changed since the link: capitals and spaces, and not the member
@@ -1647,7 +1641,8 @@ alter table partner.payments disable trigger append_only;
 set local role :"e5_owner";
 insert into partner.members (id, full_name, email, member_type, source, created_by_account_id) values
   (pg_temp.id(641), 'Restrict Suite Master', 'e5-restrict@example.test', 'master', 'manual', pg_temp.id(1));
-select pg_temp.owner_commission(642, :'a1', :'lead_a1', :'emr', 500) as restrict_commission \gset
+select pg_temp.sale('6e restrict sale', :'lead_a1', :'emr', 5000, pg_temp.day(-3)) as restrict_sale \gset
+select pg_temp.commission_of('6e restrict sale', 'direct') as restrict_commission \gset
 insert into partner.payments (id, member_id, amount_kobo, payment_date, payment_method, source, recorded_by_account_id)
 values
   (pg_temp.id(645), pg_temp.id(641), 1, current_date, 'Cash', 'manual', pg_temp.id(3)),
@@ -1823,8 +1818,17 @@ select pg_temp.expect('7e adjustments against allocations: C1 -1 refused (below 
     pg_temp.adjust('7e c3 -200001', 'pfinance', :'c3', -200001, 'Corrected sale amount'),
     pg_temp.adjust('7e c3 -200000', 'pfinance', :'c3', -200000, 'Corrected sale amount') || ' ' || pg_temp.balance(:'c3')));
 rollback to savepoint selected;
-select pg_temp.owner_commission(711, :'a1', :'lead_a1', :'emr', 0) as zero_commission,
-       pg_temp.owner_commission(713, :'a1', :'lead_a1', :'emr', 100) as hundred_commission \gset
+-- Two more sales of A1's, through the functions: 1 kobo, whose 10% rounds to a 0-kobo commission (half away from
+-- zero, per row), and 1,000 kobo (a 100-kobo commission, adjusted to 0 below).
+select pg_temp.expect('7d a sale of 1 kobo makes a 0-kobo commission; one of 1,000 kobo a 100-kobo one', 'ok ok | 0 100',
+  concat_ws(' ', pg_temp.sale('7d zero sale', :'lead_a1', :'emr', 1, pg_temp.day(-3)),
+            pg_temp.sale('7d hundred sale', :'lead_a1', :'emr', 1000, pg_temp.day(-3)))
+  || ' | ' || pg_temp.q(format('select commission_amount_kobo::text from partner.commissions where id = %L',
+                               pg_temp.commission_of('7d zero sale', 'direct')))
+  || ' ' || pg_temp.q(format('select commission_amount_kobo::text from partner.commissions where id = %L',
+                             pg_temp.commission_of('7d hundred sale', 'direct'))));
+select pg_temp.commission_of('7d zero sale', 'direct') as zero_commission,
+       pg_temp.commission_of('7d hundred sale', 'direct') as hundred_commission \gset
 select pg_temp.expect('7d a 0-kobo commission and one adjusted to 0 read paid and are never eligible (named, or by the oldest-first loop)',
   '0/0/0/paid | ok 0/0/0/paid | HP422 COMMISSION_NOT_ELIGIBLE {"field": "commissionIds", "commissionId": "' || :'zero_commission' || '"} | '
   || 'HP422 COMMISSION_NOT_ELIGIBLE {"field": "commissionIds", "commissionId": "' || :'hundred_commission' || '"} | ok | C2 150000, C3 200000',
@@ -1853,17 +1857,14 @@ rollback to savepoint reversed;
 select pg_temp.expect('7e after the reversal C1 -300,000 is allowed (earned 0, allocated 0, paid)', 'ok 0/0/0/paid',
   pg_temp.adjust('7e c1 zero', 'pfinance', :'c1', -300000, 'Corrected sale amount') || ' ' || pg_temp.balance(:'c1'));
 rollback to savepoint reversed;
--- P3: an owner's payment, only partly allocated: a state no function reaches (a payment is allocated in full when it
--- is recorded, and nothing is imported, Q-O8 A), kept to show that paid counts the payment and outstanding the
--- allocations.
-insert into partner.payments (id, member_id, amount_kobo, payment_date, payment_method, source, recorded_by_account_id,
-  created_at)
-values (pg_temp.id(701), :'a1', 100000, pg_temp.day(-60), 'Hub transfer', 'manual', pg_temp.id(3),
-        clock_timestamp() - interval '60 days');
-insert into partner.payment_allocations (payment_id, commission_id, amount_kobo, source)
-values (pg_temp.id(701), :'c3', 40000, 'manual');
-select pg_temp.expect('7a an owner''s P3 of 100,000 with 40,000 allocated to C3: paid counts the payment, outstanding the allocations',
-  '200000/140000/60000/partially_paid | 950000/350000/660000/2/1', pg_temp.balance(:'c3') || ' | ' || pg_temp.totals(:'a1'));
+-- P3: a payment dated 60 days ago, through admin_record_payment like every payment (nothing is imported, Q-O8 A),
+-- selected to C3 and so allocated in full: paid and outstanding move by the same 40,000.
+select pg_temp.expect('7a P3 of 40,000 dated 60 days ago, selected to C3: allocated in full, so paid counts it and outstanding drops by it',
+  'ok | C3 40000 | 200000/140000/60000/partially_paid | 950000/290000/660000/2/1',
+  pg_temp.pay('p3', 'pfinance', pg_temp.body(:'a1', 40000, -60, '{"paymentMethod": "Hub transfer"}'), array[:'c3']::uuid[])
+  || ' | ' || pg_temp.allocations(pg_temp.v('p3')->'body'->'allocations', :'names'::jsonb)
+  || ' | ' || pg_temp.balance(:'c3') || ' | ' || pg_temp.totals(:'a1'));
+select (pg_temp.v('p3')->'body'->>'id') as p3 \gset
 -- The scripted sequence: after each write, no commission and no member is outstanding below 0, and every member's
 -- figures agree with its commissions' (outstanding = earned - allocated).
 create function pg_temp.sound() returns text language sql volatile as $$
@@ -2000,7 +2001,24 @@ select pg_temp.expect('9b REFERENCE_IN_USE for the same reference again (also pa
       || 'current_date, ''E5-TXN-REF'', ''manual'', repeat(''a'', 64), %L)', :'lead_m1', :'emr', :'m1', pg_temp.id(3)))
       || ' ' || pg_temp.pay('9b ref transaction', 'pfinance', pg_temp.body(:'m1', 1, 0, '{"reference": "E5-TXN-REF"}'))));
 rollback to savepoint ref_cases;
-select pg_temp.owner_commission(721, :'a1b', :'lead_m1', :'emr', 30000) as ca1b \gset
+-- A1b (inactive, never linked: no account) owed 30,000 through the functions: made active again for one sale on a
+-- lead of its own (Laboratory Management at its own 10%; M1 has no override there), the lead then reassigned to M3
+-- and A1b set inactive again, so M1's team and A1b's figures are as before but for the commission.
+select pg_temp.expect('9e A1b made active, its rate and its lead', 'ok ok ok',
+  concat_ws(' ', pg_temp.update_member('9e a1b on', 'super', :'a1b', '{"status": "active"}'),
+            pg_temp.new_rule('rule a1b', :'a1b', :'lab', 'direct', 1000),
+            pg_temp.admin_lead('lead a1b', :'a1b', 'Ojota Suite Laboratory', array[:'lab']::uuid[],
+                               pg_temp.month_start(5) - 1, 'contacted', 'Laboratory')));
+select pg_temp.lid('lead a1b') as lead_a1b \gset
+select pg_temp.expect('9e A1b''s sale recorded, its lead reassigned to M3, A1b inactive again: owed 30,000', 'ok ok ok | 30000/0/30000/unpaid',
+  concat_ws(' ', pg_temp.sale('sale a1b', :'lead_a1b', :'lab', 300000, pg_temp.day(-3)),
+            pg_temp.go('9e a1b lead to m3', pg_temp.s('padmin'),
+              format('select partner.admin_lead_update(%L, %L::jsonb, null, null, %s, %L, %L)', :'lead_a1b',
+                     jsonb_build_object('memberId', :'m3'), (select row_version from partner.leads where id = :'lead_a1b'),
+                     pg_temp.k('9e a1b lead to m3'), pg_temp.h('9e a1b lead to m3'))),
+            pg_temp.update_member('9e a1b off', 'super', :'a1b', '{"status": "inactive"}'))
+  || ' | ' || pg_temp.balance(pg_temp.commission_of('sale a1b', 'direct')));
+select pg_temp.commission_of('sale a1b', 'direct') as ca1b \gset
 select pg_temp.expect('9e payments to an inactive master (X), an agent under an inactive master (A4), a QA agent and a member with no account are allowed (money already paid outside HID); the QA agent''s email goes to its QA address; no account, no recipient',
   'ok ok ok ok | earn+e5suite2@healthidentitydirectory.com | null | e5-x@example.test',
   concat_ws(' ', pg_temp.pay('px', 'pfinance', pg_temp.body(:'x', 100000, -3)), pg_temp.pay('pa4', 'pfinance', pg_temp.body(:'a4', 50000, -3)),
@@ -2062,7 +2080,7 @@ create function pg_temp.listed(answer jsonb, names jsonb, id_key text default 'i
          || ' / ' || coalesce(answer->>'total', '-')
     from jsonb_array_elements(coalesce(answer->'items', answer->'rows')) with ordinality listed(item, position)
 $$;
-select jsonb_build_object(:'p1', 'P1', :'p2', 'P2', pg_temp.id(701), 'P3', :'pm1', 'PM1', :'px', 'PX', :'pqa1', 'PQA1',
+select jsonb_build_object(:'p1', 'P1', :'p2', 'P2', :'p3', 'P3', :'pm1', 'PM1', :'px', 'PX', :'pqa1', 'PQA1',
          pg_temp.v('pa4')->'body'->>'id', 'PA4', pg_temp.v('pa1b')->'body'->>'id', 'PA1B',
          :'c1', 'C1', :'c2', 'C2', :'c3', 'C3', :'o1', 'O1', :'o2', 'O2', :'o3', 'O3', :'d1', 'D1')::text as names \gset
 select pg_temp.expect('11a payments_list: A1 its own only, newest first (a reversed one listed); M1 its own only (never its agent''s); from, to and paging; an unknown key 400',
@@ -2195,6 +2213,21 @@ create function pg_temp.m1_leads(label text) returns text language sql as $$
                         from jsonb_array_elements(pg_temp.v(label)->'rows') with ordinality listed(item, position)), 'none')
 $$;
 select set_config('e5.m1', :'m1', false) as m1_set \gset
+-- M1's commission-earnings with the lead filters (category, onboarding status: the lead's state now), without a
+-- filter, and with paymentStatus (no lead filter).
+create function pg_temp.m1_filtered(label text) returns text language sql as $$
+  select concat_ws(' | ',
+    pg_temp.call(label || ' clinic', 'm1', format('select partner.report(''commission-earnings'', %L)',
+                                                  jsonb_build_object('categoryId', pg_temp.cat('Clinic'))))
+      || ' ' || pg_temp.listed(pg_temp.v(label || ' clinic'), current_setting('e5.names11')::jsonb, 'commissionId'),
+    pg_temp.call(label || ' onboarded', 'm1', 'select partner.report(''commission-earnings'', ''{"onboardingStatus": "onboarded"}'')')
+      || ' ' || pg_temp.listed(pg_temp.v(label || ' onboarded'), current_setting('e5.names11')::jsonb, 'commissionId'),
+    pg_temp.call(label || ' all', 'm1', 'select partner.report(''commission-earnings'', null)')
+      || ' ' || pg_temp.listed(pg_temp.v(label || ' all'), current_setting('e5.names11')::jsonb, 'commissionId'),
+    pg_temp.call(label || ' unpaid', 'm1', 'select partner.report(''commission-earnings'', ''{"paymentStatus": "unpaid"}'')')
+      || ' ' || pg_temp.listed(pg_temp.v(label || ' unpaid'), current_setting('e5.names11')::jsonb, 'commissionId'))
+$$;
+select set_config('e5.names11', :'names', false) as names11_set \gset
 savepoint moved;
 select pg_temp.m1_figures('11e before') as m1_before \gset
 select pg_temp.expect('11e before the move: M1 sees the lead''s id and name on its overrides and on PM1''s allocation; its report lists A1''s leads',
@@ -2206,6 +2239,8 @@ select pg_temp.expect('11e before the move: M1 sees the lead''s id and name on i
     pg_temp.call('11e m1 payments before', 'm1', 'select partner.payments_list(null, 1, 20)') || ' '
       || pg_temp.moved_rows(pg_temp.v('11e m1 payments before')->'items'->0->'allocations', :'names'::jsonb),
     pg_temp.m1_leads('11e m1 leads before')));
+select pg_temp.expect('11e before the move M1''s commission-earnings lead filters match its overrides on A1''s lead (Clinic, onboarded)',
+  'ok D1 O3 O2 O1 / - | ok O3 O2 O1 / - | ok D1 O3 O2 O1 / - | ok D1 O3 O2 / -', pg_temp.m1_filtered('11e m1 before'));
 select pg_temp.expect('11e A1 moved to M2 by the admin (its history from Lagos today)', 'ok ' || :'m2',
   pg_temp.update_member('11e move', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2')) || ' '
   || pg_temp.q(format('select parent_member_id::text from partner.members where id = %L', :'a1')));
@@ -2223,6 +2258,8 @@ select pg_temp.expect('11e M1 after the move: its overrides on A1''s lead and PM
 select pg_temp.expect('11e M1''s figures after the move: the overview''s earnings, its finance and its commission-earnings rows as before; its registrations report no longer lists A1''s leads',
   :'m1_before' || ' | ok Surulere Suite Hospital',
   pg_temp.m1_figures('11e after') || ' | ' || pg_temp.m1_leads('11e m1 leads after'));
+select pg_temp.expect('11e after the move a lead filter on M1''s commission-earnings matches only its own lead''s row (D1), so it tells M1 nothing of the moved lead''s category or status; without one, and with paymentStatus, every row as before',
+  'ok D1 / - | ok none / - | ok D1 O3 O2 O1 / - | ok D1 O3 O2 / -', pg_temp.m1_filtered('11e m1 after'));
 select pg_temp.expect('11e A1 (its own lead) and M2 (A2''s lead) unchanged: names, not moved; the admin sees the name on PM1 and on M1''s commissions, never moved',
   'ok C3 false id Ikeja Suite Clinic 200000, C2 false id Ikeja Suite Clinic 450000, C1 false id Ikeja Suite Clinic 300000 | '
   || 'ok C2 false Ikeja Suite Clinic 150000, C3 false Ikeja Suite Clinic 100000 | '
@@ -2300,6 +2337,32 @@ select pg_temp.expect('11e A2 and M2 read the lead''s name on M1''s override, on
     pg_temp.moved_rows(partner.payment_json(:'p2', false, :'m2')->'allocations', :'names'::jsonb),
     pg_temp.call('11e reassigned admin payment', 'pfinance', format('select partner.admin_payment_get(%L)', :'pm1')) || ' '
       || pg_temp.moved_rows(pg_temp.v('11e reassigned admin payment')->'allocations', :'names'::jsonb)));
+select pg_temp.expect('11e after the reassignment a lead filter on commission-earnings matches neither A1''s own commissions on the lead nor M1''s overrides; without one, every row as before',
+  'ok none / - | ok C3 C2 C1 / - | ok D1 / - | ok none / - | ok D1 O3 O2 O1 / - | ok D1 O3 O2 / -',
+  concat_ws(' | ',
+    pg_temp.call('11e reassigned a1 clinic', 'a1', format('select partner.report(''commission-earnings'', %L)',
+                                                         jsonb_build_object('categoryId', pg_temp.cat('Clinic'))))
+      || ' ' || pg_temp.listed(pg_temp.v('11e reassigned a1 clinic'), :'names'::jsonb, 'commissionId'),
+    pg_temp.call('11e reassigned a1 all', 'a1', 'select partner.report(''commission-earnings'', null)')
+      || ' ' || pg_temp.listed(pg_temp.v('11e reassigned a1 all'), :'names'::jsonb, 'commissionId'),
+    pg_temp.m1_filtered('11e reassigned m1')));
+-- The recording agent A1 moved to M2 and back to M1 the same day while its old lead stays A2's: the lead is still out
+-- of M1's and A1's view, so M1's overrides, PM1's allocation and P2's allocations stay moved. A rule keyed on the
+-- transaction's member would name the lead to both again once A1 is back.
+select pg_temp.expect('11e A1 moved to M2 and back while its old lead stays A2''s: still moved for M1 (earnings, payments, payment_json) and for A1',
+  'ok ok | ok O3 true no-id null 50000, O2 true no-id null 125000, O1 true no-id null 75000 | ok O1 true null 50000 | '
+  || 'ok C2 true null 150000, C3 true null 100000 | O1 true null 50000 | C3 true no-id null 200000',
+  concat_ws(' | ',
+    pg_temp.update_member('11e reassigned a1 away', 'super', :'a1', jsonb_build_object('parentMemberId', :'m2')) || ' '
+      || pg_temp.update_member('11e reassigned a1 back', 'super', :'a1', jsonb_build_object('parentMemberId', :'m1')),
+    pg_temp.call('11e back m1 earnings', 'm1', 'select partner.earnings_list(''{"earningKind": "override"}'', 1, 20)') || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e back m1 earnings')->'items', :'names'::jsonb),
+    pg_temp.call('11e back m1 payment', 'm1', format('select partner.payment_get(%L)', :'pm1')) || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e back m1 payment')->'allocations', :'names'::jsonb),
+    pg_temp.call('11e back a1 payment', 'a1', format('select partner.payment_get(%L)', :'p2')) || ' '
+      || pg_temp.moved_rows(pg_temp.v('11e back a1 payment')->'allocations', :'names'::jsonb),
+    pg_temp.moved_rows(partner.payment_json(:'pm1', false, :'m1')->'allocations', :'names'::jsonb),
+    pg_temp.moved_rows(jsonb_build_array(partner.earning_json(:'c3', false, :'a1')), :'names'::jsonb)));
 rollback to savepoint reassigned;
 
 -- 7g. E2's and E4's readers follow the two replaced bodies, unchanged: EarningRow, a lead's commissions, the admin
@@ -2316,7 +2379,7 @@ select pg_temp.expect('7g E4''s readers: EarningRow (C2: 450,000 earned, 150,000
                 jsonb_build_object('memberId', :'a1', 'paymentStatus', 'unpaid')))
   || ' ' || pg_temp.listed(pg_temp.v('7g unpaid'), :'names'::jsonb, 'commissionId'));
 select pg_temp.expect('7g E2''s readers: A1''s own finance (earned, paid, outstanding), none for its master; the admin''s; earned on MemberRow; paid on the caller''s own team row only',
-  'ok 950000 350000 660000 | ok null 950000 | ok 950000 350000 660000 | ok 50000 null',
+  'ok 950000 290000 660000 | ok null 950000 | ok 950000 290000 660000 | ok 50000 null',
   pg_temp.call('7g own', 'a1', format('select partner.member_get(%L)', :'a1')) || ' '
   || concat_ws(' ', pg_temp.v('7g own')->'finance'->>'earnedKobo', pg_temp.v('7g own')->'finance'->>'paidKobo',
                pg_temp.v('7g own')->'finance'->>'outstandingKobo')
@@ -2394,8 +2457,8 @@ select pg_temp.expect('12a recentActivity: the eight newest of activity_list''s 
               join partner.events event_row on event_row.id = (item->>'id')::uuid
              where event_row.scope_kind = 'finance' and event_row.scope_member_id <> :'m1'));
 rollback to savepoint recent;
-select pg_temp.expect('12b as A1 (a field agent: teamMembers null), F3 (no lead onboarded), M3 (no lead at all: 0, and no agents: 0) and QM (its QA agent''s lead)',
-  'ok 2 1 1 null 5000 950000 0 660000 | ok 1 0 0 null 0 100000 0 100000 | ok 0 0 0 0 0 0 0 0 | ok 1 0 0 1 0 0 0 0',
+select pg_temp.expect('12b as A1 (a field agent: teamMembers null), F3 (no lead onboarded), M3 (one lead, A1b''s old one, contacted: no conversion, no earnings, and no agents: 0) and QM (its QA agent''s lead)',
+  'ok 2 1 1 null 5000 950000 0 660000 | ok 1 0 0 null 0 100000 0 100000 | ok 1 0 0 0 0 0 0 0 | ok 1 0 0 1 0 0 0 0',
   concat_ws(' | ',
     (select pg_temp.call('12b ' || who, who, 'select partner.overview()') || ' '
             || concat_ws(' ', pg_temp.v('12b ' || who)->'counts'->>'facilities', pg_temp.v('12b ' || who)->'counts'->>'onboarded',
@@ -2444,7 +2507,7 @@ create function pg_temp.admin_figures(with_qa boolean) returns text language sql
            and not exists (select 1 from partner.payment_reversals where payment_id = allocation_row.payment_id)))
 $$;
 select pg_temp.expect('12c admin_overview: QA members and their leads left out, then in with includeQa; masters and field agents of any status, the active ones, the leads and those onboarded; earned, paid and outstanding summed',
-  'ok 5 6 8 8 2 ' || pg_temp.admin_figures(false) || ' | ok 6 7 10 9 2 ' || pg_temp.admin_figures(true),
+  'ok 5 6 8 9 2 ' || pg_temp.admin_figures(false) || ' | ok 6 7 10 10 2 ' || pg_temp.admin_figures(true),
   (select string_agg(pg_temp.call('12c ' || flags, 'padmin', format('select partner.admin_overview(%L)', flags)) || ' '
                      || concat_ws(' ', pg_temp.v('12c ' || flags)->'counts'->>'masters', pg_temp.v('12c ' || flags)->'counts'->>'fieldAgents',
                                   pg_temp.v('12c ' || flags)->'counts'->>'activeMembers', pg_temp.v('12c ' || flags)->'counts'->>'facilities',
@@ -2454,8 +2517,8 @@ select pg_temp.expect('12c admin_overview: QA members and their leads left out, 
      from (values (1, '{}'), (2, '{"includeQa": true}')) flag_row(position, flags)));
 select pg_temp.expect('12c aggregatorPerformance: the ten with the most earned, ties by name, then id (the eleventh left out); with includeQa the QA agent among them; registrations over every member in scope; any other filter 400',
   'Ike Agent 950000 2 1, Ada Okafor 350000 1 0, Chidi Eze 100000 1 1, Dayo Bello 100000 1 0, Efe Inactive 100000 1 0, '
-  || 'Gozie Imported 100000 1 0, Uche Resting 30000 0 0, Bola Adeyemi 25000 0 0, Funmi Imported 0 0 0, Gil Disabled 0 1 0 | '
-  || 'Ike Agent, Ada Okafor, Chidi Eze, Dayo Bello, Efe Inactive, Gozie Imported, QA Field Suite, Uche Resting, Bola Adeyemi, Funmi Imported | '
+  || 'Gozie Agent 100000 1 0, Uche Resting 30000 0 0, Bola Adeyemi 25000 0 0, Funmi Inactive 0 0 0, Gil Disabled 0 1 0 | '
+  || 'Ike Agent, Ada Okafor, Chidi Eze, Dayo Bello, Efe Inactive, Gozie Agent, QA Field Suite, Uche Resting, Bola Adeyemi, Funmi Inactive | '
   || 'field memberType | ' || pg_temp.registrations_of(array(select id from partner.members where not is_qa))
   || ' | HP400 VALIDATION_FAILED {"field": "memberId"} | '
   || 'HP400 VALIDATION_FAILED {"field": "includeQa"} | HP403 PERMISSION_DENIED',
@@ -2470,6 +2533,49 @@ select pg_temp.expect('12c aggregatorPerformance: the ten with the most earned, 
   || ' | ' || pg_temp.call('12c filter', 'padmin', format('select partner.admin_overview(%L)', jsonb_build_object('memberId', :'a1')))
   || ' | ' || pg_temp.call('12c qa text', 'padmin', 'select partner.admin_overview(''{"includeQa": 1}'')')
   || ' | ' || pg_temp.call('12c review', 'review', 'select partner.admin_overview(null)'));
+select pg_temp.expect('12c the answer''s keys, its counts'', its earnings'' and a top row''s; with includeQa the registrations of every member',
+  'aggregatorPerformance counts earnings registrations | activeMembers facilities fieldAgents masters onboarded | '
+  || 'earnedKobo outstandingKobo paidKobo | earnedKobo facilities fullName memberId memberType onboarded | '
+  || pg_temp.registrations_of(array(select id from partner.members)),
+  (select string_agg(key, ' ' order by key collate "C") from jsonb_object_keys(pg_temp.v('12c {}')) key)
+  || ' | ' || (select string_agg(key, ' ' order by key collate "C") from jsonb_object_keys(pg_temp.v('12c {}')->'counts') key)
+  || ' | ' || (select string_agg(key, ' ' order by key collate "C") from jsonb_object_keys(pg_temp.v('12c {}')->'earnings') key)
+  || ' | ' || (select string_agg(key, ' ' order by key collate "C")
+                 from jsonb_object_keys(pg_temp.v('12c {}')->'aggregatorPerformance'->0) key)
+  || ' | ' || pg_temp.registrations(pg_temp.v('12c {"includeQa": true}')->'registrations'));
+-- Two more members through the functions, named alike in lower case and each earning 100,000 (a rate, a lead and a
+-- sale): the top 10 puts them by name among the others earning 100,000 and orders the two by id; the eleventh and
+-- every later one are left out.
+savepoint twins;
+select pg_temp.expect('12c two members named alike, each with a rate, a lead and a sale of its own', 'ok ok | ok ok | ok ok',
+  concat_ws(' ',
+    pg_temp.create_member('12c twin 1', 'super', '{"fullName": "bisi twin", "email": "e5-twin1@example.test", "memberType": "field"}', 170),
+    pg_temp.create_member('12c twin 2', 'super', '{"fullName": "bisi twin", "email": "e5-twin2@example.test", "memberType": "field"}', 171))
+  || ' | ' || concat_ws(' ',
+    pg_temp.new_rule('rule twin 1', (pg_temp.v('12c twin 1')->'body'->>'id')::uuid, :'emr', 'direct', 1000),
+    pg_temp.new_rule('rule twin 2', (pg_temp.v('12c twin 2')->'body'->>'id')::uuid, :'emr', 'direct', 1000))
+  || ' | ' || concat_ws(' ',
+    pg_temp.admin_lead('lead twin 1', (pg_temp.v('12c twin 1')->'body'->>'id')::uuid, 'Twin One Suite Clinic', array[:'emr']::uuid[],
+                       pg_temp.month_start(5) - 1),
+    pg_temp.admin_lead('lead twin 2', (pg_temp.v('12c twin 2')->'body'->>'id')::uuid, 'Twin Two Suite Clinic', array[:'emr']::uuid[],
+                       pg_temp.month_start(5) - 1)));
+select pg_temp.expect('12c the twins'' sales', 'ok ok',
+  concat_ws(' ', pg_temp.sale('sale twin 1', pg_temp.lid('lead twin 1'), :'emr', 1000000, pg_temp.day(-5)),
+            pg_temp.sale('sale twin 2', pg_temp.lid('lead twin 2'), :'emr', 1000000, pg_temp.day(-5))));
+select pg_temp.expect('12c aggregatorPerformance with the twins: by earned, then the lower-case name, then id (the lower id first); the eleventh and later left out',
+  'ok | Ike Agent 950000, Ada Okafor 350000, bisi twin 100000, bisi twin 100000, Chidi Eze 100000, Dayo Bello 100000, '
+  || 'Efe Inactive 100000, Gozie Agent 100000, Uche Resting 30000, Bola Adeyemi 25000 | true | 13',
+  pg_temp.call('12c twins', 'padmin', 'select partner.admin_overview(null)')
+  || ' | ' || (select string_agg(concat_ws(' ', item->>'fullName', item->>'earnedKobo'), ', ' order by position)
+                 from jsonb_array_elements(pg_temp.v('12c twins')->'aggregatorPerformance') with ordinality listed(item, position))
+  || ' | ' || ((pg_temp.v('12c twins')->'aggregatorPerformance'->2->>'memberId')
+               < (pg_temp.v('12c twins')->'aggregatorPerformance'->3->>'memberId')
+               and (pg_temp.v('12c twins')->'aggregatorPerformance'->2->>'memberId') in
+                   (pg_temp.v('12c twin 1')->'body'->>'id', pg_temp.v('12c twin 2')->'body'->>'id')
+               and (pg_temp.v('12c twins')->'aggregatorPerformance'->3->>'memberId') in
+                   (pg_temp.v('12c twin 1')->'body'->>'id', pg_temp.v('12c twin 2')->'body'->>'id'))::text
+  || ' | ' || (select count(*) from partner.members where not is_qa)::text);
+rollback to savepoint twins;
 
 -- 13. The reports (contract 9.1).
 select jsonb_build_object(:'m1', 'M1', :'a1', 'A1', :'a1b', 'A1b', :'m2', 'M2', :'a2', 'A2', :'m3', 'M3', :'f3', 'F3', :'x', 'X',
@@ -2530,7 +2636,7 @@ select pg_temp.expect('13a the earnings rows'' day is the Lagos day the commissi
   || ' | ' || (select concat_ws(' ', item->>'registeredOn', item->>'linkedToCustomer') from jsonb_array_elements(pg_temp.v('13a m1 registrations')->'rows') item limit 1));
 select pg_temp.expect('13b the scope as A1: its own row and leads (the visible kinds), its own commissions and payments (a reversed one listed, reversed), its one balance (reversed payments count zero); as M3 its one balance at zero',
   'ok aggregator-list A1 / - | ok facility-registrations L-A1 L-A1LAB / - | ok commission-earnings C3 C2 C1 / - | '
-  || 'ok recorded-payments P2 P1 P3 / - | false true false | ok outstanding-balances A1 / - 950000 350000 660000 | ok outstanding-balances M3 / - 0 0 0',
+  || 'ok recorded-payments P2 P1 P3 / - | false true false | ok outstanding-balances A1 / - 950000 290000 660000 | ok outstanding-balances M3 / - 0 0 0',
   concat_ws(' | ', pg_temp.report('13b a1 list', 'a1', 'aggregator-list', null, 'memberId'),
             pg_temp.report('13b a1 registrations', 'a1', 'facility-registrations', null, 'leadId'),
             pg_temp.report('13b a1 earnings', 'a1', 'commission-earnings', null, 'commissionId'),
@@ -2631,12 +2737,26 @@ select pg_temp.expect('13c the admin''s earnings, registrations and conversions 
     pg_temp.qa_split('13c admin all conversions', 'padmin', 'onboarding-conversions', 'leadId', :'lead_qa1'),
     (select item->>'email' from jsonb_array_elements(pg_temp.v('13c admin list')->'rows') item where item->>'memberId' = :'a1')
       || ' ' || (select email from partner.members where id = :'a1')));
-select pg_temp.expect('13e the admin''s balances count a reversed payment as zero: A1 950,000 earned, 350,000 paid, 660,000 outstanding; X''s paid in full',
-  '950000 350000 660000 | 100000 100000 0',
+select pg_temp.expect('13e the admin''s balances count a reversed payment as zero: A1 950,000 earned, 290,000 paid, 660,000 outstanding; X''s paid in full',
+  '950000 290000 660000 | 100000 100000 0',
   (select concat_ws(' ', item->>'earnedKobo', item->>'paidKobo', item->>'outstandingKobo')
      from jsonb_array_elements(pg_temp.v('13c admin balances')->'rows') item where item->>'memberId' = :'a1')
   || ' | ' || (select concat_ws(' ', item->>'earnedKobo', item->>'paidKobo', item->>'outstandingKobo')
                  from jsonb_array_elements(pg_temp.v('13c admin balances')->'rows') item where item->>'memberId' = :'x'));
+-- How many rows of an outstanding-balances answer do not have earned = paid + outstanding, of how many.
+create function pg_temp.balances_unsound(answer jsonb) returns text language sql as $$
+  select count(*) filter (where (item->>'earnedKobo')::bigint
+                                <> (item->>'paidKobo')::bigint + (item->>'outstandingKobo')::bigint)::text
+         || ' of ' || count(*)::text
+    from jsonb_array_elements(answer->'rows') item
+$$;
+select pg_temp.expect('13e every outstanding-balances row, the admin''s with and without includeQa and the partners'' own, has earned = paid + outstanding (every payment is allocated in full when it is recorded)',
+  'ok | 0 of 11 | 0 of 13 | 0 of 1 | 0 of 1 | 0 of 1',
+  pg_temp.call('13e admin balances qa', 'pfinance', 'select partner.admin_report(''outstanding-balances'', ''{"includeQa": true}'')')
+  || ' | ' || concat_ws(' | ', pg_temp.balances_unsound(pg_temp.v('13c admin balances')),
+                       pg_temp.balances_unsound(pg_temp.v('13e admin balances qa')),
+                       pg_temp.balances_unsound(pg_temp.v('13a m1 balances')), pg_temp.balances_unsound(pg_temp.v('13b a1 balances')),
+                       pg_temp.balances_unsound(pg_temp.v('13b m3 balances'))));
 savepoint large;
 insert into partner.leads (name, category_id, member_id, registered_on, onboarding_status)
 select 'Suite Bulk ' || n, pg_temp.cat('Clinic'), :'m3', pg_temp.day(-1), case when n = 1 then 'contacted' else 'new' end
@@ -3123,6 +3243,24 @@ select pg_temp.audit_count() as audit_before_redo \gset
 :runE5
 select pg_temp.expect('17f E5 applies again after its undo: no second QA row, the logins left inactive and disabled',
   'applied | ' || :'made_all' || ' | ' || :'qa_all' || ' | inactive inactive disabled disabled | ' || :'audit_before_redo',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | ' || pg_temp.qa_made()
+  || ' | ' || (select string_agg(status, ' ' order by id) from partner.members
+                where id in ('c0a0000e-0000-4000-8000-0000000000e1', 'c0a0000e-0000-4000-8000-0000000000e2'))
+  || ' ' || (select string_agg(status, ' ' order by id) from auth.accounts
+                where id in ('c0a00003-0000-4000-8000-0000000000e1', 'c0a00003-0000-4000-8000-0000000000e2'))
+  || ' | ' || pg_temp.audit_count());
+rollback to savepoint redo;
+-- The owner's route back (the undo document) taken before the redo: both accounts active again, then the master and
+-- the field member. E5 applies, writes no QA row and leaves them as it found them.
+update auth.accounts set status = 'active', row_version = row_version + 1, updated_at = clock_timestamp()
+ where id in ('c0a00003-0000-4000-8000-0000000000e1', 'c0a00003-0000-4000-8000-0000000000e2');
+update partner.members set status = 'active', row_version = row_version + 1, updated_at = clock_timestamp()
+ where id = 'c0a0000e-0000-4000-8000-0000000000e1';
+update partner.members set status = 'active', row_version = row_version + 1, updated_at = clock_timestamp()
+ where id = 'c0a0000e-0000-4000-8000-0000000000e2';
+:runE5
+select pg_temp.expect('17f the logins made active again before the redo: E5 applies, writes no QA row and leaves them active',
+  'applied | ' || :'made_all' || ' | ' || :'qa_all' || ' | active active active active | ' || :'audit_before_redo',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made() || ' | ' || pg_temp.qa_made()
   || ' | ' || (select string_agg(status, ' ' order by id) from partner.members
                 where id in ('c0a0000e-0000-4000-8000-0000000000e1', 'c0a0000e-0000-4000-8000-0000000000e2'))

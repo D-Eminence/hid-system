@@ -48,8 +48,10 @@
 --    AdminPaymentRow), registrations_json (the six months of registrations of
 --    a set of members) and report_rows (the seven report kinds of contract
 --    9.1, for the partner and for the admin). payment_json takes a viewer
---    (default null): given one, a partner's read, an allocation whose lead is
---    out of the viewer's view shows as moved (contract 4.4).
+--    (default null): given one, a partner's read, an allocation whose lead
+--    E4's lead_moved finds out of the viewer's view shows as moved, with no
+--    lead name (contract 4.4). On a partner's commission-earnings report the
+--    lead filters match only a lead still in the caller's view (9.1).
 -- F2 entry points, EXECUTE for hid_identity_runtime and
 --    hid_schema_test_runtime only, each where the role exists
 --    (runtime-grants.sql gives the same at its end): 6.3 #11, #23, #25, #26
@@ -66,8 +68,9 @@
 --    E4 is replaced: every figure their answers show of payments comes through
 --    these two.
 -- Q  the sealed QA step (contract 14), last, only where 0123 installed the
---    sealed QA tenant (QA Hospital is a QA facility). It copies 0151's steps,
---    their order, checks and refusals, but for the ownership check: two
+--    sealed QA tenant (QA Hospital is a QA facility). It follows 0151's steps
+--    (the order of its writes and its address and id refusals), with its own
+--    ownership check and its own redo test (below): two
 --    identity.sealed_qa_members account rows first, two auth.accounts rows
 --    (pending_reset, no password, the email verified, source hid-sealed-qa),
 --    two partner members (is_qa, source qa_seed, linked to their accounts,
@@ -226,9 +229,11 @@
 --   and audit.events (as 0151 takes its write locks);
 --   SHARE on identity.staff_invitations, identity.organization_applications
 --   and identity.staff (0151's two, so no invitation or application can name
---   either address between the check and commit; and staff records, which
---   0151's own staff insert kept from the addresses and this file does not
---   write);
+--   either address between the check and commit; and staff records: every
+--   staff insert today also inserts an account on the same address in the
+--   same transaction, which the account index would catch, but nothing in the
+--   schema ties staff.email to its account's address, so the lock keeps the
+--   guarantee from depending on every future staff writer);
 --   ACCESS SHARE on partner.leads and partner.commission_adjustments (the
 --   bodies of member_totals and commission_balance name them, and a language
 --   sql CREATE OR REPLACE takes this lock on what its body names), on
@@ -243,23 +248,35 @@
 -- sign-in, refresh or logout, not a row lock or a foreign key check into
 -- these tables, and not ordinary account, audit or sealed member writes (ROW
 -- EXCLUSIVE does not conflict with ROW EXCLUSIVE). The writers of these rows
--- wait until this file commits (milliseconds; in the dry run, until the end of
--- the run's transaction):
+-- wait until this file commits (as long as the file runs: the rehearsal's
+-- execution_ms for it in migration.schema_migrations; in the dry run, until
+-- the end of the run's transaction):
 --   partner.members: a member created or updated (an admin, a master inviting
 --     or editing an agent, a partner editing itself) and an invitation
 --     accepted (it sets account_id);
 --   partner.commissions: a transaction recorded (its commissions);
---   identity.staff_invitations, identity.organization_applications and
---     identity.staff: a staff invitation sent, accepted or cancelled, an
---     organization application submitted or reviewed, a staff record created
---     or edited;
+--   identity.staff_invitations: a staff invitation created (with its expiry
+--     sweep), opened or matched (a wrong code on the public match route
+--     too), resent, its delivery recorded, accepted (with a password or
+--     signed in), its acceptance session ended, revoked or cancelled, and a
+--     self-service facility released;
+--   identity.organization_applications: an application submitted (the
+--     self-service one too), its profile completed, its CAC result recorded,
+--     reviewed, approved, rejected, activated, lapsed or withdrawn, its
+--     administrator's licence or role recorded, its probation ended, its
+--     refusals waived, and a self-service facility released;
+--   identity.staff: a staff record created or edited: an application
+--     approved or activated, a staff invitation accepted, an outreach
+--     organiser activated, an outreach volunteer's invitation accepted, a
+--     self-service facility released, and the sealed demo and QA installs;
 --   the ledger and install advisory locks: a ledger write or a 0123 install
 --     running makes this file's attempt fail and try again (it never waits).
--- Run it outside partner onboarding sessions and staff onboarding, with no
--- vacuum or analyze on partner.members and partner.commissions and no index
--- build on any table above (each gives the busy refusal). Waits that are not
--- NOWAIT (an index or catalog maintenance) end at the runner's lock_timeout
--- (nothing applied).
+-- Run it outside outreach events and staff or partner onboarding, with no
+-- vacuum or analyze on partner.members, partner.commissions or any of the
+-- three SHARE tables (SHARE conflicts with the SHARE UPDATE EXCLUSIVE they
+-- take) and no index build on any table above (each gives the busy refusal).
+-- Waits that are not NOWAIT (an index or catalog maintenance) end at the
+-- runner's lock_timeout (nothing applied).
 --
 -- Old services on this schema: nothing they read changes shape. Release K's
 -- identity-api calls nothing here. Once identity-api serves the partner
@@ -280,7 +297,8 @@
 -- append-only, members and accounts are never deleted): the undo sets
 -- inactive the members under them (the agents the QA master invited), then
 -- the two members, and disables the two accounts; a redo then meets its own
--- rows (SEALED_QA_ID_TAKEN above).
+-- rows and writes nothing (SEALED_QA_ID_TAKEN above). The undo document gives
+-- the owner's route back to the two logins after that.
 --
 -- The whole file is one statement (do $earn1e$), so whatever raises in it,
 -- however the file is run, applies nothing:
@@ -479,9 +497,9 @@ declare
   -- Every function this file makes (its three helpers, then its 12 entry points), with its volatility and the md5
   -- of its body.
   e5_pins constant text[] := array[
-    'partner.payment_json(uuid,boolean,uuid)=s=cdcb2f95a429109e0976e4459cabda41',
+    'partner.payment_json(uuid,boolean,uuid)=s=1044fbfdf403fe1c8a61eeff5e7984b5',
     'partner.registrations_json(uuid[])=s=ce8aa38acd9c4ca43a8c55c7364eab61',
-    'partner.report_rows(text,jsonb,uuid,boolean)=s=1e14d386e5375a2166d809bc795c43b2',
+    'partner.report_rows(text,jsonb,uuid,boolean)=s=bf8ee73174a5103e6a592b2dce86bf72',
     'partner.overview()=s=009711f6af34e32071bf64585b0984a1',
     'partner.earnings_list(jsonb,integer,integer)=s=b16011cb1e19a00e40e8cd2202731a45',
     'partner.payments_list(jsonb,integer,integer)=s=209594b061cc7037992ba6ace664d3b0',
@@ -1157,10 +1175,10 @@ begin
   -- payment_json: a payment as PaymentRow (contract 9), or as AdminPaymentRow for the admin functions (its member,
   -- notes, source, recorder, creation and reversal). Never the notes, the recorder or the reversal without
   -- admin_view. reversed is whether a reversal row exists; the allocations are as recorded, oldest commission first.
-  -- With a viewer (a partner's read; contract 4.4) an allocation is moved when its lead's member is not the viewer
-  -- and that member's parent on the Lagos day of reading (override_beneficiary, from the parent history) is not the
-  -- viewer either, as E4's transaction_json and earning_json judge it: then its leadName is null, and the rest of the
-  -- allocation stays. Without a viewer (the admin functions) moved is false. Null for an unknown id.
+  -- With a viewer (a partner's read; contract 4.4) an allocation is moved when E4's lead_moved says so, the one rule
+  -- that transaction_json and earning_json use too (keyed on the lead's member as it is now and its parent on the
+  -- Lagos day of reading, never on the commission's or the transaction's member): then its leadName is null, and the
+  -- rest of the allocation stays. Without a viewer (the admin functions) moved is false. Null for an unknown id.
   create function partner.payment_json(payment uuid, admin_view boolean, viewer uuid default null)
   returns jsonb
   language plpgsql
@@ -1192,10 +1210,7 @@ begin
                  join partner.transactions transaction_row on transaction_row.id = commission_row.transaction_id
                  join partner.leads lead_row on lead_row.id = transaction_row.lead_id
                  join partner.services service_row on service_row.id = transaction_row.service_id
-                 cross join lateral (select $3 is not null and lead_row.member_id <> $3
-                                            and partner.override_beneficiary(lead_row.member_id,
-                                                  partner.lagos_day(clock_timestamp())) is distinct from $3 as moved)
-                                    view_row
+                 cross join lateral (select partner.lead_moved(lead_row.id, $3) as moved) view_row
                 where allocation_row.payment_id = payment_row.id), '[]'::jsonb))
            || case when $2 then jsonb_build_object(
                 'memberId', payment_row.member_id, 'memberName', member_row.full_name, 'notes', payment_row.notes,
@@ -1253,7 +1268,10 @@ begin
   -- partner's scope: the visible kinds its visible members (contract 4.4), the finance kinds its own member only, so
   -- outstanding-balances is always its one row. The admin's: every member, QA members and their leads, commissions
   -- and payments left out unless includeQa. memberId names the attributed member only (an id outside the scope finds
-  -- nothing). A reversed payment is listed, reversed, and counts as zero in every figure.
+  -- nothing). On a partner's commission-earnings, categoryId and onboardingStatus (the lead's current state) match
+  -- only a commission whose lead's member is in visible_members(caller), so they tell nothing about a lead that has
+  -- left the caller's view (contract 4.4, 9.1). A reversed payment is listed, reversed, and counts as zero in every
+  -- figure.
   create function partner.report_rows(kind text, filters jsonb, caller uuid, admin_view boolean)
   returns jsonb
   language plpgsql
@@ -1390,6 +1408,8 @@ begin
          and (v_service is null or transaction_row.service_id = v_service)
          and (v_category is null or lead_row.category_id = v_category)
          and (v_onboarding is null or lead_row.onboarding_status = v_onboarding)
+         and (v_admin or (v_category is null and v_onboarding is null)
+              or lead_row.member_id in (select partner.visible_members($3)))
          and (v_payment_status is null
               or (select balance.payment_status from partner.commission_balance(commission_row.id) balance)
                  = v_payment_status)
