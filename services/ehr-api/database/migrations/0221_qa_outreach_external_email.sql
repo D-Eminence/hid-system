@@ -47,23 +47,6 @@
 -- O4 identity.outreach_health_id_counts (0120's body): links at a sealed QA
 --    facility are not counted (as the platform overview leaves QA out), every
 --    column included.
--- O5 G9q, identity.outreach_invitations_sealed_qa() (0123's body): a QA
---    outreach group invites any address 0115 accepts; only the sealed demo
---    invites no one (22023 OUTREACH_INVITATION_INVALID, the same code). No
---    demo outreach group can exist today (0115's activation refuses demo
---    logins, G8q seals QA groups only), so that clause is never reached; it
---    is kept so that the demo still emails no outsider if a later file makes
---    one, and that file must give it words of its own.
--- O6 identity.accept_outreach_invitation_with_password (0115's body): at a
---    QA outreach group the new account it has just made is inserted into
---    identity.sealed_qa_members right after the account's row, in the same
---    transaction and before its staff record and membership refer to it, so
---    the seal on memberships (G2q) admits the new helper there. An existing
---    login never reaches this (0115 answers sign_in_required); a QA login at
---    a real group, or a real one at a QA group, stays refused by G2q
---    (accept_outreach_invitation_for_account, unchanged). Coordinator's Q2:
---    any outside address invited by a QA group becomes a sealed QA staff
---    login (option (a)).
 -- O7 G11q, identity.outreach_health_id_claims_sealed_qa() and its trigger
 --    outreach_health_id_claims_sealed_qa, BEFORE INSERT OR UPDATE OF
 --    patient_id, claimed_account_id ON identity.outreach_health_id_claims FOR
@@ -73,13 +56,13 @@
 --    yet) must seal a QA patient's new account before it sets
 --    claimed_account_id, and must keep identity.patients.account_id on the
 --    patient's side, which no trigger guards.
--- The six bodies are CREATE OR REPLACE from their live definitions with text
+-- The four bodies are CREATE OR REPLACE from their live definitions with text
 -- replacements, each anchor found exactly once, so owner, ACL, SECURITY
 -- DEFINER, volatility, language and search_path stay as they are. G11q's
 -- function is plpgsql, volatile, SECURITY DEFINER, search_path pg_catalog,
 -- pg_temp, owned by the owner of identity.sealed_qa_members, with EXECUTE
 -- revoked from PUBLIC and granted to no role (it runs only as a trigger).
--- Seven comments say what changed. No table, column, index, policy, grant or
+-- Five comments say what changed. No table, column, index, policy, grant or
 -- row changes, and no audit row is written (no data changes).
 --
 -- Locks: SHARE ROW EXCLUSIVE on identity.outreach_health_id_claims (CREATE
@@ -88,9 +71,8 @@
 -- transaction commits (milliseconds); its readers do not. ACCESS SHARE on
 -- identity.sealed_qa_members (its precondition prints the table's default,
 -- check and policy, which opens it), identity.sealed_demo_members,
--- identity.outreach_registration_health_ids,
--- identity.outreach_health_id_challenges and identity.outreach_invitations
--- (the step 1d reads); ACCESS SHARE
+-- identity.outreach_registration_health_ids and
+-- identity.outreach_health_id_challenges (the step 1d reads); ACCESS SHARE
 -- waits only for ACCESS EXCLUSIVE. All are taken first, NOWAIT, in one
 -- attempt made up to 50 times 100 ms apart (about 5 seconds), then 55P03
 -- "0221: ... stayed busy for 5 seconds; nothing applied; run the release
@@ -107,15 +89,14 @@
 -- (qa-outreach-external-email-migration.integration.sql).
 --
 -- Before this file no outreach Health ID, code or claim can exist at a QA or
--- demo group (the registration read refused every step), and no QA group's
--- invitation outside the owner's domain (G9q refused it); step 1d checks it,
+-- demo group (the registration read refused every step); step 1d checks it,
 -- so nothing already written needs a change.
 --
 -- What waits: identity-api in the same pull request (the outreach invitation
 -- accept routes answer 409 SEALED_QA_MEMBERSHIP_REFUSED in words, not a
 -- wrong 403); the website's words and the QA notice (Lekan); the final
--- number; the declaration. The coordinator's answer on the acceptance seal
--- (Q2: this is option (a)) and the owner's on the phone rule (Q4).
+-- number; the declaration. The coordinator's answers on the acceptance seal
+-- (Q2) and the owner's on the phone rule (Q4).
 --
 -- Old services on this schema, and deploy order: today's identity-api works
 -- with this file unchanged (a QA group's Health ID steps start to work). But
@@ -130,14 +111,12 @@
 -- Undo (not in the ledger; by hand, only if the owner signs it), in one
 -- transaction: LOCK TABLE identity.outreach_health_id_claims IN ACCESS
 -- EXCLUSIVE MODE NOWAIT; DROP TRIGGER outreach_health_id_claims_sealed_qa ON
--- identity.outreach_health_id_claims; drop its function; put O1-O3, O5 and
--- O6 back from their definitions with the replacements reversed (the
--- post-check's reverse replacement gives exactly the pinned before md5s) and
--- their comments back as 0119 and 0120 wrote them (O5 and O6 had none); keep
--- O4 (reverting it would count the QA Health IDs made meanwhile). Accounts
--- and patients sealed meanwhile stay sealed QA (membership is permanent);
--- QA groups are refused again, and a new helper at a QA group again fails at
--- G2q.
+-- identity.outreach_health_id_claims; drop its function; put O1-O3 back from
+-- their definitions with the replacements reversed (the post-check's reverse
+-- replacement gives exactly the pinned before md5s) and their comments back
+-- as 0119 and 0120 wrote them; keep O4 (reverting it would count the QA
+-- Health IDs made meanwhile). Accounts and patients sealed meanwhile stay
+-- sealed QA (membership is permanent); QA groups are refused again.
 --
 -- The whole file is one statement (do $qaoutreach$), so whatever raises in
 -- it, however the file is run, applies nothing:
@@ -146,39 +125,36 @@
 --    (55000 "0221: 0115, 0119, 0120, 0123 and 0218 must be applied first"):
 --    the link, challenge, claim and both members tables, every body it
 --    replaces or pins, and 0218's identity.desk_health_id_issued; one owner
---    for the six bodies, identity.sealed_qa_members and
+--    for the four bodies, identity.sealed_qa_members and
 --    identity.outreach_health_id_claims (42501; so every member insert runs
 --    as the table's owner, outside its policy); that owner may run every
 --    helper each new body and G11q call (42501 "0221: <function> (owner
 --    <role>) cannot run <helper>": the helpers are revoked from PUBLIC and a
 --    plpgsql body is not checked when it is created); then the locks.
 -- 1. Preconditions (55000; nothing applied):
---    a. not applied yet: "0221: already applied" when the six bodies are at
+--    a. not applied yet: "0221: already applied" when the four bodies are at
 --       their after-md5s with their settings and comments and G11q's
 --       function and trigger are exactly this file's; "0221: the schema is
 --       not in the reviewed state" when any body is at its after-md5 or
 --       holds this file's text, or G11q's function or trigger exists,
 --       otherwise;
---    b. the six bodies at their before-md5s, each anchor once; each
---       plpgsql, SECURITY DEFINER, with its search_path and volatility, and
---       EXECUTE for the runtime roles runtime-grants.sql
+--    b. the four bodies at their before-md5s, each anchor once; each
+--       plpgsql, SECURITY DEFINER, search_path pg_catalog, pg_temp, with its
+--       volatility, and EXECUTE for the runtime roles runtime-grants.sql
 --       grants it to (granted by the owner, no grant option, no PUBLIC), or
 --       for no role at all: a fresh build applies every file before
 --       runtime-grants.sql, while the runtime roles may already exist in the
---       cluster; the twelve unchanged functions they call or rely on at
---       their md5s (the eligibility check, the code start and the open
---       challenge, G2q on memberships, the five seal helpers, the members'
---       not-demo trigger, the signed-in acceptance, the volunteer's
---       attachment, the invitation's link read and the owner's-domain
---       recipient check);
+--       cluster; the eight unchanged functions they call or rely on at their
+--       md5s (the eligibility check, the code start and the open challenge,
+--       G2q on memberships, the five seal helpers and the members' not-demo
+--       trigger);
 --    c. identity.sealed_qa_members as 0123 made it (0215's check);
 --    e. identity.outreach_health_id_claims with its uuid columns patient_id
 --       (not null) and claimed_account_id;
 --    d. (as the owner) no outreach Health ID link, code or claim at a sealed
 --       QA or demo facility ("0221: ... the seal was bypassed ...; ask the
---       owner"), and no QA group's invitation outside the owner's domain
---       ("0221: ... G9q was bypassed ...").
--- 2. As the owner of identity.sealed_qa_members (set back after): O1-O6 with
+--       owner").
+-- 2. As the owner of identity.sealed_qa_members (set back after): O1-O4 with
 --    their comments; G11q, its comment and its trigger.
 -- 3. Post-checks: each body at its after-md5, exactly the old body with the
 --    replacements (forward and reversed), each inserted text once, no number
@@ -221,15 +197,7 @@ declare
     ['counts', 'identity.outreach_health_id_counts()',
      '6286747f6d5ddefe8724d0620b446d4e', 'aa571938bf3f23b8cad991fb77182660',
      'plpgsql|s|true|search_path=pg_catalog, pg_temp|', 'hid_identity_runtime,hid_schema_test_runtime',
-     'sealed_qa_ids'],
-    ['invitations', 'identity.outreach_invitations_sealed_qa()',
-     'e97e97d131e1f9f1258f66bc9229dcb9', '0a71edf2b8af13409b72617c69c2236f',
-     'plpgsql|v|true|search_path=pg_catalog, pg_temp|', '',
-     'if identity.sealed_demo_facility(new.facility_id) then'],
-    ['accept', 'identity.accept_outreach_invitation_with_password(uuid,character,text)',
-     '6f0954edf65482c8e36d66016ec9ac10', 'e108eb3ad54c0c085f74ea60fe53484f',
-     'plpgsql|v|true|search_path=pg_catalog, identity, auth, audit, platform, pg_temp|', 'hid_identity_runtime',
-     'sealed_qa_members']];
+     'sealed_qa_ids']];
   -- The unchanged functions the bodies call or rely on: md5 of pg_proc.prosrc.
   helpers constant text[][] := array[
     ['identity.outreach_health_id_eligible(uuid)', '2d793eccdec36caff24954a2d0813144'],
@@ -242,12 +210,7 @@ declare
     ['identity.sealed_qa_account(uuid)', '2c19c76bff02b394097724f99e09fc9d'],
     ['identity.sealed_qa_ids(text)', '9c981f879f71bd5c21768a49d5eeb8c0'],
     ['identity.sealed_demo_facility(uuid)', 'd91d91c1d3e1a455e49c5960f313a6e7'],
-    ['identity.sealed_qa_members_not_demo()', 'b306df4f70f9d207467cedbf75a5c7aa'],
-    ['identity.accept_outreach_invitation_for_account(uuid,character)', '1104816053a475343136fb4242400eb5'],
-    ['identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)',
-     'b223fad0507deafcd74a9c9c64bf058d'],
-    ['identity.outreach_invitation_for_link(uuid,character)', '9d1a5bfca37466e8c44a58d7e43ada6c'],
-    ['identity.sealed_qa_recipient(text)', '7bb9434e607271d72c1e02f0961bce13']];
+    ['identity.sealed_qa_members_not_demo()', 'b306df4f70f9d207467cedbf75a5c7aa']];
   -- The helpers each new body (by key) and G11q call; their owner must be able to run each.
   called constant text[][] := array[
     ['registration', 'identity.sealed_demo_facility(uuid)'],
@@ -255,8 +218,6 @@ declare
     ['unclaimed', 'identity.sealed_qa_facility(uuid)'],
     ['unclaimed', 'identity.sealed_qa_patient(uuid)'],
     ['counts', 'identity.sealed_qa_ids(text)'],
-    ['invitations', 'identity.sealed_demo_facility(uuid)'],
-    ['accept', 'identity.sealed_qa_facility(uuid)'],
     ['guard', 'identity.sealed_qa_patient(uuid)'],
     ['guard', 'identity.sealed_qa_account(uuid)']];
   -- The replacements, in order: the body's key, the text found exactly once, the text put in its place.
@@ -335,23 +296,7 @@ declare
      E'    from identity.outreach_registration_health_ids link;\n',
      E'    from identity.outreach_registration_health_ids link\n'
      || E'   -- The sealed QA tenant''s groups are test groups: not counted, as the platform overview leaves QA out.\n'
-     || E'   where (link.facility_id = any ((select identity.sealed_qa_ids(''facility''))::uuid[])) is not true;\n'],
-    -- O5 G9q.
-    ['invitations',
-     E'  if identity.sealed_qa_facility(new.facility_id) and not identity.sealed_qa_recipient(new.invitee_email) then\n',
-     E'  -- A QA outreach group invites any address. The sealed demo invites no one: no demo outreach group can exist\n'
-     || E'  -- today, so this is never reached; a file that makes one gives this refusal words of its own.\n'
-     || E'  if identity.sealed_demo_facility(new.facility_id) then\n'],
-    -- O6 the acceptance with a password (a new account).
-    ['accept',
-     E'    ''active'', ''hid'');\n  insert into identity.staff (',
-     E'    ''active'', ''hid'');\n'
-     || E'  -- A QA outreach group''s new helper is a sealed QA account, in this transaction and before its staff record and\n'
-     || E'  -- membership refer to it; the seal on memberships then admits it at the QA group.\n'
-     || E'  if identity.sealed_qa_facility((found_link.invitation).facility_id) then\n'
-     || E'    insert into identity.sealed_qa_members (member_kind, member_id) values (''account'', new_account);\n'
-     || E'  end if;\n'
-     || E'  insert into identity.staff (']];
+     || E'   where (link.facility_id = any ((select identity.sealed_qa_ids(''facility''))::uuid[])) is not true;\n']];
   -- The comments, as this file writes them.
   registration_comment constant text := '0119, with QA item B3 (owner, 7 December 2026): the outreach registration a '
     || 'volunteer may create a Health ID from (name, sex, age, phone, the group''s name, or the Health ID already '
@@ -388,14 +333,6 @@ declare
     || 'attempt-exhausted claims; flagged as a possible duplicate), leaving out the sealed QA tenant''s groups (test '
     || 'groups, as the platform overview leaves QA out). Counts only. Identity runtime; refuses 42501 '
     || 'PLATFORM_ADMIN_REQUIRED unless the session account holds platform.admin.access (the route checks it too).';
-  invitations_comment constant text := '0123 G9q, changed by QA item B3 (owner, 7 December 2026): a QA outreach '
-    || 'group invites any address; the sealed demo invites no one (22023 OUTREACH_INVITATION_INVALID; no demo outreach '
-    || 'group can exist today, so that clause is never reached).';
-  accept_comment constant text := '0115, with QA item B3 (owner, 7 December 2026): accepts an outreach invitation by '
-    || 'its link for an address with no account yet: creates the account (the hashed password, email verified), the '
-    || 'staff record and the outreach_volunteer membership (result ready), or answers patient_login or '
-    || 'sign_in_required. At a QA outreach group the new account is a sealed QA member, written in the same '
-    || 'transaction right after it, before its staff record and membership.';
   comments text[];
   -- G11q: the function (signature, md5 of its body, body, comment), its table and its trigger as PostgreSQL prints it.
   guard_signature constant text := 'identity.outreach_health_id_claims_sealed_qa()';
@@ -436,8 +373,7 @@ $fn$;
   t integer;
   e integer;
 begin
-  comments := array[registration_comment, confirm_comment, unclaimed_comment, counts_comment, invitations_comment,
-                     accept_comment];
+  comments := array[registration_comment, confirm_comment, unclaimed_comment, counts_comment];
 
   -- 0. The applier: the owner of the confirmation (read from the catalogs by name, so an applier without access to
   -- these schemas is refused in these words), or a role that inherits from it and may SET ROLE to it (step 2 does).
@@ -499,7 +435,7 @@ begin
   begin
   lock table identity.outreach_health_id_claims in share row exclusive mode nowait;
   lock table identity.sealed_qa_members, identity.sealed_demo_members, identity.outreach_registration_health_ids,
-    identity.outreach_health_id_challenges, identity.outreach_invitations in access share mode nowait;
+    identity.outreach_health_id_challenges in access share mode nowait;
   exit;
 
   exception when lock_not_available then
@@ -507,16 +443,15 @@ begin
       raise exception using errcode = '55P03',
         message = '0221: a table this file adds a trigger to or reads (identity.outreach_health_id_claims, '
           || 'identity.sealed_qa_members, identity.sealed_demo_members, identity.outreach_registration_health_ids, '
-          || 'identity.outreach_health_id_challenges, identity.outreach_invitations) is busy, and this transaction '
-          || 'already holds an earlier '
+          || 'identity.outreach_health_id_challenges) is busy, and this transaction already holds an earlier '
           || 'migration''s locks, so it does not wait; nothing applied; run the release again at a quieter time';
     end if;
     if attempt >= 50 then
       raise exception using errcode = '55P03',
         message = '0221: a table this file adds a trigger to or reads (identity.outreach_health_id_claims, '
           || 'identity.sealed_qa_members, identity.sealed_demo_members, identity.outreach_registration_health_ids, '
-          || 'identity.outreach_health_id_challenges, identity.outreach_invitations) stayed busy for 5 seconds; '
-          || 'nothing applied; run the release again at a quieter time';
+          || 'identity.outreach_health_id_challenges) stayed busy for 5 seconds; nothing applied; run the release '
+          || 'again at a quieter time';
     end if;
     perform pg_sleep(0.1);
   end;
@@ -714,16 +649,8 @@ begin
       message = '0221: an outreach Health ID was made at a sealed QA or demo group (' || missing
         || '), so the seal was bypassed; nothing applied; ask the owner';
   end if;
-  -- And no QA group's invitation outside the owner's domain: G9q refused every one until this file.
-  if exists (select 1 from identity.outreach_invitations invitation
-              where identity.sealed_qa_facility(invitation.facility_id)
-                and not coalesce(identity.sealed_qa_recipient(invitation.invitee_email), false)) then
-    raise exception using errcode = '55000',
-      message = '0221: a QA outreach group has an invitation outside the owner''s domain, so G9q was bypassed; '
-        || 'nothing applied; ask the owner';
-  end if;
 
-  -- 2. O1-O6: each body from its live definition with its replacements, in order.
+  -- 2. O1-O4: each body from its live definition with its replacements, in order.
   for t in 1 .. array_length(targets, 1) loop
     source := pg_get_functiondef(to_regprocedure(targets[t][2]));
     for e in 1 .. array_length(edits, 1) loop
@@ -862,6 +789,6 @@ begin
       message = '0221: post-check failed: the pinned functions or identity.sealed_qa_members';
   end if;
 
-  raise notice '0221: a QA outreach group creates Health IDs as a real group does, to any email; the account and patient it creates are sealed QA in the same transaction, its duplicate flags read its own side, and the outreach counts leave QA out; a QA group invites any address and its new helpers are sealed QA logins; a claim binds a patient and an account on one side only (G11q); the sealed demo is refused.';
+  raise notice '0221: a QA outreach group creates Health IDs as a real group does, to any email; the account and patient it creates are sealed QA in the same transaction, its duplicate flags read its own side, and the outreach counts leave QA out; a claim binds a patient and an account on one side only (G11q); the sealed demo is refused.';
 end
 $qaoutreach$;
