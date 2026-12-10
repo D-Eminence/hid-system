@@ -20,6 +20,8 @@ import { contactKeyForVersion, currentContactEncryption, decryptContactValue, en
  * Identity's runtime role. Public sign-up keeps identity.public_patient_contact_already_bound (every patient).
  */
 export const OUTREACH_PHONE_TAKEN_SQL = 'select identity.outreach_phone_taken($1::uuid, $2::char(64)[]) as taken';
+/** 0058's global read (every patient, any side): the phone preflight before 0221, and while its reader is missing. */
+const PHONE_BOUND_ANY_SIDE_SQL = 'select identity.public_patient_contact_already_bound($1,$2) as bound';
 
 /** identity.outreach_health_id_registration(case) (0119). */
 interface RegistrationRow {
@@ -114,7 +116,7 @@ const MESSAGES = {
  * outreach group, or the sealed demo. The phone preflight (start and the
  * no-contact path) reads the registration's own side of the seals too
  * (OUTREACH_PHONE_TAKEN_SQL, Q4 option B), as the database's PHONE_TAKEN does;
- * deploy this after 0221 is live.
+ * while 0221's reader is missing it reads 0058's global preflight instead.
  */
 @Injectable()
 export class OutreachHealthIdService {
@@ -293,8 +295,9 @@ export class OutreachHealthIdService {
    * (sign-up's contact key and key version, its lookup HMAC, the ciphertext
    * bound to that lookup HMAC) but is kept on the claim row, not on the
    * patient: an unproven phone never locks its real owner out of sign-up.
-   * PHONE_TAKEN is answered only for a phone on a real patient (checked here
-   * in every stored form, and again by the database); a phone already on
+   * PHONE_TAKEN is answered only for a phone on a patient (not a claim) of
+   * the group's own side of the seals (checked here in every stored form, and
+   * again by the database); a phone already on
    * another unclaimed Health ID's claim is flagged possible_duplicate. The
    * claim flow moves the phone onto the patient only if it is still free.
    * The claim HMAC is keyed with the
@@ -459,10 +462,29 @@ export class OutreachHealthIdService {
       'select * from identity.outreach_health_id_open_challenge($1)', [caseId])).rows[0];
   }
 
-  /** Whether a patient on the facility's side of the seals holds any of the lookups (0221's reader, one read). */
+  /**
+   * Whether a patient on the facility's side of the seals holds any of the lookups (0221's reader, one read). While
+   * that reader does not exist (42883: this Identity deployed before 0221 is live, or after 0221 is undone), 0058's
+   * global read answers instead, as before 0221: it only refuses more. The reader runs in a savepoint, so the
+   * fallback still runs in this transaction, keeping the rate limits counted before it; any other error is raised.
+   */
   private async phoneTaken(client: PoolClient, facilityId: string, lookups: string[]): Promise<boolean> {
-    return (await client.query<{ taken: boolean }>(OUTREACH_PHONE_TAKEN_SQL, [facilityId, lookups])).rows[0]?.taken
-      === true;
+    await client.query('savepoint outreach_phone_taken');
+    let taken: boolean;
+    try {
+      taken = (await client.query<{ taken: boolean }>(OUTREACH_PHONE_TAKEN_SQL, [facilityId, lookups])).rows[0]?.taken
+        === true;
+    } catch (error) {
+      if (databaseCode(error) !== '42883') throw error;
+      await client.query('rollback to savepoint outreach_phone_taken');
+      for (const lookup of lookups) {
+        const bound = await client.query<{ bound: boolean }>(PHONE_BOUND_ANY_SIDE_SQL, ['phone', lookup]);
+        if (bound.rows[0]?.bound === true) return true;
+      }
+      return false;
+    }
+    await client.query('release savepoint outreach_phone_taken');
+    return taken;
   }
 
   /** What 0119's eligibility check refuses, answered before anything is sent. */

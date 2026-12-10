@@ -73,7 +73,8 @@
 --    started from the owner's addresses only, while outside helpers still
 --    help in them. The name rule ("QA ...") and the seal are unchanged; a real
 --    login's group is not affected.
--- O8 (Q4 option B, the owner's ruling on B2's Q3): PHONE_TAKEN per side. The
+-- O8 (Q4 option B; Q4 follows the owner's ruling on B2's Q3, still open):
+--    PHONE_TAKEN per side. The
 --    code start (0119's identity.outreach_health_id_start) and the no-contact
 --    path (O3) refuse 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN only when a patient
 --    on the group's own side of the seals holds the phone: a QA patient at a
@@ -151,9 +152,10 @@
 -- QA outreach Health ID (an ordinary 6-character one) would learn that it
 -- exists. The database can check only that 0218 is applied (step 0); the
 -- release note states the identity-api condition. With O8, the identity-api
--- of this pull request (its phone preflight calls
--- identity.outreach_phone_taken) is deployed after this file is live; an
--- older one keeps 0058's global preflight, which only refuses more.
+-- of this pull request asks identity.outreach_phone_taken for its phone
+-- preflight and, while that function is missing (42883: before this file is
+-- live, or after an undo), reads 0058's global preflight instead, as an older
+-- identity-api does; that only refuses more, so either deploy order works.
 --
 -- Undo (not in the ledger; by hand, only if the owner signs it), in one
 -- transaction: LOCK TABLE identity.outreach_health_id_claims IN ACCESS
@@ -163,8 +165,8 @@
 -- post-check's reverse replacement gives exactly the pinned before md5s) and
 -- their comments back as 0119 and 0120 wrote them (O5, O6 and G8q had none);
 -- put O8's code start back the same way, and drop
--- identity.outreach_phone_taken once an identity-api that does not call it
--- is deployed; keep
+-- identity.outreach_phone_taken (this pull request's identity-api then reads
+-- 0058's global preflight again); keep
 -- O4 (reverting it would count the QA Health IDs made meanwhile). Accounts
 -- and patients sealed meanwhile stay sealed QA (membership is permanent);
 -- QA groups are refused again, and a new helper at a QA group again fails at
@@ -468,14 +470,14 @@ declare
     || 'membership is written, and must be named "QA ..." (22023 OUTREACH_ORGANISER_SIGNUP_INVALID); only a QA login '
     || 'whose email is at the owner''s domain may start one (42501 SEALED_QA_ORGANISER_REFUSED), so an outside helper '
     || 'made a QA login by a QA group''s invitation starts none. A real login''s group is not affected.';
-  start_comment constant text := '0119, with QA item B3 (owner, 7 December 2026; Q4 option B): a new email code for '
-    || 'creating a Health ID from an outreach registration (the volunteer''s session). Answers the same for any email '
-    || '(an email already in use is refused only at confirmation, after the proof); refuses the registration''s phone '
-    || 'already on a Health ID of the group''s own side (a QA patient''s at a QA group, any other''s at a real group; '
-    || '23505 OUTREACH_HEALTH_ID_PHONE_TAKEN, never whose), more than 3 codes for the registration in 24 hours (P0001 '
-    || 'OUTREACH_HEALTH_ID_TOO_MANY_CODES, detail daily) or one within 60 seconds (detail cooldown:<seconds>), a request '
-    || 'id already used (55000 OUTREACH_HEALTH_ID_REQUEST_USED), and every refusal of '
-    || 'identity.outreach_health_id_registration. One audit row (counts only).';
+  start_comment constant text := '0119, with QA item B3 (owner, 7 December 2026) and its phone rule, Q4 option B: a '
+    || 'new email code for creating a Health ID from an outreach registration (the volunteer''s session). Answers the '
+    || 'same for any email (an email already in use is refused only at confirmation, after the proof); refuses the '
+    || 'registration''s phone already on a Health ID of the group''s own side (a QA patient''s at a QA group, any '
+    || 'other''s at a real group; 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN, never whose), more than 3 codes for the '
+    || 'registration in 24 hours (P0001 OUTREACH_HEALTH_ID_TOO_MANY_CODES, detail daily) or one within 60 seconds '
+    || '(detail cooldown:<seconds>), a request id already used (55000 OUTREACH_HEALTH_ID_REQUEST_USED), and every '
+    || 'refusal of identity.outreach_health_id_registration. One audit row (counts only).';
   comments text[];
   -- O8: identity.outreach_phone_taken (signature, md5 of its body, body, comment, settings).
   reader_signature constant text := 'identity.outreach_phone_taken(uuid,character[])';
@@ -496,13 +498,13 @@ begin
                     and identity.sealed_qa_patient(patient.id) = identity.sealed_qa_facility(requested_facility_id));
 end
 $fn$;
-  reader_comment constant text := 'QA item B3 (owner, 7 December 2026; Q4 option B): whether a patient on the given '
-    || 'facility''s side of the seals (a QA patient at a QA facility, any other patient elsewhere) holds any of the '
-    || 'given phone lookups (each stored form). Identity''s outreach phone preflight, as the system actor only (42501 '
-    || 'PATIENT_ENROLLMENT_DENIED otherwise, as identity.public_patient_contact_already_bound); EXECUTE for the '
-    || 'Identity runtime only. Public sign-up keeps the global read.';
+  reader_comment constant text := 'QA item B3 (owner, 7 December 2026), its phone rule, Q4 option B: whether a '
+    || 'patient on the given facility''s side of the seals (a QA patient at a QA facility, any other patient '
+    || 'elsewhere) holds any of the given phone lookups (each stored form). Identity''s outreach phone preflight, as the '
+    || 'system actor only (42501 PATIENT_ENROLLMENT_DENIED otherwise, as identity.public_patient_contact_already_bound); '
+    || 'EXECUTE for the Identity runtime only. Public sign-up keeps the global read.';
   reader_settings constant text := 'plpgsql|s|true|search_path=pg_catalog, pg_temp|';
-  reader_acl text;
+  reader_acl aclitem[];
   -- G11q: the function (signature, md5 of its body, body, comment), its table and its trigger as PostgreSQL prints it.
   guard_signature constant text := 'identity.outreach_health_id_claims_sealed_qa()';
   guard_md5 constant text := 'bb93b38eccffa9325e32f1492ce98f45';
@@ -600,10 +602,12 @@ begin
   if missing is not null then
     raise exception using errcode = '42501', message = '0221: ' || missing;
   end if;
-  -- O8's reader: EXECUTE for its owner and the Identity runtime (only when that role exists).
-  reader_acl := format('{%s=X/%1$s', pg_get_userbyid(owner_oid))
-    || case when exists (select 1 from pg_roles role_row where role_row.rolname = 'hid_identity_runtime')
-            then format(',hid_identity_runtime=X/%s', pg_get_userbyid(owner_oid)) else '' end || '}';
+  -- O8's reader: EXECUTE for its owner and the Identity runtime (only when that role exists), as aclitems (their text
+  -- form quotes some role names).
+  reader_acl := array[makeaclitem(owner_oid, owner_oid, 'EXECUTE', false)]
+    || case when to_regrole('hid_identity_runtime') is not null
+            then array[makeaclitem(to_regrole('hid_identity_runtime'), owner_oid, 'EXECUTE', false)]
+            else array[]::aclitem[] end;
 
   loop
   attempt := attempt + 1;
@@ -692,7 +696,7 @@ begin
       and exists (select 1 from pg_proc proc
                     join pg_language language_row on language_row.oid = proc.prolang
                    where proc.oid = to_regprocedure(reader_signature)
-                     and proc.proowner = owner_oid and proc.proacl::text = reader_acl
+                     and proc.proowner = owner_oid and proc.proacl = reader_acl
                      and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
                          || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = reader_settings
                      and proc.prosrc = reader_body and md5(proc.prosrc) = reader_md5
@@ -961,7 +965,7 @@ begin
   if not exists (select 1 from pg_proc proc
                    join pg_language language_row on language_row.oid = proc.prolang
                   where proc.oid = to_regprocedure(reader_signature)
-                    and proc.proowner = owner_oid and proc.proacl::text = reader_acl
+                    and proc.proowner = owner_oid and proc.proacl = reader_acl
                     and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
                         || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = reader_settings
                     and proc.prosrc = reader_body and md5(proc.prosrc) = reader_md5

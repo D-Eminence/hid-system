@@ -23,9 +23,9 @@
 --      (0221 taken away and applied again in a savepoint): exactly the
 --      header's list;
 --   3. 0221 taken away for this transaction (G11q's trigger and function
---      dropped, the eight bodies back to their before-md5s by the reverse
---      replacement, identity.outreach_phone_taken dropped
---      replacement, their comments back): half states and every
+--      dropped, identity.outreach_phone_taken dropped, the eight bodies back
+--      to their before-md5s by the reverse replacement, their comments
+--      back): half states and every
 --      precondition (markers, 0218 missing, each body, each pinned function,
 --      SECURITY DEFINER, search_path, volatility, EXECUTE for PUBLIC, with
 --      grant option or for one runtime only, the members table, the claims'
@@ -54,8 +54,9 @@
 --      (global), PHONE_TAKEN per side (Q4 option B, O8: the other side's
 --      patient's phone is not taken, the own side's is; and
 --      identity.outreach_phone_taken run word for word as identity-api runs
---      it, as the system actor only) (
---      Q4 option A), G11q (SEALED_QA_BOUNDARY both ways, a moved claim; the
+--      it, as the system actor only, a null facility refused; a demo
+--      patient's phone taken at a real group, not at a QA group), G11q
+--      (SEALED_QA_BOUNDARY both ways, a moved claim; the
 --      same side and no account pass), an existing login accepting across
 --      sides (SEALED_QA_MEMBERSHIP_REFUSED), and the seal's order and
 --      transaction (suite-only triggers on the link: the members are written
@@ -1693,14 +1694,31 @@ select pg_temp.expect('6dc identity.outreach_phone_taken: at the QA group a QA p
   || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100099', '+2348022100098'])
   || ' | '
   || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100099', '+2348022100010']));
-select pg_temp.expect('6dd identity.outreach_phone_taken refuses a session other than the system actor, no lookup, five lookups and one not a lookup (42501)',
+select pg_temp.expect('6dd identity.outreach_phone_taken refuses a session other than the system actor, no lookup, five lookups, one not a lookup and no facility (42501)',
   '42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED | '
-  || '42501 PATIENT_ENROLLMENT_DENIED',
+  || '42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED',
   pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100010'], 'synthetic:qaout-4')
   || ' | ' || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array[]::text[]) || ' | '
   || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'),
        array['+2348022100091', '+2348022100092', '+2348022100093', '+2348022100094', '+2348022100010']) || ' | '
-  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array[repeat('g', 64)]));
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array[repeat('g', 64)]) || ' | '
+  || pg_temp.phone_taken(null, array['+2348022100010']));
+-- 6de. A demo patient's phone counts at a real group, as before 0221, and not at a QA group: RN's phone moved to DN
+-- (owner SQL; undone), then the real group's and the QA group's registrations with it, and the reader.
+savepoint s6de;
+update identity.patients set phone_lookup_hmac = null, phone_e164_ciphertext = null where id = pg_temp.uid('e2210400', 1);
+update identity.patients set phone_lookup_hmac = pg_temp.phone_lookup('+2348022100010'),
+       phone_e164_ciphertext = decode(repeat('cd', 40), 'hex'), contact_key_version = 'contact-v1'
+ where id = pg_temp.uid('e2210400', 2);
+select pg_temp.start(32, 'rabi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(32) || ' | '
+       || pg_temp.start(10, 'qobi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(10) as demo_phone \gset
+select pg_temp.expect('6de a demo patient''s phone: taken at the real group (start and no-contact), not at the QA group; the reader the same',
+  '23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | '
+  || pg_temp.uid('e2210900', 10)::text || ' | ' || pg_temp.hid_of(10) || '/false | true | false',
+  :'demo_phone' || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100010']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'QG'), array['+2348022100010']));
+rollback to savepoint s6de;
 -- 6e. G11q on the claims (owner SQL standing in for the claim, not built yet; undone). A real group's live claim
 -- (registration 22, kept for 7) and the QA group's (registration 2).
 select pg_temp.unclaimed(22) as unclaimed_22 \gset

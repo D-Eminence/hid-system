@@ -4971,8 +4971,9 @@ with sign-up's lookup HMAC (no phone is stored; the registration's phone is only
 Health IDs at start, on the group's own side of the seals: since 0221 Identity's preflight asks
 `identity.outreach_phone_taken(facility, lookups)` with the registration's facility and the lookup of every
 stored form of the phone, as the system actor, where it asked 0058's global
-`identity.public_patient_contact_already_bound`, which public sign-up keeps; this Identity is deployed after
-0221 is live); the database keeps only a
+`identity.public_patient_contact_already_bound`, which public sign-up keeps; while that function is missing
+(this Identity deployed before 0221 is live, or 0221 undone) it asks the global read again, which only refuses
+more); the database keeps only a
 keyed verifier of the code. The patient's assurance is `CONTACT_VERIFIED` with source `hid-public-signup`
 (reference `outreach-health-id:<challenge>`), so NIN verification can follow later. The code
 email is `POST notification-api /notifications/otp` with purpose `OUTREACH_HEALTH_ID_VERIFY` (email only,
@@ -5029,8 +5030,8 @@ is kept (encrypted, with its lookup HMAC and key version) on the Health ID's cla
 `identity.outreach_health_id_claims`. Public sign-up and 0119 never see these unclaimed phones, so the
 number's real owner can still sign up with it; 0120 reads them only to flag a duplicate (below). `OUTREACH_HEALTH_ID_PHONE_TAKEN` is answered only when
 the phone (in any stored form) is on a **patient** (not a claim) of the group's own side of the seals: at a
-sealed QA group a QA patient, at a real group any patient but a QA one (0221, Q4 option B, the owner's ruling
-on B2's Q3; Identity's preflight reads the same side, §49.4). The unique index on patients' phones stays
+sealed QA group a QA patient, at a real group any patient but a QA one (0221, Q4 option B; Q4 follows the
+owner's ruling on B2's Q3, still open; Identity's preflight reads the same side, §49.4). The unique index on patients' phones stays
 global, so the claim (50.4) still moves the phone onto its patient only if no patient of any side holds it.
 When it is already on another unclaimed Health
 ID's live claim (not expired, not out of attempts, not invalidated), the new one is still created and

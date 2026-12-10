@@ -58,6 +58,7 @@ describe('OutreachHealthIdService (0119)', () => {
   let confirmResult: (parameters: unknown[]) => unknown;
   let createResult: (parameters: unknown[]) => unknown;
   let rateBlocked: boolean;
+  let phoneReaderError: Error | undefined;
   const blockedBuckets = new Set<string>();
   const queries: { sql: string; parameters: unknown[]; system: boolean }[] = [];
   const notification = { deliverOutreachHealthIdCode: jest.fn() };
@@ -81,6 +82,7 @@ describe('OutreachHealthIdService (0119)', () => {
           return { rows: [{ bound: bound[`${parameters[0]}:${parameters[1]}`] === true }] };
         }
         if (sql.includes('outreach_phone_taken(')) {
+          if (phoneReaderError) throw phoneReaderError;
           // A phone held on any side ('phone:<lookup>'), or only on one facility's side ('<facility>:phone:<lookup>').
           return { rows: [{ taken: (parameters[1] as string[]).some((lookup) => bound[`phone:${lookup}`] === true
             || bound[`${String(parameters[0])}:phone:${lookup}`] === true) }] };
@@ -122,6 +124,7 @@ describe('OutreachHealthIdService (0119)', () => {
     open = undefined;
     bound = {};
     rateBlocked = false;
+    phoneReaderError = undefined;
     startResult = () => ({ challenge_id: queries.find((q) => q.sql.includes('outreach_health_id_start('))?.parameters[1],
       expires_at: new Date(OPEN_UNTIL) });
     confirmResult = () => ({ outcome: 'created', hid_code: 'HID-AB2CD3', patient_id: 'p' });
@@ -259,17 +262,58 @@ describe('OutreachHealthIdService (0119)', () => {
 
     it('asks for the registration\'s facility: a phone held only on the other side of the seals is let through',
       async () => {
-        // The fake database answers taken for one facility's side only, as 0221's reader does.
-        const otherSide = '10000000-0000-4000-8000-00000000000b';
-        bound = { [`${otherSide}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        // The fake database answers taken for one facility's side only, as 0221's reader does. The registration's
+        // facility differs from the session's here (0119 answers only at the session's facility, so they are the
+        // same at runtime), which pins where the argument comes from.
+        const registrationFacility = '10000000-0000-4000-8000-00000000000c';
+        registration.facility_id = registrationFacility;
+        bound = { [`${facilityId}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
         await expect(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context))
           .resolves.toMatchObject({ channel: 'email' });
-        expect(queries.find((q) => q.sql.includes('outreach_phone_taken('))!.parameters[0]).toBe(facilityId);
-        bound = { [`${facilityId}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        expect(queries.find((q) => q.sql.includes('outreach_phone_taken('))!.parameters[0]).toBe(registrationFacility);
+        bound = { [`${registrationFacility}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
         expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
           .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409,
             message: 'This phone number already has a Health ID. Ask them to sign in with it.' });
       });
+
+    it('falls back to 0058\'s global read, in the same transaction, while 0221\'s reader is missing (42883)',
+      async () => {
+        // Identity deployed before 0221 is live, or after 0221 is undone: the read every stored form answered before
+        // 0221 (any side), which only refuses more.
+        phoneReaderError = pgError('function identity.outreach_phone_taken(uuid, character[]) does not exist', '42883');
+        await expect(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context))
+          .resolves.toMatchObject({ channel: 'email' });
+        const system = queries.filter((q) => q.system).map((q) => q.sql);
+        const reader = system.findIndex((sql) => sql.includes('outreach_phone_taken('));
+        expect(system.slice(reader - 1, reader + 4)).toEqual(['savepoint outreach_phone_taken', OUTREACH_PHONE_TAKEN_SQL,
+          'rollback to savepoint outreach_phone_taken',
+          'select identity.public_patient_contact_already_bound($1,$2) as bound',
+          'select identity.public_patient_contact_already_bound($1,$2) as bound']);
+        expect(queries.filter((q) => q.sql.includes('public_patient_contact_already_bound')).map((q) => q.parameters))
+          .toEqual([['phone', createContactLookupHmac('phone', '+2348012345678')],
+            ['phone', createContactLookupHmac('phone', '+23408012345678')]]);
+        // A phone on a patient of any side is then taken, as before 0221.
+        queries.length = 0;
+        bound = { [`phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
+          .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409 });
+        expect(queries.some((q) => q.sql.includes('outreach_health_id_start('))).toBe(false);
+      });
+
+    it('reads the phone in a savepoint it releases, and raises any other error of 0221\'s reader', async () => {
+      await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
+      const system = queries.filter((q) => q.system).map((q) => q.sql);
+      const reader = system.findIndex((sql) => sql.includes('outreach_phone_taken('));
+      expect(system.slice(reader - 1, reader + 2)).toEqual(['savepoint outreach_phone_taken', OUTREACH_PHONE_TAKEN_SQL,
+        'release savepoint outreach_phone_taken']);
+      queries.length = 0;
+      phoneReaderError = pgError('PATIENT_ENROLLMENT_DENIED', '42501');
+      await expect(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context))
+        .rejects.toMatchObject({ code: '42501' });
+      expect(queries.some((q) => q.sql.includes('public_patient_contact_already_bound'))).toBe(false);
+      expect(queries.some((q) => q.sql.includes('outreach_health_id_start('))).toBe(false);
+    });
 
     it('answers 429 with a retry time when the volunteer or recipient window is spent', async () => {
       rateBlocked = true;
@@ -573,6 +617,23 @@ describe('OutreachHealthIdService (0119)', () => {
         expect(reads[0]!.parameters).toEqual([facilityId, [createContactLookupHmac('phone', '+2348012345678'),
           createContactLookupHmac('phone', '+23408012345678')]]);
         expect(queries.some((q) => q.sql.includes('public_patient_contact_already_bound'))).toBe(false);
+      });
+
+    it('asks for the registration\'s facility, and falls back to 0058\'s global read while 0221\'s reader is missing',
+      async () => {
+        const registrationFacility = '10000000-0000-4000-8000-00000000000c';
+        registration.facility_id = registrationFacility;
+        bound = { [`${facilityId}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        await expect(service().createUnclaimed({ caseId }, context)).resolves.toMatchObject({ healthId: 'HID-AB2CD3' });
+        expect(queries.find((q) => q.sql.includes('outreach_phone_taken('))!.parameters[0]).toBe(registrationFacility);
+        queries.length = 0;
+        phoneReaderError = pgError('function identity.outreach_phone_taken(uuid, character[]) does not exist', '42883');
+        bound = { [`phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        expect(await refusal(service().createUnclaimed({ caseId }, context)))
+          .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409 });
+        expect(queries.filter((q) => q.system).map((q) => q.sql)).toEqual(expect.arrayContaining([
+          'savepoint outreach_phone_taken', 'rollback to savepoint outreach_phone_taken']));
+        expect(queries.some((q) => q.sql.includes('outreach_health_id_create_unclaimed('))).toBe(false);
       });
 
     it('draws another Health ID, or another claim code, on a unique clash', async () => {
