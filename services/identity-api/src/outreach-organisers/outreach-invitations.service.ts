@@ -103,7 +103,15 @@ export function invitationResultProblem(result: string | undefined): DomainProbl
   }
 }
 
-/** The refusal codes 0115's invitation commands raise, in plain English. */
+/**
+ * QA item B3: 0123's seal on memberships (G2q) refuses a login on the other side of the sealed QA tenant: a QA
+ * login joining a real outreach group, or another login joining a QA one. Both accept routes meet it (409, as
+ * staff invitations answer it), never the organiser's 403.
+ */
+export const SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE = "This login can't join this outreach group. Test logins work only "
+  + "in test groups, and other logins can't join a test group.";
+
+/** The refusal codes 0115's invitation commands raise (and 0123's seal on memberships), in plain English. */
 export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () => DomainProblem]> = [
   ['OUTREACH_ORGANISER_PERMISSION_DENIED', organiserRequired],
   ['OUTREACH_ORGANISER_ACCOUNT_REQUIRED', () => new DomainProblem(401, 'OUTREACH_ORGANISER_ACCOUNT_REQUIRED',
@@ -119,6 +127,8 @@ export const OUTREACH_INVITATION_REFUSALS: ReadonlyArray<readonly [string, () =>
   ['OUTREACH_GROUP_ROLE_INVALID', () => new DomainProblem(409, 'OUTREACH_GROUP_ROLE_INVALID',
     'An outreach group can only have organisers and helpers, never clinical roles.')],
   ['OUTREACH_ORGANISER_SIGNUP_DENIED', unavailable],
+  ['SEALED_QA_MEMBERSHIP_REFUSED', () => new DomainProblem(409, 'SEALED_QA_MEMBERSHIP_REFUSED',
+    SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE)],
 ];
 
 /** The database's command refusals in plain English. */
