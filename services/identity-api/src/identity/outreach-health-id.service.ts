@@ -13,6 +13,14 @@ import { generateOutreachClaimCode, OUTREACH_CLAIM_KEY_VERSION, outreachClaimCod
 import { contactKeyForVersion, currentContactEncryption, decryptContactValue, encryptContactValue,
   encryptLookupBoundPhone, otpHmacKey } from './patient-contact-crypto';
 
+/**
+ * QA item B3 (0221, Q4 option B): whether a patient on the registration facility's side of the seals holds any of
+ * the phone's stored forms (a QA patient at a QA group, any other patient elsewhere), as the system actor.
+ * services/ehr-api/test/database/qa-outreach-external-email-migration.integration.sql runs it word for word as
+ * Identity's runtime role. Public sign-up keeps identity.public_patient_contact_already_bound (every patient).
+ */
+export const OUTREACH_PHONE_TAKEN_SQL = 'select identity.outreach_phone_taken($1::uuid, $2::char(64)[]) as taken';
+
 /** identity.outreach_health_id_registration(case) (0119). */
 interface RegistrationRow {
   registration_case_id: string;
@@ -101,9 +109,12 @@ const MESSAGES = {
  * QA item B3 (0221): a QA outreach group creates Health IDs as a real group
  * does, and the code goes to any address the person gives. The database seals
  * what a QA group creates (the account and the patient, in the same
- * transaction) and reads its duplicate flags on the group's own side; nothing
- * here changes. 403 OUTREACH_HEALTH_ID_NOT_AVAILABLE now means a facility that
- * is not an outreach group, or the sealed demo.
+ * transaction) and reads its duplicate flags on the group's own side. 403
+ * OUTREACH_HEALTH_ID_NOT_AVAILABLE now means a facility that is not an
+ * outreach group, or the sealed demo. The phone preflight (start and the
+ * no-contact path) reads the registration's own side of the seals too
+ * (OUTREACH_PHONE_TAKEN_SQL, Q4 option B), as the database's PHONE_TAKEN does;
+ * deploy this after 0221 is live.
  */
 @Injectable()
 export class OutreachHealthIdService {
@@ -157,8 +168,8 @@ export class OutreachHealthIdService {
         'select identity.patient_contact_lookup_ready() as ready')).rows[0]?.ready === true;
       // No email check here: start answers the same for any email (0119); confirm
       // refuses a taken one only after the person proves it.
-      // Every form a patient's phone may be stored in (a legacy +2340... too).
-      const phoneBound = phone ? await this.contactBound(client, 'phone',
+      // Every form a patient's phone may be stored in (a legacy +2340... too), on the group's own side of the seals.
+      const phoneBound = phone ? await this.phoneTaken(client, registration.facility_id,
         patientPhoneStoredForms(phone).map((form) => createContactLookupHmac('phone', form))) : false;
       return { limited: volunteerWindowLimited || recipientLimited, volunteerDayLimited, ready, phoneBound };
     });
@@ -319,8 +330,8 @@ export class OutreachHealthIdService {
         retryAfterSeconds: null,
         ready: (await client.query<{ ready: boolean }>(
           'select identity.patient_contact_lookup_ready() as ready')).rows[0]?.ready === true,
-        // Every form a patient's phone may be stored in (a legacy +2340... too).
-        phoneBound: await this.contactBound(client, 'phone',
+        // Every form a patient's phone may be stored in (a legacy +2340... too), on the group's own side of the seals.
+        phoneBound: await this.phoneTaken(client, registration.facility_id,
           patientPhoneStoredForms(phone).map((form) => createContactLookupHmac('phone', form))),
       };
     });
@@ -448,13 +459,10 @@ export class OutreachHealthIdService {
       'select * from identity.outreach_health_id_open_challenge($1)', [caseId])).rows[0];
   }
 
-  private async contactBound(client: PoolClient, channel: 'email' | 'phone', lookups: string[]): Promise<boolean> {
-    for (const lookup of lookups) {
-      const bound = await client.query<{ bound: boolean }>(
-        'select identity.public_patient_contact_already_bound($1,$2) as bound', [channel, lookup]);
-      if (bound.rows[0]?.bound === true) return true;
-    }
-    return false;
+  /** Whether a patient on the facility's side of the seals holds any of the lookups (0221's reader, one read). */
+  private async phoneTaken(client: PoolClient, facilityId: string, lookups: string[]): Promise<boolean> {
+    return (await client.query<{ taken: boolean }>(OUTREACH_PHONE_TAKEN_SQL, [facilityId, lookups])).rows[0]?.taken
+      === true;
   }
 
   /** What 0119's eligibility check refuses, answered before anything is sent. */

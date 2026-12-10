@@ -1,6 +1,8 @@
 jest.mock('jose', () => ({ createRemoteJWKSet: jest.fn(), jwtVerify: jest.fn() }));
 
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { NotificationOtpClient } from '../auth/notification-otp.client';
 import type { WorkloadAuthService } from '../auth/workload-auth.service';
 import { DomainProblem } from '../common/problem';
@@ -12,7 +14,7 @@ import type { HidCodeGenerator } from './hid-code-generator.service';
 import { OUTREACH_CLAIM_CODE_ALPHABET, OUTREACH_CLAIM_KEY_VERSION, generateOutreachClaimCode,
   outreachClaimCodeHmac } from './outreach-claim-code';
 import { OutreachHealthIdController } from './outreach-health-id.controller';
-import { emailHint, OutreachHealthIdService } from './outreach-health-id.service';
+import { emailHint, OUTREACH_PHONE_TAKEN_SQL, OutreachHealthIdService } from './outreach-health-id.service';
 import { PatientProfileCrypto } from '../patient-profile/patient-profile-crypto';
 import { contactKeyForVersion, currentContactEncryption, decryptContactValue,
   encryptContactValue } from './patient-contact-crypto';
@@ -77,6 +79,11 @@ describe('OutreachHealthIdService (0119)', () => {
         if (sql.includes('patient_contact_lookup_ready')) return { rows: [{ ready: true }] };
         if (sql.includes('public_patient_contact_already_bound')) {
           return { rows: [{ bound: bound[`${parameters[0]}:${parameters[1]}`] === true }] };
+        }
+        if (sql.includes('outreach_phone_taken(')) {
+          // A phone held on any side ('phone:<lookup>'), or only on one facility's side ('<facility>:phone:<lookup>').
+          return { rows: [{ taken: (parameters[1] as string[]).some((lookup) => bound[`phone:${lookup}`] === true
+            || bound[`${String(parameters[0])}:phone:${lookup}`] === true) }] };
         }
         if (sql.includes('from auth.otp_rate_limits')) {
           const blocked = rateBlocked || blockedBuckets.has(String(parameters[1]));
@@ -183,7 +190,7 @@ describe('OutreachHealthIdService (0119)', () => {
       await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
       const call = queries.find((q) => q.sql.includes('outreach_health_id_start('))!;
       expect(call.parameters[5]).toBeNull();
-      expect(queries.some((q) => q.sql.includes('already_bound') && q.parameters[0] === 'phone')).toBe(false);
+      expect(queries.some((q) => q.sql.includes('outreach_phone_taken') || q.sql.includes('already_bound'))).toBe(false);
     });
 
     it('answers SMS 503 and a bad email 422 before reading anything', async () => {
@@ -238,6 +245,31 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
         .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409 });
     });
+
+    it('reads the phone on the group\'s own side of the seals in one read, with every stored form (QA item B3, Q4 option B)',
+      async () => {
+        await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
+        const reads = queries.filter((q) => q.sql.includes('outreach_phone_taken('));
+        expect(reads).toHaveLength(1);
+        expect(reads[0]).toMatchObject({ sql: OUTREACH_PHONE_TAKEN_SQL, system: true });
+        expect(reads[0]!.parameters).toEqual([facilityId, [createContactLookupHmac('phone', '+2348012345678'),
+          createContactLookupHmac('phone', '+23408012345678')]]);
+        expect(queries.some((q) => q.sql.includes('public_patient_contact_already_bound'))).toBe(false);
+      });
+
+    it('asks for the registration\'s facility: a phone held only on the other side of the seals is let through',
+      async () => {
+        // The fake database answers taken for one facility's side only, as 0221's reader does.
+        const otherSide = '10000000-0000-4000-8000-00000000000b';
+        bound = { [`${otherSide}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        await expect(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context))
+          .resolves.toMatchObject({ channel: 'email' });
+        expect(queries.find((q) => q.sql.includes('outreach_phone_taken('))!.parameters[0]).toBe(facilityId);
+        bound = { [`${facilityId}:phone:${createContactLookupHmac('phone', '+23408012345678')}`]: true };
+        expect(await refusal(service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context)))
+          .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409,
+            message: 'This phone number already has a Health ID. Ask them to sign in with it.' });
+      });
 
     it('answers 429 with a retry time when the volunteer or recipient window is spent', async () => {
       rateBlocked = true;
@@ -480,8 +512,8 @@ describe('OutreachHealthIdService (0119)', () => {
       registration.phone = null;
       await service().createUnclaimed({ caseId }, context);
       expect(createCall().parameters.slice(2, 5)).toEqual([null, null, null]);
-      expect(queries.some((q) => q.sql.includes('already_bound') || q.sql.includes('patient_contact_lookup_ready')))
-        .toBe(false);
+      expect(queries.some((q) => q.sql.includes('outreach_phone_taken') || q.sql.includes('already_bound')
+        || q.sql.includes('patient_contact_lookup_ready'))).toBe(false);
     });
 
     it('counts each creation in the volunteer\'s hourly window (30), keyed by an HMAC of the account', async () => {
@@ -491,7 +523,7 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(counted.parameters[1]).toMatch(/^[0-9a-f]{64}$/);
       expect(counted.parameters[1]).not.toBe(actor.accountId);
       expect(counted.parameters[5]).toBe(3600);
-      expect(queries.indexOf(counted)).toBeLessThan(queries.findIndex((q) => q.sql.includes('already_bound')));
+      expect(queries.indexOf(counted)).toBeLessThan(queries.findIndex((q) => q.sql.includes('outreach_phone_taken')));
     });
 
     it('answers 429 OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS with retryAfterSeconds, before the phone check', async () => {
@@ -506,7 +538,7 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(limited.extensions?.retryAfterSeconds).toEqual(expect.any(Number));
       expect(Number(limited.extensions?.retryAfterSeconds)).toBeGreaterThan(0);
       expect(Number(limited.extensions?.retryAfterSeconds)).toBeLessThanOrEqual(60);
-      expect(queries.some((q) => q.sql.includes('already_bound'))).toBe(false);
+      expect(queries.some((q) => q.sql.includes('outreach_phone_taken'))).toBe(false);
       expect(queries.some((q) => q.sql.includes('outreach_health_id_create_unclaimed('))).toBe(false);
     });
 
@@ -531,6 +563,17 @@ describe('OutreachHealthIdService (0119)', () => {
         .toMatchObject({ code: 'OUTREACH_HEALTH_ID_PHONE_TAKEN', status: 409 });
       expect(queries.some((q) => q.sql.includes('outreach_health_id_create_unclaimed('))).toBe(false);
     });
+
+    it('reads the phone on the group\'s own side of the seals, with every stored form, never the global read (Q4 option B)',
+      async () => {
+        await service().createUnclaimed({ caseId }, context);
+        const reads = queries.filter((q) => q.sql.includes('outreach_phone_taken('));
+        expect(reads).toHaveLength(1);
+        expect(reads[0]).toMatchObject({ sql: OUTREACH_PHONE_TAKEN_SQL, system: true });
+        expect(reads[0]!.parameters).toEqual([facilityId, [createContactLookupHmac('phone', '+2348012345678'),
+          createContactLookupHmac('phone', '+23408012345678')]]);
+        expect(queries.some((q) => q.sql.includes('public_patient_contact_already_bound'))).toBe(false);
+      });
 
     it('draws another Health ID, or another claim code, on a unique clash', async () => {
       hidCodes.generate.mockReturnValueOnce('HID-TAKEN2').mockReturnValueOnce('HID-FREE34').mockReturnValue('HID-FREE56');
@@ -645,5 +688,19 @@ describe('OutreachHealthIdController (0119)', () => {
     workloadAuth.authenticateOutreach.mockRejectedValueOnce(new DomainProblem(401, 'WORKLOAD_AUTHENTICATION_REQUIRED', 'x'));
     await expect(subject.confirm({ caseId, code: '1' }, request(['outreach.registration.write'])))
       .rejects.toMatchObject({ code: 'WORKLOAD_AUTHENTICATION_REQUIRED' });
+  });
+});
+
+describe('OutreachHealthIdService phone read (QA item B3, 0221)', () => {
+  it('sends the statement the database suite runs word for word', () => {
+    // qa-outreach-external-email-migration.integration.sql runs identity.outreach_phone_taken as Identity's runtime
+    // role and the system actor, with patients of each side: it must keep testing what the code sends.
+    const suite = readFileSync(join(__dirname,
+      '../../../ehr-api/test/database/qa-outreach-external-email-migration.integration.sql'), 'utf8');
+    const body = /create function pg_temp\.outreach_phone_taken_sql\([\s\S]*?as \$\$([\s\S]*?)\$\$/.exec(suite)?.[1]
+      ?? 'pg_temp.outreach_phone_taken_sql is missing';
+    const words = (text: string) => text.replace(/\s+/g, ' ').trim();
+    expect(words(body)).toBe(words(OUTREACH_PHONE_TAKEN_SQL));
+    expect(OUTREACH_PHONE_TAKEN_SQL).toBe('select identity.outreach_phone_taken($1::uuid, $2::char(64)[]) as taken');
   });
 });
