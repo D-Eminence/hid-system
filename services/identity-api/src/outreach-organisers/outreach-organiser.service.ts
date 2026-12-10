@@ -87,8 +87,14 @@ function codeHmac(key: Buffer, signupId: string, code: string): string {
 }
 
 /**
- * The refusal codes 0115's sign-up commands raise, in plain English. A test
- * compares this list with the migration's raise messages.
+ * QA item B3 (0221, the coordinator's Q2 option (b)): G8q lets a sealed QA login start a QA outreach group only when
+ * its email is at the owner's domain, so an outside helper made a QA login by a QA group's invitation starts none.
+ */
+export const SEALED_QA_ORGANISER_REFUSED_MESSAGE = "Test groups can be started only from Health ID's own test addresses.";
+
+/**
+ * The refusal codes 0115's sign-up commands raise (and 0221's G8q rule), in plain English. A test
+ * compares this list with the migrations' raise messages.
  */
 export const OUTREACH_SIGNUP_REFUSALS: ReadonlyArray<readonly [string, () => DomainProblem]> = [
   ['OUTREACH_ORGANISER_EMAIL_REGISTERED', emailAlreadyRegistered],
@@ -110,6 +116,8 @@ export const OUTREACH_SIGNUP_REFUSALS: ReadonlyArray<readonly [string, () => Dom
     'An outreach group can only have organisers and helpers, never clinical roles.')],
   ['OUTREACH_ORGANISER_SUSPENDED', () => new DomainProblem(423, 'OUTREACH_ORGANISER_SUSPENDED',
     'This outreach group has been paused by Health ID. Contact Health ID support.')],
+  ['SEALED_QA_ORGANISER_REFUSED', () => new DomainProblem(409, 'SEALED_QA_ORGANISER_REFUSED',
+    SEALED_QA_ORGANISER_REFUSED_MESSAGE)],
 ];
 
 /**
