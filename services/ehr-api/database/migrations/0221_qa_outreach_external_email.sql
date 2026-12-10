@@ -43,8 +43,7 @@
 --    claim of a QA patient at a QA group, of any other patient at a real one;
 --    no phone, the same name and sex: QA patients at a QA group, every patient
 --    but a QA one at a real group, a demo patient counting as before); the
---    audit row adds sealedQa: true. PHONE_TAKEN reads the group's own side
---    (O8).
+--    audit row adds sealedQa: true. PHONE_TAKEN stays global (Q4 option A).
 -- O4 identity.outreach_health_id_counts (0120's body): links at a sealed QA
 --    facility are not counted (as the platform overview leaves QA out), every
 --    column included.
@@ -73,18 +72,6 @@
 --    started from the owner's addresses only, while outside helpers still
 --    help in them. The name rule ("QA ...") and the seal are unchanged; a real
 --    login's group is not affected.
--- O8 (Q4 option B; Q4 follows the owner's ruling on B2's Q3, still open):
---    PHONE_TAKEN per side. The
---    code start (0119's identity.outreach_health_id_start) and the no-contact
---    path (O3) refuse 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN only when a patient
---    on the group's own side of the seals holds the phone: a QA patient at a
---    QA group, any other patient (a demo one as before) at a real group. New
---    identity.outreach_phone_taken(facility, lookups) answers the same for
---    identity-api's preflight (each stored form of the phone), as the system
---    actor only (0058's guard), EXECUTE for the Identity runtime only; public
---    sign-up keeps 0058's global read. The unique index on patients' phones
---    stays global, so the future claim still moves a claim's phone onto its
---    patient only if no patient of any side holds it.
 -- O7 G11q, identity.outreach_health_id_claims_sealed_qa() and its trigger
 --    outreach_health_id_claims_sealed_qa, BEFORE INSERT OR UPDATE OF
 --    patient_id, claimed_account_id ON identity.outreach_health_id_claims FOR
@@ -94,19 +81,14 @@
 --    yet) must seal a QA patient's new account before it sets
 --    claimed_account_id, and must keep identity.patients.account_id on the
 --    patient's side, which no trigger guards.
--- The eight bodies are CREATE OR REPLACE from their live definitions with text
+-- The seven bodies are CREATE OR REPLACE from their live definitions with text
 -- replacements, each anchor found exactly once, so owner, ACL, SECURITY
 -- DEFINER, volatility, language and search_path stay as they are. G11q's
 -- function is plpgsql, volatile, SECURITY DEFINER, search_path pg_catalog,
 -- pg_temp, owned by the owner of identity.sealed_qa_members, with EXECUTE
 -- revoked from PUBLIC and granted to no role (it runs only as a trigger).
--- identity.outreach_phone_taken (O8) is plpgsql, stable, SECURITY DEFINER,
--- search_path pg_catalog, pg_temp, the same owner's, EXECUTE revoked from
--- PUBLIC and granted to hid_identity_runtime (when that role exists: a fresh
--- build may apply this file before the runtime roles are made), as
--- runtime-grants.sql grants it. Ten comments say what changed. No table,
--- column, index or policy changes, no grant but that one, and no audit row is
--- written (no data changes).
+-- Eight comments say what changed. No table, column, index, policy, grant or
+-- row changes, and no audit row is written (no data changes).
 --
 -- Locks: SHARE ROW EXCLUSIVE on identity.outreach_health_id_claims (CREATE
 -- TRIGGER takes it anyway; taken first so it is never upgraded): its writers
@@ -151,11 +133,7 @@
 -- older one reads a Health ID's side from its shape, so a real desk typing a
 -- QA outreach Health ID (an ordinary 6-character one) would learn that it
 -- exists. The database can check only that 0218 is applied (step 0); the
--- release note states the identity-api condition. With O8, the identity-api
--- of this pull request asks identity.outreach_phone_taken for its phone
--- preflight and, while that function is missing (42883: before this file is
--- live, or after an undo), reads 0058's global preflight instead, as an older
--- identity-api does; that only refuses more, so either deploy order works.
+-- release note states the identity-api condition.
 --
 -- Undo (not in the ledger; by hand, only if the owner signs it), in one
 -- transaction: LOCK TABLE identity.outreach_health_id_claims IN ACCESS
@@ -163,10 +141,7 @@
 -- identity.outreach_health_id_claims; drop its function; put O1-O3, O5, O6
 -- and G8q back from their definitions with the replacements reversed (the
 -- post-check's reverse replacement gives exactly the pinned before md5s) and
--- their comments back as 0119 and 0120 wrote them (O5, O6 and G8q had none);
--- put O8's code start back the same way, and drop
--- identity.outreach_phone_taken (this pull request's identity-api then reads
--- 0058's global preflight again); keep
+-- their comments back as 0119 and 0120 wrote them (O5, O6 and G8q had none); keep
 -- O4 (reverting it would count the QA Health IDs made meanwhile). Accounts
 -- and patients sealed meanwhile stay sealed QA (membership is permanent);
 -- QA groups are refused again, and a new helper at a QA group again fails at
@@ -179,28 +154,28 @@
 --    (55000 "0221: 0115, 0119, 0120, 0123 and 0218 must be applied first"):
 --    the link, challenge, claim and both members tables, every body it
 --    replaces or pins, and 0218's identity.desk_health_id_issued; one owner
---    for the eight bodies, identity.sealed_qa_members and
+--    for the seven bodies, identity.sealed_qa_members and
 --    identity.outreach_health_id_claims (42501; so every member insert runs
 --    as the table's owner, outside its policy); that owner may run every
 --    helper each new body and G11q call (42501 "0221: <function> (owner
 --    <role>) cannot run <helper>": the helpers are revoked from PUBLIC and a
 --    plpgsql body is not checked when it is created); then the locks.
 -- 1. Preconditions (55000; nothing applied):
---    a. not applied yet: "0221: already applied" when the eight bodies are at
+--    a. not applied yet: "0221: already applied" when the seven bodies are at
 --       their after-md5s with their settings and comments and G11q's
 --       function and trigger are exactly this file's; "0221: the schema is
 --       not in the reviewed state" when any body is at its after-md5 or
 --       holds this file's text, or G11q's function or trigger exists,
 --       otherwise;
---    b. the eight bodies at their before-md5s, each anchor once; each
+--    b. the seven bodies at their before-md5s, each anchor once; each
 --       plpgsql, SECURITY DEFINER, with its search_path and volatility, and
 --       EXECUTE for the runtime roles runtime-grants.sql
 --       grants it to (granted by the owner, no grant option, no PUBLIC), or
 --       for no role at all: a fresh build applies every file before
 --       runtime-grants.sql, while the runtime roles may already exist in the
---       cluster; the eleven unchanged functions they call or rely on at
---       their md5s (the eligibility check and the open challenge, G2q on
---       memberships, the five seal helpers, the members'
+--       cluster; the twelve unchanged functions they call or rely on at
+--       their md5s (the eligibility check, the code start and the open
+--       challenge, G2q on memberships, the five seal helpers, the members'
 --       not-demo trigger, the signed-in acceptance, the volunteer's
 --       attachment, the invitation's link read and the owner's-domain
 --       recipient check);
@@ -211,18 +186,15 @@
 --       QA or demo facility ("0221: ... the seal was bypassed ...; ask the
 --       owner"), and no QA group's invitation outside the owner's domain
 --       ("0221: ... G9q was bypassed ...").
--- 2. As the owner of identity.sealed_qa_members (set back after): O1-O6, G8q
---    and O8's code start with their comments; G11q, its comment and its
---    trigger; identity.outreach_phone_taken, its grant and its comment.
+-- 2. As the owner of identity.sealed_qa_members (set back after): O1-O6 and G8q with
+--    their comments; G11q, its comment and its trigger.
 -- 3. Post-checks: each body at its after-md5, exactly the old body with the
 --    replacements (forward and reversed), each inserted text once, no number
 --    added; owner, ACL, SECURITY DEFINER, volatility, language and settings
 --    unchanged; the helper privileges again; G11q exactly as written (owner
 --    only, no runtime role, settings, comment, no number) and its trigger
 --    exactly as written, enabled, the claims table's other triggers
---    unchanged; identity.outreach_phone_taken exactly as written (owner,
---    EXECUTE for the Identity runtime only, settings, comment, no number);
---    the pinned functions and the members table unchanged.
+--    unchanged; the pinned functions and the members table unchanged.
 
 do $qaoutreach$
 declare
@@ -252,7 +224,7 @@ declare
      'c1ef5448c5b74d8d0e99468e8c9729cd', '08a35ca49c0fa61f347727590d0a1bb6',
      'plpgsql|v|true|search_path=pg_catalog, pg_temp|', 'hid_identity_runtime,hid_schema_test_runtime', 'qa_group'],
     ['unclaimed', 'identity.outreach_health_id_create_unclaimed(uuid,text,bytea,character,text,character,text,text)',
-     '6d0fa1f46802e5a89bad8c259fd89323', '072a5e461582f4ca4c9508cff2be193d',
+     '6d0fa1f46802e5a89bad8c259fd89323', '7cbc5801c09d32c3728cc7d2a1efd34d',
      'plpgsql|v|true|search_path=pg_catalog, pg_temp|', 'hid_identity_runtime,hid_schema_test_runtime', 'qa_group'],
     ['counts', 'identity.outreach_health_id_counts()',
      '6286747f6d5ddefe8724d0620b446d4e', 'aa571938bf3f23b8cad991fb77182660',
@@ -268,14 +240,12 @@ declare
      'sealed_qa_members'],
     ['organisations', 'identity.outreach_organisations_sealed_qa()',
      'aada36d064ca721cbc6eddb0b6ee2497', 'd565431fee8ab275e1ca78af926cb24c',
-     'plpgsql|v|true|search_path=pg_catalog, pg_temp|', '', 'SEALED_QA_ORGANISER_REFUSED'],
-    ['start', 'identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer)',
-     '5fb183edf3556acbbdf153a48d85e38a', 'b5f0284781713ec61e81e446f179ebd8',
-     'plpgsql|v|true|search_path=pg_catalog, pg_temp|', 'hid_identity_runtime,hid_schema_test_runtime',
-     'identity.sealed_qa_facility(registration.facility_id)']];
+     'plpgsql|v|true|search_path=pg_catalog, pg_temp|', '', 'SEALED_QA_ORGANISER_REFUSED']];
   -- The unchanged functions the bodies call or rely on: md5 of pg_proc.prosrc.
   helpers constant text[][] := array[
     ['identity.outreach_health_id_eligible(uuid)', '2d793eccdec36caff24954a2d0813144'],
+    ['identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer)',
+     '5fb183edf3556acbbdf153a48d85e38a'],
     ['identity.outreach_health_id_open_challenge(uuid)', 'ae2ee6dfe8a5985b261ba4257c52c695'],
     ['identity.staff_memberships_sealed_qa()', '4c00d810e3be5d047b55c6d90573527f'],
     ['identity.sealed_qa_facility(uuid)', 'fe9846d94cd744bf37c3f72053d9931f'],
@@ -300,10 +270,6 @@ declare
     ['accept', 'identity.sealed_qa_facility(uuid)'],
     ['organisations', 'identity.sealed_qa_account(uuid)'],
     ['organisations', 'identity.sealed_qa_recipient(text)'],
-    ['start', 'identity.sealed_qa_patient(uuid)'],
-    ['start', 'identity.sealed_qa_facility(uuid)'],
-    ['reader', 'identity.sealed_qa_patient(uuid)'],
-    ['reader', 'identity.sealed_qa_facility(uuid)'],
     ['guard', 'identity.sealed_qa_patient(uuid)'],
     ['guard', 'identity.sealed_qa_account(uuid)']];
   -- The replacements, in order: the body's key, the text found exactly once, the text put in its place.
@@ -408,18 +374,7 @@ declare
      || E'    if not coalesce(identity.sealed_qa_recipient((select account.email from auth.accounts account\n'
      || E'                                                   where account.id = new.organiser_account_id)), false) then\n'
      || E'      raise exception using errcode = ''42501'', message = ''SEALED_QA_ORGANISER_REFUSED'';\n'
-     || E'    end if;\n'],
-    -- O8 (Q4 option B): PHONE_TAKEN on the group's own side, at the code start and on the no-contact path.
-    ['start',
-     E'  if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac) then\n',
-     E'  -- Only a patient on the group''s side of the seals: a QA patient at a QA group, any other at a real group.\n'
-     || E'  if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac\n'
-     || E'               and identity.sealed_qa_patient(patient.id) = identity.sealed_qa_facility(registration.facility_id)) then\n'],
-    ['unclaimed',
-     E'    if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac) then\n',
-     E'    -- Only a patient on this group''s side of the seals: a QA patient at a QA group, any other at a real group.\n'
-     || E'    if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac\n'
-     || E'                 and identity.sealed_qa_patient(patient.id) = qa_group) then\n']];
+     || E'    end if;\n']];
   -- The comments, as this file writes them.
   registration_comment constant text := '0119, with QA item B3 (owner, 7 December 2026): the outreach registration a '
     || 'volunteer may create a Health ID from (name, sex, age, phone, the group''s name, or the Health ID already '
@@ -449,9 +404,8 @@ declare
     || 'member, written in the same transaction right after it, and the audit row adds sealedQa. One audit row (ids '
     || 'and the phoneOnRecord flag only; never the duplicate flag, which facility audit readers would see). Refuses as '
     || 'identity.outreach_health_id_eligible does (incl. 23505 OUTREACH_HEALTH_ID_ALREADY_CREATED with the Health ID '
-    || 'in detail, never the claim code), 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN (the phone is on a patient of the '
-    || 'group''s own side: a QA patient at a QA group, any other at a real group), 22023 '
-    || 'OUTREACH_HEALTH_ID_REQUEST_INVALID.';
+    || 'in detail, never the claim code), 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN (the phone is on a patient of any '
+    || 'side), 22023 OUTREACH_HEALTH_ID_REQUEST_INVALID.';
   counts_comment constant text := '0120, with QA item B3 (owner, 7 December 2026): counts of Health IDs created at '
     || 'outreach (with a verified email; with no contact; of those, not yet claimed, including expired or '
     || 'attempt-exhausted claims; flagged as a possible duplicate), leaving out the sealed QA tenant''s groups (test '
@@ -470,41 +424,7 @@ declare
     || 'membership is written, and must be named "QA ..." (22023 OUTREACH_ORGANISER_SIGNUP_INVALID); only a QA login '
     || 'whose email is at the owner''s domain may start one (42501 SEALED_QA_ORGANISER_REFUSED), so an outside helper '
     || 'made a QA login by a QA group''s invitation starts none. A real login''s group is not affected.';
-  start_comment constant text := '0119, with QA item B3 (owner, 7 December 2026) and its phone rule, Q4 option B: a '
-    || 'new email code for creating a Health ID from an outreach registration (the volunteer''s session). Answers the '
-    || 'same for any email (an email already in use is refused only at confirmation, after the proof); refuses the '
-    || 'registration''s phone already on a Health ID of the group''s own side (a QA patient''s at a QA group, any '
-    || 'other''s at a real group; 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN, never whose), more than 3 codes for the '
-    || 'registration in 24 hours (P0001 OUTREACH_HEALTH_ID_TOO_MANY_CODES, detail daily) or one within 60 seconds '
-    || '(detail cooldown:<seconds>), a request id already used (55000 OUTREACH_HEALTH_ID_REQUEST_USED), and every '
-    || 'refusal of identity.outreach_health_id_registration. One audit row (counts only).';
   comments text[];
-  -- O8: identity.outreach_phone_taken (signature, md5 of its body, body, comment, settings).
-  reader_signature constant text := 'identity.outreach_phone_taken(uuid,character[])';
-  reader_md5 constant text := '42e2f9d722a802b48f3fa3f4524c19c2';
-  reader_body constant text := $fn$
-begin
-  -- Identity's outreach phone check: whether a patient on the facility's side of the seals holds any of the phone's
-  -- stored forms (a QA patient at a QA facility, any other patient elsewhere). The system actor only, as public
-  -- sign-up's contact read.
-  if platform.current_actor_subject() is distinct from 'system:auth'
-     or requested_facility_id is null or requested_lookups is null
-     or coalesce(cardinality(requested_lookups), 0) not between 1 and 4
-     or exists (select 1 from unnest(requested_lookups) lookup where lookup is null or lookup !~ '^[0-9a-f]{64}$') then
-    raise exception using errcode = '42501', message = 'PATIENT_ENROLLMENT_DENIED';
-  end if;
-  return exists (select 1 from identity.patients patient
-                  where patient.phone_lookup_hmac = any (requested_lookups)
-                    and identity.sealed_qa_patient(patient.id) = identity.sealed_qa_facility(requested_facility_id));
-end
-$fn$;
-  reader_comment constant text := 'QA item B3 (owner, 7 December 2026), its phone rule, Q4 option B: whether a '
-    || 'patient on the given facility''s side of the seals (a QA patient at a QA facility, any other patient '
-    || 'elsewhere) holds any of the given phone lookups (each stored form). Identity''s outreach phone preflight, as the '
-    || 'system actor only (42501 PATIENT_ENROLLMENT_DENIED otherwise, as identity.public_patient_contact_already_bound); '
-    || 'EXECUTE for the Identity runtime only. Public sign-up keeps the global read.';
-  reader_settings constant text := 'plpgsql|s|true|search_path=pg_catalog, pg_temp|';
-  reader_acl aclitem[];
   -- G11q: the function (signature, md5 of its body, body, comment), its table and its trigger as PostgreSQL prints it.
   guard_signature constant text := 'identity.outreach_health_id_claims_sealed_qa()';
   guard_md5 constant text := 'bb93b38eccffa9325e32f1492ce98f45';
@@ -545,7 +465,7 @@ $fn$;
   e integer;
 begin
   comments := array[registration_comment, confirm_comment, unclaimed_comment, counts_comment, invitations_comment,
-                     accept_comment, organisations_comment, start_comment];
+                     accept_comment, organisations_comment];
 
   -- 0. The applier: the owner of the confirmation (read from the catalogs by name, so an applier without access to
   -- these schemas is refused in these words), or a role that inherits from it and may SET ROLE to it (step 2 does).
@@ -592,7 +512,6 @@ begin
   -- when a body is created, so a gap would show only at runtime.
   select string_agg(format('%s (owner %s) cannot run %s',
                       case when called[n][1] = 'guard' then guard_signature
-                           when called[n][1] = 'reader' then reader_signature
                            else (select targets[t2][2] from generate_series(1, array_length(targets, 1)) t2
                                   where targets[t2][1] = called[n][1]) end,
                       pg_get_userbyid(owner_oid), called[n][2]), ', ' order by n)
@@ -602,12 +521,6 @@ begin
   if missing is not null then
     raise exception using errcode = '42501', message = '0221: ' || missing;
   end if;
-  -- O8's reader: EXECUTE for its owner and the Identity runtime (only when that role exists), as aclitems (their text
-  -- form quotes some role names).
-  reader_acl := array[makeaclitem(owner_oid, owner_oid, 'EXECUTE', false)]
-    || case when to_regrole('hid_identity_runtime') is not null
-            then array[makeaclitem(to_regrole('hid_identity_runtime'), owner_oid, 'EXECUTE', false)]
-            else array[]::aclitem[] end;
 
   loop
   attempt := attempt + 1;
@@ -672,8 +585,7 @@ begin
                        join pg_proc proc on proc.oid = to_regprocedure(targets[n][2])
                       where md5(proc.prosrc) = targets[n][4] or strpos(proc.prosrc, targets[n][7]) > 0)
     or to_regprocedure(guard_signature) is not null
-    or exists (select 1 from pg_trigger trigger_row where trigger_row.tgname = 'outreach_health_id_claims_sealed_qa')
-    or to_regprocedure(reader_signature) is not null;
+    or exists (select 1 from pg_trigger trigger_row where trigger_row.tgname = 'outreach_health_id_claims_sealed_qa');
   if touched then
     exact := not exists (select 1 from generate_series(1, array_length(targets, 1)) n
                           left join pg_proc proc on proc.oid = to_regprocedure(targets[n][2])
@@ -692,21 +604,13 @@ begin
                      and obj_description(proc.oid, 'pg_proc') = guard_comment)
       and (select string_agg(trigger_row.tgenabled::text || ' ' || pg_get_triggerdef(trigger_row.oid), '; ')
              from pg_trigger trigger_row where trigger_row.tgname = 'outreach_health_id_claims_sealed_qa')
-          = 'O ' || guard_trigger
-      and exists (select 1 from pg_proc proc
-                    join pg_language language_row on language_row.oid = proc.prolang
-                   where proc.oid = to_regprocedure(reader_signature)
-                     and proc.proowner = owner_oid and proc.proacl = reader_acl
-                     and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
-                         || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = reader_settings
-                     and proc.prosrc = reader_body and md5(proc.prosrc) = reader_md5
-                     and obj_description(proc.oid, 'pg_proc') = reader_comment);
+          = 'O ' || guard_trigger;
     if exact then
       raise exception using errcode = '55000', message = '0221: already applied';
     end if;
     raise exception using errcode = '55000',
       message = '0221: the schema is not in the reviewed state (a body this file replaces holds its text or is at '
-        || 'its after-md5, or a function or trigger this file creates exists, with other content than this file '
+        || 'its after-md5, or the function or trigger this file creates exists, with other content than this file '
         || 'leaves); nothing applied';
   end if;
 
@@ -870,16 +774,6 @@ begin
   execute format('comment on function %s is %L', guard_signature, guard_comment);
   execute guard_trigger;
 
-  -- O8: identity.outreach_phone_taken, EXECUTE for its owner and the Identity runtime only.
-  execute format('create function identity.outreach_phone_taken(requested_facility_id uuid, requested_lookups char(64)[]) '
-    || 'returns boolean language plpgsql stable security definer set search_path = pg_catalog, pg_temp as %L',
-    reader_body);
-  execute format('revoke all on function %s from public', reader_signature);
-  if exists (select 1 from pg_roles role_row where role_row.rolname = 'hid_identity_runtime') then
-    execute format('grant execute on function %s to hid_identity_runtime', reader_signature);
-  end if;
-  execute format('comment on function %s is %L', reader_signature, reader_comment);
-
   perform set_config('role', saved_role, true);
 
   -- 3. Post-checks.
@@ -928,7 +822,6 @@ begin
               where not has_function_privilege(
                       (select proc.proowner from pg_proc proc
                         where proc.oid = to_regprocedure(case when called[n][1] = 'guard' then guard_signature
-                                                              when called[n][1] = 'reader' then reader_signature
                                                               else (select targets[t2][2]
                                                                       from generate_series(1, array_length(targets, 1)) t2
                                                                      where targets[t2][1] = called[n][1]) end)),
@@ -960,18 +853,6 @@ begin
                      and not trigger_row.tgisinternal and trigger_row.tgname <> 'outreach_health_id_claims_sealed_qa'),
                  '') is distinct from claim_triggers_before then
     raise exception using errcode = '55000', message = '0221: post-check failed: G11q or its trigger';
-  end if;
-  -- O8's reader exactly as written: owner, EXECUTE for the Identity runtime only, settings, comment, no number.
-  if not exists (select 1 from pg_proc proc
-                   join pg_language language_row on language_row.oid = proc.prolang
-                  where proc.oid = to_regprocedure(reader_signature)
-                    and proc.proowner = owner_oid and proc.proacl = reader_acl
-                    and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
-                        || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = reader_settings
-                    and proc.prosrc = reader_body and md5(proc.prosrc) = reader_md5
-                    and proc.prosrc !~ '\m[0-9]{4}\M'
-                    and obj_description(proc.oid, 'pg_proc') = reader_comment) then
-    raise exception using errcode = '55000', message = '0221: post-check failed: identity.outreach_phone_taken';
   end if;
   -- The pinned functions and the members table unchanged.
   if exists (select 1 from generate_series(1, array_length(helpers, 1)) n
@@ -1009,6 +890,6 @@ begin
       message = '0221: post-check failed: the pinned functions or identity.sealed_qa_members';
   end if;
 
-  raise notice '0221: a QA outreach group creates Health IDs as a real group does, to any email; the account and patient it creates are sealed QA in the same transaction, its duplicate flags read its own side, and the outreach counts leave QA out; PHONE_TAKEN reads the group''s own side (identity.outreach_phone_taken for Identity); a QA group invites any address and its new helpers are sealed QA logins, who start no QA group; a claim binds a patient and an account on one side only (G11q); the sealed demo is refused.';
+  raise notice '0221: a QA outreach group creates Health IDs as a real group does, to any email; the account and patient it creates are sealed QA in the same transaction, its duplicate flags read its own side, and the outreach counts leave QA out; a QA group invites any address and its new helpers are sealed QA logins, who start no QA group; a claim binds a patient and an account on one side only (G11q); the sealed demo is refused.';
 end
 $qaoutreach$;

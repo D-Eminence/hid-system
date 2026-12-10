@@ -108,8 +108,6 @@ export const outsideTestInputs = [
   // QA items 16-18: sealed-qa-flags.spec.ts, session-facility-seals.spec.ts and patient-lookup-not-found.spec.ts hold
   // this suite to Identity's QA flag, session seal and desk Health ID statements.
   ['services/ehr-api/test/database/qa-health-id-answers-migration.integration.sql',['identity-api']],
-  // QA item B3 (Q4 option B): outreach-health-id.spec.ts holds this suite to Identity's outreach phone read.
-  ['services/ehr-api/test/database/qa-outreach-external-email-migration.integration.sql',['identity-api']],
   // SX-8: open-patient-sql.spec.ts holds this suite to Identity's open-patient statements.
   ['services/ehr-api/test/database/session-open-patient.integration.sql',['identity-api']],
   ['services/ehr-api/test/fixtures/order-route-cannot-complete-reasons.sql',['lab-api','pharmacy-api']],

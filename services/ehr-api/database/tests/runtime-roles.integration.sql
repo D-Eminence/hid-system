@@ -1056,29 +1056,6 @@ begin
 end
 $$;
 
--- With Q4 option B (0221, QA item B3): identity.outreach_phone_taken(uuid, char(64)[]), Identity's outreach phone
--- preflight, is held by its owner and the Identity runtime alone (no PUBLIC EXECUTE, no other grantee). Before 0221
--- nothing is asked.
-do $$
-declare
-  reader constant text := 'identity.outreach_phone_taken(uuid,character[])';
-  grantee_names text[];
-begin
-  if to_regprocedure(reader) is null then
-    return;
-  end if;
-  select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
-    from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
-            from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
-           where proc.oid = reader::regprocedure and acl.privilege_type = 'EXECUTE'
-             and acl.grantee <> proc.proowner) names;
-  if grantee_names <> array['hid_identity_runtime'] then
-    raise exception 'qa outreach: EXECUTE on % is held by %, not by its owner and hid_identity_runtime alone (a runtime-grants.sql without 0221''s lines?)',
-      reader, grantee_names;
-  end if;
-end
-$$;
-
 select
   rolname,
   rolcanlogin,
