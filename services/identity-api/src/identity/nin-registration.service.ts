@@ -355,7 +355,8 @@ export class NinRegistrationService {
       await this.auditFailure(context, 'identity.nin.protect', error);
       throw error;
     }
-    const digests = [ninResolutionRequestDigest(input, realLookup), ninResolutionRequestDigest(input, qaLookup)];
+    // Both digests bind to a keyed lookup HMAC, never to the raw NIN (apps/web's identity contract check).
+    const digests = [realLookup, qaLookup].map((ninLookupHmac) => ninResolutionRequestDigest(input, ninLookupHmac));
     const replay = await this.database.withTransaction(context, async (client) => {
       const row = await this.findByIdempotency(client, context, idempotencyKey, digests);
       return row ? this.auditAndProject(client, context, row, 'identity.nin.resolve.replay') : null;
