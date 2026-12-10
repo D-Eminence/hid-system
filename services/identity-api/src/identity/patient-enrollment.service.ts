@@ -220,7 +220,8 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     // rate bucket is charged. A same-key resume is refused too; GET /current
     // still answers with the cookie.
     await this.provider.assertAvailable();
-    const lookupHmac = this.ninProtector.lookup(nin);
+    // 0123 D9: a sign-up makes a real patient, so its NIN is keyed on the real side.
+    const lookupHmac = this.ninProtector.lookup(nin, 'real');
     const requestHmac = this.hmac('patient-enrollment-request', idempotencyKey);
     const token = this.hmacBuffer('patient-enrollment-cookie', idempotencyKey).toString('base64url');
     const tokenHmac = this.hmac('patient-enrollment-token', token);

@@ -343,6 +343,13 @@ describe('PatientEnrollmentService', () => {
       .toHaveLength(2);
   });
 
+  it('QA item B1: a sign-up looks its NIN up on the real side (0123 D9: sign-ups make real patients)', async () => {
+    const f = fixture();
+    await f.service.start(nin, requestKey, '203.0.113.10', correlationId);
+    expect(f.protector.lookup).toHaveBeenCalledWith(nin, 'real');
+    expect(f.protector.lookup).not.toHaveBeenCalledWith(nin, 'sealed_qa');
+  });
+
   it('rejects a retry key reused with a different NIN before provider verification', async () => {
     const f = fixture();
     f.protector.lookup.mockImplementation((value: string) => value === nin ? 'a'.repeat(64) : 'b'.repeat(64));

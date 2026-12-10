@@ -5,7 +5,7 @@ import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { LinkPatientNinDto } from './dto/link-patient-nin.dto';
 import { NIN_LINK_FAILED_MESSAGE, PatientNinLinkService, patientNinLinkDigest } from './patient-nin-link.service';
-import type { NinLinkCheck } from './nin-registration.service';
+import { DESK_SEALS_SQL, type NinLinkCheck } from './nin-registration.service';
 
 const PATIENT = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -24,16 +24,33 @@ const context = {
 
 const eligible = { decision: 'eligible', first_name: 'Ngozi', last_name: 'Linkone', date_of_birth: '1990-03-04' };
 
+/** QA item B1: what the desk's seal read answers (DESK_SEALS_SQL). */
+const SEALS = {
+  real: { demo: false, qa_facility: false, qa_account: false, qa_ready: true },
+  qa: { demo: false, qa_facility: true, qa_account: true, qa_ready: true },
+  qaNotReady: { demo: false, qa_facility: true, qa_account: true, qa_ready: false },
+  demo: { demo: true, qa_facility: false, qa_account: false, qa_ready: true },
+};
+const QA_HMAC = 'b'.repeat(64);
+
 function harness(options: {
   precheck?: Record<string, unknown>;
   checks?: NinLinkCheck[];
-  link?: Record<string, unknown>;
+  link?: Record<string, unknown> | Error;
+  seal?: Record<string, unknown> | Error;
 } = {}) {
   const queries: { sql: string; params: unknown[] }[] = [];
   const client = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
       queries.push({ sql, params });
+      if (sql === DESK_SEALS_SQL) {
+        if (options.seal instanceof Error) throw options.seal;
+        return { rows: [options.seal ?? SEALS.real] };
+      }
       if (sql.includes('patient_nin_link_precheck')) return { rows: [options.precheck ?? eligible] };
+      // QA item B1 (0219's N5): the link's transaction declares its side.
+      if (sql === "select set_config('hid.nin_lookup_side', $1, true)") return { rows: [] };
+      if (sql.includes('link_patient_nin') && options.link instanceof Error) throw options.link;
       if (sql.includes('link_patient_nin')) return { rows: [options.link ?? { outcome: 'nin_linked', other_patient_id: null }] };
       throw new Error(`unexpected query ${sql}`);
     }),
@@ -41,8 +58,9 @@ function harness(options: {
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (c: typeof client) => unknown) => operation(client)) };
   const audit = { record: jest.fn(async () => undefined) };
   const protector = {
-    lookup: jest.fn(() => HMAC),
-    protectLink: jest.fn((_nin: string, _id: string) => ({ ciphertext: Buffer.alloc(40, 1), lookupHmac: HMAC, last4: '8901', keyVersion: 'k1' })),
+    lookup: jest.fn((_nin: string, side: string) => side === 'sealed_qa' ? QA_HMAC : HMAC),
+    protectLink: jest.fn((_nin: string, _id: string, side: string) => ({ ciphertext: Buffer.alloc(40, 1),
+      lookupHmac: side === 'sealed_qa' ? QA_HMAC : HMAC, last4: '8901', keyVersion: 'k1' })),
   };
   const checks = [...(options.checks ?? [{ verified: true, outcome: 'match', providerCalled: true, stored: false,
     healthIdRecord: false, reference: 'QOREID-TXN-0001' } as NinLinkCheck])];
@@ -72,7 +90,7 @@ describe('PatientNinLinkService (ID-6, 0138)', () => {
     });
     expect(registrations.checkNinForLink).toHaveBeenCalledTimes(1);
     expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, HMAC,
-      { firstName: 'Ngozi', lastName: 'Linkone', dateOfBirth: '1990-03-04' }, context);
+      { firstName: 'Ngozi', lastName: 'Linkone', dateOfBirth: '1990-03-04' }, context, { kind: 'open', side: 'real' });
     const link = queries.find((query) => query.sql.includes('link_patient_nin'))!;
     expect(link.params[0]).toBe(PATIENT);
     expect(link.params[2]).toBe(HMAC);
@@ -81,7 +99,7 @@ describe('PatientNinLinkService (ID-6, 0138)', () => {
     expect(link.params[7]).toBe(true);
     expect(link.params[8]).toBe(KEY);
     expect(link.params[9]).toBe(patientNinLinkDigest(PATIENT, HMAC));
-    expect(protector.protectLink).toHaveBeenCalledWith(NIN, link.params[1]);
+    expect(protector.protectLink).toHaveBeenCalledWith(NIN, link.params[1], 'real');
     // The link's own audit row is the database's.
   });
 
@@ -92,7 +110,7 @@ describe('PatientNinLinkService (ID-6, 0138)', () => {
     ] });
     await expect(service.link(PATIENT, input(), KEY, context)).resolves.toMatchObject({ outcome: 'nin_linked' });
     expect(registrations.checkNinForLink).toHaveBeenLastCalledWith(NIN, HMAC,
-      { firstName: 'Linkone', lastName: 'Ngozi', dateOfBirth: '1990-03-04' }, context);
+      { firstName: 'Linkone', lastName: 'Ngozi', dateOfBirth: '1990-03-04' }, context, { kind: 'open', side: 'real' });
   });
 
   it.each([
@@ -257,5 +275,102 @@ describe('LinkPatientNinDto (ID-6)', () => {
     const errors = await validate(plainToInstance(LinkPatientNinDto,
       { nin: '12345678901', purpose: 'direct-care', hid: 'HID-ABC234' }), { whitelist: true, forbidNonWhitelisted: true });
     expect(errors.map((error) => error.property).sort()).toEqual(['hid', 'purpose']);
+  });
+});
+
+describe('PatientNinLinkService: the side of the stored link (QA item B1, 0219)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('declares the real side in the link\'s own transaction, before the link', async () => {
+    const { service, queries } = harness();
+    await service.link(PATIENT, input(), KEY, context);
+    const declared = queries.findIndex(({ sql }) => sql === "select set_config('hid.nin_lookup_side', $1, true)");
+    expect(queries[declared]?.params).toEqual(['real']);
+    expect(declared).toBeLessThan(queries.findIndex(({ sql }) => sql.includes('link_patient_nin(')));
+  });
+
+  it('answers a link the database refuses as a side mismatch 503 NIN_PROTECTION_UNAVAILABLE, with a log and a failure row', async () => {
+    const { Logger } = await import('@nestjs/common');
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, audit } = harness({ link: Object.assign(new Error('NIN_LOOKUP_SIDE_MISMATCH'), { code: '42501' }) });
+    await expect(service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ status: 503,
+      code: 'NIN_PROTECTION_UNAVAILABLE' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ event: 'nin-side-mismatch', where: 'patient-nin-link' }));
+    expect(auditDetails(audit).at(-1)).toMatchObject({ outcome: 'failure',
+      details: { refusal: 'protection_unavailable', qoreidCalled: true } });
+    expect(JSON.stringify([error.mock.calls, audit.record.mock.calls])).not.toContain(NIN);
+  });
+});
+
+describe('PatientNinLinkService: the seals first, then the side (QA item B1, 0219; the recorded ID-6 order change)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reads the desk\'s seals in the precheck\'s own transaction, before the precheck', async () => {
+    const { service, queries } = harness();
+    await service.link(PATIENT, input(), KEY, context);
+    const seals = queries.findIndex(({ sql }) => sql === DESK_SEALS_SQL);
+    expect(seals).toBe(0);
+    expect(queries[seals]?.params).toEqual([context.facilityId, context.actor.accountId]);
+    expect(queries.findIndex(({ sql }) => sql.includes('patient_nin_link_precheck'))).toBe(1);
+  });
+
+  it('at a QA desk keys the precheck, the check, the protected NIN and the link on the QA side, declared there', async () => {
+    const { service, queries, registrations, protector, audit } = harness({ seal: SEALS.qa });
+    await expect(service.link(PATIENT, input(), KEY, context)).resolves.toMatchObject({ outcome: 'nin_linked' });
+    const precheck = queries.find(({ sql }) => sql.includes('patient_nin_link_precheck'))!;
+    expect(precheck.params).toEqual([PATIENT, QA_HMAC, KEY, patientNinLinkDigest(PATIENT, QA_HMAC)]);
+    expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, QA_HMAC, expect.any(Object), context,
+      { kind: 'open', side: 'sealed_qa' });
+    const linkId = queries.find(({ sql }) => sql.includes('link_patient_nin('))!.params[1];
+    expect(protector.protectLink).toHaveBeenCalledWith(NIN, linkId, 'sealed_qa');
+    const declared = queries.findIndex(({ sql }) => sql === "select set_config('hid.nin_lookup_side', $1, true)");
+    expect(queries[declared]?.params).toEqual(['sealed_qa']);
+    expect(declared).toBeLessThan(queries.findIndex(({ sql }) => sql.includes('link_patient_nin(')));
+    expect(queries.find(({ sql }) => sql.includes('link_patient_nin('))!.params[2]).toBe(QA_HMAC);
+    // A refusal row at a QA desk says so (here none was written but by the database; a refusal shows it below).
+    expect(auditDetails(audit).every((row) => row.details?.sealedQa === true)).toBe(true);
+  });
+
+  it('keeps the real lookup at the demo desk, where the check then refuses as before', async () => {
+    const { service, queries, registrations } = harness({ seal: SEALS.demo });
+    await service.link(PATIENT, input(), KEY, context);
+    expect(queries.find(({ sql }) => sql.includes('patient_nin_link_precheck'))!.params[1]).toBe(HMAC);
+    expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, HMAC, expect.any(Object), context, { kind: 'demo' });
+  });
+
+  it.each([
+    ['cannot be read', new Error('connection reset')],
+    ['read a QA facility with a real account', { demo: false, qa_facility: true, qa_account: false, qa_ready: true }],
+    ['read a real facility with a QA account', { demo: false, qa_facility: false, qa_account: true, qa_ready: true }],
+    ['read without qa_ready', { demo: false, qa_facility: true, qa_account: true }],
+  ])('refuses before the precheck when the seals %s: "cannot be started", nothing sent or written', async (_label, seal) => {
+    const { service, queries, registrations, audit, protector } = harness({ seal });
+    await expect(service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ status: 503,
+      code: 'NIN_PROVIDER_UNAVAILABLE', message: 'NIN checks cannot be started right now. Please try again in a minute.' });
+    expect(queries.some(({ sql }) => sql.includes('patient_nin_link_precheck'))).toBe(false);
+    expect(registrations.checkNinForLink).not.toHaveBeenCalled();
+    expect(protector.protectLink).not.toHaveBeenCalled();
+    expect(auditDetails(audit)).toEqual([expect.objectContaining({ outcome: 'denied',
+      details: { refusal: 'seal_unavailable', qoreidCalled: false } })]);
+  });
+
+  it('keys the precheck on the QA side at a QA desk while 0219 is not in place, where the check then refuses', async () => {
+    const { service, queries, registrations } = harness({ seal: SEALS.qaNotReady });
+    await service.link(PATIENT, input(), KEY, context);
+    const precheck = queries.find(({ sql }) => sql.includes('patient_nin_link_precheck'))!;
+    expect(precheck.params).toEqual([PATIENT, QA_HMAC, KEY, patientNinLinkDigest(PATIENT, QA_HMAC)]);
+    expect(registrations.checkNinForLink).toHaveBeenCalledWith(NIN, QA_HMAC, expect.any(Object), context,
+      { kind: 'closed' });
+  });
+
+  it('a QA desk\'s refusal row says sealedQa; a real desk\'s keeps exactly its keys', async () => {
+    const qa = harness({ seal: SEALS.qa, precheck: { decision: 'has_nin', first_name: null, last_name: null,
+      date_of_birth: null } });
+    await expect(qa.service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ code: 'PATIENT_ALREADY_HAS_NIN' });
+    expect(auditDetails(qa.audit).at(-1)?.details).toEqual({ refusal: 'already_has_nin', qoreidCalled: false,
+      sealedQa: true });
+    const real = harness({ precheck: { decision: 'has_nin', first_name: null, last_name: null, date_of_birth: null } });
+    await expect(real.service.link(PATIENT, input(), KEY, context)).rejects.toMatchObject({ code: 'PATIENT_ALREADY_HAS_NIN' });
+    expect(auditDetails(real.audit).at(-1)?.details).toEqual({ refusal: 'already_has_nin', qoreidCalled: false });
   });
 });
