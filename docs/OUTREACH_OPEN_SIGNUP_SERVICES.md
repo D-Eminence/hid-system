@@ -19,7 +19,7 @@ identity-api (all under `/api/v1`):
 | `POST identity/outreach-organisers/verify-email` | signed out, the cookie | `{ code }` (a `challengeId` is accepted and not needed) |
 | `POST identity/outreach-organisers/resend-code` | signed out, the cookie | a new code after a minute, at most 5 codes |
 | `POST identity/outreach-organisers/activate` | signed out, the cookie | `{ termsVersion: '2026-11-01' or '2026-11-14', acceptTerms: true, password }`; signs the organiser in |
-| `GET/POST identity/outreach-organisers/for-my-account` | a signed-in staff account | "Start an outreach group" with the same login; 409 `SEALED_QA_ORGANISER_REFUSED` for a sealed QA login whose email is outside the owner's domain (QA item B3, 0221's G8q rule): "Test groups can be started only from Health ID's own test addresses." |
+| `GET/POST identity/outreach-organisers/for-my-account` | a signed-in staff account | "Start an outreach group" with the same login |
 | `GET identity/outreach-invitations` | the organiser at the X-Facility-ID group | `{ members, invitations }` (pending invitations) |
 | `POST identity/outreach-invitations` | the organiser | `{ name, email }`: invite a helper as `outreach_volunteer`; 409 if already invited or in the team; 429 at 50 waiting, 30 made today, or after 10 undeliverable emails today |
 | `POST identity/outreach-invitations/:invitationId/revoke` | the organiser | cancel a waiting invitation |

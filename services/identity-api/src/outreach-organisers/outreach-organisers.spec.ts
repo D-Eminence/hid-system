@@ -23,8 +23,7 @@ import { decryptOutreachPhone, domainHmac, encryptOutreachPhone, normalizeOutrea
   reservedOrganiserName, OUTREACH_ORGANISER_TERMS_VERSIONS } from './outreach-organiser-crypto';
 import { assertOutreachSignupOpen } from './outreach-organiser-gate';
 import { OUTREACH_SIGNUP_COOKIE, OutreachOrganiserController } from './outreach-organiser.controller';
-import { OUTREACH_SIGNUP_REFUSALS, OutreachOrganiserService, SEALED_QA_ORGANISER_REFUSED_MESSAGE }
-  from './outreach-organiser.service';
+import { OUTREACH_SIGNUP_REFUSALS, OutreachOrganiserService } from './outreach-organiser.service';
 import { FindOutreachRegistrationsDto, ListOutreachOrganisersDto, OUTREACH_ADMIN_REFUSALS, OutreachOrganisersAdminController,
   OutreachOrganisersAdminService, OutreachRegistrationsAdminController, RedactOutreachRegistrationDto,
   outreachAdminVersion } from './outreach-organisers-admin';
@@ -350,19 +349,6 @@ describe('OutreachOrganiserService', () => {
     expect(service.mapError(new Error('boom'))).toMatchObject({ status: 503 });
   });
 
-  it('answers 0221\'s G8q rule (an outside QA helper starts no QA group) 409 in words; a plain 42501 stays not eligible', async () => {
-    const service = make(database());
-    expect(service.mapError({ code: '42501', message: 'SEALED_QA_ORGANISER_REFUSED' }))
-      .toMatchObject({ status: 409, code: 'SEALED_QA_ORGANISER_REFUSED', message: SEALED_QA_ORGANISER_REFUSED_MESSAGE });
-    expect(SEALED_QA_ORGANISER_REFUSED_MESSAGE).toBe("Test groups can be started only from Health ID's own test addresses.");
-    expect(service.mapError({ code: '42501', message: 'permission denied for function' }))
-      .toMatchObject({ status: 403, code: 'OUTREACH_ORGANISER_NOT_ELIGIBLE' });
-    const actor = jest.fn(async () => { throw Object.assign(new Error('SEALED_QA_ORGANISER_REFUSED'), { code: '42501' }); });
-    await expect(make(database({ actor })).startForAccount(staffContext(['outreach_volunteer'], 'helper@gmail.example'),
-      { groupName: 'QA Helper Group', kind: 'individual', phone: '08012345678', termsVersion: '2026-11-01', acceptTerms: true }))
-      .rejects.toMatchObject({ status: 409, code: 'SEALED_QA_ORGANISER_REFUSED', message: SEALED_QA_ORGANISER_REFUSED_MESSAGE });
-  });
-
   it('starts an outreach group for a signed-in staff account as that account (owner decision 5)', async () => {
     const actor = jest.fn(async () => ({ rows: [{ result: 'started', organization_id: 'org-2', facility_id: 'fac-2', membership_id: 'mem-2' }] }));
     const db = database({ actor });
@@ -414,17 +400,14 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     'OUTREACH_ORGANISER_TERMS_REQUIRED', 'OUTREACH_ORGANISER_VERSION_CONFLICT', 'OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP',
     'OUTREACH_TENANT_NO_HEALTH_ID_LINK', 'OUTREACH_REGISTRATION_LOOKUP_INVALID', 'OUTREACH_REDACTION_INVALID']);
   // 0123's seal on memberships (G2q), which both invitation accept routes meet across the sealed QA tenant (QA item
-  // B3); and 0221's G8q rule (QA item B3, Q2 option (b)), which "Start an outreach group" meets.
+  // B3).
   const RAISED_BY_0123 = new Set(['SEALED_QA_MEMBERSHIP_REFUSED']);
-  const RAISED_BY_0221 = new Set(['SEALED_QA_ORGANISER_REFUSED']);
   const matched = [...OUTREACH_SIGNUP_REFUSALS.map(([code]) => code), ...OUTREACH_INVITATION_REFUSALS.map(([code]) => code),
     ...Object.keys(OUTREACH_ADMIN_REFUSALS)];
 
-  it('matches only codes 0115 and 0116 raise, 0123\'s seal on memberships and 0221\'s G8q rule', () => {
-    expect(matched.filter((code) => !RAISED.has(code) && !RAISED_BY_0123.has(code) && !RAISED_BY_0221.has(code)))
-      .toEqual([]);
+  it('matches only codes 0115 and 0116 raise, and 0123\'s seal on memberships', () => {
+    expect(matched.filter((code) => !RAISED.has(code) && !RAISED_BY_0123.has(code))).toEqual([]);
     expect(OUTREACH_INVITATION_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_MEMBERSHIP_REFUSED');
-    expect(OUTREACH_SIGNUP_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_ORGANISER_REFUSED');
   });
 
   it('answers every sign-up, invitation and support refusal of 0115 and 0116', () => {
@@ -443,12 +426,11 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     }
   });
 
-  // 0221 writes G8q's raise inside a quoted replacement text, so its quotes are doubled there.
-  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql', '0123_sealed_qa_tenant.sql',
-    '0221_qa_outreach_external_email.sql'].map((name) => join(__dirname, '../../../ehr-api/database/migrations', name));
+  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql', '0123_sealed_qa_tenant.sql']
+    .map((name) => join(__dirname, '../../../ehr-api/database/migrations', name));
   (migrations.every((file) => existsSync(file)) ? it : it.skip)('every code matched is raised by the migrations in this tree', () => {
     const raised = new Set(migrations.flatMap((file) =>
-      [...readFileSync(file, 'utf8').matchAll(/message\s*=\s*'{1,2}([A-Z_]+)'/g)].map((m) => m[1])));
+      [...readFileSync(file, 'utf8').matchAll(/message\s*=\s*'([A-Z_]+)'/g)].map((m) => m[1])));
     expect(matched.filter((code) => !raised.has(code))).toEqual([]);
   });
 

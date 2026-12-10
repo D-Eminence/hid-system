@@ -5446,13 +5446,9 @@ no demo outreach group can exist today, so that clause is never reached and has
 no words of its own. A new helper who accepts a QA group's invitation with a
 password becomes a sealed QA staff login: the new account is sealed QA in the
 same transaction, before its staff record and membership, so the seal on
-memberships admits it. It works only in test groups, and it cannot start a QA
-outreach group of its own: a new QA group is started only from a QA login whose
-email is at the owner's domain (G8q, the coordinator's Q2, option (b)), so
-"Start an outreach group" answers an outside QA helper 409
-`SEALED_QA_ORGANISER_REFUSED`, "Test groups can be started only from Health ID's
-own test addresses.", and writes nothing; a real login's group is not affected.
-A QA helper login sets and resets its password
+memberships admits it. It works only in test groups, and it may start a QA
+outreach group of its own (named "QA ..."), which is sealed as it is made (the
+coordinator's Q2, option (a)). A QA helper login sets and resets its password
 with Forgot password (release J's 0171 refuses a sealed QA login's own password
 and name changes). An existing login stays on its side: a QA login accepting a
 real group's invitation, or a real login accepting a QA group's, is refused by
