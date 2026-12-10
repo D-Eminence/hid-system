@@ -1572,8 +1572,11 @@ select pg_temp.expect('5g a new outside helper''s acceptance at the QA group: re
 -- A new helper at the owner's domain (invited in 5f) is sealed the same way, and that login may then start a QA
 -- group of its own: a sealed "QA ..." group.
 select pg_temp.accept_new('QG', 'e221-new-helper@healthidentitydirectory.com') as accepted_domain_helper \gset
-select account.id as domain_helper_account, account.subject as domain_helper_subject from auth.accounts account
- where account.email = 'e221-new-helper@healthidentitydirectory.com' \gset
+-- (One row whether or not the acceptance made the login, so that 5ga reports a failure.)
+select coalesce(account.id, '00000000-0000-4000-8000-000000000000'::uuid) as domain_helper_account,
+       coalesce(account.subject, 'none') as domain_helper_subject
+  from (select 1) one_row
+  left join auth.accounts account on account.email = 'e221-new-helper@healthidentitydirectory.com' \gset
 select pg_temp.start_group_as(:'domain_helper_subject', 'QA Owner Helper Group') as domain_helper_group \gset
 select pg_temp.expect('5ga a new owner''s-domain helper''s acceptance at the QA group: ready; the account sealed QA; its membership and outreach_volunteer role at the group; then its own "QA Owner Helper Group" starts, sealed QA',
   'ready | account 1 | membership 1 | role 1 | started true | sealed true',
