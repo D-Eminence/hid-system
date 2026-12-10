@@ -5445,21 +5445,13 @@ contact phone encrypted with Identity's key, which a migration cannot write
 truthfully. The owner starts it with the organiser login through "Start an
 outreach group" (with `outreach_organiser_signup_enabled` on), naming it "QA
 ..."; a group whose organiser is a QA account becomes QA as it is made, and its
-name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`).
-Since QA item B3 (0221) a QA group invites a helper at any address 0115 accepts,
-as a real group does (G9q; before, `@healthidentitydirectory.com` addresses
-only). Only the sealed demo invites no one (400 `OUTREACH_INVITATION_INVALID`):
-no demo outreach group can exist today, so that clause is never reached and has
-no words of its own. A new helper who accepts a QA group's invitation with a
-password becomes a sealed QA staff login: the new account is sealed QA in the
-same transaction, before its staff record and membership, so the seal on
-memberships admits it. It works only in test groups, and it may start a QA
-outreach group of its own (named "QA ..."), which is sealed as it is made (the
-coordinator's Q2, option (a)). A QA helper login sets and resets its password
-with Forgot password (release J's 0171 refuses a sealed QA login's own password
-and name changes). An existing login stays on its side: a QA login accepting a
-real group's invitation, or a real login accepting a QA group's, is refused by
-the seal on memberships, and both accept routes answer 409
+name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`). A QA
+group invites volunteers at `@healthidentitydirectory.com` addresses only (400
+`OUTREACH_INVITATION_INVALID` otherwise), so no QA invitation email reaches
+anyone outside the owner's domain. A new login cannot accept a QA group's
+invitation yet: its new account is real, and the seal on memberships refuses it
+at a QA group. Both accept routes answer that refusal, and a QA login accepting
+a real group's invitation or a real login accepting a QA group's, with 409
 `SEALED_QA_MEMBERSHIP_REFUSED`: "This login can't join this outreach group.
 Test logins work only in test groups, and other logins can't join a test
 group." (before, a wrong 403 `OUTREACH_ORGANISER_REQUIRED`).
@@ -5490,12 +5482,8 @@ global and an account's deletion does not clear it, so its owner cannot sign up
 for a real Health ID with it, unless the QA patient first moves its sign-in
 email to an owner-domain address (completing that change frees the old one).
 Every later email to that account (Forgot password, any notice a QA patient
-gets) goes to that address while the account exists. A helper invited at a QA
-group holds its address as a QA login for good: its staff record keeps it (the
-staff email index is not partial), its account holds it too, and no runtime
-path changes a staff login's email, so that person can never be a real helper,
-real staff or a real patient with that address. Test with addresses you will
-never need for a real Health ID or login.
+gets) goes to that address while the account exists. Test with addresses you
+will never need for a real Health ID.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
@@ -5537,8 +5525,8 @@ Known limits (accepted): a QA facility admin cannot invite a new login (the new
 account is real, and the seal refuses a real account at a QA facility); no new
 patient is created inside QA at a desk (facility registration needs a QoreID NIN
 check, kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
-and patients, and, since 0221, a QA outreach group's Health IDs and helpers:
-outreach is now a way to create QA patients, their accounts and QA staff logins.
+and patients, and, since 0221, a QA outreach group's Health IDs: outreach is
+now a way to create QA patients and their accounts.
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)
 

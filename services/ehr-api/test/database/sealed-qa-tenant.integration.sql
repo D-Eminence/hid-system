@@ -53,17 +53,15 @@
 --      registration read answers the QA group's registration as the real
 --      group's (0119's forward hook to identity.sealed_qa_facility is gone; the
 --      sealed demo stays refused, and qa-outreach-external-email-migration
---      tests the QA group's Health IDs); since B3 a QA group invites any
---      address (G9q), and a real group too;
+--      tests the QA group's Health IDs);
 --   7. within QA: the seeded share opens Patient One's chart, a request, the
 --      PIN, a share and an invitation work, an order from QA Hospital to QA
 --      Laboratory is sent and accepted; then another install inserts
 --      nothing;
 --   8. a member is never both demo and QA (SEALED_QA_DEMO_OVERLAP).
 -- Synthetic values only: the real tenant uses uuid prefix a123 and
--- @example.invalid addresses (plus an invented gmail.com address that is
--- refused everywhere but a QA outreach group's invitation since QA item B3);
--- the recovery uses the repository's non-hash placeholder,
+-- @example.invalid addresses (plus an invented gmail.com address that is only
+-- ever refused); the recovery uses the repository's non-hash placeholder,
 -- never a password or a hash.
 set plpgsql.variable_conflict = error;
 begin;
@@ -1549,8 +1547,7 @@ select pg_temp.assert('G8q directly (owner SQL): a QA organiser''s group row nam
     'c0a00004-0000-4000-8000-000000000007', 'Second Group', 'group', null, repeat('a', 64),
     decode(repeat('cd', 32), 'hex'), 'k1', '2026-11-01', 'existing_account', null, false)::text$q$)
     = '22023 OUTREACH_ORGANISER_SIGNUP_INVALID');
--- G9q, changed by QA item B3 (0221): a QA outreach group invites any address, as a real group does (owner SQL, as
--- the command writes it); only the sealed demo invites no one (qa-outreach-external-email-migration tests it).
+-- G9q: a QA outreach group invites an address of the owner's domain only (owner SQL, as the command writes it).
 create function pg_temp.outreach_invite(organiser uuid, invitee text)
 returns text language plpgsql as $f$
 begin
@@ -1565,17 +1562,15 @@ begin
 end
 $f$;
 savepoint outreach_invitations_qa;
-select pg_temp.assert('G9q (QA item B3): a QA group''s invitation to another domain, a subdomain and the owner''s domain are all accepted',
-  pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@gmail.com') = 'ok'
+select pg_temp.assert('G9q: a QA group''s invitation to another domain is refused, to the owner''s domain accepted',
+  pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@gmail.com') = '22023 OUTREACH_INVITATION_INVALID'
   and pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'volunteer@sub.healthidentitydirectory.com')
-    = 'ok'
+    = '22023 OUTREACH_INVITATION_INVALID'
   and pg_temp.outreach_invite('c0a00003-0000-4000-8000-000000000007', 'operations+qa-volunteer@healthidentitydirectory.com')
     = 'ok');
-select pg_temp.assert('G9q (QA item B3): an invitation moved to another domain is accepted',
-  pg_temp.try($q$update identity.outreach_invitations set invitee_email = 'volunteer2@gmail.com'
-    where invitee_email = 'operations+qa-volunteer@healthidentitydirectory.com'$q$) = 'ok');
-select pg_temp.assert('G9q (QA item B3): the moved invitation holds the other domain',
-  exists (select 1 from identity.outreach_invitations where invitee_email = 'volunteer2@gmail.com'));
+select pg_temp.assert('G9q: an invitation moved to another domain is refused',
+  pg_temp.try($q$update identity.outreach_invitations set invitee_email = 'volunteer@gmail.com'
+    where invitee_email = 'operations+qa-volunteer@healthidentitydirectory.com'$q$) = '22023 OUTREACH_INVITATION_INVALID');
 select pg_temp.assert('G9q: a real group still invites any address',
   pg_temp.outreach_invite('a1230003-0000-4000-8000-000000000001', 'volunteer@example.invalid') = 'ok');
 -- Acceptance across sides, through the command a signed-in login uses (identity.accept_outreach_invitation_for_account):
