@@ -70,6 +70,9 @@
 --      no role, identity.outreach_phone_taken for the Identity runtime only, no
 --      runtime privilege on the members table.
 -- Fictional data only; ids start e221.
+-- In 3, the owner's EXECUTE on a helper (3zh-3zib) is skipped with an echo when the owner is a superuser (npm run
+-- acceptance:container:database migrates as one): has_function_privilege always passes for a superuser. The applier
+-- cases (superuser pass) include one that inherits the owner but may not SET ROLE to it (3zla).
 set plpgsql.variable_conflict = error;
 
 select (select rolsuper from pg_roles where rolname = current_user) as qo_superuser,
@@ -1225,10 +1228,14 @@ insert into identity.outreach_registration_health_ids (registration_case_id, fac
 select pg_temp.uid('e2210800', 3), actor.facility, pg_temp.uid('e2210400', 1), null, 'HID-QXBYPASS', null,
        'unclaimed', false, pg_temp.uid('e2210100', actor.k), actor.membership
   from qo_actors actor where actor.label = 'QV';
+insert into identity.outreach_health_id_claims (patient_id, registration_case_id, code_hmac, code_key_version,
+  hmac_key_version, expires_at)
+values (pg_temp.uid('e2210400', 1), pg_temp.uid('e2210800', 3), repeat('c', 64), 'claim-v1', 'otp-v1',
+  clock_timestamp() + interval '180 days');
 :run0221
 rollback to savepoint s3;
-select pg_temp.expect('3ze a Health ID link at the QA group: refused', pg_temp.refused('bypassed', 'a Health ID link'),
-  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.expect('3ze a Health ID link and its claim at the QA group: refused',
+  pg_temp.refused('bypassed', 'a Health ID link, a claim'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 insert into identity.outreach_health_id_challenges (id, registration_case_id, facility_id, channel, email_lookup_hmac,
   email_ciphertext, key_version, verifier_hmac, verifier_key_version, expires_at, max_attempts, requested_by_account_id,
   requested_by_membership_id)
@@ -1239,6 +1246,17 @@ select gen_random_uuid(), pg_temp.uid('e2210800', 41), actor.facility, 'email', 
 :run0221
 rollback to savepoint s3;
 select pg_temp.expect('3zf a Health ID code at the demo group: refused', pg_temp.refused('bypassed', 'a Health ID code'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+insert into identity.outreach_health_id_challenges (id, registration_case_id, facility_id, channel, email_lookup_hmac,
+  email_ciphertext, key_version, verifier_hmac, verifier_key_version, expires_at, max_attempts, requested_by_account_id,
+  requested_by_membership_id)
+select gen_random_uuid(), pg_temp.uid('e2210800', 1), actor.facility, 'email', repeat('d', 64),
+       decode(repeat('ab', 40), 'hex'), 'contact-v1', repeat('e', 64), 'otp-v1', clock_timestamp() + interval '10 minutes', 5,
+       pg_temp.uid('e2210100', actor.k), actor.membership
+  from qo_actors actor where actor.label = 'QV';
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3zfa a Health ID code at the QA group: refused', pg_temp.refused('bypassed', 'a Health ID code'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 insert into identity.outreach_registration_health_ids (registration_case_id, facility_id, patient_id, account_id,
   hid_code, challenge_id, created_via, possible_duplicate, created_by_account_id, created_by_membership_id)
@@ -1268,7 +1286,13 @@ select pg_temp.expect('3zga a QA group''s invitation outside the owner''s domain
   || 'applied; ask the owner', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- The owner's EXECUTE on a helper a new body calls (an owner may revoke it from itself; plpgsql would not notice
 -- until a call at runtime).
-select pg_get_userbyid(relowner) as qo_owner from pg_class where oid = 'identity.sealed_qa_members'::regclass \gset
+select pg_get_userbyid(relowner) as qo_owner, (select rolsuper from pg_roles where oid = relowner) as qo_owner_super
+  from pg_class where oid = 'identity.sealed_qa_members'::regclass \gset
+-- A superuser owner (npm run acceptance:container:database migrates as the initdb superuser) always passes
+-- has_function_privilege, so no revoke can take a helper from it: 3zh-3zib run for an owner that is not one.
+\if :qo_owner_super
+\echo 'qaout suite: the owner is a superuser (has_function_privilege always passes): 3zh-3zib skipped'
+\else
 revoke execute on function identity.sealed_qa_patient(uuid) from :"qo_owner";
 :run0221
 rollback to savepoint s3;
@@ -1306,6 +1330,7 @@ select pg_temp.expect('3zib the owner cannot run identity.sealed_qa_recipient: r
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- Another owner, and an applier that neither owns nor inherits the owner (roles the migrator cannot act as: the
 -- superuser pass only).
+\endif
 \if :qo_superuser
 alter table identity.outreach_health_id_claims owner to hid_identity_runtime;
 :run0221
@@ -1324,10 +1349,21 @@ set local role hid_identity_api_runtime;
 reset role;
 rollback to savepoint s3;
 select pg_temp.expect('3zl an applier that neither owns nor inherits the owner: refused (42501)',
-  format('42501 0221: hid_identity_api_runtime must own, or inherit from, %s', :'qo_owner'),
+  format('42501 0221: hid_identity_api_runtime must own, or inherit from and be able to SET ROLE to, %s', :'qo_owner'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- A member that inherits the owner but may not SET ROLE to it (INHERIT TRUE, SET FALSE): refused in 0221's words at
+-- step 0, not later by step 2's SET ROLE (a role made and granted in this transaction, undone with it).
+create role qaout_suite_e221_no_set;
+grant :"qo_owner" to qaout_suite_e221_no_set with inherit true, set false;
+set local role qaout_suite_e221_no_set;
+:run0221
+reset role;
+rollback to savepoint s3;
+select pg_temp.expect('3zla an applier that inherits the owner but may not SET ROLE to it: refused (42501)',
+  format('42501 0221: qaout_suite_e221_no_set must own, or inherit from and be able to SET ROLE to, %s', :'qo_owner'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 \else
-\echo 'qaout suite: not a superuser: 3zj-3zl (another owner, another applier) are skipped'
+\echo 'qaout suite: not a superuser: 3zj-3zla (another owner, another applier) are skipped'
 \endif
 select pg_temp.expect('3zm nothing of 0221 is left after the refusals', pg_temp.before_state(), pg_temp.made0221());
 
@@ -1851,6 +1887,19 @@ select pg_temp.expect('9e the counts: the real group''s eight Health IDs (one by
   '8/1/7/7/3 | 8', pg_temp.counts() || ' | '
   || (select count(*)::text from identity.outreach_registration_health_ids link
        where identity.sealed_qa_facility(link.facility_id)));
+-- 9f. The counts leave a QA group's link out by its facility, whatever its patient: an owner-SQL link at the QA group
+-- to a patient that is not sealed (standing in for a bypass; no path writes one) is not counted either.
+savepoint s9f;
+insert into identity.outreach_registration_health_ids (registration_case_id, facility_id, patient_id, account_id,
+  hid_code, challenge_id, created_via, possible_duplicate, created_by_account_id, created_by_membership_id)
+select pg_temp.uid('e2210800', 13), actor.facility, pg_temp.uid('e2210400', 1), null, 'HID-QXBYPASS', null,
+       'unclaimed', true, pg_temp.uid('e2210100', actor.k), actor.membership
+  from qo_actors actor where actor.label = 'QV';
+select pg_temp.expect('9f an unsealed patient''s link at the QA group (a bypass): not counted, the counts as in 9e',
+  '8/1/7/7/3 | 9', pg_temp.counts() || ' | '
+  || (select count(*)::text from identity.outreach_registration_health_ids link
+       where identity.sealed_qa_facility(link.facility_id)));
+rollback to savepoint s9f;
 
 -- 10. The callers.
 select pg_temp.expect('10a EXECUTE on the eight bodies as before (the five Health ID bodies: the Identity and schema test runtimes; the acceptance: the Identity runtime; G9q and G8q: no role), identity.outreach_phone_taken for the Identity runtime only; G11q''s function for no role; no runtime privilege on the members table',

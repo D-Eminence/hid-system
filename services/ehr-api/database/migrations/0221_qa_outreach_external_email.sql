@@ -172,8 +172,8 @@
 --
 -- The whole file is one statement (do $qaoutreach$), so whatever raises in
 -- it, however the file is run, applies nothing:
--- 0. The applier is the owner of identity.outreach_health_id_confirm or
---    inherits from it (42501); markers of the files whose objects it uses
+-- 0. The applier is the owner of identity.outreach_health_id_confirm, or
+--    inherits from it and may SET ROLE to it (42501); markers of the files whose objects it uses
 --    (55000 "0221: 0115, 0119, 0120, 0123 and 0218 must be applied first"):
 --    the link, challenge, claim and both members tables, every body it
 --    replaces or pins, and 0218's identity.desk_health_id_issued; one owner
@@ -546,16 +546,20 @@ begin
                      accept_comment, organisations_comment, start_comment];
 
   -- 0. The applier: the owner of the confirmation (read from the catalogs by name, so an applier without access to
-  -- these schemas is refused in these words), or a role that inherits from it. Then the markers of the files whose
+  -- these schemas is refused in these words), or a role that inherits from it and may SET ROLE to it (step 2 does).
+  -- Then the markers of the files whose
   -- objects this file uses (1b pins every body it reads or replaces), one owner, the helper privileges and the locks.
   owner_oid := (select proc.proowner from pg_proc proc
                  where proc.pronamespace = (select namespace.oid from pg_namespace namespace
                                              where namespace.nspname = 'identity')
                    and proc.proname = 'outreach_health_id_confirm'
                    and array_to_string(proc.proargtypes::oid[]::regtype[], ',') = 'uuid,uuid,character,text,text');
-  if owner_oid is not null and not (applier = owner_oid or pg_has_role(applier, owner_oid, 'USAGE')) then
+  if owner_oid is not null
+     and not (applier = owner_oid
+              or (pg_has_role(applier, owner_oid, 'USAGE') and pg_has_role(applier, owner_oid, 'SET'))) then
     raise exception using errcode = '42501',
-      message = format('0221: %s must own, or inherit from, %s', current_user, pg_get_userbyid(owner_oid));
+      message = format('0221: %s must own, or inherit from and be able to SET ROLE to, %s', current_user,
+        pg_get_userbyid(owner_oid));
   end if;
   if owner_oid is null or to_regclass('identity.outreach_registration_health_ids') is null
      or to_regclass('identity.outreach_health_id_challenges') is null
@@ -677,7 +681,7 @@ begin
                     join pg_language language_row on language_row.oid = proc.prolang
                    where proc.oid = to_regprocedure(guard_signature)
                      and proc.proowner = owner_oid
-                     and proc.proacl::text = format('{%s=X/%1$s}', pg_get_userbyid(owner_oid))
+                     and proc.proacl = array[makeaclitem(owner_oid, owner_oid, 'EXECUTE', false)]
                      and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
                          || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = new_settings
                      and proc.prosrc = guard_body and md5(proc.prosrc) = guard_md5
@@ -932,7 +936,7 @@ begin
                    join pg_language language_row on language_row.oid = proc.prolang
                   where proc.oid = to_regprocedure(guard_signature)
                     and proc.proowner = owner_oid
-                    and proc.proacl::text = format('{%s=X/%1$s}', pg_get_userbyid(owner_oid))
+                    and proc.proacl = array[makeaclitem(owner_oid, owner_oid, 'EXECUTE', false)]
                     and language_row.lanname || '|' || proc.provolatile::text || '|' || proc.prosecdef::text || '|'
                         || coalesce(array_to_string(proc.proconfig, ';'), '') || '|' = new_settings
                     and proc.prosrc = guard_body and md5(proc.prosrc) = guard_md5
