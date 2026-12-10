@@ -49,10 +49,11 @@
 --   6. outreach (G8q): a QA organiser's group (name "QA ...") becomes QA, its
 --      organiser's membership accepted; another name is refused; a real
 --      organiser's group stays real (even when named "QA ..."); a QA account
---      joins no real group; 0119's forward hook (outreach Health ID) finds
---      identity.sealed_qa_facility(uuid) and refuses the QA group's
---      registration (OUTREACH_HEALTH_ID_NOT_AVAILABLE) while the real group
---      reads its own;
+--      joins no real group; since QA item B3 (0221) the outreach Health ID
+--      registration read answers the QA group's registration as the real
+--      group's (0119's forward hook to identity.sealed_qa_facility is gone; the
+--      sealed demo stays refused, and qa-outreach-external-email-migration
+--      tests the QA group's Health IDs);
 --   7. within QA: the seeded share opens Patient One's chart, a request, the
 --      PIN, a share and an invitation work, an order from QA Hospital to QA
 --      Laboratory is sent and accepted; then another install inserts
@@ -328,23 +329,27 @@ begin
       and runtime.oid <> (select relation.relowner from pg_class relation where relation.oid = 'identity.sealed_qa_members'::regclass)
       and (has_table_privilege(runtime.oid, 'identity.sealed_qa_members', 'SELECT')
         or has_table_privilege(runtime.oid, 'identity.sealed_qa_members', 'INSERT'))));
-  -- 0134 adds an 18th, identity.sealed_qa_hospital_work_staff_install(), the owner's alone.
-  perform pg_temp.assert('helper ACLs: sealed_qa_ids and sealed_qa_facility to the Identity and schema test runtimes only',
+  -- 0134 adds an 18th, identity.sealed_qa_hospital_work_staff_install(), the owner's alone. QA item 16 (0218) adds
+  -- identity.sealed_qa_application(uuid), for the Identity and schema test runtimes as sealed_qa_ids and
+  -- sealed_qa_facility are; QA item B3 (0221) adds G11q, identity.outreach_health_id_claims_sealed_qa(), the owner's
+  -- alone: 20. QA item 5 (0216), where it is applied, adds its two G10q trigger functions, the owner's alone: 22.
+  perform pg_temp.assert('helper ACLs: sealed_qa_ids, sealed_qa_facility and sealed_qa_application to the Identity and schema test runtimes only',
     (select count(*) from pg_proc proc
       where proc.pronamespace = 'identity'::regnamespace
-        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')) = 18
+        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa'))
+      = 20 + case when to_regprocedure('identity.staff_invitations_sealed_qa()') is not null then 2 else 0 end
     and (select array_agg(proc.oid::regprocedure::text order by proc.oid::regprocedure::text)
            from pg_proc proc
           where proc.pronamespace = 'identity'::regnamespace
             and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')
             and has_function_privilege('hid_identity_runtime', proc.oid, 'EXECUTE'))
-      = array['identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
+      = array['identity.sealed_qa_application(uuid)', 'identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
     and (select array_agg(proc.oid::regprocedure::text order by proc.oid::regprocedure::text)
            from pg_proc proc
           where proc.pronamespace = 'identity'::regnamespace
             and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa' or proc.proname = 'demo_members_never_qa')
             and has_function_privilege('hid_schema_test_runtime', proc.oid, 'EXECUTE'))
-      = array['identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
+      = array['identity.sealed_qa_application(uuid)', 'identity.sealed_qa_facility(uuid)', 'identity.sealed_qa_ids(text)']
     and not exists (select 1 from pg_proc proc, pg_roles runtime
                      where proc.pronamespace = 'identity'::regnamespace
                        and (proc.proname like 'sealed\_qa\_%' or proc.proname like '%\_sealed\_qa'
@@ -1472,14 +1477,15 @@ select pg_temp.assert('the real organiser''s group stays real',
                            where member.member_id in (organisation.organization_id, organisation.facility_id))
      from identity.outreach_organisations organisation
     where organisation.organiser_account_id = 'a1230003-0000-4000-8000-000000000001'));
--- 0119's forward hook: identity.outreach_health_id_registration calls identity.sealed_qa_facility(uuid) (by
--- name, through EXECUTE, once 0123 exists) and refuses a QA group as it refuses a demo one. Each group gets a
--- campaign and an adult registration (owner SQL, undone); each organiser asks for its own as the Identity runtime.
-select pg_temp.assert('0119''s hook finds 0123''s helper: identity.sealed_qa_facility(uuid) returns boolean',
-  (select proc.prorettype = 'boolean'::regtype from pg_proc proc
-    where proc.oid = to_regprocedure('identity.sealed_qa_facility(uuid)'))
-  and position('execute ''select identity.sealed_qa_facility($1)'' into qa using registration.facility_id'
-    in (select proc.prosrc from pg_proc proc where proc.oid = 'identity.outreach_health_id_registration(uuid)'::regprocedure)) > 0);
+-- 0119's forward hook, lifted by QA item B3 (0221): identity.outreach_health_id_registration no longer calls
+-- identity.sealed_qa_facility(uuid), and refuses the sealed demo (and a facility that is not an outreach group) only.
+-- Each group gets a campaign and an adult registration (owner SQL, undone); each organiser asks for its own as the
+-- Identity runtime, and the QA group's is answered as the real group's is.
+select pg_temp.assert('0221: the registration read no longer holds the forward hook; it refuses the sealed demo only',
+  (select position('sealed_qa_facility' in proc.prosrc) = 0
+          and position('if tenant_state is null or identity.sealed_demo_facility(registration.facility_id) then'
+                       in proc.prosrc) > 0
+     from pg_proc proc where proc.oid = 'identity.outreach_health_id_registration(uuid)'::regprocedure));
 savepoint outreach_health_id_qa;
 create temporary table qa_hook_groups on commit drop as
 select row_number() over (order by organisation.display_name)::integer as n, organisation.organiser_account_id as account,
@@ -1518,9 +1524,11 @@ $f$;
 grant select on qa_hook_groups to hid_identity_api_runtime;
 grant execute on function pg_temp.hook_registration(uuid) to hid_identity_api_runtime;
 set local role hid_identity_api_runtime;
-select pg_temp.assert('0119''s hook: the QA group''s organiser gets OUTREACH_HEALTH_ID_NOT_AVAILABLE, the real one its registration',
-  pg_temp.hook_registration('c0a00003-0000-4000-8000-000000000007') = '42501 OUTREACH_HEALTH_ID_NOT_AVAILABLE'
-  and pg_temp.hook_registration('a1230003-0000-4000-8000-000000000001') like 'Hook Person _',
+select pg_temp.assert('0221: the QA group''s organiser and the real one each read their own registration',
+  pg_temp.hook_registration('c0a00003-0000-4000-8000-000000000007') like 'Hook Person _'
+  and pg_temp.hook_registration('a1230003-0000-4000-8000-000000000001') like 'Hook Person _'
+  and pg_temp.hook_registration('c0a00003-0000-4000-8000-000000000007')
+      <> pg_temp.hook_registration('a1230003-0000-4000-8000-000000000001'),
   pg_temp.hook_registration('c0a00003-0000-4000-8000-000000000007') || ' / '
     || pg_temp.hook_registration('a1230003-0000-4000-8000-000000000001'));
 reset role;

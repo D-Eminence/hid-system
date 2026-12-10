@@ -97,6 +97,13 @@ const MESSAGES = {
  * forwards the browser's sign-in), so 0119's commands see the volunteer's
  * facility, membership and row-level security. Only Identity holds the
  * contact keys, the OTP verifier key and the Health ID generator.
+ *
+ * QA item B3 (0221): a QA outreach group creates Health IDs as a real group
+ * does, and the code goes to any address the person gives. The database seals
+ * what a QA group creates (the account and the patient, in the same
+ * transaction) and reads its duplicate flags on the group's own side; nothing
+ * here changes. 403 OUTREACH_HEALTH_ID_NOT_AVAILABLE now means a facility that
+ * is not an outreach group, or the sealed demo.
  */
 @Injectable()
 export class OutreachHealthIdService {

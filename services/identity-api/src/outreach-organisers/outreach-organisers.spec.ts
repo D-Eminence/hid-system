@@ -17,7 +17,8 @@ import { PlatformControlCommandDto } from '../admin/dto/admin-command.dto';
 import { IdentityController } from '../identity/identity.controller';
 import type { OrganizationProfileCompletionService } from '../identity/organization-profile-completion.service';
 import { ActivateOutreachOrganiserDto, StartOutreachGroupForAccountDto, StartOutreachOrganiserSignupDto } from './dto/outreach-organiser.dto';
-import { OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService } from './outreach-invitations.service';
+import { OUTREACH_INVITATION_REFUSALS, OutreachInvitationsService, SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE }
+  from './outreach-invitations.service';
 import { decryptOutreachPhone, domainHmac, encryptOutreachPhone, normalizeOutreachPhone, outreachKey,
   reservedOrganiserName, OUTREACH_ORGANISER_TERMS_VERSIONS } from './outreach-organiser-crypto';
 import { assertOutreachSignupOpen } from './outreach-organiser-gate';
@@ -398,11 +399,15 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     'OUTREACH_ORGANISER_STATE_INVALID', 'OUTREACH_ORGANISER_SUSPENDED', 'OUTREACH_ORGANISER_SUSPEND_INVALID',
     'OUTREACH_ORGANISER_TERMS_REQUIRED', 'OUTREACH_ORGANISER_VERSION_CONFLICT', 'OUTREACH_ROLE_ONLY_AT_OUTREACH_GROUP',
     'OUTREACH_TENANT_NO_HEALTH_ID_LINK', 'OUTREACH_REGISTRATION_LOOKUP_INVALID', 'OUTREACH_REDACTION_INVALID']);
+  // 0123's seal on memberships (G2q), which both invitation accept routes meet across the sealed QA tenant (QA item
+  // B3).
+  const RAISED_BY_0123 = new Set(['SEALED_QA_MEMBERSHIP_REFUSED']);
   const matched = [...OUTREACH_SIGNUP_REFUSALS.map(([code]) => code), ...OUTREACH_INVITATION_REFUSALS.map(([code]) => code),
     ...Object.keys(OUTREACH_ADMIN_REFUSALS)];
 
-  it('matches only codes 0115 and 0116 raise', () => {
-    expect(matched.filter((code) => !RAISED.has(code))).toEqual([]);
+  it('matches only codes 0115 and 0116 raise, and 0123\'s seal on memberships', () => {
+    expect(matched.filter((code) => !RAISED.has(code) && !RAISED_BY_0123.has(code))).toEqual([]);
+    expect(OUTREACH_INVITATION_REFUSALS.map(([code]) => code)).toContain('SEALED_QA_MEMBERSHIP_REFUSED');
   });
 
   it('answers every sign-up, invitation and support refusal of 0115 and 0116', () => {
@@ -421,7 +426,7 @@ describe('The refusal codes match migrations 0115 and 0116', () => {
     }
   });
 
-  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql']
+  const migrations = ['0115_outreach_organisers.sql', '0116_outreach_retention.sql', '0123_sealed_qa_tenant.sql']
     .map((name) => join(__dirname, '../../../ehr-api/database/migrations', name));
   (migrations.every((file) => existsSync(file)) ? it : it.skip)('every code matched is raised by the migrations in this tree', () => {
     const raised = new Set(migrations.flatMap((file) =>
@@ -604,6 +609,42 @@ describe('OutreachInvitationsService', () => {
         .acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password', turnstileAction: 'outreach-invitation' },
           '203.0.113.10', correlationId)).rejects.toMatchObject({ code });
     }
+  });
+
+  it('answers the seal on memberships (0123 G2q, across the sealed QA tenant) 409 in words at both accept routes', async () => {
+    const refused = () => { throw Object.assign(new Error('SEALED_QA_MEMBERSHIP_REFUSED'), { code: '42501' }); };
+    const system = jest.fn(async (sql: string) => {
+      if (sql.includes('accept_outreach_invitation_with_password')) refused();
+      return { rows: [] };
+    });
+    await expect(new OutreachInvitationsService(database({ system }) as unknown as DatabaseService, {} as never)
+      .acceptWithPassword({ invitationId, token, password: 'a-long-fictional-password', turnstileAction: 'outreach-invitation' },
+        '203.0.113.10', correlationId)).rejects.toMatchObject({ status: 409, code: 'SEALED_QA_MEMBERSHIP_REFUSED',
+      message: SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE });
+    const actor = jest.fn(async () => refused());
+    await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService, {} as never)
+      .acceptForAccount(staffContext(['doctor']), { invitationId, token }))
+      .rejects.toMatchObject({ status: 409, code: 'SEALED_QA_MEMBERSHIP_REFUSED', message: SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE });
+    expect(SEALED_QA_MEMBERSHIP_REFUSED_MESSAGE).toBe("This login can't join this outreach group. Test logins work only "
+      + "in test groups, and other logins can't join a test group.");
+  });
+
+  it('keeps a plain 42501 at the accept routes the organiser\'s 403', async () => {
+    const actor = jest.fn(async () => { throw Object.assign(new Error('permission denied for function'), { code: '42501' }); });
+    await expect(new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService, {} as never)
+      .acceptForAccount(staffContext(['doctor']), { invitationId, token }))
+      .rejects.toMatchObject({ status: 403, code: 'OUTREACH_ORGANISER_REQUIRED' });
+  });
+
+  it('passes an outside address to the invitation command as typed: the address rule is the database\'s (G9q)', async () => {
+    const actor = jest.fn(async (sql: string) => sql.includes('create_outreach_invitation')
+      ? { rows: [{ result: 'created', invitation_id: 'inv-4', expires_at: '2026-11-18T10:00:00.000Z', dispatch: false }] }
+      : { rows: [] });
+    const service = new OutreachInvitationsService(database({ actor }) as unknown as DatabaseService,
+      { deliverStaffInvitation: jest.fn() } as unknown as NotificationOtpClient);
+    await expect(service.create(staffContext(['outreach_organiser']), { name: 'Bola Fictional', email: 'Helper@Gmail.example' }))
+      .resolves.toMatchObject({ invitationId: 'inv-4' });
+    expect((actor.mock.calls[0] as unknown as [string, unknown[]])[1][2]).toBe('helper@gmail.example');
   });
 
   it('accepts by link for a signed-in account that also works at a hospital (owner decision 5)', async () => {

@@ -24,8 +24,8 @@ identity-api (all under `/api/v1`):
 | `POST identity/outreach-invitations` | the organiser | `{ name, email }`: invite a helper as `outreach_volunteer`; 409 if already invited or in the team; 429 at 50 waiting, 30 made today, or after 10 undeliverable emails today |
 | `POST identity/outreach-invitations/:invitationId/revoke` | the organiser | cancel a waiting invitation |
 | `POST identity/outreach-invitations/preview` | anyone with the link | `{ invitationId, token }`: the group, who invited, `accountCase` new, existing or patient_login |
-| `POST identity/outreach-invitations/accept` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, password }`; signs the helper in |
-| `POST identity/outreach-invitations/signed-in/accept` | a signed-in account | `{ invitationId, token }` |
+| `POST identity/outreach-invitations/accept` | signed out, Turnstile `outreach-invitation` | `{ invitationId, token, password }`; signs the helper in; 409 `SEALED_QA_MEMBERSHIP_REFUSED` across the sealed QA tenant (below) |
+| `POST identity/outreach-invitations/signed-in/accept` | a signed-in account | `{ invitationId, token }`; 409 `SEALED_QA_MEMBERSHIP_REFUSED` across the sealed QA tenant (below) |
 | `GET admin/outreach-organisers?status=active` | `platform.facility.read` | the groups (`active`, `suspended`, or `all` by default), each with its `version`, the phone, `status` (`active`/`suspended`) and `label` ("Unverified organiser" or "Paused") |
 | `POST admin/outreach-organisers/:organizationId/suspend` | `platform.facility.manage` and `.unlock` | If-Match version and `{ reason }`; answers `{ status: 'suspended', label: 'Paused', version, revokedRoles }` |
 | `POST admin/outreach-campaigns/:campaignId/close` | `platform.facility.manage` and `.unlock` | the campaign's version as If-Match and `{ reason }` |
@@ -47,7 +47,11 @@ Outreach invitations are accepted by link only; the email shows no code. Abuse g
 group: at most 50 invitations wait at once and 30 are made a day per group, cancelled ones included (429
 `OUTREACH_INVITATION_DAILY_LIMIT`); 10 undeliverable emails in a day pause the group's invitations (429
 `OUTREACH_INVITATION_DELIVERY_PAUSED`); one address gets at most 3 outreach invitation emails a day from all groups
-(past that the invitation is made, not emailed, and answers `deliveryOutcome: 'unknown'`). `POST identity/outreach/patient-authorization` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK`
+(past that the invitation is made, not emailed, and answers `deliveryOutcome: 'unknown'`). Both accept routes answer 0123's seal
+on memberships (42501 `SEALED_QA_MEMBERSHIP_REFUSED`: a QA login joining a real group, or another login joining a
+QA group) with 409 `SEALED_QA_MEMBERSHIP_REFUSED`, "This login can't join this outreach group. Test logins work
+only in test groups, and other logins can't join a test group." (QA item B3; before, a wrong 403
+`OUTREACH_ORGANISER_REQUIRED`). `POST identity/outreach/patient-authorization` refuses 403 `OUTREACH_TENANT_NO_HEALTH_ID_LINK`
 at an outreach group. A staff session signed in or refreshed from an `outreach.` origin idles out after
 `AUTH_OUTREACH_REFRESH_TTL_SECONDS` (default 900). Activation and "Start an outreach group" answer
 `organiserStatus: 'active'` and `label: 'Unverified organiser'`. There is no review route.

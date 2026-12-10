@@ -4890,7 +4890,9 @@ a password later, in the Health ID app, with "Forgot password" by email.** No da
 Both routes: permission `outreach.registration.write`, the same session, Origin and CSRF checks as the
 other registration writes, and a required `Idempotency-Key` (16-128 URL-safe characters). Problems are
 problem JSON with `code` and a plain-words `detail`. Under-18s, registrations without a visible campaign
-membership, and groups that are not outreach groups (or are sealed demo or QA tenants) are refused.
+membership, and groups that are not outreach groups (or are the sealed demo) are refused. A sealed QA
+group (section 52) creates Health IDs as a real group does since QA item B3 (0221): what it creates is
+sealed QA, and its duplicate checks read its own side.
 
 ### 49.1. Send the code
 
@@ -4922,7 +4924,7 @@ only after the person proves it. The email
 | 422 | `OUTREACH_HEALTH_ID_UNDER_18` | "Health IDs for under-18s can't be created at outreach yet. A parent or guardian can do it later in the app." |
 | 422 | `OUTREACH_HEALTH_ID_PHONE_INVALID` | the registration has a phone that is not a valid number (a phone is optional and is never stored on the Health ID) |
 | 422 | `OUTREACH_HEALTH_ID_EMAIL_INVALID` | missing or not an email (max 254) |
-| 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or a sealed demo/QA one |
+| 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or the sealed demo (since 0221 a sealed QA group is answered, section 52) |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused by Health ID |
 | 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN` | the registration's phone is already on a Health ID (refuses only this registration): "This phone number already has a Health ID. Ask them to sign in with it." |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_CODES` | one code, its own words: "Too many codes for this person today. Try again tomorrow." (3 per registration in 24 hours); "Too many codes were sent to this email today. Try again tomorrow, or use another email." (3 per email across registrations); "You have sent too many codes today. Try again tomorrow." (per volunteer: OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX, 1000 a day by default, with a database backstop of 2000); "Wait a minute before sending another code." with `Retry-After: <seconds>` (60-second cooldown); "Too many codes were sent just now. Try again in N minutes." with `Retry-After` (the short per-volunteer window, OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX, 120 per 15 minutes by default, and the per-email window) |
@@ -5015,18 +5017,22 @@ fails it still answers the `201` with the earlier read (with `healthId` and `hea
 answers the `201` even if its request-level audit row cannot be written afterwards (the database already
 wrote the creation's own audit row in the same transaction).
 
-The guards are 0119's: campaign membership, not redacted, not a sealed demo or QA group, not suspended,
-18 or over, one Health ID per registration.
+The guards are 0119's: campaign membership, not redacted, not the sealed demo (a sealed QA group is
+answered since 0221, section 52), not suspended, 18 or over, one Health ID per registration.
 
 **Where the phone lives.** The registration's phone is unproven, so it is **not** put on the patient: it
 is kept (encrypted, with its lookup HMAC and key version) on the Health ID's claim row,
 `identity.outreach_health_id_claims`. Public sign-up and 0119 never see these unclaimed phones, so the
 number's real owner can still sign up with it; 0120 reads them only to flag a duplicate (below). `OUTREACH_HEALTH_ID_PHONE_TAKEN` is answered only when
-the phone (in any stored form) is on a **real patient**. When it is already on another unclaimed Health
+the phone (in any stored form) is on a **patient** (not a claim), of any side of the seals: a QA group's
+check reads real patients too, and a real group's QA ones (0221 keeps it global; B2's Q3, the owner's).
+When it is already on another unclaimed Health
 ID's live claim (not expired, not out of attempts, not invalidated), the new one is still created and
 flagged `possible_duplicate`. With no phone there is nothing
 to check a duplicate person against: when an active patient has the same name and sex, the Health ID is
-still created and flagged `possible_duplicate`. Flags are for review later (50.4); nothing is refused on
+still created and flagged `possible_duplicate`. Since 0221 both flags read the group's own side only: at
+a sealed QA group only QA claims and QA patients count; at a real group every claim and patient but a QA
+one (a sealed demo patient counts there, as before). Flags are for review later (50.4); nothing is refused on
 them. The claim's phone is removed when the registration is redacted, and once the claim can no longer be
 used (expired, out of attempts or invalidated) by `identity.outreach_health_id_scrub_claims`, which each
 creation and 0116's daily retention sweep run (in batches, so up to a day later); the scrub also catches
@@ -5044,7 +5050,7 @@ a redaction that ran while the claim was still being created. The Health ID and 
 | 422 | `OUTREACH_HEALTH_ID_PHONE_INVALID` | the registration has a phone that is not a valid number |
 | 422 | `OUTREACH_HEALTH_ID_NAME_INVALID` | the registration's name has nothing printable: "The person's name on this registration can't be used for a Health ID. Check the name and register them again." |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_CREATIONS` | "Too many Health IDs created in a short time. Try again in *N* minutes." (*N* from the real wait; refused tries count, so it can be most of the hour); `Retry-After` |
-| 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or a sealed demo/QA one |
+| 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or the sealed demo (since 0221 a sealed QA group is answered, section 52) |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused by Health ID |
 | 503 | `OUTREACH_HEALTH_ID_UNAVAILABLE` | "The Health ID couldn't be created right now. Try again in a few minutes." |
 
@@ -5085,7 +5091,8 @@ claim codes made there.
 `outreachHealthIds: { createdAtOutreach, createdWithEmail, createdUnclaimed, unclaimedNotYetClaimed,
 possibleDuplicates }` (numbers; counts only, from `identity.outreach_health_id_counts()`, which itself
 refuses `42501 PLATFORM_ADMIN_REQUIRED` unless the session account holds `platform.admin.access`), or
-`null` on a database before 0120.
+`null` on a database before 0120. Since 0221 the counts leave out the Health IDs of sealed QA groups (test
+groups; every column, `possibleDuplicates` included), as the platform overview leaves QA out.
 
 ### 50.4. Later, after the campaign (not built in 0120)
 
@@ -5094,6 +5101,14 @@ refuses `42501 PLATFORM_ADMIN_REQUIRED` unless the session account holds `platfo
   A claim code works for **180 days** and allows **5** wrong tries; after either it is spent. Until it is
   claimed nobody can sign in. The phone kept on the claim row is moved onto the patient then, **only if
   it is still free** (no real patient has it by then).
+- **A QA group's Health ID** (0221, G11q). Its patient is sealed QA from the start, so the account the
+  claim creates must be sealed QA (in `identity.sealed_qa_members`) **before** the claim row's
+  `claimed_account_id` is set: the trigger `outreach_health_id_claims_sealed_qa` refuses a claim that
+  binds a patient and an account of different sides (42501 `SEALED_QA_BOUNDARY`), checked on insert and
+  whenever `patient_id` or `claimed_account_id` changes; it never seals by itself. It does not guard
+  `identity.patients.account_id`, which the claim also sets: the claim's pull request must keep that link
+  on the patient's side itself (a check in the only function that sets it, or a trigger whose lock it
+  measures), and must not move the unproven phone onto a QA patient (B2).
 - **Possible duplicates** (a phone already on another unclaimed Health ID's live claim; or no phone and an
   active patient with the same name and sex) are flagged
   `possible_duplicate` and counted (`possibleDuplicates`) for review later; nothing is merged or refused
@@ -5426,7 +5441,41 @@ outreach group" (with `outreach_organiser_signup_enabled` on), naming it "QA
 name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`). A QA
 group invites volunteers at `@healthidentitydirectory.com` addresses only (400
 `OUTREACH_INVITATION_INVALID` otherwise), so no QA invitation email reaches
-anyone outside the owner's domain.
+anyone outside the owner's domain. A new login cannot accept a QA group's
+invitation yet: its new account is real, and the seal on memberships refuses it
+at a QA group. Both accept routes answer that refusal, and a QA login accepting
+a real group's invitation or a real login accepting a QA group's, with 409
+`SEALED_QA_MEMBERSHIP_REFUSED`: "This login can't join this outreach group.
+Test logins work only in test groups, and other logins can't join a test
+group." (before, a wrong 403 `OUTREACH_ORGANISER_REQUIRED`).
+
+QA outreach Health IDs (QA item B3, 0221; the owner, 7 December 2026: "QA
+outreach allow external mail"). A QA outreach group creates Health IDs (§49,
+§50) as a real group does; only the sealed demo (and a facility that is not an
+outreach group) is refused, 403 `OUTREACH_HEALTH_ID_NOT_AVAILABLE`. The email
+code goes to any address the person gives, outside the owner's domain too. In
+the same transaction, the account and the patient a QA group creates (the
+patient only, on the no-contact path: it has no account until the claim) are
+sealed QA members, and the audit row adds `sealedQa: true` (a real group's keeps
+exactly its keys). The duplicate flags read the group's own side (§50.1);
+`OUTREACH_HEALTH_ID_EMAIL_TAKEN` and `OUTREACH_HEALTH_ID_PHONE_TAKEN` stay
+global, and so do the per-email and per-address caps (they protect the
+mailbox). The outreach counts (§50.3) leave QA groups out. A QA outreach
+patient is a QA patient everywhere else: found only at QA facilities, its own
+shares, emergency contacts and email change at the owner's domain only, and a
+desk's "No such patient" answer reads its own side (QA item 18, 0218; deploy
+0218's Identity before 0221 is applied, or a real desk could learn that a QA
+outreach Health ID exists). The claim, when it is built, must seal its account
+first (§50.4, G11q).
+
+An address used at a QA group stays tied to the test side (owner question Q1).
+The proven email becomes a sealed QA patient's: the patients' email index is
+global and an account's deletion does not clear it, so its owner cannot sign up
+for a real Health ID with it, unless the QA patient first moves its sign-in
+email to an owner-domain address (completing that change frees the old one).
+Every later email to that account (Forgot password, any notice a QA patient
+gets) goes to that address while the account exists. Test with addresses you
+will never need for a real Health ID.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
@@ -5466,9 +5515,10 @@ admin site's (Lekan).
 
 Known limits (accepted): a QA facility admin cannot invite a new login (the new
 account is real, and the seal refuses a real account at a QA facility); no new
-patient is created inside QA (facility registration needs a QoreID NIN check,
-kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
-and patients.
+patient is created inside QA at a desk (facility registration needs a QoreID NIN
+check, kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
+and patients, and, since 0221, a QA outreach group's Health IDs: outreach is
+now a way to create QA patients and their accounts.
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)
 

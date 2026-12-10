@@ -166,6 +166,18 @@ describe('OutreachHealthIdService (0119)', () => {
       expect(JSON.stringify(call.parameters)).not.toContain(delivery.code);
     });
 
+    it('sends the code to any address as typed, a QA group\'s included: no address rule here (QA item B3)', async () => {
+      // A QA outreach group's registration is answered by the database like any other since 0221; Identity neither
+      // knows nor checks the group's side, and the address is the person's own, outside the owner's domain too.
+      registration.group_name = 'QA Suite Group';
+      await service().start({ caseId, channel: 'email', email: ' Someone@Gmail.Example ' }, context);
+      const call = queries.find((q) => q.sql.includes('outreach_health_id_start('))!;
+      expect(call.parameters[2]).toBe('someone@gmail.example');
+      expect(notification.deliverOutreachHealthIdCode).toHaveBeenCalledWith(expect.objectContaining({
+        recipient: 'someone@gmail.example', groupName: 'QA Suite Group' }));
+      expect(queries.some((q) => /sealed_(qa|demo)/.test(q.sql))).toBe(false);
+    });
+
     it('passes no phone lookup when the registration has no phone (the phone is optional)', async () => {
       registration.phone = null;
       await service().start({ caseId, channel: 'email', email: 'ada@example.test' }, context);
