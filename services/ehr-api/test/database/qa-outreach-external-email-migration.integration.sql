@@ -13,7 +13,7 @@
 --   1. locks (superuser, dblink): with every other table the bodies use held
 --      ACCESS EXCLUSIVE by a second session, 0221 takes its locks at once;
 --      with identity.outreach_health_id_claims written by another session
---      (ROW EXCLUSIVE), or one of the four tables it locks in ACCESS SHARE
+--      (ROW EXCLUSIVE), or one of the five tables it locks in ACCESS SHARE
 --      mode held, it tries for about 5 seconds (timed) and refuses with 55P03
 --      "0221: ... stayed busy for 5 seconds; nothing applied; run the release
 --      again at a quieter time", or at once ("... so it does not wait; ...")
@@ -23,16 +23,18 @@
 --      (0221 taken away and applied again in a savepoint): exactly the
 --      header's list;
 --   3. 0221 taken away for this transaction (G11q's trigger and function
---      dropped, the four bodies back to their before-md5s by the reverse
---      replacement, their comments back): half states and every
+--      dropped, identity.outreach_phone_taken dropped, the seven bodies back
+--      to their before-md5s by the reverse replacement, their comments
+--      back): half states and every
 --      precondition (markers, 0218 missing, each body, each pinned function,
 --      SECURITY DEFINER, search_path, volatility, EXECUTE for PUBLIC, with
 --      grant option or for one runtime only, the members table, the claims'
---      columns, a Health ID link, code or claim at a QA or demo group, the
---      owner's EXECUTE on a helper, and, superuser only, another owner and an
---      applier that does not inherit the owner) refuse, nothing applied; and
---      with no grant at all on the four bodies (a fresh build, before
---      runtime-grants.sql) it applies;
+--      columns, a Health ID link, code or claim at a QA or demo group, a QA
+--      group's invitation outside the owner's domain, the owner's EXECUTE on
+--      a helper, and, superuser only, another owner and an applier that does
+--      not inherit the owner) refuse, nothing applied; and with no grant at
+--      all on the seven bodies (a fresh build, before runtime-grants.sql) it
+--      applies;
 --   4. 0221 applies on the before bodies with the groups and registrations in
 --      place, adding no lock outside the header's list; the bodies, settings,
 --      comments and trigger the migrated database had; near-complete states
@@ -41,25 +43,36 @@
 --      registration read, a code to an outside address, confirmation (the
 --      account and patient sealed, sealedQa in audit, a replay), the
 --      no-contact path with and without a phone (the patient sealed, no
---      account), G9q and the acceptance as 0221 leaves them, the counts (QA
---      left out), the platform overview and 0170's summary unchanged;
+--      account), the counts (QA left out), the platform overview and 0170's
+--      summary unchanged; G9q (any address, a moved one too) and a new
+--      outside helper's acceptance (and an owner's-domain one's, which then
+--      starts a sealed QA group: its account sealed QA, its membership,
+--      role and invitation; then refused at a real group), and that helper
+--      starting a QA group of its own (Q2 option (a));
 --   6. refusals: the demo group and a hospital's campaign (NOT_AVAILABLE,
---      nothing written), EMAIL_TAKEN and PHONE_TAKEN across sides (global,
---      Q4 option A), G11q (SEALED_QA_BOUNDARY both ways, a moved claim; the
+--      nothing written; G9q at the demo group), EMAIL_TAKEN across sides
+--      (global), PHONE_TAKEN per side (Q4 option B, O8: the other side's
+--      patient's phone is not taken, the own side's is; and
+--      identity.outreach_phone_taken run word for word as identity-api runs
+--      it, as the system actor only, a null facility refused; a demo
+--      patient's phone taken at a real group, not at a QA group), G11q
+--      (SEALED_QA_BOUNDARY both ways, a moved claim; the
 --      same side and no account pass), an existing login accepting across
 --      sides (SEALED_QA_MEMBERSHIP_REFUSED), and the seal's order and
 --      transaction (suite-only triggers on the link: the members are written
---      before it; a failure there leaves nothing);
+--      before it; a failure there leaves nothing; and on memberships: the new
+--      helper's account is sealed before its membership);
 --   7. cross-side leakage, both ways: the claims flag, the name-and-sex flag
 --      (a demo patient counting at a real group as before), the desks'
 --      registration reads and 0218's "No such patient" answer, the shared
 --      email cap;
 --   8. the demo and 9. a real group unchanged (no member row, audit keys
 --      exact, the flags, the counts);
---  10. the callers: EXECUTE on the four bodies as before, G11q's function for
---      no role, no runtime privilege on the members table.
+--  10. the callers: EXECUTE on the seven bodies as before, G11q's function for
+--      no role, identity.outreach_phone_taken for the Identity runtime only, no
+--      runtime privilege on the members table.
 -- Fictional data only; ids start e221.
--- In 3, the owner's EXECUTE on a helper (3zh-3zi) is skipped with an echo when the owner is a superuser (npm run
+-- In 3, the owner's EXECUTE on a helper (3zh-3zia) is skipped with an echo when the owner is a superuser (npm run
 -- acceptance:container:database migrates as one): has_function_privilege always passes for a superuser. The applier
 -- cases (superuser pass) include one that inherits the owner but may not SET ROLE to it (3zla).
 set plpgsql.variable_conflict = error;
@@ -100,31 +113,38 @@ create function pg_temp.answer(sqlstate text, message text) returns text languag
 $$;
 -- The bodies 0221 replaces (key, signature, md5 before and after), and what it creates.
 create function pg_temp.keys() returns text[] language sql immutable as $$
-  select array['registration', 'confirm', 'unclaimed', 'counts'];
+  select array['registration', 'confirm', 'unclaimed', 'counts', 'invitations', 'accept', 'start'];
 $$;
 create function pg_temp.targets() returns text[] language sql immutable as $$
   select array['identity.outreach_health_id_registration(uuid)',
     'identity.outreach_health_id_confirm(uuid,uuid,character,text,text)',
     'identity.outreach_health_id_create_unclaimed(uuid,text,bytea,character,text,character,text,text)',
-    'identity.outreach_health_id_counts()'];
+    'identity.outreach_health_id_counts()', 'identity.outreach_invitations_sealed_qa()',
+    'identity.accept_outreach_invitation_with_password(uuid,character,text)',
+    'identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer)'];
 $$;
 create function pg_temp.pins() returns text[] language sql immutable as $$
   select array[['772f6654bde3f94dae34dc97b7fd6ae6', '6d7a700575f4e17185ca045f018c04c7'],
                ['c1ef5448c5b74d8d0e99468e8c9729cd', '08a35ca49c0fa61f347727590d0a1bb6'],
-               ['6d0fa1f46802e5a89bad8c259fd89323', '7cbc5801c09d32c3728cc7d2a1efd34d'],
-               ['6286747f6d5ddefe8724d0620b446d4e', 'aa571938bf3f23b8cad991fb77182660']];
+               ['6d0fa1f46802e5a89bad8c259fd89323', '072a5e461582f4ca4c9508cff2be193d'],
+               ['6286747f6d5ddefe8724d0620b446d4e', 'aa571938bf3f23b8cad991fb77182660'],
+               ['e97e97d131e1f9f1258f66bc9229dcb9', '0a71edf2b8af13409b72617c69c2236f'],
+               ['6f0954edf65482c8e36d66016ec9ac10', 'e108eb3ad54c0c085f74ea60fe53484f'],
+               ['5fb183edf3556acbbdf153a48d85e38a', 'b5f0284781713ec61e81e446f179ebd8']];
 $$;
 create function pg_temp.new_functions() returns text[] language sql immutable as $$
-  select array['identity.outreach_health_id_claims_sealed_qa()'];
+  select array['identity.outreach_health_id_claims_sealed_qa()', 'identity.outreach_phone_taken(uuid,character[])'];
 $$;
--- The comments the four bodies had before 0221 (0119's and 0120's).
+-- The comments the seven bodies had before 0221 (0119's and 0120's; G9q and the acceptance had none).
 create function pg_temp.before_comments() returns text[] language sql immutable as $$
   select array[
     '0119: the outreach registration a volunteer may create a Health ID from (name, sex, age, phone, the group''s name, or the Health ID already created), at the volunteer''s facility and in a campaign they are a member of (checked here and by row-level security). Refuses 42501 OUTREACH_REGISTRATION_NOT_FOUND (not visible, or no outreach.registration.write), 55000 OUTREACH_REGISTRATION_REDACTED, 42501 OUTREACH_HEALTH_ID_NOT_AVAILABLE (not an outreach group, or a sealed demo or QA one), 55000 OUTREACH_ORGANISER_SUSPENDED.',
     '0119: checks an outreach Health ID code and, when right, creates the account (no password, pending_reset, email verified), the patient (the registration''s name and sex; the verified email; no phone, no date of birth), its Health ID identifier and CONTACT_VERIFIED assurance, the registration''s Health ID record and one audit row (ids only). Answers an outcome (created, replayed, invalid, expired, too_many_tries) so that a failed attempt is counted; raises the refusals of identity.outreach_health_id_registration, 23505 OUTREACH_HEALTH_ID_ALREADY_CREATED / _EMAIL_TAKEN, 23514 _UNDER_18 / _NAME_INVALID (a name with nothing printable). The registration''s phone, never proven, is not stored on the Health ID, so it never blocks the number''s real owner; the person adds a phone later in the app.',
     '0120: creates a Health ID from an outreach registration for a person with no email (and possibly no phone): the patient (name and sex; no contact, no date of birth), its Health ID identifier, the registration''s Health ID record (created_via unclaimed; possible_duplicate when the phone is on another live unclaimed Health ID''s claim or, with no phone, an active patient has the same name and sex) and the claim: the code''s keyed HMAC (180 days, 5 attempts) and the registration''s unproven phone, kept off the patient so it never blocks the number''s real owner. No account and no contact-verified assurance: nobody can sign in until it is claimed. One audit row (ids and the phoneOnRecord flag only; never the duplicate flag, which facility audit readers would see). Refuses as identity.outreach_health_id_eligible does (incl. 23505 OUTREACH_HEALTH_ID_ALREADY_CREATED with the Health ID in detail, never the claim code), 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN (the phone is on a real patient), 22023 OUTREACH_HEALTH_ID_REQUEST_INVALID.',
-    '0120: counts of Health IDs created at outreach (with a verified email; with no contact; of those, not yet claimed, including expired or attempt-exhausted claims; flagged as a possible duplicate). Counts only. Identity runtime; refuses 42501 PLATFORM_ADMIN_REQUIRED unless the session account holds platform.admin.access (the route checks it too).'
-  ];
+    '0120: counts of Health IDs created at outreach (with a verified email; with no contact; of those, not yet claimed, including expired or attempt-exhausted claims; flagged as a possible duplicate). Counts only. Identity runtime; refuses 42501 PLATFORM_ADMIN_REQUIRED unless the session account holds platform.admin.access (the route checks it too).',
+    null, null,
+    '0119: a new email code for creating a Health ID from an outreach registration (the volunteer''s session). Answers the same for any email (an email already in use is refused only at confirmation, after the proof); refuses the registration''s phone already on a Health ID (23505 OUTREACH_HEALTH_ID_PHONE_TAKEN, never whose), more than 3 codes for the registration in 24 hours (P0001 OUTREACH_HEALTH_ID_TOO_MANY_CODES, detail daily) or one within 60 seconds (detail cooldown:<seconds>), a request id already used (55000 OUTREACH_HEALTH_ID_REQUEST_USED), and every refusal of identity.outreach_health_id_registration. One audit row (counts only).'
+  ]::text[];
 $$;
 -- Where 0221 stands: each body before, after or other, and whether G11q's function and enabled trigger exist.
 create function pg_temp.made0221() returns text language sql as $$
@@ -140,10 +160,12 @@ create function pg_temp.made0221() returns text language sql as $$
     join pg_proc proc on proc.oid = to_regprocedure((pg_temp.targets())[keyed.n]);
 $$;
 create function pg_temp.applied_state() returns text language sql immutable as $$
-  select 'registration after, confirm after, unclaimed after, counts after, functions 1, trigger 1';
+  select 'registration after, confirm after, unclaimed after, counts after, invitations after, accept after, '
+         || 'start after, functions 2, trigger 1';
 $$;
 create function pg_temp.before_state() returns text language sql immutable as $$
-  select 'registration before, confirm before, unclaimed before, counts before, functions 0, trigger 0';
+  select 'registration before, confirm before, unclaimed before, counts before, invitations before, accept before, '
+         || 'start before, functions 0, trigger 0';
 $$;
 -- The bodies (md5), owners, ACLs, SECURITY DEFINER, volatility, language and settings, and comments (md5) of the
 -- replaced and the created functions; the claims table's triggers.
@@ -261,7 +283,34 @@ create function pg_temp.edits() returns text[] language sql immutable as $$
      E'    from identity.outreach_registration_health_ids link;\n',
      E'    from identity.outreach_registration_health_ids link\n'
      || E'   -- The sealed QA tenant''s groups are test groups: not counted, as the platform overview leaves QA out.\n'
-     || E'   where (link.facility_id = any ((select identity.sealed_qa_ids(''facility''))::uuid[])) is not true;\n']
+     || E'   where (link.facility_id = any ((select identity.sealed_qa_ids(''facility''))::uuid[])) is not true;\n'],
+    -- O5 G9q.
+    ['invitations',
+     E'  if identity.sealed_qa_facility(new.facility_id) and not identity.sealed_qa_recipient(new.invitee_email) then\n',
+     E'  -- A QA outreach group invites any address. The sealed demo invites no one: no demo outreach group can exist\n'
+     || E'  -- today, so this is never reached; a file that makes one gives this refusal words of its own.\n'
+     || E'  if identity.sealed_demo_facility(new.facility_id) then\n'],
+    -- O6 the acceptance with a password (a new account).
+    ['accept',
+     E'    ''active'', ''hid'');\n  insert into identity.staff (',
+     E'    ''active'', ''hid'');\n'
+     || E'  -- A QA outreach group''s new helper is a sealed QA account, in this transaction and before its staff record and\n'
+     || E'  -- membership refer to it; the seal on memberships then admits it at the QA group.\n'
+     || E'  if identity.sealed_qa_facility((found_link.invitation).facility_id) then\n'
+     || E'    insert into identity.sealed_qa_members (member_kind, member_id) values (''account'', new_account);\n'
+     || E'  end if;\n'
+     || E'  insert into identity.staff ('],
+    -- O8 (Q4 option B): PHONE_TAKEN on the group's own side, at the code start and on the no-contact path.
+    ['start',
+     E'  if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac) then\n',
+     E'  -- Only a patient on the group''s side of the seals: a QA patient at a QA group, any other at a real group.\n'
+     || E'  if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac\n'
+     || E'               and identity.sealed_qa_patient(patient.id) = identity.sealed_qa_facility(registration.facility_id)) then\n'],
+    ['unclaimed',
+     E'    if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac) then\n',
+     E'    -- Only a patient on this group''s side of the seals: a QA patient at a QA group, any other at a real group.\n'
+     || E'    if exists (select 1 from identity.patients patient where patient.phone_lookup_hmac = requested_phone_lookup_hmac\n'
+     || E'                 and identity.sealed_qa_patient(patient.id) = qa_group) then\n']
     -- (end of 0221's edits array)
   ]::text[];
 $$;
@@ -280,6 +329,7 @@ declare
 begin
   drop trigger if exists outreach_health_id_claims_sealed_qa on identity.outreach_health_id_claims;
   drop function if exists identity.outreach_health_id_claims_sealed_qa();
+  drop function if exists identity.outreach_phone_taken(uuid, char(64)[]);
   for t in 1 .. array_length(pg_temp.keys(), 1) loop
     source := pg_get_functiondef((pg_temp.targets())[t]::regprocedure);
     for e in reverse array_length(all_edits, 1) .. 1 loop
@@ -350,7 +400,7 @@ select public.dblink_connect('qo_blocker',
 select public.dblink_exec('qo_blocker', 'begin') as began \gset
 select public.dblink_exec('qo_blocker', 'set local lock_timeout = ''3s''') as timed \gset
 select public.dblink_exec('qo_blocker', 'lock table auth.accounts, identity.patients, identity.patient_identifiers, '
-  || 'identity.patient_assurance_states, identity.outreach_organisations, identity.outreach_invitations, '
+  || 'identity.patient_assurance_states, identity.outreach_organisations, identity.staff, '
   || 'identity.staff_facility_memberships, identity.facilities, identity.organizations, auth.account_roles, '
   || 'outreach.registration_cases, outreach.registration_redactions, outreach.campaigns, outreach.campaign_members, '
   || 'audit.events, platform.control_settings in access exclusive mode') as blocked \gset
@@ -389,7 +439,7 @@ select pg_temp.expect('1e the same while this transaction holds an earlier file'
   'busy refusal: so it does not wait | at once',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || :'elapsed_holding');
 select public.dblink_exec('qo_blocker', 'rollback') as ended \gset
--- Each of the four tables locked in ACCESS SHARE mode, held ACCESS EXCLUSIVE (a schema change).
+-- Each of the five tables locked in ACCESS SHARE mode, held ACCESS EXCLUSIVE (a schema change).
 select public.dblink_exec('qo_blocker', 'begin') as began \gset
 select public.dblink_exec('qo_blocker', 'set local lock_timeout = ''3s''') as timed \gset
 select public.dblink_exec('qo_blocker', 'lock table identity.sealed_qa_members in access exclusive mode') as blocked \gset
@@ -427,6 +477,16 @@ select pg_temp.expect('1i the codes held by another session: 0221 tries for 5 se
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
   || pg_temp.made0221());
 select public.dblink_exec('qo_blocker', 'rollback') as ended \gset
+select public.dblink_exec('qo_blocker', 'begin') as began \gset
+select public.dblink_exec('qo_blocker', 'set local lock_timeout = ''3s''') as timed \gset
+select public.dblink_exec('qo_blocker', 'lock table identity.outreach_invitations in access exclusive mode') as blocked \gset
+select extract(epoch from clock_timestamp()) as started \gset
+:run0221
+select pg_temp.expect('1j the outreach invitations held by another session: 0221 tries for 5 seconds, then refuses',
+  'busy refusal: stayed busy for 5 seconds | waited | ' || pg_temp.applied_state(),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.elapsed(:started) || ' | '
+  || pg_temp.made0221());
+select public.dblink_exec('qo_blocker', 'rollback') as ended \gset
 select public.dblink_disconnect('qo_blocker') as disconnected \gset
 \else
 \echo 'qaout suite: not a superuser, or no dblink: 1 (the second session) is skipped; 2e and 4b measure the locks'
@@ -449,7 +509,7 @@ select pg_temp.expect('2b a second run: already applied, nothing changed',
   || (pg_temp.bodies() = :'bodies_applied')::text || ' | ' || (pg_temp.settings() = :'settings_applied')::text
   || ' | ' || (pg_temp.comments() = :'comments_applied')::text);
 select pg_temp.expect('2c the comments say what 0221 does',
-  'true|true|true|true|true',
+  'true|true|true|true|true|true|true|true|true',
   (strpos(obj_description((pg_temp.targets())[1]::regprocedure, 'pg_proc'), 'A QA group is answered') > 0
    and strpos(obj_description((pg_temp.targets())[1]::regprocedure, 'pg_proc'), 'or the sealed demo)') > 0)::text
   || '|' || (strpos(obj_description((pg_temp.targets())[2]::regprocedure, 'pg_proc'),
@@ -458,6 +518,14 @@ select pg_temp.expect('2c the comments say what 0221 does',
                     'each on the group''s own side') > 0)::text
   || '|' || (strpos(obj_description((pg_temp.targets())[4]::regprocedure, 'pg_proc'),
                     'leaving out the sealed QA tenant''s groups') > 0)::text
+  || '|' || (strpos(obj_description((pg_temp.targets())[5]::regprocedure, 'pg_proc'),
+                    'a QA outreach group invites any address; the sealed demo invites no one') > 0)::text
+  || '|' || (strpos(obj_description((pg_temp.targets())[6]::regprocedure, 'pg_proc'),
+                    'At a QA outreach group the new account is a sealed QA member') > 0)::text
+  || '|' || (strpos(obj_description((pg_temp.targets())[7]::regprocedure, 'pg_proc'),
+                    'already on a Health ID of the group''s own side') > 0)::text
+  || '|' || (strpos(obj_description((pg_temp.new_functions())[2]::regprocedure, 'pg_proc'),
+                    'EXECUTE for the Identity runtime only') > 0)::text
   || '|' || (strpos(obj_description((pg_temp.new_functions())[1]::regprocedure, 'pg_proc'),
                     'It refuses and never seals') > 0)::text);
 select pg_temp.expect('2d G11q: owner only, SECURITY DEFINER, volatile, search_path pg_catalog, pg_temp; its trigger as written, enabled',
@@ -470,6 +538,14 @@ select pg_temp.expect('2d G11q: owner only, SECURITY DEFINER, volatile, search_p
                              where relation.oid = 'identity.sealed_qa_members'::regclass)) = 1)::text
   || ' | ' || (select trigger_row.tgenabled::text || ' ' || pg_get_triggerdef(trigger_row.oid) from pg_trigger trigger_row
                 where trigger_row.tgname = 'outreach_health_id_claims_sealed_qa'));
+
+select pg_temp.expect('2da identity.outreach_phone_taken: the members table owner''s, EXECUTE for it and the Identity runtime only, SECURITY DEFINER, stable, search_path pg_catalog, pg_temp',
+  'true',
+  (select proc.proacl::text = format('{%s=X/%1$s,hid_identity_runtime=X/%1$s}', pg_get_userbyid(proc.proowner))
+          and proc.prosecdef and proc.provolatile = 's' and proc.proconfig = array['search_path=pg_catalog, pg_temp']
+          and proc.proowner = (select relation.relowner from pg_class relation
+                                where relation.oid = 'identity.sealed_qa_members'::regclass)
+     from pg_proc proc where proc.oid = (pg_temp.new_functions())[2]::regprocedure)::text);
 
 -- 2e. 0221's locks on tables, from a transaction that holds none yet (nothing above keeps one: each run of the file
 -- is rolled back, and the reads that open a table are in savepoints). In a savepoint 0221 is taken away (DROP
@@ -484,10 +560,11 @@ select pg_temp.table_locks() as locks_taken_away \gset
 select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') as clean_answer,
        pg_temp.table_locks() as locks_applied \gset
 rollback to savepoint clean_locks;
-select pg_temp.expect('2e from a transaction holding no table lock: 0221 adds SHARE ROW EXCLUSIVE on the claims and ACCESS SHARE on the four it locks up front, nothing else; the rollback lets every lock go',
+select pg_temp.expect('2e from a transaction holding no table lock: 0221 adds SHARE ROW EXCLUSIVE on the claims and ACCESS SHARE on the five it locks up front, nothing else; the rollback lets every lock go',
   'none | identity.outreach_health_id_claims AccessExclusiveLock, identity.outreach_health_id_claims AccessShareLock | '
   || 'applied | added identity.outreach_health_id_challenges AccessShareLock, '
-  || 'identity.outreach_health_id_claims ShareRowExclusiveLock, identity.outreach_registration_health_ids AccessShareLock, '
+  || 'identity.outreach_health_id_claims ShareRowExclusiveLock, identity.outreach_invitations AccessShareLock, '
+  || 'identity.outreach_registration_health_ids AccessShareLock, '
   || 'identity.sealed_demo_members AccessShareLock, identity.sealed_qa_members AccessShareLock | '
   || pg_temp.applied_state() || ' | none',
   :'locks_at_start' || ' | ' || :'locks_taken_away' || ' | ' || :'clean_answer' || ' | '
@@ -709,6 +786,7 @@ insert into qo_registrations values
   (14, 'QV', 'Qira Capthree', 'female', null),
   (15, 'QV', 'Qoyin Ordercheck', 'male', '+2348022100015'),
   (16, 'QV', 'Dora Demoname', 'female', null),
+  (17, 'QV', 'Qamar Qaownphone', 'male', '+2348022100028'),
   -- Real group (RV).
   (21, 'RV', 'Rafa Emailone', 'female', null),
   (22, 'RV', 'Remi Phoneclaim', 'male', '+2348022100022'),
@@ -721,6 +799,7 @@ insert into qo_registrations values
   (29, 'RV', 'Rinsola Capfour', 'female', null),
   (30, 'RV', 'Dora Demoname', 'female', null),
   (31, 'RV', 'Ruth Nomatch', 'female', null),
+  (32, 'RV', 'Rabi Realownphone', 'male', '+2348022100010'),
   -- The demo-marked group (DO) and the real hospital (HD).
   (41, 'DO', 'Dami Demogroup', 'female', '+2348022100041'),
   (51, 'HD', 'Hadiza Hospitalcamp', 'female', null);
@@ -870,11 +949,11 @@ grant execute on all functions in schema pg_temp to public;
 
 -- 3. 0221 taken away for this transaction.
 select pg_temp.drop0221();
-select pg_temp.expect('3a the state before 0221: the four bodies at their before-md5s, their comments back, no G11q',
+select pg_temp.expect('3a the state before 0221: the seven bodies at their before-md5s, their comments back, no G11q, no phone reader',
   pg_temp.before_state() || ' | ' || 'true',
-  pg_temp.made0221() || ' | ' || (pg_temp.comments() = (select string_agg(md5(comment_text), ',' order by n)
+  pg_temp.made0221() || ' | ' || (pg_temp.comments() = (select string_agg(md5(coalesce(comment_text, '')), ',' order by n)
                                                            from unnest(pg_temp.before_comments()) with ordinality c(comment_text, n))
-                                                        || ',' || md5(''))::text);
+                                                        || repeat(',' || md5(''), cardinality(pg_temp.new_functions())))::text);
 select pg_temp.expect('3b before 0221 a QA group''s registration is refused (0123''s forward hook); a real group''s is read',
   '42501 OUTREACH_HEALTH_ID_NOT_AVAILABLE | Rafa Emailone',
   pg_temp.registration(1) || ' | ' || pg_temp.registration(21));
@@ -882,7 +961,7 @@ create function pg_temp.refused(kind text, detail text default null) returns tex
   select case kind
     when 'markers' then '55000 0221: 0115, 0119, 0120, 0123 and 0218 must be applied first'
     when 'reviewed' then '55000 0221: the schema is not in the reviewed state (a body this file replaces holds its '
-                         || 'text or is at its after-md5, or the function or trigger this file creates exists, with '
+                         || 'text or is at its after-md5, or a function or trigger this file creates exists, with '
                          || 'other content than this file leaves); nothing applied'
     when 'functions' then '55000 0221: these functions are not as this file reads or replaces them: ' || detail
                           || '; nothing applied'
@@ -916,6 +995,27 @@ select pg_temp.apply_edits('counts');
 rollback to savepoint s3;
 select pg_temp.expect('3f the counts alone at their after-md5: not in the reviewed state', pg_temp.refused('reviewed'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.apply_edits('invitations');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3fa G9q alone at its after-md5: not in the reviewed state', pg_temp.refused('reviewed'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.apply_edits('accept');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3fb the acceptance alone at its after-md5: not in the reviewed state', pg_temp.refused('reviewed'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.apply_edits('start');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3fd the code start alone at its after-md5: not in the reviewed state', pg_temp.refused('reviewed'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+create function identity.outreach_phone_taken(requested_facility_id uuid, requested_lookups char(64)[])
+  returns boolean language sql as 'select false';
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3fe identity.outreach_phone_taken alone (other content): not in the reviewed state',
+  pg_temp.refused('reviewed'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 create function identity.outreach_health_id_claims_sealed_qa() returns trigger language plpgsql as
   $fn$ begin return new; end $fn$;
 :run0221
@@ -965,6 +1065,31 @@ select pg_temp.edit_function((pg_temp.targets())[4], 'PLATFORM_ADMIN_REQUIRED', 
 rollback to savepoint s3;
 select pg_temp.expect('3o the counts changed: refused', pg_temp.refused('functions', (pg_temp.targets())[4]),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function((pg_temp.targets())[5], 'OUTREACH_INVITATION_INVALID', 'OUTREACH_INVITATION_INVALID ');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3oa G9q changed: refused', pg_temp.refused('functions', (pg_temp.targets())[5]),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function((pg_temp.targets())[6], 'OUTREACH_INVITATION_PASSWORD_INVALID',
+  'OUTREACH_INVITATION_PASSWORD_INVALID ');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3ob the acceptance changed: refused', pg_temp.refused('functions', (pg_temp.targets())[6]),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+select pg_temp.edit_function('identity.accept_outreach_invitation_for_account(uuid,character)', 'found_link record;',
+  'found_link record; ');
+select pg_temp.edit_function('identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text)', 'begin',
+  'begin ');
+select pg_temp.edit_function('identity.outreach_invitation_for_link(uuid,character)', 'begin', 'begin ');
+select pg_temp.edit_function('identity.sealed_qa_recipient(text)', 'healthidentitydirectory',
+  'healthidentitydirectory ');
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3oc the signed-in acceptance, the attachment, the link read and the owner''s-domain check changed: refused',
+  pg_temp.refused('functions', 'identity.accept_outreach_invitation_for_account(uuid,character), '
+    || 'identity.attach_outreach_volunteer(identity.outreach_invitations,uuid,uuid,text), '
+    || 'identity.outreach_invitation_for_link(uuid,character), identity.sealed_qa_recipient(text)'),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 select pg_temp.edit_function('identity.outreach_health_id_eligible(uuid)', 'OUTREACH_HEALTH_ID_UNDER_18',
   'OUTREACH_HEALTH_ID_UNDER_18 ');
 select pg_temp.edit_function('identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer)',
@@ -972,10 +1097,9 @@ select pg_temp.edit_function('identity.outreach_health_id_start(uuid,uuid,text,c
 select pg_temp.edit_function('identity.outreach_health_id_open_challenge(uuid)', 'begin', 'begin ');
 :run0221
 rollback to savepoint s3;
-select pg_temp.expect('3p the eligibility check, the code start and the open challenge changed: refused',
-  pg_temp.refused('functions', 'identity.outreach_health_id_eligible(uuid), '
-    || 'identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer), '
-    || 'identity.outreach_health_id_open_challenge(uuid)'),
+select pg_temp.expect('3p the code start, the eligibility check and the open challenge changed: refused',
+  pg_temp.refused('functions', 'identity.outreach_health_id_start(uuid,uuid,text,character,bytea,character,text,character,text,integer,integer), '
+    || 'identity.outreach_health_id_eligible(uuid), identity.outreach_health_id_open_challenge(uuid)'),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 select pg_temp.edit_function('identity.staff_memberships_sealed_qa()', 'SEALED_QA_MEMBERSHIP_REFUSED',
   'SEALED_QA_MEMBERSHIP_REFUSED ');
@@ -1030,19 +1154,22 @@ rollback to savepoint s3;
 select pg_temp.expect('3x the runtime''s grant on the confirmation made WITH GRANT OPTION: refused',
   pg_temp.refused('functions', (pg_temp.targets())[2]), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- A fresh build applies every file before runtime-grants.sql, while the runtime roles may already exist in the
--- cluster: the four bodies may then hold no grant at all. 0221 accepts that state, and only that one besides
+-- cluster: the seven bodies may then hold no grant at all. 0221 accepts that state, and only that one besides
 -- runtime-grants.sql's own grants, and leaves it as it found it.
 revoke execute on function identity.outreach_health_id_registration(uuid),
   identity.outreach_health_id_confirm(uuid, uuid, char, text, text),
   identity.outreach_health_id_create_unclaimed(uuid, text, bytea, char, text, char, text, text),
   identity.outreach_health_id_counts() from hid_identity_runtime, hid_schema_test_runtime;
+revoke execute on function identity.accept_outreach_invitation_with_password(uuid, char, text) from hid_identity_runtime;
+revoke execute on function identity.outreach_health_id_start(uuid, uuid, text, char, bytea, char, text, char, text, integer,
+  integer) from hid_identity_runtime, hid_schema_test_runtime;
 :run0221
 select pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0221() || ' | '
        || (select string_agg(coalesce(proc.proacl::text, 'default'), ',' order by signature.n)
              from unnest(pg_temp.targets()) with ordinality signature(name, n)
              join pg_proc proc on proc.oid = to_regprocedure(signature.name)) as fresh_answer \gset
 rollback to savepoint s3;
-select pg_temp.expect('3y the four bodies with no grant (a fresh build, before runtime-grants.sql): applies, and leaves them with none',
+select pg_temp.expect('3y the seven bodies with no grant (a fresh build, before runtime-grants.sql): applies, and leaves them with none',
   'applied | ' || pg_temp.applied_state() || ' | '
   || (select string_agg(format('{%s=X/%1$s}', pg_get_userbyid(proc.proowner)), ',' order by signature.n)
         from unnest(pg_temp.targets()) with ordinality signature(name, n)
@@ -1122,28 +1249,56 @@ values (pg_temp.uid('e2210400', 2), pg_temp.uid('e2210800', 41), repeat('c', 64)
 rollback to savepoint s3;
 select pg_temp.expect('3zg a link and its claim at the demo group: refused',
   pg_temp.refused('bypassed', 'a Health ID link, a claim'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+alter table identity.outreach_invitations disable trigger outreach_invitations_sealed_qa;
+insert into identity.outreach_invitations (id, organization_id, facility_id, invited_by_account_id,
+  invited_by_membership_id, invitee_name, invitee_email, link_token_hmac, expires_at)
+select gen_random_uuid(), qo_group.organization, qo_group.facility, pg_temp.uid('e2210100', qo_group.organiser),
+       qo_group.membership, 'Synthetic Bypass', 'bypass@example.invalid', repeat('b', 64),
+       clock_timestamp() + interval '7 days'
+  from qo_groups qo_group where qo_group.label = 'QG';
+alter table identity.outreach_invitations enable trigger outreach_invitations_sealed_qa;
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3zga a QA group''s invitation outside the owner''s domain (G9q bypassed): refused',
+  '55000 0221: a QA outreach group has an invitation outside the owner''s domain, so G9q was bypassed; nothing '
+  || 'applied; ask the owner', pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- The owner's EXECUTE on a helper a new body calls (an owner may revoke it from itself; plpgsql would not notice
 -- until a call at runtime).
 select pg_get_userbyid(relowner) as qo_owner, (select rolsuper from pg_roles where oid = relowner) as qo_owner_super
   from pg_class where oid = 'identity.sealed_qa_members'::regclass \gset
 -- A superuser owner (npm run acceptance:container:database migrates as the initdb superuser) always passes
--- has_function_privilege, so no revoke can take a helper from it: 3zh-3zi run for an owner that is not one.
+-- has_function_privilege, so no revoke can take a helper from it: 3zh-3zia run for an owner that is not one.
 \if :qo_owner_super
-\echo 'qaout suite: the owner is a superuser (has_function_privilege always passes): 3zh-3zi skipped'
+\echo 'qaout suite: the owner is a superuser (has_function_privilege always passes): 3zh-3zia skipped'
 \else
 revoke execute on function identity.sealed_qa_patient(uuid) from :"qo_owner";
 :run0221
 rollback to savepoint s3;
 select pg_temp.expect('3zh the owner cannot run identity.sealed_qa_patient: refused (42501), naming each body that calls it',
-  format('42501 0221: %s (owner %s) cannot run identity.sealed_qa_patient(uuid), '
+  format('42501 0221: %1$s (owner %2$s) cannot run identity.sealed_qa_patient(uuid), '
+    || '%3$s (owner %2$s) cannot run identity.sealed_qa_patient(uuid), '
+    || 'identity.outreach_phone_taken(uuid,character[]) (owner %2$s) cannot run identity.sealed_qa_patient(uuid), '
     || 'identity.outreach_health_id_claims_sealed_qa() (owner %2$s) cannot run identity.sealed_qa_patient(uuid)',
-    (pg_temp.targets())[3], :'qo_owner'),
+    (pg_temp.targets())[3], :'qo_owner', (pg_temp.targets())[7]),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 revoke execute on function identity.sealed_demo_facility(uuid) from :"qo_owner";
 :run0221
 rollback to savepoint s3;
-select pg_temp.expect('3zi the owner cannot run identity.sealed_demo_facility: refused (42501)',
-  format('42501 0221: %s (owner %s) cannot run identity.sealed_demo_facility(uuid)', (pg_temp.targets())[1], :'qo_owner'),
+select pg_temp.expect('3zi the owner cannot run identity.sealed_demo_facility: refused (42501), naming the registration read and G9q',
+  format('42501 0221: %s (owner %s) cannot run identity.sealed_demo_facility(uuid), '
+    || '%s (owner %2$s) cannot run identity.sealed_demo_facility(uuid)', (pg_temp.targets())[1], :'qo_owner',
+    (pg_temp.targets())[5]),
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+revoke execute on function identity.sealed_qa_facility(uuid) from :"qo_owner";
+:run0221
+rollback to savepoint s3;
+select pg_temp.expect('3zia the owner cannot run identity.sealed_qa_facility: refused (42501), naming the confirmation, the no-contact path, the acceptance, the code start and the phone reader',
+  format('42501 0221: %1$s (owner %2$s) cannot run identity.sealed_qa_facility(uuid), '
+    || '%3$s (owner %2$s) cannot run identity.sealed_qa_facility(uuid), '
+    || '%4$s (owner %2$s) cannot run identity.sealed_qa_facility(uuid), '
+    || '%5$s (owner %2$s) cannot run identity.sealed_qa_facility(uuid), '
+    || 'identity.outreach_phone_taken(uuid,character[]) (owner %2$s) cannot run identity.sealed_qa_facility(uuid)',
+    (pg_temp.targets())[2], :'qo_owner', (pg_temp.targets())[3], (pg_temp.targets())[6], (pg_temp.targets())[7]),
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 -- Another owner, and an applier that neither owns nor inherits the owner (roles the migrator cannot act as: the
 -- superuser pass only).
@@ -1209,12 +1364,13 @@ create temporary table qo_listed_locks (table_name text, mode text);
 insert into qo_listed_locks values
   ('identity.outreach_health_id_claims', 'ShareRowExclusiveLock'), ('identity.sealed_qa_members', 'AccessShareLock'),
   ('identity.sealed_demo_members', 'AccessShareLock'), ('identity.outreach_registration_health_ids', 'AccessShareLock'),
-  ('identity.outreach_health_id_challenges', 'AccessShareLock'),
+  ('identity.outreach_health_id_challenges', 'AccessShareLock'), ('identity.outreach_invitations', 'AccessShareLock'),
   -- the step 1d read of the claims, which it also holds in SHARE ROW EXCLUSIVE mode
   ('identity.outreach_health_id_claims', 'AccessShareLock');
 select pg_temp.expect('4b 0221''s locks on tables, in a transaction that wrote the fixtures: the header''s list held, nothing else added',
   'identity.outreach_health_id_challenges AccessShareLock, identity.outreach_health_id_claims AccessShareLock, '
-  || 'identity.outreach_health_id_claims ShareRowExclusiveLock, identity.outreach_registration_health_ids AccessShareLock, '
+  || 'identity.outreach_health_id_claims ShareRowExclusiveLock, identity.outreach_invitations AccessShareLock, '
+  || 'identity.outreach_registration_health_ids AccessShareLock, '
   || 'identity.sealed_demo_members AccessShareLock, identity.sealed_qa_members AccessShareLock | added nothing else',
   (select coalesce(string_agg(held.table_name || ' ' || held.mode, ', ' order by held.table_name, held.mode), '')
      from (select table_name, mode from qo_locks where label = 'after'
@@ -1253,6 +1409,11 @@ grant execute on function identity.outreach_health_id_counts() to hid_ehr_runtim
 :run0221
 rollback to savepoint s4;
 select pg_temp.expect('4h all of 0221 with the counts granted to another runtime: not in the reviewed state',
+  pg_temp.refused('reviewed'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+grant execute on function identity.outreach_phone_taken(uuid, char(64)[]) to hid_outreach_runtime;
+:run0221
+rollback to savepoint s4;
+select pg_temp.expect('4i all of 0221 with identity.outreach_phone_taken granted to another runtime: not in the reviewed state',
   pg_temp.refused('reviewed'), pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
 
 -- 5. At the QA group (QV, the QA volunteer). The counts, the platform overview and 0170's summary first. (A check
@@ -1299,8 +1460,8 @@ select pg_temp.expect('5e the QA group''s Health IDs are not counted: the outrea
   pg_temp.counts() || ' | ' || pg_temp.overview() || ' | ' || pg_temp.summary() || ' | '
   || (select count(*)::text from identity.outreach_registration_health_ids link
        where identity.sealed_qa_facility(link.facility_id)));
--- G9q and the acceptance as 0221 leaves them: a QA group still invites the owner's domain only (G9q unchanged), and
--- a new helper's acceptance at the QA group is still refused by G2q (no acceptance seal).
+-- G9q and the acceptance as 0221 leaves them (O5, O6): a QA group invites any address 0115 accepts, and a new helper's
+-- acceptance there seals the new account QA before its staff record and membership, so G2q admits it.
 create function pg_temp.invite(group_label text, invitee text) returns text language plpgsql as $$
 begin
   return pg_temp.try(format($q$insert into identity.outreach_invitations (id, organization_id, facility_id,
@@ -1330,18 +1491,94 @@ begin
     pg_temp.invitation(group_label, invitee), repeat('b', 64)));
 end
 $$;
+-- The signed-in acceptance as a login named by its subject (a login a command created has no synthetic subject).
+create function pg_temp.accept_as(subject text, group_label text, invitee text) returns text language plpgsql as $$
+begin
+  perform pg_temp.as_account(0, null, null, 'healthcare-operations');
+  perform set_config('app.actor_subject', subject, true);
+  return pg_temp.run(format($q$select result from identity.accept_outreach_invitation_for_account(%L, %L)$q$,
+    pg_temp.invitation(group_label, invitee), repeat('b', 64)));
+end
+$$;
+-- "Start an outreach group" as a login named by its subject.
+create function pg_temp.start_group_as(subject text, group_name text) returns text language plpgsql as $$
+begin
+  perform pg_temp.as_account(0, null, null, 'healthcare-operations');
+  perform set_config('app.actor_subject', subject, true);
+  return pg_temp.run(format($q$select result || ' ' || (organization_id is not null)
+      from identity.activate_outreach_organiser_for_account(%L, 'group', null, %L, %L,
+        decode(repeat('cd', 32), 'hex'), 'k1')$q$, group_name, identity.outreach_organiser_terms_version(),
+      encode(sha256(convert_to('qaout-group-phone-' || subject, 'UTF8')), 'hex')));
+end
+$$;
 grant execute on all functions in schema pg_temp to public;
 savepoint s5;
-select pg_temp.expect('5f G9q unchanged: the QA group invites the owner''s domain only (gmail and a subdomain refused)',
-  '22023 OUTREACH_INVITATION_INVALID | 22023 OUTREACH_INVITATION_INVALID | ok',
-  pg_temp.invite('QG', 'volunteer@gmail.com') || ' | ' || pg_temp.invite('QG', 'volunteer@sub.healthidentitydirectory.com')
-  || ' | ' || pg_temp.invite('QG', 'e221-new-helper@healthidentitydirectory.com'));
-select pg_temp.accept_new('QG', 'e221-new-helper@healthidentitydirectory.com') as accepted_new \gset
-select pg_temp.expect('5g a new helper''s acceptance at the QA group: refused by G2q (no acceptance seal), nothing left',
-  '42501 SEALED_QA_MEMBERSHIP_REFUSED | 0 | 0',
-  :'accepted_new' || ' | '
-  || (select count(*)::text from auth.accounts account where account.email = 'e221-new-helper@healthidentitydirectory.com')
-  || ' | ' || (select count(*)::text from identity.staff staff where staff.email = 'e221-new-helper@healthidentitydirectory.com'));
+select pg_temp.invite('QG', 'volunteer@gmail.com') || ' | ' || pg_temp.invite('QG', 'volunteer@sub.healthidentitydirectory.com')
+       || ' | ' || pg_temp.invite('QG', 'e221-new-helper@healthidentitydirectory.com') || ' | '
+       || pg_temp.try($q$update identity.outreach_invitations set invitee_email = 'moved.helper@example.invalid'
+            where id = pg_temp.invitation('QG', 'volunteer@sub.healthidentitydirectory.com') returning 'ok'$q$)
+       as invited_qa \gset
+select pg_temp.expect('5f G9q: the QA group invites gmail and a subdomain as it invites the owner''s domain; an invitation moved to another domain is accepted',
+  'ok | ok | ok | ok | 1', :'invited_qa' || ' | '
+  || (select count(*)::text from identity.outreach_invitations
+       where invitee_email = 'moved.helper@example.invalid'));
+select pg_temp.accept_new('QG', 'volunteer@gmail.com') as accepted_new \gset
+select account.id as helper_account, account.subject as helper_subject from auth.accounts account
+ where account.email = 'volunteer@gmail.com' \gset
+select pg_temp.expect('5g a new outside helper''s acceptance at the QA group: ready; the account sealed QA; its staff record, membership and outreach_volunteer role at the group; the invitation accepted',
+  'ready | account 1 | staff 1 | membership 1 | role 1 | accepted',
+  :'accepted_new' || ' | account '
+  || (select count(*)::text from identity.sealed_qa_members member
+       where member.member_kind = 'account' and member.member_id = :'helper_account'::uuid)
+  || ' | staff ' || (select count(*)::text from identity.staff staff where staff.account_id = :'helper_account'::uuid)
+  || ' | membership ' || (select count(*)::text from identity.staff_facility_memberships membership
+                          where membership.account_id = :'helper_account'::uuid
+                            and membership.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | role ' || (select count(*)::text from auth.account_roles role_row
+                    where role_row.account_id = :'helper_account'::uuid and role_row.role_code = 'outreach_volunteer'
+                      and role_row.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | ' || (select invitation.status from identity.outreach_invitations invitation
+                where invitation.id = pg_temp.invitation('QG', 'volunteer@gmail.com')));
+-- A new helper at the owner's domain (invited in 5f) is sealed the same way, and that login may then start a QA
+-- group of its own: a sealed "QA ..." group.
+select pg_temp.accept_new('QG', 'e221-new-helper@healthidentitydirectory.com') as accepted_domain_helper \gset
+-- (One row whether or not the acceptance made the login, so that 5ga reports a failure.)
+select coalesce(account.id, '00000000-0000-4000-8000-000000000000'::uuid) as domain_helper_account,
+       coalesce(account.subject, 'none') as domain_helper_subject
+  from (select 1) one_row
+  left join auth.accounts account on account.email = 'e221-new-helper@healthidentitydirectory.com' \gset
+select pg_temp.start_group_as(:'domain_helper_subject', 'QA Owner Helper Group') as domain_helper_group \gset
+select pg_temp.expect('5ga a new owner''s-domain helper''s acceptance at the QA group: ready; the account sealed QA; its membership and outreach_volunteer role at the group; then its own "QA Owner Helper Group" starts, sealed QA',
+  'ready | account 1 | membership 1 | role 1 | started true | sealed true',
+  :'accepted_domain_helper' || ' | account '
+  || (select count(*)::text from identity.sealed_qa_members member
+       where member.member_kind = 'account' and member.member_id = :'domain_helper_account'::uuid)
+  || ' | membership ' || (select count(*)::text from identity.staff_facility_memberships membership
+                          where membership.account_id = :'domain_helper_account'::uuid
+                            and membership.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | role ' || (select count(*)::text from auth.account_roles role_row
+                    where role_row.account_id = :'domain_helper_account'::uuid and role_row.role_code = 'outreach_volunteer'
+                      and role_row.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | ' || :'domain_helper_group' || ' | sealed '
+  || (select coalesce(bool_and(identity.sealed_qa_facility(organisation.facility_id)), false)::text
+        from identity.outreach_organisations organisation
+       where organisation.organiser_account_id = :'domain_helper_account'::uuid));
+select pg_temp.invite('RG', 'volunteer@gmail.com') || ' | ' || pg_temp.accept_as(:'helper_subject', 'RG', 'volunteer@gmail.com')
+       as helper_at_real \gset
+select pg_temp.expect('5h that login is then refused at a real group''s invitation (G2q), no membership there',
+  'ok | 42501 SEALED_QA_MEMBERSHIP_REFUSED | 0',
+  :'helper_at_real' || ' | '
+  || (select count(*)::text from identity.staff_facility_memberships membership
+       where membership.account_id = :'helper_account'::uuid
+         and membership.facility_id = (select facility from qo_groups where label = 'RG')));
+-- Coordinator's Q2, option (a) (this file as built): the outside QA helper may start a QA group of its own ("QA ..."),
+-- which G8q seals.
+select pg_temp.start_group_as(:'helper_subject', 'QA Helper Group') as helper_group \gset
+select pg_temp.expect('5i Q2 (a): the outside QA helper starts "QA Helper Group", which G8q seals QA',
+  'started true | true',
+  :'helper_group' || ' | '
+  || (select identity.sealed_qa_facility(organisation.facility_id)::text from identity.outreach_organisations organisation
+       where organisation.organiser_account_id = :'helper_account'::uuid));
 rollback to savepoint s5;
 
 -- 6. Refusals.
@@ -1359,6 +1596,12 @@ select pg_temp.expect('6a the demo group: the registration read, start, confirma
                 and member_id not in (select id from identity.patients) and member_id not in (select id from auth.accounts))
   || '/' || (select count(*)::text from identity.outreach_health_id_claims
               where registration_case_id = pg_temp.uid('e2210800', 41)));
+select pg_temp.expect('6aa G9q at the demo-marked group: no invitation, to any address (22023 OUTREACH_INVITATION_INVALID)',
+  '22023 OUTREACH_INVITATION_INVALID | 22023 OUTREACH_INVITATION_INVALID | 0',
+  pg_temp.invite('DG', 'dami.helper@example.invalid') || ' | '
+  || pg_temp.invite('DG', 'e221-demo-helper@healthidentitydirectory.com') || ' | '
+  || (select count(*)::text from identity.outreach_invitations invitation
+       where invitation.facility_id = (select facility from qo_groups where label = 'DG')));
 select pg_temp.expect('6b a hospital''s campaign (not an outreach group): NOT_AVAILABLE',
   '42501 OUTREACH_HEALTH_ID_NOT_AVAILABLE | 42501 OUTREACH_HEALTH_ID_NOT_AVAILABLE',
   pg_temp.registration(51) || ' | ' || pg_temp.unclaimed(51));
@@ -1373,16 +1616,77 @@ select pg_temp.expect('6c EMAIL_TAKEN across sides: a real login''s and a real p
   || pg_temp.start(9, 'Qaout-Patient-Only@example.invalid') || ' | '
   || pg_temp.confirm(9, 'qaout-patient-only@example.invalid') || ' | '
   || pg_temp.start(27, 'qala.outside@example.invalid') || ' | ' || pg_temp.confirm(27, 'qala.outside@example.invalid'));
--- 6d. PHONE_TAKEN stays global (Q4 option A). The QA patient of registration 3 holds a phone (owner SQL, standing
--- in for B2's verified QA phones).
+-- 6d. PHONE_TAKEN per side (Q4 option B, O8). The QA patient of registration 3 holds a phone (owner SQL, standing
+-- in for B2's verified QA phones); RN, a real patient, holds +...010. What the cross-side calls create is undone.
 update identity.patients set phone_lookup_hmac = pg_temp.phone_lookup('+2348022100028'),
        phone_e164_ciphertext = decode(repeat('cd', 40), 'hex'), contact_key_version = 'contact-v1'
  where id = pg_temp.patient_of(3);
-select pg_temp.expect('6d PHONE_TAKEN across sides (Q4 option A): a real patient''s phone at the QA group (start and no-contact), a QA patient''s at the real group',
+savepoint s6d;
+select pg_temp.start(10, 'qobi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(10) || ' | '
+       || pg_temp.start(28, 'rasaq.outside@example.invalid') || ' | ' || pg_temp.unclaimed(28) as across_sides \gset
+select pg_temp.expect('6d PHONE_TAKEN per side (Q4 option B): a real patient''s phone at the QA group, a QA patient''s at the real group: not taken (start and no-contact)',
+  pg_temp.uid('e2210900', 10)::text || ' | ' || pg_temp.hid_of(10) || '/false | ' || pg_temp.uid('e2210900', 28)::text
+  || ' | ' || pg_temp.hid_of(28) || '/false', :'across_sides');
+select pg_temp.expect('6db each side''s own patient''s phone is still taken: a QA patient''s at the QA group, a real patient''s at the real group (start and no-contact)',
   '23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | '
   || '23505 OUTREACH_HEALTH_ID_PHONE_TAKEN',
-  pg_temp.start(10, 'qobi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(10) || ' | '
-  || pg_temp.start(28, 'rasaq.outside@example.invalid') || ' | ' || pg_temp.unclaimed(28));
+  pg_temp.start(17, 'qamar.outside@example.invalid') || ' | ' || pg_temp.unclaimed(17) || ' | '
+  || pg_temp.start(32, 'rabi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(32));
+rollback to savepoint s6d;
+-- 6dc. identity.outreach_phone_taken, as identity-api's preflight runs it: outreach-health-id.service.ts
+-- OUTREACH_PHONE_TAKEN_SQL, word for word (outreach-health-id.spec.ts holds the two equal), as Identity's runtime role
+-- and the system actor, with each stored form's lookup.
+create function pg_temp.outreach_phone_taken_sql(uuid, char(64)[]) returns table (taken boolean) language sql as $$
+select identity.outreach_phone_taken($1::uuid, $2::char(64)[]) as taken
+$$;
+create function pg_temp.phone_taken(facility uuid, phones text[], subject text default 'system:auth') returns text
+language plpgsql as $$
+begin
+  perform pg_temp.as_account(0, null, null, '');
+  perform set_config('app.actor_subject', subject, true);
+  return pg_temp.run(format('select taken::text from pg_temp.outreach_phone_taken_sql(%L::uuid, %L::char(64)[])',
+    facility, (select array_agg(case when given.phone like '+%' then pg_temp.phone_lookup(given.phone) else given.phone end
+                                order by given.n)
+                 from unnest(phones) with ordinality given(phone, n))));
+end
+$$;
+grant execute on all functions in schema pg_temp to public;
+select pg_temp.expect('6dc identity.outreach_phone_taken: at the QA group a QA patient''s phone only, at the real group, the demo-marked group and QA Hospital each its own side, any stored form',
+  'false | true | true | false | true | true | false | true',
+  pg_temp.phone_taken((select facility from qo_groups where label = 'QG'), array['+2348022100010']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'QG'), array['+2348022100028']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100010']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100028']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'DG'), array['+2348022100010']) || ' | '
+  || pg_temp.phone_taken(pg_temp.uid('e2210000', 62), array['+2348022100028']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100099', '+2348022100098'])
+  || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100099', '+2348022100010']));
+select pg_temp.expect('6dd identity.outreach_phone_taken refuses a session other than the system actor, no lookup, five lookups, one not a lookup and no facility (42501)',
+  '42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED | '
+  || '42501 PATIENT_ENROLLMENT_DENIED | 42501 PATIENT_ENROLLMENT_DENIED',
+  pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100010'], 'synthetic:qaout-4')
+  || ' | ' || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array[]::text[]) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'),
+       array['+2348022100091', '+2348022100092', '+2348022100093', '+2348022100094', '+2348022100010']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array[repeat('g', 64)]) || ' | '
+  || pg_temp.phone_taken(null, array['+2348022100010']));
+-- 6de. A demo patient's phone counts at a real group, as before 0221, and not at a QA group: RN's phone moved to DN
+-- (owner SQL; undone), then the real group's and the QA group's registrations with it, and the reader.
+savepoint s6de;
+update identity.patients set phone_lookup_hmac = null, phone_e164_ciphertext = null where id = pg_temp.uid('e2210400', 1);
+update identity.patients set phone_lookup_hmac = pg_temp.phone_lookup('+2348022100010'),
+       phone_e164_ciphertext = decode(repeat('cd', 40), 'hex'), contact_key_version = 'contact-v1'
+ where id = pg_temp.uid('e2210400', 2);
+select pg_temp.start(32, 'rabi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(32) || ' | '
+       || pg_temp.start(10, 'qobi.outside@example.invalid') || ' | ' || pg_temp.unclaimed(10) as demo_phone \gset
+select pg_temp.expect('6de a demo patient''s phone: taken at the real group (start and no-contact), not at the QA group; the reader the same',
+  '23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | 23505 OUTREACH_HEALTH_ID_PHONE_TAKEN | '
+  || pg_temp.uid('e2210900', 10)::text || ' | ' || pg_temp.hid_of(10) || '/false | true | false',
+  :'demo_phone' || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'RG'), array['+2348022100010']) || ' | '
+  || pg_temp.phone_taken((select facility from qo_groups where label = 'QG'), array['+2348022100010']));
+rollback to savepoint s6de;
 -- 6e. G11q on the claims (owner SQL standing in for the claim, not built yet; undone). A real group's live claim
 -- (registration 22, kept for 7) and the QA group's (registration 2).
 select pg_temp.unclaimed(22) as unclaimed_22 \gset
@@ -1478,6 +1782,24 @@ select pg_temp.expect('6j a failure after the seal leaves no member row, patient
                                                               where patient.id = member.member_id))
           or (member.member_kind = 'account' and not exists (select 1 from auth.accounts account
                                                               where account.id = member.member_id))));
+rollback to savepoint s6i;
+-- The acceptance: the new helper's account is sealed before attach_outreach_volunteer writes its membership.
+create function pg_temp.membership_order_check() returns trigger language plpgsql as $$
+begin
+  if identity.sealed_qa_facility(new.facility_id)
+     and not exists (select 1 from identity.sealed_qa_members member
+                      where member.member_kind = 'account' and member.member_id = new.account_id) then
+    raise exception 'qaout suite: the membership was written before its account was sealed';
+  end if;
+  return new;
+end
+$$;
+grant execute on all functions in schema pg_temp to public;
+create trigger qaout_suite_membership_order before insert on identity.staff_facility_memberships
+  for each row execute function pg_temp.membership_order_check();
+select pg_temp.expect('6k the new helper''s account is sealed before its membership: the acceptance at the QA group answers ready',
+  'ok | ready', pg_temp.invite('QG', 'order.helper@example.invalid') || ' | '
+  || pg_temp.accept_new('QG', 'order.helper@example.invalid'));
 rollback to savepoint s6i;
 
 -- 7. Cross-side leakage, both directions.
@@ -1588,13 +1910,19 @@ select pg_temp.expect('9f an unsealed patient''s link at the QA group (a bypass)
 rollback to savepoint s9f;
 
 -- 10. The callers.
-select pg_temp.expect('10a EXECUTE on the four bodies as before: the Identity and schema test runtimes, nobody else; G11q''s function for no role; no runtime privilege on the members table',
+select pg_temp.expect('10a EXECUTE on the seven bodies as before (the five Health ID bodies: the Identity and schema test runtimes; the acceptance: the Identity runtime; G9q: no role), identity.outreach_phone_taken for the Identity runtime only; G11q''s function for no role; no runtime privilege on the members table',
   'true | true | true',
-  ((select count(*) from unnest(pg_temp.targets()) signature(name)
+  ((select count(*) from unnest((pg_temp.targets())[1:4] || (pg_temp.targets())[7]) signature(name)
       where has_function_privilege('hid_identity_runtime', signature.name, 'EXECUTE')
         and has_function_privilege('hid_schema_test_runtime', signature.name, 'EXECUTE')
         and not has_function_privilege('hid_outreach_runtime', signature.name, 'EXECUTE')
-        and not has_function_privilege('hid_ehr_runtime', signature.name, 'EXECUTE')) = 4)::text
+        and not has_function_privilege('hid_ehr_runtime', signature.name, 'EXECUTE')) = 5
+   and (select proc.proacl::text = format('{%s=X/%1$s,hid_identity_runtime=X/%1$s}', pg_get_userbyid(proc.proowner))
+          from pg_proc proc where proc.oid = (pg_temp.new_functions())[2]::regprocedure)
+   and (select proc.proacl::text = format('{%s=X/%1$s,hid_identity_runtime=X/%1$s}', pg_get_userbyid(proc.proowner))
+          from pg_proc proc where proc.oid = (pg_temp.targets())[6]::regprocedure)
+   and (select proc.proacl::text = format('{%s=X/%1$s}', pg_get_userbyid(proc.proowner))
+          from pg_proc proc where proc.oid = (pg_temp.targets())[5]::regprocedure))::text
   || ' | ' || (not exists (select 1 from pg_roles role_row
                             where role_row.rolname like 'hid\_%runtime'
                               and has_function_privilege(role_row.oid, (pg_temp.new_functions())[1], 'EXECUTE')))::text

@@ -4926,7 +4926,7 @@ only after the person proves it. The email
 | 422 | `OUTREACH_HEALTH_ID_EMAIL_INVALID` | missing or not an email (max 254) |
 | 403 | `OUTREACH_HEALTH_ID_NOT_AVAILABLE` | not an outreach group, or the sealed demo (since 0221 a sealed QA group is answered, section 52) |
 | 423 | `OUTREACH_ORGANISER_SUSPENDED` | the group is paused by Health ID |
-| 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN` | the registration's phone is already on a Health ID (refuses only this registration): "This phone number already has a Health ID. Ask them to sign in with it." |
+| 409 | `OUTREACH_HEALTH_ID_PHONE_TAKEN` | the registration's phone is already on a Health ID of the group's own side of the seals (since 0221, Q4 option B: a QA patient's at a sealed QA group, any other patient's at a real group; refuses only this registration): "This phone number already has a Health ID. Ask them to sign in with it." |
 | 429 | `OUTREACH_HEALTH_ID_TOO_MANY_CODES` | one code, its own words: "Too many codes for this person today. Try again tomorrow." (3 per registration in 24 hours); "Too many codes were sent to this email today. Try again tomorrow, or use another email." (3 per email across registrations); "You have sent too many codes today. Try again tomorrow." (per volunteer: OUTREACH_HEALTH_ID_VOLUNTEER_DAILY_MAX, 1000 a day by default, with a database backstop of 2000); "Wait a minute before sending another code." with `Retry-After: <seconds>` (60-second cooldown); "Too many codes were sent just now. Try again in N minutes." with `Retry-After` (the short per-volunteer window, OUTREACH_HEALTH_ID_VOLUNTEER_WINDOW_MAX, 120 per 15 minutes by default, and the per-email window) |
 | 409 | `OUTREACH_HEALTH_ID_REQUEST_USED` | "This request was already used. Start again to send a new code." (retry with a new `Idempotency-Key`) |
 | 503 | `OUTREACH_HEALTH_ID_UNAVAILABLE` | `channel: "sms"` ("Codes by SMS aren't available yet. Use the person's email."), or the email could not be sent (that code is ended) |
@@ -4968,7 +4968,12 @@ in the volunteer's own session. Answers as 49.1 and 49.2 (`confirm` answers `{ h
 429 carries `retryAfterSeconds`). Identity alone holds the contact keys, the OTP verifier key and the
 Health ID generator: the email is stored encrypted with patient sign-up's contact key and key version,
 with sign-up's lookup HMAC (no phone is stored; the registration's phone is only checked against existing
-Health IDs at start); the database keeps only a
+Health IDs at start, on the group's own side of the seals: since 0221 Identity's preflight asks
+`identity.outreach_phone_taken(facility, lookups)` with the registration's facility and the lookup of every
+stored form of the phone, as the system actor, where it asked 0058's global
+`identity.public_patient_contact_already_bound`, which public sign-up keeps; while that function is missing
+(this Identity deployed before 0221 is live, or 0221 undone) it asks the global read again, which only refuses
+more); the database keeps only a
 keyed verifier of the code. The patient's assurance is `CONTACT_VERIFIED` with source `hid-public-signup`
 (reference `outreach-health-id:<challenge>`), so NIN verification can follow later. The code
 email is `POST notification-api /notifications/otp` with purpose `OUTREACH_HEALTH_ID_VERIFY` (email only,
@@ -5024,8 +5029,10 @@ answered since 0221, section 52), not suspended, 18 or over, one Health ID per r
 is kept (encrypted, with its lookup HMAC and key version) on the Health ID's claim row,
 `identity.outreach_health_id_claims`. Public sign-up and 0119 never see these unclaimed phones, so the
 number's real owner can still sign up with it; 0120 reads them only to flag a duplicate (below). `OUTREACH_HEALTH_ID_PHONE_TAKEN` is answered only when
-the phone (in any stored form) is on a **patient** (not a claim), of any side of the seals: a QA group's
-check reads real patients too, and a real group's QA ones (0221 keeps it global; B2's Q3, the owner's).
+the phone (in any stored form) is on a **patient** (not a claim) of the group's own side of the seals: at a
+sealed QA group a QA patient, at a real group any patient but a QA one (0221, Q4 option B; Q4 follows the
+owner's ruling on B2's Q3, still open; Identity's preflight reads the same side, §49.4). The unique index on patients' phones stays
+global, so the claim (50.4) still moves the phone onto its patient only if no patient of any side holds it.
 When it is already on another unclaimed Health
 ID's live claim (not expired, not out of attempts, not invalidated), the new one is still created and
 flagged `possible_duplicate`. With no phone there is nothing
@@ -5438,13 +5445,21 @@ contact phone encrypted with Identity's key, which a migration cannot write
 truthfully. The owner starts it with the organiser login through "Start an
 outreach group" (with `outreach_organiser_signup_enabled` on), naming it "QA
 ..."; a group whose organiser is a QA account becomes QA as it is made, and its
-name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`). A QA
-group invites volunteers at `@healthidentitydirectory.com` addresses only (400
-`OUTREACH_INVITATION_INVALID` otherwise), so no QA invitation email reaches
-anyone outside the owner's domain. A new login cannot accept a QA group's
-invitation yet: its new account is real, and the seal on memberships refuses it
-at a QA group. Both accept routes answer that refusal, and a QA login accepting
-a real group's invitation or a real login accepting a QA group's, with 409
+name must start with "QA " (else 22023 `OUTREACH_ORGANISER_SIGNUP_INVALID`).
+Since QA item B3 (0221) a QA group invites a helper at any address 0115 accepts,
+as a real group does (G9q; before, `@healthidentitydirectory.com` addresses
+only). Only the sealed demo invites no one (400 `OUTREACH_INVITATION_INVALID`):
+no demo outreach group can exist today, so that clause is never reached and has
+no words of its own. A new helper who accepts a QA group's invitation with a
+password becomes a sealed QA staff login: the new account is sealed QA in the
+same transaction, before its staff record and membership, so the seal on
+memberships admits it. It works only in test groups, and it may start a QA
+outreach group of its own (named "QA ..."), which is sealed as it is made (the
+coordinator's Q2, option (a)). A QA helper login sets and resets its password
+with Forgot password (release J's 0171 refuses a sealed QA login's own password
+and name changes). An existing login stays on its side: a QA login accepting a
+real group's invitation, or a real login accepting a QA group's, is refused by
+the seal on memberships, and both accept routes answer 409
 `SEALED_QA_MEMBERSHIP_REFUSED`: "This login can't join this outreach group.
 Test logins work only in test groups, and other logins can't join a test
 group." (before, a wrong 403 `OUTREACH_ORGANISER_REQUIRED`).
@@ -5458,9 +5473,10 @@ the same transaction, the account and the patient a QA group creates (the
 patient only, on the no-contact path: it has no account until the claim) are
 sealed QA members, and the audit row adds `sealedQa: true` (a real group's keeps
 exactly its keys). The duplicate flags read the group's own side (§50.1);
-`OUTREACH_HEALTH_ID_EMAIL_TAKEN` and `OUTREACH_HEALTH_ID_PHONE_TAKEN` stay
-global, and so do the per-email and per-address caps (they protect the
-mailbox). The outreach counts (§50.3) leave QA groups out. A QA outreach
+`OUTREACH_HEALTH_ID_PHONE_TAKEN` reads the group's own side too (Q4 option B:
+a tester's phone never refuses a real group, nor a real patient's a QA group);
+`OUTREACH_HEALTH_ID_EMAIL_TAKEN` stays global (the unique indexes are), and so
+do the per-email and per-address caps (they protect the mailbox). The outreach counts (§50.3) leave QA groups out. A QA outreach
 patient is a QA patient everywhere else: found only at QA facilities, its own
 shares, emergency contacts and email change at the owner's domain only, and a
 desk's "No such patient" answer reads its own side (QA item 18, 0218; deploy
@@ -5474,8 +5490,12 @@ global and an account's deletion does not clear it, so its owner cannot sign up
 for a real Health ID with it, unless the QA patient first moves its sign-in
 email to an owner-domain address (completing that change frees the old one).
 Every later email to that account (Forgot password, any notice a QA patient
-gets) goes to that address while the account exists. Test with addresses you
-will never need for a real Health ID.
+gets) goes to that address while the account exists. A helper invited at a QA
+group holds its address as a QA login for good: its staff record keeps it (the
+staff email index is not partial), its account holds it too, and no runtime
+path changes a staff login's email, so that person can never be a real helper,
+real staff or a real patient with that address. Test with addresses you will
+never need for a real Health ID or login.
 
 Kept off for QA (coordinator, 2026-11-12): QoreID (a QA account consumes no
 QoreID quota, so no paid lookup; 42501 `QOREID_QUOTA_PERMISSION_DENIED`), a QA
@@ -5517,8 +5537,8 @@ Known limits (accepted): a QA facility admin cannot invite a new login (the new
 account is real, and the seal refuses a real account at a QA facility); no new
 patient is created inside QA at a desk (facility registration needs a QoreID NIN
 check, kept off, and app. sign-ups are platform-wide). Testing uses the seeded logins
-and patients, and, since 0221, a QA outreach group's Health IDs: outreach is
-now a way to create QA patients and their accounts.
+and patients, and, since 0221, a QA outreach group's Health IDs and helpers:
+outreach is now a way to create QA patients, their accounts and QA staff logins.
 
 ## 53. Each staff product is its own site; the staff reset email (owner decision of 17 November 2026, Q88, Q89 and Q97)
 
