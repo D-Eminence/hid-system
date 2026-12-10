@@ -45,7 +45,8 @@
 --      no-contact path with and without a phone (the patient sealed, no
 --      account), the counts (QA left out), the platform overview and 0170's
 --      summary unchanged; G9q (any address, a moved one too) and a new
---      outside helper's acceptance (its account sealed QA, its membership,
+--      outside helper's acceptance (and an owner's-domain one's, which then
+--      starts a sealed QA group: its account sealed QA, its membership,
 --      role and invitation; then refused at a real group), and that helper
 --      refused a QA group of its own (Q2 option (b), G8q), nothing written;
 --   6. refusals: the demo group and a hospital's campaign (NOT_AVAILABLE,
@@ -1567,6 +1568,27 @@ select pg_temp.expect('5g a new outside helper''s acceptance at the QA group: re
                       and role_row.facility_id = (select facility from qo_groups where label = 'QG'))
   || ' | ' || (select invitation.status from identity.outreach_invitations invitation
                 where invitation.id = pg_temp.invitation('QG', 'volunteer@gmail.com')));
+-- A new helper at the owner's domain (invited in 5f) is sealed the same way, and that login may then start a QA
+-- group of its own: a sealed "QA ..." group.
+select pg_temp.accept_new('QG', 'e221-new-helper@healthidentitydirectory.com') as accepted_domain_helper \gset
+select account.id as domain_helper_account, account.subject as domain_helper_subject from auth.accounts account
+ where account.email = 'e221-new-helper@healthidentitydirectory.com' \gset
+select pg_temp.start_group_as(:'domain_helper_subject', 'QA Owner Helper Group') as domain_helper_group \gset
+select pg_temp.expect('5ga a new owner''s-domain helper''s acceptance at the QA group: ready; the account sealed QA; its membership and outreach_volunteer role at the group; then its own "QA Owner Helper Group" starts, sealed QA',
+  'ready | account 1 | membership 1 | role 1 | started true | sealed true',
+  :'accepted_domain_helper' || ' | account '
+  || (select count(*)::text from identity.sealed_qa_members member
+       where member.member_kind = 'account' and member.member_id = :'domain_helper_account'::uuid)
+  || ' | membership ' || (select count(*)::text from identity.staff_facility_memberships membership
+                          where membership.account_id = :'domain_helper_account'::uuid
+                            and membership.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | role ' || (select count(*)::text from auth.account_roles role_row
+                    where role_row.account_id = :'domain_helper_account'::uuid and role_row.role_code = 'outreach_volunteer'
+                      and role_row.facility_id = (select facility from qo_groups where label = 'QG'))
+  || ' | ' || :'domain_helper_group' || ' | sealed '
+  || (select coalesce(bool_and(identity.sealed_qa_facility(organisation.facility_id)), false)::text
+        from identity.outreach_organisations organisation
+       where organisation.organiser_account_id = :'domain_helper_account'::uuid));
 select pg_temp.invite('RG', 'volunteer@gmail.com') || ' | ' || pg_temp.accept_as(:'helper_subject', 'RG', 'volunteer@gmail.com')
        as helper_at_real \gset
 select pg_temp.expect('5h that login is then refused at a real group''s invitation (G2q), no membership there',
