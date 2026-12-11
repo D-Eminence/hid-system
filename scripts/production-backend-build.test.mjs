@@ -131,6 +131,9 @@ test('files that service tests read from outside the service select the reading 
     ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['ehr-api','lab-api']],
     ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['ehr-api','lab-api']],
+    ['services/ehr-api/database/tests/lab-result-discussions.integration.sql',['ehr-api','lab-api','ocr-worker','outreach-api','database-migration']],
+    ['services/ehr-api/src/ehr/patient-records/patient-evidence.types.ts',['ehr-api','lab-api','database-migration']],
+    ['services/ehr-api/src/ehr/patient-records/patient-evidence.query.ts',['ehr-api','database-migration']],
     ['services/ehr-api/test/database/registration-case-list.integration.sql',['identity-api','ehr-api']],
     ['services/ocr-worker/src/reading/contract.ts',['ocr-api','ocr-worker']],
     ['services/ocr-worker/package.json',['ocr-worker']],
@@ -736,7 +739,9 @@ test('every file a service test reads from outside the service selects that serv
     'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts',
     'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',
     'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',
-    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'])
+    'services/lab-api/src/lab/patient-results.query.spec.ts -> services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',
+    'services/lab-api/src/lab/discussion-suite-fixtures.spec.ts -> services/ehr-api/database/tests/lab-result-discussions.integration.sql',
+    'services/lab-api/src/lab/discussion-suite-fixtures.spec.ts -> services/ehr-api/src/ehr/patient-records/patient-evidence.policy.ts'])
     assert.ok(reads.has(known),`test read scanner missed ${known}`);
   for(const [key,{reader,target}] of reads){
     assert.ok(existsSync(join(repoRoot,target)),`${key}: not in the repository`);

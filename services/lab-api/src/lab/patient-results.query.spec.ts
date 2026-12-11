@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_PREGNANCY_FRAGMENTS, SENSITIVE_RANGE_SQL_PATTERN,
-  SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY, anyAccents, dottedInitialism,
-  initialismForm, oneLetterTypos } from './patient-results.service';
+import { isGatedLabResult, LOINC_SYSTEM_SQL_PATTERN, PATIENT_SELF_LAB_QUERY, SENSITIVE_LOINC_SQL_LIST, SENSITIVE_PREGNANCY_FRAGMENTS,
+  SENSITIVE_RANGE_SQL_PATTERN, SENSITIVE_TEST_INITIALISMS, SENSITIVE_TEST_SQL_PATTERN, SENSITIVE_TEST_ONLY_INITIALISMS, STAFF_LAB_QUERY,
+  anyAccents, dottedInitialism, initialismForm, oneLetterTypos } from './patient-results.service';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 // The kogboogun fragment since Ola's call 4 for round 3: any accents, spaces or hyphens between any two letters, up to
@@ -11,6 +11,16 @@ const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const KOGBOOGUN = `${anyAccents('kogb', '[ -]*')}(?:[ -]*${anyAccents('o')}){1,3}[ -]*${anyAccents('gun', '[ -]*')}`;
 // The text of PATIENT_LAB_QUERY at 34d69557, which the staff chat keeps unchanged.
 const STAFF_LAB_QUERY_SHA256 = 'b58a3981dd83affda7f7a685bc86fba05adb0a3374ff9f85cc2835c6be2b2039';
+// The patient query's gate (0179), judged on the last released version: the name, a LOINC code, #426's rules (the
+// value's text, unit and range, the specimen, no code) and a critical flag. Ola's call of 8 Dec 2026 (#258) made #426's
+// rules parts of it, so a mark releases each of them as it releases a sensitive name, and nothing else does.
+const GATED = `,\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
+  + ` or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))\n`
+  + ` or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
+  + ` or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'\n`
+  + ` or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
+  + ' or t.code is null\n'
+  + ` or v.abnormal_flag='critical_candidate') gated\n from (select r.id,`;
 const LOINC_SHA256 = 'a775ca2c7186606ab7a30fded571d975c4ac9d3c060a92a1953c9d3aa53c677d';
 
 describe('Lab result queries for the patient and the staff chat (A6)', () => {
@@ -36,7 +46,7 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
     expect(normal).toContain("case when rel.result_version=r.current_version then jsonb_build_object('test'");
     expect(normal).toContain("'numericValue',v.numeric_value::text");
     // The placeholder carries the test, never a value, flag, range or release.
-    const fields = placeholder!.slice(0, placeholder!.indexOf(' end fields'));
+    const fields = placeholder!.slice(0, placeholder!.indexOf(' end fields,\n'));
     expect(fields).toContain("'correctionPending',true,'status','The lab is correcting this result.'");
     for (const forbidden of ['numericValue', 'textValue', 'numeric_value', 'text_value', 'unit', 'referenceRange', 'recordedFlag', 'releasedAt', 'revisionKind']) {
       expect(fields).not.toContain(forbidden);
@@ -50,8 +60,8 @@ describe('Lab result queries for the patient and the staff chat (A6)', () => {
     expect(PATIENT_SELF_LAB_QUERY).toContain('ver.result_version=rel.result_version');
   });
 
-  it('leaves out sensitive tests by name, and keeps ordinary ones', () => {
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+  it('holds back sensitive tests by name, and keeps ordinary ones', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
     // The ARE pattern is also valid JavaScript with the same meaning for these names.
     const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
@@ -77,8 +87,8 @@ describe('Review fixes: sensitive tests written out in full or coded in LOINC (S
     for (const name of ['Heparin level', 'Hepatic function panel', 'Specific gravity of urine']) expect([name, re.test(name)]).toEqual([name, false]);
   });
 
-  it('leaves out the listed LOINC codes when the code system is LOINC, with the same list as ehr-api', () => {
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`and not (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))`);
+  it('holds back the listed LOINC codes when the code system is LOINC, with the same list as ehr-api', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(` or (btrim(coalesce(t.code_system,'')) ~* '${LOINC_SYSTEM_SQL_PATTERN}' and btrim(coalesce(t.code,'')) in (${SENSITIVE_LOINC_SQL_LIST}))`);
     expect(SENSITIVE_LOINC_SQL_LIST).toContain("'75622-1'");
     expect(SENSITIVE_LOINC_SQL_LIST).toMatch(/^'[0-9]{1,6}-[0-9]'(?:,'[0-9]{1,6}-[0-9]')*$/);
     // patient-evidence.query.spec.ts pins the same hash.
@@ -135,8 +145,8 @@ describe('0165: HIV rapid-test kits and dotted initialisms (S4)', () => {
     }
   });
 
-  it('the patient query leaves them out by name, the staff query does not', () => {
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+  it('the patient query holds them back by name, the staff query does not', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
     expect(STAFF_LAB_QUERY).not.toContain('determine');
   });
@@ -245,7 +255,8 @@ describe('0165: fewer false positives, and the missing names and spellings (S4)'
     expect(SENSITIVE_TEST_SQL_PATTERN.replace('|tp[ .-]?pa|', '|').replace(`|${KOGBOOGUN}|`, '|'))
       .not.toMatch(/\[ [.-]*\]|\[a-z\]\*hiv|hepat\[[^\]]*\][*+]/);
     expect(SENSITIVE_TEST_SQL_PATTERN).toContain(`|${KOGBOOGUN}|`);
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+    // 0179: the name is read in the patient query's gate (a gated result is read only while marked discussed).
+    expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -350,7 +361,7 @@ describe('0165: every name of the sensitive national tests, more names, fewer fa
     expect([fragments.includes('|preg[a-z]*|'), fragments.includes('|chlam[a-z]*|')]).toEqual([false, false]);
     expect(SENSITIVE_TEST_SQL_PATTERN.match(/\(\?[^:]/g)).toEqual(['(?!']);
     expect(SENSITIVE_TEST_INITIALISMS).toEqual(expect.arrayContaining(['rvst', 'pmtct']));
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -412,7 +423,7 @@ describe('0165: no routine tests hidden, the remaining clear misses (S4)', () =>
     // "Paps" alone is 'paps' since Ola's fifth list (27 Nov 2026), and "Pap" alone is back (the last block).
     for (const fragment of ['lam', 'paps', 'vili', 'india[^a-z0-9]*ink', 'hep[^a-z0-9]*[abcde](?:[^a-z0-9]*[sec])?(?:[^a-z0-9]*a[gb])?'])
       expect([fragment, fragments.includes(`|${fragment}|`)]).toEqual([fragment, true]);
-    expect(PATIENT_SELF_LAB_QUERY).toContain(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(`\n (coalesce(t.name,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
     expect(SENSITIVE_TEST_SQL_PATTERN).not.toContain("'");
   });
 
@@ -586,6 +597,104 @@ describe('0165: the CD4 forms stop where a digit follows (S4)', () => {
   });
 });
 
+describe('"Discussed with the patient": finished visits only, and the mark (0179)', () => {
+  it('gates the batch\'s candidates only, on the last released version, and reads only results from a finished visit (Ola\'s call S2)', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain('g as materialized (select g.result_id,g.released_version,g.finished_visit,g.discussed\n'
+      + ' from lab.patient_self_result_gates($1,array(select page.id from page)) g)\n');
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' r.sort_key,rel.result_version released_version,\n');
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' from page join g on g.result_id=page.id and g.released_version=page.released_version\n'
+      + ' where g.finished_visit and (g.discussed or not page.gated)) shown on true\n');
+    // Inner join: a result the gate function does not return (another patient, no patient-self session) is not read.
+    expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/left join g |left join lab\.patient_self_result_gates/);
+    expect(PATIENT_SELF_LAB_QUERY.match(/patient_self_result_gates/g)).toHaveLength(1);
+    // Never the gate over every result of the patient (the one-argument form 0179 no longer has).
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('patient_self_result_gates($1)');
+  });
+
+  it('holds back a sensitive or critical result, judged on the released revision v, unless that version is marked', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain(GATED);
+    // v is the revision at the last released version, not the current (possibly unreleased) one.
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' from lab.result_revisions v where v.result_id=r.id and v.version=rel.result_version\n');
+    // No unconditional filter is left (it would hide a discussed result): #426's rules are parts of the gate (Ola's call
+    // of 8 Dec 2026, #258), and the lists are unchanged (the hashes above).
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('!~*');
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('and not (btrim(coalesce(t.code_system');
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('is not null');
+    expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/not exists\(select 1 from lab\.result_revisions/);
+  });
+
+  it('tells ehr-api whether the result is discussed, on the value row and on the correction placeholder', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain("'The lab is correcting this result.') end fields,\n r.sort_key");
+    expect(PATIENT_SELF_LAB_QUERY).toContain(" page.fields||jsonb_build_object('_discussed',g.discussed) fields,page.sort_key\n");
+    expect(PATIENT_SELF_LAB_QUERY.match(/_discussed/g)).toHaveLength(1);
+  });
+
+  it('takes the candidates after the cursor in r.id::text order, $3 at a time, and answers them in that order', () => {
+    expect(PATIENT_SELF_LAB_QUERY.startsWith('with page as materialized (select r.id,\n')).toBe(true);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' from (select r.id,r.current_version,r.execution_id,r.patient_id,r.facility_id,r.id::text sort_key from lab.results r\n'
+      + ' where r.patient_id=$1 and r.id::text>$2 order by r.id::text) r\n');
+    expect(PATIENT_SELF_LAB_QUERY).toContain('\n order by r.sort_key limit $3),\n');
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' from (select count(*)::integer scanned,max(page.sort_key) last_key from page) batch\n left join lateral(');
+    expect(PATIENT_SELF_LAB_QUERY.endsWith('\n order by shown.sort_key')).toBe(true);
+    expect(PATIENT_SELF_LAB_QUERY).not.toContain('limit 201');
+    // Each step from the result is a lookup by its key, one row.
+    expect(PATIENT_SELF_LAB_QUERY.match(/ limit 1\) (?:rel|v|ver|e|t|s) on true/g)).toHaveLength(6);
+  });
+
+  it('keeps the staff query byte-identical, with no gate or mark', () => {
+    expect(sha(STAFF_LAB_QUERY)).toBe(STAFF_LAB_QUERY_SHA256);
+    expect(STAFF_LAB_QUERY).not.toMatch(/patient_self_result_gates|_discussed|finished_visit|critical_candidate/);
+  });
+
+  it('gates a name-only test (0166, both codes null) whatever its name: #426\'s no-code rule, released by a mark (Ola\'s call of 8 Dec 2026)', () => {
+    expect(PATIENT_SELF_LAB_QUERY).toContain("btrim(coalesce(t.code_system,''))");
+    expect(PATIENT_SELF_LAB_QUERY).toContain("btrim(coalesce(t.code,''))");
+    expect(PATIENT_SELF_LAB_QUERY).toContain('\n or t.code is null\n');
+    expect(isGatedLabResult('Retroviral screening', null, null, 'normal')).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Full blood count', null, null, 'normal')).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Full blood count', null, null, 'critical_candidate')).toEqual({ sensitive: true, critical: true });
+    // A blank code counts as none in the list's gate, as in ehr-api's (the safe side; no writer can store one).
+    for (const code of ['', ' ', undefined]) expect([code, isGatedLabResult('Full blood count', code, 'LOCAL', 'normal').sensitive]).toEqual([code, true]);
+  });
+});
+
+describe('isGatedLabResult: what the clinician may mark (0179, D-B)', () => {
+  // A facility test's code (0165): HID-FACILITY and the item's UUID. "cd4a" is one of its letter groups.
+  const FACILITY_CODE = '0f1e2d3c-cd4a-4b5c-8d9e-0a1b2c3d4e5f';
+
+  it('gates a sensitive test by name or LOINC code, and a critical result, on the last released version', () => {
+    expect(isGatedLabResult('HIV 1/2 rapid test', null, null, 'normal')).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Screen', '75622-1', 'http://loinc.org', null)).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Screen', ' 75622-1 ', ' urn:oid:2.16.840.1.113883.6.1 ', null)).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Screen', '75622-1', 'LOCAL', null)).toEqual({ sensitive: false, critical: false });
+    expect(isGatedLabResult('Potassium', '2823-3', 'http://loinc.org', 'critical_candidate')).toEqual({ sensitive: false, critical: true });
+    expect(isGatedLabResult('Haemoglobin', '718-7', 'http://loinc.org', 'low')).toEqual({ sensitive: false, critical: false });
+    expect(isGatedLabResult('HIV 1/2 rapid test', 'X1', 'LOCAL', 'critical_candidate')).toEqual({ sensitive: true, critical: true });
+    // No code (not a string, or none) is #426's no-code rule: gated, as Ola's call of 8 Dec 2026 keeps it.
+    expect(isGatedLabResult(undefined, undefined, undefined, undefined)).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult(42, {}, [], 'CRITICAL_CANDIDATE')).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult(42, 'X1', [], 'CRITICAL_CANDIDATE')).toEqual({ sensitive: false, critical: false });
+  });
+
+  it('reads a local code against the same names, as ehr-api\'s isSensitiveTest does, so every result either service holds back can be marked', () => {
+    expect(isGatedLabResult('Screen', 'HIV-AB', 'LOCAL', null)).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Screen', FACILITY_CODE, 'LOCAL', null)).toEqual({ sensitive: true, critical: false });
+    // The patient query reads the name and a LOINC code only; ehr-api's policy reads the code again.
+    expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/btrim\(coalesce\(t\.code,''\)\) ~\*/);
+  });
+
+  it('never reads a facility test\'s UUID code under HID-FACILITY as a name (0165\'s rule): only its name gates it', () => {
+    for (const system of ['HID-FACILITY', ' hid-facility ', 'Hid-Facility'])
+      expect([system, isGatedLabResult('Full blood count', FACILITY_CODE, system, 'normal')]).toEqual([system, { sensitive: false, critical: false }]);
+    expect(isGatedLabResult('Full blood count', ` ${FACILITY_CODE.toUpperCase()} `, 'HID-FACILITY', null).sensitive).toBe(false);
+    expect(isGatedLabResult('CD4 count', FACILITY_CODE, 'HID-FACILITY', null)).toEqual({ sensitive: true, critical: false });
+    expect(isGatedLabResult('Full blood count', FACILITY_CODE, 'HID-FACILITY', 'critical_candidate')).toEqual({ sensitive: false, critical: true });
+    // Only a UUID is the facility item's id: any other code under HID-FACILITY is still read.
+    expect(isGatedLabResult('Full blood count', 'HIV-AB', 'HID-FACILITY', null).sensitive).toBe(true);
+    expect(isGatedLabResult('Full blood count', `${FACILITY_CODE}-hiv`, 'HID-FACILITY', null).sensitive).toBe(true);
+  });
+});
+
 // Ola's list of 7 Dec 2026 as clinical owner (#258, 7496653943), the same in ehr-api's policy: typed names of HIV,
 // hepatitis B, pregnancy, genotype and drug tests that every copy of the list missed, as test words at the end of the
 // pattern. Both services read the same two fixtures, kept in ehr-api.
@@ -631,10 +740,10 @@ describe("Ola's list of 7 Dec 2026: the typed test names the list missed (S4)", 
   });
 });
 
-// Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also left out
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), read again by ehr-api's policy: a released result is also held back
 // when the text of a value of its released version, or its specimen type, matches the test list, so a vague or missed
 // test name cannot carry a result that names the disease; and, since her call 2 for round 2, when the unit or the
-// reference range of such a value does.
+// reference range of such a value does: until marked discussed (Ola's call of 8 Dec 2026, below).
 describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit and reference range (S4)", () => {
   const re = new RegExp(SENSITIVE_TEST_SQL_PATTERN, 'i');
   const range = new RegExp(SENSITIVE_RANGE_SQL_PATTERN, 'i');
@@ -644,20 +753,22 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     referenceRange: { hidden: string[]; shown: string[]; pregnancyWordsOnlyShown: string[]; hcgCutOffShownForOla: string[] } } = JSON.parse(
     readFileSync(join(__dirname, '../../../ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json'), 'utf8'));
 
-  it('leaves a result out when any value of its released version has text, a unit or a range that matches, whatever its name', () => {
-    const rule = " and not exists(select 1 from lab.result_revisions x where x.result_id=r.id and x.version=rel.result_version\n"
-      + " and x.patient_id=r.patient_id and x.facility_id=r.facility_id and (coalesce(x.text_value,'') ~* "
-      + `'${SENSITIVE_TEST_SQL_PATTERN}'\n or coalesce(x.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(x.reference_range,'') ~* `
-      + `'${SENSITIVE_RANGE_SQL_PATTERN}'))`;
-    expect(PATIENT_SELF_LAB_QUERY).toContain(rule);
-    // In the where clause, after the name and LOINC rules, so the placeholder of a pending correction is judged too.
-    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
-    expect(where).toContain(rule);
-    expect(where.indexOf(rule)).toBeGreaterThan(where.indexOf(`coalesce(t.name,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'`));
-    for (const column of ['x.text_value', 'x.unit', 'x.reference_range']) expect(STAFF_LAB_QUERY).not.toContain(column);
+  // With 0179 (Ola's call of 8 Dec 2026, #258), the rule is a part of the gate: such a result is left out unless its
+  // last released version is marked discussed, as a result with a sensitive name is.
+  it('gates a result when the value of its released version has text, a unit or a range that matches, whatever its name', () => {
+    const rule = ` or coalesce(v.text_value,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}' or coalesce(v.unit,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`
+      + ` or coalesce(v.reference_range,'') ~* '${SENSITIVE_RANGE_SQL_PATTERN}'\n`;
+    expect(GATED).toContain(rule);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(GATED);
+    // v is the released version's value (unique (result_id, version), 0020): the row #426's not exists read, with the
+    // same patient and facility, so the placeholder of a pending correction is judged by it too.
+    expect(PATIENT_SELF_LAB_QUERY).toContain(' join lateral(select v.result_type,v.numeric_value,v.text_value,v.unit,v.reference_range,'
+      + 'v.abnormal_flag,v.revision_kind\n from lab.result_revisions v where v.result_id=r.id and v.version=rel.result_version\n'
+      + ' and v.patient_id=r.patient_id and v.facility_id=r.facility_id limit 1) v on true\n');
+    for (const column of ['coalesce(v.text_value', 'coalesce(v.unit', 'coalesce(v.reference_range']) expect(STAFF_LAB_QUERY).not.toContain(column);
   });
 
-  it.each(checks.unit.hidden)('a unit reading %j leaves the result out', (text) => {
+  it.each(checks.unit.hidden)('a unit reading %j holds the result back until marked discussed', (text) => {
     expect([text, re.test(text)]).toEqual([text, true]);
   });
 
@@ -665,7 +776,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect([text, re.test(text)]).toEqual([text, false]);
   });
 
-  it.each(checks.referenceRange.hidden)('a reference range reading %j leaves the result out', (text) => {
+  it.each(checks.referenceRange.hidden)('a reference range reading %j holds the result back until marked discussed', (text) => {
     expect([text, range.test(text)]).toEqual([text, true]);
   });
 
@@ -680,12 +791,12 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
   });
 
   // The review of round 3: hCG's own cut-off written with pregnancy words alone keeps the result too, as a prolactin row
-  // does; pinned shown, Ola's call of 8 Dec 2026 (#258). A range that names the pregnancy test leaves it out (referenceRange.hidden).
+  // does; pinned shown, Ola's call of 8 Dec 2026 (#258). A range that names the pregnancy test holds it back until marked (referenceRange.hidden).
   it.each(checks.referenceRange.hcgCutOffShownForOla)('a reference range reading %j, hCG\'s own cut-off, keeps the result: shown by Ola\'s call', (text) => {
     expect([text, range.test(text), re.test(text)]).toEqual([text, false, true]);
   });
 
-  it('reads the whole list in a unit, so a pregnancy word in a unit still leaves the result out: the safe side', () => {
+  it('reads the whole list in a unit, so a pregnancy word in a unit still holds the result back until marked: the safe side', () => {
     expect(checks.unit.hiddenOnTheSafeSide.filter(unit => !re.test(unit))).toEqual([]);
   });
 
@@ -709,13 +820,13 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     for (const name of ['Pregnancy', 'Pregnant women', 'Non-pregnant']) expect([name, range.test(name), re.test(name)]).toEqual([name, false, true]);
   });
 
-  it('leaves a result out when its specimen type matches', () => {
-    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
-    expect(where).toContain(` and coalesce(s.specimen_type,'') !~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
+  it('gates a result when its specimen type matches', () => {
+    expect(GATED).toContain(`\n or coalesce(s.specimen_type,'') ~* '${SENSITIVE_TEST_SQL_PATTERN}'\n`);
+    expect(PATIENT_SELF_LAB_QUERY).toContain(GATED);
     expect(STAFF_LAB_QUERY).not.toContain('coalesce(s.specimen_type');
   });
 
-  it.each(checks.resultText.hidden)('a value reading %j leaves the result out', (value) => {
+  it.each(checks.resultText.hidden)('a value reading %j holds the result back until marked discussed', (value) => {
     expect([value, re.test(value)]).toEqual([value, true]);
   });
 
@@ -727,7 +838,7 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect(checks.resultText.hiddenOnTheSafeSide.filter(value => !re.test(value))).toEqual([]);
   });
 
-  it.each(checks.specimen.hidden)('a specimen %j leaves the result out', (specimen) => {
+  it.each(checks.specimen.hidden)('a specimen %j holds the result back until marked discussed', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
   });
 
@@ -735,18 +846,19 @@ describe("Ola's decision of 7 Dec 2026: the result's own text, specimen, unit an
     expect([specimen, re.test(specimen)]).toEqual([specimen, false]);
   });
 
-  it.each(checks.specimen.hiddenOnTheSafeSide)('a specimen %j leaves the result out too, on the safe side', (specimen) => {
+  it.each(checks.specimen.hiddenOnTheSafeSide)('a specimen %j holds the result back too, until marked, on the safe side', (specimen) => {
     expect([specimen, re.test(specimen)]).toEqual([specimen, true]);
   });
 });
 
-// Ola's decision of 7 Dec 2026 (#258, 7496653943), the same in ehr-api's evidence query and policy: a test with no code
-// (0166's name-only path, both codes null) is kept out of the patient's reads until 0179's "discussed" mark is live.
-describe("Ola's decision of 7 Dec 2026: a test with no code is kept out until 0179 (S4)", () => {
-  it('leaves out a result whose requested test has no code, in the where clause of the patient query only', () => {
-    const where = PATIENT_SELF_LAB_QUERY.slice(PATIENT_SELF_LAB_QUERY.indexOf(' where r.patient_id=$1'));
-    expect(where).toContain('\n and t.code is not null\n order by r.id::text limit 201');
-    expect(STAFF_LAB_QUERY).not.toContain('is not null');
+// Ola's decision of 7 Dec 2026 (#258, 7496653943), with Ola's call of 8 Dec 2026 (#258): a result of a test with no
+// code (0166's name-only path, both codes null) is gated, read only while its last released version is marked
+// discussed; a request with no code never is (ehr-api's evidence query and policy keep it out, marked or not).
+describe("Ola's decision of 7 Dec 2026: a test with no code is kept out unless its result is marked discussed (S4)", () => {
+  it('gates a result whose requested test has no code, in the patient query only', () => {
+    expect(GATED).toContain('\n or t.code is null\n');
+    expect(PATIENT_SELF_LAB_QUERY).toContain(GATED);
+    expect(STAFF_LAB_QUERY).not.toContain('is null');
     // The pair is both or neither (0166's work_item_requested_tests_code_pair_ck), so t.code alone tells the name-only row.
     expect(PATIENT_SELF_LAB_QUERY).not.toMatch(/t\.code_system is not null/);
   });

@@ -52,9 +52,15 @@ const FREE_TEXT_FIELDS: Partial<Record<SourceKind, readonly string[]>> = {
 const FREE_TEXT_TITLES = new Set<SourceKind>(['note', 'import', 'import_version']);
 
 /*
- * Sensitive tests, conditions and medicines (S4). Until the clinician
- * "Discussed with the patient" mark exists, these are left out of the patient
- * chat outright: hiding is the safe direction. The list is a default for Ola
+ * Sensitive tests, conditions and medicines (S4). A sensitive Lab result (by
+ * its test, its own text or no code, #426; and a critical one) reaches the
+ * patient chat only while a clinician's "Discussed with the patient" mark is
+ * active on its last released version (0179; lab-api says so in
+ * `_discussed`; gatedLabResult); sensitive test requests, requests with no
+ * code, diagnoses and medicines are still left out outright: hiding is the
+ * safe direction. A
+ * mark changes only whether a gated result is read, never which results are
+ * gated: the lists below are unchanged by it. The list is a default for Ola
  * to approve (D7, D10). Fragments use only syntax that means the same in a
  * JavaScript RegExp and a PostgreSQL ARE (letters, digits, [], [^], ?, *, +,
  * {m,n}, |, (?:), and one look-ahead, (?!ydophila)), so the SQL filter and
@@ -869,12 +875,15 @@ export function isSensitiveDiagnosisCode(code: unknown, codeSystem: unknown): bo
 
 /**
  * A lab request or result with no code: 0166's name-only path, which saves a test with its code and code system both
- * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943) keeps it out of the patient's
- * record chat (both patient queries and this second layer) until 0179's "Discussed with the patient" mark is live,
- * since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0179 is where this
- * rule is to be relaxed. The two patient queries leave the same rows out (PATIENT_EVIDENCE_QUERY: l.test_code is not
- * null; lab-api: t.code is not null). Nothing else gives a request or a requested test a null or blank code (both were
- * NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
+ * null (LAB_REQUEST_NAME_ONLY_ENABLED). Ola's decision of 7 Dec 2026 (#258, 7496653943; #426) keeps it out of the
+ * patient's record chat (both patient queries and this second layer) until 0179's "Discussed with the patient" mark is
+ * live, since no name list can foresee every typo, local term or vague name ("Rapid test", "Serology"); 0179 is where
+ * this rule is relaxed. Ola's call when #426 met 0179 (#258, 8 Dec 2026): a Lab result with no code is held back as a
+ * result with a sensitive name is, and released only while a clinician's mark is active on its last released version
+ * (gatedLabResult, below; lab-api gates it with t.code is null). A request (order) with no code follows what 0179 does
+ * for sensitive requests: it stays out outright (PATIENT_EVIDENCE_QUERY: l.test_code is not null; sensitive(), below),
+ * as a mark is on a result version only. Nothing else gives a request or a requested test a null or blank code (both
+ * were NOT NULL before 0166, the API trims the code and refuses a blank one, and lab-api copies the request's pair), so
  * nothing a patient sees today is hidden by it. A blank or missing code counts as none here, the safe side; the SQL
  * keeps a blank code, which no writer can store (ehr-api trims it, and lab-api's column refuses it), so the two agree
  * on every row that can exist. A routed order still shows its test name on the patient's Sent orders card (another
@@ -884,19 +893,10 @@ const withoutCode = (f: Record<string, unknown>) => text(f.code).trim() === '';
 
 function sensitive(record: Evidence): boolean {
   const f = record.fields;
-  if ((record.kind === 'lab_result' || record.kind === 'investigation') && withoutCode(f)) return true;
+  // A request with no code stays out outright, as a sensitive request does.
+  if (record.kind === 'investigation' && withoutCode(f)) return true;
   switch (record.kind) {
-    // A Lab result is also sensitive by its own text (Ola's decision of 7 Dec 2026, #258, 7496653943): its value's text
-    // or its specimen type matching the test list ("Rapid test" with "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a
-    // DBS specimen), and since her call 2 for round 2 its unit or reference range, which reach the patient too
-    // (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as a range). lab-api's patient query leaves
-    // the same results out. A request carries none of these. The whole test list is read in the value, specimen and
-    // unit, so a few ordinary words hide a result too ("P 24%" in a differential reads as p24, "Hb as expected" as Hb
-    // AS): the safe side, which Ola kept. The reference range is read without the pregnancy words since her call 2 for
-    // round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy row ("Women (non-pregnant): 12-16
-    // g/dL") no longer hides the result; a range with HIV, hepatitis or any other word of the list still does.
-    case 'lab_result': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
-      || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange));
+    // A Lab result is judged by gatedLabResult() in excluded(), with the clinician's mark.
     case 'investigation': return isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title);
     // The display text is checked whatever the code system (ICD-10, ICD-11, SNOMED CT, local); ICD-10 and ICD-11 codes as well.
     case 'diagnosis': return SENSITIVE_CONDITION.test(text(f.condition)) || SENSITIVE_CONDITION.test(record.title)
@@ -1031,9 +1031,36 @@ function excluded(record: Evidence): boolean {
       if (!ALLOWED_ORDER_STATUSES.has(text(f.status)) || f._encounterStatus !== 'completed') return true; break;
     case 'note': if (f._encounterStatus !== 'completed') return true; break;
     case 'encounter': if (f.status !== 'completed') return true; break;
+    // A sensitive test (by its name or code, its own text, or no code: #426) or a critical result is shown only
+    // while a clinician's "Discussed with the patient" mark is active on its last released version (0179; Ola's
+    // call of 8 Dec 2026, #258): lab-api says so in `_discussed` (true, and nothing else, is a mark), which
+    // internal() then strips. lab-api reads only results from a finished visit, and gates them the same way; an
+    // older lab-api image sends no `_discussed`, so this holds them.
+    case 'lab_result': return gatedLabResult(record) && f._discussed !== true;
     default: break;
   }
   return sensitive(record);
+}
+/**
+ * What holds a Lab result back until a clinician's mark (0179, D-B), judged on what lab-api sends of its last released
+ * version: a sensitive test, or a critical result. A test is sensitive by its name, code or LOINC code (as before
+ * 0179), and since Ola's decision of 7 Dec 2026 (#258, 7496653943; #426) by the result's own text, or by having no code
+ * (withoutCode, above). Its own text: its value's text or its specimen type matching the test list ("Rapid test" with
+ * "HIV-1/2 antibodies: REACTIVE", "Infant PCR" on a DBS specimen), and since her call 2 for round 2 its unit or
+ * reference range, which reach the patient too (PATIENT_FIELDS) and are free text as well ("Non-reactive (HIV-1/2)" as
+ * a range). lab-api's patient query gates the same results. A request carries none of these. The whole test list is
+ * read in the value, specimen and unit, so a few ordinary words hold a result back too ("P 24%" in a differential
+ * reads as p24, "Hb as expected" as Hb AS): the safe side, which Ola kept. The reference range is read without the
+ * pregnancy words since her call 2 for round 3 (SENSITIVE_RANGE), so an Hb, TSH or prolactin range with a pregnancy
+ * row ("Women (non-pregnant): 12-16 g/dL") does not hold the result back; a range with HIV, hepatitis or any other
+ * word of the list still does. Ola's call when #426 met 0179 (#258, 8 Dec 2026): each of these is released by a mark,
+ * as a sensitive name is, and none is released without one; the critical-result gate is unchanged.
+ */
+function gatedLabResult(record: Evidence): boolean {
+  const f = record.fields;
+  return withoutCode(f) || isSensitiveTest(f.test, f.code, f.codeSystem) || isSensitiveTest(record.title)
+    || isSensitiveTest(f.textValue) || isSensitiveTest(f.specimen) || isSensitiveTest(f.unit) || SENSITIVE_RANGE.test(text(f.referenceRange))
+    || f.recordedFlag === 'critical_candidate';
 }
 
 /** The patient's Health ID profile as the chat may see it: age and sex only. */

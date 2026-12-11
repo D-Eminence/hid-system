@@ -115,6 +115,10 @@ export const outsideTestInputs = [
   ['services/ehr-api/test/fixtures/national-sensitive-lab-tests.json',['lab-api']],
   ['services/ehr-api/test/fixtures/national-ordinary-lab-tests.json',['lab-api']],
   ['services/ehr-api/test/fixtures/sensitive-test-names-7-dec-2026.json',['lab-api']],
+  // 0179 (Ola's call S1): lab-api's discussion-suite-fixtures.spec.ts holds the suite's sensitive fixtures to
+  // ehr-api's isSensitiveTest (the policy and the types file it imports) and to lab-api's gate.
+  ['services/ehr-api/database/tests/lab-result-discussions.integration.sql',['lab-api']],
+  ['services/ehr-api/src/ehr/patient-records/patient-evidence.types.ts',['lab-api']],
   ['services/ocr-worker/src/',['ocr-api']],
   ['services/identity-api/src/identity/dto/authorize-outreach.dto.ts',['outreach-api']],
   ['gateway/nginx.conf.template',['outreach-api']],

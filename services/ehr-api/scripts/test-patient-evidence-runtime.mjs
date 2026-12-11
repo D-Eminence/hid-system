@@ -207,7 +207,8 @@ try {
   const labRuntime=await connect('lab_evidence_test');
   const labPatientSession=await liveSession('20000000-0000-4000-8000-000000000002','50000000-0000-4000-8000-000000000001');
   try {
-    const {STAFF_LAB_QUERY,PATIENT_SELF_LAB_QUERY}=require('../../lab-api/dist/lab/patient-results.service.js');
+    // The patient's page is read as lab-api reads it (Ola's call S2): readPatientLabPage, batches of candidates, each gated in its statement.
+    const {STAFF_LAB_QUERY,readPatientLabPage}=require('../../lab-api/dist/lab/patient-results.service.js');
     const staffLabRead=async(patient,facility='10000000-0000-4000-8000-000000000002')=>{
       await labRuntime.query('begin');
       try {
@@ -221,31 +222,254 @@ try {
     assert.equal((await staffLabRead('50000000-0000-4000-8000-000000000001')).length,1,'Restricted Lab role reads authorized staff released results');
     assert.equal((await staffLabRead(a)).length,0,'Staff Lab collection excludes another patient without consent');
     assert.equal((await staffLabRead('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000003')).length,0,'Staff Lab collection retains facility isolation');
+    // "Discussed with the patient" (0179): the patient reads a result only from a finished visit. The fixture's
+    // encounter is still in progress, so the result is withheld until the clinician completes the visit.
+    const labPatient='50000000-0000-4000-8000-000000000001',labResult='f2000000-0000-4000-8000-000000000002';
+    const labEncounter='80000000-0000-4000-8000-000000000001';
+    const patientLabRead=async(patient=labPatient)=>{
+      await labRuntime.query('begin');
+      try {
+        await labRuntime.query(`select set_config('app.actor_subject','patient:test-person',true),set_config('app.account_id','20000000-0000-4000-8000-000000000002',true),
+          set_config('app.patient_id','50000000-0000-4000-8000-000000000001',true),set_config('app.session_id',$1,true),
+          set_config('app.self_authorized_until',$2,true),set_config('app.correlation_id','synthetic-lab-evidence-read',true),
+          set_config('app.purpose_of_use','patient-self',true),set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,[labPatientSession,new Date(Date.now()+30000).toISOString()]);
+        return await readPatientLabPage(labRuntime,patient,'');
+      } finally {await labRuntime.query('rollback');}
+    };
+    // Test-only edits of the fixture (as the disposable cluster's superuser, triggers off), each undone after its case.
+    const fixtureEdit=(sql,values=[])=>preparedBatch(admin,`begin;set local session_replication_role=replica;${sql};commit;`,values);
+    assert.equal((await patientLabRead()).length,0,'A result from a visit still in progress is withheld from the patient');
+    assert.equal((await staffLabRead(labPatient)).length,1,'Staff keep the result of an open visit');
+    await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:test-clinician',true),
+      set_config('app.membership_id','40000000-0000-4000-8000-000000000001',true),
+      set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
+      set_config('app.correlation_id','synthetic-lab-visit-completion',true),set_config('app.purpose_of_use','direct-care',true),
+      set_config('app.change_reason','Synthetic encounter completion',true);
+      update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='${labEncounter}';commit;`);
     await labRuntime.query('begin');
     await labRuntime.query(`select set_config('app.actor_subject','patient:test-person',true),set_config('app.account_id','20000000-0000-4000-8000-000000000002',true),
       set_config('app.patient_id','50000000-0000-4000-8000-000000000001',true),set_config('app.session_id',$1,true),
       set_config('app.self_authorized_until',$2,true),set_config('app.correlation_id','synthetic-lab-evidence-read',true),
       set_config('app.purpose_of_use','patient-self',true),set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,[labPatientSession,new Date(Date.now()+30000).toISOString()]);
-    const result=(await labRuntime.query(PATIENT_SELF_LAB_QUERY,['50000000-0000-4000-8000-000000000001',''])).rows;
+    const result=await readPatientLabPage(labRuntime,'50000000-0000-4000-8000-000000000001','');
     assert.equal(result.length,1);assert.equal(result[0].fields.numericValue,'12.7');assert.equal(result[0].fields.unit,'g/dL');
-    assert.equal((await labRuntime.query(PATIENT_SELF_LAB_QUERY,[a,''])).rows.length,0,'Other patient cannot be selected by changing SQL parameter');
+    assert.equal(result[0].fields._discussed,false,'lab-api tells ehr-api the result is not marked discussed');
+    assert.equal((await readPatientLabPage(labRuntime,a,'')).length,0,'Other patient cannot be selected by changing SQL parameter');
     assert.equal((await labRuntime.query("select has_table_privilege(current_user,'ehr.clinical_notes','SELECT') allowed")).rows[0].allowed,false);
+    assert.equal((await labRuntime.query("select count(*)::int n from lab.work_items")).rows[0].n,0,'The patient session reads no work item itself');
+    for(const sql of ['select 1 from lab.result_discussion_events',
+      `insert into lab.result_discussion_events(result_id) values('${labResult}')`])
+      await assert.rejects(labRuntime.query(`savepoint s;${sql}`).finally(()=>labRuntime.query('rollback to savepoint s')),e=>e.code==='42501',
+        'The Lab runtime role cannot touch the discussion events directly');
     await labRuntime.query('rollback');
-    // Ola's decision of 7 Dec 2026 (#258, 7496653943), run in PostgreSQL as lab-api runs it: the same released result is
-    // left out when its value's text or its specimen type names a sensitive test, when its test is one of Ola's new
-    // names, and when its requested test has no code (name only, 0166) until 0179's mark. Each change is made by the
-    // superuser with triggers off, inside a transaction that is rolled back, so the rows below are as they were.
-    const withheldIf=async change=>{await admin.query('begin');
+    // A cancelled visit (encounter or request) keeps the result out of the patient chat, and so does an Imported paper
+    // records visit (0113; D-F, every one, signed or not); staff keep it.
+    const visit=(await admin.query(`select encounter_type,ended_at,chief_complaint,encounter_number from ehr.encounters where id=$1`,[labEncounter])).rows[0];
+    for(const [edit,undo,why,values=[]] of [
+      [`update ehr.encounters set status='cancelled' where id='${labEncounter}'`,
+       `update ehr.encounters set status='completed' where id='${labEncounter}'`,'cancelled encounter'],
+      [`update ehr.lab_requests set status='cancelled' where id='f1000000-0000-4000-8000-000000000001'`,
+       `update ehr.lab_requests set status='active' where id='f1000000-0000-4000-8000-000000000001'`,'cancelled request'],
+      [`update ehr.lab_requests set status='entered_in_error' where id='f1000000-0000-4000-8000-000000000001'`,
+       `update ehr.lab_requests set status='active' where id='f1000000-0000-4000-8000-000000000001'`,'request entered in error'],
+      [`update ehr.encounters set imported_paper_records=true,encounter_type='other',ended_at=started_at,
+        chief_complaint='Imported paper records (Migrate)',encounter_number=null where id='${labEncounter}'`,
+       `update ehr.encounters set imported_paper_records=false,encounter_type=$1,ended_at=$2,chief_complaint=$3,encounter_number=$4
+        where id='${labEncounter}'`,'visit that is Imported paper records',
+       [visit.encounter_type,visit.ended_at,visit.chief_complaint,visit.encounter_number]],
+    ]) {
+      await fixtureEdit(edit);
+      try {
+        assert.equal((await patientLabRead()).length,0,'Result withheld after a '+why);
+        assert.equal((await staffLabRead(labPatient)).length,1,'Staff keep the result after a '+why);
+      } finally {await fixtureEdit(undo,values);}
+    }
+    assert.equal((await patientLabRead()).length,1,'The result is back once the visit is finished again');
+    // A sensitive test, or a critical result, reaches the patient only while its released version is marked
+    // discussed. A clinician's mark and withdrawal are staff rows naming the member (0179's actor CHECK); the
+    // owner-signed undo's withdrawal is a system row naming no member, and it hides the result as well.
+    const discussionEvent=(eventNo,kind,actorKind='staff')=>admin.query(`insert into lab.result_discussion_events(result_id,result_version,patient_id,
+      result_facility_id,event_no,kind,reason_code,reason,actor_kind,actor_account_id,actor_membership_id,actor_facility_id,idempotency_key,
+      request_sha256,correlation_id)
+      select rel.result_id,rel.result_version,rel.patient_id,rel.facility_id,$1::integer,$2::text,
+        case when $2::text='withdrawn' then case when $3::text='system' then 'other' else 'not_yet_discussed' end end,
+        case when $2::text='withdrawn' then case when $3::text='system' then 'Withdrawn by the owner-signed undo of 0179'
+          else 'Synthetic withdrawal reason' end end,$3::text,
+        case when $3::text='staff' then $4::uuid end,case when $3::text='staff' then $5::uuid end,case when $3::text='staff' then rel.facility_id end,
+        'synthetic-discussion-key-'||$1::integer::text||'-'||$6::text,repeat('a',64),'synthetic-discussion-runtime'
+      from lab.result_releases rel where rel.result_id=$7::uuid order by rel.result_version desc limit 1`,
+      [eventNo,kind,actorKind,verifier,verifierMembership,randomUUID(),labResult]);
+    let eventNo=0;
+    for(const [edit,undo,why,withdrawnBy] of [
+      [`update lab.work_item_requested_tests set name='HIV 1/2 antibody' where id='f1000000-0000-4000-8000-000000000006'`,
+       `update lab.work_item_requested_tests set name='Haemoglobin' where id='f1000000-0000-4000-8000-000000000006'`,'sensitive test','staff'],
+      // The released version (2) is the one judged; it was recorded 'normal'.
+      [`update lab.result_revisions set abnormal_flag='critical_candidate' where result_id='${labResult}' and version=2`,
+       `update lab.result_revisions set abnormal_flag='normal' where result_id='${labResult}' and version=2`,'critical result','system'],
+    ]) {
+      await fixtureEdit(edit);
+      try {
+        assert.equal((await patientLabRead()).length,0,'An unmarked '+why+' is withheld from the patient');
+        assert.equal((await staffLabRead(labPatient)).length,1,'Staff keep an unmarked '+why);
+        await discussionEvent(++eventNo,'discussed');
+        const marked=await patientLabRead();
+        assert.equal(marked.length,1,'A '+why+' marked discussed reaches the patient');
+        assert.equal(marked[0].fields._discussed,true);
+        await discussionEvent(++eventNo,'withdrawn',withdrawnBy);
+        assert.equal((await patientLabRead()).length,0,`A ${why} whose mark is withdrawn (a ${withdrawnBy} row) is withheld again`);
+      } finally {await fixtureEdit(undo);}
+    }
+    assert.deepEqual((await admin.query(`select actor_kind,actor_account_id is null no_account,actor_membership_id is null no_membership,
+      actor_facility_id is null no_facility,kind from lab.result_discussion_events where result_id=$1 order by event_no`,[labResult])).rows.map(r=>
+      [r.actor_kind,r.no_account,r.no_membership,r.no_facility,r.kind]),[['staff',false,false,false,'discussed'],['staff',false,false,false,'withdrawn'],
+      ['staff',false,false,false,'discussed'],['system',true,true,true,'withdrawn']],'Only the undo\'s row names no member');
+    for(const [kind,actorKind] of [['discussed','system'],['withdrawn','staff']]) {
+      const row=kind==='withdrawn'?`'withdrawn','other','Synthetic withdrawal reason'`:`'discussed',null,null`;
+      await assert.rejects(admin.query(`insert into lab.result_discussion_events(result_id,result_version,patient_id,result_facility_id,event_no,kind,
+        reason_code,reason,actor_kind,idempotency_key,request_sha256,correlation_id)
+        select rel.result_id,rel.result_version,rel.patient_id,rel.facility_id,$1::integer,${row},$2::text,'synthetic-refused-key-'||$1::integer::text||'-row',repeat('b',64),
+        'synthetic-discussion-runtime' from lab.result_releases rel where rel.result_id=$3::uuid order by rel.result_version desc limit 1`,
+        [kind==='discussed'?eventNo+1:eventNo+2,actorKind,labResult]),e=>e.code==='23514'&&e.constraint==='result_discussion_events_actor_ck',
+        `A ${actorKind} ${kind} row naming no member is refused`);
+    }
+    assert.equal((await patientLabRead())[0]?.fields._discussed,false,'An ordinary result stays visible with the mark withdrawn');
+    // The QA tenant is a real facility (Ola's call A5; the owner rule of 2 December 2026, #258 7348046670: acceptance
+    // happens at QA Hospital with the QA logins, and nothing skips or degrades there). On 0123's sealed QA fixtures
+    // (installed as their suites install them; the QA Clinician and QA Patient One active as after their first
+    // sign-in), a finished QA Hospital visit has a name-only "Retroviral screening" result released by 0134's QA Lab
+    // Scientist. The QA Clinician marks and withdraws it through lab-api's own commands (ResultDiscussionsService, in
+    // a transaction set as lab-api's DatabaseService sets it, as the restricted Lab login), through QA Patient One's
+    // own share; QA Patient One's chat evidence (ehr-api's PatientEvidenceService over lab-api's own patient page, as
+    // the restricted EHR login) carries the result only while it is marked.
+    const {ResultDiscussionsService}=require('../../lab-api/dist/lab/result-discussions.service.js');
+    const qa={hospital:'c0a00002-0000-4000-8000-000000000001',organization:'c0a00001-0000-4000-8000-000000000001',
+      doctor:'c0a00003-0000-4000-8000-000000000001',doctorMembership:'c0a00005-0000-4000-8000-000000000011',
+      scientist:'c0a00003-0000-4000-8000-000000000003',scientistMembership:'c0a00005-0000-4000-8000-000000000032',
+      patient:'c0a00009-0000-4000-8000-000000000001',patientAccount:'c0a00008-0000-4000-8000-000000000001',
+      result:'f1790a00-0000-4000-8000-000000000006'};
+    await admin.query(`update platform.control_settings set enabled=true where control_key='outreach_organiser_signup_enabled'`);
+    await admin.query('select identity.sealed_qa_install()');
+    await admin.query('select identity.sealed_qa_hospital_work_staff_install()');
+    await admin.query(`update auth.accounts set status='active' where id=any($1::uuid[])`,[[qa.doctor,qa.patientAccount]]);
+    await admin.query(`insert into identity.purpose_of_use_codes(code,display,source_system) values('direct-care','Direct patient care','chat-runtime-test')
+      on conflict(code) do update set active=true`);
+    await fixtureEdit(`insert into ehr.encounters(id,patient_id,facility_id,created_by,created_by_membership_id,encounter_type,status,started_at,ended_at)
+      values('f1790a00-0000-4000-8000-000000000001','${qa.patient}','${qa.hospital}','${qa.doctor}','${qa.doctorMembership}','ambulatory','completed',
+        clock_timestamp()-interval '2 days',clock_timestamp()-interval '1 day');
+      insert into ehr.lab_requests(id,encounter_id,patient_id,facility_id,created_by,created_by_membership_id,test_code_system,test_code,test_display,
+        priority,status,clinical_information,created_at)
+      values('f1790a00-0000-4000-8000-000000000002','f1790a00-0000-4000-8000-000000000001','${qa.patient}','${qa.hospital}','${qa.doctor}',
+        '${qa.doctorMembership}',null,null,'Retroviral screening','routine','active','Synthetic QA acceptance order',clock_timestamp()-interval '2 days');
+      insert into lab.work_items(id,patient_id,facility_id,ordering_facility_id,source_ehr_order_id,source_ehr_order_version,source_encounter_id,priority,
+        test_code_system,test_code,test_name,requested_by,requested_at,accepted_by,accepted_by_membership_id,idempotency_key,request_sha256,correlation_id)
+      values('f1790a00-0000-4000-8000-000000000003','${qa.patient}','${qa.hospital}','${qa.hospital}','f1790a00-0000-4000-8000-000000000002',1,
+        'f1790a00-0000-4000-8000-000000000001','routine',null,null,'Retroviral screening','${qa.doctor}',clock_timestamp()-interval '2 days',
+        '${qa.scientist}','${qa.scientistMembership}','synthetic-qa-work-0001',repeat('a',64),'synthetic-qa-acceptance');
+      insert into lab.work_item_requested_tests(id,work_item_id,facility_id,patient_id,ordinal,code_system,code,name)
+      values('f1790a00-0000-4000-8000-000000000004','f1790a00-0000-4000-8000-000000000003','${qa.hospital}','${qa.patient}',1,null,null,'Retroviral screening');
+      insert into lab.specimens(id,requirement_id,accession_id,patient_id,facility_id,specimen_type)
+      values('f1790a00-0000-4000-8000-00000000000a',gen_random_uuid(),'f1790a00-0000-4000-8000-00000000000b','${qa.patient}','${qa.hospital}','blood');
+      insert into lab.test_executions(id,accession_id,specimen_id,requested_test_id,patient_id,facility_id,status,started_by,started_by_membership_id,
+        started_at,completed_by,completed_by_membership_id,completed_at,idempotency_key,request_sha256,correlation_id,row_version)
+      values('f1790a00-0000-4000-8000-000000000005','f1790a00-0000-4000-8000-00000000000b','f1790a00-0000-4000-8000-00000000000a','f1790a00-0000-4000-8000-000000000004',
+        '${qa.patient}','${qa.hospital}','completed','${qa.scientist}','${qa.scientistMembership}',clock_timestamp(),'${qa.scientist}',
+        '${qa.scientistMembership}',clock_timestamp(),'synthetic-qa-execution-0001',repeat('a',64),'synthetic-qa-acceptance',2);
+      insert into lab.results(id,execution_id,patient_id,facility_id,created_by,created_by_membership_id,current_version)
+      values('${qa.result}','f1790a00-0000-4000-8000-000000000005','${qa.patient}','${qa.hospital}','${qa.scientist}','${qa.scientistMembership}',1);
+      insert into lab.result_revisions(id,result_id,execution_id,patient_id,facility_id,version,result_type,text_value,abnormal_flag,entered_by,
+        entered_by_membership_id,idempotency_key,request_sha256,correlation_id,revision_kind)
+      values('f1790a00-0000-4000-8000-000000000007','${qa.result}','f1790a00-0000-4000-8000-000000000005','${qa.patient}','${qa.hospital}',1,
+        'text','Non-reactive','normal','${qa.scientist}','${qa.scientistMembership}','synthetic-qa-revision-0001',repeat('a',64),
+        'synthetic-qa-acceptance','original');
+      insert into lab.result_verifications(id,result_id,execution_id,patient_id,facility_id,result_version,verified_by,verified_by_membership_id,
+        verified_at,reason,idempotency_key,request_sha256,correlation_id)
+      values('f1790a00-0000-4000-8000-000000000008','${qa.result}','f1790a00-0000-4000-8000-000000000005','${qa.patient}','${qa.hospital}',1,
+        '${qa.scientist}','${qa.scientistMembership}',clock_timestamp(),'Synthetic verification','synthetic-qa-verify-0001',repeat('a',64),
+        'synthetic-qa-acceptance');
+      insert into lab.result_releases(id,verification_id,result_id,execution_id,patient_id,facility_id,result_version,released_by,
+        released_by_membership_id,released_at,reason,idempotency_key,request_sha256,correlation_id)
+      values('f1790a00-0000-4000-8000-000000000009','f1790a00-0000-4000-8000-000000000008','${qa.result}','f1790a00-0000-4000-8000-000000000005',
+        '${qa.patient}','${qa.hospital}',1,'${qa.scientist}','${qa.scientistMembership}',clock_timestamp(),'Synthetic release',
+        'synthetic-qa-release-0001',repeat('b',64),'synthetic-qa-acceptance')`);
+    const qaSession=await liveSession(qa.patientAccount,qa.patient);
+    // lab-api's patient page for QA Patient One, as lab-api's withPatientTransaction sets the session.
+    const qaPatientLabRead=async()=>{
+      await labRuntime.query('begin');
+      try {
+        await labRuntime.query(`select set_config('app.actor_subject',$3,true),set_config('app.account_id',$4,true),
+          set_config('app.patient_id',$5,true),set_config('app.session_id',$1,true),set_config('app.self_authorized_until',$2,true),
+          set_config('app.correlation_id','synthetic-qa-lab-read',true),set_config('app.purpose_of_use','patient-self',true),
+          set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,
+          [qaSession,new Date(Date.now()+30000).toISOString(),'patient:'+qa.patientAccount,qa.patientAccount,qa.patient]);
+        return await readPatientLabPage(labRuntime,qa.patient,'');
+      } finally {await labRuntime.query('rollback');}
+    };
+    const qaAuthorization={patientId:qa.patient,accountId:qa.patientAccount,subject:'patient:'+qa.patientAccount,sessionId:qaSession};
+    const qaEvidence=new PatientEvidenceService(database,{authorizeSelf:async()=>({...qaAuthorization,expiresAt:new Date(Date.now()+30000).toISOString()})},
+      {patientReleasedResults:async()=>{const rows=await qaPatientLabRead();const page=rows.slice(0,200);return {records:page,nextCursor:rows.length>200?page.at(-1).id:null};}},
+      new AuditService(database),{read:async()=>({records:[],pending:0,complete:true})},{patientProfile:async()=>({patientId:qa.patient,version:1})});
+    const qaChatLab=async()=>{const snapshot=await qaEvidence.snapshot({correlationId:'synthetic-qa-chat'});
+      assert.deepEqual(snapshot.coverage.unavailable,[],'QA Patient One\'s Lab evidence is available');
+      return snapshot.records.filter(r=>r.kind==='lab_result').map(r=>[r.id,r.title,Object.keys(r.fields).some(key=>key.startsWith('_'))]);};
+    // lab-api's commands for the QA Clinician at QA Hospital, in a transaction set as lab-api's DatabaseService sets it.
+    const qaLab=new ResultDiscussionsService({withTransaction:async(context,work)=>{
+      await labRuntime.query('begin');
+      try {
+        await labRuntime.query(`select set_config('app.actor_subject',$1,true),set_config('app.facility_id',$2,true),set_config('app.correlation_id',$3,true),
+          set_config('app.membership_id',$4,true),set_config('app.purpose_of_use',$5,true),set_config('app.own_facility_work','0133',true)`,
+          [context.actor.subject,context.facilityId,context.correlationId,context.membershipId,context.purposeOfUse]);
+        const value=await work(labRuntime);await labRuntime.query('commit');return value;
+      } catch(error) {await labRuntime.query('rollback');throw error;}
+    }},{recordWithClient:async()=>undefined,record:async()=>undefined});
+    const qaDoctor={correlationId:'synthetic-qa-discussion',facilityId:qa.hospital,method:'POST',
+      actor:{kind:'staff',id:'c0a00004-0000-4000-8000-000000000001',subject:'sealed-qa:'+qa.doctor,accountId:qa.doctor,sessionId:randomUUID(),
+        roles:['doctor'],permissions:['lab.result.released.read','lab.result.discuss'],facilityIds:[qa.hospital],facilities:[],
+        facility:{id:qa.hospital,membershipId:qa.doctorMembership,organizationId:qa.organization},authenticationMethod:'local'},
+      header:name=>({'x-purpose-of-use':'direct-care',cookie:'synthetic-qa-cookie'})[name.toLowerCase()]};
+    assert.deepEqual(await qaChatLab(),[],'QA Patient One\'s chat does not carry an unmarked sensitive result');
+    const qaListed=await qaLab.list(qaDoctor,qa.patient,{});
+    assert.deepEqual(qaListed.results.map(r=>[r.resultId,r.test.name,r.gate.sensitive,r.finishedVisit,r.discussion]),
+      [[qa.result,'Retroviral screening',true,true,null]],'The QA Clinician lists QA Patient One\'s sensitive result');
+    const qaMarked=await qaLab.record(qaDoctor,qa.patient,qa.result,{resultVersion:1},'synthetic-qa-mark-0001');
+    assert.deepEqual([qaMarked.state,qaMarked.visibleToPatient,qaMarked.replayed],['discussed',true,false],'The QA Clinician marks it discussed');
+    assert.deepEqual(await qaChatLab(),[[qa.result,'Retroviral screening',false]],
+      'While it is marked, QA Patient One\'s chat carries it (and no internal field)');
+    const qaWithdrawn=await qaLab.withdraw(qaDoctor,qa.patient,qa.result,{resultVersion:1,reasonCode:'not_yet_discussed',
+      reason:'Fictional QA acceptance withdrawal'},'synthetic-qa-withdraw-0001');
+    assert.deepEqual([qaWithdrawn.state,qaWithdrawn.visibleToPatient],['withdrawn',false],'The QA Clinician withdraws the mark');
+    assert.deepEqual(await qaChatLab(),[],'Once the mark is withdrawn, QA Patient One\'s chat no longer carries it');
+    assert.deepEqual((await admin.query(`select kind,actor_kind,actor_account_id=$2 and actor_membership_id=$3 and actor_facility_id=$4 named
+      from lab.result_discussion_events where result_id=$1 order by event_no`,[qa.result,qa.doctor,qa.doctorMembership,qa.hospital])).rows.map(r=>
+      [r.kind,r.actor_kind,r.named]),[['discussed','staff',true],['withdrawn','staff',true]],'Both rows are staff rows naming the QA Clinician');
+    // Ola's decision of 7 Dec 2026 (#258, 7496653943; #426), run in PostgreSQL as lab-api runs it: the same released
+    // result is held back when its value's text or its specimen type names a sensitive test, when its test is one of
+    // Ola's new names, and when its requested test has no code (name only, 0166). Ola's call when #426 met 0179 (#258,
+    // 8 Dec 2026): each of these is a part of 0179's gate, so the result stays out while it is not marked, exactly as
+    // #426 leaves it out, and is released once a clinician marks its last released version discussed, as a result with
+    // a sensitive name is. Each change (and a mark, where a case adds one) is made by the superuser with triggers off,
+    // inside a transaction that is rolled back, so the rows below are as they were; the page is read in that
+    // transaction with lab-api's own readPatientLabPage, in a patient-self session for the fixture's patient (the
+    // superuser reads every row, so these cases run the patterns and the gate as written; the restricted Lab login's
+    // own reads are the cases above). The visit is finished and the result's last mark withdrawn (above), so an
+    // ordinary coded result is shown.
+    const pageIf=async(change,marked=false)=>{await admin.query('begin');
       try {await admin.query("set local session_replication_role=replica");await admin.query(change);
-        return (await admin.query(PATIENT_SELF_LAB_QUERY,['50000000-0000-4000-8000-000000000001',''])).rows.length===0;}
+        if(marked) await discussionEvent(eventNo+1,'discussed');
+        await admin.query(`select set_config('app.actor_subject','patient:test-person',true),set_config('app.account_id','20000000-0000-4000-8000-000000000002',true),
+          set_config('app.patient_id',$3,true),set_config('app.session_id',$1,true),set_config('app.self_authorized_until',$2,true),
+          set_config('app.correlation_id','synthetic-lab-426-read',true),set_config('app.purpose_of_use','patient-self',true),
+          set_config('app.facility_id','',true),set_config('app.membership_id','',true)`,[labPatientSession,new Date(Date.now()+30000).toISOString(),labPatient]);
+        return await readPatientLabPage(admin,labPatient,'');}
       finally {await admin.query('rollback');}};
-    const labResult="result_id='f2000000-0000-4000-8000-000000000002' and version=2";
+    const withheldIf=async change=>(await pageIf(change)).length===0;
+    const releasedOnceMarked=async change=>{const rows=await pageIf(change,true);return rows.length===1&&rows[0].fields._discussed===true;};
+    const labRevision="result_id='f2000000-0000-4000-8000-000000000002' and version=2";
     const labTest="id='f1000000-0000-4000-8000-000000000006'";
     assert.equal(await withheldIf('select 1'),false,'An ordinary coded result is shown');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='HIV-1/2 antibodies: REACTIVE' where ${labResult}`),true,'A value whose text names the test is withheld');
+      text_value='HIV-1/2 antibodies: REACTIVE' where ${labRevision}`),true,'A value whose text names the test is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Malaria parasite seen (++)' where ${labResult}`),false,'An ordinary text value is shown');
+      text_value='Malaria parasite seen (++)' where ${labRevision}`),false,'An ordinary text value is shown');
     assert.equal(await withheldIf("update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'"),true,
       'A dried blood spot specimen is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`),true,'A new name is withheld');
@@ -256,22 +480,22 @@ try {
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='ARV clinic labs' where ${labTest}`),true,
       'An ARV clinic name is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Hb SC' where ${labResult}`),true,'An Hb genotype in a value is withheld');
+      text_value='Hb SC' where ${labRevision}`),true,'An Hb genotype in a value is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`),true,
       'A test with no code is withheld');
     // Ola's calls for round 2 (#258, 7496653943): the unit and the reference range are read like the value's text; a
     // name with tone marks, precomposed or typed apart (NFD), is read in PostgreSQL as written; "determined" is shown.
-    assert.equal(await withheldIf(`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labResult}`),true,
+    assert.equal(await withheldIf(`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labRevision}`),true,
       'A unit that names the test is withheld');
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labResult}`),true,
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labRevision}`),true,
       'A reference range that names the test is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set unit='x10^9/L',reference_range='Male 13-17, female 12-15'
-      where ${labResult}`),false,'An ordinary unit and reference range are shown');
+      where ${labRevision}`),false,'An ordinary unit and reference range are shown');
     for(const name of ['Àrùn kògbóògùn','Àrùn kògbóògùn'.normalize('NFD'),'Kànjàmáù test'])
       assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
         'A name with tone marks is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Blood group could not be determined' where ${labResult}`),false,'An everyday "determined" in a value is shown');
+      text_value='Blood group could not be determined' where ${labRevision}`),false,'An everyday "determined" in a value is shown');
     // The review of round 2: kanjamau with Hausa's hooked k, small and capital (written out in both cases, as PostgreSQL
     // under a C collation folds no case beyond ASCII); the Determine kit glued to another test; "Determined" before a
     // result, the kit written with a d.
@@ -281,39 +505,54 @@ try {
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='DetermineHepB' where ${labTest}`),true,
       'A glued Determine kit name is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Determined reactive' where ${labResult}`),true,'"Determined" before a result is withheld');
+      text_value='Determined reactive' where ${labRevision}`),true,'"Determined" before a result is withheld');
     // Ola's calls for round 3 (#258): the reference range is read without the pregnancy words (its own pattern), so an Hb
     // range with a pregnancy row is shown, while a range with HIV in it, pregnancy row or not, is still withheld; the
     // value keeps the whole list. "Determined" before any of the kit's results is the kit again (call 1); kogboogun split
     // by a hyphen and an EtOH level are withheld (call 4).
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Women (non-pregnant): 12-16 g/dL' where ${labRevision}`),
       false,'A reference range with a pregnancy row is shown');
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Adult: 12-16; pregnancy: > 11' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Adult: 12-16; pregnancy: > 11' where ${labRevision}`),
       false,'A reference range with a pregnancy row is shown');
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='HIV negative (antenatal booking)' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='HIV negative (antenatal booking)' where ${labRevision}`),
       true,'A reference range with HIV in it is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Women (non-pregnant): 12-16 g/dL' where ${labResult}`),true,'A value with a pregnancy row is withheld');
+      text_value='Women (non-pregnant): 12-16 g/dL' where ${labRevision}`),true,'A value with a pregnancy row is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Determined positive' where ${labResult}`),true,'"Determined positive" in a value is withheld');
+      text_value='Determined positive' where ${labRevision}`),true,'"Determined positive" in a value is withheld');
     for(const name of ['K\u00f2-gb\u00f3\u00f2g\u00f9n test','Arun kogbo ogun','EtOH level'])
       assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='${name}' where ${labTest}`),true,
         'A split kogboogun or an EtOH level is withheld');
     // The review of round 3: only the antenatal booking visit is a pregnancy word, so a range that names the antenatal
     // panel or the pregnancy test is withheld while an Hb range's booking row is shown; "Determined" before the kit's
     // other words is the kit; an alcohol screen is a test.
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal booking: 11.0 or more' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal booking: 11.0 or more' where ${labRevision}`),
       false,'A reference range with an antenatal booking row is shown');
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal screen: non-reactive' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Antenatal screen: non-reactive' where ${labRevision}`),
       true,'A reference range naming the antenatal panel is withheld');
-    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Pregnancy test: negative' where ${labResult}`),
+    assert.equal(await withheldIf(`update lab.result_revisions set reference_range='Pregnancy test: negative' where ${labRevision}`),
       true,'A reference range naming the pregnancy test is withheld');
     assert.equal(await withheldIf(`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,
-      text_value='Determined result: positive' where ${labResult}`),true,'"Determined result: positive" in a value is withheld');
+      text_value='Determined result: positive' where ${labRevision}`),true,'"Determined result: positive" in a value is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Determined Ag/Ab Combo' where ${labTest}`),true,
       '"Determined Ag/Ab Combo" as a name is withheld');
     assert.equal(await withheldIf(`update lab.work_item_requested_tests set name='Alcohol screen' where ${labTest}`),true,
       'An alcohol screen is withheld');
+    // Ola's call of 8 Dec 2026 (#258): what #426 holds back is released by a mark on the released version, as a
+    // sensitive name is, and by nothing else; an ordinary result is shown marked or not.
+    assert.equal(await releasedOnceMarked('select 1'),true,'A marked ordinary result is shown, with the mark');
+    for(const [change,why] of [
+      [`update lab.result_revisions set result_type='text',numeric_value=null,unit=null,text_value='HIV-1/2 antibodies: REACTIVE' where ${labRevision}`,
+        'a result whose value names the test'],
+      ["update lab.specimens set specimen_type='DBS' where id='f1000000-0000-4000-8000-000000000005'",'a result on a dried blood spot'],
+      [`update lab.result_revisions set unit='HIV-1 RNA copies/mL' where ${labRevision}`,'a result whose unit names the test'],
+      [`update lab.result_revisions set reference_range='Non-reactive (HIV-1/2)' where ${labRevision}`,'a result whose range names the test'],
+      [`update lab.work_item_requested_tests set code_system=null,code=null where ${labTest}`,'a result of a test with no code'],
+      [`update lab.work_item_requested_tests set name='Retro status' where ${labTest}`,'a result under one of Ola\'s new names'],
+    ]) {
+      assert.equal(await withheldIf(change),true,`Unmarked, ${why} is withheld`);
+      assert.equal(await releasedOnceMarked(change),true,`Marked discussed, ${why} reaches the patient (Ola's call of 8 Dec 2026)`);
+    }
     await preparedBatch(admin,`begin;select set_config('app.actor_subject','staff:synthetic-evidence-verifier',true),
       set_config('app.membership_id',$1::text,true),set_config('app.facility_id','10000000-0000-4000-8000-000000000002',true),
       set_config('app.correlation_id','synthetic-result-invalidation',true),set_config('app.purpose_of_use','direct-care',true);`,[verifierMembership]);
@@ -326,7 +565,7 @@ try {
       set_config('app.patient_id','50000000-0000-4000-8000-000000000001',true),set_config('app.session_id',$1,true),
       set_config('app.self_authorized_until',$2,true),set_config('app.correlation_id','synthetic-lab-invalidation-read',true),
       set_config('app.purpose_of_use','patient-self',true)`,[labPatientSession,new Date(Date.now()+30000).toISOString()]);
-    assert.equal((await labRuntime.query(PATIENT_SELF_LAB_QUERY,['50000000-0000-4000-8000-000000000001',''])).rows.length,0,'Invalidated current version withheld');
+    assert.equal((await readPatientLabPage(labRuntime,'50000000-0000-4000-8000-000000000001','')).length,0,'Invalidated current version withheld');
     await labRuntime.query('rollback');
     assert.equal((await staffLabRead('50000000-0000-4000-8000-000000000001')).length,0,'Invalidated current version withheld from staff');
   } finally {await labRuntime.end();}
@@ -365,10 +604,10 @@ try {
     select id,patient_id,facility_id,created_by,created_by_membership_id,'synthetic','synthetic-kanjamau','Gwajin \u0199anjamau','active'
     from ehr.encounters where id='a7000000-0000-4000-8000-000000000002';
     update ehr.encounters set status='completed',ended_at=clock_timestamp() where id='a7000000-0000-4000-8000-000000000002';commit;`);
-  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" is
-  // left out by the patient query itself, and so is a test ordered by name only (both codes null) until 0179's mark,
-  // and (round 2) a coded name with tone marks, "Àrùn kògbóògùn test", and (its review) one with the Hausa hooked k,
-  // "Gwajin ƙanjamau".
+  // The sensitive test list runs in PostgreSQL as written (Ola's list of 7 Dec 2026, #258): a coded "Retro status" request is
+  // left out by the patient query itself, and so is a test ordered by name only (both codes null), marked or not (a mark
+  // releases a result, a request never: Ola's call of 8 Dec 2026), and (round 2) a coded name with tone marks, "Àrùn
+  // kògbóògùn test", and (its review) one with the Hausa hooked k, "Gwajin ƙanjamau".
   const {PATIENT_EVIDENCE_QUERY}=require('../dist/ehr/patient-records/patient-evidence.query.js');
   const investigations=(await database.withPatientTransaction(await records.authorizeSelf(request),'synthetic-sensitive-names',client=>
     client.query(PATIENT_EVIDENCE_QUERY,[a,'','']))).rows.filter(r=>r.kind==='investigation').map(r=>r.title);
@@ -419,7 +658,12 @@ try {
   const {labWorkListRuntimeChecks}=await import('./lab-work-list-runtime-checks.mjs');
   const labWorkList=await labWorkListRuntimeChecks({admin,connect,password});
   console.log(JSON.stringify({passed:true,restricted_login:true,legacy_checks:15,labWorkList,
-    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results','staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld','Lab results withheld by value text, specimen, unit, reference range, name and no code','reference ranges read without the pregnancy words','a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
+    evidence_checks:['typed imports','patient-reported provenance','draft exclusion','cross-patient vectors','restricted Lab released results',
+      'Lab results from finished visits only','discussed mark on sensitive and critical results','QA Hospital marks and QA Patient One\'s chat (A5)',
+      'staff Lab patient and facility isolation','exact result invalidation','server-set record origin','sensitive and name-only requests withheld',
+      'Lab results withheld by value text, specimen, unit, reference range, name and no code until marked discussed',
+      'a result #426 holds back released once marked discussed','reference ranges read without the pregnancy words',
+      'a kanjamau diagnosis withheld','antenatal panel and pregnancy test ranges withheld'],
     conversation_checks:['bounded context','patient isolation','clear generation','current source bindings','stale inherited reply withheld'],customer_data:false}));
 } finally {
   await runtime?.end().catch(()=>{}); await admin?.end().catch(()=>{});

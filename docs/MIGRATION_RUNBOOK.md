@@ -579,3 +579,107 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## Before 0179: "Discussed with the patient" (pre-sign count, the hold, the undo)
+
+0179 (a port of #177's 0107, built on 0166) adds the clinician's "Discussed with the patient" mark for released Lab
+results, the patient chat's finished-visit gate, and the permission `lab.result.discuss` for the doctor and clinician
+roles. It ships in a release of its own, after release J's files (0165-0174), following ID-8b's 0173, whose consent
+gate it depends on (0179 applies with the gate as 0001-0154 and 0166 leave it, or as 0173 replaces it, and no other;
+if 0173 is renumbered its body's md5 changes, and 0179's pin moves with it), then lab-api (its patient query needs 0179's gate; before
+0179 that query fails and the patient chat treats Lab as unavailable), then ehr-api, then the health website.
+
+**Before signing (the pre-sign count).** Giving the two roles a new code widens what every real doctor and clinician
+may do, so the owner signs that count. The QA tenant (0123: QA Hospital, QA Laboratory, QA Pharmacy) counts as a real
+facility (the owner rule of 2 December 2026, #258 7348046670: acceptance happens there with the QA logins), so its
+doctors and clinicians are counted like any real facility's; only the sealed demo tenant is left out. On production,
+as any role that may read the membership and role tables:
+
+```sql
+select assignment.role_code, count(distinct membership.id) as members
+  from identity.staff_facility_memberships membership
+  join auth.account_roles assignment on assignment.membership_id = membership.id
+   and assignment.revoked_at is null and assignment.scope_type = 'facility'
+ where membership.active and assignment.role_code in ('doctor', 'clinician')
+   and not identity.sealed_demo_facility(membership.facility_id)
+ group by rollup (assignment.role_code)
+ order by assignment.role_code nulls last;
+```
+
+The last row (no role code) counts each member once. Record the time and the counts in the schema declaration's
+evidence.
+
+**The patient's page, in the declaration** (Ola's call S2, 4 December 2026: ship as built). 0179's header, "Stated
+limits", has the measurements. The schema declaration states them in these words:
+
+> With 0179, lab-api gates each candidate result of the patient's Lab page in the database, and the page is slower
+> than before. Measured on databases owned by a NOSUPERUSER NOBYPASSRLS owner (median of three, tables analysed),
+> page 1 took 1.44 s at 215 released results (0.78 s before 0179), 1.85 s at 615 (2.26 s before) and 3.23 s at 2,015
+> (7.58 s before) when about 1 result in 20 is gated; and, when nine in ten are unmarked sensitive results, 4.6 s at
+> 615 (0.6 s before) and 18.3 s at 2,015 (1.9 s before). At about 2,000 released results of which about 90% are
+> unmarked sensitive ones, page 1 takes longer than ehr-api's 10 s Lab timeout, and ehr-api treats Lab as unavailable.
+> For that patient, if any of the last 10 chat exchanges of the past 30 days is bound to a Lab result, ehr-api's chat
+> history answers 503 `CHAT_HISTORY_SOURCE_UNAVAILABLE`, so every chat question and the history view fail until those
+> exchanges age out or the patient clears the chat; without such exchanges, each chat turn waits up to 10 s on each
+> evidence read that asks Lab and answers without Lab results. A lab-api image deployed ahead of 0179 has the same
+> effect. It fails safe: nothing is shown too early. At realistic sizes (615 results, 90% sensitive: page 1 about
+> 4.6 s) it works, slower than before. It ships as built because the gate's safety benefit (no sensitive or critical
+> result reaches the patient before a clinician has discussed it, or before the visit is finished) outweighs the
+> latency. A precomputed visibility marker per result, kept by the mark, withdraw, release and visit-completion paths,
+> is the lane D follow-up that lets the patient query read an index instead of gating each candidate; an ehr-api
+> change that hides Lab-bound exchanges while Lab is unavailable, instead of refusing them, is another.
+
+**The hold.** From its lock step to commit 0179 holds `lab.work_items` at ACCESS EXCLUSIVE (every Lab statement whose
+row-level security joins it waits: Lab work from acceptance to release, released results for an order, both chats'
+Lab queries), `lab.result_releases`, `identity.patients`, `identity.facilities` and
+`identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait), and `auth.role_permissions` at SHARE
+ROW EXCLUSIVE (role changes wait; permission checks go on); `auth.roles`, `auth.accounts` and `identity.organizations`
+at ROW SHARE (DDL on them waits). Measured at build (0179's header, "The hold"; ten runs each, the window in which
+`lab.work_items` is held): p95 24 ms under load with a NOSUPERUSER NOBYPASSRLS applier, apply and dry run alike, and
+31 ms (apply) and 28 ms (dry run) with a superuser applier, against a bound of 500 ms at p95. The release plan quotes
+the dry run's hold. 0179 takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5
+seconds and then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the
+release again.
+
+0179 runs only inside one transaction (the runner's, or psql with `--single-transaction` and `ON_ERROR_STOP`); run by
+plain `psql -f` it refuses before any lock.
+
+**The undo** (by hand, owner-signed, one transaction, as the tables' owner; exact SQL in 0179's header): every active
+mark is withdrawn first, each by a system row that names no member (`actor_kind` `system`, the three actor columns
+null, reason code `other`, the reason "Withdrawn by the owner-signed undo of 0179", which the clinician's list shows
+for the row; never the marking clinician's ids), with one system audit row each, then the two role rows go (with their
+audit rows); the events table and the functions stay, and so does the ledger row. Only this undo writes a system row:
+the runtime commands write staff rows only, and the table's actor CHECK refuses a staff row without all three actor
+ids and a system row that is a mark or has another reason code. Then the header's count of active marks once more,
+after commit: a mark sent while the undo ran is withdrawn by running the block again. If a later file has given
+`lab.result.discuss` to a third role, the undo and the removal both fail closed, nothing changed (the undo at its last
+check, a role row left; the removal at its delete of the permission); that file's undo runs first. The block takes every lock it
+needs first, NOWAIT (the event table and the role table at SHARE ROW EXCLUSIVE, `audit.events`, and at ROW SHARE every
+table its rows' foreign key checks open: `lab.result_releases`, kept there by Ola's call of 4 December 2026,
+`identity.patients`, `identity.facilities` and `identity.staff_facility_memberships` for the withdrawals, and
+`identity.organizations` and `auth.accounts` for the audit rows), so no statement after the first waits; busy, it
+refuses with nothing changed: run it again. A lab-api rollback is not this undo: it returns to today's exposure (no
+finished-visit rule, no critical gate), not 0179's.
+
+**If the tables change owner.** 0179's policy on `lab.work_items` admits whoever owns the table when a statement
+runs (0145's owner-relative form: for PUBLIC, asking `pg_class` for the owner), so a transfer of the tables to another
+owner needs no step for it; the rehearsal's suite moves them to a fresh NOSUPERUSER NOBYPASSRLS owner and the gate
+still answers. No runtime role is a member of the owner, with or without INHERIT (0179 checks both before and after),
+so the policy admits the owner alone. Staging's own owner policies are another matter, outside 0179: after such a
+transfer 50 policies name the old owner and no longer admit the new one, 29 from 0061-0137 (USING exactly
+`(CURRENT_USER = '<owner>'::name)`, 0095's family) and 21 Billing and stock `facility_owner_rows` policies from
+0158-0161 (that test AND the session's facility). A production transfer would strand all 50; 0179's suite re-points
+only the 29 its section D needs, inside its savepoint.
+
+**With 0166's undo.** 0166's undo refuses while 0179's ledger row is there: its step 0a finds the file by how its
+name ends, `_lab_result_discussions.sql`, at any number, so the file keeps that ending whatever number it ships at.
+Before 0166's undo, and only while no mark
+or withdrawal was ever recorded, 0179's header gives a removal (policy, functions, table, the code and its role rows,
+the ledger row; each change audited), taking every lock first, NOWAIT: `lab.work_items`, the event table,
+`lab.result_releases`, `identity.facilities`, `identity.staff_facility_memberships` and `identity.patients` at ACCESS
+EXCLUSIVE until it commits, so registration, every staff request that checks a membership, every patient session, all
+Lab work and both chats wait for it, and the runner's ledger `migration.schema_migrations` at ROW EXCLUSIVE, so a runner
+plan, dry run or apply waits for it too (run it at a quiet time, with no runner run in flight: a runner plan or dry run
+holds the ledger for its whole transaction; busy, it refuses with nothing changed); then 0179's lines
+leave `runtime-grants.sql` before the next role bootstrap
+(which otherwise fails, 42883), and then 0166's undo runs. Once any event is recorded, 0179 stays and 0166 is not undone.
