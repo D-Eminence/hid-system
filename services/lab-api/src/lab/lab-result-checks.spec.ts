@@ -6,7 +6,7 @@ import { DomainProblem, ProblemDetailsFilter } from '../common/problem';
 import type { DataAccessContext, HidRequest } from '../common/request-context';
 import type { DatabaseService } from '../database/database.service';
 import type { IdentityService } from '../identity/identity.service';
-import { LabExecutionsService } from './lab-executions.service';
+import { LabExecutionsService, selfCheckRefusal, verifierRefusal } from './lab-executions.service';
 import { LabOrderRouteAccess } from './order-route-access';
 
 // Checking (verifying) a Lab result, by the person who entered it and by someone else. The database keeps the rule
@@ -136,6 +136,90 @@ describe('LabExecutionsService.verifyResult by the person who entered the result
     const { service, statements } = harness(accountId);
     await service.releaseResult(context, resultId, check, key).catch(() => undefined);
     expect(statements.filter((sql) => /\bentered_by\b/.test(sql) && !/\brr\b/.test(sql))).toEqual([]);
+  });
+});
+
+/**
+ * Migration 0178 (owner decision 33.3), the refusal table, when the member checking a version entered it. Every path
+ * an image before 0178's Lab API can reach keeps 0077's words byte for byte; with One-person lab on, a check without
+ * selfCheck adds the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED, which only this image reads. The new codes come only
+ * with selfCheck true, which only this image sends.
+ */
+describe('0178: a check by the person who entered the version, by the refusal table', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  /** 0077's refusal with 0178's DETAIL, as node-postgres reports it: One-person lab on, no selfCheck. */
+  const withDetail = () => Object.assign(refusal(), { detail: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED' });
+
+  it('switch off, no selfCheck: 0077\'s refusal stays 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT', async () => {
+    for (const body of [check, { ...check, selfCheck: false }]) {
+      const { service } = harness(accountId, refusal());
+      await expect(service.verifyResult(context, resultId, body, key))
+        .rejects.toMatchObject({ status: 409, code: 'LAB_RESULT_VERIFIER_NOT_INDEPENDENT' });
+    }
+  });
+
+  it('switch on, no selfCheck: the DETAIL answers 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED, keeping the error as its cause', async () => {
+    const refused = withDetail();
+    const { service, statements, audit } = harness(accountId, refused);
+    const problem = await service.verifyResult(context, resultId, check, key).catch((error: unknown) => error);
+    expect(problem).toBeInstanceOf(DomainProblem);
+    expect(problem).toMatchObject({ status: 409, code: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED',
+      message: 'You entered this result: type why you are checking it yourself.' });
+    expect((problem as DomainProblem).cause).toBe(refused);
+    expect(statements.filter((sql) => /insert into lab\.outbox_events\b/.test(sql))).toEqual([]);
+    expect(audit.recordWithClient).not.toHaveBeenCalled();
+    const answered = answer(problem);
+    expect(answered).toMatchObject({ status: 409, code: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED' });
+    for (const text of [refused.message, '23514', 'result_verifications', accountId]) {
+      expect(JSON.stringify(answered)).not.toContain(text);
+    }
+  });
+
+  it('switch on, no selfCheck: today\'s mapping still answers the same error 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT (it reads no DETAIL)', () => {
+    const refused = withDetail();
+    expect(verifierRefusal(refused, true)).toMatchObject({ status: 409, code: 'LAB_RESULT_VERIFIER_NOT_INDEPENDENT',
+      message: 'You entered this result, so someone else at your lab must check it.' });
+    expect(answer(verifierRefusal(refused, true))).toMatchObject({ status: 409, code: 'LAB_RESULT_VERIFIER_NOT_INDEPENDENT' });
+    // And the self-check mapping reads only the DETAIL: without it 0077's refusal is verifierRefusal's alone.
+    expect(selfCheckRefusal(refusal())).toBeUndefined();
+    expect(selfCheckRefusal(refused)).toMatchObject({ status: 409, code: 'LAB_RESULT_SELF_CHECK_REASON_REQUIRED' });
+  });
+
+  it('switch off, selfCheck true: 23514 LAB_RESULT_SECOND_CHECK_REQUIRED answers 409', async () => {
+    const { service } = harness(accountId, refusal('LAB_RESULT_SECOND_CHECK_REQUIRED'));
+    await expect(service.verifyResult(context, resultId, { ...check, selfCheck: true }, key))
+      .rejects.toMatchObject({ status: 409, code: 'LAB_RESULT_SECOND_CHECK_REQUIRED', message: 'A second person must check this result.' });
+  });
+
+  it('switch on, selfCheck true: accepted, and a reason the database refuses answers 400 LAB_RESULT_SELF_CHECK_REASON_INVALID', async () => {
+    const accepted = harness(accountId);
+    await expect(accepted.service.verifyResult(context, resultId, { ...check, selfCheck: true }, key)).resolves.toBeDefined();
+    const invalid = harness(accountId, Object.assign(new Error('LAB_RESULT_SELF_CHECK_REASON_INVALID'), { code: '22023' }));
+    await expect(invalid.service.verifyResult(context, resultId, { ...check, selfCheck: true }, key))
+      .rejects.toMatchObject({ status: 400, code: 'LAB_RESULT_SELF_CHECK_REASON_INVALID' });
+  });
+
+  it('selfCheck on a colleague\'s version: 23514 LAB_RESULT_SELF_CHECK_NOT_YOURS answers 409', async () => {
+    const { service } = harness(colleagueId, refusal('LAB_RESULT_SELF_CHECK_NOT_YOURS'));
+    await expect(service.verifyResult(context, resultId, { ...check, selfCheck: true }, key))
+      .rejects.toMatchObject({ status: 409, code: 'LAB_RESULT_SELF_CHECK_NOT_YOURS',
+        message: 'Someone else entered this result: check it normally.' });
+  });
+
+  it('a version marked entered in error keeps 0077\'s words, whoever checks it and whatever is asked', async () => {
+    for (const body of [check, { ...check, selfCheck: true }]) {
+      const mine = harness(accountId, refusal());
+      await expect(mine.service.verifyResult(context, resultId, body, key))
+        .rejects.toMatchObject({ status: 409, code: 'LAB_RESULT_VERIFIER_NOT_INDEPENDENT' });
+      const refused = refusal();
+      const theirs = harness(colleagueId, refused);
+      await expect(theirs.service.verifyResult(context, resultId, body, key)).rejects.toBe(refused);
+    }
   });
 });
 

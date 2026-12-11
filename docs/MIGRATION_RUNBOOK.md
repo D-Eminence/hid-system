@@ -579,3 +579,71 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## Before 0178: One-person lab check (the owner's pre-sign check, the hold, the switch, the undo)
+
+0178 (a port of #387's 0111, which replaced #154 on 3 December 2026; the clinical owner's design note on
+hid-system#258, 7214807340) lets a facility administrator switch "One-person lab" on for their facility with a typed
+reason; while it is on, the person who entered a Lab result version may check it themselves, with `selfCheck` and a
+reason. Two-person checking stays the default. On Amazon RDS it also switches it on at the sealed demo's Demo
+Laboratory, and nowhere else (owner decision of 3 November 2026); QA Hospital stays off until its QA Facility Admin
+switches it. It ships in release J or later (releases H and I hold 0155-0164), after lane D's ORD files 0165-0169 and
+never in a release with them, at its final number; then lab-api, then identity-api. Releases H and I change nothing
+0178 reads, pins or locks (checked on staging `f1c068f9`; 0178's header, "Releases H and I"): Billing's hooks are on
+lab work items and specimens, before a result is entered. The health website's side is
+already on health main: the switch, the self-check step and the same-scientist mark (health#147) came in with website
+batch 4 (health#149, 4 November 2026), and the released-results line (health#157) with bdaf4f5b (website release D,
+health#322); both PRs were closed on 2 December 2026. After release only its copy and registry updates and the
+0111 -> 0178 renames follow. Its number is a booking: the coordinator's map for release J (lane D's ORD batch to
+0165-0169; hid-system#258 7376330388) keeps 0178 for now, and the final number is given at its release. The number is
+in its messages and in the demo's audit row, so it is fixed before the owner signs. The new lab-api answers
+`GET /api/v1/health/ready` 503 `LAB_SCHEMA_NOT_READY` (still live) on a database without 0178, so a deploy of it
+before 0178 fails its health check and the running tasks stay.
+
+**Acceptance at QA Hospital** (the owner's rule of 2 December 2026: the QA tenant is a real facility). QA Hospital is
+not switched on by 0178. With the QA logins: the QA Facility Admin switches One-person lab on with a typed reason, the
+QA Lab Scientist self-checks a version they entered with a reason, a doctor (the QA Clinician) sees "checked by the
+same person" and no reason, and the QA Facility Admin switches it off again. The QA logins are created
+`pending_reset` (0123) and can do this only after their first password reset. `lab-one-person-demo` (section 6)
+proves the same flow at the database, through the services' runtime roles.
+
+**Before signing (the owner's pre-sign check).** On production, as the owner of schema `identity`, run the install's
+own refusal test, which 0178's header (section 7) gives word for word (`demo_laboratory_ready`). It must answer true.
+False means 0178 would stop with `0178: SEALED_DEMO_LAB_CHECK_NOT_DEMO` (55000, nothing applied) and hold the release
+back. Record the time and the answer in the schema declaration's evidence.
+
+**Grants.** `runtime-grants.sql` ships with 0178's block (the setter and the state to `hid_identity_runtime`,
+`lab.one_person_lab_enabled()` to `hid_lab_runtime`). The role bootstrap revokes every runtime grant before it applies
+the file, so release I's file (`16160f89…`, the first 152,976 bytes of this one) or any earlier one alone after 0178
+would drop them; the runtime-roles suite then fails that bootstrap.
+
+**The hold.** From its lock step to commit 0178 holds `lab.result_verifications` at ACCESS EXCLUSIVE (Lab checks and
+releases, execution reads and history, released results for an order, both chats' Lab queries and the routed
+orders' wrong-patient report, correction and cannot-complete wait) and `identity.facilities` and
+`identity.staff_facility_memberships` at SHARE ROW EXCLUSIVE (their writes wait); on Amazon RDS also the demo seed's
+locks (ROW EXCLUSIVE on `audit.events`, ROW SHARE on `identity.organizations`, `identity.patients` and
+`auth.accounts`, ACCESS SHARE on `identity.sealed_demo_members`). Measured at build with 20,000 checks on file and
+readers every 20 ms: 35-48 ms (p95 42 ms) with a NOSUPERUSER NOBYPASSRLS migrator, and again after releases H and I
+(0001-0164): 32-56 ms (p95 48 ms), against a bound of 500 ms at p95. The release plan quotes the dry run's hold. 0178
+takes its locks NOWAIT at the start: a busy table makes it try again every 100 ms for 5 seconds and then refuse with
+its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release again.
+
+**A known limit.** A check by the person who entered a version, made while a switch-on is still in progress, can read
+the switch as off. It then gets 0077's refusal without the DETAIL, or `LAB_RESULT_SECOND_CHECK_REQUIRED` for a
+self-check, as in a two-person lab; sent again after the switch-on commits, it sees the switch on. This is the safe
+side and is accepted (the clinical owner's call of 1 December 2026). How a check meets it depends on whether the
+facility was switched before:
+- At a facility's first switch-on (every facility's first, QA Hospital's in the acceptance included), the setter
+  inserts the facility's current row, so there is nothing to wait on. Any check made while the switch-on is open,
+  READ COMMITTED or lab-api's SERIALIZABLE, reads off at once, with no wait and no 40001
+  (`lab-one-person-race-checks.mjs` case 6).
+- At a facility switched before, the check waits on the facility's current row. A READ COMMITTED check reads off
+  when the switch-on commits, because its snapshot does not see the new setting (case 4). lab-api (today's image and
+  the new one) checks under SERIALIZABLE: its waiting check fails 40001 when the switch-on commits, and its retry sees
+  the switch on (case 5).
+
+**The undo.** Switch One-person lab off with the setter (a facility administrator, through the new identity-api). The
+tables, rows and columns stay, and every image still reads self-checked versions. Until the new identity-api is live
+there is no route to the setter; then no undo is needed, because today's lab-api answers its 409
+(`LAB_RESULT_VERIFIER_NOT_INDEPENDENT`) with the switch on or off, never a 500. If an undo is needed in that window,
+it is an owner-signed call, by hand, not in the ledger.
