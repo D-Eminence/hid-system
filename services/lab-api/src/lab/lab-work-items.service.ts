@@ -7,6 +7,7 @@ import { requestDigest } from '../common/idempotency';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
 import { IdentityService } from '../identity/identity.service';
+import { labBillField, labWorkItemBills } from './lab-work-item-bills';
 import type { AcceptEhrLabOrderCommand, LabWorkItemResult } from './lab-work-items.types';
 import { LabOrderRouteAccess, basisDetails } from './order-route-access';
 import { LabOrderRouteCards, type OrderRouteCard, type WorkItemRoutePatient } from './order-route-cards';
@@ -237,7 +238,10 @@ export class LabWorkItemsService {
       // the read row above, which already names the patient.
       const own = row.order_route_id ? undefined
         : await this.ownPatients.patients(client, [row.id], context.correlationId);
-      return { ...this.project(row, cards?.get(row.id), own?.get(row.id)), ...clinicalIndication(row) };
+      // BILL-1 (3A): its bill badge, which names no patient; none when billing is not set up.
+      const bills = await labWorkItemBills(client, [row.id]);
+      return { ...this.project(row, cards?.get(row.id), own?.get(row.id)), ...clinicalIndication(row),
+        ...labBillField(bills.get(row.id)) };
     });
   }
 
@@ -281,10 +285,12 @@ export class LabWorkItemsService {
       // 0133. A failure fails the list: its audit rows need the basis.
       const bases = await this.ownWork.bases(client, ownIds, context.correlationId);
       await this.auditShownPatients(client, context, result.rows, cards, own, bases);
+      // BILL-1 (3A): each row's bill badge, which names no patient; none when billing is not set up.
+      const bills = await labWorkItemBills(client, result.rows.map((row) => row.id));
       const receiving = await this.routeCards.receiving(client, context);
       return { items: result.rows.map((row) => ({ ...this.project(row, cards.get(row.id), own.get(row.id)),testName:row.test_name,
         accessionId:row.accession_id,accessionNumber:row.accession_number,specimenStatuses:row.specimen_statuses ?? [],
-        openWork:row.open_work, ...clinicalIndication(row) })),
+        openWork:row.open_work, ...clinicalIndication(row), ...labBillField(bills.get(row.id)) })),
       since, ...receiving, ...this.routeCards.lateCorrection(context), ...this.routeCards.cannotComplete(context) };
     });
     return { ...page, ...(await this.routeCards.flags()) };

@@ -14132,7 +14132,17 @@ cancel), and the patient's money beyond what the live lines still need is its
 while a refund is due the work item's `bill` keeps `dispensingReversed: true`
 with `refundDueKobo` ("Refund due"). Own pharmacy
 work items (list and read) gain `bill` and `stock` when the facility uses
-billing (nothing otherwise, as before). Lab specimen collection answers 409
+billing (nothing otherwise, as before). Lab work items (`GET /lab/work-items`
+and `GET /lab/work-items/:id`, own and route-backed) gain the same `bill`
+badge (`{billId, status, dueKobo, pendingCheckKobo, dispensingReversed,
+refundDueKobo, deferred, receiptNumber}`, from
+`commercial.work_item_bills('lab', ids)` in a savepoint of the read's own
+transaction; it names no patient and writes no audit row), only when the work
+item has a live bill line: absent means "Not billed", or billing is not set up
+or cannot be read, and the list or read answers as before (owner decision 3A,
+2 December 2026). Today only this facility's own tests get a line (0162); a
+route-backed test gets one only once the 3A follow-up for referred tests
+ships. Lab specimen collection answers 409
 `PAYMENT_REQUIRED` or `PAYMENT_PENDING_CHECK` with pay-before on for lab. The
 check-in answer is unchanged (0162 opens the visit bill with the check-in
 charge when one is set).
