@@ -95,8 +95,8 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0169",
-    "count": 170,
+    "last": "0186",
+    "count": 171,
     "files": [
       {
         "name": "0001_platform_and_migration_control.sql",
@@ -777,6 +777,10 @@
       {
         "name": "0169_lab_request_groups.sql",
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
+      },
+      {
+        "name": "0186_billing_counter_default.sql",
+        "sha256": "e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334"
       }
     ]
   },
