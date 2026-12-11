@@ -2322,3 +2322,16 @@ revoke all on ehr.order_notices, ehr.order_notice_gaps, ehr.order_notice_switch 
 -- (0018's, with PostgreSQL's built-in PUBLIC EXECUTE, which 0017's revoke
 -- ran too early to take away; its trigger runs it as its owner).
 revoke all on function ehr.lab_request_group_fixed() from public;
+
+-- The payer of a bill (0188, billing 2c: owner answer 1 of 4 December 2026,
+-- hid-system#258), exactly as 0188 grants and revokes them: setting a bill's
+-- payer (POST /commercial/bills/:billId/payer) to the EHR runtime and the
+-- schema test runtime, as every other bill command; no runtime executes the
+-- helper commercial.bill_payer_put, which the payer command and bill_create
+-- run as their owner. The replaced bill_json and bill_create keep their
+-- grants above; no table privilege changes (the new columns of
+-- commercial.bills are its owner's alone, as the table is).
+grant execute on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text)
+  to hid_ehr_runtime, hid_schema_test_runtime;
+revoke all on function commercial.bill_payer_set(uuid, jsonb, bigint, text, text),
+  commercial.bill_payer_put(uuid, jsonb, uuid, boolean) from public;

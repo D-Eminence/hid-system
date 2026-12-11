@@ -914,6 +914,59 @@ begin
 end
 $$;
 
+-- The payer of a bill (0188, billing 2c; number provisional), once 0188 is
+-- applied: exactly the grants its block of runtime-grants.sql gives. The
+-- payer command, commercial.bill_payer_set, to the EHR runtime and the schema
+-- test runtime (as every bill command), directly and to no one else; the
+-- helper commercial.bill_payer_put, which the command and bill_create run as
+-- their owner, to no runtime. The bootstrap revokes no runtime grant in
+-- schema commercial before it applies a file, so this asks what is there:
+-- a grants file without the block leaves the migration's own grants, and a
+-- grant beyond them fails here. Before 0188 nothing is asked, and a database
+-- with only one of the two functions fails.
+do $$
+declare
+  runtimes constant text[] := array['hid_identity_runtime', 'hid_ehr_runtime', 'hid_pharmacy_runtime', 'hid_lab_runtime',
+    'hid_ocr_runtime', 'hid_ocr_worker', 'hid_outreach_runtime', 'hid_notification_runtime', 'hid_event_dispatcher',
+    'hid_schema_test_runtime'];
+  command_signature constant text := 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
+  helper_signature constant text := 'commercial.bill_payer_put(uuid,jsonb,uuid,boolean)';
+  expected_names constant text[] := array['hid_ehr_runtime', 'hid_schema_test_runtime'];
+  grantee_names text[];
+  role_name text;
+  signature text;
+begin
+  if to_regprocedure(command_signature) is null and to_regprocedure(helper_signature) is null then
+    return;
+  end if;
+  if to_regprocedure(command_signature) is null or to_regprocedure(helper_signature) is null then
+    raise exception 'billing payer: only one of 0188''s two functions is there (only part of 0188 applied?)';
+  end if;
+  foreach signature in array array[command_signature, helper_signature] loop
+    select coalesce(array_agg(names.name order by names.name), '{}'::text[]) into grantee_names
+      from (select case when acl.grantee = 0 then 'PUBLIC' else acl.grantee::regrole::text end as name
+              from pg_proc proc, lateral aclexplode(coalesce(proc.proacl, acldefault('f', proc.proowner))) acl
+             where proc.oid = signature::regprocedure and acl.privilege_type = 'EXECUTE'
+               and acl.grantee <> proc.proowner) names;
+    if grantee_names is distinct from (case when signature = command_signature then expected_names else '{}'::text[] end)
+    then
+      raise exception 'billing payer: EXECUTE on % is held by %, not as 0188''s block grants it', signature, grantee_names;
+    end if;
+    foreach role_name in array runtimes loop
+      if (signature = helper_signature or not role_name = any (expected_names))
+         and has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing payer: % may execute %, which 0188''s block does not grant it', role_name, signature;
+      end if;
+      if signature = command_signature and role_name = any (expected_names)
+         and not has_function_privilege(role_name, signature, 'EXECUTE') then
+        raise exception 'billing payer: % cannot execute % (a runtime-grants.sql without 0188''s block?)', role_name,
+          signature;
+      end if;
+    end loop;
+  end loop;
+end
+$$;
+
 -- Emergency (0163 and 0164, ED-1, Backend release I; booked as 0168 and 0169),
 -- once 0163 is applied: exactly the grants Emergency's block of
 -- runtime-grants.sql gives (0164, who holds the four codes, adds none). The
