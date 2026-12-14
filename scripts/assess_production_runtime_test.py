@@ -116,6 +116,13 @@ class ProductionAssessmentTests(unittest.TestCase):
         self.assertEqual(evidence['base_digest'],repin['previous_base_digest'])
         self.assertEqual(recheck['base_digest'],repin['previous_base_digest'])
         self.assertEqual(repin['elf_diff']['elf_count'],277)
+        # Exactly these eight base ELFs change (node and seven libc6 ELFs); an evidence file that omits one, or adds
+        # another, fails here, and every other base ELF hash is the previous base's.
+        lib='usr/lib/aarch64-linux-gnu/'
+        self.assertEqual(set(repin['elf_diff']['changed']),
+                         {'nodejs/bin/node',lib+'libc.so.6',lib+'ld-linux-aarch64.so.1',lib+'libmvec.so.1',
+                          lib+'gconv/IBM1390.so',lib+'gconv/IBM1399.so',lib+'gconv/ISO-2022-CN-EXT.so',lib+'gconv/UHC.so'})
+        self.assertEqual(repin['elf_diff']['added'],[]);self.assertEqual(repin['elf_diff']['removed'],[])
         for path,change in repin['elf_diff']['changed'].items():
             self.assertEqual(base[path],change['sha256'],path)
         self.assertEqual(base['nodejs/bin/node'],repin['node_binary']['sha256'])

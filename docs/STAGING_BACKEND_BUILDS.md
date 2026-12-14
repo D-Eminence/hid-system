@@ -367,50 +367,6 @@ The owner approved, verbatim in the coordinator's chat on 3 Dec 2026: "Approve r
   not in the image filesystem and nothing loads them at run time; the release gate's
   Syft and Grype scan the squashed filesystem.
 
-**14 December 2026: base repinned to libc6 2.41-12+deb13u6 and Node 22.24.0.**
-- Base: `node-runtime` in all eleven service Dockerfiles (and so the EHR migration
-  target) now starts from
-  `gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b`,
-  the `:latest` index uploaded 2026-12-09 21:24 UTC (arm64 manifest `d83d8e69...`,
-  amd64 `31ba7a7b...`). `scripts/verify-node-runtime-base.mjs` holds the digest; the
-  strip step and the busybox digest are unchanged.
-- What changed versus `ac59d472...`: three of the 22 layers. libc6 2.41-12+deb13u5 to
-  deb13u6 (DSA-6693-1; fixes CVE-2026-84243, CVE-2026-136270 and six other glibc
-  CVEs), libssl3t64 3.5.9-1~deb13u1 to 3.5.10-1~deb13u1 (still deleted by
-  `node-runtime`), and `nodejs/bin/node` 22.23.5 to 22.24.0 (the 2026-12-07 security
-  release, bundled OpenSSL 3.5.10, byte-identical to the signed linux-arm64
-  release). The GCC 14.2.0-19, zlib1g, libzstd1, tzdata 2026f, base-files,
-  ca-certificates and other layers are byte-identical, the config is unchanged and
-  no path is added or removed.
-- Re-checked on the new base: no setuid, setgid or file-capability entry, no locale
-  data or message catalogs, no shell; no ELF imports catopen, catgets, catclose or
-  wcsrtombs; node 22.24.0's only `setlocale` call is still the ICU query
-  `setlocale(LC_MESSAGES, NULL)`; node has no aligned new or PBDS content and its
-  checksum-verified source no forbidden pattern. The `node-runtime` stage was built
-  for linux/arm64 with BuildKit (QEMU): its export has 277 ELFs, equal to the pinned
-  layers less the six deleted, and node 22.24.0 in it, as uid 65532 with no network
-  and a read-only root, completed TLS 1.3 with a test CA (and refused without it),
-  AES-256-GCM and loaded the Argon2 prebuild, with no libssl, libcrypto, libz or
-  libzstd mapped.
-- Assessment: `elf_inventory` changes in eight base ELFs of every component
-  (`nodejs/bin/node`, `libc.so.6`, `ld-linux-aarch64.so.1`, `libmvec.so.1` and the
-  IBM1390, IBM1399, ISO-2022-CN-EXT and UHC gconv modules). CVE-2026-84243 and
-  CVE-2026-136270 are removed (fixed in deb13u6; Grype's 2026-12-09 report also gives
-  both as fixed in deb13u6). CVE-2026-146837 and CVE-2026-146838 (no Debian fix)
-  move to deb13u6 with the same basis and expiry (2027-01-02) and read PENDING OWNER
-  APPROVAL, so the gate refuses every image until the owner approves them (a quoted
-  decision later than Q305, which
-  `scripts/assess_production_runtime_test.py` requires). CVE-2026-95619 and
-  CVE-2026-102010 keep GCC 14.2.0-19. Details, commands and hashes are in
-  `security/libc6-deb13u6-runtime-evidence.json`.
-- Not done here: no Grype scan (its database host is not reachable from the
-  re-check), so the replay of the 2026-12-09 Grype rows stands in for it, and the CI
-  run of this change is the image-level re-check. OSV now also lists
-  CVE-2026-148716 (glibc RES_NOAAAA DNS read, crash only, published 2026-12-12, no
-  Debian fix, not rated in OSV) against both deb13u5 and deb13u6; if Grype rates it
-  High the gate refuses it, and it has no assessment. The build stages still use
-  `node:22-bookworm-slim` with Node 22.23.5 (same major); repinning them is separate.
-
 **4 December 2026: Debian fixed the libssl3t64 findings (DSA-6682-1).** DSA-6682-1
 ships openssl 3.5.10-1~deb13u1 for trixie and fixes all nine libssl3t64 CVEs (checked
 on the Debian security tracker by Rahman, 4 Dec). No Distroless `nodejs22-debian13`
@@ -519,6 +475,60 @@ minors 3, 5 and 6 of its security review).
   today's 0755 exactly, so any change is caught. Making it 0700 is a separate
   change (copy the parent from `production-dependencies`), after which the check
   expects 0700.
+
+**14 December 2026: base repinned to libc6 2.41-12+deb13u6 and Node 22.24.0.**
+- Base: `node-runtime` in all eleven service Dockerfiles (and so the EHR migration
+  target) now starts from
+  `gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b`,
+  the `:latest` index uploaded 2026-12-09 21:24 UTC (arm64 manifest `d83d8e69...`,
+  amd64 `31ba7a7b...`). `scripts/verify-node-runtime-base.mjs` holds the digest; the
+  strip step and the busybox digest are unchanged.
+- What changed versus `ac59d472...`: three of the 22 layers. libc6 2.41-12+deb13u5 to
+  deb13u6 (DSA-6693-1; fixes CVE-2026-84243, CVE-2026-136270 and six other glibc
+  CVEs), libssl3t64 3.5.9-1~deb13u1 to 3.5.10-1~deb13u1 (still deleted by
+  `node-runtime`), and `nodejs/bin/node` 22.23.5 to 22.24.0 (the 2026-12-07 security
+  release, bundled OpenSSL 3.5.10, byte-identical to the signed linux-arm64
+  release). The GCC 14.2.0-19, zlib1g, libzstd1, tzdata 2026f, base-files,
+  ca-certificates and other layers are byte-identical, the config is unchanged and
+  no path is added or removed.
+- Re-checked on the new base: no setuid, setgid or file-capability entry, no locale
+  data or message catalogs, no shell; no ELF imports catopen, catgets, catclose or
+  wcsrtombs; node 22.24.0's only `setlocale` call is still the ICU query
+  `setlocale(LC_MESSAGES, NULL)`; node has no aligned new or PBDS content and its
+  checksum-verified source no forbidden pattern. The `node-runtime` stage was built
+  for linux/arm64 with BuildKit (QEMU): its export has 277 ELFs, equal to the pinned
+  layers less the six deleted, and node 22.24.0 in it, as uid 65532 with no network
+  and a read-only root, completed TLS 1.3 with a test CA (and refused without it),
+  AES-256-GCM and loaded the Argon2 prebuild, with no libssl, libcrypto, libz or
+  libzstd mapped.
+- Assessment: `elf_inventory` changes in eight base ELFs of every component
+  (`nodejs/bin/node`, `libc.so.6`, `ld-linux-aarch64.so.1`, `libmvec.so.1` and the
+  IBM1390, IBM1399, ISO-2022-CN-EXT and UHC gconv modules). CVE-2026-84243 and
+  CVE-2026-136270 are removed (fixed in deb13u6; Grype's 2026-12-09 report also gives
+  both as fixed in deb13u6). CVE-2026-146837 and CVE-2026-146838 (no Debian fix)
+  move to deb13u6 with the same basis and expiry (2027-01-02) and read PENDING OWNER
+  APPROVAL, so the gate refuses every image until the owner approves them (a quoted
+  decision later than Q305, which
+  `scripts/assess_production_runtime_test.py` requires). CVE-2026-95619 and
+  CVE-2026-102010 keep GCC 14.2.0-19. Details, commands and hashes are in
+  `security/libc6-deb13u6-runtime-evidence.json`.
+- Not done here: no Grype scan (its database host is not reachable from the
+  re-check), so the replay of the 2026-12-09 Grype rows stands in for it, and the CI
+  run of this change is the image-level re-check. OSV now also lists
+  CVE-2026-148716 (glibc RES_NOAAAA DNS read, crash only, published 2026-12-12, no
+  Debian fix, not rated in OSV) against both deb13u5 and deb13u6; if Grype rates it
+  High the gate refuses it, and it has no assessment. The resolver is in the
+  execution path (node imports `getaddrinfo`), so the only basis would be that
+  `RES_NOAAAA` is never set: nothing in this tree sets `RES_OPTIONS` or a
+  `resolv.conf` option, but a running task's `/etc/resolv.conf` has not been read.
+  The `CVE-2026-148716` section of the evidence file records what was checked and
+  what an entry would need. The build stages still use
+  `node:22-bookworm-slim` with Node 22.23.5 (same major); repinning them is separate.
+- Before merging: the owner must record a quoted decision later than Q305 for the
+  two deb13u6 entries (and for CVE-2026-148716 if CI's Grype scan rates it High).
+  Until then this change refuses every Node image. The current base's
+  CVE-2026-136270 entry (Q305 A) expires on 2026-12-23, after which the current
+  base is refused instead.
 
 On 2026-11-19 Grype began reporting CVE-2026-123864, CVE-2026-123865,
 CVE-2026-123866 and CVE-2026-123872 (High) against node 22.23.4 in every Node
