@@ -2,7 +2,7 @@
   "schema": "hid.native-runtime-evidence/v1",
   "reviewed_at": "2026-12-14",
   "scope": "Native and runtime evidence for repinning the Node base from gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (libc6 2.41-12+deb13u5, Node 22.23.5) to sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b (libc6 2.41-12+deb13u6, Node 22.24.0), less libssl3t64, libzstd1 and zlib1g as before (node-runtime stage, Q304 A), and for carrying CVE-2026-146837 and CVE-2026-146838 to libc6 2.41-12+deb13u6. Versus the base described in libc6-deb13u5-runtime-evidence.json and libc6-deb13u5-recheck-runtime-evidence.json, eight of the 277 base ELFs changed (nodejs/bin/node and seven libc6 ELFs); no path was added or removed and every other ELF hash is unchanged and stays covered by that evidence and the evidence it cites.",
-  "owner_approval": "PENDING OWNER APPROVAL",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-14: \"Approve the expiring libc6 2.41-12+deb13u6 runtime assessments in hid-system#436 at 7978d08d: CVE-2026-146837 and CVE-2026-146838 until 2 Jan 2027 (Q306 A)\"",
   "base_digest": "sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b",
   "platform": "linux/arm64/v8",
   "platform_manifest": "sha256:d83d8e699481e3aff09c1cff9674d95253a1321a2d43e161c49ed17dfb24745b",
