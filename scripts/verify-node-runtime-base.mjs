@@ -12,8 +12,8 @@
 // none), so a repin must take the :debug digest again and be re-reviewed.
 // distrolessNodeRuntime is the nodejs22-debian13 :latest index pushed 2026-12-09 (arm64
 // manifest sha256:d83d8e69..., libc6 2.41-12+deb13u6, Node 22.24.0); the strip step and the
-// elf_inventory of security/production-runtime-assessment.json were re-checked against it
-// (security/libc6-deb13u6-runtime-evidence.json).
+// production runtime assessment's elf_inventory were re-checked against it (the libc6
+// deb13u6 runtime evidence).
 import assert from 'node:assert/strict'
 
 export const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b'
