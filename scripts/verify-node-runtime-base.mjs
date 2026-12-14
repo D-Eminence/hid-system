@@ -10,9 +10,13 @@
 // distrolessBusybox is the static-debian13 :debug tag as resolved on 2026-12-03 (the
 // only static-debian13 variant with /busybox; :latest was sha256:4c2cd1de... and has
 // none), so a repin must take the :debug digest again and be re-reviewed.
+// distrolessNodeRuntime is the nodejs22-debian13 :latest index pushed 2026-12-09 (arm64
+// manifest sha256:d83d8e69..., libc6 2.41-12+deb13u6, Node 22.24.0); the strip step and the
+// elf_inventory of security/production-runtime-assessment.json were re-checked against it
+// (security/libc6-deb13u6-runtime-evidence.json).
 import assert from 'node:assert/strict'
 
-export const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34'
+export const distrolessNodeRuntime = 'gcr.io/distroless/nodejs22-debian13@sha256:18cfb30cddc42315df630272b093422e18cc692168fc5c0d46b201a1735c250b'
 export const distrolessBusybox = 'gcr.io/distroless/static-debian13@sha256:a97e59debfbb00f104068c1de7d9c6d4163abc117d437d97797ba31b14e9ce9f'
 // The Node build image of the build and production-dependencies stages: node:22-bookworm-slim
 // by the digest of its multi-arch index as resolved on 2026-12-05 (pushed 2026-11-24, Node
