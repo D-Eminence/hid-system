@@ -427,14 +427,15 @@ try {
   // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
   // platform.control.add for the SMS control; 0157 (BILL-1) its 77 rows; 0164
   // (ED-1) one auth.role-permission.add per emergency board role row; 0165
-  // (ORD-7 facility items) exactly two. Every historical audit row is
+  // (ORD-7 facility items) exactly two; 0171 (Outreach sensitive tests) ten,
+  // its two codes and eight role rows. Every historical audit row is
   // unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
         '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
-        '0165-catalog-facility-items')
+        '0165-catalog-facility-items', '0171-outreach-sensitive-tests')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -485,9 +486,25 @@ try {
       resource_id: 'admin/ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migration 0165 must write exactly its two audit rows');
+    // 0171 (Outreach sensitive tests): its two codes, then its eight role rows, as the system actor, naming no
+    // person, facility or patient.
+    const sensitiveRows = (await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
+        source_system, actor_account_id, facility_id, patient_id
+      from audit.events where correlation_id = '0171-outreach-sensitive-tests' order by sequence_id`)).rows;
+    const sensitiveRow = (action, resourceType, resourceId) => ({ actor_type: 'system', action, outcome: 'success',
+      resource_type: resourceType, resource_id: resourceId, provenance: 'migration', source_system: 'hid-0171',
+      actor_account_id: null, facility_id: null, patient_id: null });
+    const sensitiveCodes = ['outreach.sensitive-test.read', 'outreach.sensitive-test.write'];
+    assert.deepEqual(
+      [...sensitiveRows].sort((a, b) => `${a.action}|${a.resource_id}`.localeCompare(`${b.action}|${b.resource_id}`)),
+      [...sensitiveCodes.map(code => sensitiveRow('auth.permission.add', 'permission', code)),
+        ...['clinician', 'nurse', 'outreach_organiser', 'outreach_volunteer'].flatMap(role =>
+          sensitiveCodes.map(code => sensitiveRow('auth.role-permission.add', 'role-permission', `${role}/${code}`)))]
+        .sort((a, b) => `${a.action}|${a.resource_id}`.localeCompare(`${b.action}|${b.resource_id}`)),
+      'Migration 0171 must write exactly its ten audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0157, 0164 and 0165 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157, 0164, 0165 and 0171 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
