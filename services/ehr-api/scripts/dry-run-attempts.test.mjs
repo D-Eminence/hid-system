@@ -381,6 +381,64 @@ test('0169\'s undo, in its header: the two column comments are the ones both sui
   }
 });
 
+// 0186 (billing gap 2A, the counter default; number provisional, so the file is found by its name's ending and the
+// number read from it): ACCESS SHARE on the four tables the two replaced bodies open when they are made, in one NOWAIT
+// attempt taken first; both refusals are retried, and no other 55P03 is raised.
+test('0186\'s two busy refusals, read from the file, are retried, and its locks come first', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file, ...others] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
+  assert.ok(file, 'the migration file of billing gap 2A');
+  assert.deepEqual(others, []);
+  const number = file.slice(0, 4);
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'commercial.payment_settings, commercial.facility_hmos, commercial.tills or commercial.bills (the tables '
+    + 'the two replaced bodies open when they are made)';
+  assert.deepEqual(refusals, [
+    `${number}: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `${number}: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(directory, file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, 2, 'no other 55P03 in the file');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    assert.equal(isBusyRefusal(new MigrationFileError('0165_catalog_facility_items.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55000', message))), false);
+  }
+  const code = sql.split('\n').filter((line) => !line.trimStart().startsWith('--')).join('\n');
+  const attempt = code.indexOf('lock table commercial.payment_settings, commercial.facility_hmos, commercial.tills, '
+    + 'commercial.bills\n        in access share mode nowait;');
+  const handler = code.indexOf('exception when lock_not_available then', attempt);
+  assert.ok(attempt > 0 && attempt < handler, 'the four tables are locked in the attempt');
+  // Only those four, only ACCESS SHARE: no other LOCK TABLE in the file.
+  assert.equal((code.match(/\block table\b/gi) ?? []).length, 1);
+  assert.ok(handler < code.indexOf('create function commercial.default_where_paid'), 'before the new function');
+  assert.ok(handler < code.indexOf('pg_get_functiondef'), 'before the two bodies are replaced');
+  // The new function is plpgsql with no %ROWTYPE or %TYPE, so making it opens no table, and the file writes no row.
+  assert.doesNotMatch(code, /%rowtype|%type/i);
+  assert.doesNotMatch(code, /\b(insert\s+into|update\s+[a-z_]+\.[a-z_]+\s+set|delete\s+from)\b/i);
+});
+
+// 0186's undo is in its header as exact SQL; the suite runs it word for word (between its two markers), so the undo
+// the owner would sign is the one that is tested.
+test('0186\'s header undo is the one its suite runs', async () => {
+  const directory = path.join(scripts, '..', 'database', 'migrations');
+  const [file] = (await readdir(directory)).filter(name => /^\d{4}_billing_counter_default\.sql$/.test(name));
+  const header = (await readFile(path.join(directory, file), 'utf8')).split('\n');
+  const from = header.indexOf('--   begin;');
+  const to = header.indexOf('--   commit;', from);
+  assert.ok(from > 0 && to > from, 'the header has the undo between begin; and commit;');
+  const undo = header.slice(from + 1, to).map((line) => line.replace(/^--   /, ''));
+  assert.ok(undo.every((line, index) => header[from + 1 + index].startsWith('--   ')));
+  const suite = (await readFile(path.join(scripts, '..', 'database', 'tests', 'billing-counter-default.integration.sql'),
+    'utf8')).split('\n');
+  const start = suite.indexOf('-- The header\'s undo, word for word (dry-run-attempts.test.mjs compares them):');
+  const end = suite.indexOf('-- The end of the header\'s undo.', start);
+  assert.ok(start > 0 && end > start, 'the suite marks the undo it runs');
+  assert.deepEqual(suite.slice(start + 1, end), undo);
+  assert.match(undo.join('\n'), /drop function commercial\.default_where_paid\(uuid\);/);
+});
+
 test('anything else is not retried', () => {
   const file = '0131_own_facility_patient_access.sql';
   for (const error of [
