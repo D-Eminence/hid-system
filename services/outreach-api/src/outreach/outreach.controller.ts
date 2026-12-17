@@ -120,14 +120,18 @@ export class OutreachController {
     return this.outreach.get(caseId, requireRequestContext(request));
   }
 
-  /** A registration's screening (0118): { screening: null } or { screening } with ETag "<version>". */
+  /**
+   * A registration's screening (0118): { screening: null, offers } or { screening, offers } with ETag "<version>".
+   * offers.fields lists the 0170 checks this API saves; offers.sensitiveTests the sensitive tests on at the
+   * session facility when the caller may read them (0171), else [].
+   */
   @Get(':caseId/screening')
   @RequirePermissions('outreach.registration.read')
   async getScreening(@Param('caseId', new ParseUUIDPipe()) caseId: string, @Req() request: HidRequest,
     @Res({ passthrough: true }) response: Response) {
-    const screening = await this.outreach.getScreening(caseId, requireRequestContext(request));
+    const { screening, offers } = await this.outreach.getScreening(caseId, requireRequestContext(request));
     if (screening) response.setHeader('ETag', `"${screening.version}"`);
-    return { screening };
+    return { screening, offers };
   }
 
   /**
