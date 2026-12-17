@@ -524,6 +524,26 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
         'receptionist']);
     });
 
+    // 0187 (Billing 2b, owner answer 5 of 4 December 2026, number provisional): the lab role holds
+    // billing.bill.create too, read from the migration's row like every other. The gate reads no
+    // billing.bill.create, and a lab membership holds lab.work-item.read (a job's code), so a lab member, the
+    // hospital lab scientist included, stays a lab job on lab. and is never read as a billing-only member.
+    it('0187: the lab role holds billing.bill.create and stays a lab job on lab. only, wherever it works', () => {
+      expect(holders('billing.bill.create')).toEqual(['billing_officer', 'cashier', 'lab', 'pharmacist', 'receptionist']);
+      expect(permissionsOf('lab')).toEqual(expect.arrayContaining(['billing.bill.create', 'lab.work-item.read']));
+      expect(BILLING_PERMISSIONS as readonly string[]).not.toContain('billing.bill.create');
+      for (const place of [LABORATORY, HOSPITAL, CLINIC]) {
+        const facility = at(place, ['lab']);
+        expect(billingMembership(facility)).toBe(false);
+        expect(billingProducts(facility)).toEqual([]);
+        expect(sites(facility)).toEqual(['lab']);
+        expect(productsForFacilities([facility])).toEqual(['lab']);
+        // The code changes no site: the same membership without it is admitted on the same sites.
+        expect(sites({ ...facility, permissions: facility.permissions.filter((code) => code !== 'billing.bill.create') }))
+          .toEqual(sites(facility));
+      }
+    });
+
     // facilityAdmittedOnProduct is the rule before 1A or billingProducts, and
     // billingProducts is empty for any membership that is not a billing
     // membership: so no other role's sites change, wherever it works.

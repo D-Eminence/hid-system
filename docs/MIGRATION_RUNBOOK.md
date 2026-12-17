@@ -579,3 +579,272 @@ work item. Its header gives the details and the measurements.
   ledger keeps both rows). Then 0166's undo. Afterwards 0166 applies again, and 0169 again only once its two columns
   are dropped, which loses the groups written. Had 0166's undo run first (with its check-first skipped), 0169's undo
   is still the way back: it puts back 0166's validator, after which 0166 applies again.
+
+## Before 0186: the counter default for a standalone pharmacy or laboratory (pre-sign count, release, undo)
+
+0186 (billing gap 2A of #375; the owner's answer 3 of 4 December 2026, #258 7425928204) changes what a facility with
+no payment settings row answers: `wherePaid` is `counter` where the facility's organisation is recorded as a pharmacy
+or a laboratory and not as a hospital or clinic (0126's kinds, as the sign-in gate reads them), and `cashier`
+everywhere else, as before. So at such a facility a pharmacist or lab scientist records the payment (no more 403
+`PAYMENT_AT_CASHIER_ONLY`), and Payment setup preloads "counter". A saved row always wins. The number is provisional
+(booked 0186 on #258, 7426134847); the file takes the next free number when it ships, after release J and lane D's
+booked files, on its own or with 0187 (the lab role's `billing.bill.create`). Renumbering changes its sha256 only:
+no body names a number; the suite's `\ir` path and the expected messages move with it.
+
+**Before signing (the pre-sign count).** Billing is on at every real facility (the server flag, 2 December 2026), so
+the change binds at once at each standalone pharmacy and laboratory that has not saved its settings. Count them, and
+the members there who hold only pharmacist or lab roles (they can take money after 0186). The QA tenant counts as a
+real facility; the sealed demo is left out. Run on production as the migration role (the owner of schema
+`commercial`): the settings table's forced row security shows its owner one facility at a time, so the block sets
+the facility for each, inside a transaction that is rolled back:
+
+```sql
+begin;
+do $count0186$
+declare
+  candidate record;
+  changing integer := 0;
+  keeping integer := 0;
+  counter_members integer := 0;
+begin
+  for candidate in
+    select facility.id
+      from identity.facilities facility
+     cross join lateral identity.organization_staff_kinds(facility.organization_id) staff_kinds
+     where facility.active and not coalesce(identity.sealed_demo_facility(facility.id), false)
+       and ('pharmacy' = any (staff_kinds.organization_kinds) or 'laboratory' = any (staff_kinds.organization_kinds))
+       and not ('hospital' = any (staff_kinds.organization_kinds) or 'clinic' = any (staff_kinds.organization_kinds))
+  loop
+    -- The settings table's policy shows the owner one facility at a time.
+    perform set_config('app.facility_id', candidate.id::text, true);
+    if exists (select 1 from commercial.payment_settings settings where settings.facility_id = candidate.id) then
+      keeping := keeping + 1;
+    else
+      changing := changing + 1;
+      counter_members := counter_members + (select count(*) from identity.staff_facility_memberships membership
+                                              where membership.facility_id = candidate.id and membership.active
+                                                and commercial.counter_staff_only(membership.id));
+    end if;
+  end loop;
+  raise notice '0186 pre-sign count: % standalone pharmacies and laboratories with no settings row (they change to the counter; % active members there hold only pharmacist or lab roles), % with a saved row (unchanged)',
+    changing, counter_members, keeping;
+end
+$count0186$;
+rollback;
+```
+
+Record the time and the three numbers in the schema declaration's evidence. A facility that wants the cashier saves
+"Cashier" in Payment setup (before or after 0186); 0186 never writes a row, because a settings row switches 0162's
+automatic lines and gates on for its facility.
+
+**The release.**
+- The file locks only ACCESS SHARE on `commercial.payment_settings`, `commercial.facility_hmos`, `commercial.tills`
+  and `commercial.bills` (the tables the two replaced bodies open when they are made), NOWAIT, first. Nothing waits
+  for it but DDL on those four (ACCESS EXCLUSIVE); a payment in flight finishes with the old body. Busy, it refuses
+  with its own 55P03 (the dry run retries; the apply does not, so run the release again). Its hold was 12-42 ms in
+  the measurements in its header.
+- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`). Under plain
+  `psql -f` it refuses before any change: with `ON_ERROR_STOP` at its first precondition; without it the steps that
+  make the new function and replace the two bodies refuse in the same words, and the post-check finds the function
+  missing, so nothing outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-counter-default-one-transaction.test.mjs`, against a disposable server).
+- `runtime-grants.sql` has no 0186 block: no grant changes (`commercial.payment_record` keeps the EHR and schema test
+  runtimes' EXECUTE; the new helper is its owner's alone). Any role bootstrap after 0186 uses the release's file as
+  it is.
+- No image rides with it: ehr-api, pharmacy-api and the website call the same functions with the same shapes.
+- One other booked file also replaces `commercial.payment_record`: ADT-1's admission charges (the inpatient sprint's
+  `0172_inpatient_admission_charges.sql`, numbered at integration), which restates the whole body with the old
+  `'cashier'` default, pinned at an earlier BILL-1 body. Whichever ships second re-reads the other and re-pins. If
+  ADT-1 ships first, 0186 stops at its precondition d (nothing applied) and its replacement text and pins are checked
+  against ADT-1's body; if 0186 ships first, ADT-1's body keeps 0186's `default_where_paid` line.
+
+**Undo**, owner-signed and by hand: the exact SQL is in the file's header (a lock step and one block: each body put
+back by the inverse replacement, md5-checked against 0158's and 0160's, and the helper dropped). It writes no row: a
+facility that saved its settings since keeps them. The ledger row stays unless 0186 is to be applied again.
+`services/ehr-api/database/tests/billing-counter-default.integration.sql` runs that undo word for word, and
+`dry-run-attempts.test.mjs` checks that it is the header's.
+
+**CI on the branch.** The release contract refuses the gap before 0186 (`missing migration prefix`, 0166-0185 not on
+the branch), as for 0178 and 0179; it clears when the files before it are merged, and the branch takes no exception.
+
+## Before 0187: Lab staff create bills (the pre-sign count, the hold, the acceptance, the undo)
+
+0187 (Billing 2b; owner answer 5 of 4 December 2026, "Yes", hid-system#258 7425928204; Ola's sizing 7416009646 and
+7426134847) gives the lab role `billing.bill.create`: one role row and its audit row, nothing else. Its number is
+provisional (coordinator, 7 December 2026, 7480712086): it ships after 0186 (the counter default), in the same release
+or the next, and takes the next free number then. The number is in its messages, its audit row and its count's
+setting, so it is fixed before the owner signs (the header's RENUMBERING list). The release contract refuses the gap
+before it (0166-0186 not on this branch) until integration closes it up; that refusal in CI is expected.
+
+**What lab staff can do from the next request.** Make a bill at their own facility (`POST /commercial/bills`: a
+waiting-list entry of that facility, or an anonymous walk-in) and add a line of any active priced item to any bill of
+their facility that is not void (`POST .../bills/:billId/lines`), exactly as the front desk can. The clinical owner's
+call: hospital lab scientists hold the same lab role, which is acceptable clinically; adding any priced item was the
+owner's financial call, answered yes. Unchanged: they cannot put a bill on a Health ID (that also needs
+`pharmacy.walk-in.create` or `identity.registration.write`), cancel a line, void a bill, waive, defer or run a till
+day beyond their own (`billing.shift.own`, which they already hold). Every service image since release I reads the
+code at those routes; no image changes, and identity-api admits every lab membership on exactly the sites it did.
+
+**Before signing (the owner's pre-sign count).** On production, before 0187 is applied (after it every lab member
+holds the code, and the count is 0), as the migration login (the owner of the eight tables it reads and of the two
+sealed-tenant helpers it calls, `identity.sealed_demo_facility` and `identity.sealed_qa_facility`, which only their
+owner and two runtime roles may execute; none of the eight has row-level security), run this read-only count, the same
+query as 0187's own count. Record the time and the four numbers in the schema declaration's evidence; 0187 prints
+the same numbers at apply ("0187 count: ..."). It counts by 0136's "active" rule (`identity.has_active_membership`'s and `auth.membership_has_permission`'s), so it is
+exactly the memberships whose permission check for the code turns from no to yes: the membership active and not held
+by the cutover, its login active and not disabled, its staff record active and verified, its facility and
+organisation active, an unrevoked lab role, and no other active role that grants the code already. A login that
+cannot sign in today (locked, disabled, or a QA login before its first password reset) is not counted; it holds the
+code once it is active. The sealed QA tenant counts as a real facility (the owner's rule of 2 December 2026); the
+sealed demo tenant is counted on its own.
+
+```sql
+set session characteristics as transaction read only;
+with live_membership as (
+  select membership.id, membership.account_id, membership.facility_id
+    from identity.staff_facility_memberships membership
+    join auth.accounts account_row on account_row.id = membership.account_id
+    join identity.staff staff_row on staff_row.id = membership.staff_id
+    join identity.facilities facility on facility.id = membership.facility_id
+    join identity.organizations organization_row on organization_row.id = membership.organization_id
+   where membership.active and membership.migration_hold_reason is null
+     and account_row.status = 'active'
+     and (account_row.disabled_until is null or account_row.disabled_until <= current_timestamp)
+     and staff_row.active and lower(staff_row.verification_status) in ('verified', 'approved', 'active')
+     and facility.active and facility.organization_id = membership.organization_id and organization_row.active
+),
+live_role as (
+  select live.id as membership_id, role_row.code as role_code
+    from live_membership live
+    join auth.account_roles assignment
+      on assignment.membership_id = live.id and assignment.account_id = live.account_id
+     and assignment.facility_id = live.facility_id and assignment.scope_type = 'facility'
+     and assignment.revoked_at is null
+    join auth.roles role_row on role_row.code = assignment.role_code and role_row.active
+),
+gaining as (
+  select live.id, live.account_id, live.facility_id
+    from live_membership live
+   where exists (select 1 from live_role where live_role.membership_id = live.id and live_role.role_code = 'lab')
+     and not exists (select 1 from live_role
+                       join auth.role_permissions grant_row on grant_row.role_code = live_role.role_code
+                        and grant_row.permission_code = 'billing.bill.create'
+                      where live_role.membership_id = live.id))
+select count(*) filter (where not identity.sealed_demo_facility(gaining.facility_id)) as real_memberships,
+       count(distinct gaining.account_id) filter (where not identity.sealed_demo_facility(gaining.facility_id))
+         as real_staff_logins,
+       count(*) filter (where identity.sealed_qa_facility(gaining.facility_id)) as of_them_at_the_qa_tenant,
+       count(*) filter (where identity.sealed_demo_facility(gaining.facility_id)) as sealed_demo_memberships
+  from gaining;
+```
+
+**Grants.** None change: `runtime-grants.sql` is unchanged and no role bootstrap is part of the release.
+
+**The hold.** From its lock step to commit 0187 holds `auth.role_permissions` at SHARE ROW EXCLUSIVE (other writers of
+role rows wait; every permission check goes on), `audit.events` at ROW EXCLUSIVE, the tables its rows' keys check at
+ROW SHARE (`auth.roles`, `auth.permissions`, `auth.accounts`, `identity.staff_facility_memberships`,
+`identity.organizations`, `identity.facilities`, `identity.patients`) and the tables its count reads at ACCESS SHARE
+(`auth.account_roles`, `identity.sealed_demo_members`, `identity.sealed_qa_members`, `identity.staff`). Only role-row
+writes and DDL on those tables wait. Measured on 0001-0165, five runs each: 27.3-32.1 ms with a superuser applier
+and 25.8-29.6 ms with a NOSUPERUSER NOBYPASSRLS one. A busy table makes it try again every 100 ms for 5 seconds and
+then refuse with its busy refusal, nothing applied; the dry run tries again, the apply does not, so run the release
+again.
+
+**Acceptance at QA Laboratory** (the QA tenant is a real facility). With the QA logins after their first password
+reset: `lab@` makes an anonymous walk-in lab bill at QA Laboratory with one priced item and adds a second line; the
+bill shows in Payments; `lab@` is refused (403 `BILLING_NOT_ALLOWED`) when putting it on a Health ID, cancelling a line
+or voiding it. QA Laboratory needs a price list first (`admin@`, Payment setup). `lab-bill-create.integration.sql`
+(section C) proves the same at the database, through ehr-api's runtime role.
+
+**The undo** (owner-signed, one transaction, not in the ledger; 0187's header gives it): under the same locks, take the
+one row (lab, `billing.bill.create`) out of `auth.role_permissions` again, with one audit row as the system actor
+(`auth.role-permission.remove`, correlation `undo-0187-lab-bill-create`). Lab members lose the code from their next
+request; bills and lines they made stay. The ledger row and 0187's audit row stay.
+
+## Before 0188: who pays a bill (pre-sign count, release, undo)
+
+0188 (Billing 2c, the payer; the owner's answer 1 of 4 December 2026, hid-system#258 7425928204, on Ola's re-sizing
+7426134847, item 4) lets a bill name its payer: the patient (every bill today, and the default), the referring
+facility (the ordering facility of the route that sent the bill's lab test here, from 0189 on, when referred tests
+are billed) or one of the facility's own HMOs (Payment setup's list) with the member's reference. It is one
+`ALTER TABLE` on `commercial.bills` (four columns, a CHECK and two foreign keys), the payer command
+`commercial.bill_payer_set` (`POST /commercial/bills/:billId/payer`, for `billing.bill.create`) and its owner-only
+helper, and `commercial.bill_json` and `commercial.bill_create` recreated from 0159's bodies with one insertion each,
+so every bill answer and the receipt name the payer and a bill can be made with one. Its number is provisional
+(booked on #258, 7426134847; coordinator's go, 7480712086): it ships after 0186 and 0187, on its own or with 0189,
+and takes the next free number then. Renumbering changes its sha256 only (no body names a number); the header's
+RENUMBERING list names every place. The release contract refuses the gap before it (0170-0185 not on this branch,
+which carries #419's 0186 and #420's 0187 merged) until integration closes it up; that refusal in CI is expected.
+
+**0187 first.** 0187 pins `commercial.bill_create` at 0159's body and refuses any other function that names
+`billing.bill.create`; 0188 replaces `bill_create` and adds the payer command, which names that code. So 0187 must be
+applied before 0188 (as the numbers say): run after it, 0187 refuses at its precondition c, nothing applied. 0187's
+suite runs 0187 as written on the state before it, so on a build with 0188 it first puts 0188's two bodies back as 0159
+made them and drops 0188's two functions (0188's own fragments, which `dry-run-attempts.test.mjs` compares with the
+file's); the columns stay. This branch's build is 0186, 0187 and 0188 together, so CI runs that suite there.
+
+**What changes for staff.** Nothing at once: every bill reads `"payer": { "kind": "patient", ... }`, and nobody can
+name another payer until ehr-api's image with the payer route runs and the website offers the choice. Payments,
+receipts (numbers and shape, but for the bill's payer), totals, deferral and the hooks are unchanged. Pay-before
+(off until BILL-3 is signed) does not look at the payer yet; whether a bill paid by an HMO or the referring facility
+meets it is open for Ola's clinical call before 0189.
+
+**Before signing (the pre-sign count).** 0188 changes no row, so there is nothing to count but the size of the table
+it holds and validates: the hold grows with the number of bills (the CHECK and the two keys are validated by one read
+of the table under ACCESS EXCLUSIVE). Run on production, as any login that can read the statistics (the bills' forced
+row security hides their rows from a plain count):
+
+```sql
+select stats.n_live_tup as bills_estimate, pg_size_pretty(pg_table_size('commercial.bills')) as bills_size
+  from pg_stat_user_tables stats
+ where stats.relid = 'commercial.bills'::regclass;
+```
+
+Record the time, the estimate and the size in the schema declaration's evidence. Measured on throwaway PostgreSQL 16
+with 0186 and 0187 applied (fictional data), the whole file took 29-34 ms with no bills and 30-39 ms with 5,000, with
+either applier kind; a table many times larger takes longer to validate, and every billing command waits that long.
+
+**The release.**
+- Just before it runs, check that no other transaction holds a lock on the bills (a long report, an open
+  `psql`): `select activity.pid, activity.application_name, now() - activity.xact_start as open_for, held.mode from
+  pg_locks held join pg_stat_activity activity on activity.pid = held.pid where held.relation =
+  'commercial.bills'::regclass and held.pid <> pg_backend_pid();` should answer no row. An open transaction that
+  has read one bill makes 0188 try every 100 ms for 5 seconds and then refuse with its busy refusal (55P03, "0188:
+  ... stayed busy for 5 seconds; nothing applied; ..."); at once when the same transaction already holds an earlier
+  file's locks. The dry run tries again; the apply does not, so run the release again at a quieter time.
+- The locks, taken first, NOWAIT: ACCESS EXCLUSIVE on `commercial.bills`; SHARE ROW EXCLUSIVE on
+  `identity.facilities` and `commercial.facility_hmos` (the tables its keys reference); ACCESS SHARE on
+  `commercial.bill_lines`, `commercial.payments`, `commercial.hmo_covers`, `identity.patients` and
+  `ehr.visit_queue`. While it holds them, every billing route, pharmacy-api's counter sales and work list badges, and
+  0162's hooks (check-in, triage 1-2, a pharmacy acceptance, a lab work item, a dispensing or reversal, a specimen,
+  at a facility with payment settings) wait for it; so do facility changes and Payment setup's save. Nothing fails
+  for it, and every other read and write goes on.
+- No row is rewritten: the new column's default is a constant, so every existing bill reads `patient` from the
+  catalogue and `commercial.bills` keeps its file (the file's post-check compares it). No row is written, and no
+  audit row at apply.
+- It runs only inside one transaction (the runner's, or psql `--single-transaction` with `ON_ERROR_STOP`). Under
+  plain `psql -f` every step refuses in the same words and nothing outside the session's `pg_temp` is made or changed
+  (`services/ehr-api/scripts/billing-payer-one-transaction.test.mjs`, against a disposable server).
+- `runtime-grants.sql` gains 0188's block (EXECUTE on `commercial.bill_payer_set` for the EHR and schema test
+  runtimes, both new functions revoked from PUBLIC), which 0188 itself also grants. Sign it with the file. Run a role
+  bootstrap with this `runtime-grants.sql` only after 0188 is applied: before it, the grant stops the bootstrap with
+  42883 (the function does not exist yet).
+- **Order:** 0188, then ehr-api's image with the payer route (before 0188 that image answers 503
+  `BILLING_UNAVAILABLE` to the payer route and to a new bill with a payer, and makes no such bill), then the
+  website's payer choice. An older ehr-api image works on 0188's schema unchanged (it passes the bill through, with
+  `payer`).
+- **With other files:** ADT-1's admission charges (the inpatient sprint's `0172_inpatient_admission_charges.sql`,
+  numbered at integration) also changes `commercial.bills` and restates the whole of `commercial.bill_json`. Whichever
+  ships second re-reads the other and re-pins: if ADT-1 ships first, 0188 stops at its precondition d (nothing
+  applied); if 0188 ships first, ADT-1's `bill_json` must keep 0188's `payer` and its CHECK list `bills_payer_ck`.
+  0189 replaces `commercial.bill_create` again, pinned at 0188's body.
+
+**Undo**, owner-signed and by hand, one transaction, as the owner of schema `commercial`: the exact SQL is in the
+file's header (the lock step, then one block: each body put back by removing its insertion, md5-checked against
+0159's, the two functions dropped, the four columns dropped with their CHECK and keys, no row rewritten).
+`services/ehr-api/database/tests/billing-payer.integration.sql` runs that undo word for word, and
+`dry-run-attempts.test.mjs` checks that it is the header's. The payers named since are lost with the columns; their
+audit rows (`commercial.bill.payer-set`) stay and name each change. 0189's undo, if 0189 is applied, runs first.
+Take 0188's block out of `runtime-grants.sql` in the same change, before the next role bootstrap: with the two
+functions dropped its grant stops the bootstrap with 42883 (as for 0169's line). The ledger row stays unless 0188 is
+to be applied again.

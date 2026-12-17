@@ -188,6 +188,14 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // Billing gap 2A (lane D, #375; owner answer 3 of 4 December 2026), booked as 0186 (provisional; the next free number
+  // when it ships, #258 7480712086), unsigned.
+  ['0186_billing_counter_default.sql', 'e985a4b6504b26c7104e4aeb7bcdd7b2c7131f62bc0645de8cd69c6419f3a334'],
+  // Billing 2b, the lab role's billing.bill.create (lane D; number provisional, given at integration, #258), unsigned.
+  ['0187_lab_bill_create.sql', 'c8b411eab56b41283b1002f9afa1c4ffb6e9d43476bbf8b9b6c6b2323a87c769'],
+  // Billing 2c, the payer (lane D, #375; owner answer 1 of 4 December 2026), booked as 0188 (provisional; the next free
+  // number when it ships, #258 7480712086), unsigned.
+  ['0188_billing_payer.sql', 'd76be522d503b2bd06955af41226afd4b93de92840b0a2da5deea41990d0fb92'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))

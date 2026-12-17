@@ -92,6 +92,9 @@ function searchText(query: QueryValues): string | null {
 
 const uuidPipe = () => new ParseUUIDPipe();
 
+/** 0188's payer command: a schema without it cannot take a payer (see createBill). */
+export const PAYER_COMMAND = 'commercial.bill_payer_set(uuid,jsonb,bigint,text,text)';
+
 /**
  * BILL-1 (0157-0162): patient billing release 1 at /api/v1/commercial
  * (docs/EHR_PLANNED_CONTRACT.md, BILL-1; docs/INTERFACE_CONTRACT.md section
@@ -187,10 +190,13 @@ export class CommercialController {
 
   @Post('bills')
   async createBill(@Req() request: HidRequest, @Body() body: Body, @Headers('idempotency-key') key?: string) {
+    // A payer (0188) needs a schema with 0188: an older bill_create would make the bill and drop the payer.
+    const payerNamed = body !== null && typeof body === 'object' && body.payer !== undefined && body.payer !== null;
     const answer = await this.call<{ bill: Body; merged: boolean; replayed?: boolean }>(
       billingContext(request, true, body), { action: 'commercial.bill.create', code: 'billing.bill.create',
         resourceType: 'bill', sql: 'select commercial.bill_create($1, $2, $3) as answer',
-        values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)] });
+        values: [command(body), requireIdempotencyKey(key), requestDigest('commercial.bill.create', body)],
+        ...(payerNamed ? { requires: PAYER_COMMAND } : {}) });
     return { ...answer.bill, merged: answer.merged, ...(answer.replayed ? { replayed: true } : {}) };
   }
 
@@ -289,6 +295,23 @@ export class CommercialController {
       sql: 'select commercial.bill_attach_patient($1, $2, $3, $4) as answer',
       values: [billId, text(body, 'healthId'), requireIdempotencyKey(key),
         requestDigest('commercial.bill.attach-patient', { billId, ...body })] });
+  }
+
+  /**
+   * 0188 (billing 2c): who pays the bill. The body is the payer, {"kind": "patient"}, {"kind": "referring_facility"}
+   * (the route of the bill's referred test names the facility; facilityId, if sent, must match) or {"kind": "hmo",
+   * "hmoId", "reference"} (one of this facility's active HMOs), with expectedVersion. Only while nothing is paid
+   * (409 PAYER_LOCKED). Answers the bill, which names the payer.
+   */
+  @Post('bills/:billId/payer')
+  @HttpCode(200)
+  setPayer(@Req() request: HidRequest, @Param('billId', uuidPipe()) billId: string, @Body() body: Body,
+    @Headers('idempotency-key') key?: string) {
+    return this.call(billingContext(request, true, body), { action: 'commercial.bill.payer-set',
+      code: 'billing.bill.create', resourceType: 'bill', resourceId: billId,
+      sql: 'select commercial.bill_payer_set($1, $2, $3, $4, $5) as answer',
+      values: [billId, command(body), expectedVersion(body), requireIdempotencyKey(key),
+        requestDigest('commercial.bill.payer-set', { billId, ...body })] });
   }
 
   @Post('bills/:billId/void')
