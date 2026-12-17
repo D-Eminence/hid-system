@@ -201,10 +201,12 @@ export function selectChanged(base, diff=gitDiff) {
 // not deploy (deployment switched off) is passed over the same way. Any API error,
 // unexpected answer, no qualifying run among the newest 100, or a base that is not
 // an ancestor of HEAD returns null, and a null base builds every component.
-// The listing is read without GitHub's status filter, which has left out finished,
-// successful runs (run 48105312375, which deployed 0e506f02, was missing from it when
-// run 48298055754 selected, so that run diffed from d4879bb9). Runs that did not
-// finish with success are passed over here instead.
+// The listing is read without GitHub's status filter, which has been seen to leave
+// out finished, successful runs (run 48105312375, which deployed 0e506f02, was missing
+// from it when run 48298055754 selected, so that run diffed from d4879bb9). Runs that
+// did not finish with success are passed over here instead. The branch and event
+// filters may still leave a run out; a run missing from any listing only gives an
+// older base, which in general selects more components, not fewer.
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {

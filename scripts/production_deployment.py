@@ -268,6 +268,8 @@ class ECS:
         self.retention_checked = set()
         self.retention_locks = {}
         self.retention_guard = threading.Lock()
+        # The live task definition each service's prepared payload was built on (prepare() records it).
+        self.prepared_from = {}
         self.migration_checks = None
         self.catalog_checks = None
         self.catalog_not_tried = []
@@ -422,6 +424,7 @@ class ECS:
         names = list(targets)
         def read(component):
             service = self.service(component)
+            self.prepared_from[component] = service["taskDefinition"]
             definition = self.definition(service["taskDefinition"])
             payload = task_payload(definition,component,targets[component])
             # Protect application and any unchanged token-agent image before replacing tasks.
@@ -433,6 +436,13 @@ class ECS:
         images = list(dict.fromkeys(item for _,found in rows for item in found))
         parallel(lambda item: self.protect_image(*item), images, PROTECT_POOL)
         return {name:row[0] for name,row in zip(names,rows)}, len(images)
+
+    def confirm_prepared(self, names):
+        """Re-reads each service (one describe-services each, side by side; reads only) and requires the live task
+        definition prepare() built the payload on. A wave prepared beside the migration registers minutes after its
+        reads; a definition changed outside the release in that time fails the wave before anything is registered."""
+        live = parallel(lambda component: self.service(component)["taskDefinition"], list(names), READ_POOL)
+        require(all(self.prepared_from.get(n) == arn for n,arn in zip(names,live)), "LIVE_DEFINITION_CHANGED_SINCE_PREPARE")
 
     def register(self, component, uri):
         payloads,_ = self.prepare({component:uri})
@@ -715,7 +725,16 @@ def deploy(mode="deploy", rollback_id=None):
             # only after migrate() returned, like a prepare failure, before any service is registered or updated.
             with concurrent.futures.ThreadPoolExecutor(max_workers=1) as background:
                 early = background.submit(lambda: {label:ecs.prepare({n:desired[n] for n in wave}) for label,wave in waves})
-                migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+                try:
+                    migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+                except Exception:
+                    # The migration's error is the one raised. A preparation error behind it (exception() waits for
+                    # the preparation) is logged so it is not lost.
+                    hidden = early.exception()
+                    if hidden is not None:
+                        print(json.dumps({"release_id":candidate["release_id"],"preparation_error":
+                            str(hidden) if isinstance(hidden,ReleaseError) else "CONTROLLER_FAILED"}), flush=True)
+                    raise
             prepared = early.result()
             phases.migration(candidate["release_id"],ecs.migration_checks)
             if catalog:
@@ -726,6 +745,8 @@ def deploy(mode="deploy", rollback_id=None):
             # Reads and image protection for the whole wave first (beside the migration when there is one);
             # nothing is registered or updated yet.
             payloads, protected = prepared[label] if prepared is not None else ecs.prepare({name:desired[name] for name in wave})
+            # Prepared beside the migration: the live definitions it was built on must still be the live ones.
+            if prepared is not None: ecs.confirm_prepared(wave)
             targets = {}
             for name in wave:
                 arn = ecs.register_prepared(name,payloads[name])

@@ -61,7 +61,7 @@ class BackendControllerTests(unittest.TestCase):
     def execute(self, failure=False, alert_failure=False, loss=False, components=('identity-api',), waves=None,
                 events=None, pending_before=0, output=None, catalog=None, catalog_failure=None, migration_failure=None,
                 seed_files=None, catalog_aws=None, lease=None, rollback_failure=None, trace=None, migrate_hook=None,
-                prepare_failure=None, prepare_delay=0):
+                prepare_failure=None, prepare_delay=0, changed_since_prepare=()):
         baseline=index(); state={n:brow.copy() for n,brow in baseline['backend'].items()}
         real_ecs=b.ECS
         physical=lambda:{n:{k:r[k] for k in ('image_uri','task_definition','config_sha256')} for n,r in state.items()}
@@ -90,6 +90,9 @@ class BackendControllerTests(unittest.TestCase):
                 if prepare_failure is not None: raise prepare_failure
                 record(('prepare-done',list(targets)),traced_only=True)
                 return {name:{'family':name} for name in targets},len(targets)+1
+            def confirm_prepared(self,names):
+                record(('confirm',list(names)),traced_only=True)
+                if set(names)&set(changed_since_prepare): raise c.ReleaseError('LIVE_DEFINITION_CHANGED_SINCE_PREPARE')
             def register_prepared(self,name,payload):
                 assert payload=={'family':name}
                 record(('register',name)); return baseline['backend'][name]['task_definition'][:-1]+'2'
@@ -145,9 +148,9 @@ class BackendControllerTests(unittest.TestCase):
                 gh.return_value.assert_approval.return_value={'reviewer_ids':[9]}
                 if catalog is None: os.environ.pop('CATALOG_LOAD',None)
                 if alert_failure: notify.side_effect=c.ReleaseError('SNS_DENIED')
-                if prepare_failure is not None:
+                if prepare_failure is not None and not migration_failure:
                     with self.assertRaises(type(prepare_failure)): b.deploy()
-                elif failure or alert_failure or catalog_failure or migration_failure or rollback_failure:
+                elif failure or alert_failure or catalog_failure or migration_failure or rollback_failure or changed_since_prepare:
                     with self.assertRaises(c.ReleaseError): b.deploy()
                 else: b.deploy()
         return baseline,state,objects,calls,lease
@@ -444,6 +447,23 @@ class ParallelReadTests(unittest.TestCase):
         with patch.object(ecs,'protect_image',side_effect=c.ReleaseError('ROLLBACK_IMAGE_UNAVAILABLE')):
             with self.assertRaisesRegex(c.ReleaseError,'ROLLBACK_IMAGE_UNAVAILABLE'): ecs.prepare(targets)
 
+    def test_confirm_prepared_re_reads_each_service_and_requires_the_definition_prepare_read(self):
+        class Moving(LiveAWS):
+            moved=set()
+            def task(self,n): return self.prefix+':task-definition/hid-production-'+n+(':8' if n in self.moved else ':7')
+        aws=Moving(delay=0); ecs=b.ECS(aws,FakeLease())
+        names=['identity-api','ehr-api','gateway']
+        with patch.object(ecs,'protect_image'): ecs.prepare({n:image(n,'b') for n in names})
+        before=aws.calls.count('describe-services')
+        ecs.confirm_prepared(names)
+        # One describe-services per service, reads only; nothing registered.
+        self.assertEqual(aws.calls.count('describe-services')-before,len(names))
+        self.assertNotIn('register-task-definition',aws.calls)
+        aws.moved.add('gateway')
+        with self.assertRaisesRegex(c.ReleaseError,'^LIVE_DEFINITION_CHANGED_SINCE_PREPARE$'): ecs.confirm_prepared(names)
+        # A service prepare() never read cannot be confirmed.
+        with self.assertRaisesRegex(c.ReleaseError,'^LIVE_DEFINITION_CHANGED_SINCE_PREPARE$'): ecs.confirm_prepared(['lab-api'])
+
     def test_protect_pool_is_small(self):
         self.assertLessEqual(b.PROTECT_POOL,4); self.assertTrue(6<=b.READ_POOL<=8)
 
@@ -645,6 +665,53 @@ class ReleaseOverlapTests(unittest.TestCase):
                 self.assertEqual(objects[c.INDEX_KEY]['migration_task_definition'],baseline['migration_task_definition'][:-1]+'2')
                 self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],code)
                 self.assertTrue(lease.released)
+
+    def test_a_preparation_error_behind_a_failed_migration_is_logged_and_the_migration_error_raised(self):
+        for error,code in ((c.ReleaseError('ROLLBACK_RETENTION_POLICY_REQUIRED'),'ROLLBACK_RETENTION_POLICY_REQUIRED'),
+                           (RuntimeError('thread failed'),'CONTROLLER_FAILED')):
+            with self.subTest(code=code):
+                output=io.StringIO(); events=[]
+                baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,output=output,
+                    migration_failure='MIGRATION_FAILED',prepare_failure=error)
+                lines=[json.loads(line) for line in output.getvalue().splitlines() if line.startswith('{')]
+                logged=[line for line in lines if 'preparation_error' in line]
+                self.assertEqual(len(logged),1)
+                self.assertEqual(set(logged[0]),{'release_id','preparation_error'})
+                self.assertEqual(logged[0]['preparation_error'],code); self.assertTrue(logged[0]['release_id'])
+                # What is raised and recorded does not change: the migration's error, nothing registered.
+                self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],'MIGRATION_FAILED')
+                self.assertFalse([t for t in events if t[0] in ('register','intent')]); self.assertEqual(calls,[])
+                self.assertEqual(state,baseline['backend'])
+
+    def test_a_failed_migration_alone_logs_no_preparation_error(self):
+        output=io.StringIO()
+        self.execute(components=self.RELEASE,output=output,migration_failure='MIGRATION_FAILED')
+        self.assertNotIn('preparation_error',output.getvalue())
+
+    def test_each_wave_prepared_beside_the_migration_is_confirmed_live_just_before_it_registers(self):
+        trace=[]
+        self.execute(components=self.RELEASE,trace=trace)
+        mutations=[t for t in trace if t[0] in ('confirm','register','update_all')]
+        self.assertEqual(mutations,[('confirm',['identity-api','ehr-api']),('register','identity-api'),('register','ehr-api'),
+            ('update_all',['identity-api','ehr-api']),('confirm',['gateway']),('register','gateway'),('update_all',['gateway'])])
+        # Without the migration each wave is prepared just before it registers, so there is nothing to confirm.
+        trace=[]
+        self.execute(components=('gateway','ehr-api','identity-api'),trace=trace)
+        self.assertNotIn('confirm',[t[0] for t in trace])
+
+    def test_a_live_definition_changed_during_the_migration_fails_before_that_wave_registers(self):
+        events=[]
+        baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,changed_since_prepare=('gateway',))
+        # The services wave went out; the gateway was never registered, and the services were restored.
+        self.assertIn(('update_all',['identity-api','ehr-api']),events)
+        self.assertNotIn(('register','gateway'),events); self.assertNotIn(('intent','gateway'),events)
+        self.assertEqual(state,baseline['backend']); self.assertEqual(objects[c.INDEX_KEY]['backend'],baseline['backend'])
+        self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],
+            'LIVE_DEFINITION_CHANGED_SINCE_PREPARE')
+        events=[]
+        baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,
+            changed_since_prepare=('identity-api',))
+        self.assertFalse([t for t in events if t[0] in ('register','intent')]); self.assertEqual(calls,[])
 
     def test_without_the_migration_each_wave_is_prepared_just_before_it_registers(self):
         events=[]
