@@ -62,7 +62,7 @@ class BackendControllerTests(unittest.TestCase):
                 events=None, pending_before=0, output=None, catalog=None, catalog_failure=None, migration_failure=None,
                 seed_files=None, catalog_aws=None, lease=None, rollback_failure=None, trace=None, migrate_hook=None,
                 prepare_failure=None, prepare_delay=0, changed_since_prepare=(), gateway_inputs=None, candidate_hook=None,
-                index_hook=None, refused=None):
+                index_hook=None, refused=None, rollback=None):
         baseline=index()
         if index_hook: index_hook(baseline)
         state={n:brow.copy() for n,brow in baseline['backend'].items()}
@@ -136,8 +136,14 @@ class BackendControllerTests(unittest.TestCase):
                     raise c.ReleaseError(rollback_failure)
                 for name,arn in targets.items(): self.update(name,arn)
             def definition(self,arn): return {'containerDefinitions':[{'name':'database-migration','image':image('database-migration')}]}
-        candidate=c.make_candidate(ctx(),list(components),{n:{'image_uri':image(n,'b'), 'publication_sha256':'d'*64} for n in components},
-            {'select':'success'},**({'gateway_inputs':gateway_inputs} if gateway_inputs is not None else {}))
+        # rollback (optional): (release id, its complete.json receipt); the run is then a rollback-mode deploy to it.
+        extra={'gateway_inputs':gateway_inputs} if gateway_inputs is not None else {}
+        if rollback is not None:
+            rollback_id,old=rollback
+            objects['production/releases/'+rollback_id+'/complete.json']=copy.deepcopy(old)
+            extra['rollback_ref']={'release_id':rollback_id,'version_id':'v1','sha256':c.sha(c.canonical(old))}
+        candidate=c.make_candidate(ctx(),list(components),{n:{'image_uri':old['after'][n]['image_uri'] if rollback else image(n,'b'),
+            'publication_sha256':'d'*64} for n in components},{'select':'success'},**extra)
         if candidate_hook: candidate=candidate_hook(candidate)
         with tempfile.TemporaryDirectory() as folder:
             root=pathlib.Path(folder); c.atomic_json(root/'release/candidate.json',candidate)
@@ -159,7 +165,7 @@ class BackendControllerTests(unittest.TestCase):
                     with self.assertRaises(type(prepare_failure)): b.deploy()
                 elif failure or alert_failure or catalog_failure or migration_failure or rollback_failure or changed_since_prepare:
                     with self.assertRaises(c.ReleaseError): b.deploy()
-                else: b.deploy()
+                else: b.deploy(*(('rollback',rollback[0]) if rollback is not None else ()))
         return baseline,state,objects,calls,lease
 
     def test_partial_failure_restores_prior_revision_and_inventory(self):
@@ -733,7 +739,8 @@ class GatewayWaveTests(unittest.TestCase):
     VEX) are unchanged since the diffed base, the gateway rolls out in the services wave with every gate it had; when
     they changed, or on any doubt, it keeps today's sequential wave after the services."""
     execute=BackendControllerTests.execute
-    UNCHANGED={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40}
+    # The fixture index records 'c'*40 as every component's source commit: the live gateway was built from the base.
+    UNCHANGED={'gateway_inputs_changed':False,'gateway_inputs_base':'c'*40}
     CHANGED={'gateway_inputs_changed':True,'gateway_inputs_base':'e'*40}
     SERVICES=('gateway','ehr-api','identity-api')
     MUTATIONS=('register','intent','update_all')
@@ -806,6 +813,51 @@ class GatewayWaveTests(unittest.TestCase):
                 waves=[]
                 self.execute(components=self.SERVICES,waves=waves,gateway_inputs=self.UNCHANGED,index_hook=hook)
                 self.assertEqual(waves,[['identity-api','ehr-api'],['gateway']])
+
+    def test_a_live_gateway_built_from_another_commit_keeps_the_sequential_wave(self):
+        # The candidate proved gateway/** and the VEX unchanged since its base, but the index says the live gateway was
+        # built from another commit (an older release, a rollback): its config may differ, so it keeps its own wave.
+        def other(value): value['backend']['gateway']['source_commit']='e'*40
+        waves=[]
+        self.execute(components=self.SERVICES,waves=waves,gateway_inputs=self.UNCHANGED,index_hook=other)
+        self.assertEqual(waves,[['identity-api','ehr-api'],['gateway']])
+
+    def test_after_a_rollback_an_unchanged_candidate_keeps_the_sequential_wave(self):
+        # Release P (gateway built and deployed from P = ctx's 'a'*40), then a rollback to an older healthy release whose
+        # gateway was built from 'f'*40, then a push whose select/candidate diff from releasedBase = P finds no gateway
+        # change. The live gateway is the rolled-back one, so the gateway keeps its own wave.
+        released={'gateway_inputs_changed':False,'gateway_inputs_base':'a'*40}
+        def start_from(value):
+            def hook(index_value): index_value.clear(); index_value.update(copy.deepcopy(value))
+            return hook
+        _,_,objects,_,_=self.execute(components=self.SERVICES,gateway_inputs=self.CHANGED)
+        after_p=objects[c.INDEX_KEY]
+        self.assertEqual(after_p['backend']['gateway']['source_commit'],'a'*40)
+        # Control: straight after P, the same candidate puts the gateway in the services wave.
+        waves=[]
+        self.execute(components=self.SERVICES,waves=waves,gateway_inputs=released,index_hook=start_from(after_p))
+        self.assertEqual(waves,[['identity-api','ehr-api','gateway']])
+        old={'schema':'hid.release-receipt/v1','kind':'backend','status':'success',
+             'after':{n:dict(row,image_uri=image(n,'b'),source_commit='f'*40) for n,row in after_p['backend'].items()}}
+        _,_,objects,_,_=self.execute(components=c.COMPONENTS,rollback=('backend-41-1-'+'0'*16,old),index_hook=start_from(after_p))
+        rolled_back=objects[c.INDEX_KEY]
+        self.assertEqual(rolled_back['backend']['gateway']['source_commit'],'f'*40)
+        waves=[]
+        self.execute(components=self.SERVICES,waves=waves,gateway_inputs=released,index_hook=start_from(rolled_back))
+        self.assertEqual(waves,[['identity-api','ehr-api'],['gateway']])
+
+    def test_a_rollback_keeps_the_sequential_wave_even_if_its_candidate_said_unchanged(self):
+        # The validator refuses an unchanged decision on a rollback; the deploy does not rely on that alone.
+        old={'schema':'hid.release-receipt/v1','kind':'backend','status':'success',
+             'after':{n:dict(row,image_uri=image(n,'b')) for n,row in index()['backend'].items()}}
+        waves=[]
+        with patch.object(c,'gateway_decision',lambda candidate:candidate['gateway_inputs_changed']):
+            _,_,objects,_,_=self.execute(components=c.COMPONENTS,waves=waves,gateway_inputs=self.UNCHANGED,
+                                         rollback=('backend-41-1-'+'0'*16,old))
+        receipt=next(v for k,v in objects.items() if k.endswith('/complete.json') and v.get('candidate'))
+        self.assertEqual(receipt['candidate']['operation'],'rollback')
+        self.assertIs(receipt['candidate']['gateway_inputs_changed'],False)
+        self.assertEqual(waves[-1],['gateway']); self.assertNotIn('gateway',waves[0])
 
     def test_a_release_without_the_gateway_is_unchanged(self):
         waves=[]

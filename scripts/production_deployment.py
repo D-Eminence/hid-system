@@ -729,13 +729,18 @@ def deploy(mode="deploy", rollback_id=None):
         migration_arn = index.get("migration_task_definition")
         # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
         # Owner, 17 Dec 2026: when the approved candidate says the gateway's own inputs (gateway/** and its VEX) are
-        # unchanged since the commit it was checked against, and the index records the live gateway's source commit,
-        # the gateway rolls out in the services wave instead, with the same gates: prepared and retained with the wave,
-        # confirmed live when prepared beside the migration, registered with its intent record before any update,
-        # health-checked with the wave, then indexed and receipted. Otherwise it keeps its own wave after them.
+        # unchanged from the commit it was checked against to HEAD, and the index says the live gateway was built from
+        # exactly that commit, the live gateway's config is the one being released, so the gateway rolls out in the
+        # services wave instead, with the same gates: prepared and retained with the wave, confirmed live when prepared
+        # beside the migration, registered with its intent record before any update, health-checked with the wave,
+        # then indexed and receipted. Otherwise (the gateway was not in the last release, a rollback has put an older
+        # gateway live since, or any doubt) it keeps its own wave after them. The rollback check repeats the
+        # validator's rule (a rollback candidate is always "changed") so the deploy does not rely on it alone.
         rollout = [name for name in ORDER if name in desired]
+        base = candidate.get("gateway_inputs_base")
         with_services = (mode != "rollback" and candidate.get("gateway_inputs_changed") is False and "gateway" in desired
-                         and re.fullmatch(r"[a-f0-9]{40}", str(index["backend"].get("gateway",{}).get("source_commit",""))) is not None)
+                         and isinstance(base, str) and re.fullmatch(r"[a-f0-9]{40}", base) is not None
+                         and index["backend"].get("gateway",{}).get("source_commit") == base)
         waves = [(label,wave) for label,wave in (("services",[n for n in rollout if n != "gateway" or with_services]),
                                                  ("gateway",[n for n in rollout if n == "gateway" and not with_services])) if wave]
         prepared = None

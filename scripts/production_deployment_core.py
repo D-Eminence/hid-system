@@ -32,7 +32,8 @@ COMPONENTS = ("identity-api","ehr-api","lab-api","pharmacy-api","ocr-api","ocr-w
 INDEX_KEY = "production/current.json"
 # The gateway's own inputs (owner, 17 Dec 2026): when none of these changed since the selection base, the gateway rolls
 # out with the services; otherwise, or on any doubt, after them. The select job decides, the candidate job re-checks
-# it in its own full-history checkout and records it in the approved candidate; the deploy reads it only from there.
+# it in its own full-history checkout and records it in the approved candidate; the deploy reads it only from there,
+# and uses it only when the index says the live gateway was built from that same base commit.
 GATEWAY_VEX = "security/gateway-runtime.vex.json"
 GATEWAY_SEQUENTIAL = {"gateway_inputs_changed": True, "gateway_inputs_base": None}
 CHECK_SETTLE_SECONDS = 1200
@@ -468,9 +469,12 @@ def summarize(candidate, path=None):
               +", ".join(pathlib.PurePosixPath(p).name for p in migration_files(candidate["schema_change"]))+")"
               if candidate["schema_change"].get("carried") else ""),
         "Backend dependencies: "+json.dumps(candidate.get("backend_dependencies",{}),sort_keys=True), "",
-        *(["Gateway rollout: "+("with the services (gateway/** and "+GATEWAY_VEX+" unchanged since "
-            +candidate["gateway_inputs_base"]+")" if candidate["gateway_inputs_changed"] is False
-            else "after the services (its own wave, as before)"), ""] if "gateway_inputs_changed" in candidate else []),
+        # Only for a candidate that deploys the gateway, and only what the deploy will keep: it rolls out with the
+        # services only if the index says the live gateway was built from the checked base.
+        *(["Gateway rollout: "+("with the services if the live gateway was deployed from "+candidate["gateway_inputs_base"]
+            +" (gateway/** and "+GATEWAY_VEX+" unchanged since then); otherwise after the services"
+            if candidate["gateway_inputs_changed"] is False else "after the services (its own wave, as before)"), ""]
+          if "gateway_inputs_changed" in candidate and "gateway" in candidate["components"] else []),
         "Build results do not certify untested application features.",
         "Prior verified release is rechecked after policy verification before any mutation.", ""]
     for component, evidence in candidate["evidence"].items():

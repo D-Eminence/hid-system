@@ -110,9 +110,17 @@ class CoreTests(unittest.TestCase):
             gateway_inputs={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40})
         with patch.dict(os.environ,{},clear=False):
             os.environ.pop('GITHUB_STEP_SUMMARY',None)
-            self.assertIn('Gateway rollout: with the services (gateway/** and '+c.GATEWAY_VEX+' unchanged since '+'e'*40+')',
+            # A promise the deploy keeps: with the services only if the live gateway was deployed from that commit.
+            self.assertIn('Gateway rollout: with the services if the live gateway was deployed from '+'e'*40
+                          +' (gateway/** and '+c.GATEWAY_VEX+' unchanged since then); otherwise after the services',
                           c.summarize(unchanged))
-            self.assertIn('Gateway rollout: after the services',c.summarize(value))
+            sequential=c.make_candidate(ctx(),['gateway'],{'gateway':{'image_uri':image('gateway')}},{'select':'success'})
+            self.assertIn('Gateway rollout: after the services',c.summarize(sequential))
+            # A candidate that does not deploy the gateway says nothing about it.
+            self.assertNotIn('Gateway rollout',c.summarize(value))
+            self.assertNotIn('Gateway rollout',c.summarize(c.make_candidate(ctx(),['identity-api'],
+                {'identity-api':{'image_uri':image('identity-api')}},{'select':'success'},
+                gateway_inputs={'gateway_inputs_changed':False,'gateway_inputs_base':'e'*40})))
 
     def test_tags_foreign_images_and_incomplete_inventory_rejected(self):
         for uri in [image('identity-api').replace('@sha256:'+('a'*64),':latest'),image('ehr-api'),image('identity-api').replace(c.ACCOUNT,'999999999999')]:
