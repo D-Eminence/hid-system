@@ -1,0 +1,118 @@
+{
+  "schema": "hid.native-runtime-evidence/v1",
+  "reviewed_at": "2026-12-09",
+  "scope": "Runtime evidence for CVE-2026-136270, CVE-2026-146837 and CVE-2026-146838 against libc6 2.41-12+deb13u5 in the pinned base gcr.io/distroless/nodejs22-debian13 sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34 (linux/arm64), as used by the node-runtime stage of every service Dockerfile and the ehr-api migration target. No ELF, digest, Dockerfile or inventory changes: the native bytes are the 277 base ELFs and eight Argon2 0.44.0 prebuilds already bound in elf_inventory and described in libc6-deb13u5-runtime-evidence.json.",
+  "owner_approval": "D-Eminence, verbatim in the coordinator's chat on 2026-12-09: \"Approve the expiring libc6 2.41-12+deb13u5 runtime assessments in hid-system#429 at 27140354: CVE-2026-136270 until 23 Dec 2026, CVE-2026-146837 and CVE-2026-146838 until 2 Jan 2027 (Q305 A)\"",
+  "base_digest": "sha256:ac59d472876898dec74a0299bda277f68805a6db49236f46157ed2c330b2db34",
+  "platform": "linux/arm64/v8",
+  "platform_manifest": "sha256:90088702ebf5545df2a88aa990cb9dc66b220fdbb950bcb334efb3d4cc51450e",
+  "image_config": "sha256:56796c327430b7bf3d8aa2a92327825f9b2523a05bba97e064c285f8609257c1",
+  "libc6": {
+    "version": "2.41-12+deb13u5",
+    "layer": "sha256:fb8f40b23d68f6b8e8c2984790912d8fd9e1df90872f70f837c5f947251dad42 (layer 14 of 22)",
+    "libc_so_6_sha256": "8ca3645e66bacafe8f1f0d3a1919ec2b1f3931ec99015beec432a88ec5a4704e",
+    "ld_linux_aarch64_so_1_sha256": "8839358cf3489b3399256c8ad6daff5147e61023cc3dd584966dfb3eb1928035",
+    "source": "var/lib/dpkg/status.d/libc6 in the extracted layers: Package: libc6, Source: glibc, Version: 2.41-12+deb13u5"
+  },
+  "trigger": "Production build of outreach-api on 2026-12-09 (Grype 0.120.0, arm64; build evidence artifact production-scan-outreach-api-48272448840-1). `node scripts/production-backend-build.mjs findings outreach-api` lists twelve High rows: CVE-2026-95619 and CVE-2026-102010 on gcc-14-base, libgcc-s1, libgomp1 and libstdc++6 14.2.0-19 (wont-fix, assessed), CVE-2026-84243 on libc6 2.41-12+deb13u5 (fixed 2.41-12+deb13u6, assessed), and three rows with no entry: CVE-2026-136270 on libc6 2.41-12+deb13u5 (fix state fixed, 2.41-12+deb13u6), CVE-2026-146837 and CVE-2026-146838 on libc6 2.41-12+deb13u5 (wont-fix). The gate stops at \"Unassessed High/Critical finding blocks publication\". Every backend image uses the same base and policy.",
+  "advisories": {
+    "CVE-2026-136270": {
+      "osv": "DEBIAN-CVE-2026-136270, published 2026-12-08T18:22:36Z, modified 2026-12-09T04:00:08Z, read 2026-12-09 (sha256 of the record as read 8be7bb281d540093179d82a18d6a26e56033e63d5ed9b706c5ed525446b0832d)",
+      "summary": "OUTPUT_CHARSET is not sanitized and is passed to AT_SECURE programs (glibc 2.2 to 2.44). The attacker must be able to influence the environment and to execute standard setuid programs on the system.",
+      "debian_fixed": {
+        "Debian 12": "2.36-9+deb12u15",
+        "Debian 13": "2.41-12+deb13u6",
+        "Debian 14": "none"
+      },
+      "distroless_status": "No gcr.io/distroless/nodejs22-debian13 digest ships deb13u6: :latest is index sha256:1a4f58226876001beb4167cae60dd69cc8b0517d75f5459ca2072269f54fd3b2 (re-read 2026-12-09 10:05 UTC), arm64 manifest sha256:1a759d57a368ae1f5883679ad6c1aec5121f5d266f633b5b72158fe02416a693, config sha256:cfd544d821f052bbd7f4aa83585270e57cca3a69ffd1d02579d5285fcecf3263, status.d/libc6 Version 2.41-12+deb13u5."
+    },
+    "CVE-2026-146837": {
+      "osv": "DEBIAN-CVE-2026-146837, published 2026-12-08T22:19:36Z, modified 2026-12-09T04:00:42Z, read 2026-12-09 (sha256 918d45c6e04e745f62638d5e9d7665fd8f964b416af6f2e6aa14e23e599b8346)",
+      "summary": "catopen accepts LANG entries containing \"/\" or equal to \"..\" unless AT_SECURE; an attacker who can set LANG for a program that uses catopen can make it load a message catalog from any path, and a crafted catalog can crash it or cause printf format undefined behaviour. Similar in impact to CVE-2026-84243.",
+      "debian_fixed": {
+        "Debian 12": "none",
+        "Debian 13": "none (2.41-12+deb13u6 is listed as affected)",
+        "Debian 14": "none"
+      }
+    },
+    "CVE-2026-146838": {
+      "osv": "DEBIAN-CVE-2026-146838, published 2026-12-08T18:47:49Z, modified 2026-12-09T04:00:43Z, read 2026-12-09 (sha256 905f3c7e8f4a2b666b83c4ae2ce4f9f5eb3927a4f4717583062e0336f15b6d07)",
+      "summary": "MB_CUR_MAX is wrongly 1 for the CP1255 character set, so wcrtomb or wcsrtombs on input in that charset can overflow a buffer sized from MB_CUR_MAX. CP1255 is used only by the yi_US locale; CP1258 has the same issue but no locale uses it.",
+      "debian_fixed": {
+        "Debian 12": "none",
+        "Debian 13": "none",
+        "Debian 14": "none"
+      }
+    }
+  },
+  "layers": {
+    "command": "for each layer digest in the arm64 manifest: curl -sSL https://gcr.io/v2/distroless/nodejs22-debian13/blobs/<digest> | sha256sum (compare with the digest); the index, manifest and config were checked the same way",
+    "result": "Index ac59d472..., arm64 manifest 90088702..., config 56796c32... and all 22 layer blobs match their digests. 1889 tar entries in total: 1294 regular files, 342 symlinks, 253 directories, no hard links, devices or whiteouts.",
+    "mode_listing_sha256": "2169e6925279f8d0bc598f858f7ec33f035968b74261e33060929d84a87d99ae (one line per tar entry: layer, octal mode, uid, gid, type, name; python3 tarfile over every layer)"
+  },
+  "checks": {
+    "setuid_setgid_capabilities": {
+      "command": "python3 tarfile over all 22 layers: member.mode & (S_ISUID|S_ISGID), and every pax header (SCHILY.xattr.*, security.capability)",
+      "output": "setuid/setgid entries: 0. pax xattr headers: 0. Modes present: 0644 x1287, 0755 x249, 0777 x342 (symlinks), 0555 x4 (etc/ssl/certs/ca-certificates.crt, usr/share/doc/ca-certificates/copyright, nodejs/LICENSE, nodejs/bin/node), 1777 x4 (tmp, var/lock, var/tmp, ./tmp), 0700 x3 (root, ./root, ./home/nonroot). Owner 0:0 everywhere except ./home/nonroot (65532:65532).",
+      "executables": "Regular files with an execute bit (modes listing above): nodejs/bin/node (0555), usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 and usr/lib/aarch64-linux-gnu/libc.so.6 (0755) and etc/update-motd.d/10-uname (0755, a #!/bin/sh script; the image has no /bin/sh to run it). All are 0:0 and none is setuid, setgid or capability-bearing. readelf -lW on every inventoried ELF: only nodejs/bin/node (and libc.so.6, which has an interpreter so it can print its version) request a program interpreter, so the only ELF executables are node, the loader and libc. usr/bin and usr/sbin are empty, and there is no shell. The node-runtime stage adds only whiteouts (libc6-deb13u5-runtime-evidence.json strip_step) and the service stages add only COPY --chown=65532:65532 application files; any new ELF fails the exact elf_inventory, and the kernel ignores setuid on scripts."
+    },
+    "locale_data_and_catalogs": {
+      "command": "python3 tarfile over all 22 layers: names matching usr/lib/locale, locale-archive, usr/share/i18n, usr/share/locale, usr/lib/*/locale, etc/locale*, etc/default/locale, *.cat, *.mo, *nls*",
+      "output": "0 matches. No compiled locale (so no yi_US or any CP1255 locale), no charmaps or locale sources, no message catalogs (.cat or .mo), no NLSPATH directory.",
+      "gconv": "usr/lib/aarch64-linux-gnu/gconv/CP1255.so (sha256 afc137310ffb926342a03f8dfb1e9753a99f28ffae0318c94ebbb7f5c0247f34), CP1258.so, gconv-modules, gconv-modules.cache and gconv-modules.d/gconv-modules-extra.conf (module CP1255// INTERNAL, aliases MS-HEBR and WINDOWS-1255) are present in layer 14. These are iconv converters. MB_CUR_MAX comes from the compiled LC_CTYPE locale data, which the image does not have; the gconv modules are used by wcrtomb only when a loaded locale names CP1255 as its codeset."
+    },
+    "image_config_and_dockerfiles": {
+      "base_config": "Env [PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin, SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt], User \"0\", WorkingDir /, Entrypoint [/nodejs/bin/node].",
+      "runtime_stages": "grep -nE '^(FROM|USER|ENV|CMD)' services/*/Dockerfile: every runtime stage (ehr-api, event-dispatcher, identity-api, lab-api, notification-api, notification-worker, ocr-api, ocr-worker, outreach-api, pharmacy-api, support-api) and the ehr-api migration target (database-migration) is FROM node-runtime, sets USER 65532:65532, and sets only ENV NODE_ENV=production (event-dispatcher also EVENT_DISPATCHER_STATUS_HOST=0.0.0.0, notification-worker also NOTIFICATION_WORKER_STATUS_HOST=0.0.0.0). So every service runs as uid and gid 65532, not the base's User 0. The gateway image is nginx-based and is not covered here.",
+      "locale_variables": "grep for LANG, LANGUAGE, LC_ALL, LC_CTYPE, LC_MESSAGES, LC_*, OUTPUT_CHARSET, NLSPATH and LOCPATH in services/*/Dockerfile, services/*/src, packages, scripts/local-environment.mjs and infra: no match in the service images (services/*/src, packages, Dockerfiles). The ehr-api migration target (database-migration) does ship such code: its Dockerfile copies all of services/ehr-api/scripts into the image, and five of those scripts (verify-order-routes-runtime.mjs, verify-own-facility-work-runtime.mjs, verify-own-work-patient-cards-runtime.mjs, verify-prescription-details-runtime.mjs and verify-records-processing-runtime.mjs) spawn a node child with LANG 'C.UTF-8'. They are runtime test harnesses that the deployment does not run, but they are in the image. It does not matter for these findings: the child is node, which never calls setlocale with a non-NULL locale (so LC_CTYPE and LC_MESSAGES stay C whatever LANG says), no ELF imports catopen, no locale data or C.UTF-8 locale ships, and no setuid, setgid or file-capability target exists. No deployment code (scripts/production_deployment.py) sets a container user or these variables."
+    },
+    "request_data_to_environment": "grep for process.env assignments, Object.assign(process.env), delete process.env and child_process in services/*/src and packages/*/src (tests and src/testing excluded): no assignment to process.env and no child_process use in the service images; ocr-worker uses worker_threads (in-process). The ehr-api migration image (database-migration) ships all of services/ehr-api/scripts, and several of those scripts start child processes: promote-legacy-identity.mjs and rehearse-staging-additions.mjs (execFileSync(process.execPath), the node child already named in the CVE-2026-84243 entry), scan-imported-attachments.mjs (spawnSync of the absolute path in MIGRATION_CLAMSCAN_PATH, staging only), the five verify-*-runtime.mjs harnesses (spawn of node with LANG 'C.UTF-8') and the shipped *.test.mjs and test-*.mjs scripts (node, docker, psql or git children). None of these can produce an AT_SECURE process: the image has no setuid, setgid or file-capability file, the task runs as 65532:65532, a file that process creates is owned by 65532 (a set-id bit on it changes no id) and it cannot set a capability xattr without CAP_SETFCAP. Every node child keeps the C locale (see setlocale below) and nothing imports catopen, so an inherited or explicit LANG, LC_* or LOCPATH is never consumed through glibc.",
+    "elf_imports": {
+      "command": "readelf --dyn-syms -W <elf> | awk '$7==\"UND\"' over the 277 inventoried base ELFs and the eight Argon2 0.44.0 prebuilds (npm tarball argon2-0.44.0.tgz, sha512 equal to the identity-api and ehr-api lockfile integrity, every prebuild sha256 equal to elf_inventory)",
+      "output_sha256": "48ac18a66315927499de2ff4b6edbd9eaae786ce14c7fb498a1397ea048cff10 (4919 lines: ELF path TAB undefined symbol)",
+      "catopen_catgets_catclose": "no importer",
+      "wcsrtombs": "no importer",
+      "wcrtomb_wcsnrtombs_mbrtowc___ctype_get_mb_cur_max_iconv_open_newlocale_uselocale": "only usr/lib/aarch64-linux-gnu/libstdc++.so.6.0.33 (sha256 fff1f0050a33ddf29c44634c7639ac16e2573a61e3daab4fcc4c007b432ccf19)",
+      "setlocale": "nodejs/bin/node and libstdc++.so.6.0.33 only",
+      "named_or_global_std_locale": "no ELF imports std::locale::global, std::locale(const char*), std::locale(const std::string&) or any *_byname facet. node imports std::locale::classic, the default and copy constructors, and codecvt<wchar_t,char> built with codecvt(size_t), which uses the C locale.",
+      "exec_and_identity": "execve, execvp, fork, setuid, setgid and initgroups are imported only by nodejs/bin/node (libuv process spawning). Argon2 linux-arm64 glibc prebuild imports only N-API, libstdc++ allocation and exception symbols, memcpy, memset, memmove, strlen, malloc, calloc, free, __explicit_bzero_chk, __stack_chk_*, __cxa_finalize and pthread_create, pthread_join and pthread_exit: no locale, message catalog, wide-character or exec function.",
+      "gate_rule": "scripts/assess-staging-runtime.py refuses any image in which an ELF imports catopen (\"Affected glibc function entered the execution path\")."
+    },
+    "node_setlocale_call_site": {
+      "node_sha256": "bb71f797d1b3d156d012c59b152c413cf7d4940156cafcde28f1731201ceaf1c (nodejs/bin/node, Node 22.23.5, equal to elf_inventory)",
+      "command": "readelf -rW nodejs/bin/node (setlocale@GLIBC_2.17 JUMP_SLOT at GOT 0x66cf358, the only relocation for it); llvm-objdump -d --section=.plt maps it to PLT 0xe0ca70; llvm-objdump -d --no-show-raw-insn --section=.text nodejs/bin/node | grep -E 'b(l)?\\s.*0xe0ca70'",
+      "output": "one call site: 0x265c554 in uprv_getDefaultLocaleID_78 (ICU), preceded by mov x1, #0x0 and mov w0, #0x5, so setlocale(LC_MESSAGES, NULL), a query that changes nothing. The result is compared with \"C\" and ICU then reads getenv(\"LC_ALL\") etc. for its own locale ID; ICU uses its built-in data, not glibc locales.",
+      "other_call_sites": "execve: 1 (0xffbf8c); execvp: 1 (0x1c3d524); setuid: 2 (0xf5a41c, 0x1c3d594); setgid: 2; setenv: 1 (0x1c356a8); initgroups: 1. Output sha256 1030d55af7f683034cbc57ad014dbccdfb72b70b235e0623517d50cda375ef3c."
+    }
+  },
+  "findings": {
+    "CVE-2026-136270": {
+      "justification": "vulnerable_code_not_in_execute_path",
+      "basis": "The flaw is in the AT_SECURE environment sanitizing of the dynamic loader (OUTPUT_CHARSET is not removed) and matters only for a program that runs with AT_SECURE: setuid, setgid or file capabilities, or a real/effective id change at exec. No such program exists in the image: no tar entry in any of the 22 layers is setuid or setgid, none carries a capability xattr, the only ELF executables are nodejs/bin/node (0555), the loader and libc.so.6 (0755), all 0:0 without set-id bits (the only other file with an execute bit, etc/update-motd.d/10-uname, is a shell script with no shell to run it), and the service stages add no ELF outside elf_inventory. Every service and the migration target run as 65532:65532 with no shell. node can exec (child_process) and call setuid/setgid, and the migration image ships scripts that start node children and, in staging, the scanner named by MIGRATION_CLAMSCAN_PATH; but there is no setuid, setgid or capability target to exec, a process running as 65532 can only create files owned by 65532 (a set-id bit on one changes no id) and cannot set a capability xattr, and a non-root process cannot change id, so no child is AT_SECURE. gettext also loads no catalog in these images (no .mo, C locale), so OUTPUT_CHARSET has nothing to convert.",
+      "fix": "Debian 13 libc6 2.41-12+deb13u6. Not in any Distroless nodejs22-debian13 digest on 2026-12-09. The entry is pinned to 2.41-12+deb13u5 and lapses once the base moves to deb13u6: the gate then sees no match (fixed) and the entry no longer matches any row; remove it with the repin."
+    },
+    "CVE-2026-146837": {
+      "justification": "vulnerable_code_not_in_execute_path",
+      "basis": "The flaw is in catopen. No ELF in any image imports catopen, catgets or catclose (node, libstdc++, the other base libraries and the Argon2 prebuilds), and the gate refuses any image whose ELFs import catopen. JavaScript cannot reach catopen. The image ships no message catalogs and no locale data, and nothing sets NLSPATH. LANG is not set by the base config, the Dockerfiles or the service code; the migration image ships five verify-*-runtime.mjs test harnesses that start a node child with LANG 'C.UTF-8', which is harmless here because node never imports catopen, never selects a locale, and no setuid, setgid or capability target exists.",
+      "fix": "None in Debian 12, 13 or 14 (OSV, 2026-12-09); deb13u6 is listed as affected, so a repin does not retire this entry: it would move to the new version on the same basis."
+    },
+    "CVE-2026-146838": {
+      "justification": "vulnerable_code_not_in_execute_path",
+      "basis": "The overflow needs LC_CTYPE set to a locale whose codeset is CP1255 (only yi_US) and a caller that sizes a wcrtomb or wcsrtombs buffer from MB_CUR_MAX. No process here leaves the C locale: the image has no compiled locales at all (no /usr/lib/locale, no locale-archive), node's only setlocale call is the query setlocale(LC_MESSAGES, NULL), and no ELF imports std::locale::global, a named std::locale constructor or a _byname facet; newlocale and uselocale are imported only by libstdc++, which node uses only with the classic C locale. In the C locale MB_CUR_MAX is 1 and correct. No ELF imports wcsrtombs. wcrtomb itself is reachable, through libstdc++ (codecvt<wchar_t,char>, putwc), but only in the C locale; the vulnerable path, a wide-character conversion with a CP1255 LC_CTYPE whose MB_CUR_MAX is 1, never executes, which is the basis for vulnerable_code_not_in_execute_path. The CP1255 gconv module is an iconv converter and is not a locale.",
+      "fix": "None in Debian 12, 13 or 14 (OSV, 2026-12-09); a repin to deb13u6 does not retire this entry."
+    }
+  },
+  "local_gate_run": {
+    "method": "scripts/assess-production-runtime.py validate_inputs and the native.assess it calls (scripts/assess-staging-runtime.py), run in Python with only docker image inspect, create and export replaced: the export is a tar of the 277 outreach-api elf_inventory paths taken from the extracted pinned arm64 layers (real bytes, so the exact-inventory check and the forbidden-import rule, catopen included, run on the real ELFs), and the scan is the twelve High rows of the saved outreach-api findings as Grype matches.",
+    "policy_without_the_three_entries": "validate_inputs ok; native.assess REFUSED: Unassessed High/Critical finding blocks publication (the CI failure reproduced).",
+    "policy_with_the_three_entries": "Re-run 2026-12-09 with the committed policy (entries reading PENDING OWNER APPROVAL): validate_inputs ok (per-finding expires_at within the policy expiry); native.assess REFUSED: Finding assessment for CVE-2026-136270 awaits owner approval; record it or remove the entry. With only that text replaced by a placeholder in a scratch copy (to check the matching an approval would enable): native.assess passes: native_binary_count 277, glibc_affected_imports 0, raw_high_matches 12, reviewed CVE-2026-95619, CVE-2026-102010, CVE-2026-84243, CVE-2026-136270, CVE-2026-146837 and CVE-2026-146838.",
+    "approval_lock": "While these entries read PENDING OWNER APPROVAL both gates refuse them. scripts/assess-staging-runtime.py (native.assess, run by Staging backend images and, through scripts/assess-production-runtime.py, by production) raises \"Finding assessment for <id> awaits owner approval\" for any matched entry whose rationale contains PENDING OWNER APPROVAL, so no image is admitted and no OpenVEX not_affected statement is written for them. scripts/assess_production_runtime_test.py also fails until a distinct owner approval quote (a decision later than Q304, recorded in review_basis, in each of the three rationales and in owner_approval here) replaces it; the Q304 A quote is refused for these three entries. Production backend candidates runs that test in its select job before any build."
+  },
+  "not_verified_here": "No Grype, Syft or Docker run: this machine is x86_64 (scripts/install-production-scanners.mjs requires linux/arm64) and has no Docker daemon, so neither the scanner nor scripts/assess-production-runtime.py could run against a built image. The policy matching was exercised locally instead (local_gate_run). The live ECS task definitions were not read; the repository's deployment code sets no container user or locale variable.",
+  "residual": "The basis holds while no process runs with AT_SECURE, selects a non-C locale or opens a message catalog. A change that adds a setuid or capability binary, calls setlocale(LC_ALL, \"\") or builds a named std::locale, ships locale data or catalogs, or adds an ELF that imports catopen needs a new assessment; a catopen import is refused by the gate and any changed or extra ELF fails elf_inventory. This is an applicability assessment, not a waiver.",
+  "methods": {
+    "registry": "gcr.io/v2/distroless/nodejs22-debian13: index, arm64 manifest, config and all 22 layers of the pin fetched by digest and checked on 2026-12-09; :latest re-read 2026-12-09 10:05 UTC.",
+    "osv": "Debian records from osv-vulnerabilities.storage.googleapis.com read 2026-12-09; security-tracker.debian.org, deb.debian.org and security.debian.org are not reachable from the re-check.",
+    "tools": "GNU readelf (binutils) and llvm-objdump on the extracted arm64 files; python3 tarfile for modes, names and xattrs."
+  }
+}
