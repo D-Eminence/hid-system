@@ -60,35 +60,50 @@ class BackendControllerTests(unittest.TestCase):
 
     def execute(self, failure=False, alert_failure=False, loss=False, components=('identity-api',), waves=None,
                 events=None, pending_before=0, output=None, catalog=None, catalog_failure=None, migration_failure=None,
-                seed_files=None, catalog_aws=None, lease=None, rollback_failure=None):
+                seed_files=None, catalog_aws=None, lease=None, rollback_failure=None, trace=None, migrate_hook=None,
+                prepare_failure=None, prepare_delay=0):
         baseline=index(); state={n:brow.copy() for n,brow in baseline['backend'].items()}
         real_ecs=b.ECS
         physical=lambda:{n:{k:r[k] for k in ('image_uri','task_definition','config_sha256')} for n,r in state.items()}
         objects={c.INDEX_KEY:copy.deepcopy(baseline)}; calls=[]; lease=FakeLease() if lease is None else lease
         events=[] if events is None else events
+        # trace (optional) carries every event plus when migrate() returned or raised and when a prepare finished.
+        migrating=threading.Event()
+        def record(item,traced_only=False):
+            if not traced_only: events.append(item)
+            if trace is not None: trace.append(item)
         class FakeStore:
             def __init__(self,*args): pass
             def read(self,key,version=None): return copy.deepcopy(objects[key]),{'ETag':'prior','VersionId':'v1'}
             def put(self,key,value,etag=None):
-                if '/intent-' in key: events.append(('intent',value['component']))
+                if '/intent-' in key: record(('intent',value['component']))
                 objects[key]=copy.deepcopy(value); return {'ETag':'next','VersionId':'v2'}
         class FakeECS:
             def __init__(self,*args): self.migration_checks=None; self.catalog_checks=None; self.catalog_not_tried=[]
             def snapshot(self): return physical()
             def prepare(self,targets):
-                events.append(('prepare',list(targets)))
+                # Beside the migration (off the main thread), the fake records its work once migrate() has started,
+                # so the event order stays the same from run to run.
+                if threading.current_thread() is not threading.main_thread(): migrating.wait(5)
+                record(('prepare',list(targets)))
+                if prepare_delay: time.sleep(prepare_delay)
+                if prepare_failure is not None: raise prepare_failure
+                record(('prepare-done',list(targets)),traced_only=True)
                 return {name:{'family':name} for name in targets},len(targets)+1
             def register_prepared(self,name,payload):
                 assert payload=={'family':name}
-                events.append(('register',name)); return baseline['backend'][name]['task_definition'][:-1]+'2'
+                record(('register',name)); return baseline['backend'][name]['task_definition'][:-1]+'2'
             def migrate(self,uri,contract,settings,release_id):
-                events.append(('migrate',None))
-                if migration_failure: raise c.ReleaseError(migration_failure)
+                record(('migrate',None)); migrating.set()
+                if migrate_hook: migrate_hook()
+                if migration_failure:
+                    record(('migrate-raised',None),traced_only=True); raise c.ReleaseError(migration_failure)
+                record(('migrate-returned',None),traced_only=True)
                 self.migration_checks=({'pending_before':0,'plan_after':'skipped','reason':b.SKIPPED_PLAN_AFTER,'tasks':1}
                     if not pending_before else {'pending_before':pending_before,'plan_after':'ran','tasks':4})
                 return baseline['migration_task_definition'][:-1]+'2'
             def load_catalog(self,arn,network,release_id,seeds):
-                events.append(('catalog',list(seeds)))
+                record(('catalog',list(seeds)))
                 assert arn==baseline['migration_task_definition'][:-1]+'2' and network==baseline['migration_network']
                 if catalog_aws is not None:
                     # The real catalogue phase against a stand-in for the loader's tasks and logs.
@@ -108,7 +123,7 @@ class BackendControllerTests(unittest.TestCase):
                     raise c.ReleaseError('HEALTH_CHECK_FAILED')
                 lease.assert_owned()
             def update_all(self,targets):
-                events.append(('update_all',list(targets)))
+                record(('update_all',list(targets)))
                 if waves is not None: waves.append(list(targets))
                 # The restore of the prior revisions fails: the rollback cannot be confirmed.
                 if rollback_failure and targets and not any(arn.endswith(':2') for arn in targets.values()):
@@ -130,7 +145,9 @@ class BackendControllerTests(unittest.TestCase):
                 gh.return_value.assert_approval.return_value={'reviewer_ids':[9]}
                 if catalog is None: os.environ.pop('CATALOG_LOAD',None)
                 if alert_failure: notify.side_effect=c.ReleaseError('SNS_DENIED')
-                if failure or alert_failure or catalog_failure or migration_failure or rollback_failure:
+                if prepare_failure is not None:
+                    with self.assertRaises(type(prepare_failure)): b.deploy()
+                elif failure or alert_failure or catalog_failure or migration_failure or rollback_failure:
                     with self.assertRaises(c.ReleaseError): b.deploy()
                 else: b.deploy()
         return baseline,state,objects,calls,lease
@@ -431,6 +448,212 @@ class ParallelReadTests(unittest.TestCase):
         self.assertLessEqual(b.PROTECT_POOL,4); self.assertTrue(6<=b.READ_POOL<=8)
 
 
+GOOD_POLICY={'rules':[{'rulePriority':1,'selection':{'tagStatus':'tagged','tagPrefixList':['retain-'],
+    'countType':'imageCountMoreThan','countNumber':9999999},'action':{'type':'expire'}},
+    {'rulePriority':2,'selection':{'tagStatus':'untagged','countType':'sinceImagePushed','countUnit':'days','countNumber':14},
+     'action':{'type':'expire'}}]}
+BAD_POLICIES={
+    'no retention rule':{'rules':GOOD_POLICY['rules'][1:]},
+    'retention rule not first':{'rules':[dict(GOOD_POLICY['rules'][0],rulePriority=2),dict(GOOD_POLICY['rules'][1],rulePriority=1)]},
+    'retention rule by age':{'rules':[{**GOOD_POLICY['rules'][0],'selection':{**GOOD_POLICY['rules'][0]['selection'],
+        'countType':'sinceImagePushed'}}]},
+    'retention rule too small':{'rules':[{**GOOD_POLICY['rules'][0],'selection':{**GOOD_POLICY['rules'][0]['selection'],
+        'countNumber':999999}}]},
+    'two retention rules':{'rules':[GOOD_POLICY['rules'][0],dict(GOOD_POLICY['rules'][0],rulePriority=3)]},
+}
+
+
+class RetentionAWS(LiveAWS):
+    """LiveAWS plus ECR: lifecycle policies per repository and retention tags per image, recorded per call."""
+    def __init__(self, retained=(), policies=None, lost_tags=(), missing=(), **kwargs):
+        super().__init__(**kwargs)
+        self.tags={uri:{'retain-'+uri.split('@sha256:')[1]} for uri in retained}
+        self.policies=policies or {}; self.lost_tags=set(lost_tags); self.missing=set(missing)
+        self.ecr=[]; self.wrong_mutation=False
+
+    @staticmethod
+    def uri(body):
+        digest=body['imageIds'][0]['imageDigest'] if 'imageIds' in body else body['imageDigest']
+        return c.ACCOUNT+'.dkr.ecr.'+c.REGION+'.amazonaws.com/'+body['repositoryName']+'@'+digest
+
+    def call(self, service, operation, body=None, mutation=False):
+        if service!='ecr': return super().call(service,operation,body,mutation)
+        with self.lock:
+            if mutation!=(operation=='put-image'): self.wrong_mutation=True
+            self.ecr.append((operation,body['repositoryName'],None if operation=='get-lifecycle-policy' else self.uri(body)))
+            if operation=='get-lifecycle-policy':
+                return {'lifecyclePolicyText':json.dumps(self.policies.get(body['repositoryName'],GOOD_POLICY))}
+            uri=self.uri(body)
+            if operation=='describe-images':
+                return {'imageDetails':[] if uri in self.missing else [{'imageTags':sorted(self.tags.get(uri,()))}]}
+            if operation=='batch-get-image': return {'images':[{'imageManifest':'{"manifest":"'+uri+'"}'}]}
+            if operation=='put-image':
+                assert body['imageTag']=='retain-'+uri.split('@sha256:')[1] and body['imageManifest']=='{"manifest":"'+uri+'"}'
+                if uri not in self.lost_tags: self.tags.setdefault(uri,set()).add(body['imageTag'])
+                return {}
+        raise AssertionError(operation)
+
+    def per_image(self, uri): return [op for op,_,found in self.ecr if found==uri]
+    def policy_reads(self, repository): return sum(1 for op,repo,_ in self.ecr if op=='get-lifecycle-policy' and repo==repository)
+
+
+class RetentionTests(unittest.TestCase):
+    """Item 1: each repository's lifecycle policy is checked once per release, with the same rule; an image whose first
+    describe-images already shows its retain- tag needs no second read; every other image keeps the full sequence."""
+    REPOSITORIES=sorted({'staging/hid/'+n for n in c.COMPONENTS})
+
+    def release_images(self):
+        # A full release as the controller protects it: the migration image (migrate), then every service's new and
+        # current image and the token agent's image (the services wave and the gateway wave).
+        new={n:image(n,'b') for n in c.COMPONENTS}; current={n:image(n) for n in c.COMPONENTS}
+        return new,current,image('identity-api','e'),image('database-migration','f')
+
+    def test_each_repository_policy_is_read_once_and_a_retained_image_costs_one_read(self):
+        new,current,agent,migration=self.release_images()
+        # The current images and the token agent were retained by earlier releases; this release's images were not.
+        aws=RetentionAWS(retained=[*current.values(),agent],delay=0.001); lease=FakeLease(); ecs=b.ECS(aws,lease)
+        ecs.protect_image('database-migration',migration)
+        services={n:new[n] for n in c.COMPONENTS if n!='gateway'}
+        _,services_count=ecs.prepare(services); _,gateway_count=ecs.prepare({'gateway':new['gateway']})
+        self.assertEqual((services_count,gateway_count),(2*len(services)+1,2))
+        self.assertFalse(aws.wrong_mutation)
+        # One policy read per repository for the whole release (12 repositories; the migration image shares ehr-api's).
+        for repository in self.REPOSITORIES: self.assertEqual(aws.policy_reads(repository),1,repository)
+        self.assertEqual(sum(1 for op,_,_ in aws.ecr if op=='get-lifecycle-policy'),12)
+        # Already retained: the one describe-images is the readback. Not yet retained: read, copy, tag, read back.
+        for uri in [*current.values(),agent]: self.assertEqual(aws.per_image(uri),['describe-images'],uri)
+        for uri in [*new.values(),migration]:
+            self.assertEqual(aws.per_image(uri),['describe-images','batch-get-image','put-image','describe-images'],uri)
+            self.assertIn('retain-'+uri.split('@sha256:')[1],aws.tags[uri])
+        # A lease read before every put-image, as before; nothing was registered.
+        self.assertEqual(lease.reads,len(new)+1)
+        self.assertNotIn('register-task-definition',aws.calls)
+
+    def test_a_policy_read_is_shared_by_images_protected_side_by_side(self):
+        # Many images of one repository protected at once still read its policy once.
+        uris=[image('identity-api',d) for d in '0123456789abcdef']
+        aws=RetentionAWS(delay=0.002); ecs=b.ECS(aws,FakeLease())
+        b.parallel(lambda uri:ecs.protect_image('identity-api',uri),uris,b.PROTECT_POOL)
+        self.assertEqual(aws.policy_reads('staging/hid/identity-api'),1)
+        self.assertTrue(all(aws.per_image(u)==['describe-images','batch-get-image','put-image','describe-images'] for u in uris))
+
+    def test_a_bad_retention_policy_still_fails_for_any_repository(self):
+        for name,policy in BAD_POLICIES.items():
+            for component in (*c.COMPONENTS,'database-migration'):
+                with self.subTest(policy=name,component=component):
+                    repository='staging/hid/'+('ehr-api' if component=='database-migration' else component)
+                    other='lab-api' if component!='lab-api' else 'ocr-api'
+                    aws=RetentionAWS(retained=[image(component)],policies={repository:policy},delay=0)
+                    ecs=b.ECS(aws,FakeLease())
+                    # Another repository's good policy, already checked in this release, does not carry over.
+                    ecs.protect_image(other,image(other,'b'))
+                    for uri in (image(component,'b'),image(component)):
+                        with self.assertRaisesRegex(c.ReleaseError,'^ROLLBACK_RETENTION_POLICY_REQUIRED$'):
+                            ecs.protect_image(component,uri)
+                    # A failed check is not remembered: each image asks again, and none is read, copied or tagged.
+                    self.assertEqual(aws.policy_reads(repository),2)
+                    self.assertFalse([op for op,repo,_ in aws.ecr if repo==repository and op!='get-lifecycle-policy'])
+
+    def test_a_bad_policy_fails_the_whole_wave_before_any_registration(self):
+        new,current,agent,_=self.release_images()
+        for repository in self.REPOSITORIES:
+            with self.subTest(repository=repository):
+                aws=RetentionAWS(retained=[*current.values(),agent],policies={repository:BAD_POLICIES['no retention rule']},delay=0)
+                ecs=b.ECS(aws,FakeLease())
+                with self.assertRaisesRegex(c.ReleaseError,'ROLLBACK_RETENTION_POLICY_REQUIRED'):
+                    ecs.prepare({n:new[n] for n in c.COMPONENTS if n!='gateway'})
+                    ecs.prepare({'gateway':new['gateway']})
+                self.assertNotIn('register-task-definition',aws.calls)
+
+    def test_the_tag_must_still_be_read_back_after_tagging(self):
+        uri=image('ehr-api','b')
+        # put-image answered but the tag is not there on the second read.
+        aws=RetentionAWS(lost_tags=[uri],delay=0); ecs=b.ECS(aws,FakeLease())
+        with self.assertRaisesRegex(c.ReleaseError,'IMAGE_RETENTION_READBACK_FAILED'): ecs.protect_image('ehr-api',uri)
+        self.assertEqual(aws.per_image(uri),['describe-images','batch-get-image','put-image','describe-images'])
+        # An image ECR does not hold is refused before anything is copied or tagged.
+        aws=RetentionAWS(missing=[uri],delay=0); ecs=b.ECS(aws,FakeLease())
+        with self.assertRaisesRegex(c.ReleaseError,'ROLLBACK_IMAGE_UNAVAILABLE'): ecs.protect_image('ehr-api',uri)
+        self.assertEqual(aws.per_image(uri),['describe-images'])
+        # Only an exact retain-<digest> tag counts as retained: another image's tag is not this image's readback.
+        aws=RetentionAWS(delay=0); aws.tags[uri]={'retain-'+'c'*64,'latest'}; ecs=b.ECS(aws,FakeLease())
+        ecs.protect_image('ehr-api',uri)
+        self.assertEqual(aws.per_image(uri),['describe-images','batch-get-image','put-image','describe-images'])
+
+
+class ReleaseOverlapTests(unittest.TestCase):
+    """Item 1: both waves are prepared (reads and image retention only) beside the migration plan task. Nothing is
+    registered, recorded as intent or updated until migrate() has returned; a failed migration registers nothing."""
+    execute=BackendControllerTests.execute
+    RELEASE=('gateway','ehr-api','identity-api','database-migration')
+    MUTATIONS=('register','intent','update_all')
+
+    def wait_for(self, trace, count, kind='prepare-done', seconds=5):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end and sum(1 for t in trace if t[0]==kind)<count: time.sleep(0.005)
+
+    def test_both_waves_are_prepared_while_the_migration_runs(self):
+        trace=[]; during=[]
+        def migration_running():
+            # The plan task is still running: let both waves' preparation finish now, then look.
+            self.wait_for(trace,2); during.append(list(trace))
+        events=[]
+        self.execute(components=self.RELEASE,events=events,trace=trace,migrate_hook=migration_running)
+        self.assertIn(('prepare-done',['identity-api','ehr-api']),during[0])
+        self.assertIn(('prepare-done',['gateway']),during[0])
+        self.assertFalse([t for t in during[0] if t[0] in self.MUTATIONS])
+        returned=trace.index(('migrate-returned',None))
+        self.assertFalse([t for t in trace[:returned] if t[0] in self.MUTATIONS])
+        # The prepared payloads are used as they are: nothing is prepared again after the migration.
+        self.assertEqual(events[3:],[('register','identity-api'),('intent','identity-api'),('register','ehr-api'),
+            ('intent','ehr-api'),('update_all',['identity-api','ehr-api']),('register','gateway'),('intent','gateway'),
+            ('update_all',['gateway'])])
+
+    def test_a_failed_migration_registers_nothing_and_waits_for_the_preparation(self):
+        trace=[]
+        class TraceLease(FakeLease):
+            def release(self,reconciled=True): trace.append(('release',reconciled)); super().release(reconciled)
+        lease=TraceLease(); events=[]
+        baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,trace=trace,lease=lease,
+            migration_failure='MIGRATION_FAILED',prepare_delay=0.05)
+        self.assertFalse([t for t in events if t[0] in ('register','intent')]); self.assertEqual(calls,[])
+        self.assertEqual([t for t in events if t[0]=='update_all'],[('update_all',[])])
+        self.assertEqual(state,baseline['backend']); self.assertEqual(objects[c.INDEX_KEY],baseline)
+        self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],'MIGRATION_FAILED')
+        # The preparation beside the migration finished (and was discarded) before the lease was given up.
+        released=trace.index(('release',True))
+        self.assertEqual([t for t in trace[:released] if t[0]=='prepare-done'],
+            [('prepare-done',['identity-api','ehr-api']),('prepare-done',['gateway'])])
+        self.assertTrue(lease.released)
+
+    def test_a_preparation_error_fails_the_release_before_any_service_changes(self):
+        for error,code in ((c.ReleaseError('ROLLBACK_RETENTION_POLICY_REQUIRED'),'ROLLBACK_RETENTION_POLICY_REQUIRED'),
+                           (RuntimeError('thread failed'),'CONTROLLER_FAILED')):
+            with self.subTest(code=code):
+                trace=[]; events=[]
+                baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,trace=trace,
+                    prepare_failure=error,catalog='medicine')
+                # The migration ran to its end; the error surfaces once it returned, like a prepare failure today,
+                # and the catalogue phase (which would only follow a release that can go on) is not started.
+                self.assertIn(('migrate-returned',None),trace)
+                self.assertNotIn(('catalog',['medicine']),events)
+                self.assertFalse([t for t in events if t[0] in ('register','intent')]); self.assertEqual(calls,[])
+                self.assertEqual([t for t in events if t[0]=='update_all'],[('update_all',[])])
+                # The index keeps every service as it was and, as after any failure once the migration ran, pins
+                # the migration definition this release registered.
+                self.assertEqual(state,baseline['backend']); self.assertEqual(objects[c.INDEX_KEY]['backend'],baseline['backend'])
+                self.assertEqual(objects[c.INDEX_KEY]['migration_task_definition'],baseline['migration_task_definition'][:-1]+'2')
+                self.assertEqual(next(v for k,v in objects.items() if k.endswith('/failed.json'))['error_code'],code)
+                self.assertTrue(lease.released)
+
+    def test_without_the_migration_each_wave_is_prepared_just_before_it_registers(self):
+        events=[]
+        self.execute(components=('gateway','ehr-api','identity-api'),events=events)
+        self.assertEqual(events,[('prepare',['identity-api','ehr-api']),('register','identity-api'),('intent','identity-api'),
+            ('register','ehr-api'),('intent','ehr-api'),('update_all',['identity-api','ehr-api']),
+            ('prepare',['gateway']),('register','gateway'),('intent','gateway'),('update_all',['gateway'])])
+
+
 class MigrationPlanTests(unittest.TestCase):
     def migrate(self, pending_before):
         task={'family':'hid-staging-database-migration','networkMode':'awsvpc','runtimePlatform':{'cpuArchitecture':'ARM64'},
@@ -475,10 +698,11 @@ class DeployPhaseTests(unittest.TestCase):
     def test_registration_keeps_register_intent_order_per_service_before_rollout(self):
         events=[]
         self.execute(components=('gateway','ehr-api','identity-api','database-migration'),events=events)
-        self.assertEqual(events,[('migrate',None),('prepare',['identity-api','ehr-api']),
+        # Both waves are prepared beside the migration; registration and intent follow it, wave by wave.
+        self.assertEqual(events,[('migrate',None),('prepare',['identity-api','ehr-api']),('prepare',['gateway']),
             ('register','identity-api'),('intent','identity-api'),('register','ehr-api'),('intent','ehr-api'),
             ('update_all',['identity-api','ehr-api']),
-            ('prepare',['gateway']),('register','gateway'),('intent','gateway'),('update_all',['gateway'])])
+            ('register','gateway'),('intent','gateway'),('update_all',['gateway'])])
 
     def test_skipped_plan_after_is_recorded_in_the_receipt_and_log(self):
         output=io.StringIO()
@@ -572,7 +796,10 @@ class CatalogPhaseTests(unittest.TestCase):
         events=[]; output=io.StringIO()
         baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,catalog='lab_test,medicine',
             output=output,pending_before=2)
-        self.assertEqual(events[:3],[('migrate',None),('catalog',['medicine','lab_test']),('prepare',['identity-api'])])
+        # The wave was prepared beside the migration (reads and image retention only); the catalogue loads before
+        # any service is registered.
+        self.assertEqual(events[:4],[('migrate',None),('prepare',['identity-api']),('catalog',['medicine','lab_test']),
+            ('register','identity-api')])
         self.assertEqual([k['kind'] for k in self.receipt(objects)['catalog_checks']],['medicine','lab_test'])
         self.assertEqual(self.receipt(objects)['migration_checks']['plan_after'],'ran')
         self.assertIn(' phase=catalog ',output.getvalue()); self.assertIn(' seeds=2',output.getvalue())
@@ -580,15 +807,16 @@ class CatalogPhaseTests(unittest.TestCase):
         events=[]
         baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,catalog='medicine',
             migration_failure='MIGRATION_FAILED')
-        # (The failure path's restore has no service to restore: update_all of nothing.)
-        self.assertEqual(events,[('migrate',None),('update_all',[])])
+        # (The failure path's restore has no service to restore: update_all of nothing. The wave prepared beside the
+        # migration is discarded.)
+        self.assertEqual(events,[('migrate',None),('prepare',['identity-api']),('update_all',[])])
         self.assertEqual(self.receipt(objects,'failed.json')['error_code'],'MIGRATION_FAILED')
 
     def test_a_loader_refusal_stops_the_release_before_any_service_changes(self):
         events=[]
         baseline,state,objects,calls,lease=self.execute(components=self.RELEASE,events=events,catalog='medicine',
             catalog_failure='CATALOG_LOAD_REFUSED')
-        self.assertEqual(events,[('migrate',None),('catalog',['medicine']),('update_all',[])])
+        self.assertEqual(events,[('migrate',None),('prepare',['identity-api']),('catalog',['medicine']),('update_all',[])])
         self.assertEqual(state,baseline['backend']); self.assertEqual(calls,[])
         self.assertEqual(self.receipt(objects,'failed.json')['error_code'],'CATALOG_LOAD_REFUSED')
         self.assertNotIn('catalog_checks',self.receipt(objects,'failed.json'))
@@ -740,7 +968,7 @@ class CatalogPhaseTests(unittest.TestCase):
                 self.assertEqual(failed['error_code'],'CATALOG_LOAD_EVIDENCE_MISSING')
                 self.assertEqual(failed['catalog_checks'],[{'kind':'medicine','status':'loaded','version':'2026.1',
                     'file_sha256':SEED_SHA['hid-medicines.json'],'evidence':'evidence line missing'}])
-                self.assertEqual(events,[('migrate',None),('catalog',['medicine']),('update_all',[])])
+                self.assertEqual(events,[('migrate',None),('prepare',['identity-api']),('catalog',['medicine']),('update_all',[])])
                 self.assertEqual(state,baseline['backend']); self.assertEqual(calls,[])
                 # The operator's next step: dispatch again with no catalogue load (loading it again would be refused).
                 lines=[json.loads(l) for l in output.getvalue().splitlines() if l.startswith('{')]
@@ -944,7 +1172,7 @@ class CatalogPhaseTests(unittest.TestCase):
         self.assertEqual(failed['error_code'],'CATALOG_LOAD_OUTCOME_UNKNOWN')
         self.assertEqual(failed['catalog_checks'],[{'kind':'medicine','status':'outcome unknown','version':'2026.1',
             'file_sha256':SEED_SHA['hid-medicines.json']}])
-        self.assertEqual(events,[('migrate',None),('catalog',['medicine']),('update_all',[])])
+        self.assertEqual(events,[('migrate',None),('prepare',['identity-api']),('catalog',['medicine']),('update_all',[])])
         self.assertEqual(state,baseline['backend']); self.assertEqual(calls,[]); self.assertTrue(lease.released)
         release_id=self.receipt(objects,'started.json')['candidate']['release_id']
         lines=[json.loads(l) for l in output.getvalue().splitlines() if l.startswith('{')]

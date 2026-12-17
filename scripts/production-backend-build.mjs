@@ -199,8 +199,12 @@ export function selectChanged(base, diff=gitDiff) {
 // a newer one, or a run that failed before deploying, released nothing, so its
 // changes stay in the diff until a run deploys them. A run that published but did
 // not deploy (deployment switched off) is passed over the same way. Any API error,
-// unexpected answer, no qualifying run among the newest 30, or a base that is not
+// unexpected answer, no qualifying run among the newest 100, or a base that is not
 // an ancestor of HEAD returns null, and a null base builds every component.
+// The listing is read without GitHub's status filter, which has left out finished,
+// successful runs (run 48105312375, which deployed 0e506f02, was missing from it when
+// run 48298055754 selected, so that run diffed from d4879bb9). Runs that did not
+// finish with success are passed over here instead.
 export const releaseBranch = 'staging-novu-ci-20261005';
 export const workflowPath = '.github/workflows/production-backend-images.yml';
 async function githubGet(suffix, env=process.env) {
@@ -218,12 +222,14 @@ export async function releasedBase(env, request=suffix=>githubGet(suffix,env), i
   try {
     if(env.GITHUB_EVENT_NAME!=='push'||env.GITHUB_REF!==`refs/heads/${releaseBranch}`) return null;
     const file=workflowPath.split('/').pop();
-    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&status=success&per_page=30`))?.workflow_runs;
+    const runs=(await request(`actions/workflows/${file}/runs?branch=${releaseBranch}&event=push&per_page=100`))?.workflow_runs;
     if(!Array.isArray(runs)) return null;
     for(const run of runs){
       if(String(run?.id)===String(env.GITHUB_RUN_ID)) continue;
-      if(run.head_branch!==releaseBranch||run.event!=='push'||run.conclusion!=='success'||run.path!==workflowPath
+      if(run.head_branch!==releaseBranch||run.event!=='push'||run.path!==workflowPath
         ||!/^[a-f0-9]{40}$/.test(run.head_sha??'')||!Number.isInteger(run.id)||!Number.isInteger(run.run_attempt)) return null;
+      // Cancelled, failed or still running: it released nothing this selection can rely on.
+      if(run.status!=='completed'||run.conclusion!=='success') continue;
       const jobs=(await request(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`))?.jobs;
       if(!Array.isArray(jobs)||!jobs.some(j=>j?.name==='select'&&j.conclusion==='success')) return null;
       const deployed=jobs.some(j=>j.name==='deploy'&&j.conclusion==='success');

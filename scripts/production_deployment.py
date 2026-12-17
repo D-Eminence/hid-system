@@ -7,6 +7,7 @@ import json
 import os
 import pathlib
 import re
+import threading
 import time
 import urllib.request
 from production_deployment_core import (ACCOUNT, REGION, CLUSTER, COMPONENTS, INDEX_KEY, REGISTER_FIELDS, AWS,
@@ -262,6 +263,11 @@ def rollback_candidate(release_id):
 class ECS:
     def __init__(self, aws, lease):
         self.aws, self.lease = aws, lease
+        # Repositories whose lifecycle policy this release has checked (one ECS object per release), and a lock
+        # per repository so images protected side by side read its policy once.
+        self.retention_checked = set()
+        self.retention_locks = {}
+        self.retention_guard = threading.Lock()
         self.migration_checks = None
         self.catalog_checks = None
         self.catalog_not_tried = []
@@ -373,24 +379,38 @@ class ECS:
         return {"image_uri":container["image"],"task_definition":service["taskDefinition"],
             "config_sha256":task_config_hash(definition,component)}
 
+    def retention_policy(self, repository):
+        """Checks the repository's lifecycle policy keeps retain- tagged images: once per release per repository.
+
+        The check is the same rule as before; only a passed check is remembered, so a repository whose policy fails
+        is read again (and fails again) for each of its images. Images of one repository protected side by side
+        wait for the one read."""
+        with self.retention_guard:
+            lock = self.retention_locks.setdefault(repository, threading.Lock())
+        with lock:
+            if repository in self.retention_checked: return
+            policy = json.loads(self.aws.call("ecr","get-lifecycle-policy",{"repositoryName":repository})["lifecyclePolicyText"])
+            protection = [r for r in policy["rules"] if r["selection"].get("tagPrefixList") == ["retain-"]]
+            require(len(protection) == 1 and protection[0]["rulePriority"] == 1
+                    and protection[0]["selection"].get("countType") == "imageCountMoreThan"
+                    and protection[0]["selection"].get("countNumber",0) >= 1000000, "ROLLBACK_RETENTION_POLICY_REQUIRED")
+            self.retention_checked.add(repository)
+
     def protect_image(self, component, uri):
         image(component,uri)
         repository = "staging/hid/"+("ehr-api" if component == "database-migration" else component)
         digest = uri.split("@")[1]
         tag = "retain-"+digest[7:]
-        policy = json.loads(self.aws.call("ecr","get-lifecycle-policy",{"repositoryName":repository})["lifecyclePolicyText"])
-        protection = [r for r in policy["rules"] if r["selection"].get("tagPrefixList") == ["retain-"]]
-        require(len(protection) == 1 and protection[0]["rulePriority"] == 1
-                and protection[0]["selection"].get("countType") == "imageCountMoreThan"
-                and protection[0]["selection"].get("countNumber",0) >= 1000000, "ROLLBACK_RETENTION_POLICY_REQUIRED")
+        self.retention_policy(repository)
         details = self.aws.call("ecr","describe-images",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]}).get("imageDetails",[])
         require(len(details) == 1, "ROLLBACK_IMAGE_UNAVAILABLE")
-        if tag not in details[0].get("imageTags",[]):
-            payload = self.aws.call("ecr","batch-get-image",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]})
-            require(len(payload.get("images",[])) == 1 and not payload.get("failures"), "IMAGE_MANIFEST_UNAVAILABLE")
-            self.lease.assert_owned()
-            self.aws.call("ecr","put-image",{"repositoryName":repository,"imageManifest":payload["images"][0]["imageManifest"],
-                "imageDigest":digest,"imageTag":tag},mutation=True)
+        # An image that already carries its retain-<digest> tag: this describe-images is the readback.
+        if tag in details[0].get("imageTags",[]): return
+        payload = self.aws.call("ecr","batch-get-image",{"repositoryName":repository,"imageIds":[{"imageDigest":digest}]})
+        require(len(payload.get("images",[])) == 1 and not payload.get("failures"), "IMAGE_MANIFEST_UNAVAILABLE")
+        self.lease.assert_owned()
+        self.aws.call("ecr","put-image",{"repositoryName":repository,"imageManifest":payload["images"][0]["imageManifest"],
+            "imageDigest":digest,"imageTag":tag},mutation=True)
         require(any(tag in r.get("imageTags",[]) for r in self.aws.call("ecr","describe-images",{
             "repositoryName":repository,"imageIds":[{"imageDigest":digest}]}).get("imageDetails",[])), "IMAGE_RETENTION_READBACK_FAILED")
 
@@ -679,23 +699,33 @@ def deploy(mode="deploy", rollback_id=None):
         started = True
         phases.mark("receipt-started")
         migration_arn = index.get("migration_task_definition")
+        # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
+        rollout = [name for name in ORDER if name in desired]
+        waves = [(label,wave) for label,wave in (("services",[n for n in rollout if n != "gateway"]),
+                                                 ("gateway",[n for n in rollout if n == "gateway"])) if wave]
+        prepared = None
         if "database-migration" in desired:
             settings = json.loads(os.environ["RELEASE_CONFIG_JSON"])
             require(settings.get("account") == ACCOUNT and settings.get("region") == REGION, "STAGING_RELEASE_CONFIG_REQUIRED")
             require(settings["migration_network"] == index["migration_network"], "MIGRATION_NETWORK_DIFFERS_FROM_INDEX")
             settings["migration_task_definition"] = index["migration_task_definition"]
-            migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+            # Both waves' reads and image retention (prepare: no registration, no update) run beside the migration
+            # plan task. Leaving the block waits for that work, whether migrate() returned or raised, so nothing runs
+            # behind the release. A failed migration discards the prepared payloads; a preparation error is raised
+            # only after migrate() returned, like a prepare failure, before any service is registered or updated.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as background:
+                early = background.submit(lambda: {label:ecs.prepare({n:desired[n] for n in wave}) for label,wave in waves})
+                migration_arn = ecs.migrate(desired["database-migration"],candidate["schema_change"],settings,candidate["release_id"])
+            prepared = early.result()
             phases.migration(candidate["release_id"],ecs.migration_checks)
             if catalog:
                 # Only when asked, and only once the migrations succeeded: the same task definition, the loader's command.
                 ecs.load_catalog(migration_arn,settings["migration_network"],candidate["release_id"],catalog)
                 phases.mark("catalog",seeds=len(catalog))
-        # The services roll out side by side; the gateway, which routes to them, follows once they are healthy.
-        rollout = [name for name in ORDER if name in desired]
-        for label, wave in (("services",[n for n in rollout if n != "gateway"]), ("gateway",[n for n in rollout if n == "gateway"])):
-            if not wave: continue
-            # Reads and image protection for the whole wave first; nothing is registered or updated yet.
-            payloads, protected = ecs.prepare({name:desired[name] for name in wave})
+        for label, wave in waves:
+            # Reads and image protection for the whole wave first (beside the migration when there is one);
+            # nothing is registered or updated yet.
+            payloads, protected = prepared[label] if prepared is not None else ecs.prepare({name:desired[name] for name in wave})
             targets = {}
             for name in wave:
                 arn = ecs.register_prepared(name,payloads[name])

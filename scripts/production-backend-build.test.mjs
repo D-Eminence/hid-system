@@ -756,15 +756,18 @@ test('the workflow starts for every outside file a service test reads',()=>{
 // Push selection base: the commit of the last run that deployed (or built nothing).
 const pushEnv={GITHUB_EVENT_NAME:'push',GITHUB_REF:`refs/heads/${releaseBranch}`,GITHUB_RUN_ID:'900'};
 const sha=n=>String(n).repeat(40).slice(0,40);
-const run=(id,head,extra={})=>({id,run_attempt:1,head_sha:head,head_branch:releaseBranch,event:'push',conclusion:'success',path:workflowPath,...extra});
+const run=(id,head,extra={})=>({id,run_attempt:1,head_sha:head,head_branch:releaseBranch,event:'push',status:'completed',
+  conclusion:'success',path:workflowPath,...extra});
 const deployedJobs=[{name:'select',conclusion:'success'},{name:'build (lab-api)',conclusion:'success'},
   {name:'publish (lab-api)',conclusion:'success'},{name:'candidate',conclusion:'success'},{name:'deploy',conclusion:'success'}];
 const publishedOnlyJobs=deployedJobs.map(j=>j.name==='deploy'?{...j,conclusion:'skipped'}:j);
 const emptyJobs=[{name:'select',conclusion:'success'},{name:'build',conclusion:'skipped'},{name:'verify-publisher',conclusion:'skipped'},
   {name:'publish',conclusion:'skipped'},{name:'candidate',conclusion:'skipped'},{name:'deploy',conclusion:'skipped'}];
+// The listing is asked for without a status filter: GitHub's status-filtered listing has left out finished,
+// successful runs (run 48105312375, which deployed 0e506f02, was missing from it when run 48298055754 selected).
 const fakeApi=(runs,jobs)=>async suffix=>{
   if(suffix.startsWith('actions/workflows/')){
-    assert.equal(suffix,`actions/workflows/production-backend-images.yml/runs?branch=${releaseBranch}&event=push&status=success&per_page=30`);
+    assert.equal(suffix,`actions/workflows/production-backend-images.yml/runs?branch=${releaseBranch}&event=push&per_page=100`);
     return {workflow_runs:runs};
   }
   const m=suffix.match(/^actions\/runs\/(\d+)\/attempts\/1\/jobs\?per_page=100$/);
@@ -773,9 +776,14 @@ const fakeApi=(runs,jobs)=>async suffix=>{
 };
 const always=()=>true;
 test('a push compares with the last run that deployed, so cancelled and failed runs are not lost',async()=>{
-  // The API lists only successful runs: a cancelled or failed run in between never appears,
+  // A cancelled, failed or unfinished run in between is passed over without reading its jobs,
   // so its changes stay inside the diff from the last deployed commit.
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1)),run(700,sha(2))],{800:deployedJobs,700:deployedJobs}),always),sha(1));
+  for(const extra of [{conclusion:'failure'},{conclusion:'cancelled'},{conclusion:'skipped'},{conclusion:null,status:'in_progress'},
+    {conclusion:null,status:'queued'},{conclusion:'success',status:'in_progress'},{conclusion:'failure',status:'completed'}]){
+    assert.equal(await releasedBase(pushEnv,fakeApi([run(850,sha(3),extra),run(800,sha(1))],{800:deployedJobs}),always),sha(1),
+      JSON.stringify(extra));
+  }
   // A run that published without deploying is passed over; one that built nothing is a valid base.
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1)),run(700,sha(2))],{800:publishedOnlyJobs,700:deployedJobs}),always),sha(2));
   assert.equal(await releasedBase(pushEnv,fakeApi([run(800,sha(1))],{800:emptyJobs}),always),sha(1));
@@ -798,13 +806,28 @@ test('the push base fails closed to every component on any doubt',async()=>{
     ['malformed sha',pushEnv,fakeApi([run(800,'abc')],{800:deployedJobs}),always],
     ['other workflow',pushEnv,fakeApi([run(800,sha(1),{path:'.github/workflows/other.yml'})],{800:deployedJobs}),always],
     ['other branch run',pushEnv,fakeApi([run(800,sha(1),{head_branch:'main'})],{800:deployedJobs}),always],
-    ['failed run listed',pushEnv,fakeApi([run(800,sha(1),{conclusion:'failure'})],{800:deployedJobs}),always],
+    ['only a failed run listed',pushEnv,fakeApi([run(800,sha(1),{conclusion:'failure'})],{800:deployedJobs}),always],
+    ['only an unfinished run listed',pushEnv,fakeApi([run(800,sha(1),{status:'in_progress',conclusion:null})],{800:deployedJobs}),always],
+    ['failed run then other workflow',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure'}),
+      run(800,sha(1),{path:'.github/workflows/other.yml'})],{800:deployedJobs}),always],
+    ['failed run on another branch',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure',head_branch:'main'}),run(800,sha(1))],
+      {800:deployedJobs}),always],
+    ['failed run then not an ancestor',pushEnv,fakeApi([run(850,sha(3),{conclusion:'failure'}),run(800,sha(1))],{800:deployedJobs}),
+      ()=>false],
   ];
   for(const [name,env,api,ancestor] of cases){
     const base=await releasedBase(env,api,ancestor);
     assert.equal(base,null,name);
     assert.deepEqual(selectChanged(base,()=>'docs/a.md\0'),components,name);
   }
+});
+test('a deployed run the status-filtered listing left out is still the base (runs 48105312375 and 48298055754)',async()=>{
+  // As GitHub answered the unfiltered listing: run 908 (this run, in progress), run 896 (deployed 0e506f02),
+  // run 879 (deployed d4879bb9). The status-filtered listing went from 908 straight to 879.
+  const current={...pushEnv,GITHUB_RUN_ID:'48298055754'};
+  const listing=[run(48298055754,sha(9),{status:'in_progress',conclusion:null}),run(48105312375,sha(1)),run(47852912921,sha(2))];
+  const jobs={48105312375:deployedJobs,47852912921:deployedJobs};
+  assert.equal(await releasedBase(current,fakeApi(listing,jobs),always),sha(1));
 });
 test('the select job reads the push base from the Actions API, not from the previous push',()=>{
   const text=readFileSync(join(repoRoot,'.github/workflows/production-backend-images.yml'),'utf8');
