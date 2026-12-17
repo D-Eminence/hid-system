@@ -574,6 +574,15 @@ describe('StaffInvitationsService', () => {
 });
 
 describe('staff command problems (SPEC 6.4)', () => {
+  it('words the two QA item 5 refusals plainly', () => {
+    expect(staffCommandProblem(Object.assign(new Error('STAFF_INVITATION_EMAIL_NOT_ALLOWED'), { code: '22023' }), 'create'))
+      .toMatchObject({ status: 400, code: 'STAFF_INVITATION_EMAIL_NOT_ALLOWED',
+        message: 'A test facility can invite only addresses @healthidentitydirectory.com' });
+    expect(staffCommandProblem(Object.assign(new Error('SEALED_QA_MEMBERSHIP_REFUSED'), { code: '42501' }), 'public-accept'))
+      .toMatchObject({ status: 409, code: 'SEALED_QA_MEMBERSHIP_REFUSED',
+        message: 'Test logins work only at test facilities, and other logins cannot join a test facility' });
+  });
+
   it.each([
     ['P0001', 'FACILITY_REVIEW_PENDING', 'staff', 409], ['P0001', 'FACILITY_ALREADY_REVIEWED', 'staff', 409],
     ['P0001', 'STAFF_MANAGEMENT_NOT_ADMINISTRATOR', 'staff', 403], ['P0001', 'IDEMPOTENCY_KEY_REUSED', 'create', 409],
@@ -585,6 +594,15 @@ describe('staff command problems (SPEC 6.4)', () => {
     ['P0001', 'FACILITY_STAFF_ROLE_UNCHANGED', 'membership', 409], ['P0001', 'FACILITY_STAFF_PLATFORM_ACCOUNT', 'membership', 409],
     ['22023', 'STAFF_INVITATION_INVALID', 'create', 400], ['22023', 'STAFF_INVITATION_ROLE_NOT_ALLOWED', 'create', 400],
     ['22023', 'ADMINISTRATOR_LICENCE_INVALID', 'staff', 400], ['22023', 'FACILITY_STAFF_REASON_INVALID', 'membership', 400],
+    // QA item 5: a test facility's address rule (G10q) and the seal (G2q) answer with words in every scope.
+    ['22023', 'STAFF_INVITATION_EMAIL_NOT_ALLOWED', 'create', 400],
+    ['22023', 'STAFF_INVITATION_EMAIL_NOT_ALLOWED', 'staff', 400],
+    ['22023', 'STAFF_INVITATION_EMAIL_NOT_ALLOWED', 'public', 400],
+    ['42501', 'SEALED_QA_MEMBERSHIP_REFUSED', 'public-accept', 409],
+    ['42501', 'SEALED_QA_MEMBERSHIP_REFUSED', 'signed-in', 409],
+    ['42501', 'SEALED_QA_MEMBERSHIP_REFUSED', 'create', 409],
+    ['42501', 'SEALED_QA_MEMBERSHIP_REFUSED', 'staff', 409],
+    ['42501', 'SEALED_QA_MEMBERSHIP_REFUSED', 'membership', 409],
   ] as const)('%s %s (%s) answers %i with the same code', (code, message, scope, status) => {
     expect(staffCommandProblem(Object.assign(new Error(message), { code }), scope)).toMatchObject({ status, code: message });
   });
@@ -607,6 +625,11 @@ describe('staff command problems (SPEC 6.4)', () => {
     ['P0001', 'FACILITY_RELEASED', 'membership', 403, 'STAFF_MANAGEMENT_NOT_AVAILABLE'],
     ['XX000', 'internal', 'signed-in', 503, 'STAFF_INVITATION_UNAVAILABLE'],
     ['42501', 'x', 'signed-in', 403, 'PERMISSION_DENIED'],
+    // Other 42501 and 22023 messages answer as before QA item 5.
+    ['42501', 'SEALED_DEMO_MEMBERSHIP_REFUSED', 'public-accept', 503, 'STAFF_INVITATION_UNAVAILABLE'],
+    ['42501', 'SEALED_DEMO_MEMBERSHIP_REFUSED', 'signed-in', 403, 'PERMISSION_DENIED'],
+    ['42501', 'Staff invitation context is required', 'public', 503, 'STAFF_INVITATION_UNAVAILABLE'],
+    ['22023', 'something else', 'public', 503, 'STAFF_INVITATION_UNAVAILABLE'],
   ] as const)('%s %s (%s) answers %i %s', (code, message, scope, status, answer) => {
     const problem = staffCommandProblem(Object.assign(new Error(message), { code }), scope);
     expect(problem).toBeInstanceOf(DomainProblem);
