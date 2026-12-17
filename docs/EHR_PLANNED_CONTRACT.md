@@ -4555,7 +4555,7 @@ outreach-api applies the outreach volunteer's consent checks to every registrati
 - For anyone under 18, the parent's or guardian's name (`consent.guardianName`) is required: 422 `OUTREACH_CONSENT_GUARDIAN_REQUIRED`.
 - Both are checked before anything is written. The consent row is written in the same transaction as the registration, and the database checks the guardian's name again (0115).
 - Nothing else of an outreach group's rules applies: the campaign stays optional at a hospital, notes keep the hospital's limit, and the membership is not an outreach group's (the campaign governance answer says `not_outreach_group`; the group's refusal of a Health ID link does not apply, and Identity's patient authorization still decides).
-- TypeScript only. No migration changes, and 0174's sha256 does not move. It needs this release's identity-api (`grantedRoles`), which ships with 0174 with the setting off.
+- TypeScript only. No migration changes, and 0176's sha256 does not move. It needs this release's identity-api (`grantedRoles`), which ships with 0176 with the setting off.
 
 ### Errors
 

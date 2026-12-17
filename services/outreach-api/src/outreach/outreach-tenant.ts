@@ -18,7 +18,7 @@ export function isOutreachTenant(context: DataAccessContext): boolean {
 }
 
 /**
- * The community health worker (CHW-1, migration 0174): a field role at a
+ * The community health worker (CHW-1, migration 0176): a field role at a
  * hospital or clinic, modelled on the outreach volunteer. It is not an
  * outreach group's role, so isOutreachTenant stays false for it.
  */

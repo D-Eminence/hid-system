@@ -56,7 +56,7 @@ export function isStaffProduct(value: unknown): value is StaffProduct {
  *   (pharmacist, 0023);
  * - outreach roles: outreach.registration.read or outreach.campaign.read
  *   (outreach_organiser and outreach_volunteer at outreach groups, 0115; the
- *   community health worker at hospitals and clinics, 0174; hospital outreach
+ *   community health worker at hospitals and clinics, 0176; hospital outreach
  *   staff, 0024 and 0038);
  * - billing roles: billing.bill.read or billing.payment.record (cashier and
  *   billing_officer, 0157), only in a membership that holds no code above
@@ -90,7 +90,7 @@ const HOSPITAL_CLINICAL_PERMISSION = 'ehr.encounter.write';
  * Outreach has none: its own roles hold only outreach codes that the
  * hospital clinical roles hold too (outreach_organiser and outreach_volunteer
  * at outreach groups, 0115; community_health_worker at hospitals and clinics,
- * 0174). A membership holding one of them beside a clinical role is still a
+ * 0176). A membership holding one of them beside a clinical role is still a
  * hospital clinical membership and is refused on outreach. (the design note's
  * default for CHW-1: no gate change); one holding only them is admitted there
  * by OUTREACH_PERMISSIONS.
@@ -136,7 +136,7 @@ const JOB_PERMISSIONS: ReadonlySet<string> = new Set([
 /**
  * The codes that make a membership another job's for billingMembership:
  * JOB_PERMISSIONS less the outreach roles' codes (OUTREACH_PERMISSIONS). A
- * community health worker (0174) holds only outreach codes, so a cashier or
+ * community health worker (0176) holds only outreach codes, so a cashier or
  * billing officer who is also one stays a billing membership and keeps ehr.
  * and migrate.; the outreach codes still open outreach. through the job rule.
  * Every other holder of an outreach code (receptionist, nurse, clinician)

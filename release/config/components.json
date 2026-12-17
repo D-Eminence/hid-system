@@ -95,7 +95,7 @@
   ],
   "migration": {
     "first": "0001",
-    "last": "0174",
+    "last": "0176",
     "count": 171,
     "files": [
       {
@@ -779,8 +779,8 @@
         "sha256": "f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871"
       },
       {
-        "name": "0174_community_health_worker_role.sql",
-        "sha256": "085a10cf5afe1c637ae85e0027c7d863297f754545c07d2b7048f7f953950a03"
+        "name": "0176_community_health_worker_role.sql",
+        "sha256": "10a7f128c07191db86d5237c4cde6724b8c6f40650a65ff9f844e1693773ffa9"
       }
     ]
   },

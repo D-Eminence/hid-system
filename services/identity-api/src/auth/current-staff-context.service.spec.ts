@@ -256,7 +256,7 @@ describe('CurrentStaffContextService organisation kinds (0126, Q90 and Q91)', ()
   });
 });
 
-// CHW-1 (0174): the roles come from the membership's two role columns, and
+// CHW-1 (0176): the roles come from the membership's two role columns, and
 // SX-4's add (or support's) writes a grant without moving them. One lateral
 // read per membership of its active facility grants adds grantedRoles, only
 // when a grant holds a role the columns do not, so outreach-api can apply the

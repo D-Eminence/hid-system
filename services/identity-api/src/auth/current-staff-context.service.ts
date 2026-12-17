@@ -100,7 +100,7 @@ export const STAFF_MEMBERSHIPS_SQL = `select account.id::text as account_id,
  * lateral call per membership row of identity.organization_staff_kinds (0126,
  * stable, definer, one row): the organisation's recorded kinds and the
  * products it holds, which the product gate reads for an administrator.
- * CHW-1 (0174) adds one lateral read per membership row of the role codes of
+ * CHW-1 (0176) adds one lateral read per membership row of the role codes of
  * its active facility grants (auth.account_roles, by the partial unique index
  * on membership and role). The roles above come from the two role columns
  * only, and SX-4's add (and support's) writes a grant and leaves the columns

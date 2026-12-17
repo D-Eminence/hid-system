@@ -38,7 +38,7 @@ const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 // The audit rows the release's migrations write at apply time on any data: 0150 one, 0155 seven, 0156 one,
 // BILL-1's 0157 77 (17 codes, 2 roles, 58 role rows, as the system actor; its QA step writes none here, as there is no
 // QA tenant), ED-1's 0164 thirteen (one per emergency board role row; 0163 writes none), ORD-7's 0165 two (its
-// code and admin's row) and CHW-1's 0174 four (the role and its three role rows). Each dry run and each apply takes
+// code and admin's row) and CHW-1's 0176 four (the role and its three role rows). Each dry run and each apply takes
 // that many numbers from audit.events' identity sequence.
 const AUDITED_MIGRATION_ROWS = 9 + 77 + 13 + 2 + 4;
 const evidence = {
@@ -304,7 +304,7 @@ try {
   // 0155 (APPT-1) seven (one per appointment role row), 0156 one (the SMS
   // control, seeded off), 0157 (BILL-1) 77, 0164 (ED-1) thirteen (one per
   // emergency board role row), 0165 (ORD-7 facility items) two (its code
-  // and admin's row) and 0174 (CHW-1) four (the role and its three role
+  // and admin's row) and 0176 (CHW-1) four (the role and its three role
   // rows), so the dry run takes AUDITED_MIGRATION_ROWS numbers from
   // audit.events' identity sequence:
   // sequences are not transactional, so the rollback leaves those numbers
@@ -373,7 +373,7 @@ try {
   // the upgrade is unchanged. (0147 gives its two to nobody here: 0136's
   // counts are 0, 0 and 0 once the rehearsal has ended this baseline's one
   // synthetic admin membership above, so the auth.account_roles comparison
-  // below holds.) BILL-1's 0157 adds exactly two, cashier and billing_officer (BILL-5), and CHW-1's 0174
+  // below holds.) BILL-1's 0157 adds exactly two, cashier and billing_officer (BILL-5), and CHW-1's 0176
   // exactly one, community_health_worker (Q130 A), which it gives to nobody.
   const declaredRoles = ['billing_officer', 'cashier', 'community_health_worker', 'org_admin_awaiting_review', 'outreach_organiser',
     'outreach_volunteer', 'reading_starter', 'work_list_reader'];
@@ -385,7 +385,7 @@ try {
       upgradeBefore['auth.roles'], 'Upgrade changed a historical auth.roles row');
     assert.deepEqual((await client.query(`select code, active from auth.roles where code = any($1::text[])
       order by code`, [declaredRoles])).rows, declaredRoles.map(code => ({ code, active: true })),
-    'Migrations 0086, 0115, 0147, 0157 and 0174 must add exactly their declared roles');
+    'Migrations 0086, 0115, 0147, 0157 and 0176 must add exactly their declared roles');
   });
   // Migrations 0105 (document scanning) and 0106 (the OCR worker) each seed
   // exactly one workload account and its platform role; every other row of
@@ -427,14 +427,14 @@ try {
   // (APPT-1) one auth.role-permission.add per appointment role row; 0156 one
   // platform.control.add for the SMS control; 0157 (BILL-1) its 77 rows; 0164
   // (ED-1) one auth.role-permission.add per emergency board role row; 0165
-  // (ORD-7 facility items) exactly two; 0174 (CHW-1) exactly four. Every
+  // (ORD-7 facility items) exactly two; 0176 (CHW-1) exactly four. Every
   // historical audit row is unchanged.
   await withClient('hid_upgrade', async client => {
     await client.query("set timezone = 'UTC'");
     const kept = (await client.query(`select to_jsonb(t)::text as value from audit.events t
       where correlation_id not in ('0150-doctors-start-readings-q141b', '0155-appointments-appt1',
         '0156-appointment-notices-appt1', '0157-billing-roles-and-codes', '0164-emergency-board-ed1',
-        '0165-catalog-facility-items', '0174-community-health-worker-role')
+        '0165-catalog-facility-items', '0176-community-health-worker-role')
       order by to_jsonb(t)::text collate "C"`)).rows;
     assert.deepEqual({ rows: kept.length, sha256: sha256(kept.map(row => row.value).join('\n')) },
       upgradeBefore['audit.events'], 'Upgrade changed a historical audit.events row');
@@ -485,23 +485,23 @@ try {
       resource_id: 'admin/ehr.catalog.facility-item.write', provenance: 'migration', source_system: 'hid-0165',
       actor_account_id: null, facility_id: null, patient_id: null }],
     'Migration 0165 must write exactly its two audit rows');
-    // 0174 (CHW-1): exactly its four rows, as the system actor, naming no person, facility or patient: the role,
+    // 0176 (CHW-1): exactly its four rows, as the system actor, naming no person, facility or patient: the role,
     // then its three role rows (exactly the outreach volunteer's codes).
     assert.deepEqual((await client.query(`select actor_type, action, outcome, resource_type, resource_id, provenance,
         source_system, actor_account_id, facility_id, patient_id
-      from audit.events where correlation_id = '0174-community-health-worker-role'
+      from audit.events where correlation_id = '0176-community-health-worker-role'
       order by action collate "C", resource_id collate "C"`)).rows,
     [...['outreach.campaign.read', 'outreach.registration.read', 'outreach.registration.write'].map(code => ({
       actor_type: 'system', action: 'auth.role-permission.add', outcome: 'success', resource_type: 'role-permission',
-      resource_id: `community_health_worker/${code}`, provenance: 'migration', source_system: 'hid-0174',
+      resource_id: `community_health_worker/${code}`, provenance: 'migration', source_system: 'hid-0176',
       actor_account_id: null, facility_id: null, patient_id: null })),
     { actor_type: 'system', action: 'auth.role.add', outcome: 'success', resource_type: 'role',
-      resource_id: 'community_health_worker', provenance: 'migration', source_system: 'hid-0174',
+      resource_id: 'community_health_worker', provenance: 'migration', source_system: 'hid-0176',
       actor_account_id: null, facility_id: null, patient_id: null }],
-    'Migration 0174 must write exactly its four audit rows');
+    'Migration 0176 must write exactly its four audit rows');
     // The dry run's numbers and the apply's.
     assert.deepEqual(upgradeAfter[auditSequence], advanced(upgradeBefore[auditSequence], 2 * AUDITED_MIGRATION_ROWS),
-      'Only 0150, 0155, 0156, 0157, 0164, 0165 and 0174 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
+      'Only 0150, 0155, 0156, 0157, 0164, 0165 and 0176 take numbers from audit.events\' identity sequence (in the dry run and in the apply)');
   });
   const expectedChanged = new Set([
     'migration.schema_migrations', 'auth.sessions', 'auth.otp_challenges', 'identity.outbox_events',
@@ -656,10 +656,10 @@ try {
       // BILL-5 (0157): a hospital's invitable roles gain cashier and billing_officer (the database's
       // identity.staff_invitable_roles, which the live staff page answers as it is).
       // The governed administrator's codes are org_admin's nine and 0157's ten billing codes.
-      // CHW-1 (0174): the hospital's list then gains community_health_worker, last, and today's identity-api
+      // CHW-1 (0176): the hospital's list then gains community_health_worker, last, and today's identity-api
       // answers that list as it is. CHW-1's own identity-api leaves the role out while
-      // COMMUNITY_HEALTH_WORKER_ENABLED is off, so to keep it hidden its image goes live before 0174; these guards
-      // are the worst case, 0174 under today's image. One key holds every change to this verifier (a second key
+      // COMMUNITY_HEALTH_WORKER_ENABLED is off, so to keep it hidden its image goes live before 0176; these guards
+      // are the worst case, 0176 under today's image. One key holds every change to this verifier (a second key
       // would replace the first): BILL-5's two for a live tree before 0157, then the community health worker
       // after the billing roles, both as release I and later write that line and as BILL-5's guard leaves it.
       'services/identity-api/scripts/verify-provider-enrollment-runtime.mjs': [[

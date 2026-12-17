@@ -70,7 +70,7 @@ describe('Outreach group rules (open sign-up on outreach.)', () => {
     expect(isOutreachTenant(tenant)).toBe(true);
     expect(isOutreachTenant(contextWithRoles(['outreach_organiser']))).toBe(true);
     expect(isOutreachTenant(hospital)).toBe(false);
-    // CHW-1 (0174): the community health worker is a hospital role, not an
+    // CHW-1 (0176): the community health worker is a hospital role, not an
     // outreach group's, alone or beside another hospital role. Its
     // registrations take the hospital path (campaign optional, the hospital's
     // notes limit, no group refusal of a Health ID link) plus the volunteer's
