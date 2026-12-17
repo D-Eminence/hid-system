@@ -188,6 +188,11 @@ const acceptedMigrations = new Map([
   // ORD-11 order notices (lane D; Backend release J after release I and lane D's 0165-0167), booked as 0159, renumbered at integration (#258), unsigned.
   ['0168_order_notices.sql', 'bf2ef18e9eb811f135a26c2b56ef082fdeab31396b27e051b3f0b15f1d3a38bf'],
   ['0169_lab_request_groups.sql', 'f1735b496a50f9a7fd3fd6e1e6d33ddf7f6cc2895f25b4b8e23052a6cae0a871'],
+  // Outreach health checks (owner decisions of 2026-12-17; the clinical lead's review "approve with changes"; the
+  // DPO's approval): 0222 routine checks and 0223 sensitive test results, numbered above every open pull request's
+  // booking (0221), unsigned.
+  ['0222_outreach_more_health_checks.sql', 'd79998deb5893b0a9ede4b690250358b4846ca625ed2019745d762e1cef8ac7b'],
+  ['0223_outreach_sensitive_tests.sql', '0f7ca386d6973e485161c3f7463124b02fffdca288b1fe6aafb4b306862229a3'],
 ])
 
 const migrationFiles = (await readdir(migrationDirectory))
