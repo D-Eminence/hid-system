@@ -298,6 +298,9 @@ locals {
       AUTH_AUDIENCE                      = "hid-api"
       TURNSTILE_MODE                     = "required"
       OTP_HMAC_KEY_VERSION               = "aws-v1"
+      # Sign-up surge (owner, 17 Dec 2026): each patient sign-up counts twice against one per-IP counter, so the
+      # default 5 per 15 minutes stopped a shared network after about 3 sign-ups. 60 allows about 30 (allowed 1-100).
+      OTP_RATE_MAX_REQUESTS              = "60"
       NIN_PROVIDER_MODE                  = local.runtime_environment == "staging" ? "deferred" : "unavailable"
       NIN_KEY_VERSION                    = "aws-v1"
       NOTIFICATION_API_URL               = local.service_urls.notification-api
