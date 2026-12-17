@@ -12,6 +12,7 @@ import type { AccountStatusCommandDto, EmergencyContactOptOutCommandDto, Facilit
 import type { ListFacilitiesDto, ListIdentityReviewsDto,
   ListPlatformAuditDto, ListPrincipalsDto } from './dto/admin-list.dto';
 import type { PlatformControlCommandDto } from './dto/admin-command.dto';
+import { qaAccountIds, qaAuditMembers, qaFacilityIds } from './sealed-qa-flags';
 
 /** The opt-out's audit reason: the recipient asked support to stop their emergency-access alerts. */
 const OPT_OUT_AUDIT_REASON = 'Emergency-access alerts stopped at the recipient\'s request';
@@ -168,7 +169,7 @@ export class AdminService {
     const offset = (query.page - 1) * query.pageSize;
     const term = query.query ? `%${this.escapeLike(query.query.trim())}%` : null;
     return this.database.withPlatformTransaction(context, async (client) => {
-      const [items, total] = await Promise.all([
+      const [items, total, qa] = await Promise.all([
         client.query<FacilityRow>(`select facility.id::text, facility.organization_id::text as "organizationId",
           organization.name as "organizationName", facility.name, facility.code,
           facility.lifecycle_status as status, facility.row_version::text as version,
@@ -187,9 +188,11 @@ export class AdminService {
           where ($1::text is null or facility.lifecycle_status = $1)
             and ($2::text is null or facility.name ilike $2 escape '\\' or facility.code ilike $2 escape '\\')`,
         [query.status ?? null, term]),
+        // QA item 16: the sealed QA tenant's facilities, one read per page.
+        qaFacilityIds(client),
       ]);
       return { items: items.rows.map((row) => ({ ...row, version: Number(row.version), membershipCount: Number(row.membershipCount),
-          demo: row.demo === true })),
+          demo: row.demo === true, qa: qa.has(row.id) })),
         page: query.page, pageSize: query.pageSize, total: Number(total.rows[0]?.count ?? 0) };
     }, { readOnly: true });
   }
@@ -211,8 +214,10 @@ export class AdminService {
       where facility.id = $1`, [facilityId]);
       const row = result.rows[0];
       if (!row) throw new DomainProblem(404, 'ADMIN_FACILITY_NOT_FOUND', 'Facility was not found');
+      // QA item 16: whether it is a sealed QA tenant's facility.
+      const qa = await qaFacilityIds(client);
       return { ...row, version: Number(row.version), membershipCount: Number(row.membershipCount), demo: row.demo === true,
-        alertPhoneE164: row.alertPhoneE164 ?? null, alertPhoneUpdatedAt: row.alertPhoneUpdatedAt ?? null };
+        qa: qa.has(row.id), alertPhoneE164: row.alertPhoneE164 ?? null, alertPhoneUpdatedAt: row.alertPhoneUpdatedAt ?? null };
     }, { readOnly: true });
   }
 
@@ -315,13 +320,15 @@ export class AdminService {
           and ($2::text is null or account.status = $2)
         order by account.updated_at desc, account.id
         limit 10000`, [term, query.status ?? null]);
+      // QA item 16: the sealed QA tenant's logins, one read; the qa column comes after demo.
+      const qa = await qaAccountIds(client);
 
       const header = ['account_id', 'subject', 'email', 'display_name', 'status', 'version',
-        'created_at', 'active_sessions', 'platform_roles', 'facility_memberships', 'demo'];
+        'created_at', 'active_sessions', 'platform_roles', 'facility_memberships', 'demo', 'qa'];
       const rows = result.rows.map((row) => [
         row.id, row.subject, row.email ?? '', row.displayName ?? '', row.status, Number(row.version),
         new Date(row.createdAt).toISOString(), Number(row.activeSessionCount),
-        (row.platformRoles ?? []).join('|'), JSON.stringify(row.memberships ?? []), row.demo === true,
+        (row.platformRoles ?? []).join('|'), JSON.stringify(row.memberships ?? []), row.demo === true, qa.has(row.id),
       ]);
       await this.audit.recordWithClient(client, this.auditEvent(context, 'admin.principals.export',
         'authentication-account-collection', null, 'Administrative principal export',
@@ -334,7 +341,7 @@ export class AdminService {
     const offset = (query.page - 1) * query.pageSize;
     const term = `%${this.escapeLike(query.query.trim())}%`;
     return this.database.withPlatformTransaction(context, async (client) => {
-      const [items, total] = await Promise.all([
+      const [items, total, qa] = await Promise.all([
         client.query<PrincipalRow>(`select account.id::text, account.subject, account.email,
           account.display_name as "displayName", account.status, account.row_version::text as version,
           account.created_at as "createdAt",
@@ -360,9 +367,11 @@ export class AdminService {
           where (account.email ilike $1 escape '\\' or account.display_name ilike $1 escape '\\'
             or account.subject ilike $1 escape '\\') and ($2::text is null or account.status = $2)`,
         [term, query.status ?? null]),
+        // QA item 16: the sealed QA tenant's logins, one read per page.
+        qaAccountIds(client),
       ]);
       return { items: items.rows.map((row) => ({ ...row, version: Number(row.version),
-          activeSessionCount: Number(row.activeSessionCount), demo: row.demo === true })), page: query.page,
+          activeSessionCount: Number(row.activeSessionCount), demo: row.demo === true, qa: qa.has(row.id) })), page: query.page,
         pageSize: query.pageSize, total: Number(total.rows[0]?.count ?? 0) };
     }, { readOnly: true });
   }
@@ -414,7 +423,7 @@ export class AdminService {
   async listIdentityReviews(context: PlatformAdminContext, query: ListIdentityReviewsDto) {
     const offset = (query.page - 1) * query.pageSize;
     return this.database.withPlatformTransaction(context, async (client) => {
-      const [items, total] = await Promise.all([
+      const [items, total, qa] = await Promise.all([
         client.query<ReviewRow>(`select registration.id::text, registration.facility_id::text as "facilityId",
           facility.name as "facilityName", registration.status,
           -- 0130: a case registered without a NIN has no NIN to mask.
@@ -432,9 +441,11 @@ export class AdminService {
         [query.status ?? null, query.pageSize, offset]),
         client.query<{ count: string }>(`select count(*)::text from identity.registration_cases
           where ($1::text is null or status = $1)`, [query.status ?? null]),
+        // QA item 16: a case at a sealed QA tenant's facility (one read per page).
+        qaFacilityIds(client),
       ]);
       return { items: items.rows.map((row) => ({ ...row, candidateCount: Number(row.candidateCount), version: Number(row.version),
-          demo: row.demo === true })),
+          demo: row.demo === true, qa: qa.has(row.facilityId) })),
         page: query.page, pageSize: query.pageSize, total: Number(total.rows[0]?.count ?? 0) };
     }, { readOnly: true });
   }
@@ -458,11 +469,14 @@ export class AdminService {
                  where account.id = any((select identity.sealed_demo_ids('account'))::uuid[])) as subjects`);
       const demoFacilities = new Set(sealed.rows[0]?.facilities ?? []);
       const demoSubjects = new Set(sealed.rows[0]?.subjects ?? []);
+      // QA item 16: an event at a QA facility or by a QA login is the sealed QA tenant's (one read per page).
+      const qa = await qaAuditMembers(client);
       await this.audit.recordWithClient(client, this.auditEvent(context, 'admin.audit.list',
         'audit-event-collection', null, 'Platform audit review', { returnedCount: result.rows.length }));
       const tail = result.rows.at(-1) as { sequenceId?: string } | undefined;
       return { items: result.rows.map((row): Record<string, unknown> => ({ ...row,
-          demo: demoFacilities.has(String(row.facilityId)) || demoSubjects.has(String(row.actorSubject)) })),
+          demo: demoFacilities.has(String(row.facilityId)) || demoSubjects.has(String(row.actorSubject)),
+          qa: qa.facilities.has(String(row.facilityId)) || qa.subjects.has(String(row.actorSubject)) })),
         nextBeforeSequenceId: result.rows.length === query.limit ? tail?.sequenceId ?? null : null };
     });
   }

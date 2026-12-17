@@ -7,6 +7,7 @@ import type { DatabaseService } from '../database/database.service';
 import { EmergencyContactProtector } from '../patient-safety/emergency-contact-protector';
 import { usePatientSafetyTestEnvironment } from '../../test/patient-safety.fixtures';
 import { AdminService } from './admin.service';
+import { QA_ACCOUNT_IDS_SQL, QA_AUDIT_SQL, QA_FACILITY_IDS_SQL } from './sealed-qa-flags';
 
 const context: DataAccessContext = {
   correlationId: 'admin-test-correlation',
@@ -353,12 +354,144 @@ describe('AdminService sealed demo facilities (0098)', () => {
 
   it('adds a demo column to the principal export', async () => {
     const { service, client } = harness({ ...principalRow, demo: true });
-    // The export's own row and cell separators and quoting (this.csv) are unchanged; the last cell is the flag.
-    const lastCells = (csv: string) => csv.split('\\n').slice(0, 2).map((line) => line.split(',').at(-1)?.replace(/"/g, ''));
-    expect(lastCells(await service.exportPrincipals(platformAdmin, {} as never))).toEqual(['demo', 'true']);
+    // The export's own row and cell separators and quoting (this.csv) are unchanged; the demo cell is the one before
+    // QA item 16's qa cell, the last.
+    const demoCells = (csv: string) => csv.split('\\n').slice(0, 2).map((line) => line.split(',').at(-2)?.replace(/"/g, ''));
+    expect(demoCells(await service.exportPrincipals(platformAdmin, {} as never))).toEqual(['demo', 'true']);
     expect(String(client.query.mock.calls[0]?.[0])).toContain(demoColumn);
     const real = harness({ ...principalRow, id: '20000000-0000-4000-8000-000000000009', demo: false });
-    expect(lastCells(await real.service.exportPrincipals(platformAdmin, {} as never))).toEqual(['demo', 'false']);
+    expect(demoCells(await real.service.exportPrincipals(platformAdmin, {} as never))).toEqual(['demo', 'false']);
+  });
+});
+
+describe('AdminService sealed QA tenant (QA item 16)', () => {
+  const platformAdmin = platformContext;
+  const realFacility = '10000000-0000-4000-8000-000000000002';
+  const demoFacility = '98d00002-0000-4000-8000-000000000001';
+  const qaFacility = 'c0a00002-0000-4000-8000-000000000001';
+  const realAccount = '20000000-0000-4000-8000-000000000009';
+  const demoAccount = '98d00003-0000-4000-8000-000000000001';
+  const qaAccount = 'c0a00003-0000-4000-8000-000000000006';
+  const facilityRow = (id: string, demo: boolean) => ({ id, organizationId: 'organization', organizationName: 'Hospital',
+    name: 'Hospital', code: 'HOSPITAL', status: 'verified', version: '1', statusReason: null, statusChangedAt: null,
+    createdAt: new Date('2026-12-05T10:00:00Z'), membershipCount: '1', demo });
+  const principalRow = (id: string, demo: boolean) => ({ id, subject: `synthetic:${id}`, email: null, displayName: 'Login',
+    status: 'active', version: '1', createdAt: new Date('2026-12-05T10:00:00Z'), activeSessionCount: '0', memberships: [],
+    platformRoles: [], demo });
+  const reviewRow = (facilityId: string, demo: boolean) => ({ id: `review-${facilityId}`, facilityId, facilityName: 'F',
+    status: 'review_required', maskedNin: 'NIN Not Verified', provider: '', candidateCount: '0', version: '1',
+    createdAt: new Date(), updatedAt: new Date(), demo });
+
+  /**
+   * The list query answers `rows`, the count query one, and the QA read (`qa`, the statement sealed-qa-flags.ts sends)
+   * `qaAnswer`; every statement is recorded.
+   */
+  function qaHarness(rows: readonly Record<string, unknown>[], qaSql: string, qaAnswer: { rows: unknown[] } | Error) {
+    const statements: string[] = [];
+    const client = { query: jest.fn(async (sql: string) => {
+      statements.push(sql);
+      if (sql === qaSql) { if (qaAnswer instanceof Error) throw qaAnswer; return qaAnswer; }
+      if (/count\(\*\)::text/.test(sql) && !/as "membershipCount"|as "candidateCount"|as "activeSessionCount"/.test(sql)) {
+        return { rows: [{ count: String(rows.length) }] };
+      }
+      return { rows };
+    }) };
+    const database = { withPlatformTransaction: jest.fn(async (_context, operation) =>
+      operation(client as unknown as PoolClient)) };
+    const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined) };
+    const service = new AdminService(database as unknown as DatabaseService, audit as unknown as AuditService,
+      {} as EmergencyContactProtector);
+    return { service, statements, database };
+  }
+
+  it('marks each listed facility qa beside demo: a QA facility true, a demo or real one false, from one read', async () => {
+    const { service, statements } = qaHarness([facilityRow(qaFacility, false), facilityRow(demoFacility, true),
+      facilityRow(realFacility, false)], QA_FACILITY_IDS_SQL, { rows: [{ ids: [qaFacility] }] });
+    const listed = await service.listFacilities(platformAdmin, { page: 1, pageSize: 20 } as never);
+    expect(listed.items.map((item) => [item.id, item.demo, item.qa])).toEqual([
+      [qaFacility, false, true], [demoFacility, true, false], [realFacility, false, false]]);
+    expect(statements.filter((sql) => sql === QA_FACILITY_IDS_SQL)).toHaveLength(1);
+    // The list and count queries are as they were: no QA clause in either.
+    expect(statements.filter((sql) => /sealed_qa/.test(sql))).toEqual([QA_FACILITY_IDS_SQL]);
+  });
+
+  it.each([
+    ['no row', { rows: [] }],
+    ['null ids', { rows: [{ ids: null }] }],
+    ['ids that are not text', { rows: [{ ids: [42] }] }],
+  ] as const)('marks no facility qa when the QA read gives %s', async (_label, answer) => {
+    const { service } = qaHarness([facilityRow(qaFacility, false), facilityRow(realFacility, false)], QA_FACILITY_IDS_SQL,
+      answer as unknown as { rows: unknown[] });
+    const listed = await service.listFacilities(platformAdmin, { page: 1, pageSize: 20 } as never);
+    expect(listed.items.map((item) => item.qa)).toEqual([false, false]);
+  });
+
+  it('fails the list when the QA read fails, as when any of its reads fails (0218 is live before this Identity)',
+    async () => {
+      const { service } = qaHarness([facilityRow(qaFacility, false)], QA_FACILITY_IDS_SQL, new Error('connection reset'));
+      await expect(service.listFacilities(platformAdmin, { page: 1, pageSize: 20 } as never)).rejects.toThrow('connection reset');
+    });
+
+  it.each([[qaFacility, false, true], [demoFacility, true, false], [realFacility, false, false]] as const)(
+    'marks the facility detail %s demo %s, qa %s', async (id, demo, qa) => {
+      const { service, statements } = qaHarness([facilityRow(id, demo)], QA_FACILITY_IDS_SQL, { rows: [{ ids: [qaFacility] }] });
+      await expect(service.facility(platformAdmin, id)).resolves.toMatchObject({ id, demo, qa });
+      expect(statements.filter((sql) => /sealed_qa/.test(sql))).toEqual([QA_FACILITY_IDS_SQL]);
+    });
+
+  it('marks each listed or searched principal qa: a QA login true, a demo or real one false', async () => {
+    const { service, statements } = qaHarness([principalRow(qaAccount, false), principalRow(demoAccount, true),
+      principalRow(realAccount, false)], QA_ACCOUNT_IDS_SQL, { rows: [{ ids: [qaAccount] }] });
+    const listed = await service.listPrincipals(platformAdmin, { page: 1, pageSize: 20, query: 'login' } as never);
+    expect(listed.items.map((item) => [item.id, item.demo, item.qa])).toEqual([
+      [qaAccount, false, true], [demoAccount, true, false], [realAccount, false, false]]);
+    expect(statements.filter((sql) => /sealed_qa/.test(sql))).toEqual([QA_ACCOUNT_IDS_SQL]);
+  });
+
+  it('adds a qa column after demo to the principal export: true for a QA login, false for a demo or real one',
+    async () => {
+      const { service } = qaHarness([principalRow(qaAccount, false), principalRow(demoAccount, true),
+        principalRow(realAccount, false)], QA_ACCOUNT_IDS_SQL, { rows: [{ ids: [qaAccount] }] });
+      const lines = (await service.exportPrincipals(platformAdmin, {} as never)).split('\\n');
+      // this.csv quotes some cells as it always has; the quotes are not part of the value.
+      const lastTwo = (line: string | undefined) => line?.split(',').slice(-2).map((cell) => cell.replace(/"/g, ''));
+      expect(lastTwo(lines[0])).toEqual(['demo', 'qa']);
+      expect([lastTwo(lines[1]), lastTwo(lines[2]), lastTwo(lines[3])])
+        .toEqual([['false', 'true'], ['true', 'false'], ['false', 'false']]);
+    });
+
+  it('marks an identity review at a QA facility qa, and one at a demo or real facility not', async () => {
+    const { service, statements } = qaHarness([reviewRow(qaFacility, false), reviewRow(demoFacility, true),
+      reviewRow(realFacility, false)], QA_FACILITY_IDS_SQL, { rows: [{ ids: [qaFacility] }] });
+    const listed = await service.listIdentityReviews(platformAdmin, { page: 1, pageSize: 20 } as never);
+    expect(listed.items.map((item) => [item.facilityId, item.demo, item.qa])).toEqual([
+      [qaFacility, false, true], [demoFacility, true, false], [realFacility, false, false]]);
+    expect(statements.filter((sql) => /sealed_qa/.test(sql))).toEqual([QA_FACILITY_IDS_SQL]);
+  });
+
+  it('marks platform audit events at a QA facility or by a QA login qa, from one read per page', async () => {
+    const events = [
+      { sequenceId: '4', facilityId: qaFacility, actorSubject: 'staff:real' },
+      { sequenceId: '3', facilityId: null, actorSubject: 'synthetic:qa-login' },
+      { sequenceId: '2', facilityId: demoFacility, actorSubject: 'staff:real' },
+      { sequenceId: '1', facilityId: realFacility, actorSubject: 'staff:real' },
+    ];
+    const statements: string[] = [];
+    const client = { query: jest.fn(async (sql: string) => {
+      statements.push(sql);
+      if (sql.includes('audit.list_platform_events')) return { rows: events };
+      if (sql === QA_AUDIT_SQL) return { rows: [{ facilities: [qaFacility], subjects: ['synthetic:qa-login'] }] };
+      return { rows: [{ facilities: [demoFacility], subjects: [] }] };
+    }) };
+    const database = { withPlatformTransaction: jest.fn(async (_context, operation) =>
+      operation(client as unknown as PoolClient)) };
+    const audit = { recordWithClient: jest.fn().mockResolvedValue(undefined) };
+    const service = new AdminService(database as unknown as DatabaseService, audit as unknown as AuditService,
+      {} as EmergencyContactProtector);
+    const listed = await service.listAudit(platformAdmin, { limit: 4 } as never);
+    expect(listed.items.map((item) => [item.sequenceId, item.demo, item.qa])).toEqual([
+      ['4', false, true], ['3', false, true], ['2', true, false], ['1', false, false]]);
+    expect(statements.filter((sql) => sql === QA_AUDIT_SQL)).toHaveLength(1);
   });
 });
 

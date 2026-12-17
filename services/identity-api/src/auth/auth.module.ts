@@ -22,6 +22,7 @@ import { PatientProfileCrypto } from '../patient-profile/patient-profile-crypto'
 import { SsoController } from './sso/sso.controller';
 import { SsoProviderClient } from './sso/sso-provider.client';
 import { SsoService } from './sso/sso.service';
+import { SessionFacilitySealsService } from './session-facility-seals';
 
 @Global()
 @Module({
@@ -30,7 +31,9 @@ import { SsoService } from './sso/sso.service';
   // only while single sign-on is configured (SsoRouteGuard, ADR-070, 0127).
   controllers: [AuthController, OtpController, PatientSelfController, SsoController],
   providers: [AuthService, AuthSessionAuditService, CurrentStaffContextService, CurrentPatientContextService, PatientSelfService, LocalAuthProvider, TokenService, SecurityGuard, WorkloadAuthService, OtpService, NotificationOtpClient, GoogleAuthenticationService,
-    PatientProfileCrypto, PatientContactReader, SsoProviderClient, SsoService, FacilitySelectionStartupCheck],
+    PatientProfileCrypto, PatientContactReader, SsoProviderClient, SsoService, FacilitySelectionStartupCheck,
+    // QA item 17: the session facility's seal on the website-facing session answers.
+    SessionFacilitySealsService],
   // FacilitySelectionStartupCheck: with STAFF_FACILITY_SELECTION_MODE on,
   // Identity refuses to start while 0129's table or one of its grants is missing.
   // AuthService: facility self sign-up signs the new administrator in (P4).

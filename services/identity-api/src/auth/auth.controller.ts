@@ -26,6 +26,7 @@ import { AccountSuspendedProblem } from './account-suspended';
 import { loginPrincipalKey } from './patient-principal';
 import { facilityAdmittedOnProduct, isProductGateRefusal, productForOrigin } from './product-gate';
 import { sessionActorWithModules } from './facility-modules';
+import { SessionFacilitySealsService, withFacilitySeals } from './session-facility-seals';
 import { SsoRouteGuard } from './sso/sso-route.guard';
 import { SsoSessionEndFilter } from './sso/sso-session-end.filter';
 import { SsoService } from './sso/sso.service';
@@ -85,6 +86,9 @@ export class AuthController {
     // a session read needs it. Optional: a controller built without it
     // reports no open patient.
     @Optional() private readonly moduleRef?: ModuleRef,
+    // QA item 17: each session facility's seal ('demo', 'qa' or null). Optional: a controller built without it
+    // answers as before, with no `sealed`.
+    @Optional() private readonly seals?: SessionFacilitySealsService,
   ) {}
 
   @Post('login')
@@ -179,7 +183,7 @@ export class AuthController {
       await this.recordSuccess('auth.google.login', result.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
+      return await this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
     } catch (error) {
       // A refusal raised while issuing the session (an account that is not a
       // patient, deactivated meanwhile) gets the one Google denial, not its
@@ -260,7 +264,7 @@ export class AuthController {
       await this.recordSuccess('auth.login', result.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
+      return await this.sessionResponse(result.actor, result.expiresAt, this.newSignInSelection(result.actor));
     } catch (error) {
       if (isProductGateRefusal(error)) {
         // Q88: the right password, but this site's product admits none of
@@ -331,7 +335,7 @@ export class AuthController {
       await this.recordSuccess('auth.refresh', reported.actor, request);
       this.setCookies(response, result);
       response.setHeader('x-csrf-token', result.csrfToken);
-      return this.sessionResponse(reported.actor, result.expiresAt, reported.facilitySelection);
+      return await this.sessionResponse(reported.actor, result.expiresAt, reported.facilitySelection);
     } catch (error) {
       this.clearCookies(response);
       throw error;
@@ -379,8 +383,9 @@ export class AuthController {
     );
     // Answered exactly as before 0129: the services (EHR, Lab, Pharmacy, OCR,
     // Outreach) act on the X-Facility-ID the website sends, so no facility
-    // choice is read or reported here.
-    return this.answerSession(request, response, request.actor);
+    // choice is read or reported here, and no seal (QA item 17: a label for
+    // the website only).
+    return this.answerSession(request, response, request.actor, undefined, undefined, false);
   }
 
   @Post('service-session')
@@ -557,7 +562,7 @@ export class AuthController {
         await this.audit.record(selectionAudit);
       }
       if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
-      return this.sessionResponse(selectedActor);
+      return await this.sessionResponse(selectedActor);
     }
     // 0129: stored for this sign-in with its audit row, in one transaction.
     const outcome = await this.storeFacilityChoice(actor, facility, selectionAudit, request);
@@ -568,7 +573,7 @@ export class AuthController {
       throw new DomainProblem(403, 'FACILITY_ACCESS_DENIED', 'The actor is not active at this facility');
     }
     if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
-    return this.sessionResponse(selectedActor, undefined, 'selected');
+    return await this.sessionResponse(selectedActor, undefined, 'selected');
   }
 
   /**
@@ -578,11 +583,23 @@ export class AuthController {
    * write). Every other field, roles[0] included, is unchanged; a patient or
    * account-only session has no facility, so its answer is unchanged.
    * `facilitySelection` (0129) is added only when given.
+   *
+   * QA item 17: each facility, and the selected one, also carries `sealed`
+   * after its areas: 'demo' (the sealed demo tenant, 0098), 'qa' (the sealed
+   * QA tenant, 0123) or null (a real facility), read once for the answer
+   * (SessionFacilitySealsService). A facility whose seal cannot be read is
+   * answered without `sealed`, and the read never fails the answer. The
+   * service-session answer (`withSeals` false) is unchanged.
    */
-  private sessionResponse(actor: ActorContext, expiresAt?: Date, facilitySelection?: FacilitySelectionState,
-    openPatient?: OpenPatientRestore) {
+  private async sessionResponse(actor: ActorContext, expiresAt?: Date, facilitySelection?: FacilitySelectionState,
+    openPatient?: OpenPatientRestore, withSeals = true) {
+    const answered = sessionActorWithModules(actor);
+    const sealed = withSeals && this.seals && answered.facilities.length + (answered.facility ? 1 : 0) > 0
+      ? withFacilitySeals(answered, await this.seals.seals([...answered.facilities.map((facility) => facility.id),
+        ...(answered.facility ? [answered.facility.id] : [])]))
+      : answered;
     return {
-      actor: sessionActorWithModules(actor),
+      actor: sealed,
       ...(expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
       ...(facilitySelection ? { facilitySelection } : {}),
       ...(openPatient ? { openPatient } : {}),
@@ -595,7 +612,7 @@ export class AuthController {
    * echoed, and the actor (with `facilitySelection` only when given).
    */
   private async answerSession(request: HidRequest, response: Response, actor: ActorContext | undefined,
-    facilitySelection?: FacilitySelectionState, openPatient?: OpenPatientRestore) {
+    facilitySelection?: FacilitySelectionState, openPatient?: OpenPatientRestore, withSeals = true) {
     if (!actor) throw new DomainProblem(401, 'AUTHENTICATION_REQUIRED', 'Valid authentication is required');
     await this.audit.record({
       correlationId: request.correlationId,
@@ -614,7 +631,7 @@ export class AuthController {
     });
     const csrfToken = this.cookies(request)[`${this.environment.AUTH_COOKIE_NAME}_csrf`];
     if (csrfToken) response.setHeader('x-csrf-token', csrfToken);
-    return this.sessionResponse(actor, undefined, facilitySelection, openPatient);
+    return this.sessionResponse(actor, undefined, facilitySelection, openPatient, withSeals);
   }
 
   /**
