@@ -29,7 +29,8 @@ function harness(rows: unknown[], decision: unknown = allowed) {
   const database = { withTransaction: jest.fn(async (_context: unknown, operation: (client: unknown) => unknown) =>
     operation({ query })) };
   const identity = { authorize: jest.fn().mockResolvedValue(decision) };
-  const audit = { recordWithClient: jest.fn() };
+  const auditRowWithClient = jest.fn();
+  const audit = { recordWithClient: auditRowWithClient, recordRequestedPatientWithClient: auditRowWithClient };
   const service = new LabWorkItemProgressService(database as never, identity as never, audit as never);
   return { service, query, identity, audit };
 }
