@@ -443,6 +443,37 @@ rollback to savepoint s209;
 select pg_temp.expect('3j the volunteer''s codes changed: refused',
   '55000 0174: outreach_volunteer or its three codes are not as 0115 made them; nothing applied',
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+-- The Outreach health checks (0171) give the volunteer two sensitive-test codes: both together are accepted, one alone
+-- is not, and either way the community health worker gets 0115's three codes only. Made here whether or not 0171 is
+-- in this database.
+insert into auth.permissions (code, description) values
+  ('outreach.sensitive-test.read', 'Read the sensitive test results of facility-scoped Outreach registrations'),
+  ('outreach.sensitive-test.write', 'Record the sensitive test results of facility-scoped Outreach registrations')
+  on conflict do nothing;
+insert into auth.role_permissions (role_code, permission_code)
+  values ('outreach_volunteer', 'outreach.sensitive-test.read') on conflict do nothing;
+delete from auth.role_permissions
+ where role_code = 'outreach_volunteer' and permission_code = 'outreach.sensitive-test.write';
+:run0174
+rollback to savepoint s209;
+select pg_temp.expect('3ja the volunteer holds one of 0171''s two sensitive-test codes: refused',
+  '55000 0174: outreach_volunteer or its three codes are not as 0115 made them; nothing applied',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE'));
+insert into auth.permissions (code, description) values
+  ('outreach.sensitive-test.read', 'Read the sensitive test results of facility-scoped Outreach registrations'),
+  ('outreach.sensitive-test.write', 'Record the sensitive test results of facility-scoped Outreach registrations')
+  on conflict do nothing;
+insert into auth.role_permissions (role_code, permission_code)
+  values ('outreach_volunteer', 'outreach.sensitive-test.read'), ('outreach_volunteer', 'outreach.sensitive-test.write')
+  on conflict do nothing;
+:run0174
+select pg_temp.expect('3jb the volunteer holds both of 0171''s sensitive-test codes: 0174 applies; the community health worker gets 0115''s three codes only',
+  'applied | outreach.campaign.read,outreach.registration.read,outreach.registration.write | 5',
+  pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE')
+  || ' | ' || coalesce((select string_agg(permission_code, ',' order by permission_code collate "C")
+                          from auth.role_permissions where role_code = 'community_health_worker'), '(none)')
+  || ' | ' || (select count(*) from auth.role_permissions where role_code = 'outreach_volunteer'));
+rollback to savepoint s209;
 alter table identity.staff_invitations drop constraint staff_invitations_role_code_check;
 alter table identity.staff_invitations add constraint staff_invitations_role_code_check
   check (role_code in ('doctor', 'nurse', 'pharmacist', 'receptionist', 'cashier', 'billing_officer'));
@@ -610,14 +641,15 @@ select pg_temp.expect('4a 0174 applies', 'applied | 1 role, 3 role rows, 4 audit
   pg_temp.answer(:'LAST_ERROR_SQLSTATE', :'LAST_ERROR_MESSAGE') || ' | ' || pg_temp.made0174());
 select pg_temp.expect('4b 0174 takes no lock beyond its header''s, and holds every one it declares', '|',
   pg_temp.undeclared() || '|' || pg_temp.unheld());
-select pg_temp.expect('4c the role holds exactly the volunteer''s codes; no other role row or role changed',
+select pg_temp.expect('4c the role holds exactly the volunteer''s codes of 0115 (never 0171''s sensitive-test codes); no other role row or role changed',
   'outreach.campaign.read,outreach.registration.read,outreach.registration.write|true|0|0|true',
   (select string_agg(permission_code, ',' order by permission_code collate "C") from auth.role_permissions
     where role_code = 'community_health_worker')
   || '|' || ((select string_agg(permission_code, ',' order by permission_code collate "C") from auth.role_permissions
                where role_code = 'community_health_worker')
              = (select string_agg(permission_code, ',' order by permission_code collate "C") from auth.role_permissions
-                 where role_code = 'outreach_volunteer'))::text
+                 where role_code = 'outreach_volunteer'
+                   and permission_code not in ('outreach.sensitive-test.read', 'outreach.sensitive-test.write')))::text
   || '|' || (select count(*) from (select role_code, permission_code, granted_at from auth.role_permissions
                                      where role_code <> 'community_health_worker'
                                    except select * from rows_before) changed)

@@ -361,7 +361,11 @@ describe('the permission codes the gate reads are the database seeds\' (auth.rol
     expect(holders('outreach.campaign.read')).toEqual(['admin', 'clinician', 'community_health_worker', 'nurse',
       'org_admin', 'org_admin_awaiting_review', 'outreach_organiser', 'outreach_volunteer', 'receptionist']);
     expect(holders('outreach.campaign.write')).not.toContain('community_health_worker');
-    expect(permissionsOf('community_health_worker')).toEqual(permissionsOf('outreach_volunteer'));
+    // The Outreach health checks (0171) give the volunteer two sensitive-test codes, never the community health worker.
+    expect(permissionsOf('community_health_worker')).toEqual(
+      permissionsOf('outreach_volunteer').filter((code) => !code.startsWith('outreach.sensitive-test.')));
+    expect(permissionsOf('community_health_worker').filter((code) => code.startsWith('outreach.sensitive-test.')))
+      .toEqual([]);
     // Q111 A: doctors keep ocr.job.write (checking readings, confirming their
     // patient); starting a reading also needs ocr.job.start, which 0136 did
     // not give them and 0150 (Q141 B) gives them again.

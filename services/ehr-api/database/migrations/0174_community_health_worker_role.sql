@@ -22,11 +22,14 @@
 -- WHAT IT DOES (nothing else)
 -- H1 auth.roles: community_health_worker, active ("Community health worker:
 --    registers and screens people in outreach campaigns (Outreach only)").
--- H2 auth.role_permissions: three rows, exactly outreach_volunteer's (0115):
+-- H2 auth.role_permissions: three rows, exactly outreach_volunteer's of 0115:
 --    outreach.campaign.read, outreach.registration.read and
 --    outreach.registration.write. No identity.*, ehr.*, lab.*, pharmacy.*,
---    ocr.*, workforce.manage, consent or break-glass code. No other role's
---    row changes and no member is given the role.
+--    ocr.*, workforce.manage, consent or break-glass code, and not the
+--    Outreach health checks' outreach.sensitive-test.read and .write (0171:
+--    the owner gave them to outreach group members, clinicians and nurses on
+--    17 December 2026; a hospital's community health worker is none of
+--    these). No other role's row changes and no member is given the role.
 -- H3 The 0115 fence (identity.enforce_outreach_tenant_roles(), the function
 --    of trigger account_roles_outreach_fence on auth.account_roles) gains one
 --    rule, inserted after its three checks and nothing else changed: an
@@ -165,12 +168,14 @@
 --       search_path and grants with grant option and grantor), the licence
 --       check (the rule of 0001-0153, its other no-licence roles among those
 --       lanes' roles and with no licence body, never this one);
---    d. outreach_volunteer active with exactly its three codes, and the three
---       codes active;
+--    d. outreach_volunteer active with exactly its three codes of 0115 (and
+--       besides them either nothing or exactly 0171's two sensitive-test
+--       codes), and the three codes active;
 --    e. one owner (the owner of auth.roles) for every table and function this
 --       file changes, which the applier is or inherits from.
 -- 2. H1-H5.
--- 3. Post-checks: the role's codes equal outreach_volunteer's exactly; every
+-- 3. Post-checks: the role's codes are exactly the volunteer's three of 0115
+--    (never 0171's sensitive-test codes); every
 --    other role row and role unchanged (row by row); the fence's after-md5,
 --    the old body with exactly the one rule, owner, ACL, SECURITY DEFINER and
 --    search_path, its trigger and the 4 triggers; the seven functions (each
@@ -196,9 +201,11 @@ declare
   decision constant text := 'Q130 A (owner, 19 November 2026), CHW-1';
   reason_text constant text :=
     'Owner decision Q130 A (19 November 2026), CHW-1: the community health worker role, Outreach only';
-  -- The role's three codes: exactly outreach_volunteer's (0115), in byte order.
+  -- The role's three codes: exactly outreach_volunteer's of 0115, in byte order.
   role_codes constant text[] := array['outreach.campaign.read', 'outreach.registration.read',
     'outreach.registration.write'];
+  -- The Outreach health checks' sensitive-test codes (0171), which the volunteer may hold besides and this role never.
+  sensitive_codes constant text[] := array['outreach.sensitive-test.read', 'outreach.sensitive-test.write'];
   -- The fence (0115) before and after this file: md5 of pg_proc.prosrc.
   fence constant text := 'identity.enforce_outreach_tenant_roles()';
   fence_before_md5 constant text := '2dbe44af75ad22dbb737a1f57f3849e8';
@@ -530,11 +537,17 @@ begin
         || '(other lanes'' unlicensed roles aside); nothing applied';
   end if;
 
-  -- d. The volunteer's three codes (this role's), active.
+  -- d. The volunteer's three codes (this role's), active; besides them the volunteer holds either nothing or exactly
+  -- the Outreach health checks' two sensitive-test codes (0171, owner decision of 17 December 2026: group members,
+  -- clinicians and nurses, never this role).
   if not exists (select 1 from auth.roles role_row where role_row.code = 'outreach_volunteer' and role_row.active)
      or (select string_agg(grant_row.permission_code, ',' order by grant_row.permission_code collate "C")
-           from auth.role_permissions grant_row where grant_row.role_code = 'outreach_volunteer')
+           from auth.role_permissions grant_row
+          where grant_row.role_code = 'outreach_volunteer' and not (grant_row.permission_code = any(sensitive_codes)))
         is distinct from array_to_string(role_codes, ',')
+     or (select count(*) from auth.role_permissions grant_row
+          where grant_row.role_code = 'outreach_volunteer' and grant_row.permission_code = any(sensitive_codes))
+        not in (0, 2)
      or (select count(*) from auth.permissions permission_row
           where permission_row.code = any(role_codes) and permission_row.active) <> 3 then
     raise exception using errcode = '55000',
@@ -650,11 +663,11 @@ begin
    order by grant_row.permission_code collate "C";
 
   -- 3. Post-checks.
-  -- The role and its rows: exactly the volunteer's codes; every other row and role unchanged.
+  -- The role and its rows: exactly 0115's three volunteer codes (never 0171's sensitive-test codes); every other row
+  -- and role unchanged.
   if (select string_agg(grant_row.permission_code, ',' order by grant_row.permission_code collate "C")
         from auth.role_permissions grant_row where grant_row.role_code = chw_role)
-     is distinct from (select string_agg(grant_row.permission_code, ',' order by grant_row.permission_code collate "C")
-                         from auth.role_permissions grant_row where grant_row.role_code = 'outreach_volunteer')
+     is distinct from array_to_string(role_codes, ',')
      or (select count(*) from auth.role_permissions grant_row where grant_row.role_code = chw_role) <> 3
      or not exists (select 1 from auth.roles role_row where role_row.code = chw_role and role_row.active) then
     raise exception using errcode = '55000', message = '0174: post-check failed: the role and its three rows';
