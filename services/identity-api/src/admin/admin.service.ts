@@ -505,6 +505,10 @@ export class AdminService {
   private commandError(error: unknown): Error {
     if (error instanceof DomainProblem) return error;
     const message = typeof error === 'object' && error && 'message' in error ? String(error.message) : '';
+    // 0123 G3q: a QA test login never holds a platform role (trigger account_roles_sealed_qa on auth.account_roles).
+    if (message.includes('SEALED_QA_PLATFORM_ROLE_REFUSED')) {
+      return new DomainProblem(409, 'SEALED_QA_PLATFORM_ROLE_REFUSED', "A QA test login can't hold a platform role");
+    }
     if (message.includes('ADMIN_PERMISSION_DENIED')) return new DomainProblem(403, 'PERMISSION_DENIED', 'Administrative permission is missing');
     if (message.includes('ADMIN_VERSION_CONFLICT')) return new DomainProblem(409, 'VERSION_CONFLICT', 'The resource changed; reload before retrying');
     if (message.includes('ADMIN_IDEMPOTENCY_CONFLICT')) return new DomainProblem(409, 'IDEMPOTENCY_CONFLICT', 'The idempotency key was used for a different command');
