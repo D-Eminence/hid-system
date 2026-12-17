@@ -74,4 +74,22 @@ describe('AdminOperationsService', () => {
     expect(JSON.stringify(result)).not.toContain('must-not-pass');
     expect(result.failures[0]).not.toHaveProperty('payload');
   });
+
+  it('eventCounts reads the dispatcher metrics only: counts, no failure list and no ids', async () => {
+    const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+      'hid_event_delivery_pending 5\nhid_event_delivery_retry_scheduled 2\nhid_event_delivery_terminal_failures 1\n', { status: 200 }));
+    await expect(new AdminOperationsService().eventCounts(context.correlationId))
+      .resolves.toEqual({ ok: true, pending: 5, retrying: 2, failedTerminal: 1 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/\/metrics$/);
+  });
+
+  it('eventCounts says why it cannot read', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 503 }));
+    await expect(new AdminOperationsService().eventCounts(context.correlationId)).resolves.toEqual({ ok: false, code: 'HTTP_503' });
+    delete process.env.ADMIN_EVENT_DISPATCHER_STATUS_URL;
+    resetEnvironmentForTests();
+    await expect(new AdminOperationsService().eventCounts(context.correlationId))
+      .resolves.toEqual({ ok: false, code: 'DISPATCHER_NOT_CONFIGURED' });
+  });
 });
