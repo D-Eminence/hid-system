@@ -92,6 +92,8 @@ export function supportServer(recognize, {
         messages: messages.length ? messages : [`I could not answer that. Contact Health ID support${supportContact ? ': ' + supportContact : '.'}`],
       });
     } catch (error) {
+      // onError records the failure (main.mjs: failure-reporting.mjs, a coded hid.server_problem line and, for a code
+      // defect only, a crash event); it never receives the user's text and never changes the answer.
       try { onError(error); } catch { /* reporting must never change the response */ }
       respond(response, 503, { code: 'SUPPORT_BOT_UNAVAILABLE' });
     }

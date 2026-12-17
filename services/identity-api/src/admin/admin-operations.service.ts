@@ -41,6 +41,20 @@ export class AdminOperationsService {
     };
   }
 
+  /**
+   * The event dispatcher's delivery counts only (its /metrics), for the
+   * System health page: no failure list, so no event or correlation id.
+   */
+  async eventCounts(correlationId: string): Promise<{ ok: true; pending: number; retrying: number; failedTerminal: number }
+    | { ok: false; code: string }> {
+    const baseUrl = this.environment.ADMIN_EVENT_DISPATCHER_STATUS_URL;
+    if (!baseUrl) return { ok: false, code: 'DISPATCHER_NOT_CONFIGURED' };
+    const metrics = await this.fetchText(new URL('/metrics', baseUrl).toString(), correlationId);
+    if (!metrics.ok) return metrics;
+    const parsed = this.parseMetrics(metrics.body);
+    return { ok: true, pending: parsed.pending, retrying: parsed.retrying, failedTerminal: parsed.terminalFailures };
+  }
+
   private async check(target: ServiceTarget, checkedAt: string, correlationId: string) {
     if (!target.url) return { service: target.name, live: null, ready: null,
       state: 'not_configured', checkedAt, code: 'STATUS_URL_NOT_CONFIGURED' };

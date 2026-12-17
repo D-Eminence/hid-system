@@ -87,7 +87,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(PatientEnrollmentService.name);
   /** The welcome email: sent after the activation answers, never waited for. */
   private readonly welcomes = new AfterResponseTasks(this.logger,
-    'Health ID welcome email could not be sent');
+    'Health ID welcome email could not be sent', 'WELCOME_EMAIL_SEND_FAILED');
 
   constructor(private readonly database: DatabaseService,
     private readonly ninProtector: NinIdentifierProtector,
@@ -562,6 +562,7 @@ export class PatientEnrollmentService implements BeforeApplicationShutdown {
     this.welcomes.run(correlationId, async () => {
       const delivery = await this.notification.deliverPatientWelcome({ patientId, recipient: contact,
         ...(firstName ? { firstName } : {}), healthId: hidCode, correlationId });
+      this.welcomes.reportDelivery(delivery);
       if (delivery.outcome !== 'accepted') {
         this.logger.warn(`Health ID welcome email was not accepted (correlation ${correlationId}, `
           + `outcome ${delivery.outcome}${delivery.safeCode ? `, code ${delivery.safeCode}` : ''})`);
