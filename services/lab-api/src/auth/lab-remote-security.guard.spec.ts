@@ -53,4 +53,31 @@ describe('LabRemoteSecurityGuard',()=>{
   await expect(new LabRemoteSecurityGuard(reflector,{authenticate:jest.fn()} as never).canActivate(execution)).rejects.toMatchObject({status:403,code:'PERMISSION_DENIED'});
   authenticate.mockRestore();
  });
+
+ it('refuses a browser call to the 0179 routes with the words both contracts quote (Ola\'s call S5)',async()=>{
+  Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgresql://test:test@localhost:5432/hid',DATABASE_SSL:'false',CORS_ORIGINS:'https://ehr.test',LAB_SERVICE_IDENTITY_MODE:'local-secret',LAB_INTERNAL_SERVICE_TOKEN:'z'.repeat(32)});resetEnvironmentForTests();
+  const facilityId='123e4567-e89b-42d3-a456-426614174001';
+  const metadata=new Map<unknown,unknown>([[REQUIRED_PERMISSIONS,['lab.result.discuss']]]);
+  const reflector={getAllAndOverride:jest.fn((key:unknown)=>metadata.get(key))} as unknown as Reflector;
+  const guard=()=>new LabRemoteSecurityGuard(reflector,{authenticate:jest.fn()} as never);
+  const call=(values:Record<string,string>)=>{
+   const request={header:jest.fn((name:string)=>values[name.toLowerCase()]),correlationId:'test-correlation',method:'POST'};
+   return {getHandler:()=>null,getClass:()=>null,switchToHttp:()=>({getRequest:()=>request})} as unknown as ExecutionContext;
+  };
+  // No bearer token and no session cookie.
+  await expect(guard().canActivate(call({'x-facility-id':facilityId}))).rejects.toMatchObject({status:401,code:'AUTHENTICATION_REQUIRED',
+   message:'Valid Identity authentication is required by the Lab service'});
+  // A patient session has no membership at any facility (Identity's patient actor), so it ends before the permission check.
+  const patient={kind:'patient',id:'patient:test',subject:'patient:test',accountId:'123e4567-e89b-42d3-a456-426614174005',
+   roles:[],permissions:[],facilityIds:[],facilities:[],authenticationMethod:'local' as const};
+  const authenticate=jest.spyOn(IdentityApiClient.prototype,'authenticateActor').mockResolvedValue(patient as never);
+  await expect(guard().canActivate(call({authorization:'Bearer synthetic','x-facility-id':facilityId}))).rejects.toMatchObject({status:403,
+   code:'FACILITY_ACCESS_DENIED',message:'Identity did not authorize the actor at this facility'});
+  // A member without lab.result.discuss.
+  authenticate.mockResolvedValue({...patient,kind:'staff',facilityIds:[facilityId],facilities:[{id:facilityId,membershipId:'123e4567-e89b-42d3-a456-426614174003',
+   organizationId:'123e4567-e89b-42d3-a456-426614174004',name:'Test',roles:['nurse'],permissions:['lab.result.released.read'],isPrimary:true}]} as never);
+  await expect(guard().canActivate(call({authorization:'Bearer synthetic','x-facility-id':facilityId}))).rejects.toMatchObject({status:403,
+   code:'PERMISSION_DENIED',message:'Required Lab permission is missing'});
+  authenticate.mockRestore();
+ });
 });

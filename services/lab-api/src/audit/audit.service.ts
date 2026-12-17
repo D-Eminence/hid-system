@@ -54,18 +54,47 @@ export class AuditService {
   async record(event: AuditEventInput): Promise<void> {
     this.assertActorFacility(event);
     try {
-      await this.database.query(
-        `insert into audit.events (
-           correlation_id, actor_type, actor_subject, actor_account_id,
-           actor_membership_id, organization_id, facility_id, patient_id, action,
-           resource_type, resource_id, outcome, purpose_of_use, source_ip,
-           user_agent, details, provenance, source_system
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
-        this.values(event),
-      );
+      await this.insert(event);
     } catch {
       throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
     }
+  }
+
+  /**
+   * As record, for a row whose patientId is the id a request named, which may
+   * be no patient (0179's "Discussed with the patient" routes only; the
+   * backend review of #404, S2). When audit.events refuses that id (23503 on
+   * events_patient_id_fkey: no such patient), the row is written again with
+   * no patientId and the id in details.requestedPatientId, so the request's
+   * own answer (a 403, a 400) is not turned into a 503 and its row is kept.
+   * Any other failure is refused as record refuses it. Whether every lab-api
+   * route should do the same is a lab-api-wide question, on #258.
+   */
+  async recordRequestedPatient(event: AuditEventInput): Promise<void> {
+    this.assertActorFacility(event);
+    try {
+      await this.insert(event);
+      return;
+    } catch (error) {
+      if (!event.patientId || !isDatabaseError(error) || error.code !== '23503'
+        || (error as { constraint?: unknown }).constraint !== 'events_patient_id_fkey') {
+        throw new ServiceUnavailableException('Audit persistence is unavailable; request was denied');
+      }
+    }
+    await this.record({ ...event, patientId: undefined,
+      details: { ...(event.details ?? {}), requestedPatientId: event.patientId } });
+  }
+
+  private async insert(event: AuditEventInput): Promise<void> {
+    await this.database.query(
+      `insert into audit.events (
+         correlation_id, actor_type, actor_subject, actor_account_id,
+         actor_membership_id, organization_id, facility_id, patient_id, action,
+         resource_type, resource_id, outcome, purpose_of_use, source_ip,
+         user_agent, details, provenance, source_system
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, $17, $18)`,
+      this.values(event),
+    );
   }
 
   async recordWithClient(client: PoolClient, event: AuditEventInput): Promise<void> {

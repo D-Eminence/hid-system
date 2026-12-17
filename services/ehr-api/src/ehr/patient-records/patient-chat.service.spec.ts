@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {withPatientLines} from './patient-chat-safety';
+import {combineLines,withPatientLines} from './patient-chat-safety';
 import {Logger} from '@nestjs/common';
 import {ClaudeCallError} from './claude-ai.service';
 import {PatientChatService} from './patient-chat.service';
@@ -606,5 +606,58 @@ describe('Record chat answers: dated questions and no dashes',()=>{
   const p=setup();p.plan.mockResolvedValue({intent:'conversation',answer:`Hello ${EM} ask me about your record.`});
   const reply=await p.service.answer(request,'Hello');
   expect(reply.answer).not.toMatch(/[\u2013\u2014\u2015]/);expect(p.save.mock.calls[0][3].answer).toBe(reply.answer);
+ });
+});
+
+describe('Records answers after a result answer keep its line (0179: a discussed result is still spoken of)',()=>{
+ const VITAL=item('vital',40,{recorded_at:'2026-10-02T10:00:00Z',pulse_bpm:80,systolic_mmhg:120,diastolic_mmhg:80});
+ const afterResult=(answer:string,exchangeAnswer=`Haemoglobin 12.5 g/dL [1].\n\n${RESULT_LINE}`,cited=[binding(LAB)])=>{
+  const s=setup([VITAL]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue(answer);
+  s.context.mockResolvedValue({exchanges:[{question:'Blood test?',answer:exchangeAnswer}],bindings:[binding(LAB)],cited});
+  return s;
+ };
+ it('adds the result line to a vitals answer that follows a lab answer, once, at the end',async()=>{
+  const reply=await afterResult('Your pulse was 80 and blood pressure 120/80 [1].').service.answer(request,'And my vitals?');
+  expect(reply.answer).toBe(`Your pulse was 80 and blood pressure 120/80 [1].\n\n${RESULT_LINE}`);
+  expect(reply.sources.map(source=>source.kind)).toEqual(['vital']);
+ });
+ it('adds it from the cited binding when the earlier answer was saved without the line',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','Haemoglobin 12.5 g/dL [1].').service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe(`Your pulse was 80 [1].\n\n${RESULT_LINE}`);
+ });
+ it('carries the correcting line of a cited result whose correction is pending',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','Your blood sugar is being corrected [1].',[binding(PENDING)]).service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe(`Your pulse was 80 [1].\n\n${CORRECTING_LINE}`);
+ });
+ it('never duplicates a line the model or the cited sources also bring',async()=>{
+  const s=setup([LAB,VITAL]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});
+  s.context.mockResolvedValue({exchanges:[{question:'Blood test?',answer:`Haemoglobin 12.5 g/dL [1].\n\n${RESULT_LINE}`}],bindings:[binding(LAB)],cited:[binding(LAB)]});
+  s.answer.mockImplementation(async()=>`Hb [${numberOf(s,LAB)}] and pulse [${numberOf(s,VITAL)}].\n\n${RESULT_LINE}\n\n${RESULT_LINE}`);
+  const reply=await s.service.answer(request,'Both again?');
+  expect(count(reply.answer,RESULT_LINE)).toBe(1);expect(reply.answer.endsWith('\n\n'+RESULT_LINE)).toBe(true);
+ });
+ it('keeps the fixed order when the earlier answer owes a diagnosis line and this one a result line',async()=>{
+  const s=setup([LAB]);s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'history'});s.answer.mockResolvedValue('Hb 12.5 g/dL [1].');
+  s.context.mockResolvedValue({exchanges:[{question:'Conditions?',answer:'Hypertension [1].'}],bindings:[binding(DIAGNOSIS)],cited:[binding(DIAGNOSIS)]});
+  expect((await s.service.answer(request,'Blood test?')).answer).toBe(`Hb 12.5 g/dL [1].\n\n${RESULT_LINE}\n\n${DIAGNOSIS_LINE}`);
+ });
+ it('adds no line when the earlier answer cited no result, and none from a binding the answer selected but did not cite',async()=>{
+  const reply=await afterResult('Your pulse was 80 [1].','A prescription is recorded [1].',[binding(RX)]).service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe('Your pulse was 80 [1].');
+ });
+ it('adds no line to an answer whose citations are invalid',async()=>{
+  const reply=await afterResult('Your pulse was 80 [7].').service.answer(request,'And my pulse?');
+  expect(reply.answer).toBe('I could not verify an answer from the available records.');
+ });
+ it('combineLines gives every owed line once, in the fixed order, and nothing else',()=>{
+  expect(combineLines([DIAGNOSIS_LINE,RESULT_LINE],[RESULT_LINE,CORRECTING_LINE])).toEqual([CORRECTING_LINE,RESULT_LINE,DIAGNOSIS_LINE]);
+  expect(combineLines([DIAGNOSIS_LINE],[],['Something the model wrote.'])).toEqual([DIAGNOSIS_LINE]);
+  expect(combineLines()).toEqual([]);expect(combineLines([],[])).toEqual([]);
+ });
+ it('adds no line to a staff answer after a staff result answer',async()=>{
+  const s=setup();s.plan.mockResolvedValue({intent:'records',recordIntent:'summary',query:'vitals'});s.answer.mockResolvedValue('Pulse 80 [1].');
+  s.context.mockResolvedValue({exchanges:[{question:'Hb?',answer:`Hb 12.5 g/dL [1].\n\n${RESULT_LINE}`}],bindings:[binding(LAB)],cited:[binding(LAB)]});
+  const reply=await s.service.answer(request,'Pulse?',staffAccess(s,[VITAL]));
+  expect(reply.answer).toBe('Pulse 80 [1].');
  });
 });

@@ -12,8 +12,8 @@ import { PatientEvidenceService } from './patient-evidence.service';
 import { binding,chunks,evidenceKey,isLabUnavailable,originLabel,type Coverage,type Evidence,type EvidenceBinding } from './patient-evidence.types';
 import { selectEvidence,answerCoverage,boundEvidence,withTemporalEvidence } from './patient-evidence.selection';
 import { removeDashesWithin } from './chat-format';
-import { PatientChatHistoryService, type ChatReply } from './patient-chat-history.service';
-import { citedNumbers,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
+import { PatientChatHistoryService, type ChatReply, type ContextBinding } from './patient-chat-history.service';
+import { citedNumbers,combineLines,conversationLines,patientLines,withPatientLines } from './patient-chat-safety';
 import { redactIdentifiers } from './patient-evidence.policy';
 
 const NO_GROUNDED_ANSWER = 'I could not verify an answer from the available records.';
@@ -102,7 +102,8 @@ export class PatientChatService {
         const lines = audience === 'patient' ? conversationLines(context.exchanges.map(e => e.answer), context.cited ?? []) : [];
         reply = { status: 'ready', answer: withPatientLines(plan.answer, lines), sources: [] };
       } else {
-        ({ reply, selected } = await this.answerAuthorized(request, question, plan.query, context.exchanges, environment, signal,plan.recordIntent,turn));
+        ({ reply, selected } = await this.answerAuthorized(request, question, plan.query, context.exchanges, environment, signal,plan.recordIntent,turn,
+          { answers: context.exchanges.map(e => e.answer), cited: context.cited ?? [] }));
       }
       // No answer, patient or staff, conversation or record, carries an en or em dash, saved or returned.
       reply = { ...reply, answer: removeDashesWithin(reply.answer, 4000) };
@@ -168,7 +169,8 @@ export class PatientChatService {
 
   private async answerAuthorized(request:HidRequest,question:string,searchQuestion:string,
     history:readonly ConversationExchange[],
-    environment:ReturnType<typeof getEnvironment>,signal:AbortSignal,recordIntent:import('./patient-evidence.types').RecordIntent='search',access:ChatAccess=this.selfAccess()):Promise<{reply:ChatReply;selected:EvidenceBinding[]}> {
+    environment:ReturnType<typeof getEnvironment>,signal:AbortSignal,recordIntent:import('./patient-evidence.types').RecordIntent='search',access:ChatAccess=this.selfAccess(),
+    prior:{answers:readonly string[];cited:readonly ContextBinding[]}={answers:[],cited:[]}):Promise<{reply:ChatReply;selected:EvidenceBinding[]}> {
     const audience=this.audienceOf(access);
     const extractionWarnings=await access.evidence.prepareDocuments(request,signal);
     const snapshot=await access.evidence.snapshot(request,signal);
@@ -199,10 +201,13 @@ export class PatientChatService {
         origin:source.origin,originLabel:originLabel(source.origin,audience)})):[];
     if(audience==='staff'||!valid)return {reply:{status:'ready',answer:valid?generated:NO_GROUNDED_ANSWER,coverage,sources},selected:[]};
     const selected=selection.sources.map(binding);
-    // Patient: the server, not the model, adds the follow-up lines for what the answer cites,
-    // and the reply lists only the cited sources, keeping their numbers.
+    // Patient: the server, not the model, adds the follow-up lines for what the answer cites, and for
+    // what earlier answers in this conversation carried or cite (a vitals answer after a result answer
+    // may still speak about that result: a sensitive result shown once marked "Discussed with the
+    // patient", 0179, keeps its line), and the reply lists only the cited sources, keeping their numbers.
     const cited=citedNumbers(generated);
-    const answer=withPatientLines(generated,patientLines(selection.sources.filter((_,index)=>cited.has(index+1))));
+    const answer=withPatientLines(generated,combineLines(patientLines(selection.sources.filter((_,index)=>cited.has(index+1))),
+      conversationLines(prior.answers,prior.cited)));
     return {reply:{status:'ready',answer,coverage,sources:sources.filter(source=>cited.has(source.number))},selected};
   }
 

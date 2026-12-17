@@ -2090,6 +2090,16 @@ try {
     reason: 'Verified by a second laboratory member' }, { key: freshKey('verify') }), 201, 'verify W1');
   expectStatus(await labCall(wpLabAdmin, 'POST', `/results/${wpResultId}/release`, { expectedResultVersion: 1, occurredAt: now(),
     reason: 'Released to the ordering facility' }, { key: freshKey('release') }), 201, 'release W1');
+  // "Discussed with the patient" (0179, D-F): the patient reads a released Lab result only from a finished visit.
+  // While the doctor's visit is in progress the result is withheld; the doctor then finishes the visit through the
+  // product (in progress to completed, with its end time, the fixed reason). Orders may still be added to and sent
+  // from a completed visit (visit-guard refuses only a visit entered in error), so this verifier's later orders go on.
+  assert(!(await myLabResults()).includes(wpResultId), 'a result from a visit still in progress reached the patient');
+  const openVisit = expectStatus(await ehrCall(doctor, 'GET', enc), 200, 'the doctor\'s visit');
+  assert.equal(openVisit.status, 'in_progress');
+  const finishedVisit = expectStatus(await ehrCall(doctor, 'PATCH', enc, { expectedRowVersion: Number(openVisit.rowVersion),
+    status: 'completed', endedAt: now() }), 200, 'finish the doctor\'s visit');
+  assert.equal(finishedVisit.status, 'completed');
   assert(await myLabResults().then(ids => ids.includes(wpResultId)), 'the released result is not in the patient\'s record');
   // Refusals, each writing nothing: a stale version (the release moved it), the receive-only member with a
   // result to withdraw, no Idempotency-Key, a note too short once trimmed, another laboratory.
