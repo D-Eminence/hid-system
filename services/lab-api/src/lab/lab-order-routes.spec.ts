@@ -18,6 +18,7 @@ import { LabOrderRoutesService, normalizedIdentifier, normalizedReference } from
 import { LabWorkItemsService } from './lab-work-items.service';
 import { LabOrderRouteAccess } from './order-route-access';
 import { LabOrderRouteCards, orderRouteCard, receivingFacts } from './order-route-cards';
+import { LAB_WORK_ITEM_BILLS_SQL } from './lab-work-item-bills';
 
 const facilityId = '10000000-0000-4000-8000-000000000001';
 const patientId = '50000000-0000-4000-8000-000000000001';
@@ -552,10 +553,12 @@ describe('Lab work list with route-backed rows (C12)', () => {
         'crossFacilityOrders', 'crossFacilityWork']);
       expect(answer.lateCorrection).toBe(true);
       expect(answer.cannotComplete).toBe(true);
-      // One read per list, in its savepoint, after the cards; the audit rows are the same as without it.
+      // One read per list, in its savepoint, after the cards and the bill badges (BILL-1, 3A: in their own
+      // savepoint); the audit rows are the same as without it.
       expect(facts.statements.filter((sql) => sql === RECEIVES)).toHaveLength(1);
       const cardsAt = facts.statements.findIndex((sql) => sql.includes('lab.order_route_cards'));
-      expect(facts.statements.slice(cardsAt + 2)).toEqual(['savepoint lab_order_route_receives', RECEIVES,
+      expect(facts.statements.slice(cardsAt + 2)).toEqual(['savepoint lab_work_item_bills', LAB_WORK_ITEM_BILLS_SQL,
+        'release savepoint lab_work_item_bills', 'savepoint lab_order_route_receives', RECEIVES,
         'release savepoint lab_order_route_receives']);
       const order = (mock: jest.Mock) => mock.mock.invocationCallOrder;
       const receivesCall = facts.client.query.mock.calls.findIndex(([sql]) => sql === 'savepoint lab_order_route_receives');
