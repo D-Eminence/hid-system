@@ -6,7 +6,7 @@ import { requestDigest } from '../common/idempotency';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import { DatabaseService } from '../database/database.service';
-import type { CompleteExecutionDto,CorrectResultDto,EnterResultDto,GovernResultDto,StartExecutionDto } from './dto/execution.dto';
+import { SELF_CHECK_REASON_MIN,type CompleteExecutionDto,type CorrectResultDto,type EnterResultDto,type GovernResultDto,type StartExecutionDto,type VerifyResultDto } from './dto/execution.dto';
 import { LabOrderRouteAccess,basisDetails,type LabRouteResource,type RecordAction } from './order-route-access';
 
 interface ExecutionRow extends QueryResultRow {id:string;accession_id:string;specimen_id:string;requested_test_id:string;patient_id:string;
@@ -22,6 +22,8 @@ const EXEC=`e.id::text,e.accession_id::text,e.specimen_id::text,e.requested_test
  e.completed_request_sha256,t.name as test_name,t.code as test_code,t.code_system as test_code_system`;
 interface WorkItemOrderRow extends QueryResultRow {id:string;patient_id:string;source_ehr_order_id:string;source_ehr_order_version:string;
  test_code_system:string|null;test_code:string|null;test_name:string;accepted_at:Date}
+/** The member's facility's One-person lab switch (0178's lab.one_person_lab_enabled()), read at most once a request. */
+type OnePersonRead=()=>Promise<boolean>;
 const REV=`rr.id::text,rr.result_id::text,rr.execution_id::text,rr.patient_id::text,rr.facility_id::text,rr.version::text,
  rr.result_type,rr.numeric_value::text,rr.text_value,rr.unit,rr.reference_range,rr.abnormal_flag,rr.entry_source,
  rr.verification_status,rr.entered_at,rr.correction_reason,rr.request_sha256`;
@@ -49,10 +51,45 @@ const VERIFIER_REFUSAL='Result verifier must be independent and result must be e
  * for a version marked entered in error, so the member's own authorship, read before the insert, tells the two apart;
  * that refusal, and every other error of the insert, is passed on unchanged.
  */
-function verifierRefusal(error:unknown,enteredByYou:boolean):DomainProblem|undefined{
+export function verifierRefusal(error:unknown,enteredByYou:boolean):DomainProblem|undefined{
  const {code,message}=(typeof error==='object'&&error!==null?error:{}) as {code?:unknown;message?:unknown};
  if(code!=='23514'||message!==VERIFIER_REFUSAL||!enteredByYou)return undefined;
  return new DomainProblem(409,'LAB_RESULT_VERIFIER_NOT_INDEPENDENT','You entered this result, so someone else at your lab must check it.',undefined,{cause:error});
+}
+
+/** The DETAIL 0178 adds to 0077's refusal when the member who entered the version checks it in a One-person lab without selfCheck. */
+const SELF_CHECK_REASON_REQUIRED='LAB_RESULT_SELF_CHECK_REASON_REQUIRED';
+/** 0178's refusals of a self-check (selfCheck true, which only this image sends), each a bare code: [SQLSTATE, status, words]. */
+const SELF_CHECK_REFUSALS:Readonly<Record<string,readonly [sqlState:string,status:number,detail:string]>>=Object.freeze({
+ LAB_RESULT_SECOND_CHECK_REQUIRED:['23514',409,'A second person must check this result.'],
+ LAB_RESULT_SELF_CHECK_REASON_INVALID:['22023',400,'The reason must be 10 to 500 characters.'],
+ LAB_RESULT_SELF_CHECK_NOT_YOURS:['23514',409,'Someone else entered this result: check it normally.'],
+});
+const selfCheckReasonInvalid=()=>new DomainProblem(400,'LAB_RESULT_SELF_CHECK_REASON_INVALID','The reason must be 10 to 500 characters.');
+
+/**
+ * The check insert's refusals under owner decision 33.3 (migration 0178, lab.validate_result_governance), read
+ * before verifierRefusal:
+ * - 0077's refusal with the DETAIL LAB_RESULT_SELF_CHECK_REASON_REQUIRED: the member who entered the version checked
+ *   it without selfCheck while the facility is a One-person lab. The database adds the DETAIL only then, so it is
+ *   answered 409 LAB_RESULT_SELF_CHECK_REASON_REQUIRED. Without the DETAIL (the facility is two-person) the same
+ *   refusal is verifierRefusal's, 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT, exactly as before 0178; and an image
+ *   before this one, which reads no DETAIL, answers 409 LAB_RESULT_VERIFIER_NOT_INDEPENDENT for both.
+ * - On a self-check only: LAB_RESULT_SECOND_CHECK_REQUIRED (23514, the facility is two-person, 409),
+ *   LAB_RESULT_SELF_CHECK_REASON_INVALID (22023, 400) and LAB_RESULT_SELF_CHECK_NOT_YOURS (23514, someone else
+ *   entered the version, 409).
+ * Matched on SQLSTATE, message and DETAIL, with the database error kept as the cause (the problem filter logs only
+ * its SQLSTATE). Anything else is undefined, for verifierRefusal and then the caller.
+ */
+export function selfCheckRefusal(error:unknown):DomainProblem|undefined{
+ const {code,message,detail}=(typeof error==='object'&&error!==null?error:{}) as {code?:unknown;message?:unknown;detail?:unknown};
+ if(code==='23514'&&message===VERIFIER_REFUSAL&&detail===SELF_CHECK_REASON_REQUIRED){
+  return new DomainProblem(409,SELF_CHECK_REASON_REQUIRED,'You entered this result: type why you are checking it yourself.',undefined,{cause:error});
+ }
+ if(typeof message!=='string'||!Object.hasOwn(SELF_CHECK_REFUSALS,message))return undefined;
+ const refusal=SELF_CHECK_REFUSALS[message];
+ if(!refusal||code!==refusal[0])return undefined;
+ return new DomainProblem(refusal[1],message,refusal[2],undefined,{cause:error});
 }
 
 /** Whether two account ids name the same account (uuid text, whatever its case). */
@@ -75,7 +112,7 @@ export class LabExecutionsService {
    if(source.status!=='received'||Number(source.row_version)!==input.expectedSpecimenVersion) throw new DomainProblem(412,'SPECIMEN_NOT_EXECUTABLE','Only the expected received specimen version can begin execution');
    const existing=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id
     where e.specimen_id=$1 or (e.facility_id=$2 and e.started_by=$3 and e.idempotency_key=$4)`,[specimenId,context.facilityId,context.actor.accountId,key]);
-   if(existing.rows[0]) {if(existing.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Execution start conflicts with existing execution');return this.aggregate(client,existing.rows[0],context.actor.accountId);}
+   if(existing.rows[0]) {if(existing.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Execution start conflicts with existing execution');return this.aggregate(client,existing.rows[0],context.actor.accountId,this.onePersonReader(client));}
    const test=await client.query<{id:string}>(`select id::text from lab.work_item_requested_tests where work_item_id=$1 order by ordinal limit 2`,[source.work_item_id]);
    if(test.rows.length!==1||!test.rows[0]) throw new DomainProblem(409,'REQUESTED_TEST_AMBIGUOUS','Execution requires exactly one preserved requested test');
    const inserted=await client.query<ExecutionRow>(`insert into lab.test_executions(accession_id,specimen_id,requested_test_id,patient_id,facility_id,
@@ -89,7 +126,7 @@ export class LabExecutionsService {
    const full=await this.find(client,row.id); await this.event(client,full,1,'execution_started',normalized.reason,context);
    await this.outbox(client,'LabTestExecutionStarted',full.id,1,full,context,{executionId:full.id,specimenId,requestedTestId:full.requested_test_id,status:'in_progress'});
    await this.audit.recordWithClient(client,this.auditEvent(context,full,'lab.execution.start',{accessionId:full.accession_id,specimenId,requestedTestId:full.requested_test_id,...basisDetails(basis)}));
-   return this.aggregate(client,full,context.actor.accountId);
+   return this.aggregate(client,full,context.actor.accountId,this.onePersonReader(client));
   },{isolationLevel:'SERIALIZABLE'});
  }
 
@@ -98,7 +135,7 @@ export class LabExecutionsService {
   const digest=requestDigest('lab.execution.complete',{executionId:id,...payload});
   return this.database.withTransaction(context,async client=>{
    const current=await this.find(client,id,true); const basis=await this.authorize(client,context,'execution',current.id,current.patient_id,'write_records');
-   if(current.status==='completed'&&current.completed_idempotency_key===key) {if(current.completed_request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Completion conflicts with existing command');return this.aggregate(client,current,context.actor.accountId);}
+   if(current.status==='completed'&&current.completed_idempotency_key===key) {if(current.completed_request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Completion conflicts with existing command');return this.aggregate(client,current,context.actor.accountId,this.onePersonReader(client));}
    const result=await client.query<ExecutionRow>(`update lab.test_executions set status='completed',completed_at=$2,completed_by=$3,
     completed_by_membership_id=$4,completion_notes=$5,completed_idempotency_key=$6,completed_request_sha256=$7,row_version=row_version+1
     where id=$1 and status='in_progress' and row_version=$8 returning id::text`,[id,payload.completedAt,context.actor.accountId,context.membershipId,payload.notes,key,digest,input.expectedVersion]);
@@ -106,7 +143,7 @@ export class LabExecutionsService {
    const row=await this.find(client,id); await this.event(client,row,Number(row.row_version),'execution_completed','Analytical execution completed',context);
    await this.outbox(client,'LabTestExecutionCompleted',row.id,Number(row.row_version),row,context,{executionId:row.id,status:'completed'});
    await this.audit.recordWithClient(client,this.auditEvent(context,row,'lab.execution.complete',{accessionId:row.accession_id,specimenId:row.specimen_id,...basisDetails(basis)}));
-   return this.aggregate(client,row,context.actor.accountId);
+   return this.aggregate(client,row,context.actor.accountId,this.onePersonReader(client));
   },{isolationLevel:'SERIALIZABLE'});
  }
 
@@ -122,7 +159,7 @@ export class LabExecutionsService {
    const execution=await this.find(client,executionId,true); const basis=await this.authorize(client,context,'execution',execution.id,execution.patient_id,'write_records');
    if(execution.status!=='completed'||Number(execution.row_version)!==input.expectedExecutionVersion) throw new DomainProblem(412,'EXECUTION_NOT_RESULT_ELIGIBLE','Result requires expected completed execution version');
    const replay=await client.query<RevisionRow>(`select ${REV} from lab.result_revisions rr where rr.facility_id=$1 and rr.entered_by=$2 and rr.idempotency_key=$3`,[context.facilityId,context.actor.accountId,key]);
-   if(replay.rows[0]) {if(replay.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Result command conflicts with existing revision');return this.resultAggregate(client,replay.rows[0].result_id,context.actor.accountId);}
+   if(replay.rows[0]) {if(replay.rows[0].request_sha256!==digest) throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Result command conflicts with existing revision');return this.resultAggregate(client,replay.rows[0].result_id,context.actor.accountId,this.onePersonReader(client));}
    let headId=resultId; let version=1;
    if(!resultId) {const created=await client.query<{id:string}>(`insert into lab.results(execution_id,patient_id,facility_id,created_by,created_by_membership_id)
     values($1,$2,$3,$4,$5) returning id::text`,[executionId,execution.patient_id,execution.facility_id,context.actor.accountId,context.membershipId]);headId=created.rows[0]?.id??null;}
@@ -144,36 +181,51 @@ export class LabExecutionsService {
    const outboxType=version===1?'LabResultEntered':'LabResultCorrected'; await this.outbox(client,outboxType,headId,version,execution,context,
     {resultId:headId,executionId,version,status:'entered',verificationStatus:'unverified',entrySource:'manual'});
    await this.audit.recordWithClient(client,this.auditEvent(context,execution,version===1?'lab.result.enter':'lab.result.correct',{resultId:headId,version,correctionReason,...basisDetails(basis)}));
-   return this.resultAggregate(client,headId,context.actor.accountId);
+   return this.resultAggregate(client,headId,context.actor.accountId,this.onePersonReader(client));
   },{isolationLevel:'SERIALIZABLE'});
  }
 
- async verifyResult(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string){this.permission(context,'lab.result.verify');return this.govern(context,resultId,input,key,'verify');}
- async releaseResult(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string){this.permission(context,'lab.result.release');return this.govern(context,resultId,input,key,'release');}
- private async govern(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string,operation:'verify'|'release'){
-  const digest=requestDigest(`lab.result.${operation}`,{resultId,...input});
+ /**
+  * Check (verify) an exact version. selfCheck true (owner decision 33.3, migration 0178) asks the One-person lab
+  * self-check of a version the member entered: its reason must be 10 to 500 characters after trimming, refused 400
+  * LAB_RESULT_SELF_CHECK_REASON_INVALID here, before the database. The database decides whether the facility is a
+  * One-person lab and whether the member entered the version, and refuses as selfCheckRefusal and verifierRefusal say.
+  * An ordinary check (selfCheck absent or false) is sent, digested and answered exactly as before 0178.
+  */
+ async verifyResult(context:DataAccessContext,resultId:string,input:VerifyResultDto,key:string){this.permission(context,'lab.result.verify');
+  const selfCheck=input.selfCheck===true;
+  if(selfCheck){const length=[...input.reason.trim()].length;if(length<SELF_CHECK_REASON_MIN||length>500)throw selfCheckReasonInvalid();}
+  return this.govern(context,resultId,{expectedResultVersion:input.expectedResultVersion,occurredAt:input.occurredAt,reason:input.reason},key,'verify',selfCheck);}
+ async releaseResult(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string){this.permission(context,'lab.result.release');return this.govern(context,resultId,input,key,'release',false);}
+ private async govern(context:DataAccessContext,resultId:string,input:GovernResultDto,key:string,operation:'verify'|'release',selfCheck:boolean){
+  // A self-check is part of the request it replays; an ordinary check digests exactly as before 0178, so its replays match.
+  const digest=requestDigest(`lab.result.${operation}`,{resultId,...input,...(selfCheck?{selfCheck:true}:{})});
   return this.database.withTransaction(context,async client=>{
    const head=await client.query<{id:string;execution_id:string;patient_id:string;facility_id:string;current_version:string}>(`select id::text,execution_id::text,patient_id::text,facility_id::text,current_version::text from lab.results where id=$1 for update`,[resultId]);
    const row=head.rows[0];if(!row)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','Lab result was not found');const basis=await this.authorize(client,context,'result',row.id,row.patient_id,'write_records');
    if(Number(row.current_version)!==input.expectedResultVersion)throw new DomainProblem(412,'VERSION_CONFLICT','Result version changed since review');
    const table=operation==='verify'?'lab.result_verifications':'lab.result_releases';
    const replay=await client.query<{request_sha256:string}>(`select request_sha256 from ${table} where facility_id=$1 and ${operation==='verify'?'verified_by':'released_by'}=$2 and idempotency_key=$3`,[context.facilityId,context.actor.accountId,key]);
-   if(replay.rows[0]){if(replay.rows[0].request_sha256!==digest)throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Governance command conflicts with existing request');return this.resultAggregate(client,resultId,context.actor.accountId);}
+   if(replay.rows[0]){if(replay.rows[0].request_sha256!==digest)throw new DomainProblem(409,'IDEMPOTENCY_CONFLICT','Governance command conflicts with existing request');return this.resultAggregate(client,resultId,context.actor.accountId,this.onePersonReader(client));}
+   // The One-person lab setting a self-check was recorded under (0178 sets it, never the client), for its audit row.
+   let onePersonSettingId:string|null=null;
    if(operation==='verify'){
     // Who entered this version, only to word the database's refusal of a check by its author (verifierRefusal).
     const author=await client.query<{entered_by:string}>(`select entered_by::text from lab.result_revisions where result_id=$1 and version=$2`,[resultId,input.expectedResultVersion]);
     const enteredByYou=sameAccount(author.rows[0]?.entered_by,context.actor.accountId);
-    await client.query(`insert into lab.result_verifications(result_id,execution_id,patient_id,facility_id,result_version,verified_by,verified_by_membership_id,verified_at,reason,idempotency_key,request_sha256,correlation_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,[resultId,row.execution_id,row.patient_id,row.facility_id,input.expectedResultVersion,context.actor.accountId,context.membershipId,input.occurredAt,input.reason.trim(),key,digest,context.correlationId]).catch((error:unknown)=>{throw verifierRefusal(error,enteredByYou)??error;});
+    await client.query(`insert into lab.result_verifications(result_id,execution_id,patient_id,facility_id,result_version,verified_by,verified_by_membership_id,verified_at,reason,idempotency_key,request_sha256,correlation_id,self_check) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[resultId,row.execution_id,row.patient_id,row.facility_id,input.expectedResultVersion,context.actor.accountId,context.membershipId,input.occurredAt,input.reason.trim(),key,digest,context.correlationId,selfCheck]).catch((error:unknown)=>{throw selfCheckRefusal(error)??verifierRefusal(error,enteredByYou)??error;});
+    if(selfCheck)onePersonSettingId=(await client.query<{one_person_setting_id:string|null}>(`select one_person_setting_id::text from lab.result_verifications where result_id=$1 and result_version=$2`,[resultId,input.expectedResultVersion])).rows[0]?.one_person_setting_id??null;
    }
    else {const verification=await client.query<{id:string}>(`select id::text from lab.result_verifications where result_id=$1 and result_version=$2`,[resultId,input.expectedResultVersion]);if(!verification.rows[0])throw new DomainProblem(409,'RESULT_NOT_VERIFIED','Exact result version is not verified');await client.query(`insert into lab.result_releases(verification_id,result_id,execution_id,patient_id,facility_id,result_version,released_by,released_by_membership_id,released_at,reason,idempotency_key,request_sha256,correlation_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,[verification.rows[0].id,resultId,row.execution_id,row.patient_id,row.facility_id,input.expectedResultVersion,context.actor.accountId,context.membershipId,input.occurredAt,input.reason.trim(),key,digest,context.correlationId]).catch((error:unknown)=>{throw releaseRefusal(error)??error;});}
-   const execution=await this.find(client,row.execution_id);const event=operation==='verify'?'LabResultVerified':'LabResultReleased';await this.outbox(client,event,resultId,input.expectedResultVersion,execution,context,{resultId,resultVersion:input.expectedResultVersion,status:operation==='verify'?'verified_not_released':'released'});await this.audit.recordWithClient(client,this.auditEvent(context,execution,`lab.result.${operation}`,{resultId,resultVersion:input.expectedResultVersion,reason:input.reason.trim(),...basisDetails(basis)}));return this.resultAggregate(client,resultId,context.actor.accountId);
+   const execution=await this.find(client,row.execution_id);const event=operation==='verify'?'LabResultVerified':'LabResultReleased';await this.outbox(client,event,resultId,input.expectedResultVersion,execution,context,{resultId,resultVersion:input.expectedResultVersion,status:operation==='verify'?'verified_not_released':'released'});await this.audit.recordWithClient(client,this.auditEvent(context,execution,`lab.result.${operation}`,{resultId,resultVersion:input.expectedResultVersion,reason:input.reason.trim(),...(operation==='verify'?{selfCheck,...(selfCheck?{onePersonSettingId}:{})}:{}),...basisDetails(basis)}));return this.resultAggregate(client,resultId,context.actor.accountId,this.onePersonReader(client));
   },{isolationLevel:'SERIALIZABLE'});
  }
  async getResultHistory(context:DataAccessContext,id:string){this.permission(context,'lab.result.released.read');return this.database.withTransaction(context,async client=>{
   const head=await client.query<{patient_id:string}>(`select patient_id::text from lab.results where id=$1`,[id]);const source=head.rows[0];
   if(!source)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','Lab result was not found');const basis=await this.authorize(client,context,'result',id,source.patient_id,'read_records');
   // Lab staff who may read executions (and so unreleased values) keep the full history; every other reader gets the released view.
-  const result=await this.resultAggregate(client,id,context.actor.accountId);const full=context.actor.permissions.includes('lab.execution.read');const view=full?result:this.releasedView(result);
+  // Only the full history reads the One-person lab switch; the released view never shows it.
+  const full=context.actor.permissions.includes('lab.execution.read');const result=await this.resultAggregate(client,id,context.actor.accountId,full?this.onePersonReader(client):null);const view=full?result:this.releasedView(result);
   if(!view)throw new DomainProblem(404,'LAB_RESULT_NOT_FOUND','No released Lab result is available');
   await this.audit.recordWithClient(client,this.readAudit(context,source.patient_id,full?'lab.result.history.read':'lab.result.released.read','lab-result',id,{versionsReturned:view.revisions.map(r=>r.version),...basisDetails(basis)}));
   return view;});}
@@ -192,7 +244,7 @@ export class LabExecutionsService {
   const heads=await client.query<{id:string}>(`select r.id::text from lab.results r join lab.test_executions e on e.id=r.execution_id
    join lab.work_item_requested_tests t on t.id=e.requested_test_id where t.work_item_id=$1 and r.patient_id=$2 and r.facility_id=$3
    order by e.started_at,r.id`,[item.id,item.patient_id,context.facilityId]);
-  const results=[];for(const head of heads.rows){const view=this.releasedView(await this.resultAggregate(client,head.id,context.actor.accountId));if(view)results.push(view);}
+  const results=[];for(const head of heads.rows){const view=this.releasedView(await this.resultAggregate(client,head.id,context.actor.accountId,null));if(view)results.push(view);}
   await this.audit.recordWithClient(client,this.readAudit(context,item.patient_id,'lab.result.released.read','lab-work-item',item.id,
    {sourceEhrOrderId:item.source_ehr_order_id,results:results.map(r=>({resultId:r.id,versionsReturned:r.revisions.map(v=>v.version)})),...basisDetails(basis)}));
   return {workItemId:item.id,sourceEhrOrderId:item.source_ehr_order_id,sourceEhrOrderVersion:Number(item.source_ehr_order_version),patientId:item.patient_id,
@@ -206,7 +258,7 @@ export class LabExecutionsService {
   * the patient's access log shows as views.
   */
  async get(context:DataAccessContext,id:string) {this.permission(context,'lab.execution.read');return this.database.withTransaction(context,async client=>{const row=await this.find(client,id);const basis=await this.authorize(client,context,'execution',row.id,row.patient_id,'read_records');
-  const execution=await this.aggregate(client,row,context.actor.accountId);
+  const execution=await this.aggregate(client,row,context.actor.accountId,this.onePersonReader(client));
   await this.audit.recordWithClient(client,this.auditEvent(context,row,'lab.execution.read',{accessionId:row.accession_id,specimenId:row.specimen_id,resultId:execution.result?.id??null,versionsReturned:execution.result?execution.result.revisions.map(r=>r.version):[],...basisDetails(basis)}));
   return execution;});}
  async listForSpecimen(context:DataAccessContext,specimenId:string) {this.permission(context,'lab.execution.read');return this.database.withTransaction(context,async client=>{
@@ -215,19 +267,35 @@ export class LabExecutionsService {
   const source=specimen.rows[0];if(!source)throw new DomainProblem(404,'LAB_SPECIMEN_NOT_FOUND','Lab specimen was not found');
   const basis=await this.authorize(client,context,'specimen',specimenId,source.patient_id,'read_records');
   const rows=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.specimen_id=$1 and e.patient_id=$2 order by e.started_at`,[specimenId,source.patient_id]);
-  const items=await Promise.all(rows.rows.map(row=>this.aggregate(client,row,context.actor.accountId)));
+  const onePerson=this.onePersonReader(client);
+  const items=await Promise.all(rows.rows.map(row=>this.aggregate(client,row,context.actor.accountId,onePerson)));
   await this.audit.recordWithClient(client,this.readAudit(context,source.patient_id,'lab.execution.list','lab-specimen',specimenId,{executions:items.map(item=>({executionId:item.id,resultId:item.result?.id??null,versionsReturned:item.result?item.result.revisions.map(r=>r.version):[]})),...basisDetails(basis)}));
   return {items};});}
  private async find(client:PoolClient,id:string,lock=false) {const result=await client.query<ExecutionRow>(`select ${EXEC} from lab.test_executions e join lab.work_item_requested_tests t on t.id=e.requested_test_id where e.id=$1${lock?' for update of e':''}`,[id]);const row=result.rows[0];if(!row)throw new DomainProblem(404,'LAB_EXECUTION_NOT_FOUND','Lab execution was not found');return row;}
- private async aggregate(client:PoolClient,row:ExecutionRow,accountId:string) {const results=await client.query<{id:string}>(`select id::text from lab.results where execution_id=$1`,[row.id]);return {id:row.id,accessionId:row.accession_id,specimenId:row.specimen_id,requestedTestId:row.requested_test_id,
+ /**
+  * An execution for Lab staff. onePersonLab is the member's facility's One-person lab switch (0178), on the execution
+  * as well as its result, so a first entry can say before the result exists whether a second person must check it.
+  */
+ private async aggregate(client:PoolClient,row:ExecutionRow,accountId:string,onePerson:OnePersonRead) {const results=await client.query<{id:string}>(`select id::text from lab.results where execution_id=$1`,[row.id]);return {id:row.id,accessionId:row.accession_id,specimenId:row.specimen_id,requestedTestId:row.requested_test_id,
   test:{codeSystem:row.test_code_system,code:row.test_code,name:row.test_name},patientId:row.patient_id,facilityId:row.facility_id,status:row.status,
-  method:row.method,startedAt:row.started_at,completedAt:row.completed_at,version:Number(row.row_version),result:results.rows[0]?await this.resultAggregate(client,results.rows[0].id,accountId):null};}
+  method:row.method,startedAt:row.started_at,completedAt:row.completed_at,version:Number(row.row_version),onePersonLab:await onePerson(),result:results.rows[0]?await this.resultAggregate(client,results.rows[0].id,accountId,onePerson):null};}
+ /** The member's facility's One-person lab switch (0178), read at most once for the request that holds this reader. */
+ private onePersonReader(client:PoolClient):OnePersonRead {let read:Promise<boolean>|undefined;
+  return ()=>read??=client.query<{enabled:boolean|null}>(`select lab.one_person_lab_enabled() as enabled`).then(result=>result.rows[0]?.enabled===true);}
  /**
   * A result and every revision of it. Each revision says whether the member asking entered it (`enteredByYou`, from the
   * revision's author and the session's account), so the website need not offer a check that Lab refuses; the author's
   * id is never answered.
+  *
+  * Owner decision 33.3 (migration 0178): onePersonLab is the member's own facility's One-person lab switch, read through
+  * `onePerson` (once a request, see onePersonReader); each revision also says whether it was checked by the person who
+  * entered it (`checkedBySamePerson`, null until checked) and that self-check's typed reason (`selfCheckReason`, else
+  * null). The released-only reads pass no reader and never read the switch, and releasedView drops the reason.
   */
- private async resultAggregate(client:PoolClient,id:string,accountId:string) {const head=await client.query<{id:string;execution_id:string;status:string;current_version:string}>(`select id::text,execution_id::text,status,current_version::text from lab.results where id=$1`,[id]);const revisions=await client.query<RevisionRow & {entered_by:string|null;verified_at:Date|null;released_at:Date|null;invalidated_at:Date|null}>(`select ${REV},rr.entered_by::text as entered_by,v.verified_at,l.released_at,i.occurred_at as invalidated_at from lab.result_revisions rr left join lab.result_verifications v on v.result_id=rr.result_id and v.result_version=rr.version left join lab.result_releases l on l.result_id=rr.result_id and l.result_version=rr.version left join lab.result_invalidations i on i.result_id=rr.result_id and i.result_version=rr.version where rr.result_id=$1 order by rr.version`,[id]);const h=head.rows[0];const mapped=revisions.rows.map(r=>({version:Number(r.version),resultType:r.result_type,numericValue:r.numeric_value===null?null:Number(r.numeric_value),textValue:r.text_value,unit:r.unit,referenceRange:r.reference_range,abnormalFlag:r.abnormal_flag,entrySource:'manual',verificationStatus:r.invalidated_at?'entered_in_error':r.verified_at?'verified':'unverified',releaseStatus:r.released_at?'released':r.verified_at?'verified_not_released':'not_released',enteredAt:r.entered_at,enteredByYou:sameAccount(r.entered_by,accountId),releasedAt:r.released_at,correctionReason:r.correction_reason}));const current=mapped.find(r=>r.version===Number(h?.current_version));return {id:h?.id,executionId:h?.execution_id,status:current?.verificationStatus==='entered_in_error'?'entered_in_error':current?.releaseStatus==='released'?'released':current?.verificationStatus==='verified'?'verified_not_released':'entered_unverified',verificationStatus:current?.verificationStatus,currentVersion:Number(h?.current_version),currentReleasedVersion:[...mapped].reverse().find(r=>r.releaseStatus==='released')?.version??null,revisions:mapped};}
+ private async resultAggregate(client:PoolClient,id:string,accountId:string,onePerson:OnePersonRead|null) {const head=await client.query<{id:string;execution_id:string;status:string;current_version:string}>(`select id::text,execution_id::text,status,current_version::text from lab.results where id=$1`,[id]);const revisions=await client.query<RevisionRow & {entered_by:string|null;verified_at:Date|null;self_check:boolean|null;verification_reason:string|null;released_at:Date|null;invalidated_at:Date|null}>(`select ${REV},rr.entered_by::text as entered_by,v.verified_at,v.self_check,v.reason as verification_reason,l.released_at,i.occurred_at as invalidated_at from lab.result_revisions rr left join lab.result_verifications v on v.result_id=rr.result_id and v.result_version=rr.version left join lab.result_releases l on l.result_id=rr.result_id and l.result_version=rr.version left join lab.result_invalidations i on i.result_id=rr.result_id and i.result_version=rr.version where rr.result_id=$1 order by rr.version`,[id]);
+  const onePersonLab=onePerson?await onePerson():false;
+  const h=head.rows[0];const mapped=revisions.rows.map(r=>({version:Number(r.version),resultType:r.result_type,numericValue:r.numeric_value===null?null:Number(r.numeric_value),textValue:r.text_value,unit:r.unit,referenceRange:r.reference_range,abnormalFlag:r.abnormal_flag,entrySource:'manual',verificationStatus:r.invalidated_at?'entered_in_error':r.verified_at?'verified':'unverified',releaseStatus:r.released_at?'released':r.verified_at?'verified_not_released':'not_released',enteredAt:r.entered_at,enteredByYou:sameAccount(r.entered_by,accountId),releasedAt:r.released_at,correctionReason:r.correction_reason,
+   checkedBySamePerson:r.verified_at?r.self_check===true:null,selfCheckReason:r.verified_at&&r.self_check===true?r.verification_reason:null}));const current=mapped.find(r=>r.version===Number(h?.current_version));return {id:h?.id,executionId:h?.execution_id,status:current?.verificationStatus==='entered_in_error'?'entered_in_error':current?.releaseStatus==='released'?'released':current?.verificationStatus==='verified'?'verified_not_released':'entered_unverified',verificationStatus:current?.verificationStatus,currentVersion:Number(h?.current_version),currentReleasedVersion:[...mapped].reverse().find(r=>r.releaseStatus==='released')?.version??null,onePersonLab,revisions:mapped};}
  /**
   * A result as a released-only reader may see it: its released revisions (one later marked entered in error stays, so
   * marked), with the head, status and verification of the latest of them. Nothing of a revision newer than the latest
@@ -237,9 +305,14 @@ export class LabExecutionsService {
   * `correctionPending` says, with nothing of it, that a newer version waits to be checked and released: true while the
   * result's current version is newer than the latest released one and not marked entered in error (a correction or
   * amendment entered after the release, checked or not), so the clinician knows the result shown is being corrected.
+  *
+  * Owner decision 33.3 (migration 0178): each released revision keeps `enteredByYou` and says whether it was checked by
+  * the person who entered it (`checkedBySamePerson`), never that self-check's typed reason (`selfCheckReason` is left
+  * out), and the view carries no One-person lab switch.
   */
- private releasedView<R extends {version:number;verificationStatus:string;releaseStatus:string}>(result:{id:string|undefined;executionId:string|undefined;currentVersion:number;revisions:R[]}) {
-  const revisions=result.revisions.filter(r=>r.releaseStatus==='released');const latest=revisions.at(-1);if(!latest)return null;
+ private releasedView<R extends {version:number;verificationStatus:string;releaseStatus:string;selfCheckReason?:string|null}>(result:{id:string|undefined;executionId:string|undefined;currentVersion:number;revisions:R[]}) {
+  const revisions=result.revisions.filter(r=>r.releaseStatus==='released').map(r=>{const view:Omit<R,'selfCheckReason'>&{selfCheckReason?:string|null}={...r};delete view.selfCheckReason;return view as Omit<R,'selfCheckReason'>;});
+  const latest=revisions.at(-1);if(!latest)return null;
   const current=result.revisions.find(r=>r.version===result.currentVersion);
   const correctionPending=current!==undefined&&current.version>latest.version&&current.verificationStatus!=='entered_in_error';
   return {id:result.id,executionId:result.executionId,status:latest.verificationStatus==='entered_in_error'?'entered_in_error':'released',

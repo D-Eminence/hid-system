@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { DomainProblem } from '../common/problem';
 import type { DataAccessContext } from '../common/request-context';
 import {
-  DatabaseService, isRetryableConflict, OWN_FACILITY_WORK, retryDelayMs, SERIALIZABLE_ATTEMPTS,
+  DatabaseService, isRetryableConflict, OWN_FACILITY_WORK, REQUIRED_SCHEMA_QUERY, retryDelayMs, SERIALIZABLE_ATTEMPTS,
 } from './database.service';
 
 const context = { actor: { subject: 'synthetic:lab-scientist' }, facilityId: 'facility', correlationId: 'correlation',
@@ -182,5 +182,32 @@ describe('Lab DatabaseService staff session (0133 D13, owner\'s Q120 B)', () => 
     expect(calls.some((call) => call.sql.includes('set_config'))).toBe(true);
     expect(calls.some((call) => call.sql.includes('own_facility_work') || call.values.includes(OWN_FACILITY_WORK)))
       .toBe(false);
+  });
+});
+
+describe('0178: the schema this image needs (readiness)', () => {
+  const withPool = (rows: unknown[]) => {
+    const query = jest.fn().mockResolvedValue({ rows });
+    const database = Object.create(DatabaseService.prototype) as DatabaseService;
+    Object.assign(database, { pool: { query } });
+    return { database, query };
+  };
+
+  it('reads the catalog for 0178\'s lab.result_verifications.self_check and lab.one_person_lab_enabled(), opening no table', async () => {
+    const { database, query } = withPool([{ present: true }]);
+    await expect(database.requiredSchemaPresent()).resolves.toBe(true);
+    expect(query).toHaveBeenCalledWith(REQUIRED_SCHEMA_QUERY);
+    const flat = REQUIRED_SCHEMA_QUERY.replace(/\s+/g, ' ');
+    expect(flat).toContain("pg_catalog.to_regclass('lab.result_verifications')");
+    expect(flat).toContain("attribute.attname = 'self_check' and not attribute.attisdropped");
+    expect(flat).toContain("pg_catalog.to_regprocedure('lab.one_person_lab_enabled()') is not null");
+    expect(flat).not.toMatch(/from lab\./);
+    // It never calls the function or any of 0179's.
+    expect(flat).not.toMatch(/lab\.one_person_lab_enabled\(\)(?!')|discussion|result_visit_finished|patient_self_result_gates/);
+  });
+
+  it('is false on a database without 0178', async () => {
+    await expect(withPool([{ present: false }]).database.requiredSchemaPresent()).resolves.toBe(false);
+    await expect(withPool([]).database.requiredSchemaPresent()).resolves.toBe(false);
   });
 });

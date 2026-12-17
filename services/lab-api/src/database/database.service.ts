@@ -11,6 +11,18 @@ import type { DataAccessContext } from '../common/request-context';
  */
 export const OWN_FACILITY_WORK = '0133';
 
+/**
+ * Migration 0178 (owner decision 33.3): the schema this image needs before it can serve Lab staff. Every check names
+ * lab.result_verifications.self_check, and every Lab staff result read calls lab.one_person_lab_enabled(), so on a
+ * database without 0178 each of them would answer 500. A catalog read (no table is opened, no privilege needed);
+ * GET /health/ready answers not ready (503) while it is false, so a deploy that reaches a database before 0178 fails
+ * its health check and the running tasks stay. Exported for the tests.
+ */
+export const REQUIRED_SCHEMA_QUERY = `select exists (select 1 from pg_catalog.pg_attribute attribute
+  where attribute.attrelid = pg_catalog.to_regclass('lab.result_verifications') and attribute.attname = 'self_check'
+    and not attribute.attisdropped)
+  and pg_catalog.to_regprocedure('lab.one_person_lab_enabled()') is not null as present`;
+
 export interface TransactionOptions {
   readOnly?: boolean;
   isolationLevel?: 'READ COMMITTED' | 'REPEATABLE READ' | 'SERIALIZABLE';
@@ -184,6 +196,12 @@ export class DatabaseService implements OnApplicationShutdown {
 
   async healthCheck(): Promise<void> {
     await this.pool.query('select 1');
+  }
+
+  /** Whether the database has the schema this image needs (REQUIRED_SCHEMA_QUERY). */
+  async requiredSchemaPresent(): Promise<boolean> {
+    const result = await this.pool.query<{ present: boolean }>(REQUIRED_SCHEMA_QUERY);
+    return result.rows[0]?.present === true;
   }
 
   async onApplicationShutdown(): Promise<void> {

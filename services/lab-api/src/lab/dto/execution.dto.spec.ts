@@ -8,7 +8,7 @@ import { DomainProblem, ProblemDetailsFilter } from '../../common/problem';
 import type { ActorContext, HidRequest } from '../../common/request-context';
 import { LabExecutionsController } from '../lab-executions.controller';
 import { LabExecutionsService } from '../lab-executions.service';
-import { CorrectResultDto, GovernResultDto, REASON_MIN } from './execution.dto';
+import { CorrectResultDto, GovernResultDto, REASON_MIN, SELF_CHECK_REASON_MIN, VerifyResultDto } from './execution.dto';
 
 // Lab keeps a check, release or correction reason of 3 to 500 characters, not counting spaces at either end (0020,
 // 0021), and the website asks for as many (REASON_MIN). The DTOs checked only the 500, so a reason of 1 or 2
@@ -24,6 +24,7 @@ const reasonMessages = async (dto: new () => object, body: Record<string, unknow
     .flatMap((error) => Object.values(error.constraints ?? {}));
 
 describe.each([['GovernResultDto (check and release)', GovernResultDto, govern],
+  ['VerifyResultDto (check, 0178)', VerifyResultDto, govern], ['VerifyResultDto (self-check, 0178)', VerifyResultDto, { ...govern, selfCheck: true }],
   ['CorrectResultDto (correction)', CorrectResultDto, correct]] as const)('%s reason', (_name, dto, body) => {
   it('asks for the 3 characters the website does', () => {
     expect(REASON_MIN).toBe(3);
@@ -42,6 +43,26 @@ describe.each([['GovernResultDto (check and release)', GovernResultDto, govern],
     const notText = await reasonMessages(dto, { ...body, reason: 42 });
     expect(notText).toContain('reason must be a string');
     expect(notText).not.toContain(MESSAGE);
+  });
+});
+
+describe('VerifyResultDto selfCheck (owner decision 33.3, 0178)', () => {
+  const selfCheckMessages = async (body: Record<string, unknown>) =>
+    (await validate(plainToInstance(VerifyResultDto, body) as object)).flatMap((error) => Object.values(error.constraints ?? {}));
+
+  it('takes true, false or nothing, and a self-check reason of 10 to 500 is the service\'s rule', async () => {
+    expect(SELF_CHECK_REASON_MIN).toBe(10);
+    for (const extra of [{ selfCheck: true }, { selfCheck: false }, {}]) expect(await selfCheckMessages({ ...govern, ...extra })).toEqual([]);
+  });
+
+  it.each([[null], ['true'], [1], [{}]])('refuses selfCheck %j', async (selfCheck) => {
+    expect(await selfCheckMessages({ ...govern, selfCheck })).toEqual(['selfCheck must be a boolean value']);
+  });
+
+  it('is not on the release body', async () => {
+    expect(Object.keys(plainToInstance(GovernResultDto, { ...govern, selfCheck: true }))).toContain('selfCheck');
+    const errors = await validate(plainToInstance(GovernResultDto, { ...govern, selfCheck: true }) as object, { whitelist: true, forbidNonWhitelisted: true });
+    expect(errors.map((error) => error.property)).toEqual(['selfCheck']);
   });
 });
 

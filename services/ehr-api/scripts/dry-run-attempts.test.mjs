@@ -573,3 +573,120 @@ test('0168\'s two busy refusals, read from the file, are ones the dry run retrie
     assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
   }
 });
+
+test('0178\'s two busy refusals, read from the file, are ones the dry run retries', async () => {
+  const file = '0178_lab_one_person_check.sql';
+  const refusals = await busyRefusalsOf(file);
+  const tables = 'lab.result_verifications or a table 0178 reads or references (the Lab executions, accessions, work '
+    + 'items, results and result versions, the permission tables, the facilities and staff memberships, on Amazon RDS '
+    + 'the audit events, organizations, patients, accounts and sealed demo members, or their indexes)';
+  assert.deepEqual(refusals, [
+    `0178: ${tables} is busy, and this transaction already holds an earlier migration's locks, so it does not wait; `
+      + `nothing applied; ${tail}`,
+    `0178: ${tables} stayed busy for 5 seconds; nothing applied; ${tail}`,
+  ]);
+  const sql = await readFile(path.join(scripts, '../database/migrations', file), 'utf8');
+  assert.equal((sql.match(/'55P03'/g) ?? []).length, refusals.length, 'every 55P03 the file raises is read here');
+  for (const message of refusals) {
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('55P03', message))), true, message);
+    // Under another file's name, or another SQLSTATE, it is not this file's busy refusal.
+    assert.equal(isBusyRefusal(new MigrationFileError('0154_prescription_refills.sql', databaseError('55P03', message))), false);
+    assert.equal(isBusyRefusal(new MigrationFileError(file, databaseError('57014', message))), false);
+  }
+});
+
+test('0178 takes its locks in one NOWAIT attempt, as its header lists them, before anything that opens a table', async () => {
+  // The clinical owner's note for 0178 (hid-system#258, 7214807340): 0148's form, ACCESS EXCLUSIVE on
+  // lab.result_verifications last; the Amazon RDS-only locks (the demo seed's audit row and its reads) only where
+  // rds_superuser exists; lab.results and lab.result_revisions because compiling the governance body opens them
+  // (its %ROWTYPE declarations): behind DDL on lab.results the compile waited for the runner's lock_timeout with the
+  // ACCESS EXCLUSIVE held, then failed with the server's message, which the dry run does not retry.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const section1b = sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:');
+  const section1 = sql.slice(sql.indexOf('\n-- 1. Locks (see Locks)'), section1b);
+  const handler = section1.indexOf('exception when lock_not_available then');
+  const statements = [...section1.slice(0, handler).matchAll(/lock table ([^;]+?) in ([a-z ]+) mode nowait;/g)]
+    .map(([, tables, mode]) => [mode, tables.split(',').map((name) => name.trim())]);
+  assert.deepEqual(statements, [
+    ['access share', ['auth.permissions', 'auth.role_permissions', 'lab.test_executions', 'lab.accessions',
+      'lab.work_items', 'lab.results', 'lab.result_revisions']],
+    ['share row exclusive', ['identity.facilities', 'identity.staff_facility_memberships']],
+    ['row exclusive', ['audit.events']],
+    ['row share', ['identity.organizations', 'identity.patients', 'auth.accounts']],
+    ['access share', ['identity.sealed_demo_members']],
+    ['access exclusive', ['lab.result_verifications']],
+  ]);
+  // The Amazon RDS-only ones are inside the branch on rds_superuser, which section 4's seed tests the same way.
+  const rds = section1.slice(section1.indexOf('if on_rds then'), section1.indexOf('end if;', section1.indexOf('if on_rds then')));
+  for (const table of ['audit.events', 'identity.organizations', 'identity.sealed_demo_members']) assert.ok(rds.includes(table), table);
+  assert.match(section1, /on_rds boolean := exists \(select 1 from pg_catalog\.pg_roles where rolname = 'rds_superuser'\);/);
+  // Every ACCESS SHARE table's indexes are probed under a 10 ms lock_timeout, inside the attempt.
+  for (const [mode, tables] of statements.filter(([mode]) => mode === 'access share')) {
+    for (const table of tables) assert.ok(section1.includes(`execute 'select 1 from ${table} where false';`), `${mode} ${table}`);
+  }
+  // Each %ROWTYPE the new bodies declare names a table the attempt holds (or a table this file makes).
+  const locked = new Set(statements.flatMap(([, tables]) => tables));
+  const made = new Set(['identity.facility_lab_check_settings', 'identity.facility_lab_check_current']);
+  const rowtypes = new Set([...sql.slice(sql.indexOf('\n-- 2a. ')).matchAll(/([a-z_]+\.[a-z_]+)%rowtype/g)].map((found) => found[1]));
+  assert.deepEqual([...rowtypes].sort(), ['identity.facilities', 'identity.facility_lab_check_current',
+    'identity.facility_lab_check_settings', 'lab.result_revisions', 'lab.results']);
+  for (const table of rowtypes) assert.ok(locked.has(table) || made.has(table), `${table} is compiled but not locked`);
+  // Section 1b prints lab.result_verifications' constraints under the locks; section 0 prints no constraint.
+  const section0 = sql.slice(sql.indexOf('\n-- 0. Preconditions.'), sql.indexOf('\n-- 1. Locks (see Locks)'));
+  assert.doesNotMatch(section0, /pg_get_constraintdef|pg_get_expr/);
+  const printed = sql.slice(section1b, sql.indexOf('\n-- The state before, for the post-checks'));
+  assert.ok(section1b > 0 && printed.length > 0);
+  assert.match(printed, /pg_get_constraintdef\(constraint_row\.oid\)/);
+  assert.ok([...printed.matchAll(/'([a-z_]+\.[a-z_]+)'::regclass/g)].every((found) => locked.has(found[1])));
+  // Section 0 prints a governance trigger only when it has no WHEN clause (pg_get_triggerdef opens the table of one).
+  assert.match(section0, /and trigger_row\.tgqual is null\s+offset 0\) trigger_row\s+where pg_get_triggerdef/);
+});
+
+test('0178\'s section 0 reads catalogs only: the permission tables are read in section 1b, under the locks', async () => {
+  // A read of an ordinary table before the NOWAIT step waits behind DDL on it for the runner's lock_timeout and then
+  // fails with the server's "canceling statement due to lock timeout", which is not a busy refusal, so the dry run
+  // does not retry it (measured on this branch with auth.role_permissions held ACCESS EXCLUSIVE: 5.1 s, then that
+  // message). 0148's form: section 0 reads catalogs, and what opens a table runs in section 1b.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const section0 = sql.slice(sql.indexOf('\n-- 0. Preconditions.'), sql.indexOf('\n-- 1. Locks (see Locks)'));
+  const section1b = sql.slice(sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:'),
+    sql.indexOf('\n-- The state before, for the post-checks'));
+  assert.ok(section0.length > 0 && section1b.length > 0);
+  const tableReads = (text) => [...text.replace(/--[^\n]*/g, '')
+    .matchAll(/\b(?:from|join)\s+((?:auth|lab|identity|audit|platform|ehr|pharmacy|ocr|commercial)\.[a-z_]+)/g)]
+    .map((found) => found[1]);
+  assert.deepEqual(tableReads(section0), []);
+  assert.deepEqual(tableReads(section1b).sort(), ['auth.permissions', 'auth.role_permissions']);
+  assert.match(section1b, /'0178: an object this migration relies on differs from 0001-0154: organization\.manage \(missing, '\s+\|\| 'inactive, or held by the lab role\)'/);
+  const section1 = sql.slice(sql.indexOf('\n-- 1. Locks (see Locks)'),
+    sql.indexOf('\n-- 1b. Under section 1\'s locks, the preconditions that open a table:'));
+  assert.match(section1, /lock table auth\.permissions, auth\.role_permissions, [^;]+ in access share mode nowait;/);
+});
+
+test('0178 turns JIT off for its one ALTER TABLE on lab.result_verifications only, and restores the runner\'s setting', async () => {
+  // The clinical owner's call C2 (1 December 2026): under a NOSUPERUSER NOBYPASSRLS owner the foreign key's check is
+  // planned with lab.result_verifications' FORCE row-level security policies, and with JIT on its compile took the hold
+  // to 0.8-0.9 s at 20,000 rows (35-48 ms with JIT off). The dry run runs every pending file in one transaction, so a
+  // jit = off left behind would carry into every later file: the setting is saved, turned off for that statement
+  // alone, and put back right after it (transaction-local both times). lab-one-person-check A2c runs the file with
+  // jit on and with jit off and reads the same value after it.
+  const sql = await readFile(path.join(scripts, '../database/migrations/0178_lab_one_person_check.sql'), 'utf8');
+  const code = sql.replace(/--[^\n]*/g, '');
+  assert.deepEqual([...code.matchAll(/set_config\('jit', ([^;]+?), true\)/g)].map((found) => found[1]),
+    ['\'off\'', 'current_setting(\'lab_one_person_0178.jit\')']);
+  // jit and its saved copy: the save (2), the off (1) and the restore (2), nowhere else.
+  assert.equal((code.match(/\bjit\b/g) ?? []).length, 5, 'jit is named only by the save, the off and the restore');
+  assert.equal((code.match(/alter table lab\.result_verifications\b/g) ?? []).length, 1);
+  const save = "do $$\nbegin\n  perform set_config('lab_one_person_0178.jit', current_setting('jit'), true);\n"
+    + "  perform set_config('jit', 'off', true);\nend\n$$;\nalter table lab.result_verifications\n";
+  const restore = "\ndo $$\nbegin\n  perform set_config('jit', current_setting('lab_one_person_0178.jit'), true);\nend\n$$;\n";
+  const start = sql.indexOf(save);
+  assert.ok(start > 0, 'the save and the off are the DO block right before the ALTER TABLE');
+  const alterEnd = sql.indexOf(';', start + save.length);
+  assert.equal(sql.slice(alterEnd + 1, alterEnd + 1 + restore.length), restore,
+    'the restore is the statement right after the ALTER TABLE');
+  // The ALTER TABLE is the one statement between them: its two columns and two constraints.
+  const alter = sql.slice(start + save.length - 'alter table lab.result_verifications\n'.length, alterEnd + 1);
+  assert.equal((alter.match(/;/g) ?? []).length, 1);
+  assert.match(alter, /add column self_check boolean not null default false,\s+add column one_person_setting_id uuid,\s+add constraint result_verifications_one_person_setting_fk foreign key/);
+});

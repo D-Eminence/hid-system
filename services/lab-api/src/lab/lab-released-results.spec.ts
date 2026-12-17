@@ -33,17 +33,20 @@ const enteredAt=new Date('2026-10-02T10:30:00.000Z'),verifiedAt=new Date('2026-1
 const releasedAt=new Date('2026-10-02T13:00:00.000Z'),invalidatedAt=new Date('2026-10-02T15:00:00.000Z');
 const acceptedAt=new Date('2026-10-01T09:05:00.000Z');
 const CORRECTION_REASON='Synthetic transcription correction';
-interface Revision {version:number;value:number;verified?:boolean;released?:boolean;invalidated?:boolean}
+// A self-check's typed reason (0178): Lab staff read it, a released-only reader never does.
+const SELF_CHECK_REASON='Only scientist on duty, rechecked the sample';
+interface Revision {version:number;value:number;verified?:boolean;released?:boolean;invalidated?:boolean;selfCheck?:boolean}
 interface StoredResult {executionId:string;currentVersion:number;revisions:Revision[]}
 const revisionRow=(id:string,result:StoredResult,r:Revision)=>({id:`revision-${id}-${r.version}`,result_id:id,execution_id:result.executionId,
  patient_id:patientId,facility_id:facilityId,version:String(r.version),result_type:'numeric',numeric_value:String(r.value),text_value:null,
  unit:'g/dL',reference_range:'12.0-16.0',abnormal_flag:'normal',entry_source:'manual',verification_status:'unverified',entered_at:enteredAt,
  entered_by:scientistId,correction_reason:r.version===1?null:CORRECTION_REASON,request_sha256:'a'.repeat(64),verified_at:r.verified?verifiedAt:null,
- released_at:r.released?releasedAt:null,invalidated_at:r.invalidated?invalidatedAt:null});
+ released_at:r.released?releasedAt:null,invalidated_at:r.invalidated?invalidatedAt:null,
+ self_check:r.verified?r.selfCheck===true:null,verification_reason:r.verified?(r.selfCheck?SELF_CHECK_REASON:'Manual result verified'):null});
 /** The revision as a released-only reader receives it. */
-const released=(version:number,value:number,verificationStatus:'verified'|'entered_in_error'='verified')=>({version,resultType:'numeric',
+const released=(version:number,value:number,verificationStatus:'verified'|'entered_in_error'='verified',checkedBySamePerson=false,enteredByYou=false)=>({version,resultType:'numeric',
  numericValue:value,textValue:null,unit:'g/dL',referenceRange:'12.0-16.0',abnormalFlag:'normal',entrySource:'manual',verificationStatus,
- releaseStatus:'released',enteredAt,enteredByYou:false,releasedAt,correctionReason:version===1?null:CORRECTION_REASON});
+ releaseStatus:'released',enteredAt,enteredByYou,releasedAt,correctionReason:version===1?null:CORRECTION_REASON,checkedBySamePerson});
 
 // Version 1 (12.5) released; version 2 (7.1), a correction, entered and not verified.
 const correctedAfterRelease:StoredResult={executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:true},{version:2,value:7.1}]};
@@ -62,10 +65,11 @@ const byOrder=(service:LabExecutionsService)=>service as unknown as {
  listReleasedForEhrOrder(context:DataAccessContext,sourceEhrOrderId:string):Promise<ReleasedOrderResults>};
 
 const harness=({results={[resultId]:correctedAfterRelease} as Record<string,StoredResult>,listed=undefined as string[]|undefined,
- item=workItem as typeof workItem|null}={},authorize:(request:AuthorizationRequest)=>Promise<AuthorizationDecision>=async()=>decision())=>{
+ item=workItem as typeof workItem|null,onePersonLab=false}={},authorize:(request:AuthorizationRequest)=>Promise<AuthorizationDecision>=async()=>decision())=>{
  const order=listed??Object.keys(results);
  const client={query:jest.fn(async(sql:string,values:readonly unknown[]=[])=>{
   if(/\bfrom lab\.work_items\b/.test(sql))return {rows:item?[item]:[]};
+  if(sql.includes('lab.one_person_lab_enabled()'))return {rows:[{enabled:onePersonLab}]};
   if(/\bjoin lab\.test_executions\b/.test(sql))return {rows:order.map(id=>({id,execution_id:results[id]?.executionId}))};
   const stored=results[String(values[0])];
   if(sql.includes('select patient_id::text from lab.results'))return {rows:stored?[{patient_id:patientId}]:[]};
@@ -326,5 +330,66 @@ describe('The released view says when a correction of a released result is waiti
   expect(JSON.stringify(found)).not.toContain('7.1');
   expect(audit.recordWithClient).toHaveBeenCalledWith(client,auditEvent({action:'lab.result.released.read',resourceType:'lab-work-item',
    resourceId:workItemId,details:{sourceEhrOrderId,results:[{resultId,versionsReturned:[1]},{resultId:pendingResultId,versionsReturned:[1]}]}}));
+ });
+});
+
+/**
+ * Owner decision 33.3 (migration 0178): a One-person lab's scientist checks a version they entered, with a typed reason.
+ * Lab staff see the switch, who entered each version, whether it was checked by the same person and why; every
+ * released view keeps enteredByYou and adds checkedBySamePerson, never the reason and never the switch.
+ */
+describe('One-person lab marks (owner decision 33.3, 0178)',()=>{
+ // Version 1 (12.5) self-checked and released; version 2 (7.1), a correction, entered and not checked.
+ const selfChecked:StoredResult={executionId,currentVersion:2,revisions:[{version:1,value:12.5,verified:true,released:true,selfCheck:true},{version:2,value:7.1}]};
+ const scientist=(permissions:string[])=>({...contextWith(permissions),actor:{...contextWith(permissions).actor,accountId:scientistId}});
+
+ it('a released-only reader sees that a version was checked by the person who entered it, never the reason or the switch',async()=>{
+  const {service}=harness({results:{[resultId]:selfChecked},onePersonLab:true});
+  const history=await service.getResultHistory(doctor,resultId);
+  expect(history).toEqual({id:resultId,executionId,status:'released',verificationStatus:'verified',currentVersion:1,currentReleasedVersion:1,
+   correctionPending:true,revisions:[released(1,12.5,'verified',true)]});
+  const body=JSON.stringify(history);
+  expect(body).not.toContain(SELF_CHECK_REASON);
+  expect(body).not.toMatch(/selfCheckReason|onePersonLab/);
+ });
+
+ it('the released view keeps enteredByYou for the scientist who entered and self-checked the version',async()=>{
+  const {service}=harness({results:{[resultId]:selfChecked},onePersonLab:true});
+  const history=await service.getResultHistory(scientist(DOCTOR),resultId);
+  expect(history.revisions).toEqual([released(1,12.5,'verified',true,true)]);
+  const found=await byOrder(service).listReleasedForEhrOrder(scientist(LAB_STAFF),sourceEhrOrderId);
+  expect(found.results).toEqual([{id:resultId,executionId,status:'released',verificationStatus:'verified',currentVersion:1,currentReleasedVersion:1,
+   correctionPending:true,revisions:[released(1,12.5,'verified',true,true)]}]);
+  for(const body of [JSON.stringify(history),JSON.stringify(found)]){
+   expect(body).not.toContain(SELF_CHECK_REASON);
+   expect(body).not.toMatch(/selfCheckReason|onePersonLab/);
+   expect(body).not.toContain(scientistId);
+  }
+ });
+
+ it('the released-only reads never read the switch (they do not show it)',async()=>{
+  const {service,statements}=harness({results:{[resultId]:selfChecked},onePersonLab:true});
+  await service.getResultHistory(doctor,resultId);
+  await byOrder(service).listReleasedForEhrOrder(labStaff,sourceEhrOrderId);
+  expect(statements().some(sql=>sql.includes('lab.one_person_lab_enabled()'))).toBe(false);
+ });
+
+ it('Lab staff get the switch, who entered each version, the same-person mark and its reason, reading the switch once',async()=>{
+  const {service,statements}=harness({results:{[resultId]:selfChecked},onePersonLab:true});
+  const history=await service.getResultHistory(scientist(LAB_STAFF),resultId) as unknown as {onePersonLab:boolean;
+   revisions:{version:number;enteredByYou:boolean;checkedBySamePerson:boolean|null;selfCheckReason:string|null}[]};
+  expect(history.onePersonLab).toBe(true);
+  expect(history.revisions.map(r=>[r.version,r.enteredByYou,r.checkedBySamePerson,r.selfCheckReason]))
+   .toEqual([[1,true,true,SELF_CHECK_REASON],[2,true,null,null]]);
+  expect(statements().filter(sql=>sql.includes('select lab.one_person_lab_enabled()'))).toHaveLength(1);
+ });
+
+ it('an ordinary check is not marked and carries no reason; a reader who did not enter it is told so; a two-person lab says off',async()=>{
+  const {service}=harness({results:{[resultId]:correctedAfterRelease}});
+  const history=await service.getResultHistory(labStaff,resultId) as unknown as {onePersonLab:boolean;
+   revisions:{enteredByYou:boolean;checkedBySamePerson:boolean|null;selfCheckReason:string|null}[]};
+  expect(history.onePersonLab).toBe(false);
+  expect(history.revisions.map(r=>[r.enteredByYou,r.checkedBySamePerson,r.selfCheckReason])).toEqual([[false,false,null],[false,null,null]]);
+  expect(JSON.stringify(history)).not.toContain('Manual result verified');
  });
 });
