@@ -198,6 +198,10 @@ delete from auth.role_permissions where permission_code in ('ehr.appointment.rea
 -- A later file's role rows (0164, ED-1: the thirteen emergency board rows) are
 -- taken away for this transaction, so the role table is as 0151 found it.
 delete from auth.role_permissions where permission_code like 'ehr.ed.%';
+-- A later file's role rows (0223, the Outreach sensitive tests: the six
+-- outreach.sensitive-test rows) are taken away for this transaction, so the
+-- role table is as 0151 found it.
+delete from auth.role_permissions where permission_code like 'outreach.sensitive-test.%';
 
 -- 2. Without the QA tenant.
 select pg_temp.expect('2a no QA tenant here', 'false',

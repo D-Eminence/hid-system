@@ -66,4 +66,40 @@ describe('OutreachApiClient transport contract', () => {
     expect(second[1].headers).not.toHaveProperty('if-match');
     expect(read[1].method).toBe('GET');
   });
+
+  it('sends the 0222 checks as given and reads the offers (0222)', async () => {
+    const caseId = '123e4567-e89b-42d3-a456-426614174004';
+    const offers = { fields: ['respiratoryRate', 'spo2Percent'], sensitiveTests: [] };
+    const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify({ screening: null, offers }),
+      { status: 200, headers: { 'content-type': 'application/json' } }));
+    global.fetch = fetchMock;
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    await client.saveRegistrationScreening(caseId, { respiratoryRate: 18, spo2Percent: null, glucoseMeterLimit: 'below',
+      glucoseTiming: 'fasting' }, undefined, context, 'outreach-screen-key-9012');
+    expect(JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body))).toEqual({
+      respiratoryRate: 18, spo2Percent: null, glucoseMeterLimit: 'below', glucoseTiming: 'fasting' });
+    await expect(client.getRegistrationScreening(caseId, context)).resolves.toEqual({ screening: null, offers });
+  });
+
+  it('reads and saves sensitive test results with the key and If-Match (0223)', async () => {
+    const caseId = '123e4567-e89b-42d3-a456-426614174004';
+    const fetchMock = jest.fn().mockImplementation(async () => new Response(JSON.stringify({ sensitiveTests: null,
+      offers: { sensitiveTests: ['hiv'] } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    global.fetch = fetchMock;
+    const client = new OutreachApiClient({ baseUrl: 'https://outreach.test' });
+    const tests = [{ test: 'hiv' as const, result: 'non_reactive' as const, consented: true, consentMethod: 'self' as const,
+      consentNoticeVersion: 'sensitive-notice-2026-12-17', hivPretestCounselled: true, testerName: 'Counsellor Bisi' }];
+    await client.saveRegistrationSensitiveTests(caseId, tests, 3, context, 'outreach-sensitive-key-1234');
+    await client.saveRegistrationSensitiveTests(caseId, tests, undefined, context, 'outreach-sensitive-key-5678');
+    await expect(client.getRegistrationSensitiveTests(caseId, context))
+      .resolves.toEqual({ sensitiveTests: null, offers: { sensitiveTests: ['hiv'] } });
+    const [first, second, read] = fetchMock.mock.calls as [[string, RequestInit], [string, RequestInit], [string, RequestInit]];
+    expect(first[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    expect(first[1].method).toBe('PUT');
+    expect(JSON.parse(String(first[1].body))).toEqual({ tests });
+    expect(first[1].headers).toMatchObject({ 'idempotency-key': 'outreach-sensitive-key-1234', 'if-match': '"3"' });
+    expect(second[1].headers).not.toHaveProperty('if-match');
+    expect(read[0]).toBe(`https://outreach.test/api/v1/outreach/registration-cases/${caseId}/sensitive-tests`);
+    expect(read[1].method).toBe('GET');
+  });
 });

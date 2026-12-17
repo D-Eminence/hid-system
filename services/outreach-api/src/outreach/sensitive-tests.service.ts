@@ -1,0 +1,154 @@
+import { Injectable } from '@nestjs/common';
+import type { PoolClient } from 'pg';
+import { AuditService } from '../audit/audit.service';
+import { requestDigest } from '../common/idempotency';
+import { DomainProblem } from '../common/problem';
+import type { DataAccessContext } from '../common/request-context';
+import { DatabaseService } from '../database/database.service';
+import type { SaveRegistrationSensitiveTestsDto } from './dto/registration-sensitive-tests.dto';
+import { outreachRuleProblem } from './outreach-tenant';
+import { assertSensitiveTestComplete, normalizeSensitiveTests, pregnancyTestNotApplicable,
+  registrationSensitiveTests, sameSensitiveTest, sensitiveTestOff, sensitiveTestsEnabled, sensitiveTestsRefusal,
+  type RegistrationSensitiveTests, type SensitiveTestCode, type SensitiveTestFields,
+  type SensitiveTestRow } from './registration-sensitive-tests';
+
+/** A save's answer: 201 for the first save of a registration's results, 200 for an update or a replay. */
+export interface SensitiveTestsSaveResult { status: 200 | 201; sensitiveTests: RegistrationSensitiveTests }
+
+/** GET's answer: the results (null when none) and the tests on at the session facility. */
+export interface SensitiveTestsRead {
+  sensitiveTests: RegistrationSensitiveTests | null;
+  offers: { sensitiveTests: readonly SensitiveTestCode[] };
+}
+
+const ENTRY_COLUMNS = `result,consented,consent_method,guardian_name,consent_notice_version,hiv_pretest_counselled,
+  repeated_after_invalid,result_given_in_person,posttest_counselled,referred_to,tester_name`;
+
+function entryValues(entry: SensitiveTestFields): unknown[] {
+  return [entry.result, entry.consented, entry.consentMethod, entry.guardianName, entry.consentNoticeVersion,
+    entry.hivPretestCounselled, entry.repeatedAfterInvalid, entry.resultGivenInPerson, entry.posttestCounselled,
+    entry.referredTo, entry.testerName];
+}
+
+/**
+ * Outreach sensitive test results (0223), their own routes beside the
+ * screening's: a screening save never touches them and a save here never
+ * touches the screening. Audited with ids only, never a result.
+ */
+@Injectable()
+export class SensitiveTestsService {
+  constructor(private readonly database: DatabaseService, private readonly audit: AuditService) {}
+
+  /**
+   * A registration's sensitive results, or null when none was recorded, and
+   * the tests on at the session facility. 404 when the session cannot
+   * see the registration. One audit row (ids only).
+   */
+  async read(caseId: string, context: DataAccessContext): Promise<SensitiveTestsRead> {
+    return this.database.withTransaction(context, async (client) => {
+      await this.visibleCase(client, caseId);
+      const rows = (await client.query<SensitiveTestRow>(
+        'select * from outreach.registration_sensitive_tests where registration_case_id=$1', [caseId])).rows;
+      const enabled = await sensitiveTestsEnabled(client, context.facilityId);
+      await this.audit.recordWithClient(client, context, 'outreach.registration-sensitive-tests.read', caseId);
+      return { sensitiveTests: registrationSensitiveTests(caseId, rows), offers: { sensitiveTests: enabled } };
+    });
+  }
+
+  /**
+   * Saves the tests a body lists, each its own row. The set's version is the
+   * highest row's set_version: no If-Match for the first save (201), If-Match
+   * the current set version after it (200); every changed row is written at
+   * the next set version, an unchanged one is left alone, a stored test the
+   * body leaves out stays. A new or changed result for a test the owner switched
+   * off at the session facility is refused (409 OUTREACH_SENSITIVE_TEST_OFF),
+   * except withdrawing a stored result as not_done; an unchanged one is skipped. The Idempotency-Key and digest are kept on each row
+   * written: the same key and body answer the current set (200), the same key
+   * with another body 409 IDEMPOTENCY_CONFLICT.
+   */
+  async save(caseId: string, input: SaveRegistrationSensitiveTestsDto, expectedVersion: number | undefined,
+    idempotencyKey: string, context: DataAccessContext): Promise<SensitiveTestsSaveResult> {
+    const entries = normalizeSensitiveTests(input.tests);
+    entries.forEach(assertSensitiveTestComplete);
+    const digest = requestDigest('registration_sensitive_tests_save', { caseId, tests: entries });
+    try {
+      return await this.database.withTransaction(context, async (client): Promise<SensitiveTestsSaveResult> => {
+        const sex = await this.visibleCase(client, caseId);
+        const rows = (await client.query<SensitiveTestRow>(`select * from outreach.registration_sensitive_tests
+          where registration_case_id=$1 for update`, [caseId])).rows;
+        const replayed = rows.filter((row) => row.idempotency_key === idempotencyKey);
+        if (replayed.length > 0) {
+          if (replayed.some((row) => row.request_sha256 !== digest)) throw new DomainProblem(409,
+            'IDEMPOTENCY_CONFLICT', 'The Idempotency-Key belongs to a different Outreach request');
+          return { status: 200, sensitiveTests: registrationSensitiveTests(caseId, rows) as RegistrationSensitiveTests };
+        }
+        const current = registrationSensitiveTests(caseId, rows);
+        if (!current) {
+          if (expectedVersion !== undefined) throw new DomainProblem(412, 'VERSION_CONFLICT',
+            'The test results changed; reload before saving');
+        } else {
+          if (expectedVersion === undefined) throw new DomainProblem(409, 'OUTREACH_SENSITIVE_TESTS_EXIST',
+            'This person already has test results; reload them and save your changes over them');
+          if (current.version !== expectedVersion) throw new DomainProblem(412, 'VERSION_CONFLICT',
+            'The test results changed; reload before saving');
+        }
+        const enabled = await sensitiveTestsEnabled(client, context.facilityId);
+        const setVersion = (current?.version ?? 0) + 1;
+        const written: SensitiveTestRow[] = [];
+        for (const entry of entries) {
+          const stored = rows.find((row) => row.test === entry.test);
+          // An unchanged stored result writes nothing, so it is skipped before the
+          // OFF check: re-sending it after the owner switched its test off must not
+          // block the other tests in the same body.
+          if (stored && sameSensitiveTest(stored, entry)) continue;
+          if (!enabled.includes(entry.test) && !(stored && entry.result === 'not_done')) {
+            throw sensitiveTestOff(entry.test);
+          }
+          if (entry.test === 'pregnancy' && sex !== 'female') throw pregnancyTestNotApplicable();
+          const row = stored
+            ? (await client.query<SensitiveTestRow>(`update outreach.registration_sensitive_tests set
+                (${ENTRY_COLUMNS}) = ($3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13),
+                version=version+1,set_version=$14,updated_by_account_id=$15,updated_by_membership_id=$16,
+                idempotency_key=$17,request_sha256=$18
+                where registration_case_id=$1 and test=$2 and version=$19 returning *`,
+              [caseId, entry.test, ...entryValues(entry), setVersion, context.actor.accountId, context.membershipId,
+                idempotencyKey, digest, Number(stored.version)])).rows[0]
+            : (await client.query<SensitiveTestRow>(`insert into outreach.registration_sensitive_tests (
+                registration_case_id,facility_id,test,${ENTRY_COLUMNS},version,set_version,
+                recorded_by_account_id,recorded_by_membership_id,updated_by_account_id,updated_by_membership_id,
+                idempotency_key,request_sha256
+              ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,$15,$16,$17,$16,$17,$18,$19) returning *`,
+              [caseId, context.facilityId, entry.test, ...entryValues(entry), setVersion, context.actor.accountId,
+                context.membershipId, idempotencyKey, digest])).rows[0];
+          if (!row) throw new DomainProblem(412, 'VERSION_CONFLICT', 'The test results changed; reload before saving');
+          written.push(row);
+        }
+        const after = [...rows.filter((row) => !written.some((change) => change.test === row.test)), ...written];
+        if (written.length > 0) {
+          await this.audit.recordWithClient(client, context, 'outreach.registration-sensitive-tests.recorded', caseId);
+        }
+        const sensitiveTests = registrationSensitiveTests(caseId, after);
+        if (!sensitiveTests) throw new DomainProblem(422, 'OUTREACH_SENSITIVE_TEST_INCOMPLETE',
+          'Record at least one test result.');
+        return { status: current ? 200 : 201, sensitiveTests };
+      }, { isolationLevel: 'SERIALIZABLE' });
+    } catch (error) {
+      // A concurrent first save that committed first and remains after the retry.
+      if (typeof error === 'object' && error && (error as { code?: string }).code === '23505') {
+        throw new DomainProblem(409, 'OUTREACH_SENSITIVE_TESTS_EXIST',
+          'This person already has test results; reload them and save your changes over them');
+      }
+      throw sensitiveTestsRefusal(error) ?? outreachRuleProblem(error) ?? error;
+    }
+  }
+
+  /** The registration's recorded sex; 404 unless the session can see the registration (its row-level security). */
+  private async visibleCase(client: PoolClient, caseId: string): Promise<string> {
+    const result = await client.query<{ sex: string }>('select sex from outreach.registration_cases where id=$1',
+      [caseId]);
+    const row = result.rows[0];
+    if (!row) throw new DomainProblem(404, 'OUTREACH_REGISTRATION_NOT_FOUND',
+      'The Outreach registration case was not found');
+    return row.sex;
+  }
+}

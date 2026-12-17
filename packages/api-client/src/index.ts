@@ -277,11 +277,21 @@ export type {
   OutreachHealthIdStatus,
   OutreachHealthIdStartInput,
   OutreachRegistrationCase,
+  OutreachDipstickGrade,
+  OutreachMeterLimit,
   OutreachRegistrationScreening,
   OutreachRegistrationScreeningResult,
+  OutreachRegistrationSensitiveTests,
+  OutreachRegistrationSensitiveTestsResult,
   OutreachRequestContext,
+  OutreachScreeningCheck,
   OutreachScreeningMedicine,
+  OutreachScreeningOffers,
+  OutreachSensitiveTest,
+  OutreachSensitiveTestCode,
+  OutreachSensitiveTestResult,
   SaveOutreachRegistrationScreening,
+  SaveOutreachSensitiveTest,
 } from './outreach';
 export { IdentityApiClient, IdentityApiProblem, OUTREACH_HEALTH_ID_CREATE_UNCLAIMED_TIMEOUT_MS } from './identity';
 export type {

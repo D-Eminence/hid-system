@@ -11,7 +11,8 @@ import { ExportRegistrationsDto } from './dto/export-registrations.dto';
 import { ifMatchVersion, OutreachController } from './outreach.controller';
 import { decodeRegistrationCursor, encodeRegistrationCursor, OutreachService } from './outreach.service';
 import { ListRegistrationCasesQueryDto } from './dto/list-registration-cases.dto';
-import { assertScreeningPlausible, normalizeScreening, screeningRefusal } from './registration-screening';
+import { assertScreeningPlausible, givenChecks, normalizeScreening, screeningDigestPayload,
+  screeningRefusal } from './registration-screening';
 
 // Synthetic identifiers and values only.
 const ids = {
@@ -38,7 +39,10 @@ const body = { bpSystolic: 128, bpDiastolic: 84, pulseBpm: 72, temperatureC: 36.
   mainComplaint: '  Headache  for two days ', medicinesGiven: [{ name: 'Paracetamol', dose: '500 mg twice daily' }],
   referred: true, referredTo: 'General hospital' };
 const fields = normalizeScreening(body);
-const digest = requestDigest('registration_screening_save', { caseId: ids.case, ...fields });
+const digest = requestDigest('registration_screening_save', screeningDigestPayload(ids.case, fields, givenChecks(body)));
+/** This body's digest as outreach-api computed it before 0222 (recorded from f38f5dbc). */
+const DIGEST_BEFORE_0222 = 'f7d49e1c4ebdbea50ceebf57a7d3d5b648e1d37203c3c3a727eb3a298e6c9811';
+const NO_0222_CHECKS = [null, null, null, null, null, null, null, null, null, null, null];
 
 function screeningRow(overrides: Record<string, unknown> = {}) {
   return { registration_case_id: ids.case, facility_id: ids.facility, bp_systolic: 128, bp_diastolic: 84,
@@ -65,20 +69,28 @@ describe('Outreach screening service (0118)', () => {
 
   it('reads null when no screening was recorded, with one read audit row', async () => {
     const query = jest.fn().mockResolvedValueOnce(caseVisible).mockResolvedValueOnce({ rows: [] });
-    await expect(service(query).outreach.getScreening(ids.case, context)).resolves.toBeNull();
+    await expect(service(query).outreach.getScreening(ids.case, context)).resolves.toEqual({ screening: null,
+      offers: { fields: ['respiratoryRate', 'spo2Percent', 'haemoglobinGDl', 'haemoglobinMeterLimit', 'pcvPercent',
+        'urineProtein', 'urineGlucose', 'cholesterolValue', 'cholesterolUnit', 'cholesterolMeterLimit',
+        'glucoseMeterLimit'], sensitiveTests: [] } });
+    // A caller without outreach.sensitive-test.read is offered no sensitive test, without asking the database.
+    expect(query).toHaveBeenCalledTimes(2);
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context,
       'outreach.registration-screening.read', ids.case);
   });
 
   it('reads a screening as the API answers it', async () => {
     const query = jest.fn().mockResolvedValueOnce(caseVisible).mockResolvedValueOnce({ rows: [screeningRow()] });
-    await expect(service(query).outreach.getScreening(ids.case, context)).resolves.toEqual({
+    await expect(service(query).outreach.getScreening(ids.case, context).then((read) => read.screening)).resolves.toEqual({
       caseId: ids.case, bpSystolic: 128, bpDiastolic: 84, pulseBpm: 72, temperatureC: 36.8, weightKg: 70.5,
       heightCm: null, glucoseValue: 5.6, glucoseUnit: 'mmol/L', glucoseTiming: 'fasting', malariaRdt: 'negative',
       hearingLeft: null, hearingRight: null, mainComplaint: 'Headache for two days', seenByClinician: null,
       clinicianName: null, outcome: null, medicinesGiven: [{ name: 'Paracetamol', dose: '500 mg twice daily' }],
-      referred: true, referredTo: 'General hospital', version: 1, recordedAt: '2026-11-14T09:00:00.000Z',
-      recordedByMembershipId: ids.membership, updatedAt: '2026-11-14T09:00:00.000Z' });
+      referred: true, referredTo: 'General hospital', respiratoryRate: null, spo2Percent: null, haemoglobinGDl: null,
+      haemoglobinMeterLimit: null, pcvPercent: null, urineProtein: null, urineGlucose: null, cholesterolValue: null,
+      cholesterolUnit: null, cholesterolMeterLimit: null, glucoseMeterLimit: null, version: 1,
+      recordedAt: '2026-11-14T09:00:00.000Z', recordedByMembershipId: ids.membership,
+      updatedAt: '2026-11-14T09:00:00.000Z' });
   });
 
   it('answers 404 for a registration the session cannot see, without an audit row', async () => {
@@ -104,7 +116,7 @@ describe('Outreach screening service (0118)', () => {
     expect(values).toEqual([ids.case, ids.facility, 128, 84, 72, 36.8, 70.5, null, 5.6, 'mmol/L', 'fasting', 'negative',
       null, null, 'Headache for two days', null, null, null,
       JSON.stringify([{ name: 'Paracetamol', dose: '500 mg twice daily' }]), true, 'General hospital',
-      ids.account, ids.membership, key, digest]);
+      ...NO_0222_CHECKS, ids.account, ids.membership, key, digest]);
     expect(audit.recordWithClient).toHaveBeenCalledWith(expect.anything(), context,
       'outreach.registration-screening.recorded', ids.case);
   });
@@ -328,15 +340,18 @@ describe('The screening routes', () => {
     }
   });
 
-  it('answers a screening with its ETag, and null without one', async () => {
+  it('answers a screening with its ETag and offers, and null without one', async () => {
     const screening = { version: 2 };
-    const outreach = { getScreening: jest.fn().mockResolvedValueOnce(screening).mockResolvedValueOnce(null) };
+    const offers = { fields: ['respiratoryRate'], sensitiveTests: ['hiv'] };
+    const outreach = { getScreening: jest.fn().mockResolvedValueOnce({ screening, offers })
+      .mockResolvedValueOnce({ screening: null, offers }) };
     const controller = new OutreachController(outreach as never);
     const first = response();
-    await expect(controller.getScreening(ids.case, request({}), first as never)).resolves.toEqual({ screening });
+    await expect(controller.getScreening(ids.case, request({}), first as never)).resolves.toEqual({ screening, offers });
     expect(first.setHeader).toHaveBeenCalledWith('ETag', '"2"');
     const second = response();
-    await expect(controller.getScreening(ids.case, request({}), second as never)).resolves.toEqual({ screening: null });
+    await expect(controller.getScreening(ids.case, request({}), second as never))
+      .resolves.toEqual({ screening: null, offers });
     expect(second.setHeader).not.toHaveBeenCalled();
   });
 
